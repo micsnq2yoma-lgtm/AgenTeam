@@ -29,6 +29,7 @@ import {
     isSystemMaintenanceSession,
     type SystemMaintenanceSessionKind,
 } from '../../shared/managedScheduledJob';
+import { collectContinuedSessionIds } from '../../shared/sessionContinuation';
 
 export interface SessionStats {
     turnCount: number;
@@ -90,6 +91,8 @@ export interface SessionMetadata {
     titleSource?: 'default' | 'auto' | 'user';
     /** Fork source — present on first open after a fork, consumed and cleared */
     forkFrom?: { sourceSessionId: string; messageUuid?: string };
+    /** Cross-Runtime continuation birth fact (read-only). */
+    continuationOf?: import('../../shared/sessionContinuation').SessionContinuationOf;
     /** Runtime that created this session. Absent = pre-v0.1.60 session → treat as 'builtin' */
     runtime?: string;
     /** Runtime source. Missing external Codex history is treated as 'system-cli'. */
@@ -195,14 +198,29 @@ function sortSessionsByLastActive(data: SessionMetadata[]): SessionMetadata[] {
 /**
  * Get all sessions, optionally filtered by agentDir
  */
-export async function getSessions(agentDir?: string): Promise<SessionMetadata[]> {
+/**
+ * History list. A Session continued by another (cross-Runtime continuation) is
+ * folded into its chain tail unless `includeContinued` is set; it stays
+ * readable by id. See shared/sessionContinuation.
+ */
+export async function getSessions(
+    agentDir?: string,
+    opts?: { includeContinued?: boolean },
+): Promise<SessionMetadata[]> {
+    const project = (sessions: SessionMetadata[]) => {
+        if (opts?.includeContinued) return sortSessionsByLastActive(sessions);
+        const continued = collectContinuedSessionIds(sessions);
+        return sortSessionsByLastActive(
+            continued.size ? sessions.filter(session => !continued.has(session.id)) : sessions,
+        );
+    };
     if (isTauri()) {
         try {
             const { invoke } = await import('@tauri-apps/api/core');
             const sessions = await invoke<SessionMetadata[]>('cmd_list_session_metadata', {
                 agentDir: agentDir ?? null,
             });
-            return sortSessionsByLastActive(sessions);
+            return project(sessions);
         } catch (error) {
             console.warn('[sessionClient] cmd_list_session_metadata failed, falling back to /sessions:', error);
         }
@@ -212,7 +230,7 @@ export async function getSessions(agentDir?: string): Promise<SessionMetadata[]>
         ? `/sessions?agentDir=${encodeURIComponent(agentDir)}`
         : '/sessions';
     const result = await apiGetJson<{ success: boolean; sessions: SessionMetadata[] }>(endpoint);
-    return sortSessionsByLastActive(result.sessions ?? []);
+    return project(result.sessions ?? []);
 }
 
 /**
@@ -235,6 +253,8 @@ export async function createSession(
         origin?: SessionOrigin;
         prepareForFirstUserMessage?: boolean;
         materializationSourceSessionId?: string;
+        /** Births a cross-Runtime continuation of this Session (title inherited server-side). */
+        continuationOfSessionId?: string;
     },
     owner?: { type: 'tab' | 'companion'; id: string; pendingSessionId?: string },
 ): Promise<SessionMetadata> {
@@ -253,6 +273,7 @@ export async function createSession(
             ...(opts?.origin !== undefined ? { origin: opts.origin } : {}),
             ...(opts?.prepareForFirstUserMessage ? { prepareForFirstUserMessage: true } : {}),
             ...(opts?.materializationSourceSessionId !== undefined ? { materializationSourceSessionId: opts.materializationSourceSessionId } : {}),
+            ...(opts?.continuationOfSessionId ? { continuationOfSessionId: opts.continuationOfSessionId } : {}),
             // PRD 0.2.34 §14 D14：桌面渠道创建时由服务端原子地种「最宽松权限 per
             // runtime」（getMaxPermissionForRuntime），避免创建后再 PATCH 的吞错窗口。
             ...(opts?.seedMaxPermission ? { seedMaxPermission: true } : {}),

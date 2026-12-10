@@ -1133,8 +1133,7 @@
       },
       "keepContext": "保留上下文",
       "startBlank": "新建空白会话",
-      "keepContextHint": "选择「保留上下文」，新会话会先读取当前会话的对话记录再接着工作。",
-      "handoffMessage": "接着之前的对话继续。"
+      "keepContextHint": "选择「保留上下文」，会在当前对话中接着聊，前面的记录保留在上方。"
     },
     "dialogs": {
       "crossRuntime": {
@@ -1381,5 +1380,11 @@
     "pinWindow": "置顶窗口",
     "unpinWindow": "取消置顶",
     "closeWindow": "关闭窗口"
+  },
+  "continuation": {
+    "loadEarlier": "显示更早",
+    "previousDeleted": "前一段已删除",
+    "loadFailed": "前一段加载失败",
+    "switchedTo": "已切换到 {{target}}"
   }
 }

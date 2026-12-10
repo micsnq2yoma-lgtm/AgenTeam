@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import { buildAgentForProject } from '../../shared/agentWorkspaceIdentity';
 import { ANTIGRAVITY_FULL_ACCESS } from '../../shared/types/runtime';
-import { snapshotForImRuntimeSwitch, snapshotForForkedSession, snapshotForOwnedSession, snapshotForImSession } from './session-snapshot';
+import { continuationBirthFields, snapshotForImRuntimeSwitch, snapshotForForkedSession, snapshotForOwnedSession, snapshotForImSession } from './session-snapshot';
 import type { SessionMetadata } from '../types/session';
 import type { AgentConfig } from '../../shared/types/agent';
 
@@ -457,5 +457,23 @@ describe('template Antigravity agentDefaults -> snapshotForOwnedSession inherita
     expect(snapshot.reasoningEffort).toBe('high');
     expect(snapshot.permissionMode).toBe(ANTIGRAVITY_FULL_ACCESS);
     expect(snapshot.providerId).toBeUndefined();
+  });
+});
+
+describe('continuationBirthFields', () => {
+  const at = '2026-12-10T00:00:00.000Z';
+  it('links the predecessor and inherits a meaningful title with its source', () => {
+    expect(continuationBirthFields({ id: 'p', title: 'Refactor plan', titleSource: 'auto' }, at)).toEqual({
+      continuationOf: { sessionId: 'p', at },
+      title: 'Refactor plan',
+      titleSource: 'auto',
+    });
+  });
+  it('leaves a placeholder title to the normal title flow', () => {
+    expect(continuationBirthFields({ id: 'p', title: 'New Chat' }, at)).toEqual({ continuationOf: { sessionId: 'p', at } });
+  });
+  it('is never inherited by Fork', () => {
+    const source = { id: 'tail', agentDir: '/w', title: 't', createdAt: at, lastActiveAt: at, continuationOf: { sessionId: 'p', at } } as SessionMetadata;
+    expect(snapshotForForkedSession(source, {})).not.toHaveProperty('continuationOf');
   });
 });

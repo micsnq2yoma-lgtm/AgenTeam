@@ -40,7 +40,8 @@ import { useTranslation } from 'react-i18next';
 
 import { track } from '@/analytics';
 import brandMark from '@/assets/brand/agenteam-mark.svg';
-import { updateSession, type SessionMetadata } from '@/api/sessionClient';
+import { getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
+import { resolveContinuationTail } from '../../../shared/sessionContinuation';
 import type { EmployeeRecord } from '@/config/services/employeeService';
 import { ProductWordmark } from '@/components/brand/ProductWordmark';
 import ConfirmDialog from '@/components/ConfirmDialog';
@@ -129,6 +130,17 @@ import { copyPlainText } from '@/utils/clipboard';
 import { OverflowNameTooltip } from '@/components/workspace-tree/OverflowNameTooltip';
 import SidebarPluginIconStack from './SidebarPluginIconStack';
 import AccountEntry from '@/features/account/AccountEntry';
+
+/** A search hit inside an earlier continuation segment opens the chain tail. */
+async function resolveSearchSessionTarget(session: SessionMetadata): Promise<SessionMetadata> {
+  try {
+    const all = await getSessions(session.agentDir, { includeContinued: true });
+    const tailId = resolveContinuationTail(all, session.id);
+    return all.find((item) => item.id === tailId) ?? session;
+  } catch {
+    return session;
+  }
+}
 
 const loadHistorySearchOverlayContent = () => import('@/components/HistorySearchOverlayContent');
 const HistorySearchOverlayContent = lazy(loadHistorySearchOverlayContent);
@@ -1065,11 +1077,16 @@ export default memo(function GlobalSidebar({
     }
   }, [closeFlyout, onOpenWorkspace, touchProject]);
 
-  const handleOpenSession = useCallback(async (session: SessionMetadata, project: Project) => {
+  const handleOpenSession = useCallback(async (
+    session: SessionMetadata,
+    project: Project,
+    resolveTarget?: (session: SessionMetadata) => Promise<SessionMetadata>,
+  ) => {
     const sourceActiveTabId = activeTabIdRef.current;
     const interactionGeneration = resourceSurfaceInteractionGenerationRef.current;
     try {
-      const opened = await onOpenSession(session, project);
+      const target = resolveTarget ? await resolveTarget(session) : session;
+      const opened = await onOpenSession(target, project);
       if (!opened) return;
       // A newly activated target already closes through the active-Tab
       // projection above. This success fallback covers same-Tab navigation,
@@ -1089,6 +1106,7 @@ export default memo(function GlobalSidebar({
       console.error('[GlobalSidebar] Failed to open Session:', error);
     }
   }, [closeFlyout, onOpenSession, touchProject]);
+
 
   const handleNewAgentCreated = useCallback((project: Project, meta?: NewAgentCreatedMeta) => {
     setRecentlyCreatedWorkspaceKey(normalizeWorkspacePathIdentity(project.path));
@@ -1686,7 +1704,7 @@ export default memo(function GlobalSidebar({
               projects={activeProjects}
               taskCenterData={taskCenterData}
               onClose={handleSearchClose}
-              onOpenSession={(session, project) => { void handleOpenSession(session, project); }}
+              onOpenSession={(session, project) => { void handleOpenSession(session, project, resolveSearchSessionTarget); }}
               onRenameSession={handleRenameSession}
               tagIntent={historyTagIntent}
               onTagIntentConsumed={onHistoryTagIntentConsumed}

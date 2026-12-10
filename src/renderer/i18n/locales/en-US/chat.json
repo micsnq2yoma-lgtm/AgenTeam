@@ -1133,8 +1133,7 @@
       },
       "keepContext": "Keep context",
       "startBlank": "Start blank",
-      "keepContextHint": "Choose \"Keep context\" and the new session reads this conversation first, then carries on.",
-      "handoffMessage": "Pick up where the previous conversation left off."
+      "keepContextHint": "With “Keep context”, the conversation continues here and earlier messages stay above."
     },
     "dialogs": {
       "crossRuntime": {
@@ -1381,5 +1380,11 @@
     "pinWindow": "Always on top",
     "unpinWindow": "Unpin window",
     "closeWindow": "Close window"
+  },
+  "continuation": {
+    "loadEarlier": "Show earlier",
+    "previousDeleted": "Earlier part deleted",
+    "loadFailed": "Earlier part failed to load",
+    "switchedTo": "Switched to {{target}}"
   }
 }

@@ -92,6 +92,8 @@ export const desktopPrimaryContextSchema = z.discriminatedUnion("kind", [
       previousSessionId: z.string().min(1).max(256),
       previousProviderName: z.string().max(256).optional(),
       previousModel: z.string().max(256).optional(),
+      excerpt: z.string().max(40_000).optional(),
+      excerptOmittedEarlier: z.boolean().optional(),
       visibleUserMessage: z.string(),
     }),
   }),

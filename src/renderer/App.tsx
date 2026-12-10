@@ -135,6 +135,7 @@ import {
 } from '@/api/recording';
 import { recordGet } from '@/api/taskCenter';
 import { createSession, ensureMeetingSession, getSessionDetails, getSessions, updateSession } from '@/api/sessionClient';
+import { collectContinuationChainIds } from '../shared/sessionContinuation';
 import { listEmployees, updateEmployee } from '@/config/services/employeeService';
 import { dismissTopmost } from '@/utils/closeLayer';
 import { dispatchAppShortcut } from '@/utils/appShortcuts';
@@ -2622,6 +2623,70 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   );
 
   /**
+   * Cross-Runtime continuation: rebind this Tab from `sourceSessionId` to the
+   * already-born continuation Session so the conversation goes on in place.
+   * The source keeps running only if Rust retained other owners for it.
+   */
+  const handleContinueSessionInTab = useCallback(
+    async (
+      tabId: string,
+      sourceSessionId: string,
+      targetSessionId: string,
+      targetAgentDir: string,
+      title: string,
+    ): Promise<boolean> => {
+      const tabTargetsSource = () => {
+        const tab = tabWorkspaceController.getSnapshot().tabs.find((t) => t.id === tabId);
+        return tab?.view === 'chat' && tab.sessionId === sourceSessionId;
+      };
+      if (!tabTargetsSource()) return false;
+      const releaseTransition = tryClaimSessionResourceTransition(
+        sessionResourceTransitionsRef.current,
+        targetSessionId,
+        'opening',
+      );
+      if (!releaseTransition) return false;
+      let ownerAcquired = false;
+      try {
+        await ensureSessionSidecar(targetSessionId, targetAgentDir, 'tab', tabId);
+        ownerAcquired = true;
+        if (!(await reconcileSessionTabActivation(targetSessionId, tabId))) {
+          throw new Error(
+            `Rust refused owner reconcile for session ${targetSessionId} and tab ${tabId}`,
+          );
+        }
+        if (!tabTargetsSource()) {
+          await releaseTabSession(targetSessionId, tabId).catch(() => {});
+          return false;
+        }
+        await stopSseProxy(tabId);
+        // A persisted target enters TabProvider's REST restore lifecycle.
+        tabWorkspaceController.update(tabId, 'chat', (tab) => ({
+          ...tab,
+          sessionId: targetSessionId,
+          title,
+          discussionId: undefined,
+          initialMessage: undefined,
+          sidecarConfigDisposition: 'push',
+        }));
+        void releaseTabSession(sourceSessionId, tabId).catch((error) => {
+          console.warn('[App] Failed to release continued Session Tab owner:', error);
+        });
+        return true;
+      } catch (error) {
+        console.error('[App] Failed to continue Session in Tab:', error);
+        if (ownerAcquired) {
+          await releaseTabSession(targetSessionId, tabId).catch(() => {});
+        }
+        return false;
+      } finally {
+        releaseTransition();
+      }
+    },
+    [tabWorkspaceController],
+  );
+
+  /**
    * Reconcile one existing Session with the exact Tab that displays it.
    *
    * This is the single App-owned ensure/owner path for history opens and
@@ -4592,7 +4657,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [handleOpenTargetSession],
   );
 
-  const handleDeleteSession = useCallback(
+  const deleteOneSession = useCallback(
     async (sessionId: string) => {
       const releaseTransition = tryClaimSessionResourceTransition(
         sessionResourceTransitionsRef.current,
@@ -4648,6 +4713,37 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       }
     },
     [tabWorkspaceController],
+  );
+
+  /**
+   * Deleting a continuation chain tail deletes the whole conversation: its
+   * earlier segments are folded out of every list and would otherwise be
+   * unreachable orphans.
+   */
+  const handleDeleteSession = useCallback(
+    async (sessionId: string) => {
+      let predecessorIds: string[] = [];
+      try {
+        const all = await getSessions(undefined, { includeContinued: true });
+        predecessorIds = collectContinuationChainIds(
+          new Map(all.map((session) => [session.id, session])),
+          sessionId,
+        ).slice(1);
+      } catch (error) {
+        console.warn('[App] Failed to resolve continuation chain for delete:', error);
+      }
+      const result = await deleteOneSession(sessionId);
+      if (result.deleted) {
+        for (const predecessorId of predecessorIds) {
+          const earlier = await deleteOneSession(predecessorId);
+          if (!earlier.deleted) {
+            console.warn(`[App] Earlier continuation segment ${predecessorId} not deleted:`, earlier.reason);
+          }
+        }
+      }
+      return result;
+    },
+    [deleteOneSession],
   );
 
   const requestLifecycleExitConfirmation =
@@ -4845,6 +4941,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       onUpdateUnread: updateTabUnread,
       onRenameSession: handleRenameSession,
       onForkSession: handleForkSession,
+      onContinueSessionInTab: handleContinueSessionInTab,
       onUpdateSessionId: updateTabSessionId,
       claimSessionOpeningTransition,
       onClearInitialMessage: clearInitialMessage,
@@ -4859,6 +4956,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       claimSessionOpeningTransition,
       clearInitialMessage,
       handleFilePreviewIntentConsumed,
+      handleContinueSessionInTab,
       handleForkSession,
       handleLaunchRuntimeBackedProviderSession,
       handleNewSession,

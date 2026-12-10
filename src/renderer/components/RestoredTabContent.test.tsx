@@ -82,6 +82,7 @@ function bindings(overrides: Partial<BuiltinTabBindings> = {}): BuiltinTabBindin
       onOpenHistorySession: vi.fn(async () => {}),
       onNewSession: vi.fn(async () => true),
       onLaunchRuntimeBackedProviderSession: vi.fn(async () => null),
+      onContinueSessionInTab: vi.fn(async () => false),
       onUpdateGenerating: vi.fn(),
       onUpdateTitle: vi.fn(),
       onUpdateUnread: vi.fn(),

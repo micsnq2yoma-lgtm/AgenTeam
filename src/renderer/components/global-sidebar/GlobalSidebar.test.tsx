@@ -7,6 +7,7 @@ import { __resetEmployeeStoreForTest } from '@/config/services/employeeService';
 import { __resetShowAutomationSessionsForTest } from '@/utils/globalSidebarPreference';
 
 const mocks = vi.hoisted(() => ({
+  getSessions: null as null | ((...args: unknown[]) => Promise<Array<Record<string, unknown>>>),
   config: { defaultWorkspacePath: null as string | null, agents: [] },
   projects: [] as Array<Record<string, unknown>>,
   activity: new Map<string, string>(),
@@ -140,7 +141,12 @@ vi.mock('@/context/SessionDeletionContext', () => ({
 
 vi.mock('@/api/sessionClient', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/sessionClient')>();
-  return { ...actual, updateSession: mocks.updateSession };
+  return {
+    ...actual,
+    updateSession: mocks.updateSession,
+    getSessions: (...args: Parameters<typeof actual.getSessions>) =>
+      mocks.getSessions ? mocks.getSessions(...args) : actual.getSessions(...args),
+  };
 });
 
 vi.mock('@/components/launcher', async (importOriginal) => ({
@@ -247,6 +253,7 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.taskData.deleteProtectedSessionIds.clear();
     mocks.deleteSession.mockResolvedValue({ deleted: true });
     mocks.updateSession.mockReset();
+    mocks.getSessions = null;
     mocks.config.defaultWorkspacePath = null;
     mocks.configError = null;
     mocks.forcedRail = true;
@@ -1694,6 +1701,31 @@ describe('GlobalSidebar rail flyout', () => {
     });
 
     expect(screen.getByTestId('task-center-overlay')).toBeInTheDocument();
+  });
+
+  it('opens the continuation chain tail for a search hit in an earlier segment', async () => {
+    mocks.isTauri = true;
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+    const base = { agentDir: '/work/project-one', title: 'Plan', createdAt: '2026-07-20T00:00:00.000Z', lastActiveAt: '2026-07-20T00:00:00.000Z' };
+    mocks.taskData.sessions.push({ ...base, id: 'segment-1' });
+    const tail = { ...base, id: 'segment-2', continuationOf: { sessionId: 'segment-1', at: '2026-07-20T01:00:00.000Z' } };
+    mocks.getSessions = vi.fn(async () => [{ ...base, id: 'segment-1' }, tail]);
+    const onOpenSession = vi.fn(async () => true);
+    renderSidebar({ onOpenSession });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.search')) }));
+      await vi.dynamicImportSettled();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Open search session test' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mocks.getSessions).toHaveBeenCalledWith('/work/project-one', { includeContinued: true });
+    expect(onOpenSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'segment-2' }), expect.objectContaining({ id: 'project-1' }));
   });
 
   it('keeps archived workspaces reachable when there are no active workspaces', () => {

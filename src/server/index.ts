@@ -549,7 +549,7 @@ import {
 import { createGlobalSkillInventorySnapshot } from './global-skill-inventory';
 import { managementApi } from './utils/management-api-client';
 import { notifySessionMetadataChanged } from './utils/session-metadata-events';
-import { snapshotForOwnedSession, snapshotForImSession } from './utils/session-snapshot';
+import { snapshotForOwnedSession, snapshotForImSession, continuationBirthFields } from './utils/session-snapshot';
 import { completePeerProfileSnapshot, resolvePeerProfileBirth, type PeerProfile } from './utils/peer-profile';
 import {
   isManagedCodexProviderReady,
@@ -3844,6 +3844,8 @@ async function main() {
           origin?: unknown;
           prepareForFirstUserMessage?: boolean;
           materializationSourceSessionId?: string;
+          /** Cross-Runtime continuation: the Session this birth continues. */
+          continuationOfSessionId?: unknown;
           /** Team AI peer birth template, stored opaquely by Rust. */
           peerProfile?: unknown;
         };
@@ -4109,6 +4111,20 @@ async function main() {
             payload.materializationSourceSessionId.trim()
               ? payload.materializationSourceSessionId.trim()
               : undefined;
+        }
+        if (payload.continuationOfSessionId !== undefined) {
+          const predecessorId =
+            typeof payload.continuationOfSessionId === 'string'
+              ? payload.continuationOfSessionId.trim()
+              : '';
+          const predecessor = predecessorId ? getSessionMetadata(predecessorId) : undefined;
+          if (!predecessor || resolve(predecessor.agentDir) !== resolve(agentDirValue)) {
+            return jsonResponse(
+              { success: false, error: 'continuationOfSessionId must name a Session in the same workspace.' },
+              400,
+            );
+          }
+          Object.assign(baseSnapshot, continuationBirthFields(predecessor, new Date().toISOString()));
         }
         if (pathname === '/api/session/birth') {
           const engine = getSessionEngine();

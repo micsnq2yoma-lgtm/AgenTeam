@@ -67,6 +67,23 @@ backend-created draft 使用 `materializationState: 'prepared'` 隐藏尚未提�
 
 DSH 会话的冻结绑定保留不改写，以 `retired-runtime` 兼容状态隔离，不能继续执行；Chat Tab 以只读历史视图打开它（经 Global Sidecar 读取，不启动 Session Sidecar）；删除时只删产品记录，DSH 原生存储留在磁盘。见 [DSH 下线记录](myagents_dsh_integrated_runtime.md#3-冻结的-session-身份)。
 
+### 2.5 跨 Runtime 接续
+
+Session 的 Runtime identity 出生后不变，所以切到另一 Runtime（内置 SDK、Claude Code、Codex、Antigravity 互切，或 Codex managed / system-cli 互切）时选「保留上下文」，仍出生一个新 Session；用户看到的是同一个对话。唯一的新事实是新 Session 的只读出生字段 `continuationOf: { sessionId, at }`（`src/shared/sessionContinuation.ts`），由 `POST /sessions` 的 `continuationOfSessionId` 在出生快照里一次写入，服务端校验前驱存在且属于同一工作区，并继承有意义的标题及其来源（`continuationBirthFields`）。前驱 Session 永不改写；Fork 只复制显式字段，不继承 `continuationOf`。
+
+链上所有投影都只从这一个字段派生，不另存状态：
+
+| 投影 | Owner / 入口 | 语义 |
+|---|---|---|
+| 同 Tab 继续 | Chat `confirmProviderSwitch(true)` → App `handleContinueSessionInTab` | 先确保新 Session 的 Sidecar 并取得 Tab owner，再把 Tab 换绑到新 id、异步释放旧 Tab owner；旧 Session 是否继续运行仍由 Rust 按其它 owner 裁决。「新建空白会话」仍开新 Tab |
+| 只读前段 | `ContinuationSegments`（MessageList 的 Header） | 本 Session 历史全部分页加载后显示；经 Global Sidecar 按 id 读前驱 transcript，最近一段先加载，最多 10 段，无重试/回溯/编辑；前驱已删时显示「前一段已删除」 |
+| 列表折叠 | Renderer `getSessions()` | 被接续的 Session 不出现在任何历史列表（Tauri 与 HTTP 两条读取路径同一处过滤），`includeContinued` 可取全集；按 id 读取（`session get`、交接摘录、只读前段）不受影响 |
+| 搜索命中 | GlobalSidebar 搜索打开 | 命中前段时打开链尾 |
+| 删除 | App `handleDeleteSession` | 删除链尾后依次删除其前段（逐个走既有 Rust 删除裁决）；前段已折叠，不删会成为孤儿 |
+| 交接上下文 | SessionEngine facade `attachContinuationHandoff` | 见下 |
+
+交接随用户下一条真实消息发送，不再自动发合成首轮：接续 Session 在拥有第一条 assistant 回复之前，桌面消息若没有其它 product primary context，就附加 `provider-handoff` typed context（旧 Session id、原 provider/model、前驱最近可见轮次摘录约 2.4 万字，工具调用不计入）。该 context 与 query 一起存入 `desktopQuery`，Retry 原样重组；前驱不可读时退化为提示模型用 `agenteam session get` 读取。
+
 ## 3. Session metadata 的语义
 
 ### 3.1 配置快照

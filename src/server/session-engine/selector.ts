@@ -12,6 +12,7 @@ import {
   updateExternalRuntimeConfig,
 } from '../runtimes/external-session';
 import { prepareDesktopQuery } from './query-reminder';
+import { attachContinuationHandoff } from './continuation-handoff';
 import { memoryRefreshTracker, type MemoryRefreshObservation } from './memory-refresh';
 import { appendMemoryRefresh } from '../../shared/memoryRefresh';
 import { createBuiltinSessionEngine } from './builtin-adapter';
@@ -59,9 +60,10 @@ function queryFacade(engine:SessionEngine):SessionEngine {
     async sendDesktopMessage(request) {
       // A retry replays the notice stored with the original query.
       const send = async (observation?: MemoryRefreshObservation) => {
+        const withHandoff = await attachContinuationHandoff(request);
         const prepared = await prepareDesktopQuery(observation?.notice
-          ? { ...request, queryMemoryRefresh: observation.notice }
-          : request);
+          ? { ...withHandoff, queryMemoryRefresh: observation.notice }
+          : withHandoff);
         const result = await engine.sendDesktopMessage(prepared.request);
         return { ...result, ...(prepared.needsReselect ? { agentMentionsNeedReselect: true } : {}) };
       };

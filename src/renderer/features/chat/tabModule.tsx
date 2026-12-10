@@ -69,6 +69,13 @@ export interface ChatRenderBinding {
     initialMessage?: string,
     context?: import("../../../shared/agentMentions").QueryMentionContext,
   ) => Promise<boolean>;
+  onContinueSessionInTab: (
+    tabId: string,
+    sourceSessionId: string,
+    targetSessionId: string,
+    agentDir: string,
+    title: string,
+  ) => Promise<boolean>;
   onUpdateSessionId: (tabId: string, newSessionId: string, options?: AdoptMigratedSessionOptions) => Promise<boolean>;
   claimSessionOpeningTransition: (sessionId: string, ownerId: string) => (() => void) | null;
   onClearInitialMessage: (tabId: string) => void;
@@ -141,6 +148,9 @@ const ChatTabRenderer = memo(function ChatTabRenderer({
             onRenameSession={(title) => binding.onRenameSession(tab.id, title)}
             onForkSession={(sessionId, agentDir, title, initialMessage, context) =>
               binding.onForkSession(tab.id, sessionId, agentDir, title, initialMessage, context)
+            }
+            onContinueSessionInTab={(sourceSessionId, targetSessionId, agentDir, title) =>
+              binding.onContinueSessionInTab(tab.id, sourceSessionId, targetSessionId, agentDir, title)
             }
             sessionNotificationBadgeCounts={binding.sessionNotificationBadgeCounts}
             onOpenHistoryTag={binding.onOpenHistoryTag}
