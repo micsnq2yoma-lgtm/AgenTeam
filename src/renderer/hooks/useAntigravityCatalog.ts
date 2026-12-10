@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '@/api/apiFetch';
 import { runtimeModelCatalogPath } from '@/utils/runtimeModelCatalog';
 import {
-  evaluateAntigravityReadiness,
+  resolveAntigravityCatalogReadiness,
   type AntigravityReadinessState,
 } from '../../shared/antigravityModels';
 import type { RuntimeDetection, RuntimeModelInfo } from '../../shared/types/runtime';
@@ -63,7 +63,7 @@ async function defaultFetchAntigravityModels(
 }
 
 /**
- * Discovers the local official `agy` CLI readiness (4 canonical states) and
+ * Discovers the local official `agy` CLI readiness (canonical states) and
  * its folded 8-family model catalog for desktop surfaces (Chat, Launcher,
  * Settings → Providers).
  *
@@ -136,26 +136,32 @@ export function useAntigravityCatalog({
   const loading = shouldFetch && fetchState?.request !== request && models.length === 0;
   const error = shouldFetch && fetchState?.request === request && fetchState.status === 'error';
 
-  const readiness = useMemo<AntigravityReadinessState>(() => {
-    if (!installed) return 'not_installed';
-    if (protocolOutdated) return 'protocol_outdated';
-    if (models.length > 0) return 'ready';
-    if (loading) return 'ready';
-
-    const report = evaluateAntigravityReadiness({
-      installed: true,
+  const readiness = useMemo<AntigravityReadinessState>(
+    () => resolveAntigravityCatalogReadiness({
+      installed,
+      protocolOutdated,
+      modelCount: models.length,
+      loading,
+      // Only trust a failure that belongs to the current request; a stale
+      // error from a previous tab/refresh must not pin this catalogue.
+      fetchStatus: fetchState?.request === request ? fetchState.status : undefined,
+      fetchErrorText: fetchState?.request === request ? fetchState.errorText : undefined,
       binaryPath: detection?.path,
       version: detection?.version,
-      supportsProcessPerSession: true,
-      modelsExitCode: fetchState?.status === 'error' ? 1 : 0,
-      modelsStderr: fetchState?.errorText ?? '',
-      modelsOutput: '',
-    });
-    if (fetchState?.status === 'error') {
-      return report.state;
-    }
-    return models.length > 0 ? 'ready' : 'auth_required';
-  }, [detection?.path, detection?.version, fetchState?.errorText, fetchState?.status, installed, loading, models.length, protocolOutdated]);
+    }),
+    [
+      detection?.path,
+      detection?.version,
+      fetchState?.errorText,
+      fetchState?.request,
+      fetchState?.status,
+      installed,
+      loading,
+      models.length,
+      protocolOutdated,
+      request,
+    ],
+  );
 
   return {
     readiness,

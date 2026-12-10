@@ -3348,8 +3348,14 @@ async function main() {
           );
           return jsonResponse({ models });
         } catch (error) {
+          const failureKind = (error as { kind?: unknown } | null)?.kind;
           return jsonResponse(
-            { error: error instanceof Error ? error.message : 'Unknown error' },
+            {
+              error: error instanceof Error ? error.message : 'Unknown error',
+              ...(failureKind === 'auth_required' || failureKind === 'unavailable'
+                ? { code: failureKind }
+                : {}),
+            },
             500,
           );
         }

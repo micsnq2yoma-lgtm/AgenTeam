@@ -54,6 +54,10 @@ import {
   type RuntimeEnvPolicy,
   type RuntimeModelInfo,
 } from "../../shared/types/runtime";
+import {
+  classifyAntigravityModelProbeFailure,
+  type AntigravityModelProbeFailure,
+} from "../../shared/antigravityModels";
 import type { AskUserQuestionAnswers } from "../../shared/types/askUserQuestion";
 import { ensureShellPath } from "../utils/shell";
 import { normalizeImageMimeType } from "../utils/image-mime";
@@ -85,6 +89,23 @@ const rpcDeadline = (ms = 30_000) => ({
   cancellationSignal: AbortSignal.timeout(ms),
   stopWaitingOnCancel: true,
 });
+
+/**
+ * A failed `agy models` probe with a machine-readable failure class.
+ *
+ * `auth_required` is reserved for an actual authentication signal. Everything
+ * else (eligibility/location, proxy, timeout, empty output) is `unavailable`
+ * and must stay retryable — never presented to the user as "not signed in".
+ */
+export class AntigravityModelQueryError extends Error {
+  readonly kind: AntigravityModelProbeFailure['kind'];
+
+  constructor(kind: AntigravityModelProbeFailure['kind'], message: string) {
+    super(message);
+    this.name = "AntigravityModelQueryError";
+    this.kind = kind;
+  }
+}
 
 async function executable(policy?: RuntimeEnvPolicy) {
   await ensureShellPath();
@@ -122,8 +143,24 @@ async function queryCli(
     ]);
     abort.throwIfAborted();
     if (code !== 0) {
-      if (arg === "models" && /not authenticated|authentication required|not logged in|sign in|login required/i.test(stderr || output)) {
-        throw new Error("请在终端运行 agy 并完成登录，然后重试");
+      if (arg === "models") {
+        const failure = classifyAntigravityModelProbeFailure({
+          output,
+          stderr,
+          exitCode: code,
+        });
+        if (failure.kind === "auth_required") {
+          throw new AntigravityModelQueryError(
+            "auth_required",
+            "agy 未登录（not authenticated）：请在终端运行 agy 并完成登录，然后重试",
+          );
+        }
+        // Preserve the real reason (e.g. eligibility/location or a proxy
+        // refusal) so the UI can offer a retry instead of a Login button.
+        throw new AntigravityModelQueryError(
+          "unavailable",
+          `agy 模型目录获取失败：${failure.detail}`,
+        );
       }
       throw new Error("无法执行 agy " + arg);
     }
@@ -1231,10 +1268,20 @@ export class AntigravityRuntime implements AgentRuntime {
       options?.envPolicy,
       options?.signal,
     );
-    return output.split(/\r?\n/).flatMap((line) => {
+    const models = output.split(/\r?\n/).flatMap((line) => {
       const [value, displayName] = line.split("\t").map((part) => part.trim());
       return value && displayName ? [{ value, displayName }] : [];
     });
+    // An exit-0 probe with no parsable rows is a failed catalogue read, not a
+    // valid empty catalogue: caching and presenting it would look like an
+    // unauthenticated account.
+    if (models.length === 0) {
+      throw new AntigravityModelQueryError(
+        "unavailable",
+        "agy 模型目录返回为空：未解析到任何模型",
+      );
+    }
+    return models;
   }
   async startSession(options: SessionStartOptions, emit: UnifiedEventCallback) {
     const effectiveCwd = options.executionCwd || options.workspacePath;

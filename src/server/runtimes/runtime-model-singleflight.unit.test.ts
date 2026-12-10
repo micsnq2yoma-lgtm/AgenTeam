@@ -63,6 +63,23 @@ describe('runtime model query single-flight', () => {
     expect(queryer).not.toHaveBeenCalled();
   });
 
+  it('does not cache an empty catalogue (transient probe failure must retry)', async () => {
+    let clock = 1_000;
+    const queryer = vi.fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ value: 'gpt' }]);
+
+    await expect(queryRuntimeModelsSingleFlight('antigravity', queryer, 'system-cli', undefined, {
+      now: () => clock,
+    })).resolves.toEqual([]);
+    clock += 1_000;
+    await expect(queryRuntimeModelsSingleFlight('antigravity', queryer, 'system-cli', undefined, {
+      now: () => clock,
+    })).resolves.toEqual([{ value: 'gpt' }]);
+
+    expect(queryer).toHaveBeenCalledTimes(2);
+  });
+
   it('serves a fresh cached catalog without re-querying inside the TTL', async () => {
     let clock = 1_000;
     const queryer = vi.fn(async () => [{ value: 'gpt' }]);

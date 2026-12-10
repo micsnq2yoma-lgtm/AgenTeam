@@ -8643,7 +8643,11 @@ export async function queryRuntimeModels(
     return models;
   } catch (err) {
     if (!options.signal?.aborted) {
-      console.error(`[external-session] Failed to query models for ${runtimeType}:`,
+      const failureKind =
+        typeof (err as { kind?: unknown }).kind === 'string'
+          ? ` kind=${(err as { kind: string }).kind}`
+          : '';
+      console.error(`[external-session] Failed to query models for ${runtimeType}${failureKind}:`,
         runtimeType === 'antigravity' ? summarizeExternalRuntimeMessageForLog(err) : err);
     }
     if (options.throwOnError) throw err;

@@ -73,6 +73,14 @@ export const ANTIGRAVITY_READINESS_STATES = [
   'not_installed',
   'protocol_outdated',
   'auth_required',
+  /**
+   * Installed and authenticated (or unobservable), but the model catalogue
+   * could not be read — a timeout, proxy/egress refusal, eligibility or
+   * location check, or an unparseable/empty `agy models` response. NEVER
+   * report this as `auth_required`: doing so tells a signed-in user to log in
+   * again and hides the real, retryable failure.
+   */
+  'unavailable',
   'ready',
 ] as const;
 
@@ -565,8 +573,58 @@ export function isAntigravityAuthErrorText(text: string | null | undefined): boo
   return typeof text === 'string' && AUTH_REQUIRED_RE.test(text);
 }
 
+function firstAntigravityDiagnosticLine(text: string | null | undefined): string {
+  if (typeof text !== 'string') return '';
+  const line = text
+    .split(/\r?\n/)
+    .map(part => part.trim())
+    .find(part => part.length > 0 && !/^fetching available models\.\.\.$/i.test(part));
+  return line ? line.slice(0, 240) : '';
+}
+
+export interface AntigravityModelProbeFailure {
+  kind: 'auth_required' | 'unavailable';
+  /**
+   * First meaningful diagnostic line (never includes the model catalogue).
+   * Safe to show in logs and in the retry notice.
+   */
+  detail: string;
+}
+
+/**
+ * Classify a failed `agy models` probe.
+ *
+ * Only a real authentication signal may map to `auth_required`. Every other
+ * failure — eligibility/location refusal, proxy/egress block, timeout, or a
+ * positional/empty response — is retryable `unavailable`. Conflating the two
+ * is what told signed-in users to log in while chat kept working.
+ */
+export function classifyAntigravityModelProbeFailure(input: {
+  output?: string | null;
+  stderr?: string | null;
+  exitCode?: number | null;
+}): AntigravityModelProbeFailure {
+  const combined = [input.stderr ?? '', input.output ?? ''].join('\n');
+  const detail =
+    firstAntigravityDiagnosticLine(input.stderr)
+    || firstAntigravityDiagnosticLine(input.output);
+  if (isAntigravityAuthErrorText(combined)) {
+    return {
+      kind: 'auth_required',
+      detail: detail || 'not authenticated',
+    };
+  }
+  return {
+    kind: 'unavailable',
+    detail: detail || `agy models exited with code ${input.exitCode ?? 'unknown'}`,
+  };
+}
+
 /**
  * Evaluate non-invasive local `agy` readiness from probe outputs.
+ *
+ * The final fallback is deliberately `unavailable`, never `auth_required`:
+ * readiness may only report "not signed in" when the CLI said so.
  */
 export function evaluateAntigravityReadiness(probe: {
   installed: boolean;
@@ -599,17 +657,22 @@ export function evaluateAntigravityReadiness(probe: {
     };
   }
 
-  const combinedErr = [probe.modelsStderr ?? '', probe.modelsOutput ?? ''].join('\n');
-  if (
-    (probe.modelsExitCode !== undefined && probe.modelsExitCode !== null && probe.modelsExitCode !== 0)
-    && isAntigravityAuthErrorText(combinedErr)
-  ) {
+  const modelsFailed =
+    typeof probe.modelsExitCode === 'number' && probe.modelsExitCode !== 0;
+  if (modelsFailed) {
+    const failure = classifyAntigravityModelProbeFailure({
+      output: probe.modelsOutput,
+      stderr: probe.modelsStderr,
+      exitCode: probe.modelsExitCode,
+    });
     return {
-      state: 'auth_required',
+      state: failure.kind,
       ...(probe.binaryPath ? { binaryPath: probe.binaryPath } : {}),
       ...(probe.version ? { version: probe.version } : {}),
       supportsProcessPerSession: true,
-      reason: 'agy CLI is not authenticated',
+      reason: failure.kind === 'auth_required'
+        ? 'agy CLI is not authenticated'
+        : `agy models probe failed: ${failure.detail}`,
     };
   }
 
@@ -626,10 +689,50 @@ export function evaluateAntigravityReadiness(probe: {
   }
 
   return {
-    state: 'auth_required',
+    state: 'unavailable',
     ...(probe.binaryPath ? { binaryPath: probe.binaryPath } : {}),
     ...(probe.version ? { version: probe.version } : {}),
     supportsProcessPerSession: true,
-    reason: 'agy models did not return an authenticated catalog',
+    reason: 'agy models did not return a model catalog',
   };
+}
+
+export interface AntigravityCatalogReadinessSignals {
+  installed: boolean;
+  protocolOutdated?: boolean;
+  modelCount: number;
+  loading?: boolean;
+  /** Result of the catalogue fetch, when it belongs to the current request. */
+  fetchStatus?: 'ready' | 'error';
+  fetchErrorText?: string;
+  binaryPath?: string;
+  version?: string;
+}
+
+/**
+ * Derive the UI readiness from detection + catalogue fetch state.
+ *
+ * An empty successful catalogue is `unavailable` (retryable), not
+ * `auth_required`: an empty response carries no authentication evidence.
+ */
+export function resolveAntigravityCatalogReadiness(
+  signals: AntigravityCatalogReadinessSignals,
+): AntigravityReadinessState {
+  if (!signals.installed) return 'not_installed';
+  if (signals.protocolOutdated) return 'protocol_outdated';
+  if (signals.modelCount > 0) return 'ready';
+  // Avoid flashing a warning or Login CTA while the first query is in flight.
+  if (signals.loading) return 'ready';
+  if (signals.fetchStatus === 'error') {
+    return evaluateAntigravityReadiness({
+      installed: true,
+      binaryPath: signals.binaryPath,
+      version: signals.version,
+      supportsProcessPerSession: true,
+      modelsExitCode: 1,
+      modelsStderr: signals.fetchErrorText ?? '',
+      modelsOutput: '',
+    }).state;
+  }
+  return 'unavailable';
 }

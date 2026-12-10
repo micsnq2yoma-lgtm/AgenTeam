@@ -447,7 +447,8 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         });
       } else {
         const agyLoading = antigravityCatalog.loading && normalizedAgyModels.length === 0;
-        const agyError = antigravityCatalog.error && normalizedAgyModels.length === 0;
+        const agyError = (antigravityCatalog.error || antigravityCatalog.readiness === 'unavailable')
+          && normalizedAgyModels.length === 0;
         list.push({
           id: ANTIGRAVITY_CLI_PROVIDER_ID,
           name: 'Antigravity',

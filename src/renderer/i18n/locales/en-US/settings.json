@@ -330,6 +330,7 @@
       "notLoggedIn": "Not signed in",
       "login": "Sign in",
       "ready": "Ready",
+      "unavailable": "Model list unavailable",
       "refresh": "Refresh status"
     },
     "verifyPending": "Pending verification",

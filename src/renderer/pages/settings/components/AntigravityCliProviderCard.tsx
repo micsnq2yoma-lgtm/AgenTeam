@@ -112,6 +112,13 @@ export function AntigravityCliProviderCard({
             </>
           )}
 
+          {readiness === 'unavailable' && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-muted)]">
+              <span className="h-2 w-2 rounded-full bg-[var(--ink-subtle)]" aria-hidden="true" />
+              {t('providers.antigravityCli.unavailable')}
+            </span>
+          )}
+
           {readiness === 'ready' && (
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--success)]">
               <span className="h-2 w-2 rounded-full bg-[var(--success)]" aria-hidden="true" />
