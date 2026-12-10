@@ -18,9 +18,8 @@
     "openFolderFailed": "Failed to open containing folder.",
     "removeWorkspaceFolderFailed": "Team removed, but failed to clean up local folder.",
     "noProvider": "No available provider. Configure one in Settings first.",
-    "runtimeSwitchedByModel": "This model only runs on {{runtime}}, so {{runtime}} will run this message. Your saved choice is still {{preferred}}.",
-    "runtimeBackToPreferred": "Back to {{runtime}}, your saved Runtime.",
-    "runtimePinnedByModel": "Your saved Runtime is already {{preferred}}, but the selected model only runs on {{runtime}}. Pick another model to use {{preferred}}."
+    "runtimeSwitchedByModel": "This model runs on {{runtime}}. This message and your saved Runtime choice will use {{runtime}}.",
+    "runtimeBackToPreferred": "Back to {{runtime}}, your saved Runtime."
   },
   "dialogs": {
     "pickProjectFolder": "Choose working folder",

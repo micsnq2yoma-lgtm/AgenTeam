@@ -1,5 +1,9 @@
 import { ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID, CODEX_SUBSCRIPTION_PROVIDER_ID, type Provider } from './config-types';
-import { ANTIGRAVITY_CLI_PROVIDER_ID } from './executionTarget';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from './executionTarget';
 import { isRuntimeBackedProvider } from './providerExecution';
 import { resolveEffectiveRuntime, type RuntimeType, type RuntimeSource } from './types/runtime';
 
@@ -47,6 +51,58 @@ export function describeExecutionRuntime(
     return { runtime: 'codex', source: 'managed-provider' };
   }
   return { runtime: resolveEffectiveRuntime(preferredRuntime, undefined, undefined, provider?.id) };
+}
+
+/** The executor a Model Picker item belongs to. */
+export interface ModelPickerRuntimeIdentity {
+  /** Runtime that really executes the turn. */
+  runtime: RuntimeType;
+  /** How that Runtime is supplied: a CLI on PATH or the Managed Codex engine. */
+  source?: RuntimeSource;
+}
+
+/**
+ * Execution owner of one explicitly picked Model Picker item.
+ *
+ * The saved Runtime preference only decides which models the picker offers by
+ * default. Once a person picks an item, that item owns the turn: a CLI family
+ * runs on its CLI, `Codex (订阅)` runs on the Managed Codex engine, and every
+ * ordinary Product Provider runs on the Integrated Claude SDK. Callers use this
+ * to switch Runtime + Runtime source + Provider + model together instead of
+ * sending a Codex model to Antigravity (ACP `Unknown model ID`).
+ *
+ * Returns `undefined` only when there is no Provider to attribute.
+ */
+export function resolveModelPickerRuntimeIdentity(
+  providerId: string | null | undefined,
+  provider?: Provider,
+): ModelPickerRuntimeIdentity | undefined {
+  if (!providerId) return undefined;
+  if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+    return { runtime: 'antigravity', source: 'system-cli' };
+  }
+  if (providerId === SYSTEM_CODEX_PROVIDER_ID) {
+    return { runtime: 'codex', source: 'system-cli' };
+  }
+  if (providerId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+    return { runtime: 'claude-code', source: 'system-cli' };
+  }
+  if (providerId === CODEX_SUBSCRIPTION_PROVIDER_ID || (provider && isRuntimeBackedProvider(provider))) {
+    return { runtime: 'codex', source: 'managed-provider' };
+  }
+  return { runtime: 'builtin' };
+}
+
+/**
+ * The Runtime slot that stores this selection in Agent/Project configuration.
+ * A Managed Codex Provider keeps its historical `builtin` carrier; everything
+ * else is stored under the Runtime that executes it.
+ */
+export function carrierRuntimeForModelPickerIdentity(
+  identity: ModelPickerRuntimeIdentity | undefined,
+): RuntimeType | undefined {
+  if (!identity) return undefined;
+  return identity.source === 'managed-provider' ? 'builtin' : identity.runtime;
 }
 
 export function isProviderModelCompatibleWithRuntime(

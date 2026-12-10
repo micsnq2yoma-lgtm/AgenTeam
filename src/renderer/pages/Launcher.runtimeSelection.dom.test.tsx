@@ -39,6 +39,12 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}), e
 vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: vi.fn(async () => {}) }));
 vi.mock('@/hooks/useBrowserResourceReady', () => ({ useBrowserResourceReady: () => true }));
 vi.mock('@/api/persistInputOption', () => ({ persistInputOptionChange: mocks.persist }));
+// The Runtime selector writes through the Agent service directly (not the
+// useConfig hook), so the spy has to sit on the service module.
+vi.mock('@/config/services/agentConfigService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/config/services/agentConfigService')>()),
+  patchAgentConfig: mocks.patchAgentConfig,
+}));
 vi.mock('@/api/apiFetch', () => ({
   apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
   apiGetJson: mocks.apiGetJson,
@@ -72,7 +78,10 @@ function setup(agentExtra: Record<string, unknown> = {}, configExtra: Partial<Ap
     ...MANAGED_CODEX_PROVIDER,
     runtimeReady: true,
     primaryModel: 'gpt-codex-1',
-    models: [{ model: 'gpt-codex-1', modelName: 'Codex One', modelSeries: 'codex' }],
+    models: [
+      { model: 'gpt-codex-1', modelName: 'Codex One', modelSeries: 'codex' },
+      { model: 'gpt-6-astra', modelName: 'GPT 6 Astra', modelSeries: 'codex' },
+    ],
   } as Provider;
   mocks.providers = [deepseek, codex];
   mocks.projects = [{
@@ -145,21 +154,32 @@ describe('Launcher runtime display', () => {
     confirmReasoningEffortIfStaged();
   }
 
-  it('L1/L2: a Codex model shows the real executor with a single toast, keeps the saved preference, and returns on an ordinary model', async () => {
+  it('L1/L2: a Codex model shows the real executor with a single toast, persists the switch atomically, and returns on an ordinary model', async () => {
     renderLauncher();
     await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/);
     await pickCodexModel();
     expect(await findRuntimeTriggerInPicker(/Runtime: .*Codex/)).toBeInTheDocument();
-    expect(await screen.findByText(/only runs on .*Codex/)).toBeInTheDocument();
+    expect(await screen.findByText(/runs on .*Codex/)).toBeInTheDocument();
     expect(screen.queryByTestId('launcher-runtime-execution-note')).not.toBeInTheDocument(); // no persistent label: the selector itself shows the executor
     expect(mocks.patchAgentConfig).not.toHaveBeenCalled();
     expect(mocks.patchAgentProjectConfig).not.toHaveBeenCalled();
+    // The pick owns the executor: the Agent write carries the Managed Codex
+    // selection so a later read cannot fall back to the previous Runtime.
+    expect(mocks.persist.mock.calls.map(([args]) => args.fields)).toContainEqual(expect.objectContaining({
+      runtimeBackedProviderSelection: expect.objectContaining({ providerId: 'codex-sub', model: 'gpt-codex-1' }),
+    }));
 
     await pickDeepseekModel();
     expect(await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
     expect(await screen.findByText(/Back to .*your saved Runtime/)).toBeInTheDocument();
     expect(screen.queryByTestId('launcher-runtime-execution-note')).not.toBeInTheDocument();
     expect(mocks.patchAgentConfig).not.toHaveBeenCalled();
+    // Returning to an ordinary Provider switches the saved Runtime back to the
+    // Integrated one in the same atomic write.
+    expect(mocks.persist.mock.calls.map(([args]) => args.fields)).toContainEqual(expect.objectContaining({
+      executionRuntime: { runtime: 'builtin' },
+      builtinSelection: { providerId: 'deepseek', model: expect.any(String) },
+    }));
   });
 
   it('the runtime menu keeps marking the SAVED runtime while a Codex model shows Managed Codex on the button', async () => {
@@ -175,17 +195,19 @@ describe('Launcher runtime display', () => {
     expect(marked[0]).not.toMatch(/Codex/);
   });
 
-  it('L4: clicking the saved runtime while a model pins another executor explains it and rewrites nothing', async () => {
+  it('L4: the Runtime selector is authoritative — choosing the saved Runtime clears the model that chose another executor', async () => {
     renderLauncher();
     await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/);
     await pickCodexModel();
-    await screen.findByText(/only runs on .*Codex/);
+    await screen.findByText(/runs on .*Codex/);
+    mocks.persist.mockClear();
     fireEvent.click(await findRuntimeTriggerInPicker(/Runtime: .*Codex/));
-    const items = await screen.findAllByText(/Claude Agent SDK/);
-    fireEvent.click(items[items.length - 1]);
-    expect(await screen.findByText(/already Claude Agent SDK|already .*Claude Agent SDK/)).toBeInTheDocument();
-    expect(mocks.patchAgentConfig).not.toHaveBeenCalled();
-    expect(mocks.patchAgentProjectConfig).not.toHaveBeenCalled();
+    const runtimeMenu = document.querySelector('[data-runtime-selector-menu]') as HTMLElement;
+    fireEvent.click(within(runtimeMenu).getByRole('button', { name: /Claude Agent SDK/ }));
+    await vi.waitFor(() => expect(mocks.patchAgentConfig).toHaveBeenCalledWith('agent-1', { runtime: 'builtin' }));
+    // The Managed Codex model is dropped, so the picker re-seeds from the chosen Runtime.
+    expect(await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
+    expect(mocks.persist).not.toHaveBeenCalled();
   });
 
   it('L8: an external CLI preference is displayed as saved', async () => {
@@ -529,5 +551,77 @@ describe('Launcher runtime display', () => {
     // 3. Switch to DeepSeek -> header returns to AgenTeam (Claude Agent SDK)
     await pickDeepseekModel();
     expect(await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
+  });
+
+  // Production regression: an Agent saved on Antigravity picked `Codex (订阅) →
+  // GPT-6-Astra`; the button showed `GPT 6 Astra` but the launch still sent
+  // `runtimeModel: 'gpt-6-astra'` to Antigravity (ACP -32602 Unknown model ID).
+  it('default Antigravity empty session → pick Codex (订阅) GPT-6-Astra → the message is born on Managed Codex, never Antigravity', async () => {
+    const onLaunchProject = vi.fn();
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'cmd_detect_runtimes') {
+        return { ...detections, antigravity: { installed: true, version: '1.0.0' } };
+      }
+      if (command === 'cmd_kb_list') return [];
+      return undefined;
+    });
+    setup({
+      runtime: 'antigravity',
+      runtimePreference: { family: 'external', id: 'antigravity' },
+      providerId: undefined,
+      model: undefined,
+    });
+
+    renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+    expect(await findRuntimeTriggerInPicker(/Runtime: Antigravity CLI/)).toBeInTheDocument();
+
+    await openModelPickerIfClosed();
+    fireEvent.click(await screen.findByRole('button', { name: 'Codex (订阅)' }));
+    fireEvent.click(await screen.findByText('GPT 6 Astra'));
+    confirmReasoningEffortIfStaged();
+    expect(await screen.findByText('GPT 6 Astra')).toBeInTheDocument();
+
+    const textarea = await screen.findByRole('textbox');
+    fireEvent.change(textarea, { target: { value: 'run astra' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+
+    await vi.waitFor(() => expect(onLaunchProject).toHaveBeenCalledTimes(1));
+    const initialMessage = onLaunchProject.mock.calls[0]?.[1];
+    // The split state must be impossible: no systemCliRuntime (Antigravity) may
+    // ride along with a Codex model id.
+    expect(initialMessage?.systemCliRuntime).toBeUndefined();
+    expect(initialMessage?.providerExecutionIdentity).toEqual(expect.objectContaining({
+      kind: 'runtime-backed-provider',
+      providerId: 'codex-sub',
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      model: 'gpt-6-astra',
+    }));
+    expect(initialMessage?.runtimeModel).toBe('gpt-6-astra');
+    expect(initialMessage?.builtinSelection).toBeUndefined();
+
+    // The pick also rewrote the Agent defaults atomically, so the next empty
+    // session cannot fall back to Antigravity.
+    expect(mocks.persist.mock.calls.map(([args]) => args.fields)).toContainEqual(expect.objectContaining({
+      runtimeBackedProviderSelection: expect.objectContaining({ providerId: 'codex-sub', model: 'gpt-6-astra' }),
+    }));
+  });
+
+  it('lets an Antigravity-saved Agent switch Runtime through the picker-header selector', async () => {
+    setup({
+      runtime: 'antigravity',
+      runtimePreference: { family: 'external', id: 'antigravity' },
+      providerId: undefined,
+      model: undefined,
+    });
+    renderLauncher();
+    fireEvent.click(await findRuntimeTriggerInPicker(/Runtime: Antigravity CLI/));
+    const runtimeMenu = document.querySelector('[data-runtime-selector-menu]') as HTMLElement;
+    fireEvent.click(within(runtimeMenu).getByRole('button', { name: /Claude Code/ }));
+    await vi.waitFor(() => expect(mocks.patchAgentConfig).toHaveBeenCalledWith('agent-1', { runtime: 'claude-code' }));
   });
 });
