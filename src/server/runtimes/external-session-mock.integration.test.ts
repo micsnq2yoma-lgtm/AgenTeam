@@ -7926,6 +7926,46 @@ describe('external SessionEngine with fake runtime', () => {
     ).toHaveLength(1);
   });
 
+  it.each(['claude-code', 'codex'] as const)(
+    'auto-approves %s cron permission requests without surfacing a card',
+    async runtimeType => {
+      const harness = await createHarness(
+        [{ kind: 'permission', requestId: 'cron-perm', textAfterAllow: 'cron continued' }],
+        { runtimeType },
+      );
+      broadcastEvents.length = 0;
+      const result = await runInjectedTurn(harness, {
+        prompt: 'cron brief needs a shell command',
+        sessionId: `session-cron-permission-${runtimeType}`,
+        workspacePath: join(harness.home, 'workspace'),
+        scenario: {
+          type: 'cron',
+          taskId: `cron-permission-${runtimeType}`,
+          intervalMinutes: 5,
+          aiCanExit: true,
+        },
+        permissionMode:
+          runtimeType === 'claude-code' ? 'bypassPermissions' : 'no-restrictions',
+        timeoutMs: 2_000,
+        pollMs: 10,
+      });
+
+      expect(result).toMatchObject({ success: true });
+      expect(harness.runtime.permissionResponses).toEqual([
+        { requestId: 'cron-perm', decision: 'allow_once', reason: undefined },
+      ]);
+      expect(
+        harness.engine.getStreamReplaySnapshot().pendingInteractiveRequests,
+      ).toHaveLength(0);
+      expect(
+        broadcastEvents.some(event => event.event === 'permission:request'),
+      ).toBe(false);
+      expect(
+        (await harness.engine.getLatestAssistantResult()).latestResult,
+      ).toBe('cron continued');
+    },
+  );
+
 
   it('holds one Session mutation lease across reset so rewind and fork cannot race the rebind', async () => {
     const harness = await createHarness(

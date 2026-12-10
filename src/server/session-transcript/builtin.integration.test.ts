@@ -2037,6 +2037,31 @@ it('keeps constrained permissions per request through replay, approval, cascade 
   await aborted;
 });
 
+it('auto-approves builtin cron tool calls without a card but keeps interactive approvals', async () => {
+  const options = await startSdkContractSession();
+  const { configState } = await import('../builtin-session/config');
+  configState.currentPermissionMode = 'custom';
+  const call = (toolUseID: string) => options.canUseTool!('Bash', {
+    command: 'node brief.mjs mark-delivered',
+  }, { signal: new AbortController().signal, toolUseID, requestId: toolUseID });
+  const pending = () => agent.getPendingInteractiveRequests()
+    .filter(row => row.type === 'permission:request');
+
+  await agent.setInteractionScenario({
+    type: 'cron', taskId: 'cron-permission', intervalMinutes: 5, aiCanExit: true,
+  });
+  await expect(call('cron')).resolves.toMatchObject({ behavior: 'allow' });
+  expect(pending()).toHaveLength(0);
+
+  // A normal desktop turn still asks the human.
+  await agent.setInteractionScenario({ type: 'desktop' });
+  const interactive = call('desktop');
+  await vi.waitFor(() => expect(pending()).toHaveLength(1));
+  const request = pending()[0].data as { requestId: string };
+  expect(agent.handlePermissionResponse(request.requestId, 'deny')).toBe(true);
+  await expect(interactive).resolves.toMatchObject({ behavior: 'deny' });
+});
+
 it('checks context MCP provenance in foreground, bypass hooks and background grants', async () => {
   const options = await startSdkContractSession();
   const { configState } = await import('../builtin-session/config');

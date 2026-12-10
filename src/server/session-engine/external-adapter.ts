@@ -689,8 +689,8 @@ export function createExternalSessionEngine(): SessionEngine {
         sessionId: request.sessionId,
         permissionMode: resolveScheduledTurnPermissionMode(
           'cron',
-          operation.permissionMode,
-          runtimeConfig?.permissionMode,
+          operation.permissionMode ?? operation.runtimeConfig?.permissionMode,
+          undefined,
           runtime,
         ),
         model: runtimeConfigModel(runtimeConfig, runtime),
