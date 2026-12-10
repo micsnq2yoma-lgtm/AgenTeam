@@ -178,6 +178,34 @@ export function DefaultModelSetting({
           ),
           models: [],
         });
+      } else if (antigravityCatalog.readiness === 'unavailable') {
+        // The CLI is installed (and may be signed in) but the catalogue could
+        // not be read. Offer a retry instead of a misleading Login action.
+        result.push({
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          iconVendorHint: 'antigravity',
+          hasWarning: true,
+          notice: (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+                {tChat('input.runtimeModelCatalogFailed')}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  antigravityCatalog.refresh();
+                }}
+                className="shrink-0 text-[var(--accent)] hover:underline"
+              >
+                {tChat('input.refreshModelCatalog')}
+              </button>
+            </div>
+          ),
+          models: [],
+        });
       } else if (antigravityCatalog.readiness === 'ready') {
         const agyLoading = antigravityCatalog.loading && antigravityModels.length === 0;
         const agyError = antigravityCatalog.error && antigravityModels.length === 0;

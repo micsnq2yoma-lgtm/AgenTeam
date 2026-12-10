@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import {
   antigravityFamiliesToRuntimeModels,
+  classifyAntigravityModelProbeFailure,
   evaluateAntigravityReadiness,
   foldAntigravityModels,
   isAntigravityAuthErrorText,
   parseAcpConfigModelSelection,
   parseAgyModelsOutput,
   resolveAcpModelSelection,
+  resolveAntigravityCatalogReadiness,
   splitAntigravityModelSlug,
   type AcpConfigOption,
 } from './antigravityModels';
@@ -290,5 +292,109 @@ describe('antigravityModels (Phase 0 PoC-4 contract)', () => {
       version: '1.5.25',
       supportsProcessPerSession: true,
     });
+  });
+
+  it('classifies non-auth probe failures as unavailable, never auth_required', () => {
+    // Exact live failure observed on 2026-12-10 while the CLI itself could
+    // chat normally over ACP.
+    const eligibility = evaluateAntigravityReadiness({
+      installed: true,
+      binaryPath: 'C:/agy.exe',
+      version: '1.5.28',
+      acpHelpOutput: 'Usage: agy acp --process-per-session --stdio',
+      modelsExitCode: 1,
+      modelsStderr:
+        'Fetching available models...\nError: Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.',
+    });
+    expect(eligibility.state).toBe('unavailable');
+    expect(eligibility.reason).toContain('Eligibility check failed');
+    expect(eligibility.reason).not.toContain('authenticated');
+
+    // Timeouts / proxy refusals / opaque failures follow the same path.
+    expect(evaluateAntigravityReadiness({
+      installed: true,
+      supportsProcessPerSession: true,
+      modelsExitCode: 1,
+      modelsStderr: 'fetch failed: proxy connect ECONNREFUSED',
+    }).state).toBe('unavailable');
+    expect(evaluateAntigravityReadiness({
+      installed: true,
+      supportsProcessPerSession: true,
+      modelsExitCode: 1,
+    }).state).toBe('unavailable');
+
+    // No exit status and no parsable catalogue is unavailable as well.
+    expect(evaluateAntigravityReadiness({
+      installed: true,
+      supportsProcessPerSession: true,
+      modelsOutput: '',
+    }).state).toBe('unavailable');
+  });
+
+  it('classifies probe failure text without mistaking proxy auth for agy auth', () => {
+    expect(classifyAntigravityModelProbeFailure({
+      exitCode: 1,
+      stderr: 'Not authenticated. Please run agy login.',
+    })).toEqual({ kind: 'auth_required', detail: 'Not authenticated. Please run agy login.' });
+
+    expect(classifyAntigravityModelProbeFailure({
+      exitCode: 1,
+      stderr: 'Error: Eligibility check failed: not available in your location.',
+    })).toEqual({
+      kind: 'unavailable',
+      detail: 'Error: Eligibility check failed: not available in your location.',
+    });
+
+    expect(classifyAntigravityModelProbeFailure({
+      exitCode: 1,
+      stderr: '',
+      output: '',
+    })).toEqual({ kind: 'unavailable', detail: 'agy models exited with code 1' });
+  });
+
+  it('derives catalogue readiness: empty or failed catalogs are unavailable, not auth_required', () => {
+    const base = { installed: true, binaryPath: 'C:/agy.exe', version: '1.5.28' };
+
+    expect(resolveAntigravityCatalogReadiness({
+      ...base,
+      modelCount: 0,
+      fetchStatus: 'error',
+      fetchErrorText: 'agy 模型目录获取失败：Error: Eligibility check failed: not available in your location.',
+    })).toBe('unavailable');
+
+    expect(resolveAntigravityCatalogReadiness({
+      ...base,
+      modelCount: 0,
+      fetchStatus: 'error',
+      fetchErrorText: 'agy 未登录（not authenticated）：请在终端运行 agy 并完成登录，然后重试',
+    })).toBe('auth_required');
+
+    expect(resolveAntigravityCatalogReadiness({
+      ...base,
+      modelCount: 0,
+      fetchStatus: 'ready',
+    })).toBe('unavailable');
+
+    expect(resolveAntigravityCatalogReadiness({
+      ...base,
+      modelCount: 0,
+      loading: true,
+    })).toBe('ready');
+
+    expect(resolveAntigravityCatalogReadiness({
+      ...base,
+      modelCount: 3,
+    })).toBe('ready');
+
+    expect(resolveAntigravityCatalogReadiness({
+      installed: false,
+      modelCount: 0,
+    })).toBe('not_installed');
+
+    expect(resolveAntigravityCatalogReadiness({
+      ...base,
+      protocolOutdated: true,
+      modelCount: 0,
+    })).toBe('protocol_outdated');
   });
 });

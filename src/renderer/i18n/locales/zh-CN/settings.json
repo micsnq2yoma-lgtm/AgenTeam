@@ -330,6 +330,7 @@
       "notLoggedIn": "未登录",
       "login": "登录",
       "ready": "已就绪",
+      "unavailable": "模型列表不可用",
       "refresh": "刷新状态"
     },
     "verifyPending": "待验证",

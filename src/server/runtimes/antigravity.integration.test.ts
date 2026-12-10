@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as subprocess from "../utils/subprocess";
 import type { UnifiedEvent } from "./types";
 import {
+  AntigravityModelQueryError,
   AntigravityRuntime,
   buildAntigravitySpawnArgs,
   FORBIDDEN_ANTIGRAVITY_CLI_FLAGS,
@@ -213,6 +214,48 @@ it("gives native model discovery 30 seconds", async () => {
     originalSpawn([process.execPath, "-e", "console.log('model-id\\tNative Model')"], options));
   expect(await runtime.queryModels()).toEqual([{ value: "model-id", displayName: "Native Model" }]);
   expect(timeout).toHaveBeenCalledWith(30_000);
+});
+
+/**
+ * Reproduces the 2026-12-10 production defect: the CLI was signed in and could
+ * chat over ACP, but `agy models` failed an eligibility/location check. That
+ * failure must stay retryable `unavailable` — never `auth_required`.
+ */
+it("reports an eligibility failure from agy models as retryable unavailable", async () => {
+  vi.spyOn(subprocess, "spawn").mockImplementation((_argv, options) =>
+    originalSpawn([process.execPath, "-e", [
+      "console.error('Fetching available models...')",
+      "console.error('Error: Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.')",
+      "process.exitCode = 1",
+    ].join(";")], options));
+
+  const failure = await runtime.queryModels().catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AntigravityModelQueryError);
+  expect((failure as AntigravityModelQueryError).kind).toBe("unavailable");
+  expect((failure as Error).message).toContain("Eligibility check failed");
+  expect((failure as Error).message).not.toContain("未登录");
+});
+
+it("still reports a real authentication failure from agy models as auth_required", async () => {
+  vi.spyOn(subprocess, "spawn").mockImplementation((_argv, options) =>
+    originalSpawn([process.execPath, "-e", [
+      "console.error('Not authenticated. Please run agy login.')",
+      "process.exitCode = 1",
+    ].join(";")], options));
+
+  const failure = await runtime.queryModels().catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AntigravityModelQueryError);
+  expect((failure as AntigravityModelQueryError).kind).toBe("auth_required");
+  expect((failure as Error).message).toContain("未登录");
+});
+
+it("treats an exit-0 agy models probe with no parsable rows as unavailable", async () => {
+  vi.spyOn(subprocess, "spawn").mockImplementation((_argv, options) =>
+    originalSpawn([process.execPath, "-e", "console.log('Fetching available models...')"], options));
+
+  const failure = await runtime.queryModels().catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AntigravityModelQueryError);
+  expect((failure as AntigravityModelQueryError).kind).toBe("unavailable");
 });
 
 it("projects real ACP command fields and replaces cumulative output without splitting root text", async () => {

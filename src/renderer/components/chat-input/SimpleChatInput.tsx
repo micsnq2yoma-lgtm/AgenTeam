@@ -2581,7 +2581,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     }
                   }
 
-                  // Official local Antigravity CLI group (strictly 4 minimal readiness states).
+                  // Official local Antigravity CLI group (minimal readiness states).
                   const effectiveAgyCatalog = antigravityCatalog;
                   if (effectiveAgyCatalog && effectiveAgyCatalog.readiness !== 'not_installed') {
                     if (effectiveAgyCatalog.readiness === 'protocol_outdated') {
@@ -2649,7 +2649,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                       });
                     } else {
                       const agyLoading = effectiveAgyCatalog.loading && antigravityModelsNormalized.length === 0;
-                      const agyError = effectiveAgyCatalog.error && antigravityModelsNormalized.length === 0;
+                      // `unavailable` means the catalogue could not be read
+                      // (eligibility/proxy/timeout) — retry, never Login.
+                      const agyError = (effectiveAgyCatalog.error || effectiveAgyCatalog.readiness === 'unavailable')
+                        && antigravityModelsNormalized.length === 0;
                       groups.push({
                         id: ANTIGRAVITY_CLI_PROVIDER_ID,
                         name: 'Antigravity',

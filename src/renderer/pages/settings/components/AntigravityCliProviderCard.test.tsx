@@ -52,6 +52,20 @@ describe('AntigravityCliProviderCard', () => {
     expect(onAction).toHaveBeenCalledWith('login');
   });
 
+  it('renders an unavailable badge without a Login action when the catalogue cannot be read', () => {
+    const onAction = vi.fn();
+    render(
+      <AntigravityCliProviderCard
+        catalog={{ readiness: 'unavailable', models: [], version: '1.5.28' }}
+        onRefresh={vi.fn()}
+        onAction={onAction}
+      />,
+    );
+    expect(screen.getByText('模型列表不可用')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument();
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
   it('renders ready state with folded family names and refresh trigger', () => {
     const onRefresh = vi.fn();
     render(
