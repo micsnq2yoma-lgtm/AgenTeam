@@ -88,6 +88,33 @@ describe('persistInputOptionChange — disk write fanout', () => {
     expect(m.pushMcpToSidecar).toHaveBeenCalled();
   });
 
+  it('forwards the initiating conversation origin to the Agent default writer', async () => {
+    const m = makeMocks();
+    await persistInputOptionChange({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+      // Employee B's conversation under a shared Team Agent: the write still
+      // lands on the Agent defaults, but Rust must know who initiated it so
+      // the leader's IM Channel does not announce B's model switch.
+      originSessionId: 'session-b',
+      originEmployeeId: 'emp-b',
+      isExternalRuntime: false,
+      fields: { reasoningEffort: 'max' },
+      snapshotWriteMode: 'disabled',
+      patchProject: m.patchProject,
+      patchAgentConfig: m.patchAgentConfig,
+      patchAgentProjectConfig: m.patchAgentProjectConfig,
+    });
+
+    expect(m.patchAgentProjectConfig).not.toHaveBeenCalled();
+    expect(m.patchProject).not.toHaveBeenCalled();
+    expect(m.patchAgentConfig).toHaveBeenCalledWith(
+      'agent-1',
+      { reasoningEffort: 'max' },
+      { originSessionId: 'session-b', originEmployeeId: 'emp-b' },
+    );
+  });
+
   it('required snapshot mode stops before project/agent writes when the session snapshot fails', async () => {
     const m = makeMocks();
     m.patchSnapshot.mockRejectedValue(new Error('session not materialized'));

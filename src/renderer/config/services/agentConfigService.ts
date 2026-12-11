@@ -667,11 +667,26 @@ function restoreAgentFieldsIfUnchanged(
   return { agent: restored as unknown as AgentConfig, complete };
 }
 
+/**
+ * The conversation that initiated an Agent-default write. Forwarded to Rust
+ * only for live projection; it gates IM default-change notices so a shared
+ * Team Agent's other employees cannot notify a bound Channel (see
+ * `AgentConfigPatch.originSessionId`).
+ */
+export interface AgentConfigWriteOrigin {
+  originSessionId?: string;
+  originEmployeeId?: string;
+}
+
+type AgentConfigLivePatchOptions = {
+  memoryAutoUpdateReconcileFailure?: 'defer' | 'throw';
+} & AgentConfigWriteOrigin;
+
 async function projectLiveAgentConfigPatch(
   agentId: string,
   _patch: Partial<Omit<AgentConfig, 'id'>>,
   result: AgentConfigDiskPatchResult,
-  options: { memoryAutoUpdateReconcileFailure?: 'defer' | 'throw' },
+  options: AgentConfigLivePatchOptions,
 ): Promise<void> {
   if (result.updated) {
     // Live projection deliberately happens after every disk-intent lock has
@@ -682,6 +697,10 @@ async function projectLiveAgentConfigPatch(
       result.effectivePatch,
       result.resolvedMcpJson,
       options.memoryAutoUpdateReconcileFailure ?? 'defer',
+      {
+        originSessionId: options.originSessionId,
+        originEmployeeId: options.originEmployeeId,
+      },
     );
   }
 }
@@ -695,7 +714,7 @@ async function persistAgentProjectIntent(
   agentId: string,
   agentPatch: AgentConfigMutation,
   resolveTarget: () => Promise<AgentProjectMirrorTarget | undefined>,
-  options: { memoryAutoUpdateReconcileFailure?: 'defer' | 'throw' },
+  options: AgentConfigLivePatchOptions,
   notificationSource: 'patchAgentConfig' | 'patchAgentProjectConfig',
 ): Promise<AgentConfig | undefined> {
   let result: AgentConfigDiskPatchResult | undefined;
@@ -770,7 +789,7 @@ async function persistAgentProjectIntent(
 export async function patchAgentConfig(
   agentId: string,
   patch: AgentConfigMutation,
-  options: { memoryAutoUpdateReconcileFailure?: 'defer' | 'throw' } = {},
+  options: AgentConfigLivePatchOptions = {},
 ): Promise<AgentConfig | undefined> {
   const mirrorsProject = touchesProjectMirroredAgentField(patch);
   if (!mirrorsProject && patch.knowledgeBaseIds === undefined) {
@@ -850,7 +869,7 @@ export async function patchAgentProjectConfig(
   agentPatch: AgentConfigMutation,
   projectId: string,
   projectPatch: Partial<Omit<Project, 'id'>>,
-  options: { memoryAutoUpdateReconcileFailure?: 'defer' | 'throw' } = {},
+  options: AgentConfigLivePatchOptions = {},
 ): Promise<AgentConfig | undefined> {
   return persistAgentProjectIntent(
     agentId,
@@ -1033,6 +1052,7 @@ async function syncAgentRuntime(
   patch: Partial<Omit<AgentConfig, 'id'>>,
   preResolvedMcpJson?: string,
   failureMode: 'defer' | 'throw' = 'defer',
+  origin?: AgentConfigWriteOrigin,
 ): Promise<void> {
   const { isTauriEnvironment } = await import('@/utils/browserMock');
   if (!isTauriEnvironment()) return;
@@ -1099,6 +1119,16 @@ async function syncAgentRuntime(
   }
 
   if (!hasRuntimeChanges) return;
+
+  // Notification-scope metadata, never a persisted Agent field. Rust uses it
+  // to decide whether the Channel bound to this Agent may announce the
+  // default change; unscoped writes keep the broadcast semantics.
+  if (origin?.originSessionId) {
+    runtimePatch.originSessionId = origin.originSessionId;
+  }
+  if (origin?.originEmployeeId) {
+    runtimePatch.originEmployeeId = origin.originEmployeeId;
+  }
 
   try {
     const { invoke } = await import('@tauri-apps/api/core');

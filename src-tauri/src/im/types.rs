@@ -1817,11 +1817,42 @@ pub struct AgentConfigPatch {
     pub memory_evolution_config_json: Option<String>,
     pub channels: Option<Vec<ChannelConfigRust>>,
     pub setup_completed: Option<bool>,
+    /// IM notification scope metadata. Never persisted or projected into the
+    /// Agent record: it only tells `reload_agent_config_from_disk` which
+    /// conversation initiated this write.
+    ///
+    /// Every conversation of a Team Agent writes the same Agent defaults, so
+    /// the default-change notice must be addressed to the Channel whose bound
+    /// employee/session owns the change. Unscoped writes (Agent settings, CLI
+    /// `agenteam agent set`) leave both fields absent and keep the historical
+    /// broadcast semantics.
+    pub origin_session_id: Option<String>,
+    pub origin_employee_id: Option<String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_config_patch_reads_notification_scope_origin_from_camel_case() {
+        let patch: AgentConfigPatch = serde_json::from_value(serde_json::json!({
+            "model": "next",
+            "originSessionId": "session-b",
+            "originEmployeeId": "emp-b",
+        }))
+        .unwrap();
+        assert_eq!(patch.origin_session_id.as_deref(), Some("session-b"));
+        assert_eq!(patch.origin_employee_id.as_deref(), Some("emp-b"));
+    }
+
+    #[test]
+    fn agent_config_patch_leaves_notification_scope_absent_for_unscoped_writes() {
+        let patch: AgentConfigPatch =
+            serde_json::from_value(serde_json::json!({ "model": "next" })).unwrap();
+        assert!(patch.origin_session_id.is_none());
+        assert!(patch.origin_employee_id.is_none());
+    }
 
     #[test]
     fn buffered_openclaw_reply_identity_is_process_scoped() {
