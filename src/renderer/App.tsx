@@ -2100,11 +2100,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             return false;
           }
         } else {
-          // Prepare a system-CLI Antigravity session when either:
-          // (a) Launcher explicitly launched with Antigravity (`systemCliRuntime: 'antigravity'`)
-          //     on an agent whose saved runtime is still `builtin`, or
-          // (b) No explicit execution selection was supplied and the inherited app
-          //     `defaultModelSelection` targets `antigravity-cli` while `agy` is installed.
+          // Prepare a real Session before ensureSessionSidecar whenever the launch
+          // targets a different Runtime than the Agent's persisted default:
+          // (a) explicit external CLI launch (`antigravity` / `claude-code` / `codex`)
+          //     on an Agent whose saved runtime differs,
+          // (b) explicit builtin Provider selection (`builtinSelection`) on an Agent
+          //     whose saved runtime is external (e.g. `antigravity` → DeepSeek), or
+          // (c) inherited app `defaultModelSelection` targeting `antigravity-cli`
+          //     while `agy` is installed on a `builtin` Agent.
           const resolvedAgentBirthRuntime = resolveEffectiveRuntime(
             agentForLaunchBirth?.runtime,
             agentForLaunchBirth?.runtimePreference,
@@ -2121,13 +2124,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                   project.model,
                 )
               : undefined;
-          let antigravityBirthModel: string | undefined;
-          let antigravityBirthFromConfig = false;
+          let targetCliBirthRuntime: 'antigravity' | 'claude-code' | 'codex' | undefined;
+          let targetCliBirthModel: string | undefined;
           if (
-            initialMessage?.systemCliRuntime === 'antigravity' &&
-            resolvedAgentBirthRuntime !== 'antigravity'
+            initialMessage?.systemCliRuntime &&
+            resolvedAgentBirthRuntime !== initialMessage.systemCliRuntime
           ) {
-            antigravityBirthModel = normalizeStringSetting(initialMessage.runtimeModel);
+            targetCliBirthRuntime = initialMessage.systemCliRuntime;
+            targetCliBirthModel = normalizeStringSetting(initialMessage.runtimeModel);
           } else if (
             inheritedDefaultSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID &&
             resolvedAgentBirthRuntime === 'builtin'
@@ -2138,18 +2142,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                 detections?.antigravity?.installed &&
                 detections.antigravity.reason !== 'protocol-mismatch'
               ) {
-                antigravityBirthModel = inheritedDefaultSelection.model;
-                antigravityBirthFromConfig = true;
+                targetCliBirthRuntime = 'antigravity';
+                targetCliBirthModel = inheritedDefaultSelection.model;
               }
             } catch {
               // Fall back cleanly to builtin when runtime detection is unavailable.
             }
           }
-          if (
-            (initialMessage?.systemCliRuntime === 'antigravity' &&
-              resolvedAgentBirthRuntime !== 'antigravity') ||
-            antigravityBirthFromConfig
-          ) {
+          if (targetCliBirthRuntime) {
             try {
               const rawPermissionMode =
                 initialMessage?.permissionMode ??
@@ -2159,20 +2159,20 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                   agent: agentForLaunchBirth,
                   defaultPermissionMode: configForLaunchBirth?.defaultPermissionMode,
                 });
-              const mappedAntigravityPermission =
-                mapPermissionModeAcrossRuntimes(rawPermissionMode, 'antigravity') ??
+              const mappedCliPermission =
+                mapPermissionModeAcrossRuntimes(rawPermissionMode, targetCliBirthRuntime) ??
                 getDefaultNewSessionPermissionMode(
-                  'antigravity',
+                  targetCliBirthRuntime,
                   configForLaunchBirth?.defaultPermissionMode,
                 );
               const prepared = await createSession(
                 project.path,
-                'antigravity',
+                targetCliBirthRuntime,
                 {
                   runtimeSource: 'system-cli',
-                  ...(antigravityBirthModel ? { model: antigravityBirthModel } : {}),
-                  ...(mappedAntigravityPermission
-                    ? { permissionMode: mappedAntigravityPermission }
+                  ...(targetCliBirthModel ? { model: targetCliBirthModel } : {}),
+                  ...(mappedCliPermission
+                    ? { permissionMode: mappedCliPermission }
                     : {}),
                   ...(initialMessage?.reasoningEffort
                     ? { reasoningEffort: initialMessage.reasoningEffort }
@@ -2207,7 +2207,72 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
               );
               effectiveSessionId = prepared.id;
             } catch (err) {
-              console.error('[App] Failed to prepare Antigravity session:', err);
+              console.error(`[App] Failed to prepare ${targetCliBirthRuntime} session:`, err);
+            }
+          } else if (
+            (initialMessage?.builtinSelection || sessionBirthHint?.builtinSelection) &&
+            resolvedAgentBirthRuntime !== 'builtin'
+          ) {
+            try {
+              const builtinSel =
+                initialMessage?.builtinSelection ?? sessionBirthHint?.builtinSelection;
+              const rawPermissionMode =
+                initialMessage?.permissionMode ??
+                sessionBirthHint?.permissionMode ??
+                resolveInitialPermissionMode({
+                  project,
+                  agent: agentForLaunchBirth,
+                  defaultPermissionMode: configForLaunchBirth?.defaultPermissionMode,
+                });
+              const mappedBuiltinPermission =
+                mapPermissionModeAcrossRuntimes(rawPermissionMode, 'builtin') ??
+                getDefaultNewSessionPermissionMode(
+                  'builtin',
+                  configForLaunchBirth?.defaultPermissionMode,
+                );
+              const prepared = await createSession(
+                project.path,
+                'builtin',
+                {
+                  ...(builtinSel?.providerId ? { providerId: builtinSel.providerId } : {}),
+                  ...(builtinSel?.model ? { model: builtinSel.model } : {}),
+                  ...(mappedBuiltinPermission
+                    ? { permissionMode: mappedBuiltinPermission }
+                    : {}),
+                  ...(initialMessage?.reasoningEffort
+                    ? { reasoningEffort: initialMessage.reasoningEffort }
+                    : {}),
+                  mcpEnabledServers:
+                    initialMessage?.mcpEnabledServers ??
+                    sessionBirthHint?.mcpEnabledServers ??
+                    cloneStringArray(
+                      agentForLaunchBirth?.mcpEnabledServers ?? project.mcpEnabledServers,
+                    ),
+                  enabledPluginIds:
+                    initialMessage?.enabledPluginIds ??
+                    sessionBirthHint?.enabledPluginIds ??
+                    cloneStringArray(
+                      agentForLaunchBirth?.enabledPluginIds ?? project.enabledPluginIds,
+                    ),
+                  enabledOfficialToolIds:
+                    initialMessage?.enabledOfficialToolIds ??
+                    sessionBirthHint?.enabledOfficialToolIds ??
+                    resolveWorkspaceOfficialToolIds({
+                      globalEnabledToolIds:
+                        configForLaunchBirth?.enabledOfficialToolIds,
+                      agentOverrides: agentForLaunchBirth?.pluginOverrides,
+                    }),
+                  origin:
+                    sessionBirthHint?.origin ??
+                    originFromDesktopSurface(pendingSurfaceForLaunch?.surface),
+                  prepareForFirstUserMessage: true,
+                  materializationSourceSessionId: effectiveSessionId,
+                },
+                { type: 'tab', id: targetTabId, pendingSessionId: effectiveSessionId },
+              );
+              effectiveSessionId = prepared.id;
+            } catch (err) {
+              console.error('[App] Failed to prepare builtin session:', err);
             }
           }
         }
