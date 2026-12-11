@@ -4673,20 +4673,16 @@ export default function Chat({
               antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value ??
               antigravityCatalog.models[0]?.value)
             : targetModel;
-        // A Session with no history has nothing worth keeping: switch Runtime in
-        // place instead of asking the user to start another conversation. A
-        // Managed Codex target still goes through the dialog because its birth is
-        // App-owned and opens alongside this Tab; the dialog never leaves the old
-        // Runtime executing the new model.
-        const targetIsManagedCodex = targetIdentity.source === 'managed-provider';
+        // A Session with no history (including a fresh `pending-tab-*` opened by
+        // "New chat") has nothing worth keeping: switch Runtime in place instead
+        // of leaving the old Runtime active or forcing a dialog. This covers all
+        // 4 Runtimes as well as Managed Codex (`codex-sub`).
         const emptySessionId = sessionIdRef.current;
         // Without the Tab rebind owner there is no way to replace an empty
         // Session in place, so keep the safe dialog fallback.
         const emptySessionInPlace =
-          !targetIsManagedCodex
-          && !!onContinueSessionInTab
+          !!onContinueSessionInTab
           && !!emptySessionId
-          && !isPendingSessionId(emptySessionId)
           && messagesRef.current.length === 0
           && !channelSurfaceRef.current;
         if (emptySessionInPlace) {
@@ -5616,11 +5612,11 @@ export default function Chat({
       keepContext && previousSessionId && !isPendingSessionId(previousSessionId)
         ? previousSessionId
         : undefined;
-    // An empty Session is replaced in place: nothing is handed off, so the Tab
-    // keeps its position and the composer draft while the Runtime changes.
+    // An empty Session (including a fresh `pending-tab-*`) is replaced in place:
+    // nothing is handed off, so the Tab keeps its position and the composer draft
+    // while the Runtime changes.
     const rebindSessionId =
-      !continuationSourceId && options.inPlace
-      && previousSessionId && !isPendingSessionId(previousSessionId)
+      !continuationSourceId && options.inPlace && previousSessionId
         ? previousSessionId
         : undefined;
     const boundChannel = channelSurfaceRef.current;
@@ -5749,7 +5745,11 @@ export default function Chat({
     try {
       const sessionTitle = `${newProvider.name} 会话`;
       let openedSessionId: string;
-      if (targetIntent.kind === 'runtime-backed-provider' && !continuationSourceId) {
+      if (
+        targetIntent.kind === 'runtime-backed-provider' &&
+        !continuationSourceId &&
+        !rebindSessionId
+      ) {
         if (!currentProject || !onLaunchRuntimeBackedProviderSession) {
           throw new Error(
             'App runtime-backed provider launch owner is unavailable',
@@ -5805,6 +5805,7 @@ export default function Chat({
           agentId: currentProject.agentId,
           isExternalRuntime: false,
           fields: {
+            executionRuntime: { runtime: 'builtin' },
             ...(targetIntent.kind === 'runtime-backed-provider'
               ? {
                   runtimeBackedProviderSelection: targetIntent,

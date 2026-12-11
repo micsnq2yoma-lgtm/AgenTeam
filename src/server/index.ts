@@ -534,6 +534,7 @@ import {
 } from './SessionStore';
 import { deleteProductSessionWithRuntime } from './session-engine/session-delete';
 import { sessionUserTagFailureStatus } from './session-user-tag-http';
+import { validateChatSendRuntimeCompatibility } from '../shared/runtimeModelGuard';
 import {
   findProjectAgentByWorkspacePath,
   resolveSessionBirthPermissionPolicy,
@@ -3124,11 +3125,28 @@ async function main() {
         }
 
         try {
+          const runtimeIdentity = engine.getRuntimeIdentity();
+          const runtimeGuard = validateChatSendRuntimeCompatibility({
+            runtime: runtimeIdentity.runtime,
+            runtimeSource: runtimeIdentity.runtimeSource,
+            model,
+            providerRoute,
+            providerEnv,
+          });
+          if (!runtimeGuard.ok) {
+            console.warn(
+              `[chat] rejected cross-runtime send: runtime=${runtimeIdentity.runtime} source=${runtimeIdentity.runtimeSource ?? 'none'} model=${model ?? 'default'} reason=${runtimeGuard.reason}`,
+            );
+            return jsonResponse(
+              { success: false, error: runtimeGuard.reason ?? 'Model is incompatible with the active runtime.' },
+              400,
+            );
+          }
           const providerLabel =
             typeof providerEnv === 'object'
               ? (providerEnv?.baseUrl ?? 'anthropic')
               : (providerEnv ?? 'anthropic');
-          const runtimeLabel = engine.getRuntimeIdentity().runtime;
+          const runtimeLabel = runtimeIdentity.runtime;
           console.log(
             `[chat] send via ${runtimeLabel}: text="${text.slice(0, 200)}" images=${images.length} mode=${permissionMode}${permissionMode !== requestedPermissionMode ? ` (session authority; caller=${requestedPermissionMode})` : ''} model=${model ?? 'default'} baseUrl=${providerLabel}`,
           );
