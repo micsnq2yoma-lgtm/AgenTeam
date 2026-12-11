@@ -89,6 +89,7 @@ import type {
 import {
   BUILTIN_FALLBACK_SLASH_COMMANDS,
   CHAT_MIN_LINES,
+  COMPOSER_HEAVY_DRAFT_CHARS,
   LAUNCHER_MIN_LINES,
   LINE_HEIGHT,
   MAX_LINES,
@@ -888,6 +889,17 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 
     const minHeight = LINE_HEIGHT * effectiveMinLines;
     const maxHeight = LINE_HEIGHT * MAX_LINES;
+
+    // Heavy-draft fast path (see COMPOSER_HEAVY_DRAFT_CHARS): a draft this
+    // large always overflows the max height, so the `height:auto` +
+    // `scrollHeight` measurement only forces a full-layout reflow of the whole
+    // text on every keystroke. Pin to the ceiling instead. A later edit that
+    // shrinks the draft below the threshold falls back to the measuring path.
+    if (inputValue.length > COMPOSER_HEAVY_DRAFT_CHARS) {
+      textarea.style.height = `${maxHeight}px`;
+      return;
+    }
+
     textarea.style.height = 'auto';
     const scrollHeight = textarea.scrollHeight;
     textarea.style.height = `${Math.max(minHeight, Math.min(scrollHeight, maxHeight))}px`;
@@ -1651,7 +1663,17 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     () => mergeInputMentionSegments(inputValue, fileMentions, inputSessionMentions),
     [inputValue, fileMentions, inputSessionMentions],
   );
-  const showInlineFileHighlight = (fileMentions.length > 0 || inputSessionMentions.length > 0) && !isComposing;
+  // The inline highlight paints the draft a second time into a backdrop under
+  // a transparent <textarea>. That copy is O(draft length) DOM work on every
+  // keystroke, which is fine for normal prompts but makes multi-hundred-KB
+  // drafts unusable whenever a file/Agent reference is present (a file upload
+  // inserts one). Above the threshold we keep the native text color instead;
+  // the reference chips above the composer remain the source of truth for
+  // attached mentions. See COMPOSER_HEAVY_DRAFT_CHARS.
+  const showInlineFileHighlight =
+    (fileMentions.length > 0 || inputSessionMentions.length > 0)
+    && !isComposing
+    && inputValue.length <= COMPOSER_HEAVY_DRAFT_CHARS;
 
   const handleRemoveFileMention = useCallback((mention: ParsedFileMention) => {
     const { nextValue, nextCaret } = removeFileMentionSpan(inputValueRef.current, mention);

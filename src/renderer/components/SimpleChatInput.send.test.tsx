@@ -1638,6 +1638,48 @@ describe('SimpleChatInput send paths', () => {
       files: [{ name: 'pasted.txt', content: expect.any(String) }],
       targetDir: 'agenteam_files',
     });
+    // The uploaded reference must not strand the caret outside the composer.
+    const input = textarea as HTMLTextAreaElement;
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(input.selectionStart).toBe(input.value.length);
+    expect(input.selectionEnd).toBe(input.value.length);
+  });
+
+  it('keeps clipboard text when a paste also carries files', async () => {
+    renderInput({ mode: 'launcher', workspacePath: '/workspace' });
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
+    const file = new File(['hello'], 'pasted.txt', { type: 'text/plain' });
+    const getData = vi.fn((kind: string) => (kind === 'text/plain' ? 'pasted body' : ''));
+
+    // Word/Excel/WeChat put a file flavor on the clipboard next to the text.
+    // Cancelling the default paste there silently dropped the whole body.
+    const notCancelled = fireEvent.paste(textarea, {
+      clipboardData: {
+        items: [{ kind: 'file', getAsFile: () => file }],
+        getData,
+      },
+    });
+
+    expect(notCancelled).toBe(true);
+    expect(getData).toHaveBeenCalledWith('text/plain');
+    await waitFor(() => expect(workspaceMocks.service.importBase64Files).toHaveBeenCalledTimes(1));
+  });
+
+  it('cancels the default paste for a file-only clipboard', () => {
+    renderInput({ mode: 'launcher', workspacePath: '/workspace' });
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
+    const file = new File(['hello'], 'pasted.txt', { type: 'text/plain' });
+
+    // Screenshots and copied files carry no text flavor; the browser's default
+    // insertion (filename/URL strings) must be suppressed.
+    const notCancelled = fireEvent.paste(textarea, {
+      clipboardData: {
+        items: [{ kind: 'file', getAsFile: () => file }],
+        getData: () => '',
+      },
+    });
+
+    expect(notCancelled).toBe(false);
   });
 
   it('warns when a text-only model converts an image without ready image understanding', async () => {

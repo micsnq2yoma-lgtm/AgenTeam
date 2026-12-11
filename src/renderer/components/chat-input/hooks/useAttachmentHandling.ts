@@ -194,6 +194,26 @@ export function useAttachmentHandling({
 
     inputValueRef.current = newValue;
     setInputValue(newValue);
+
+    // Restore focus + caret like the composer's other reference-insertion
+    // paths (SimpleChatInput.insertReferences / appendReferenceToken). Upload
+    // entry points close the plus menu (unmounting the focused button) or run
+    // behind a native picker, so the caret can end up on <body> — the user
+    // then types or pastes into nothing until they click the composer again.
+    // Don't steal focus from a real control (e.g. a dialog opened while a
+    // slow upload was in flight); only claim focus when nothing else owns it.
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        const textarea = textareaRef.current;
+        if (!textarea) return;
+        const active = document.activeElement;
+        if (active !== textarea && active !== document.body && active !== null) return;
+        const nextCaret = cursorPos + insertedText.length;
+        textarea.focus();
+        textarea.setSelectionRange(nextCaret, nextCaret);
+      }, 0);
+    }
+
     return cursorPos;
   }, [inputValueRef, onReferencesInserted, setInputValue, textareaRef]);
 
@@ -621,7 +641,19 @@ export function useAttachmentHandling({
       if (isDebugMode()) {
         console.log('[SimpleChatInput] Processing', files.length, 'pasted files');
       }
-      e.preventDefault();
+      // Some sources (Word, Excel, WeChat, screenshot tools…) put a file/item
+      // flavor on the clipboard *alongside* plain text. Cancelling the default
+      // paste unconditionally dropped that text on the floor: the user pasted
+      // a long body and only an attachment appeared. When the clipboard really
+      // carries text, let the browser insert it and still attach the files.
+      // With no text flavor (screenshots, copied files) keep cancelling so no
+      // filename/URL string is pasted behind the attachment.
+      const pastedText = typeof e.clipboardData?.getData === 'function'
+        ? e.clipboardData.getData('text/plain')
+        : '';
+      if (!pastedText) {
+        e.preventDefault();
+      }
       void processDroppedFiles(files);
     }
   }, [processDroppedFiles]);

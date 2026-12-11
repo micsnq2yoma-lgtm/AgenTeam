@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ImagePreviewProvider } from '@/context/ImagePreviewContext';
 import { ToastProvider } from '@/components/Toast';
 import SimpleChatInput from '../SimpleChatInput';
+import { COMPOSER_HEAVY_DRAFT_CHARS, LINE_HEIGHT, MAX_LINES } from './constants';
 import type { SimpleChatInputHandle, SimpleChatInputProps } from './types';
 
 vi.mock('@/hooks/useWorkspaceFileService', () => ({
@@ -147,6 +148,26 @@ describe('SimpleChatInput file & folder mention visual distinction', () => {
     fireEvent.compositionEnd(textarea);
     expect(screen.getByTestId('chat-input-mention-backdrop')).toBeTruthy();
     expect(textarea.className).toContain('text-transparent');
+  });
+
+  it('drops the inline backdrop and skips height measuring for heavy drafts', () => {
+    renderComposer();
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    // jsdom reports offsetParent as null; pretend the composer is visible so
+    // the auto-resize effect actually runs.
+    Object.defineProperty(textarea, 'offsetParent', { get: () => document.body });
+
+    const text = `分析 @agenteam_files/big.pdf ${'正'.repeat(COMPOSER_HEAVY_DRAFT_CHARS)}`;
+    fireEvent.change(textarea, { target: { value: text, selectionStart: text.length } });
+
+    // Typing must not repaint a full copy of a multi-KB draft on every key.
+    expect(screen.queryByTestId('chat-input-mention-backdrop')).toBeNull();
+    expect(textarea.className).not.toContain('text-transparent');
+    // The chip strip still surfaces the attached reference.
+    const chips = screen.getByTestId('chat-input-file-mention-chips');
+    expect(chips.querySelector('[data-mention-kind="file"]')).toHaveTextContent('big.pdf');
+    // Height is pinned to the ceiling instead of measured via scrollHeight.
+    expect(textarea.style.height).toBe(`${LINE_HEIGHT * MAX_LINES}px`);
   });
 
   it('auto-quotes whitespace paths inserted via ref.insertReferences and highlights them cleanly', async () => {
