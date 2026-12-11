@@ -661,29 +661,73 @@ describe('GlobalSidebar rail flyout', () => {
     expect(search).toHaveAttribute('title', String(i18n.t('settings:about.desktopOnly')));
   });
 
-  it('opens 智能体团队 from directly below 创建新任务', () => {
-    mocks.forcedRail = false;
-    const onOpenTeamOffice = vi.fn();
-    const { container } = renderSidebar({ onOpenTeamOffice });
-
-    const labels = [...container.querySelectorAll('[data-global-sidebar-primary-nav] button')]
-      .map((button) => button.textContent?.trim() || button.getAttribute('aria-label'));
-    const newChat = labels.indexOf(String(i18n.t('app:globalSidebar.newChat')));
-    expect(labels[newChat + 1]).toBe(String(i18n.t('app:globalSidebar.teamOffice')));
-
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.teamOffice')) }));
-    expect(onOpenTeamOffice).toHaveBeenCalledTimes(1);
-  });
-
-  it('opens 智能体会议 from the primary nav bar alongside 智能体总览', () => {
+  it('renders the redesigned nested primary nav tray (meeting hero + tasks/create-team cards) without teamOffice and adapts cleanly to rail mode', () => {
     mocks.forcedRail = false;
     const onOpenMeeting = vi.fn();
-    renderSidebar({ onOpenMeeting });
+    const onOpenTaskCenter = vi.fn();
+    const onCreateTask = vi.fn();
+    const onNewAgentPanelOpenChange = vi.fn();
+    const onOpenTeamOffice = vi.fn();
 
-    const button = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
-    expect(button).toBeInTheDocument();
-    fireEvent.click(button);
+    const { container, rerender } = renderSidebar({
+      activeTab: { id: 'meeting-tab', view: 'meeting', title: 'Meeting' } as Tab,
+      onOpenMeeting,
+      onOpenTaskCenter,
+      onCreateTask,
+      onNewAgentPanelOpenChange,
+      onOpenTeamOffice,
+    });
+
+    const primaryNav = container.querySelector<HTMLElement>('[data-global-sidebar-primary-nav]')!;
+    expect(primaryNav.querySelector('[data-global-sidebar-nav-tray]')).not.toBeNull();
+    expect(within(primaryNav).queryByRole('button', { name: String(i18n.t('app:globalSidebar.teamOffice')) })).toBeNull();
+
+    const meetingBtn = within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
+    expect(meetingBtn).toHaveClass('global-sidebar-meeting-btn');
+    expect(meetingBtn).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(meetingBtn);
     expect(onOpenMeeting).toHaveBeenCalledTimes(1);
+
+    const cardsGrid = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-nav-cards]')!;
+    expect(cardsGrid).toHaveClass('grid-cols-2');
+
+    const tasksCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) });
+    expect(tasksCard).toHaveClass('global-sidebar-nav-card');
+    fireEvent.click(tasksCard);
+    expect(onOpenTaskCenter).toHaveBeenCalledTimes(1);
+
+    const createTaskBtn = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.createTask')) });
+    fireEvent.click(createTaskBtn);
+    expect(onCreateTask).toHaveBeenCalledTimes(1);
+
+    const createTeamCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.createTeam')) });
+    expect(createTeamCard).toHaveClass('global-sidebar-nav-card');
+    fireEvent.click(createTeamCard);
+    expect(onNewAgentPanelOpenChange).toHaveBeenCalledWith(true);
+
+    // Active state on taskcenter highlights the tasks card.
+    rerender(sidebar({
+      activeTab: { id: 'tc-tab', view: 'taskcenter', title: 'Tasks' } as Tab,
+      onOpenMeeting,
+      onOpenTaskCenter,
+      onCreateTask,
+      onNewAgentPanelOpenChange,
+    }));
+    expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) }))
+      .toHaveAttribute('aria-current', 'page');
+
+    // Collapsed rail mode cancels the tray and renders 3 compact icon buttons.
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
+    expect(primaryNav.querySelector('[data-global-sidebar-nav-tray]')).toBeNull();
+    expect(primaryNav).toHaveClass('global-sidebar-rail-stack');
+    const railButtons = within(primaryNav).getAllByRole('button');
+    expect(railButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
+      String(i18n.t('app:globalSidebar.meeting')),
+      String(i18n.t('app:globalSidebar.tasks')),
+      String(i18n.t('app:globalSidebar.createTeam')),
+    ]);
+    fireEvent.click(railButtons[2]);
+    expect(onNewAgentPanelOpenChange).toHaveBeenCalledTimes(2);
   });
 
   it('uses instant portaled tooltips for workspace header and row actions', () => {
@@ -1448,13 +1492,14 @@ describe('GlobalSidebar rail flyout', () => {
     }));
     renderSidebar({ activeWorkspacePath: '/work/project-one' });
 
+    const meetingAction = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
+    expect(meetingAction).toHaveClass('global-sidebar-meeting-btn', 'h-9');
     for (const label of [
-      i18n.t('app:globalSidebar.newChat'),
       i18n.t('app:globalSidebar.tasks'),
+      i18n.t('app:globalSidebar.createTeam'),
     ]) {
       const action = screen.getAllByRole('button', { name: String(label) }).find(button => button.hasAttribute('data-global-sidebar-nav-button'))!;
-      expect(action).toHaveClass('h-8');
-      expect(action).not.toHaveClass('h-9', 'h-10');
+      expect(action).toHaveClass('global-sidebar-nav-card', 'h-14');
     }
     const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
     expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-full', 'flex-1');

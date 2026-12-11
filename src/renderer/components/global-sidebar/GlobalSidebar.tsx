@@ -32,6 +32,7 @@ import {
   useRef,
   useState,
   type FocusEvent as ReactFocusEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
@@ -59,7 +60,6 @@ import {
   ArchiveIcon,
   CapabilitiesIcon,
   ChevronRightIcon,
-  ComposeIcon,
   ListFilterIcon,
   MoreIcon,
   PlusIcon,
@@ -67,7 +67,6 @@ import {
   SettingsIcon,
   SidebarIcon,
   TasksIcon,
-  TeamIcon,
   MessageCircleIcon,
   FolderIcon,
 } from '@/components/icons';
@@ -323,7 +322,7 @@ interface SidebarNavButtonProps {
   disabled?: boolean;
   hasPopup?: 'menu';
   ariaExpanded?: boolean;
-  onClick: () => void;
+  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }
 
 /**
@@ -499,9 +498,7 @@ export default memo(function GlobalSidebar({
   activeTab,
   activeWorkspacePath,
   sessionNotificationBadgeCounts,
-  onNewTab,
   onOpenTaskCenter,
-  onOpenTeamOffice,
   onOpenMeeting,
   onCreateTask,
   onOpenCapabilities,
@@ -1418,60 +1415,118 @@ export default memo(function GlobalSidebar({
         {/* Always shown when expanded; history search needs the desktop backend,
             so the browser preview shows it disabled instead of hiding it. */}
         <nav
-          className={`shrink-0 ${expanded ? 'flex flex-col gap-1 px-3 pb-1 pt-2' : 'global-sidebar-rail-stack pb-1 pt-0'}`}
+          className={`shrink-0 ${expanded ? 'px-3 pb-1 pt-2' : 'global-sidebar-rail-stack pb-1 pt-0'}`}
           data-global-sidebar-primary-nav
         >
-          <SidebarNavButton
-            expanded={expanded}
-            icon={<ComposeIcon className="h-4 w-4" />}
-            label={t('globalSidebar.newChat')}
-            onClick={onNewTab}
-          />
-          <SidebarNavButton
-            expanded={expanded}
-            active={activeView === 'teamoffice'}
-            disabled={!onOpenTeamOffice}
-            icon={<TeamIcon className="h-4 w-4" />}
-            label={t('globalSidebar.teamOffice')}
-            onClick={() => onOpenTeamOffice?.()}
-          />
-          <SidebarNavButton
-            expanded={expanded}
-            active={activeView === 'meeting'}
-            disabled={!onOpenMeeting}
-            icon={<MessageCircleIcon className="h-4 w-4" />}
-            label={t('globalSidebar.meeting')}
-            onClick={() => onOpenMeeting?.()}
-          />
-          <div className="group/task-create relative">
-            <SidebarNavButton
-              expanded={expanded}
-              active={activeView === 'taskcenter'}
-              icon={<TasksIcon className="h-4 w-4" />}
-              label={t('globalSidebar.tasks')}
-              onClick={handleOpenTaskCenter}
-            />
-            {expanded && (
-              <span className="absolute right-1 top-1">
-                <Tip
-                  label={t('globalSidebar.createTask')}
-                  position="right"
+          {expanded ? (
+            <div className="global-sidebar-nav-tray flex flex-col gap-1.5" data-global-sidebar-nav-tray>
+              <button
+                type="button"
+                onClick={() => onOpenMeeting?.()}
+                disabled={!onOpenMeeting}
+                aria-current={activeView === 'meeting' ? 'page' : undefined}
+                aria-label={t('globalSidebar.meeting')}
+                data-global-sidebar-nav-button
+                data-global-sidebar-meeting-button
+                className={`global-sidebar-meeting-btn flex h-9 w-full items-center justify-center gap-2 rounded-lg px-2.5 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  !onOpenMeeting ? 'cursor-not-allowed opacity-45' : ''
+                }`}
+              >
+                <span
+                  className="global-sidebar-meeting-badge flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
+                  aria-hidden="true"
                 >
+                  <MessageCircleIcon className="h-3.5 w-3.5" />
+                </span>
+                <span className="min-w-0 truncate">{t('globalSidebar.meeting')}</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-1.5" data-global-sidebar-nav-cards>
+                <div className="group/task-create relative">
                   <button
                     type="button"
-                    onClick={event => {
-                      event.stopPropagation();
-                      onCreateTask();
-                    }}
-                    aria-label={t('globalSidebar.createTask')}
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] opacity-0 transition-[opacity,color,background-color] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] group-hover/task-create:opacity-100 group-focus-within/task-create:opacity-100"
+                    onClick={handleOpenTaskCenter}
+                    aria-current={activeView === 'taskcenter' ? 'page' : undefined}
+                    aria-label={t('globalSidebar.tasks')}
+                    data-global-sidebar-nav-button
+                    data-global-sidebar-nav-card="tasks"
+                    className="global-sidebar-nav-card flex h-14 w-full flex-col items-center justify-center gap-1 rounded-lg px-1.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    <span
+                      className="global-sidebar-nav-card-badge flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                      aria-hidden="true"
+                    >
+                      <TasksIcon className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="max-w-full truncate text-xs font-semibold leading-tight">
+                      {t('globalSidebar.tasks')}
+                    </span>
+                  </button>
+                  <span className="absolute right-1 top-1">
+                    <Tip
+                      label={t('globalSidebar.createTask')}
+                      position="right"
+                    >
+                      <button
+                        type="button"
+                        onClick={event => {
+                          event.stopPropagation();
+                          onCreateTask();
+                        }}
+                        aria-label={t('globalSidebar.createTask')}
+                        className="flex h-5 w-5 items-center justify-center rounded-md text-[var(--ink-muted)] opacity-0 transition-[opacity,color,background-color] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] group-hover/task-create:opacity-100 group-focus-within/task-create:opacity-100"
+                      >
+                        <PlusIcon className="h-3 w-3" />
+                      </button>
+                    </Tip>
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={(event) => handleOpenNewAgentPanel(event.currentTarget)}
+                  aria-label={t('globalSidebar.createTeam')}
+                  data-global-sidebar-nav-button
+                  data-global-sidebar-nav-card="create-team"
+                  className="global-sidebar-nav-card flex h-14 w-full flex-col items-center justify-center gap-1 rounded-lg px-1.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  <span
+                    className="global-sidebar-nav-card-badge global-sidebar-nav-card-badge--accent flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                    aria-hidden="true"
                   >
                     <PlusIcon className="h-3.5 w-3.5" />
-                  </button>
-                </Tip>
-              </span>
-            )}
-          </div>
+                  </span>
+                  <span className="max-w-full truncate text-xs font-semibold leading-tight">
+                    {t('globalSidebar.createTeam')}
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <SidebarNavButton
+                expanded={false}
+                active={activeView === 'meeting'}
+                disabled={!onOpenMeeting}
+                icon={<MessageCircleIcon className="h-4 w-4" />}
+                label={t('globalSidebar.meeting')}
+                onClick={() => onOpenMeeting?.()}
+              />
+              <SidebarNavButton
+                expanded={false}
+                active={activeView === 'taskcenter'}
+                icon={<TasksIcon className="h-4 w-4" />}
+                label={t('globalSidebar.tasks')}
+                onClick={handleOpenTaskCenter}
+              />
+              <SidebarNavButton
+                expanded={false}
+                icon={<PlusIcon className="h-4 w-4" />}
+                label={t('globalSidebar.createTeam')}
+                onClick={(event) => handleOpenNewAgentPanel(event.currentTarget)}
+              />
+            </>
+          )}
         </nav>
 
         {expanded && <div className="mx-3 mb-3 mt-4 h-px shrink-0 bg-[var(--line)]" aria-hidden="true" data-global-sidebar-divider />}
