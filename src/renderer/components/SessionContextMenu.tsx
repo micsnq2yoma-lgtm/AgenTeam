@@ -7,6 +7,7 @@ import {
   PinOffIcon,
   StarIcon,
   TrashIcon,
+  UserCheckIcon,
 } from '@/components/icons';
 import { useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -30,6 +31,8 @@ interface SessionContextMenuProps {
     onCopySessionId: () => void | Promise<void>;
     onToggleFavorite: () => void | Promise<void>;
     onTogglePin?: () => void | Promise<void>;
+    isTeamLeader?: boolean;
+    onToggleTeamLeader?: () => void | Promise<void>;
     onRenameSession: (sessionId: string, title: string) => Promise<SessionMetadata | null>;
     onShowStats: (origin?: HTMLElement | null) => void;
     onDelete: (origin?: HTMLElement | null) => void;
@@ -55,6 +58,8 @@ export default function SessionContextMenu({
     onCopySessionId,
     onToggleFavorite,
     onTogglePin,
+    isTeamLeader = false,
+    onToggleTeamLeader,
     onRenameSession,
     onShowStats,
     onDelete,
@@ -105,6 +110,16 @@ export default function SessionContextMenu({
                         onClick={() => {
                             onClose();
                             void onTogglePin();
+                        }}
+                    />
+                )}
+                {onToggleTeamLeader && (
+                    <MenuItem
+                        icon={<UserCheckIcon className="h-3.5 w-3.5" />}
+                        label={isTeamLeader ? t('rightRail.removeAsTeamLeader') : t('rightRail.setAsTeamLeader')}
+                        onClick={() => {
+                            onClose();
+                            void onToggleTeamLeader();
                         }}
                     />
                 )}

@@ -96,6 +96,12 @@ import {
   archiveProject,
   unarchiveProject,
 } from '@/config/services/projectService';
+import {
+  getDefaultTeamLeaderRoleTitle,
+  getDefaultTeamMemberRoleTitle,
+  setSessionAsTeamLeader,
+  unsetTeamLeader,
+} from '@/config/services/teamLeaderService';
 import { useConfig } from '@/hooks/useConfig';
 import {
   applyOptimisticEmployeeNameForSession,
@@ -110,6 +116,7 @@ import { ensureWorkspaceSessions, resolveSessionTagsWithActivity } from '@/hooks
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import type { Tab, InitialMessage } from '@/types/tab';
 import { isSupportedLocale } from '../../../shared/i18n';
+import { isAutomationHistoryOrigin } from '../../../shared/session-origin';
 import { normalizeWorkspacePathIdentity, workspacePathsEqual } from '../../../shared/workspacePath';
 import {
   DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
@@ -509,7 +516,7 @@ export default memo(function GlobalSidebar({
   newAgentPanelOpen,
   onNewAgentPanelOpenChange,
 }: GlobalSidebarProps) {
-  const { t } = useTranslation('app');
+  const { t, i18n } = useTranslation('app');
   const { t: tLauncher } = useTranslation('launcher');
   const toast = useToast();
   const deleteSession = useSessionDeletion();
@@ -1154,6 +1161,50 @@ export default memo(function GlobalSidebar({
     }
   }, [tLauncher, taskCenterData.actions]);
 
+  const handleToggleTeamLeader = useCallback(async (
+    session: SessionMetadata,
+    project: Project,
+    employee?: EmployeeRecord,
+  ) => {
+    const teamAgentId = project.agentId ?? project.id;
+    if (!teamAgentId) return;
+    const leaderRoleTitle = getDefaultTeamLeaderRoleTitle(i18n.language);
+    const memberRoleTitle = getDefaultTeamMemberRoleTitle(i18n.language);
+    const mutationSequence = taskCenterData.actions.beginSessionMetadataMutation(session.id, 'global');
+    try {
+      const sessionsById = new Map(taskCenterData.sessions.map((item) => [item.id, item]));
+      const result = employee && isLeaderEmployee(employee)
+        ? await unsetTeamLeader({
+            employee,
+            session,
+            memberRoleTitle,
+          })
+        : await setSessionAsTeamLeader({
+            teamAgentId,
+            session,
+            existingEmployee: employee ?? null,
+            teamEmployees: employees,
+            sessionsById,
+            leaderRoleTitle,
+            memberRoleTitle,
+          });
+      for (const updatedSession of result.updatedSessions) {
+        taskCenterData.actions.applySessionMetadata(updatedSession, mutationSequence);
+      }
+      if (result.updatedSessions.length > 1) {
+        taskCenterData.actions.refreshSessions();
+      }
+      window.dispatchEvent(
+        new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+          detail: { sessionId: session.id, source: 'global-sidebar-team-leader' },
+        }),
+      );
+    } catch (error) {
+      console.error('[GlobalSidebar] Failed to update team leader state:', error);
+      toastRef.current.error(tLauncher('rightRail.teamLeaderFailedRetry'));
+    }
+  }, [employees, i18n.language, tLauncher, taskCenterData.actions, taskCenterData.sessions]);
+
   const handleCopySessionId = useCallback(async (session: SessionMetadata) => {
     try {
       await copyPlainText(`SessionID: ${session.id}`);
@@ -1243,6 +1294,7 @@ export default memo(function GlobalSidebar({
       }}
       onToggleFavorite={handleToggleFavorite}
       onToggleSessionPin={(session) => { void handleToggleSessionPin(session); }}
+      onToggleTeamLeader={(session, project, employee) => { void handleToggleTeamLeader(session, project, employee); }}
       onRenameSession={handleRenameSession}
       onCopySessionId={(session) => { void handleCopySessionId(session); }}
       onShowStats={(session, origin) => {
@@ -1757,6 +1809,7 @@ interface WorkspaceTreeProps {
   onRemove: (project: Project, origin?: HTMLElement | null) => void;
   onToggleFavorite: (session: SessionMetadata) => void;
   onToggleSessionPin: (session: SessionMetadata) => void;
+  onToggleTeamLeader: (session: SessionMetadata, project: Project, employee?: EmployeeRecord) => void;
   onRenameSession: (sessionId: string, title: string) => Promise<SessionMetadata | null>;
   onCopySessionId: (session: SessionMetadata) => void;
   onShowStats: (session: SessionMetadata, origin?: HTMLElement | null) => void;
@@ -1900,6 +1953,7 @@ function WorkspaceTree({
   onRemove,
   onToggleFavorite,
   onToggleSessionPin,
+  onToggleTeamLeader,
   onRenameSession,
   onCopySessionId,
   onShowStats,
@@ -2143,41 +2197,60 @@ function WorkspaceTree({
               const workspaceSessionState = taskCenterData.workspaceSessionStates.get(key);
               const isActiveWorkspaceContext = activeWorkspaceKey === key;
               const isLoadingEmpty = Boolean(workspaceSessionState?.isLoading && sessions.length === 0);
+              const isLeaderSession = (session: SessionMetadata) =>
+                isLeaderEmployee(employeesByActiveSessionId.get(session.id));
               const leaderSessions = isLoadingEmpty
                 ? []
-                : recent.filter((session) => isLeaderEmployee(employeesByActiveSessionId.get(session.id)));
+                : [...recent, ...earlier].filter(isLeaderSession);
               const memberRecent = leaderSessions.length > 0
-                ? recent.filter((session) => !isLeaderEmployee(employeesByActiveSessionId.get(session.id)))
+                ? recent.filter((session) => !isLeaderSession(session))
                 : recent;
+              const memberEarlier = leaderSessions.length > 0
+                ? earlier.filter((session) => !isLeaderSession(session))
+                : earlier;
               const hasTreeContent = leaderSessions.length === 0
                 || Boolean(workspaceSessionState?.error)
                 || memberRecent.length > 0
-                || earlier.length > 0;
-              const renderSessionRow = (session: SessionMetadata, isLeader = false) => (
-                <SessionRow
-                  key={session.id}
-                  session={session}
-                  employee={employeesByActiveSessionId.get(session.id)}
-                  isLeader={isLeader}
-                  project={project}
-                  activity={activity.get(session.id)}
-                  active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
-                  tags={taskCenterData.sessionTagsMap.get(session.id) ?? EMPTY_TAGS}
-                  unreadNotificationCount={sessionNotificationBadgeCounts?.get(session.id) ?? 0}
-                  deleteProtected={taskCenterData.deleteProtectedSessionIds.has(session.id)}
-                  onOpen={() => onOpenSession(session, project)}
-                  onToggleFavorite={() => onToggleFavorite(session)}
-                  onTogglePin={() => onToggleSessionPin(session)}
-                  onRenameSession={onRenameSession}
-                  onCopySessionId={() => onCopySessionId(session)}
-                  onShowStats={(origin) => onShowStats(session, origin)}
-                  onDelete={(origin) => onDeleteSession(session, origin)}
-                  onSessionMutationStart={taskCenterData.actions.beginSessionMetadataMutation}
-                  onSessionUpdated={taskCenterData.actions.applySessionMetadata}
-                  onGlobalTagChange={taskCenterData.actions.refreshSessions}
-                  onMenuOpenChange={(open) => onNestedInteractionChange(`session:${session.id}`, open)}
-                />
-              );
+                || memberEarlier.length > 0;
+              const teamAgentId = project.agentId ?? project.id;
+              const renderSessionRow = (session: SessionMetadata, isLeader = false) => {
+                const boundEmployee = employeesByActiveSessionId.get(session.id);
+                const canToggleTeamLeader = Boolean(teamAgentId)
+                  && !isAutomationHistoryOrigin(session.origin, {
+                    cronTaskId: session.cronTaskId,
+                    source: session.source,
+                  });
+                return (
+                  <SessionRow
+                    key={session.id}
+                    session={session}
+                    employee={boundEmployee}
+                    isLeader={isLeader}
+                    project={project}
+                    activity={activity.get(session.id)}
+                    active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
+                    tags={taskCenterData.sessionTagsMap.get(session.id) ?? EMPTY_TAGS}
+                    unreadNotificationCount={sessionNotificationBadgeCounts?.get(session.id) ?? 0}
+                    deleteProtected={taskCenterData.deleteProtectedSessionIds.has(session.id)}
+                    onOpen={() => onOpenSession(session, project)}
+                    onToggleFavorite={() => onToggleFavorite(session)}
+                    onTogglePin={() => onToggleSessionPin(session)}
+                    onToggleTeamLeader={
+                      canToggleTeamLeader
+                        ? () => onToggleTeamLeader(session, project, boundEmployee)
+                        : undefined
+                    }
+                    onRenameSession={onRenameSession}
+                    onCopySessionId={() => onCopySessionId(session)}
+                    onShowStats={(origin) => onShowStats(session, origin)}
+                    onDelete={(origin) => onDeleteSession(session, origin)}
+                    onSessionMutationStart={taskCenterData.actions.beginSessionMetadataMutation}
+                    onSessionUpdated={taskCenterData.actions.applySessionMetadata}
+                    onGlobalTagChange={taskCenterData.actions.refreshSessions}
+                    onMenuOpenChange={(open) => onNestedInteractionChange(`session:${session.id}`, open)}
+                  />
+                );
+              };
               return (
                 <div
                   key={project.id}
@@ -2259,7 +2332,7 @@ function WorkspaceTree({
                                 </span>
                               </button>
                             )}
-                            {earlier.length > 0 && (
+                            {memberEarlier.length > 0 && (
                               <div className={memberRecent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
                                 <button
                                   type="button"
@@ -2273,7 +2346,7 @@ function WorkspaceTree({
                                     <span>
                                       {earlierExpanded
                                         ? t('globalSidebar.earlierCollapse')
-                                        : t('globalSidebar.earlierCount', { count: earlier.length })}
+                                        : t('globalSidebar.earlierCount', { count: memberEarlier.length })}
                                     </span>
                                     <ChevronDownIcon
                                       className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
@@ -2284,17 +2357,17 @@ function WorkspaceTree({
                                 </button>
                                 {earlierExpanded && (
                                   <div data-global-sidebar-earlier-list>
-                                    {earlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
-                                    {earlierLimit < earlier.length && (
+                                    {memberEarlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
+                                    {earlierLimit < memberEarlier.length && (
                                       <button
                                         type="button"
-                                        onClick={() => onLoadMoreEarlier(project, earlier.length)}
+                                        onClick={() => onLoadMoreEarlier(project, memberEarlier.length)}
                                         className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                                         data-global-sidebar-earlier-load-more
                                       >
                                         <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
                                         <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                                          <span>{t('globalSidebar.earlierCount', { count: earlier.length - earlierLimit })}</span>
+                                          <span>{t('globalSidebar.earlierCount', { count: memberEarlier.length - earlierLimit })}</span>
                                           <ChevronDownIcon className="h-3 w-3 shrink-0" />
                                         </span>
                                       </button>
@@ -2530,6 +2603,7 @@ interface SessionRowProps {
   onPopout?: (position?: { x: number; y: number }) => void;
   onToggleFavorite: () => void;
   onTogglePin: () => void;
+  onToggleTeamLeader?: () => void;
   onRenameSession: (sessionId: string, title: string) => Promise<SessionMetadata | null>;
   onCopySessionId: () => void;
   onShowStats: (origin?: HTMLElement | null) => void;
@@ -2554,6 +2628,7 @@ function SessionRow({
   onPopout,
   onToggleFavorite,
   onTogglePin,
+  onToggleTeamLeader,
   onRenameSession,
   onCopySessionId,
   onShowStats,
@@ -2874,6 +2949,8 @@ function SessionRow({
         onCopySessionId={onCopySessionId}
         onToggleFavorite={onToggleFavorite}
         onTogglePin={onTogglePin}
+        isTeamLeader={isLeader}
+        onToggleTeamLeader={onToggleTeamLeader}
         onRenameSession={onRenameSession}
         onShowStats={onShowStats}
         onDelete={onDelete}

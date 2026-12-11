@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __resetEmployeeStoreForTest } from '@/config/services/employeeService';
@@ -2987,12 +2987,13 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       path: '/Users/me/.agenteam/projects/ATM修改',
       agentId: 'agent-popout',
     };
+    const nowIso = new Date().toISOString();
     const session = {
       id: 'sess-popout-1',
       title: '项目负责人',
       agentDir: project.path,
-      createdAt: '2026-12-08T09:00:00.000Z',
-      lastActiveAt: '2026-12-08T10:00:00.000Z',
+      createdAt: nowIso,
+      lastActiveAt: nowIso,
     };
     mocks.projects.push(project);
     mocks.taskData.sessions.push(session);
@@ -3083,5 +3084,175 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       x: 300,
       y: 200,
     });
+  });
+
+  it('promotes a plain session to team leader (single-leader + pin), unsets leader, hides menu on automation sessions, and keeps unpinned old leaders promoted', async () => {
+    await i18n.changeLanguage('zh-CN');
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const tenDaysAgoIso = new Date(nowMs - 10 * 24 * 60 * 60 * 1000).toISOString();
+    const project = {
+      id: 'proj-team-lead',
+      agentId: 'agent-team-lead',
+      name: 'ATM修改',
+      displayName: 'ATM修改',
+      path: '/Users/me/.agenteam/projects/ATM-lead',
+    };
+    mocks.projects = [project];
+    mocks.taskData.sessions = [
+      {
+        id: 'sess-old-leader',
+        agentDir: project.path,
+        title: '项目负责人',
+        createdAt: tenDaysAgoIso,
+        lastActiveAt: tenDaysAgoIso,
+        // Unpinned and older than 3 days -> tests earlier defensive promotion too
+      },
+      {
+        id: 'sess-plain',
+        agentDir: project.path,
+        title: '架构评审讨论',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+      },
+      {
+        id: 'sess-auto',
+        agentDir: project.path,
+        title: '每日巡检任务',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+        origin: { kind: 'automation', surface: 'cron' },
+      },
+    ];
+
+    const employeeStore: Array<{
+      id: string;
+      teamAgentId: string;
+      name: string;
+      roleTitle?: string;
+      activeSessionId: string;
+      archivedSessionIds: string[];
+      createdAt: string;
+      updatedAt: string;
+    }> = [
+      {
+        id: 'emp-old-leader',
+        teamAgentId: 'agent-team-lead',
+        name: '项目负责人',
+        roleTitle: '负责人',
+        activeSessionId: 'sess-old-leader',
+        archivedSessionIds: [],
+        createdAt: tenDaysAgoIso,
+        updatedAt: tenDaysAgoIso,
+      },
+    ];
+
+    mocks.invoke.mockImplementation((async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'cmd_list_employees') {
+        return [...employeeStore];
+      }
+      if (cmd === 'cmd_create_employee') {
+        const input = args?.input as {
+          teamAgentId: string;
+          name: string;
+          roleTitle?: string;
+          activeSessionId: string;
+        };
+        const created = {
+          id: 'emp-new-leader',
+          teamAgentId: input.teamAgentId,
+          name: input.name,
+          roleTitle: input.roleTitle,
+          activeSessionId: input.activeSessionId,
+          archivedSessionIds: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        employeeStore.push(created);
+        return created;
+      }
+      if (cmd === 'cmd_update_employee') {
+        const employeeId = String(args?.employeeId ?? '');
+        const patch = (args?.patch ?? {}) as { roleTitle?: string | null };
+        const idx = employeeStore.findIndex((item) => item.id === employeeId);
+        if (idx >= 0) {
+          employeeStore[idx] = {
+            ...employeeStore[idx],
+            roleTitle: patch.roleTitle ?? undefined,
+            updatedAt: nowIso,
+          };
+          return employeeStore[idx];
+        }
+      }
+      return undefined;
+    }) as never);
+
+    mocks.updateSession.mockImplementation(async (sessionId: string, updates: { pinned?: boolean }) => {
+      const target = mocks.taskData.sessions.find((s) => s.id === sessionId);
+      if (!target) return null;
+      const next = {
+        ...target,
+        pinnedAt: updates.pinned ? nowIso : undefined,
+      };
+      mocks.taskData.sessions = mocks.taskData.sessions.map((s) => (s.id === sessionId ? next : s));
+      return next;
+    });
+
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+
+    renderSidebar({
+      activeTab: { id: 'tab-plain', view: 'chat', sessionId: 'sess-plain', agentDir: project.path } as never,
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 1. Old unpinned leader (>3 days) is still promoted at top and NOT duplicated in earlier section.
+    const branch = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-branch]')!;
+    const leaderSection = branch.querySelector<HTMLElement>('[data-global-sidebar-leader-section]')!;
+    expect(leaderSection).not.toBeNull();
+    expect(within(leaderSection).getByText('项目负责人')).toBeInTheDocument();
+    expect(branch.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+
+    // 2. Automation session does NOT show "设为负责人" in context menu.
+    const autoRow = screen.getByText('每日巡检任务').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    fireEvent.contextMenu(autoRow);
+    expect(screen.queryByRole('button', { name: String(i18n.t('launcher:rightRail.setAsTeamLeader')) })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    // 3. Plain session "架构评审讨论" -> "设为负责人" creates bound leader preserving name, pins it, and demotes 项目负责人.
+    const plainRow = screen.getByText('架构评审讨论').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    fireEvent.contextMenu(plainRow);
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('launcher:rightRail.setAsTeamLeader')) }));
+
+    await waitFor(() => {
+      const updatedLeaderSection = branch.querySelector<HTMLElement>('[data-global-sidebar-leader-section]');
+      expect(updatedLeaderSection).not.toBeNull();
+      expect(within(updatedLeaderSection!).getByText('架构评审讨论')).toBeInTheDocument();
+      expect(within(updatedLeaderSection!).queryByText('项目负责人')).toBeNull();
+    }, { timeout: 3000 });
+    expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: true });
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_update_employee', {
+      employeeId: 'emp-old-leader',
+      patch: { roleTitle: '执行智能体' },
+    });
+
+    // 4. Current leader "架构评审讨论" -> "取消负责人" demotes it back into member tree and unpins it.
+    const promotedRow = screen.getByText('架构评审讨论').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    fireEvent.contextMenu(promotedRow);
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('launcher:rightRail.removeAsTeamLeader')) }));
+
+    await waitFor(() => {
+      expect(branch.querySelector('[data-global-sidebar-leader-section]')).toBeNull();
+    });
+    expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: false });
   });
 });

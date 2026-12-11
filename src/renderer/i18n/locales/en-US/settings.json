@@ -935,6 +935,7 @@
       "namePlaceholder": "e.g. Engineer",
       "roleTitleLabel": "Role Title",
       "roleTitlePlaceholder": "Optional, e.g. Architect",
+      "setAsTeamLeader": "Set as team lead",
       "providerLabel": "Provider",
       "inheritTeam": "Team default",
       "empty": "No agents yet",
