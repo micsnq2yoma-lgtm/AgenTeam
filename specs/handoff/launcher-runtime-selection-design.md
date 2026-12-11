@@ -32,7 +32,7 @@ executionRuntime = resolveEffectiveRuntime(preferredRuntime, …, executionProvi
 ```
 
 - **运行环境选择器显示 `executionRuntime`**（真实执行者）。用户选 Codex 模型后，选择器自动变成 Codex，不再显示一个与实际不符的 DSH。
-- **偏好 `preferredRuntime` 不被模型选择改写**：选 Codex 模型不会把 Agent 的偏好改成 Codex。把模型换回 DSH 能用的模型后，运行环境自动回到偏好（DSH）。只有用户**在运行环境选择器里主动选择**才改偏好。这也是上游 8955cfe 要保证的"先 Codex 模型再选 DSH，保存 DSH"。
+- ~~**偏好 `preferredRuntime` 不被模型选择改写**~~ —— 2026-12-10 修正（见 §7）：运行环境无法按轮次热切换，旧实现把偏好留在 Antigravity、只把执行身份换成 Codex 订阅模型，导致启动页把 `gpt-6-astra` 当作 `runtimeModel` 发给 Antigravity（ACP `Unknown model ID`）。现在一个显式选择的模型项**拥有执行 Runtime**，并在同一次 Agent 写入中原子更新 `runtime` + `runtimeSource` + `providerId` + `model` + `reasoningEffort` + `permissionMode`；用户在运行环境选择器里主动选择时以选择器为准（清除模型锁定项）。
 - **通知**：用户**主动**选了一个需要别的执行者的模型时，弹出 toast（沿用 `useToast`），内容如"该模型只能由 Codex 运行，已切换到 Codex。换回其他模型后会回到 DSH。"。换回时同样提示一次。
 - **默认模型继承**：同一规则。继承来的默认模型需要别的执行者时，选择器显示真实执行者，**不弹 toast**（不是用户刚做的操作，每次打开启动页都弹会变成打扰）；选择器本身显示真实执行者，**不再有常驻标注**（用户 2026-11-23 要求移除：只在用户切换模型导致执行者变化的那一次弹顶部通知）。
 - 输入框的模型列表、权限列表、推理强度、Session 出生字段一律用 `executionRuntime`。
@@ -93,3 +93,14 @@ executionRuntime = resolveEffectiveRuntime(preferredRuntime, …, executionProvi
 | `providerId`、`model` | 记录所选模型（`codex-sub`），这样下次打开启动页仍是该模型 | 记录新模型（`deepseek`） |
 
 验收判据：`runtimePreference` 与设置页显示始终不变；`runtime` 在换回后恢复为基础选择；`providerId` 与所选模型一致。三个字段"逐个不变"的旧判据是验收计划的错误，已更正。第 3.1 节中"运行环境选择器显示执行者"之外，另有一条：**菜单里被标记为已选的是保存的运行环境**（DSH），不是与执行者同类型的外部 CLI 行（此前会错误地把外部 Codex CLI 标成已选，已修）。
+
+## 8. 2026-12-10 生产缺陷修正：显式模型选择拥有执行 Runtime
+
+缺陷：在「顾问团队」新对话（`view=launcher`、`hasSession=false`）里把模型切换为 `Codex (订阅) → GPT-6-Astra`，按钮显示 `GPT 6 Astra`，发送却把 `gpt-6-astra` 当作 `runtimeModel` 发给 Antigravity（`ACP -32602: Unknown model ID`）。启动页当时用 `resolveEffectiveRuntime(savedRuntime, …, providerId)` 推导执行者：显式的外部偏好（Antigravity）优先于显式选择的托管 Provider（`codex-sub`），所以执行者从未切换。
+
+修正后的契约（AgenTeam 全 4 个 Runtime 通用：`antigravity` ↔ `codex`（含托管订阅）↔ `builtin` ↔ `claude-code`）：
+
+1. **模型项拥有执行者**：`resolveModelPickerRuntimeIdentity(providerId)` 决定真实执行 Runtime 与 source；`carrierRuntimeForModelPickerIdentity` 只决定它在 Agent 配置里的存放槽位（Managed Codex 仍存放在 `builtin` 载体）。
+2. **一次原子写入**：`persistInputOptionChange({ executionRuntime })` 把 `runtime`、`runtimeConfig.source`、`providerId`、`model`、`reasoningEffort`、`permissionMode` 写进同一个 Agent 变更；`buildRuntimeChangePatch` 先清掉旧 Runtime 的非移植字段，`runtimeConfigPatch` 最后合并，保证模型/effort/permission 不被清掉。
+3. **运行环境选择器是权威**：在启动页的选择器里主动选一个 Runtime 会清除当前模型锁定项，并按该 Runtime 重新播种模型。
+4. **空会话不弹对话框**：Chat 内 0 条历史的会话选择跨 Runtime 模型时，直接以新 Session 原子出生并原地重绑当前 Tab（`onContinueSessionInTab`）；有历史的会话仍走确认对话框，且 UI 在被确认前不显示目标模型，避免"显示 A 实际发给 B"。

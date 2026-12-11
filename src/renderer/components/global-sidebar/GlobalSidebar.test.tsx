@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __resetEmployeeStoreForTest } from '@/config/services/employeeService';
 import { __resetShowAutomationSessionsForTest } from '@/utils/globalSidebarPreference';
 
 const mocks = vi.hoisted(() => ({
+  getSessions: null as null | ((...args: unknown[]) => Promise<Array<Record<string, unknown>>>),
   config: { defaultWorkspacePath: null as string | null, agents: [] },
   projects: [] as Array<Record<string, unknown>>,
   activity: new Map<string, string>(),
@@ -140,7 +141,12 @@ vi.mock('@/context/SessionDeletionContext', () => ({
 
 vi.mock('@/api/sessionClient', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/sessionClient')>();
-  return { ...actual, updateSession: mocks.updateSession };
+  return {
+    ...actual,
+    updateSession: mocks.updateSession,
+    getSessions: (...args: Parameters<typeof actual.getSessions>) =>
+      mocks.getSessions ? mocks.getSessions(...args) : actual.getSessions(...args),
+  };
 });
 
 vi.mock('@/components/launcher', async (importOriginal) => ({
@@ -247,6 +253,7 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.taskData.deleteProtectedSessionIds.clear();
     mocks.deleteSession.mockResolvedValue({ deleted: true });
     mocks.updateSession.mockReset();
+    mocks.getSessions = null;
     mocks.config.defaultWorkspacePath = null;
     mocks.configError = null;
     mocks.forcedRail = true;
@@ -654,29 +661,73 @@ describe('GlobalSidebar rail flyout', () => {
     expect(search).toHaveAttribute('title', String(i18n.t('settings:about.desktopOnly')));
   });
 
-  it('opens 智能体团队 from directly below 创建新任务', () => {
-    mocks.forcedRail = false;
-    const onOpenTeamOffice = vi.fn();
-    const { container } = renderSidebar({ onOpenTeamOffice });
-
-    const labels = [...container.querySelectorAll('[data-global-sidebar-primary-nav] button')]
-      .map((button) => button.textContent?.trim() || button.getAttribute('aria-label'));
-    const newChat = labels.indexOf(String(i18n.t('app:globalSidebar.newChat')));
-    expect(labels[newChat + 1]).toBe(String(i18n.t('app:globalSidebar.teamOffice')));
-
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.teamOffice')) }));
-    expect(onOpenTeamOffice).toHaveBeenCalledTimes(1);
-  });
-
-  it('opens 智能体会议 from the primary nav bar alongside 智能体总览', () => {
+  it('renders the redesigned nested primary nav tray (meeting hero + tasks/create-team cards) without teamOffice and adapts cleanly to rail mode', () => {
     mocks.forcedRail = false;
     const onOpenMeeting = vi.fn();
-    renderSidebar({ onOpenMeeting });
+    const onOpenTaskCenter = vi.fn();
+    const onCreateTask = vi.fn();
+    const onNewAgentPanelOpenChange = vi.fn();
+    const onOpenTeamOffice = vi.fn();
 
-    const button = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
-    expect(button).toBeInTheDocument();
-    fireEvent.click(button);
+    const { container, rerender } = renderSidebar({
+      activeTab: { id: 'meeting-tab', view: 'meeting', title: 'Meeting' } as Tab,
+      onOpenMeeting,
+      onOpenTaskCenter,
+      onCreateTask,
+      onNewAgentPanelOpenChange,
+      onOpenTeamOffice,
+    });
+
+    const primaryNav = container.querySelector<HTMLElement>('[data-global-sidebar-primary-nav]')!;
+    expect(primaryNav.querySelector('[data-global-sidebar-nav-tray]')).not.toBeNull();
+    expect(within(primaryNav).queryByRole('button', { name: String(i18n.t('app:globalSidebar.teamOffice')) })).toBeNull();
+
+    const meetingBtn = within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
+    expect(meetingBtn).toHaveClass('global-sidebar-meeting-btn');
+    expect(meetingBtn).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(meetingBtn);
     expect(onOpenMeeting).toHaveBeenCalledTimes(1);
+
+    const cardsGrid = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-nav-cards]')!;
+    expect(cardsGrid).toHaveClass('grid-cols-2');
+
+    const tasksCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) });
+    expect(tasksCard).toHaveClass('global-sidebar-nav-card');
+    fireEvent.click(tasksCard);
+    expect(onOpenTaskCenter).toHaveBeenCalledTimes(1);
+
+    const createTaskBtn = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.createTask')) });
+    fireEvent.click(createTaskBtn);
+    expect(onCreateTask).toHaveBeenCalledTimes(1);
+
+    const createTeamCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.createTeam')) });
+    expect(createTeamCard).toHaveClass('global-sidebar-nav-card');
+    fireEvent.click(createTeamCard);
+    expect(onNewAgentPanelOpenChange).toHaveBeenCalledWith(true);
+
+    // Active state on taskcenter highlights the tasks card.
+    rerender(sidebar({
+      activeTab: { id: 'tc-tab', view: 'taskcenter', title: 'Tasks' } as Tab,
+      onOpenMeeting,
+      onOpenTaskCenter,
+      onCreateTask,
+      onNewAgentPanelOpenChange,
+    }));
+    expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) }))
+      .toHaveAttribute('aria-current', 'page');
+
+    // Collapsed rail mode cancels the tray and renders 3 compact icon buttons.
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
+    expect(primaryNav.querySelector('[data-global-sidebar-nav-tray]')).toBeNull();
+    expect(primaryNav).toHaveClass('global-sidebar-rail-stack');
+    const railButtons = within(primaryNav).getAllByRole('button');
+    expect(railButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
+      String(i18n.t('app:globalSidebar.meeting')),
+      String(i18n.t('app:globalSidebar.tasks')),
+      String(i18n.t('app:globalSidebar.createTeam')),
+    ]);
+    fireEvent.click(railButtons[2]);
+    expect(onNewAgentPanelOpenChange).toHaveBeenCalledTimes(2);
   });
 
   it('uses instant portaled tooltips for workspace header and row actions', () => {
@@ -1441,13 +1492,14 @@ describe('GlobalSidebar rail flyout', () => {
     }));
     renderSidebar({ activeWorkspacePath: '/work/project-one' });
 
+    const meetingAction = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
+    expect(meetingAction).toHaveClass('global-sidebar-meeting-btn', 'h-9');
     for (const label of [
-      i18n.t('app:globalSidebar.newChat'),
       i18n.t('app:globalSidebar.tasks'),
+      i18n.t('app:globalSidebar.createTeam'),
     ]) {
       const action = screen.getAllByRole('button', { name: String(label) }).find(button => button.hasAttribute('data-global-sidebar-nav-button'))!;
-      expect(action).toHaveClass('h-8');
-      expect(action).not.toHaveClass('h-9', 'h-10');
+      expect(action).toHaveClass('global-sidebar-nav-card', 'h-14');
     }
     const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
     expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-full', 'flex-1');
@@ -1694,6 +1746,31 @@ describe('GlobalSidebar rail flyout', () => {
     });
 
     expect(screen.getByTestId('task-center-overlay')).toBeInTheDocument();
+  });
+
+  it('opens the continuation chain tail for a search hit in an earlier segment', async () => {
+    mocks.isTauri = true;
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+    const base = { agentDir: '/work/project-one', title: 'Plan', createdAt: '2026-07-20T00:00:00.000Z', lastActiveAt: '2026-07-20T00:00:00.000Z' };
+    mocks.taskData.sessions.push({ ...base, id: 'segment-1' });
+    const tail = { ...base, id: 'segment-2', continuationOf: { sessionId: 'segment-1', at: '2026-07-20T01:00:00.000Z' } };
+    mocks.getSessions = vi.fn(async () => [{ ...base, id: 'segment-1' }, tail]);
+    const onOpenSession = vi.fn(async () => true);
+    renderSidebar({ onOpenSession });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.search')) }));
+      await vi.dynamicImportSettled();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Open search session test' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mocks.getSessions).toHaveBeenCalledWith('/work/project-one', { includeContinued: true });
+    expect(onOpenSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'segment-2' }), expect.objectContaining({ id: 'project-1' }));
   });
 
   it('keeps archived workspaces reachable when there are no active workspaces', () => {
@@ -2955,12 +3032,13 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       path: '/Users/me/.agenteam/projects/ATM修改',
       agentId: 'agent-popout',
     };
+    const nowIso = new Date().toISOString();
     const session = {
       id: 'sess-popout-1',
       title: '项目负责人',
       agentDir: project.path,
-      createdAt: '2026-12-08T09:00:00.000Z',
-      lastActiveAt: '2026-12-08T10:00:00.000Z',
+      createdAt: nowIso,
+      lastActiveAt: nowIso,
     };
     mocks.projects.push(project);
     mocks.taskData.sessions.push(session);
@@ -3051,5 +3129,175 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       x: 300,
       y: 200,
     });
+  });
+
+  it('promotes a plain session to team leader (single-leader + pin), unsets leader, hides menu on automation sessions, and keeps unpinned old leaders promoted', async () => {
+    await i18n.changeLanguage('zh-CN');
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const tenDaysAgoIso = new Date(nowMs - 10 * 24 * 60 * 60 * 1000).toISOString();
+    const project = {
+      id: 'proj-team-lead',
+      agentId: 'agent-team-lead',
+      name: 'ATM修改',
+      displayName: 'ATM修改',
+      path: '/Users/me/.agenteam/projects/ATM-lead',
+    };
+    mocks.projects = [project];
+    mocks.taskData.sessions = [
+      {
+        id: 'sess-old-leader',
+        agentDir: project.path,
+        title: '项目负责人',
+        createdAt: tenDaysAgoIso,
+        lastActiveAt: tenDaysAgoIso,
+        // Unpinned and older than 3 days -> tests earlier defensive promotion too
+      },
+      {
+        id: 'sess-plain',
+        agentDir: project.path,
+        title: '架构评审讨论',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+      },
+      {
+        id: 'sess-auto',
+        agentDir: project.path,
+        title: '每日巡检任务',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+        origin: { kind: 'automation', surface: 'cron' },
+      },
+    ];
+
+    const employeeStore: Array<{
+      id: string;
+      teamAgentId: string;
+      name: string;
+      roleTitle?: string;
+      activeSessionId: string;
+      archivedSessionIds: string[];
+      createdAt: string;
+      updatedAt: string;
+    }> = [
+      {
+        id: 'emp-old-leader',
+        teamAgentId: 'agent-team-lead',
+        name: '项目负责人',
+        roleTitle: '负责人',
+        activeSessionId: 'sess-old-leader',
+        archivedSessionIds: [],
+        createdAt: tenDaysAgoIso,
+        updatedAt: tenDaysAgoIso,
+      },
+    ];
+
+    mocks.invoke.mockImplementation((async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'cmd_list_employees') {
+        return [...employeeStore];
+      }
+      if (cmd === 'cmd_create_employee') {
+        const input = args?.input as {
+          teamAgentId: string;
+          name: string;
+          roleTitle?: string;
+          activeSessionId: string;
+        };
+        const created = {
+          id: 'emp-new-leader',
+          teamAgentId: input.teamAgentId,
+          name: input.name,
+          roleTitle: input.roleTitle,
+          activeSessionId: input.activeSessionId,
+          archivedSessionIds: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        employeeStore.push(created);
+        return created;
+      }
+      if (cmd === 'cmd_update_employee') {
+        const employeeId = String(args?.employeeId ?? '');
+        const patch = (args?.patch ?? {}) as { roleTitle?: string | null };
+        const idx = employeeStore.findIndex((item) => item.id === employeeId);
+        if (idx >= 0) {
+          employeeStore[idx] = {
+            ...employeeStore[idx],
+            roleTitle: patch.roleTitle ?? undefined,
+            updatedAt: nowIso,
+          };
+          return employeeStore[idx];
+        }
+      }
+      return undefined;
+    }) as never);
+
+    mocks.updateSession.mockImplementation(async (sessionId: string, updates: { pinned?: boolean }) => {
+      const target = mocks.taskData.sessions.find((s) => s.id === sessionId);
+      if (!target) return null;
+      const next = {
+        ...target,
+        pinnedAt: updates.pinned ? nowIso : undefined,
+      };
+      mocks.taskData.sessions = mocks.taskData.sessions.map((s) => (s.id === sessionId ? next : s));
+      return next;
+    });
+
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+
+    renderSidebar({
+      activeTab: { id: 'tab-plain', view: 'chat', sessionId: 'sess-plain', agentDir: project.path } as never,
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 1. Old unpinned leader (>3 days) is still promoted at top and NOT duplicated in earlier section.
+    const branch = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-branch]')!;
+    const leaderSection = branch.querySelector<HTMLElement>('[data-global-sidebar-leader-section]')!;
+    expect(leaderSection).not.toBeNull();
+    expect(within(leaderSection).getByText('项目负责人')).toBeInTheDocument();
+    expect(branch.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+
+    // 2. Automation session does NOT show "设为负责人" in context menu.
+    const autoRow = screen.getByText('每日巡检任务').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    fireEvent.contextMenu(autoRow);
+    expect(screen.queryByRole('button', { name: String(i18n.t('launcher:rightRail.setAsTeamLeader')) })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    // 3. Plain session "架构评审讨论" -> "设为负责人" creates bound leader preserving name, pins it, and demotes 项目负责人.
+    const plainRow = screen.getByText('架构评审讨论').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    fireEvent.contextMenu(plainRow);
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('launcher:rightRail.setAsTeamLeader')) }));
+
+    await waitFor(() => {
+      const updatedLeaderSection = branch.querySelector<HTMLElement>('[data-global-sidebar-leader-section]');
+      expect(updatedLeaderSection).not.toBeNull();
+      expect(within(updatedLeaderSection!).getByText('架构评审讨论')).toBeInTheDocument();
+      expect(within(updatedLeaderSection!).queryByText('项目负责人')).toBeNull();
+    }, { timeout: 3000 });
+    expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: true });
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_update_employee', {
+      employeeId: 'emp-old-leader',
+      patch: { roleTitle: '执行智能体' },
+    });
+
+    // 4. Current leader "架构评审讨论" -> "取消负责人" demotes it back into member tree and unpins it.
+    const promotedRow = screen.getByText('架构评审讨论').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    fireEvent.contextMenu(promotedRow);
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('launcher:rightRail.removeAsTeamLeader')) }));
+
+    await waitFor(() => {
+      expect(branch.querySelector('[data-global-sidebar-leader-section]')).toBeNull();
+    });
+    expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: false });
   });
 });

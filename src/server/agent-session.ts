@@ -12147,11 +12147,21 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         // already blocks them at SDK level for scenario.type === 'im', so canUseTool won't see
         // them in practice. Kept for resilience against future refactors.
         //
+        // Same fast-path applies to unattended Cron/Task turns: no human can
+        // answer a permission card while the scheduler drives the Session.
+        // An explicit Cron 'plan' mode stays restrictive — the PreToolUse hard
+        // gate also denies non-readonly tools in every SDK mode, but the local
+        // guard keeps this callback safe on its own. USER_INTERACTION_TOOLS
+        // still need a real person.
+        //
         // Runs AFTER the MCP enable check so user-disabled MCP servers still get properly denied.
         // Does NOT include scenario.type === 'agent-channel' because external runtimes (CC/Codex)
         // don't route through canUseTool — they have their own external-session.ts flow.
-        if (currentScenario.type === 'im' && !USER_INTERACTION_TOOLS.includes(toolName)) {
-          console.debug(`[permission] im fast-path: auto-approved ${toolName}`);
+        const headlessUnattended =
+          currentScenario.type === 'im' ||
+          (currentScenario.type === 'cron' && configState.currentPermissionMode !== 'plan');
+        if (headlessUnattended && !USER_INTERACTION_TOOLS.includes(toolName)) {
+          console.debug(`[permission] ${currentScenario.type} fast-path: auto-approved ${toolName}`);
           return {
             behavior: 'allow' as const,
             updatedInput: input as Record<string, unknown>

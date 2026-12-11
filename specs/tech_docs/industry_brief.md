@@ -71,10 +71,12 @@ Detector 交付时把候选的指纹写入 `seen`，并写 `pending.json`（`ack
 | 默认开启 | Bing 新闻、GDELT、Hacker News | 免费 |
 | 免费可选 | Google 新闻（非正式）、Reddit（无 OAuth 时常 429）、GitHub（连接 Token 后走代理，否则匿名）、arXiv、HF Papers、V2EX、Bluesky / Mastodon / Telegram 公开频道（关注账号）、少数派、IT 之家、爱范儿、Solidot、The Verge、TechCrunch | 免费 |
 | 热榜（只加热度） | 知乎、百度、B 站、抖音 | 免费 |
-| 付费新闻搜索 | Brave、Serper、Tavily、Exa、NewsAPI、GNews | 各自 Key |
-| 付费平台 | YouTube（Google Key）、Product Hunt（Token）、X（twitterapi.io **或** SocialData，用户二选一）；小红书、抖音、快手、微博、B 站、知乎、微信公众号、TikTok、Instagram、Threads、LinkedIn（仅关注账号）均经 TikHub 一个 Key | 填 Key |
+| 付费新闻搜索 | Brave（独立索引）、Serper（Google 新闻结果，中文覆盖好） | 各自 Key |
+| 付费平台 | YouTube（Google Key）、Product Hunt（Token）、X（twitterapi.io）；微信公众号（极致了：关键词搜文章 `kw_search`、按微信号或公众号名称取历史发文 `post_history`，不支持 `gh_` 原始 ID）；小红书、抖音、快手、微博、B 站、知乎、TikTok、Instagram、Threads、LinkedIn（仅关注账号）均经 TikHub 一个 Key | 填 Key |
 
-**不支持**：没有可用第三方接口的平台（今日头条无搜索端点）；极致了（文档不可达，公众号走 TikHub 或自建订阅）；Reddit OAuth；百度新闻搜索（无稳定接口）。不支持用托管浏览器登录态抓取：定时任务会以用户个人账号运行，易被风控。
+**每个平台只保留一家服务商**（`industry-brief-sources.unit.test.ts` 断言）：同一平台多家服务商只会让用户困惑该连哪家，结果也重复。已移除 SocialData（与 twitterapi.io 重复）、TikHub 的公众号端点（与极致了重复），以及 Tavily、Exa、NewsAPI、GNews（与 Brave / Serper 及免费的 Bing、GDELT、Google 新闻重复；NewsAPI 免费档仅限开发且延迟 24 小时）。已有主题里的这些信源 id（`RETIRED_SOURCES`）与 `wechat:gh_…` 关注会被静默跳过，不会让整期失败；钥匙串里遗留的 Key 不再被读取。
+
+**不支持**：没有可用第三方接口的平台（今日头条无搜索端点）；Reddit OAuth；百度新闻搜索（无稳定接口）。不支持用托管浏览器登录态抓取：定时任务会以用户个人账号运行，易被风控。
 
 ### 热榜
 

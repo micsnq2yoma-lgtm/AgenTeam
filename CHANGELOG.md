@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **IM 团队切换**：所有 IM 渠道支持 `/team` 查看可切换团队、`/team <序号>` 切换机器人绑定的团队，切换后自动绑定目标团队负责人；仅限私聊主人，微信扫码渠道切换后免重扫。
 - **行业简报（官方插件，默认关闭）**：在对话里给出主题或关键词，每天按时收到相关新闻摘要；多信源抓取、跨源去重与打分，支持「第 N 条不相关」等反馈调整，插件页可查看、启停和删除简报主题；没有新内容时只发一句「今天没有新消息」。
-- **行业简报信源扩展**：新增 30 多个信源，包括科技媒体、热榜（只提升相关事件的排序）和关注账号；插件页新增「信源账号」，可自行填写 Brave、Serper、Tavily、Exa、NewsAPI、GNews、YouTube、Product Hunt、X（twitterapi.io 或 SocialData）和 TikHub（小红书、抖音、快手、微博、B 站、知乎、公众号、TikTok、Instagram、Threads、LinkedIn）的 Key，并设置每日调用上限。Key 只保存在系统钥匙串，由应用代为请求。
+- **行业简报信源扩展**：新增 30 多个信源，包括科技媒体、热榜（只提升相关事件的排序）和关注账号；插件页新增「信源账号」，可自行填写 Brave、Serper、YouTube、Product Hunt、X（twitterapi.io）、微信公众号（极致了）和 TikHub（小红书、抖音、快手、微博、B 站、知乎、TikTok、Instagram、Threads、LinkedIn）的 Key，每个平台只对应一家服务商，并设置每日调用上限。Key 只保存在系统钥匙串，由应用代为请求。
 - **聊天机器人投递回执**：桌面端发往 IM 的消息显示投递状态，失败可安全重试；入站消息在各渠道提供已收到、输入中保活和表情反馈。
 - **账号头像裁剪**：账号资料与组织面板重新设计，新增圆形头像裁剪，并修复头像过大上传失败的问题。
 

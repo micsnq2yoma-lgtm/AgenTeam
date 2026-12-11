@@ -154,7 +154,11 @@ function startModelQuery(
     promise: (async () => {
     try {
       const models = await queryer(controller.signal);
-      cacheResult(key, models, now());
+      // An empty catalogue is indistinguishable from a transient probe
+      // failure (the Antigravity CLI returns exit 0 with no rows in some
+      // environments). Caching it would pin an empty model picker for the
+      // whole fresh+stale window, so only non-empty results are memoized.
+      if (models.length > 0) cacheResult(key, models, now());
       emitPerfTrace({
         trace: 'runtime',
         phase: 'model_list_done',

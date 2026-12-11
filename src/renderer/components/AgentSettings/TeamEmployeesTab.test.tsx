@@ -274,4 +274,80 @@ describe('TeamEmployeesTab', () => {
       activeSessionId: 'sess-created-2',
     }));
   });
+
+  it('supports creating a new team leader (auto-pins and demotes previous leader) and unsetting an existing leader', async () => {
+    const existingLeader: EmployeeRecord = {
+      id: 'emp-old-leader',
+      teamAgentId: 'team-agent-1',
+      name: '项目负责人',
+      roleTitle: '负责人',
+      activeSessionId: 'sess-old-leader',
+      archivedSessionIds: [],
+      createdAt: '2026-12-06T00:00:00Z',
+      updatedAt: '2026-12-06T00:00:00Z',
+    };
+    mocks.listEmployees.mockResolvedValue([existingLeader]);
+    mocks.updateEmployee.mockImplementation(async (id, patch) => {
+      if (id === 'emp-old-leader') {
+        return {
+          ...existingLeader,
+          name: patch.name ?? existingLeader.name,
+          roleTitle: patch.roleTitle ?? undefined,
+        };
+      }
+      return {
+        ...INITIAL_EMPLOYEES[0],
+        id,
+        name: patch.name ?? INITIAL_EMPLOYEES[0].name,
+        roleTitle: patch.roleTitle ?? undefined,
+      };
+    });
+
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+    expect(await screen.findByText('项目负责人')).toBeInTheDocument();
+
+    // 1. Create a new leader via checkbox
+    fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
+    fireEvent.change(screen.getByLabelText('智能体名称'), { target: { value: '研发总监' } });
+    const leaderCheckbox = screen.getByLabelText('设为团队负责人') as HTMLInputElement;
+    expect(leaderCheckbox.checked).toBe(false);
+    fireEvent.click(leaderCheckbox);
+    expect(leaderCheckbox.checked).toBe(true);
+    expect((screen.getByLabelText('岗位头衔') as HTMLInputElement).value).toBe('负责人');
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(mocks.createEmployee).toHaveBeenCalledWith(expect.objectContaining({
+      teamAgentId: 'team-agent-1',
+      name: '研发总监',
+      roleTitle: '负责人',
+      activeSessionId: 'sess-created-2',
+    })));
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-created-2', { pinned: true }));
+    await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-old-leader', { roleTitle: '执行智能体' }));
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-old-leader', { pinned: false }));
+    expect(mocks.refreshSessions).toHaveBeenCalled();
+
+    // 2. Edit the newly created leader and uncheck "设为团队负责人" -> unpins its session
+    mocks.updateSession.mockClear();
+    mocks.updateEmployee.mockClear();
+    mocks.updateEmployee.mockImplementation(async (id, patch) => ({
+      id,
+      teamAgentId: 'team-agent-1',
+      name: patch.name ?? '研发总监',
+      roleTitle: patch.roleTitle ?? undefined,
+      activeSessionId: 'sess-created-2',
+      archivedSessionIds: [],
+      createdAt: '2026-12-06T01:00:00Z',
+      updatedAt: '2026-12-06T02:00:00Z',
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑 研发总监' }));
+    const editLeaderCheckbox = screen.getByLabelText('设为团队负责人') as HTMLInputElement;
+    expect(editLeaderCheckbox.checked).toBe(true);
+    fireEvent.click(editLeaderCheckbox);
+    expect(editLeaderCheckbox.checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-created-2', { pinned: false }));
+  });
 });

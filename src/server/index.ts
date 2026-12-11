@@ -534,6 +534,7 @@ import {
 } from './SessionStore';
 import { deleteProductSessionWithRuntime } from './session-engine/session-delete';
 import { sessionUserTagFailureStatus } from './session-user-tag-http';
+import { validateChatSendRuntimeCompatibility } from '../shared/runtimeModelGuard';
 import {
   findProjectAgentByWorkspacePath,
   resolveSessionBirthPermissionPolicy,
@@ -549,7 +550,7 @@ import {
 import { createGlobalSkillInventorySnapshot } from './global-skill-inventory';
 import { managementApi } from './utils/management-api-client';
 import { notifySessionMetadataChanged } from './utils/session-metadata-events';
-import { snapshotForOwnedSession, snapshotForImSession } from './utils/session-snapshot';
+import { snapshotForOwnedSession, snapshotForImSession, continuationBirthFields } from './utils/session-snapshot';
 import { completePeerProfileSnapshot, resolvePeerProfileBirth, type PeerProfile } from './utils/peer-profile';
 import {
   isManagedCodexProviderReady,
@@ -3124,11 +3125,28 @@ async function main() {
         }
 
         try {
+          const runtimeIdentity = engine.getRuntimeIdentity();
+          const runtimeGuard = validateChatSendRuntimeCompatibility({
+            runtime: runtimeIdentity.runtime,
+            runtimeSource: runtimeIdentity.runtimeSource,
+            model,
+            providerRoute,
+            providerEnv,
+          });
+          if (!runtimeGuard.ok) {
+            console.warn(
+              `[chat] rejected cross-runtime send: runtime=${runtimeIdentity.runtime} source=${runtimeIdentity.runtimeSource ?? 'none'} model=${model ?? 'default'} reason=${runtimeGuard.reason}`,
+            );
+            return jsonResponse(
+              { success: false, error: runtimeGuard.reason ?? 'Model is incompatible with the active runtime.' },
+              400,
+            );
+          }
           const providerLabel =
             typeof providerEnv === 'object'
               ? (providerEnv?.baseUrl ?? 'anthropic')
               : (providerEnv ?? 'anthropic');
-          const runtimeLabel = engine.getRuntimeIdentity().runtime;
+          const runtimeLabel = runtimeIdentity.runtime;
           console.log(
             `[chat] send via ${runtimeLabel}: text="${text.slice(0, 200)}" images=${images.length} mode=${permissionMode}${permissionMode !== requestedPermissionMode ? ` (session authority; caller=${requestedPermissionMode})` : ''} model=${model ?? 'default'} baseUrl=${providerLabel}`,
           );
@@ -3348,8 +3366,14 @@ async function main() {
           );
           return jsonResponse({ models });
         } catch (error) {
+          const failureKind = (error as { kind?: unknown } | null)?.kind;
           return jsonResponse(
-            { error: error instanceof Error ? error.message : 'Unknown error' },
+            {
+              error: error instanceof Error ? error.message : 'Unknown error',
+              ...(failureKind === 'auth_required' || failureKind === 'unavailable'
+                ? { code: failureKind }
+                : {}),
+            },
             500,
           );
         }
@@ -3844,6 +3868,8 @@ async function main() {
           origin?: unknown;
           prepareForFirstUserMessage?: boolean;
           materializationSourceSessionId?: string;
+          /** Cross-Runtime continuation: the Session this birth continues. */
+          continuationOfSessionId?: unknown;
           /** Team AI peer birth template, stored opaquely by Rust. */
           peerProfile?: unknown;
         };
@@ -4109,6 +4135,20 @@ async function main() {
             payload.materializationSourceSessionId.trim()
               ? payload.materializationSourceSessionId.trim()
               : undefined;
+        }
+        if (payload.continuationOfSessionId !== undefined) {
+          const predecessorId =
+            typeof payload.continuationOfSessionId === 'string'
+              ? payload.continuationOfSessionId.trim()
+              : '';
+          const predecessor = predecessorId ? getSessionMetadata(predecessorId) : undefined;
+          if (!predecessor || resolve(predecessor.agentDir) !== resolve(agentDirValue)) {
+            return jsonResponse(
+              { success: false, error: 'continuationOfSessionId must name a Session in the same workspace.' },
+              400,
+            );
+          }
+          Object.assign(baseSnapshot, continuationBirthFields(predecessor, new Date().toISOString()));
         }
         if (pathname === '/api/session/birth') {
           const engine = getSessionEngine();

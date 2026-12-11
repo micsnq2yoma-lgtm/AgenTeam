@@ -143,6 +143,7 @@ import CronTaskSettingsModal, {
   type CronInitialConfig,
   type CronSettingsResult,
 } from '@/components/cron/CronTaskSettingsModal';
+import ContinuationSegments, { continuationSegmentLabel } from '@/features/chat/ContinuationSegments';
 import { useTabState, useTabActive } from '@/context/TabContext';
 import { useChatScrollController } from '@/hooks/useChatScrollController';
 import { useChatScrollModel } from '@/hooks/useChatScrollModel';
@@ -328,6 +329,7 @@ import {
 import {
   isProviderModelCompatibleWithRuntime,
   projectProvidersForRuntime,
+  resolveModelPickerRuntimeIdentity,
 } from '@/utils/runtimeProviderProjection';
 import {
   createWorkspacePanelDisclosureState,
@@ -462,20 +464,16 @@ function resolveProviderSelectionRuntimeIdentity(
   providerId: string,
   providers: readonly Provider[],
 ): { runtime: RuntimeType; source?: RuntimeSource; displayName?: string } {
-  if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
-    return { runtime: 'antigravity', source: 'system-cli', displayName: 'Antigravity' };
-  }
-  if (providerId === SYSTEM_CODEX_PROVIDER_ID) {
-    return { runtime: 'codex', source: 'system-cli', displayName: 'Codex CLI' };
-  }
-  if (providerId === CLAUDE_CODE_CLI_PROVIDER_ID) {
-    return { runtime: 'claude-code', source: 'system-cli', displayName: 'Claude Code' };
-  }
   const targetProvider = providers.find((p) => p.id === providerId);
-  if (targetProvider && isRuntimeBackedProvider(targetProvider)) {
-    return { runtime: 'codex', source: 'managed-provider', displayName: targetProvider.name };
-  }
-  return { runtime: 'builtin', source: undefined, displayName: targetProvider?.name };
+  const identity = resolveModelPickerRuntimeIdentity(providerId, targetProvider);
+  const displayName = providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+    ? 'Antigravity'
+    : providerId === SYSTEM_CODEX_PROVIDER_ID
+      ? 'Codex CLI'
+      : providerId === CLAUDE_CODE_CLI_PROVIDER_ID
+        ? 'Claude Code'
+        : targetProvider?.name;
+  return { runtime: identity?.runtime ?? 'builtin', source: identity?.source, displayName };
 }
 
 function isCrossRuntimeModelSelection(
@@ -722,6 +720,13 @@ interface ChatProps {
   onRenameSession?: (newTitle: string) => void;
   /** Called when user forks session at a specific assistant message — App creates new tab */
   onForkSession?: (newSessionId: string, agentDir: string, title: string, initialMessage?: string, context?: import("../../shared/agentMentions").QueryMentionContext) => Promise<boolean>;
+  /** Rebinds this Tab to a just-born cross-Runtime continuation of `sourceSessionId`. */
+  onContinueSessionInTab?: (
+    sourceSessionId: string,
+    targetSessionId: string,
+    agentDir: string,
+    title: string,
+  ) => Promise<boolean>;
   /** App-owned fresh-session launch for a runtime-backed provider switch. */
   onLaunchRuntimeBackedProviderSession?: (
     project: Project,
@@ -764,6 +769,7 @@ export default function Chat({
   sessionTitle,
   onRenameSession,
   onForkSession,
+  onContinueSessionInTab,
   onLaunchRuntimeBackedProviderSession,
   pendingFilePreview,
   onFilePreviewIntentConsumed,
@@ -831,6 +837,16 @@ export default function Chat({
   } = useTabState();
   const sessionMetaRef = useRef(sessionMeta);
   useLayoutEffect(() => { sessionMetaRef.current = sessionMeta; }, [sessionMeta]);
+  // Earlier segments of a cross-Runtime continuation render above the first
+  // row once this Session's own history is fully paged in.
+  const continuationOf = sessionMeta?.id === sessionId ? sessionMeta?.continuationOf : undefined;
+  const continuationCurrentLabel = continuationSegmentLabel(sessionMeta);
+  const continuationHeader = useMemo(
+    () => continuationOf && !hasMoreBefore
+      ? <ContinuationSegments key={continuationOf.sessionId} continuationOf={continuationOf} currentLabel={continuationCurrentLabel} />
+      : null,
+    [continuationOf, hasMoreBefore, continuationCurrentLabel],
+  );
   const projectedSessionMeta = usePassiveSessionMetadata(agentDir, sessionId);
 
   useEffect(() => {
@@ -3558,6 +3574,14 @@ export default function Chat({
       const result = await persistInputOptionChange({
         workspaceId: currentProject.id,
         agentId: currentProject.agentId ?? null,
+        // Team Agents are shared, so this write also lands on the Agent
+        // defaults other employees' IM bindings watch. Name the initiating
+        // conversation so Rust notifies only the Channel bound to it.
+        originSessionId: sessionId || undefined,
+        originEmployeeId:
+          sessionMetaRef.current?.id === sessionId
+            ? sessionMetaRef.current?.employeeId
+            : undefined,
         isExternalRuntime,
         fields: {
           builtinSelection: patch.builtinSelection,
@@ -4153,6 +4177,11 @@ export default function Chat({
       void persistInputOptionChange({
         workspaceId: currentProject.id,
         agentId: currentProject.agentId ?? null,
+        originSessionId: sessionId || undefined,
+        originEmployeeId:
+          sessionMetaRef.current?.id === sessionId
+            ? sessionMetaRef.current?.employeeId
+            : undefined,
         isExternalRuntime: false,
         fields: { builtinModel: fallback },
         snapshotWriteMode: 'disabled',
@@ -4628,6 +4657,14 @@ export default function Chat({
   // overwrite the effort chosen in step 2.
   const effortSelectionSeqRef = useRef(0);
   const modelSwitchInFlightRef = useRef(0);
+  // Forward handle to `confirmProviderSwitch` (defined below) so a Runtime
+  // switch in a Session with no history can be applied without a dialog.
+  const confirmProviderSwitchRef = useRef<
+    ((keepContext?: boolean, options?: {
+      pending?: { providerId: string; model?: string };
+      inPlace?: boolean;
+    }) => Promise<void>) | null
+  >(null);
 
   // Handle provider/engine change in place (ISS-002 Phase 3A).
   // Updates the current session's `activeTarget` without opening a new tab or
@@ -4649,6 +4686,25 @@ export default function Chat({
               antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value ??
               antigravityCatalog.models[0]?.value)
             : targetModel;
+        // A Session with no history (including a fresh `pending-tab-*` opened by
+        // "New chat") has nothing worth keeping: switch Runtime in place instead
+        // of leaving the old Runtime active or forcing a dialog. This covers all
+        // 4 Runtimes as well as Managed Codex (`codex-sub`).
+        const emptySessionId = sessionIdRef.current;
+        // Without the Tab rebind owner there is no way to replace an empty
+        // Session in place, so keep the safe dialog fallback.
+        const emptySessionInPlace =
+          !!onContinueSessionInTab
+          && !!emptySessionId
+          && messagesRef.current.length === 0
+          && !channelSurfaceRef.current;
+        if (emptySessionInPlace) {
+          void confirmProviderSwitchRef.current?.(false, {
+            pending: { providerId, model: resolvedModel },
+            inPlace: true,
+          });
+          return;
+        }
         setPendingProviderSwitch({ providerId, model: resolvedModel });
         return;
       }
@@ -4816,6 +4872,7 @@ export default function Chat({
       effectivePermissionMode,
       persistTabConfigChange,
       guardCronConfigMutation,
+      onContinueSessionInTab,
     ],
   );
 
@@ -5546,34 +5603,38 @@ export default function Chat({
   // without mutating the old session snapshot.
   // `keepContext` sends a first turn that points the new Session at this one's
   // transcript (PROVIDER_HANDOFF); this Session stays the owner of its history.
-  const confirmProviderSwitch = useCallback(async (keepContext = false) => {
+  const confirmProviderSwitch = useCallback(async (
+    keepContext = false,
+    options: {
+      pending?: { providerId: string; model?: string };
+      /** Rebind this Tab to the new Session instead of opening a new Tab (empty Session). */
+      inPlace?: boolean;
+    } = {},
+  ) => {
     if (guardCronConfigMutation()) {
       setPendingProviderSwitch(null);
       return;
     }
-    const pending = pendingProviderSwitch;
+    const pending = options.pending ?? pendingProviderSwitch;
     setPendingProviderSwitch(null);
     if (!pending || !agentDir) return;
     const previousSessionId = sessionIdRef.current;
-    const handoffText = t('shell.providerSwitch.handoffMessage');
-    const firstTurn =
+    // Keep-context births a continuation of this Session and rebinds this Tab
+    // to it; the handoff rides on the user's next message (no synthetic turn).
+    const continuationSourceId =
       keepContext && previousSessionId && !isPendingSessionId(previousSessionId)
-        ? {
-            text: handoffText,
-            primaryContext: {
-              kind: 'provider-handoff' as const,
-              input: {
-                previousSessionId,
-                previousProviderName: currentProvider?.name,
-                previousModel: isExternalRuntime ? (runtimeModel ?? selectedModel) : selectedModel,
-                visibleUserMessage: handoffText,
-              },
-            },
-          }
+        ? previousSessionId
+        : undefined;
+    // An empty Session (including a fresh `pending-tab-*`) is replaced in place:
+    // nothing is handed off, so the Tab keeps its position and the composer draft
+    // while the Runtime changes.
+    const rebindSessionId =
+      !continuationSourceId && options.inPlace && previousSessionId
+        ? previousSessionId
         : undefined;
     const boundChannel = channelSurfaceRef.current;
 
-    let forkTabOpened = false;
+    let targetOpened = false;
     const targetIdentity = resolveProviderSelectionRuntimeIdentity(
       pending.providerId,
       providers,
@@ -5586,6 +5647,44 @@ export default function Chat({
     const builtinMappedPermissionMode =
       mapPermissionModeAcrossRuntimes(inputChromePermissionMode, 'builtin') ??
       getDefaultRuntimePermissionMode('builtin');
+
+    /** Births the target and opens it: in this Tab (continuation) or a new one. */
+    const createAndOpen = async (
+      runtime: string,
+      opts: NonNullable<Parameters<typeof import('@/api/sessionClient').createSession>[2]>,
+      fallbackTitle: string,
+    ): Promise<string> => {
+      const { createSession } = await import('@/api/sessionClient');
+      const session = await createSession(agentDir, runtime, {
+        ...opts,
+        origin: DESKTOP_SESSION_FORK_ORIGIN,
+        ...(continuationSourceId ? { continuationOfSessionId: continuationSourceId } : {}),
+      });
+      if (continuationSourceId) {
+        const title = session.title && session.title !== 'New Chat' ? session.title : fallbackTitle;
+        if (!onContinueSessionInTab || !(await onContinueSessionInTab(continuationSourceId, session.id, agentDir, title))) {
+          // An unopened continuation would fold its source out of every list.
+          const { deleteSession } = await import('@/api/sessionClient');
+          await deleteSession(session.id);
+          throw new Error('Continuation failed to open in this Tab');
+        }
+        return session.id;
+      }
+      if (rebindSessionId) {
+        if (!onContinueSessionInTab || !(await onContinueSessionInTab(rebindSessionId, session.id, agentDir, fallbackTitle))) {
+          // Never leave a half-open Session behind for an empty Tab.
+          const { deleteSession } = await import('@/api/sessionClient');
+          await deleteSession(session.id);
+          throw new Error('Provider switch failed to rebind this Tab');
+        }
+        return session.id;
+      }
+      if (!onForkSession) throw new Error('App fork owner is unavailable');
+      if (!(await onForkSession(session.id, agentDir, fallbackTitle))) {
+        throw new Error('Fork tab failed to open');
+      }
+      return session.id;
+    };
 
     if (isExternalCliTarget) {
       const cliModel =
@@ -5607,40 +5706,31 @@ export default function Chat({
             })
           : 'default';
       try {
-        if (!onForkSession) {
-          throw new Error('App fork owner is unavailable');
-        }
         const sessionTitle = `${targetIdentity.displayName ?? targetIdentity.runtime} 会话`;
-        const { createSession } = await import('@/api/sessionClient');
         const cliPermissionMode =
           mapPermissionModeAcrossRuntimes(inputChromePermissionMode, targetIdentity.runtime) ??
           getDefaultRuntimePermissionMode(targetIdentity.runtime);
-        const session = await createSession(agentDir, targetIdentity.runtime, {
-          runtimeSource: 'system-cli',
-          model: cliModel,
-          permissionMode: cliPermissionMode,
-          reasoningEffort: cliEffort,
-          mcpEnabledServers: workspaceMcpEnabled,
-          enabledPluginIds: workspaceEnabledPlugins,
-          enabledOfficialToolIds: workspaceOfficialToolEnabled,
-          origin: DESKTOP_SESSION_FORK_ORIGIN,
-        });
-        const opened = firstTurn
-          ? await onForkSession(session.id, agentDir, sessionTitle, firstTurn.text, {
-              primaryContext: firstTurn.primaryContext,
-            })
-          : await onForkSession(session.id, agentDir, sessionTitle);
-        if (!opened) {
-          throw new Error('Fork tab failed to open');
-        }
-        forkTabOpened = true;
+        const openedSessionId = await createAndOpen(
+          targetIdentity.runtime,
+          {
+            runtimeSource: 'system-cli',
+            model: cliModel,
+            permissionMode: cliPermissionMode,
+            reasoningEffort: cliEffort,
+            mcpEnabledServers: workspaceMcpEnabled,
+            enabledPluginIds: workspaceEnabledPlugins,
+            enabledOfficialToolIds: workspaceOfficialToolEnabled,
+          },
+          sessionTitle,
+        );
+        targetOpened = true;
         if (boundChannel) {
-          await transferBindingToForkedSession(boundChannel, session.id);
+          await transferBindingToForkedSession(boundChannel, openedSessionId);
         }
       } catch (err) {
         console.error('[chat] Failed to create cross-runtime CLI session:', err);
         toastRef.current.error(
-          forkTabOpened
+          targetOpened
             ? t('shell.toasts.providerSwitchChannelTransferFailed')
             : t('shell.toasts.createNewSessionFailed'),
         );
@@ -5668,7 +5758,11 @@ export default function Chat({
     try {
       const sessionTitle = `${newProvider.name} 会话`;
       let openedSessionId: string;
-      if (targetIntent.kind === 'runtime-backed-provider') {
+      if (
+        targetIntent.kind === 'runtime-backed-provider' &&
+        !continuationSourceId &&
+        !rebindSessionId
+      ) {
         if (!currentProject || !onLaunchRuntimeBackedProviderSession) {
           throw new Error(
             'App runtime-backed provider launch owner is unavailable',
@@ -5688,22 +5782,18 @@ export default function Chat({
             origin: DESKTOP_SESSION_FORK_ORIGIN,
           },
           sessionTitle,
-          firstTurn,
         );
         if (!launchedSessionId) {
           throw new Error('App failed to open runtime-backed provider Session');
         }
         openedSessionId = launchedSessionId;
       } else {
-        if (!onForkSession) {
-          throw new Error('App fork owner is unavailable');
-        }
         const birth = buildProviderSwitchSessionBirth({
           targetIntent,
           providerId: pending.providerId,
           model: targetModel,
           permissionMode: builtinMappedPermissionMode,
-          reasoningEffort,
+          reasoningEffort: targetEffort,
           mcpEnabledServers: workspaceMcpEnabled,
           enabledPluginIds: workspaceEnabledPlugins,
           enabledOfficialToolIds: workspaceOfficialToolEnabled,
@@ -5717,30 +5807,25 @@ export default function Chat({
             configuredDefaultIntegratedRuntime: config.defaultIntegratedRuntime,
           }),
         });
-        const { createSession } = await import('@/api/sessionClient');
-        const session = await createSession(agentDir, birth.runtime, {
-          ...birth.opts,
-          origin: DESKTOP_SESSION_FORK_ORIGIN,
-        });
-        const opened = firstTurn
-          ? await onForkSession(session.id, agentDir, sessionTitle, firstTurn.text, {
-              primaryContext: firstTurn.primaryContext,
-            })
-          : await onForkSession(session.id, agentDir, sessionTitle);
-        if (!opened) {
-          throw new Error('Fork tab failed to open');
-        }
-        openedSessionId = session.id;
+        openedSessionId = await createAndOpen(birth.runtime, birth.opts, sessionTitle);
       }
-      forkTabOpened = true;
+      targetOpened = true;
       if (targetEffort !== reasoningEffort)
         toastRef.current.info(t('input.reasoningModelReset'));
       if (currentProject) {
         const defaultWriteResult = await persistInputOptionChange({
           workspaceId: currentProject.id,
           agentId: currentProject.agentId,
+          // The switch moves the conversation to the freshly opened Session;
+          // that is where a Channel binding will land.
+          originSessionId: openedSessionId,
+          originEmployeeId:
+            sessionMetaRef.current?.id === sessionId
+              ? sessionMetaRef.current?.employeeId
+              : undefined,
           isExternalRuntime: false,
           fields: {
+            executionRuntime: { runtime: 'builtin' },
             ...(targetIntent.kind === 'runtime-backed-provider'
               ? {
                   runtimeBackedProviderSelection: targetIntent,
@@ -5783,7 +5868,7 @@ export default function Chat({
     } catch (err) {
       console.error('[chat] Failed to create cross-provider session:', err);
       toastRef.current.error(
-        forkTabOpened
+        targetOpened
           ? t('shell.toasts.providerSwitchChannelTransferFailed')
           : t('shell.toasts.createNewSessionFailed'),
       );
@@ -5792,6 +5877,7 @@ export default function Chat({
     pendingProviderSwitch,
     agentDir,
     onForkSession,
+    onContinueSessionInTab,
     onLaunchRuntimeBackedProviderSession,
     providers,
     transferBindingToForkedSession,
@@ -5808,12 +5894,12 @@ export default function Chat({
     refreshConfig,
     guardCronConfigMutation,
     t,
-    currentProvider?.name,
-    isExternalRuntime,
-    runtimeModel,
-    selectedModel,
     antigravityCatalog.models,
+    sessionId,
   ]);
+  useLayoutEffect(() => {
+    confirmProviderSwitchRef.current = confirmProviderSwitch;
+  }, [confirmProviderSwitch]);
 
   // Issue #231: snapshot the current input value at the moment the user opens
   // the cron-settings modal, instead of keeping `cronPrompt` continuously in
@@ -6755,6 +6841,7 @@ export default function Chat({
     isLoading,
     sessionState,
     showStartupOverlay,
+    isContinuation: !!continuationOf,
   });
 
   // Channel discovery and idle/reset admission belong to Rust. A display
@@ -7316,6 +7403,7 @@ export default function Chat({
 
             {/* Message list with max-width */}
                 <MessageList
+                  headerSlot={continuationHeader}
                   messages={chatScrollModel.data}
                   streamingMessage={streamingMessage}
                   firstItemIndex={chatScrollModel.firstItemIndex}

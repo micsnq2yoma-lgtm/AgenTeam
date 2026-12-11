@@ -1,5 +1,6 @@
 import { antigravityToolTelemetryName } from '../../shared/antigravityToolTelemetry';
 import { perfMark } from '@/utils/perfMark';
+import { clearAskUserQuestionDraft } from '@/utils/askUserQuestionDraft';
 import { newDesktopSession } from '@/api/sessionHandoverClient';
 import { releaseTabSession } from '@/api/tauriClient';
 import { transitionDesktopSession } from './desktopSessionTransition';
@@ -5097,6 +5098,7 @@ export default function TabProvider({
             payload?.requestId &&
             shouldAcceptInteractiveEvent(payload.sessionId)
           ) {
+            clearAskUserQuestionDraft(payload.requestId);
             setPendingAskUserQuestion((prev) =>
               prev?.requestId === payload.requestId ? null : prev,
             );
@@ -7521,6 +7523,7 @@ export default function TabProvider({
             response.error || 'Question response was not accepted by backend',
           );
         }
+        clearAskUserQuestionDraft(requestId);
         setPendingAskUserQuestion((prev) =>
           prev?.requestId === requestId ? null : prev,
         );

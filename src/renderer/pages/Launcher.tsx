@@ -1,5 +1,5 @@
 import { resolveDefaultWorkspaceProject } from '@/components/launcher/WorkspaceSelector';
-import { RUNTIME_PRESENTATION, sessionRuntimePresentation } from '@/components/runtimePresentation';
+import { sessionRuntimePresentation } from '@/components/runtimePresentation';
 import { reasoningEffortAfterModelChange } from '../../shared/reasoningEffort';
 /**
  * Launcher - Main entry page for AgenTeam
@@ -65,6 +65,7 @@ import { toggleUnifiedPlugin } from '@/api/unifiedPlugins';
 import { OFFICIAL_PLUGIN_SPECS } from '../../shared/unifiedPlugin';
 import { createCronTask, startCronTask } from '@/api/cronTaskClient';
 import type {
+  RuntimeSource,
   RuntimeType,
   RuntimePermissionMode,
 } from '../../shared/types/runtime';
@@ -79,6 +80,7 @@ import {
   resolveEffectiveRuntime,
 } from '../../shared/types/runtime';
 import {
+  agentUsesManagedCodexProvider,
   isRuntimeBackedProvider,
   isRuntimeBackedProviderId,
   toProviderExecutionIntent,
@@ -105,8 +107,12 @@ import {
   isProviderModelCompatibleWithRuntime,
   projectProvidersForRuntime,
   describeExecutionRuntime,
+  resolveModelPickerRuntimeIdentity,
+  carrierRuntimeForModelPickerIdentity,
+  type ModelPickerRuntimeIdentity,
 } from '@/utils/runtimeProviderProjection';
 import type { InitialMessage, LaunchSessionBirthHint } from '@/types/tab';
+import type { AgentConfigMutation } from '../../shared/agentConfigMutation';
 
 interface LauncherProps {
   onLaunchProject: (
@@ -293,6 +299,17 @@ export default function Launcher({
         ? initialSelectionDraft.reasoningEffort
         : 'default',
     );
+  // An explicit Model Picker choice owns the Runtime that executes this message.
+  // The Agent's saved Runtime preference only seeds which models are offered; a
+  // pick such as `Codex (订阅) → GPT-6-Astra` must switch the executor instead of
+  // sending a Codex model to the still-selected Antigravity session.
+  const [launcherModelPick, setLauncherModelPick] = useState<
+    { providerId: string } | undefined
+  >(() =>
+    initialSelectionDraft?.hasProviderId && initialSelectionDraft.providerId
+      ? { providerId: initialSelectionDraft.providerId }
+      : undefined,
+  );
 
   // Runtime state — adapts model/permission selectors when workspace uses external runtime
   const runtimeSelectorAvailable = isAgentRuntimeSelectorAvailable();
@@ -344,10 +361,12 @@ export default function Launcher({
     providerVerifyStatus,
   );
 
-  // Two runtime values with one-way dependency (see specs/handoff/launcher-runtime-selection-design.md):
-  //  - selectedRuntime: the Agent's saved preference. A model choice never rewrites it.
-  //  - launcherRuntime: who really executes this message. A model that needs another
-  //    executor (a Codex subscription model under DSH) switches it, and the picker shows it.
+  // Two runtime values (see specs/handoff/launcher-runtime-selection-design.md):
+  //  - selectedRuntime: the Agent's saved Runtime, re-read after every write.
+  //  - launcherRuntime: who really executes this message. An explicitly picked
+  //    Model Picker item owns the executor, and `persistLauncherSelection` writes
+  //    Runtime + source + Provider + model + effort + permission in one Atomic
+  //    Agent write, so the saved Runtime can never disagree with the picker.
   const selectedRuntime = resolveAgentRuntimeSelection(selectedAgent, config.defaultIntegratedRuntime);
   const selectedRuntimeIsExternal = selectedRuntime !== 'builtin';
   const inheritedAntigravityModel = !selectedRuntimeIsExternal
@@ -376,17 +395,37 @@ export default function Launcher({
     () => resolveProvider(providerId, launcherProviders, apiKeys, providerVerifyStatus),
     [providerId, launcherProviders, apiKeys, providerVerifyStatus],
   );
-  const launcherRuntime: RuntimeType = resolveEffectiveRuntime(selectedRuntime, undefined, undefined, launcherProvider?.id);
-  const launcherAntigravityPicked =
-    (launcherProviderId ?? defaultModelProviderId) === ANTIGRAVITY_CLI_PROVIDER_ID;
-  const effectiveLauncherRuntime: RuntimeType = launcherAntigravityPicked ? 'antigravity' : launcherRuntime;
+  // The Runtime that executes this message, derived from the item the picker is
+  // showing. An explicit pick always owns it; an inherited seed only owns it when
+  // the seed is itself a CLI family or a Managed Codex Provider — an ordinary
+  // Product Provider seed must not silently override a saved CLI preference.
+  const launcherPickedProvider = launcherModelPick
+    ? providers.find((p) => p.id === launcherModelPick.providerId)
+    : undefined;
+  const launcherExplicitIdentity = launcherModelPick
+    ? resolveModelPickerRuntimeIdentity(launcherModelPick.providerId, launcherPickedProvider)
+    : undefined;
+  const launcherInheritedIdentity = (() => {
+    const identity = resolveModelPickerRuntimeIdentity(providerId, launcherProvider);
+    return identity?.source !== undefined ? identity : undefined;
+  })();
+  const launcherSelectionIdentity = launcherExplicitIdentity ?? launcherInheritedIdentity;
+  const launcherAntigravityPicked = providerId === ANTIGRAVITY_CLI_PROVIDER_ID;
+  const launcherRuntime: RuntimeType = launcherSelectionIdentity
+    ? (carrierRuntimeForModelPickerIdentity(launcherSelectionIdentity) ?? 'builtin')
+    : resolveEffectiveRuntime(selectedRuntime, undefined, undefined, launcherProvider?.id);
+  const effectiveLauncherRuntime: RuntimeType =
+    launcherSelectionIdentity?.source === 'system-cli'
+      ? launcherSelectionIdentity.runtime
+      : launcherRuntime;
   const effectiveLauncherIsExternal = effectiveLauncherRuntime !== 'builtin';
   // What a person is told executes this message (Managed Codex is carried by `builtin` internally).
-  const executionDisplay = describeExecutionRuntime(
-    selectedRuntime,
-    launcherAntigravityPicked ? undefined : launcherProvider,
-    launcherAntigravityPicked ? ANTIGRAVITY_CLI_PROVIDER_ID : launcherProvider?.id,
-  );
+  const executionDisplay: { runtime: RuntimeType; source?: RuntimeSource } =
+    launcherSelectionIdentity ?? describeExecutionRuntime(
+      selectedRuntime,
+      launcherProvider,
+      launcherProvider?.id,
+    );
   const executionDisplayName = sessionRuntimePresentation(executionDisplay.runtime, executionDisplay.source).name;
   // DSH uses the shared AgentRuntime process path, but its Provider, model,
   // permission and extension selections remain Product-owned. Keep that
@@ -705,6 +744,7 @@ export default function Launcher({
     // Switching to a different workspace clears any draft override from the previous workspace.
     if (prevWorkspaceId !== undefined && !sameWorkspace) {
       clearLauncherSelectionDraft(prevWorkspaceId);
+      setLauncherModelPick(undefined);
     }
     const selectionDraft = getLauncherSelectionDraft(selectedWorkspace.id);
     // Seed only from committed workspace settings while a picker change is being saved.
@@ -784,8 +824,13 @@ export default function Launcher({
       }
     }
     if (selectionDraft?.hasProviderId) {
+      // A saved draft is an explicit pick too: it owns the Runtime it belongs to.
+      setLauncherModelPick(selectionDraft.providerId ? { providerId: selectionDraft.providerId } : undefined);
       setLauncherProviderId(selectionDraft.providerId);
     } else {
+      // Values seeded from committed Agent/Project settings are preferences, not
+      // picks; only CLI families and Managed Codex own the Runtime on their own.
+      setLauncherModelPick(undefined);
       setLauncherProviderId(defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? undefined);
     }
     setLauncherWorkspaceMcpEnabled(
@@ -865,8 +910,90 @@ export default function Launcher({
     ],
   );
 
+  // Permission intent travels with the Runtime: Claude `auto` is not Codex
+  // `never`, so translate instead of carrying the old vocabulary across.
+  const launcherPermissionModeFor = useCallback(
+    (runtime: RuntimeType): PermissionMode =>
+      (projectPermissionModeForRuntime(launcherPermissionMode, runtime)
+        ?? mapPermissionModeAcrossRuntimes(launcherPermissionMode, runtime)
+        ?? getDefaultNewSessionPermissionMode(runtime, config.defaultPermissionMode)) as PermissionMode,
+    [launcherPermissionMode, config.defaultPermissionMode],
+  );
+
+  // Persist one Model Picker choice as the Agent's execution intent in a single
+  // write: Runtime + Runtime source + Provider + model + effort + permission.
+  // No future Session may keep executing on the Runtime the pick replaced.
+  const persistLauncherSelection = useCallback(
+    (args: {
+      providerId: string | undefined;
+      model: string | undefined;
+      reasoningEffort: string;
+      identity: ModelPickerRuntimeIdentity | undefined;
+    }) => {
+      if (!selectedWorkspace) return;
+      const provider = args.providerId
+        ? providers.find((p) => p.id === args.providerId)
+        : undefined;
+      const common = {
+        workspaceId: selectedWorkspace.id,
+        agentId: selectedWorkspace.agentId ?? null,
+        patchProject,
+        patchAgentConfig,
+        patchAgentProjectConfig,
+      };
+      if (args.identity?.source === 'managed-provider') {
+        const intent = provider && args.model
+          ? toProviderExecutionIntent(provider, args.model)
+          : undefined;
+        void persistInputOptionChange({
+          ...common,
+          isExternalRuntime: false,
+          fields: intent?.kind === 'runtime-backed-provider'
+            ? { runtimeBackedProviderSelection: intent, reasoningEffort: args.reasoningEffort }
+            : { reasoningEffort: args.reasoningEffort },
+        });
+        return;
+      }
+      if (args.identity?.source === 'system-cli') {
+        void persistInputOptionChange({
+          ...common,
+          isExternalRuntime: true,
+          fields: {
+            executionRuntime: {
+              runtime: args.identity.runtime,
+              runtimeSource: 'system-cli',
+            },
+            runtimeModel: args.model ?? null,
+            reasoningEffort: args.reasoningEffort,
+            permissionMode: launcherPermissionModeFor(args.identity.runtime),
+            // A leftover Managed Codex carrier would otherwise resolve the
+            // Launcher back to Codex on the next read.
+            providerId: agentUsesManagedCodexProvider(selectedAgent) ? null : undefined,
+          },
+        });
+        return;
+      }
+      void persistInputOptionChange({
+        ...common,
+        isExternalRuntime: false,
+        fields: {
+          executionRuntime: { runtime: 'builtin' },
+          ...(provider && args.model
+            ? { builtinSelection: { providerId: provider.id, model: args.model } }
+            : { providerId: args.providerId ?? undefined, builtinModel: args.model ?? null }),
+          reasoningEffort: args.reasoningEffort,
+          permissionMode: launcherPermissionModeFor('builtin'),
+        },
+      });
+    },
+    [selectedWorkspace, selectedAgent, providers, launcherPermissionModeFor, patchProject],
+  );
+
   const handleLauncherModelChange = useCallback(
     (model: string | undefined) => {
+      const pickedProviderId = launcherProvider?.id ?? providerId;
+      if (pickedProviderId) setLauncherModelPick({ providerId: pickedProviderId });
+      const identity = resolveModelPickerRuntimeIdentity(pickedProviderId, launcherProvider);
       setLauncherSelectedModel(model);
       const nextEffort = launcherRuntime === 'antigravity'
         ? 'default'
@@ -880,34 +1007,21 @@ export default function Launcher({
         reasoningEffort: nextEffort,
       });
       if (nextEffort !== launcherReasoningEffort) toastRef.current.info(t('chat:input.reasoningModelReset'));
-      if (selectedWorkspace) {
-        const providerExecutionIntent =
-          !isExternalRuntime && launcherProvider && model
-            ? toProviderExecutionIntent(launcherProvider, model)
-            : undefined;
-        void persistInputOptionChange({
-          workspaceId: selectedWorkspace.id,
-          agentId: selectedWorkspace.agentId ?? null,
-          isExternalRuntime,
-          fields: isExternalRuntime
-            ? { runtimeModel: model ?? null, ...(launcherRuntime === 'antigravity' ? { reasoningEffort: nextEffort } : {}) }
-            : providerExecutionIntent?.kind === 'runtime-backed-provider'
-              ? { runtimeBackedProviderSelection: providerExecutionIntent, reasoningEffort: nextEffort }
-              : { builtinModel: model ?? null },
-          patchProject,
-          patchAgentConfig,
-          patchAgentProjectConfig,
-        });
-      }
+      persistLauncherSelection({
+        providerId: pickedProviderId,
+        model,
+        reasoningEffort: nextEffort,
+        identity,
+      });
     },
     [
       selectedWorkspace,
-      patchProject,
-      isExternalRuntime,
       launcherProvider,
       launcherReasoningEffort,
       launcherRuntime,
       usesManagedCodexProvider,
+      persistLauncherSelection,
+      providerId,
       t,
     ],
   );
@@ -951,30 +1065,32 @@ export default function Launcher({
         toastRef.current.warning(t('toasts.runtimeNeedsAgent'));
         return;
       }
-      if (runtime === selectedRuntime && (executionDisplay.runtime !== runtime || executionDisplay.source)) {
-        // The preference is already this runtime; the chosen model is what pins the other executor.
-        toastRef.current.info(t('toasts.runtimePinnedByModel', {
-          runtime: executionDisplayName,
-          preferred: RUNTIME_PRESENTATION[runtime].name,
-        }));
-        return;
-      }
+      if (runtime === selectedRuntime && !launcherModelPick) return;
       try {
+        // The Runtime selector is authoritative: the model that pinned another
+        // executor is dropped, so the picker re-seeds from the chosen Runtime.
+        setLauncherModelPick(undefined);
+        setLauncherSelectedModel(undefined);
+        setLauncherProviderId(undefined);
         // buildRuntimeChangePatch scrubs cross-runtime non-portable fields
-        // (model / permissionMode / additionalArgs). All 4 runtime-change
-        // callsites funnel through this helper. See doc in
-        // shared/types/runtime.ts.
-        await patchAgentConfig(
-          selectedWorkspace.agentId,
-          { runtime },
-        );
+        // (source / model / permissionMode / additionalArgs). All 4
+        // runtime-change callsites funnel through this helper. See doc in
+        // shared/types/runtime.ts. A Managed Codex carrier is not a Product
+        // Provider, so leaving it also clears the Provider/model pair that
+        // would otherwise resolve the Launcher back to Codex.
+        const mutation: AgentConfigMutation = { runtime };
+        if (agentUsesManagedCodexProvider(selectedAgent)) {
+          mutation.providerId = undefined;
+          mutation.model = undefined;
+        }
+        await patchAgentConfig(selectedWorkspace.agentId, mutation);
         clearLauncherSelectionDraft(selectedWorkspace.id);
       } catch (err) {
         console.error('[Launcher] runtime change failed:', err);
         toastRef.current.error(t('toasts.runtimeSwitchFailed'));
       }
     },
-    [selectedWorkspace?.id, selectedWorkspace?.agentId, selectedRuntime, executionDisplay.runtime, executionDisplay.source, executionDisplayName, t],
+    [selectedWorkspace?.id, selectedWorkspace?.agentId, selectedAgent, selectedRuntime, launcherModelPick, t],
   );
 
   const selectedAgentReasoningEffort = selectedAgent?.reasoningEffort;
@@ -982,63 +1098,50 @@ export default function Launcher({
   const providerDefaultReasoningEfforts = config.providerDefaultReasoningEfforts;
   const handleLauncherProviderChange = useCallback(
     (providerId: string | undefined, targetModel?: string) => {
-      if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
-        const model =
-          targetModel ??
-          antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value ??
-          antigravityCatalog.models[0]?.value;
-        setLauncherProviderId(ANTIGRAVITY_CLI_PROVIDER_ID);
-        let nextEffort: string | undefined;
-        const next = describeExecutionRuntime(selectedRuntime, undefined, ANTIGRAVITY_CLI_PROVIDER_ID);
-        const nextName = sessionRuntimePresentation(next.runtime, next.source).name;
-        if (nextName !== executionDisplayName) {
-          toastRef.current.info(next.runtime === selectedRuntime
-            ? t('toasts.runtimeBackToPreferred', { runtime: nextName })
-            : t('toasts.runtimeSwitchedByModel', { runtime: nextName, preferred: RUNTIME_PRESENTATION[selectedRuntime].name }));
-        }
-        if (model) {
-          setLauncherSelectedModel(model);
-          nextEffort = resolveAntigravityEffortForSwitch({
-            model,
-            currentEffort: launcherReasoningEffort,
-            models: antigravityCatalog.models,
-          });
-          setLauncherReasoningEffort(nextEffort);
-        }
-        saveLauncherSelectionDraft(selectedWorkspace?.id, {
-          setProviderId: true,
-          providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
-          ...(model ? { setModel: true, model, reasoningEffort: nextEffort } : {}),
-        });
-        return;
-      }
-      setLauncherProviderId(providerId);
+      const newProvider = providerId
+        ? providers.find((p) => p.id === providerId)
+        : undefined;
+      // The pick owns the executor from this point on.
+      setLauncherModelPick(providerId ? { providerId } : undefined);
+      const identity = resolveModelPickerRuntimeIdentity(providerId, newProvider);
       // A model that needs another executor switches the displayed runtime. Say so,
       // both when it leaves the saved preference and when it returns to it.
-      const next = describeExecutionRuntime(selectedRuntime, providerId ? providers.find((p) => p.id === providerId) : undefined);
+      const next = identity ?? describeExecutionRuntime(selectedRuntime, newProvider, providerId);
       const nextName = sessionRuntimePresentation(next.runtime, next.source).name;
       if (nextName !== executionDisplayName) {
         toastRef.current.info(next.runtime === selectedRuntime && !next.source
           ? t('toasts.runtimeBackToPreferred', { runtime: nextName })
-          : t('toasts.runtimeSwitchedByModel', { runtime: nextName, preferred: RUNTIME_PRESENTATION[selectedRuntime].name }));
+          : t('toasts.runtimeSwitchedByModel', { runtime: nextName }));
       }
-      const newProvider = providerId
-        ? providers.find((p) => p.id === providerId)
-        : undefined;
-      const model = targetModel ?? newProvider?.primaryModel;
-      if (model) {
-        setLauncherSelectedModel(model);
+      setLauncherProviderId(providerId);
+      let model: string | undefined;
+      let nextEffort: string;
+      if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+        model =
+          targetModel ??
+          antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value ??
+          antigravityCatalog.models[0]?.value;
+        nextEffort = model
+          ? resolveAntigravityEffortForSwitch({
+              model,
+              currentEffort: launcherReasoningEffort,
+              models: antigravityCatalog.models,
+            })
+          : launcherReasoningEffort;
+      } else {
+        model = targetModel ?? newProvider?.primaryModel;
+        // Without a project-level effort, follow the newly chosen provider's default.
+        // Runtime-backed providers (Codex subscription) also honor their 自定义默认设置.
+        nextEffort = newProvider && isRuntimeBackedProvider(newProvider)
+          ? reasoningEffortAfterModelChange(
+              resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId) ?? launcherReasoningEffort,
+              newProvider.models?.find(item => item.model === model),
+            )
+          : selectedAgentReasoningEffort
+            ?? resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId)
+            ?? (hasSelectedAgent ? 'default' : launcherReasoningEffort);
       }
-      // Without a project-level effort, follow the newly chosen provider's default.
-      // Runtime-backed providers (Codex subscription) also honor their 自定义默认设置.
-      const nextEffort = newProvider && isRuntimeBackedProvider(newProvider)
-        ? reasoningEffortAfterModelChange(
-            resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId) ?? launcherReasoningEffort,
-            newProvider.models?.find(item => item.model === model),
-          )
-        : selectedAgentReasoningEffort
-          ?? resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId)
-          ?? (hasSelectedAgent ? 'default' : launcherReasoningEffort);
+      if (model) setLauncherSelectedModel(model);
       setLauncherReasoningEffort(nextEffort);
       saveLauncherSelectionDraft(selectedWorkspace?.id, {
         setProviderId: true,
@@ -1047,42 +1150,20 @@ export default function Launcher({
         reasoningEffort: nextEffort,
       });
       if (nextEffort !== launcherReasoningEffort) toastRef.current.info(t('chat:input.reasoningModelReset'));
-      if (selectedWorkspace) {
-        const providerExecutionIntent =
-          newProvider && model
-            ? toProviderExecutionIntent(newProvider, model)
-            : undefined;
-        void persistInputOptionChange({
-          workspaceId: selectedWorkspace.id,
-          agentId: selectedWorkspace.agentId ?? null,
-          isExternalRuntime,
-          fields: {
-            ...(providerExecutionIntent?.kind === 'runtime-backed-provider'
-              ? { runtimeBackedProviderSelection: providerExecutionIntent, reasoningEffort: nextEffort }
-              : {
-                  providerId: providerId ?? undefined,
-                  builtinModel: model ?? undefined,
-                }),
-          },
-          patchProject,
-          patchAgentConfig,
-          patchAgentProjectConfig,
-        });
-      }
+      persistLauncherSelection({ providerId, model, reasoningEffort: nextEffort, identity });
     },
     [
       selectedWorkspace,
-      patchProject,
       providers,
       antigravityCatalog.models,
       launcherReasoningEffort,
       t,
-      isExternalRuntime,
       selectedAgentReasoningEffort,
       providerDefaultReasoningEfforts,
       hasSelectedAgent,
       selectedRuntime,
       executionDisplayName,
+      persistLauncherSelection,
     ],
   );
 

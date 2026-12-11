@@ -18,9 +18,8 @@
     "openFolderFailed": "打开所在文件夹失败",
     "removeWorkspaceFolderFailed": "团队已移除，但本地目录清理失败",
     "noProvider": "没有可用的 Provider，请先在设置中配置",
-    "runtimeSwitchedByModel": "这个模型只能由 {{runtime}} 运行，本次将用 {{runtime}} 执行；你保存的运行环境仍是 {{preferred}}。",
-    "runtimeBackToPreferred": "已回到你保存的运行环境：{{runtime}}。",
-    "runtimePinnedByModel": "你保存的运行环境已经是 {{preferred}}，但当前选的模型只能由 {{runtime}} 运行。换一个模型即可使用 {{preferred}}。"
+    "runtimeSwitchedByModel": "该模型由 {{runtime}} 运行。本次消息和你保存的运行环境都会使用 {{runtime}}。",
+    "runtimeBackToPreferred": "已回到你保存的运行环境：{{runtime}}。"
   },
   "dialogs": {
     "pickProjectFolder": "选择工作目录",
@@ -56,6 +55,7 @@
     "deleteFailed": "删除失败",
     "favoriteFailedRetry": "收藏失败，请重试",
     "sessionPinFailedRetry": "置顶状态保存失败，请重试",
+    "teamLeaderFailedRetry": "负责人状态保存失败，请重试",
     "filterAll": "全部",
     "filterFavorites": "我的收藏",
     "filterTitle": "筛选历史任务",
@@ -75,6 +75,8 @@
     "pin": "置顶",
     "unpin": "取消置顶",
     "pinned": "已置顶",
+    "setAsTeamLeader": "设为负责人",
+    "removeAsTeamLeader": "取消负责人",
     "favorite": "收藏任务",
     "unfavorite": "取消收藏",
     "viewStats": "查看统计",

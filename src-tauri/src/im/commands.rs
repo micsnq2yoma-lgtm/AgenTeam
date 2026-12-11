@@ -2009,6 +2009,7 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
                 );
                 if old_choice != next_choice {
                     notifications.push((
+                        channel_id.clone(),
                         channel_instance.bot_instance.adapter.clone(),
                         channel_instance.bot_instance.router.clone(),
                     ));
@@ -2151,10 +2152,25 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
     drop(agents_guard);
     drop(_lifecycle_guards);
     // Platform delivery owns no lifecycle, peer, Router or ManagedAgents lock.
-    for (adapter, router) in notifications {
+    for (channel_id, adapter, router) in notifications {
         let peers = super::model_commands::private_notice_peers(
             router.lock().await.peer_sessions_iter().cloned(),
         );
+        // Shared Team Agents: any employee conversation can rewrite the Agent
+        // defaults. Announce the change only on the Channel whose bound
+        // employee/session (or whose currently bound peer conversation) owns
+        // the initiator; an unscoped write (Agent settings, CLI) still reaches
+        // every binding as before.
+        if !super::model_commands::notice_scope_allows(
+            patch.origin_session_id.as_deref(),
+            patch.origin_employee_id.as_deref(),
+            super::config_store::read_channel_effective_default_session_id(&agent_id, &channel_id)
+                .as_deref(),
+            super::config_store::read_channel_bound_employee_id(&agent_id, &channel_id).as_deref(),
+            peers.iter().map(|peer| peer.session_id.as_str()),
+        ) {
+            continue;
+        }
         let manager = sidecar_manager.clone();
         let notice_agent_id = agent_id.clone();
         // One best-effort delivery task per changed Channel. Platform latency
@@ -2166,6 +2182,7 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
                     &client,
                     &manager,
                     &notice_agent_id,
+                    &channel_id,
                     &peer,
                     adapter.as_ref(),
                 )

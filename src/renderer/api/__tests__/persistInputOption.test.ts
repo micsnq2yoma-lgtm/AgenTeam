@@ -88,6 +88,33 @@ describe('persistInputOptionChange — disk write fanout', () => {
     expect(m.pushMcpToSidecar).toHaveBeenCalled();
   });
 
+  it('forwards the initiating conversation origin to the Agent default writer', async () => {
+    const m = makeMocks();
+    await persistInputOptionChange({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+      // Employee B's conversation under a shared Team Agent: the write still
+      // lands on the Agent defaults, but Rust must know who initiated it so
+      // the leader's IM Channel does not announce B's model switch.
+      originSessionId: 'session-b',
+      originEmployeeId: 'emp-b',
+      isExternalRuntime: false,
+      fields: { reasoningEffort: 'max' },
+      snapshotWriteMode: 'disabled',
+      patchProject: m.patchProject,
+      patchAgentConfig: m.patchAgentConfig,
+      patchAgentProjectConfig: m.patchAgentProjectConfig,
+    });
+
+    expect(m.patchAgentProjectConfig).not.toHaveBeenCalled();
+    expect(m.patchProject).not.toHaveBeenCalled();
+    expect(m.patchAgentConfig).toHaveBeenCalledWith(
+      'agent-1',
+      { reasoningEffort: 'max' },
+      { originSessionId: 'session-b', originEmployeeId: 'emp-b' },
+    );
+  });
+
   it('required snapshot mode stops before project/agent writes when the session snapshot fails', async () => {
     const m = makeMocks();
     m.patchSnapshot.mockRejectedValue(new Error('session not materialized'));
@@ -689,6 +716,149 @@ describe('persistInputOptionChange — disk write fanout', () => {
       pushRuntimeConfigToSidecar: m.pushRuntimeConfigToSidecar,
     });
     expect(m.pushRuntimeConfigToSidecar).not.toHaveBeenCalled();
+  });
+});
+
+// A Model Picker item owns the Runtime that executes it. The Agent write must
+// switch Runtime + Runtime source + Provider + model + effort + permission
+// together, so no later Session can keep running the old Runtime with a foreign
+// model (the `gpt-6-astra` sent to Antigravity, ACP -32602, bug).
+describe('persistInputOptionChange — Model Picker execution Runtime', () => {
+  it('switches a CLI Runtime atomically and keeps model/effort/permission through the cleanse', async () => {
+    const m = makeMocks();
+    await persistInputOptionChange({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+      isExternalRuntime: true,
+      fields: {
+        executionRuntime: { runtime: 'codex', runtimeSource: 'system-cli' },
+        runtimeModel: 'gpt-5.4-codex',
+        permissionMode: 'no-restrictions',
+        reasoningEffort: 'high',
+      },
+      patchProject: m.patchProject,
+      patchAgentConfig: m.patchAgentConfig,
+      patchAgentProjectConfig: m.patchAgentProjectConfig,
+      patchSnapshot: m.patchSnapshot,
+    });
+
+    expect(m.patchAgentConfig).toHaveBeenCalledWith('agent-1', {
+      runtime: 'codex',
+      runtimeConfigPatch: {
+        source: 'system-cli',
+        permissionMode: 'no-restrictions',
+        model: 'gpt-5.4-codex',
+        reasoningEffort: 'high',
+      },
+    });
+    // External Runtimes keep model/permission out of the Project.
+    expect(m.patchProject).not.toHaveBeenCalled();
+
+    const patch = m.patchAgentConfig.mock.calls[0][1];
+    const resolved = resolveAgentConfigMutation({
+      id: 'agent-1',
+      runtime: 'antigravity',
+      runtimePreference: { family: 'external', id: 'antigravity' },
+      runtimeConfig: { source: 'system-cli', model: 'gemini-4-neon', permissionMode: 'dangerously-skip-permissions' },
+    } as unknown as AgentConfig, patch);
+    expect(resolved.runtime).toBe('codex');
+    expect(resolved.runtimePreference).toEqual({ family: 'external', id: 'codex' });
+    // The previous Runtime's model/permission are scrubbed, the new ones survive.
+    expect(resolved.runtimeConfig).toEqual({
+      source: 'system-cli',
+      model: 'gpt-5.4-codex',
+      permissionMode: 'no-restrictions',
+      reasoningEffort: 'high',
+    });
+  });
+
+  it('clears a leftover Managed Codex Provider when a CLI Runtime is picked', async () => {
+    const m = makeMocks();
+    await persistInputOptionChange({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+      isExternalRuntime: true,
+      fields: {
+        executionRuntime: { runtime: 'claude-code', runtimeSource: 'system-cli' },
+        runtimeModel: 'claude-sonnet-4-6',
+        permissionMode: 'plan',
+        reasoningEffort: 'default',
+        providerId: null,
+      },
+      patchProject: m.patchProject,
+      patchAgentConfig: m.patchAgentConfig,
+      patchAgentProjectConfig: m.patchAgentProjectConfig,
+    });
+
+    expect(m.patchAgentConfig).toHaveBeenCalledWith('agent-1', expect.objectContaining({
+      runtime: 'claude-code',
+      providerId: undefined,
+      model: undefined,
+    }));
+    expect(m.patchAgentConfig).toHaveBeenCalledWith('agent-1', expect.objectContaining({
+      runtimeConfigPatch: expect.objectContaining({ source: 'system-cli', model: 'claude-sonnet-4-6' }),
+    }));
+
+    const patch = m.patchAgentConfig.mock.calls[0][1];
+    const resolved = resolveAgentConfigMutation({
+      id: 'agent-1',
+      providerId: 'codex-sub',
+      runtime: 'builtin',
+      runtimePreference: { family: 'integrated', id: 'claude-agent-sdk' },
+      runtimeConfig: { source: 'managed-provider', model: 'gpt-6-astra', permissionMode: 'auto-edit' },
+    } as unknown as AgentConfig, patch);
+    expect(resolved.runtime).toBe('claude-code');
+    expect(resolved.runtimePreference).toEqual({ family: 'external', id: 'claude-code' });
+    // A Provider/model cannot ride into a CLI Runtime.
+    expect(resolved.providerId).toBeUndefined();
+    expect(resolved.model).toBeUndefined();
+    expect(resolved.runtimeConfig).toEqual({
+      source: 'system-cli',
+      model: 'claude-sonnet-4-6',
+      permissionMode: 'plan',
+      reasoningEffort: 'default',
+    });
+  });
+
+  it('switches back to the Integrated Runtime and clears the Managed Codex carrier', async () => {
+    const m = makeMocks();
+    await persistInputOptionChange({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+      isExternalRuntime: false,
+      fields: {
+        executionRuntime: { runtime: 'builtin' },
+        builtinSelection: { providerId: 'deepseek', model: 'deepseek-v4-pro' },
+        permissionMode: 'auto',
+        reasoningEffort: 'default',
+      },
+      patchProject: m.patchProject,
+      patchAgentConfig: m.patchAgentConfig,
+      patchAgentProjectConfig: m.patchAgentProjectConfig,
+      patchSnapshot: m.patchSnapshot,
+    });
+
+    expect(m.patchAgentConfig).toHaveBeenCalledWith('agent-1', {
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-v4-pro',
+      permissionMode: 'auto',
+      reasoningEffort: 'default',
+    });
+
+    const patch = m.patchAgentConfig.mock.calls[0][1];
+    const resolved = resolveAgentConfigMutation({
+      id: 'agent-1',
+      providerId: 'codex-sub',
+      runtime: 'builtin',
+      runtimePreference: { family: 'integrated', id: 'claude-agent-sdk' },
+      runtimeConfig: { source: 'managed-provider', model: 'gpt-6-astra' },
+    } as unknown as AgentConfig, patch);
+    expect(resolved.runtime).toBe('builtin');
+    expect(resolved.providerId).toBe('deepseek');
+    expect(resolved.model).toBe('deepseek-v4-pro');
+    // The Managed Codex carrier source is not a Claude SDK choice.
+    expect(resolved.runtimeConfig?.source).toBeUndefined();
   });
 });
 

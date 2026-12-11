@@ -29,6 +29,11 @@ import {
   type EmployeeDefaultTarget,
   type EmployeeRecord,
 } from '@/config/services/employeeService';
+import {
+  getDefaultTeamLeaderRoleTitle,
+  getDefaultTeamMemberRoleTitle,
+  syncTeamLeaderAfterEmployeeSave,
+} from '@/config/services/teamLeaderService';
 import type { TemplatePermissionMode } from '@/features/team-templates/builtinTemplates';
 import { provisionEmployeeSession } from '@/features/team-templates/templateProvisioner';
 import { actions as taskCenterActions } from '@/hooks/taskCenterStore';
@@ -54,6 +59,7 @@ import {
   CLAUDE_CODE_CLI_PROVIDER_ID,
   SYSTEM_CODEX_PROVIDER_ID,
 } from '../../../shared/executionTarget';
+import { isLeaderEmployee } from '../../../shared/leaderEmployee';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
 import { CC_MODELS, type RuntimeType } from '../../../shared/types/runtime';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
@@ -145,7 +151,7 @@ function formatRuntimeLabel(runtime?: string): string {
 }
 
 export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
-  const { t } = useTranslation('settings');
+  const { t, i18n } = useTranslation('settings');
   const { t: tChat } = useTranslation('chat');
   const { projects, providers, apiKeys, providerVerifyStatus } = useConfig();
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -240,29 +246,82 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     setForm(EMPTY_FORM);
   }, [saving]);
 
+  const isFormLeader = isLeaderEmployee({
+    name: form.name,
+    roleTitle: form.roleTitle,
+  });
+
+  const handleToggleFormLeader = useCallback((checked: boolean) => {
+    setForm((prev) => {
+      if (checked) {
+        if (isLeaderEmployee({ roleTitle: prev.roleTitle })) {
+          return prev;
+        }
+        return {
+          ...prev,
+          roleTitle: getDefaultTeamLeaderRoleTitle(i18n.language),
+        };
+      }
+      const needsNonLeaderTitle = isLeaderEmployee({ name: prev.name, roleTitle: '' });
+      if (needsNonLeaderTitle) {
+        return {
+          ...prev,
+          roleTitle: getDefaultTeamMemberRoleTitle(i18n.language),
+        };
+      }
+      if (isLeaderEmployee({ roleTitle: prev.roleTitle })) {
+        return {
+          ...prev,
+          roleTitle: '',
+        };
+      }
+      return prev;
+    });
+  }, [i18n.language]);
+
   const handleSubmit = useCallback(async () => {
     const trimmedName = form.name.trim();
     if (!trimmedName || !teamAgentId || saving) return;
     setSaving(true);
     try {
       const defaultTarget = buildDefaultTarget(form);
+      const memberRoleTitle = getDefaultTeamMemberRoleTitle(i18n.language);
       if (form.id) {
+        const existingBeforeSave = employees.find((item) => item.id === form.id);
+        const wasLeaderBefore = isLeaderEmployee(existingBeforeSave);
         const updated = await updateEmployee(form.id, {
           name: trimmedName,
           roleTitle: form.roleTitle.trim() ? form.roleTitle.trim() : null,
           defaultTarget: defaultTarget ?? null,
           permissionMode: form.permissionMode || null,
         });
+        const isLeaderNow = isLeaderEmployee(updated);
+        const { demotedEmployees } = await syncTeamLeaderAfterEmployeeSave({
+          teamAgentId,
+          savedEmployee: updated,
+          wasLeaderBefore,
+          isLeaderNow,
+          memberRoleTitle,
+          teamEmployees: employees,
+        });
+        const demotedById = new Map(demotedEmployees.map((item) => [item.id, item]));
         if (updated.activeSessionId) {
           void updateSession(updated.activeSessionId, {
             title: trimmedName,
             titleSource: 'user',
           })
             .then(() => taskCenterActions.refreshSessions())
-            .catch(() => {});
+            .catch(() => {
+              taskCenterActions.refreshSessions();
+            });
+        } else {
+          taskCenterActions.refreshSessions();
         }
         if (!isMountedRef.current) return;
-        setEmployees((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setEmployees((prev) => prev.map((item) => {
+          if (item.id === updated.id) return updated;
+          return demotedById.get(item.id) ?? item;
+        }));
         window.dispatchEvent(
           new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
             detail: { sessionId: updated.activeSessionId, title: trimmedName, source: 'team-employees-tab' },
@@ -287,9 +346,22 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           ...(form.permissionMode ? { permissionMode: form.permissionMode } : {}),
           activeSessionId: session.id,
         });
+        const isLeaderNow = isLeaderEmployee(created);
+        const { demotedEmployees } = await syncTeamLeaderAfterEmployeeSave({
+          teamAgentId,
+          savedEmployee: created,
+          wasLeaderBefore: false,
+          isLeaderNow,
+          memberRoleTitle,
+          teamEmployees: employees,
+        });
+        const demotedById = new Map(demotedEmployees.map((item) => [item.id, item]));
         taskCenterActions.refreshSessions();
         if (!isMountedRef.current) return;
-        setEmployees((prev) => [...prev, created]);
+        setEmployees((prev) => [
+          ...prev.map((item) => demotedById.get(item.id) ?? item),
+          created,
+        ]);
         window.dispatchEvent(
           new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
             detail: { sessionId: created.activeSessionId, title: trimmedName, source: 'team-employees-tab' },
@@ -306,7 +378,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setSaving(false);
     }
-  }, [agentDir, form, saving, teamAgentId]);
+  }, [agentDir, employees, form, i18n.language, saving, teamAgentId]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
@@ -447,7 +519,8 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         });
       } else {
         const agyLoading = antigravityCatalog.loading && normalizedAgyModels.length === 0;
-        const agyError = antigravityCatalog.error && normalizedAgyModels.length === 0;
+        const agyError = (antigravityCatalog.error || antigravityCatalog.readiness === 'unavailable')
+          && normalizedAgyModels.length === 0;
         list.push({
           id: ANTIGRAVITY_CLI_PROVIDER_ID,
           name: 'Antigravity',
@@ -762,19 +835,31 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                 />
               </label>
 
-              <label className="block">
-                <span className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
-                  {t('agentSettings.employees.roleTitleLabel')}
-                </span>
-                <input
-                  type="text"
-                  value={form.roleTitle}
-                  onChange={(e) => setForm((prev) => ({ ...prev, roleTitle: e.target.value }))}
-                  placeholder={t('agentSettings.employees.roleTitlePlaceholder')}
-                  disabled={saving}
-                  className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                />
-              </label>
+              <div className="block">
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                    {t('agentSettings.employees.roleTitleLabel')}
+                  </span>
+                  <input
+                    type="text"
+                    value={form.roleTitle}
+                    onChange={(e) => setForm((prev) => ({ ...prev, roleTitle: e.target.value }))}
+                    placeholder={t('agentSettings.employees.roleTitlePlaceholder')}
+                    disabled={saving}
+                    className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  />
+                </label>
+                <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-muted)] select-none">
+                  <input
+                    type="checkbox"
+                    checked={isFormLeader}
+                    onChange={(e) => handleToggleFormLeader(e.target.checked)}
+                    disabled={saving}
+                    className="h-3.5 w-3.5 rounded border-[var(--line-strong)] accent-[var(--accent)]"
+                  />
+                  <span>{t('agentSettings.employees.setAsTeamLeader')}</span>
+                </label>
+              </div>
 
               <div className="block">
                 <span className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">

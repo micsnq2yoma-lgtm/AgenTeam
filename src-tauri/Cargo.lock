@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "agenteam-desktop"
-version = "0.8.7"
+version = "0.8.9"
 dependencies = [
  "active-win-pos-rs 0.11.0",
  "agenteam-agent-network-protocol",

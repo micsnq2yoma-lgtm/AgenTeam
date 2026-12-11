@@ -140,6 +140,7 @@ import {
 } from '@/api/recording';
 import { recordGet } from '@/api/taskCenter';
 import { createSession, ensureMeetingSession, getSessionDetails, getSessions, updateSession } from '@/api/sessionClient';
+import { collectContinuationChainIds } from '../shared/sessionContinuation';
 import { listEmployees, updateEmployee } from '@/config/services/employeeService';
 import { dismissTopmost } from '@/utils/closeLayer';
 import { dispatchAppShortcut } from '@/utils/appShortcuts';
@@ -2104,11 +2105,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             return false;
           }
         } else {
-          // Prepare a system-CLI Antigravity session when either:
-          // (a) Launcher explicitly launched with Antigravity (`systemCliRuntime: 'antigravity'`)
-          //     on an agent whose saved runtime is still `builtin`, or
-          // (b) No explicit execution selection was supplied and the inherited app
-          //     `defaultModelSelection` targets `antigravity-cli` while `agy` is installed.
+          // Prepare a real Session before ensureSessionSidecar whenever the launch
+          // targets a different Runtime than the Agent's persisted default:
+          // (a) explicit external CLI launch (`antigravity` / `claude-code` / `codex`)
+          //     on an Agent whose saved runtime differs,
+          // (b) explicit builtin Provider selection (`builtinSelection`) on an Agent
+          //     whose saved runtime is external (e.g. `antigravity` → DeepSeek), or
+          // (c) inherited app `defaultModelSelection` targeting `antigravity-cli`
+          //     while `agy` is installed on a `builtin` Agent.
           const resolvedAgentBirthRuntime = resolveEffectiveRuntime(
             agentForLaunchBirth?.runtime,
             agentForLaunchBirth?.runtimePreference,
@@ -2125,13 +2129,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                   project.model,
                 )
               : undefined;
-          let antigravityBirthModel: string | undefined;
-          let antigravityBirthFromConfig = false;
+          let targetCliBirthRuntime: 'antigravity' | 'claude-code' | 'codex' | undefined;
+          let targetCliBirthModel: string | undefined;
           if (
-            initialMessage?.systemCliRuntime === 'antigravity' &&
-            resolvedAgentBirthRuntime !== 'antigravity'
+            initialMessage?.systemCliRuntime &&
+            resolvedAgentBirthRuntime !== initialMessage.systemCliRuntime
           ) {
-            antigravityBirthModel = normalizeStringSetting(initialMessage.runtimeModel);
+            targetCliBirthRuntime = initialMessage.systemCliRuntime;
+            targetCliBirthModel = normalizeStringSetting(initialMessage.runtimeModel);
           } else if (
             inheritedDefaultSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID &&
             resolvedAgentBirthRuntime === 'builtin'
@@ -2142,18 +2147,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                 detections?.antigravity?.installed &&
                 detections.antigravity.reason !== 'protocol-mismatch'
               ) {
-                antigravityBirthModel = inheritedDefaultSelection.model;
-                antigravityBirthFromConfig = true;
+                targetCliBirthRuntime = 'antigravity';
+                targetCliBirthModel = inheritedDefaultSelection.model;
               }
             } catch {
               // Fall back cleanly to builtin when runtime detection is unavailable.
             }
           }
-          if (
-            (initialMessage?.systemCliRuntime === 'antigravity' &&
-              resolvedAgentBirthRuntime !== 'antigravity') ||
-            antigravityBirthFromConfig
-          ) {
+          if (targetCliBirthRuntime) {
             try {
               const rawPermissionMode =
                 initialMessage?.permissionMode ??
@@ -2163,20 +2164,20 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                   agent: agentForLaunchBirth,
                   defaultPermissionMode: configForLaunchBirth?.defaultPermissionMode,
                 });
-              const mappedAntigravityPermission =
-                mapPermissionModeAcrossRuntimes(rawPermissionMode, 'antigravity') ??
+              const mappedCliPermission =
+                mapPermissionModeAcrossRuntimes(rawPermissionMode, targetCliBirthRuntime) ??
                 getDefaultNewSessionPermissionMode(
-                  'antigravity',
+                  targetCliBirthRuntime,
                   configForLaunchBirth?.defaultPermissionMode,
                 );
               const prepared = await createSession(
                 project.path,
-                'antigravity',
+                targetCliBirthRuntime,
                 {
                   runtimeSource: 'system-cli',
-                  ...(antigravityBirthModel ? { model: antigravityBirthModel } : {}),
-                  ...(mappedAntigravityPermission
-                    ? { permissionMode: mappedAntigravityPermission }
+                  ...(targetCliBirthModel ? { model: targetCliBirthModel } : {}),
+                  ...(mappedCliPermission
+                    ? { permissionMode: mappedCliPermission }
                     : {}),
                   ...(initialMessage?.reasoningEffort
                     ? { reasoningEffort: initialMessage.reasoningEffort }
@@ -2211,7 +2212,72 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
               );
               effectiveSessionId = prepared.id;
             } catch (err) {
-              console.error('[App] Failed to prepare Antigravity session:', err);
+              console.error(`[App] Failed to prepare ${targetCliBirthRuntime} session:`, err);
+            }
+          } else if (
+            (initialMessage?.builtinSelection || sessionBirthHint?.builtinSelection) &&
+            resolvedAgentBirthRuntime !== 'builtin'
+          ) {
+            try {
+              const builtinSel =
+                initialMessage?.builtinSelection ?? sessionBirthHint?.builtinSelection;
+              const rawPermissionMode =
+                initialMessage?.permissionMode ??
+                sessionBirthHint?.permissionMode ??
+                resolveInitialPermissionMode({
+                  project,
+                  agent: agentForLaunchBirth,
+                  defaultPermissionMode: configForLaunchBirth?.defaultPermissionMode,
+                });
+              const mappedBuiltinPermission =
+                mapPermissionModeAcrossRuntimes(rawPermissionMode, 'builtin') ??
+                getDefaultNewSessionPermissionMode(
+                  'builtin',
+                  configForLaunchBirth?.defaultPermissionMode,
+                );
+              const prepared = await createSession(
+                project.path,
+                'builtin',
+                {
+                  ...(builtinSel?.providerId ? { providerId: builtinSel.providerId } : {}),
+                  ...(builtinSel?.model ? { model: builtinSel.model } : {}),
+                  ...(mappedBuiltinPermission
+                    ? { permissionMode: mappedBuiltinPermission }
+                    : {}),
+                  ...(initialMessage?.reasoningEffort
+                    ? { reasoningEffort: initialMessage.reasoningEffort }
+                    : {}),
+                  mcpEnabledServers:
+                    initialMessage?.mcpEnabledServers ??
+                    sessionBirthHint?.mcpEnabledServers ??
+                    cloneStringArray(
+                      agentForLaunchBirth?.mcpEnabledServers ?? project.mcpEnabledServers,
+                    ),
+                  enabledPluginIds:
+                    initialMessage?.enabledPluginIds ??
+                    sessionBirthHint?.enabledPluginIds ??
+                    cloneStringArray(
+                      agentForLaunchBirth?.enabledPluginIds ?? project.enabledPluginIds,
+                    ),
+                  enabledOfficialToolIds:
+                    initialMessage?.enabledOfficialToolIds ??
+                    sessionBirthHint?.enabledOfficialToolIds ??
+                    resolveWorkspaceOfficialToolIds({
+                      globalEnabledToolIds:
+                        configForLaunchBirth?.enabledOfficialToolIds,
+                      agentOverrides: agentForLaunchBirth?.pluginOverrides,
+                    }),
+                  origin:
+                    sessionBirthHint?.origin ??
+                    originFromDesktopSurface(pendingSurfaceForLaunch?.surface),
+                  prepareForFirstUserMessage: true,
+                  materializationSourceSessionId: effectiveSessionId,
+                },
+                { type: 'tab', id: targetTabId, pendingSessionId: effectiveSessionId },
+              );
+              effectiveSessionId = prepared.id;
+            } catch (err) {
+              console.error('[App] Failed to prepare builtin session:', err);
             }
           }
         }
@@ -2624,6 +2690,70 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       }
     },
     [setActiveTabId, tabWorkspaceController],
+  );
+
+  /**
+   * Cross-Runtime continuation: rebind this Tab from `sourceSessionId` to the
+   * already-born continuation Session so the conversation goes on in place.
+   * The source keeps running only if Rust retained other owners for it.
+   */
+  const handleContinueSessionInTab = useCallback(
+    async (
+      tabId: string,
+      sourceSessionId: string,
+      targetSessionId: string,
+      targetAgentDir: string,
+      title: string,
+    ): Promise<boolean> => {
+      const tabTargetsSource = () => {
+        const tab = tabWorkspaceController.getSnapshot().tabs.find((t) => t.id === tabId);
+        return tab?.view === 'chat' && tab.sessionId === sourceSessionId;
+      };
+      if (!tabTargetsSource()) return false;
+      const releaseTransition = tryClaimSessionResourceTransition(
+        sessionResourceTransitionsRef.current,
+        targetSessionId,
+        'opening',
+      );
+      if (!releaseTransition) return false;
+      let ownerAcquired = false;
+      try {
+        await ensureSessionSidecar(targetSessionId, targetAgentDir, 'tab', tabId);
+        ownerAcquired = true;
+        if (!(await reconcileSessionTabActivation(targetSessionId, tabId))) {
+          throw new Error(
+            `Rust refused owner reconcile for session ${targetSessionId} and tab ${tabId}`,
+          );
+        }
+        if (!tabTargetsSource()) {
+          await releaseTabSession(targetSessionId, tabId).catch(() => {});
+          return false;
+        }
+        await stopSseProxy(tabId);
+        // A persisted target enters TabProvider's REST restore lifecycle.
+        tabWorkspaceController.update(tabId, 'chat', (tab) => ({
+          ...tab,
+          sessionId: targetSessionId,
+          title,
+          discussionId: undefined,
+          initialMessage: undefined,
+          sidecarConfigDisposition: 'push',
+        }));
+        void releaseTabSession(sourceSessionId, tabId).catch((error) => {
+          console.warn('[App] Failed to release continued Session Tab owner:', error);
+        });
+        return true;
+      } catch (error) {
+        console.error('[App] Failed to continue Session in Tab:', error);
+        if (ownerAcquired) {
+          await releaseTabSession(targetSessionId, tabId).catch(() => {});
+        }
+        return false;
+      } finally {
+        releaseTransition();
+      }
+    },
+    [tabWorkspaceController],
   );
 
   /**
@@ -4618,7 +4748,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [handleOpenTargetSession],
   );
 
-  const handleDeleteSession = useCallback(
+  const deleteOneSession = useCallback(
     async (sessionId: string) => {
       const releaseTransition = tryClaimSessionResourceTransition(
         sessionResourceTransitionsRef.current,
@@ -4674,6 +4804,37 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       }
     },
     [tabWorkspaceController],
+  );
+
+  /**
+   * Deleting a continuation chain tail deletes the whole conversation: its
+   * earlier segments are folded out of every list and would otherwise be
+   * unreachable orphans.
+   */
+  const handleDeleteSession = useCallback(
+    async (sessionId: string) => {
+      let predecessorIds: string[] = [];
+      try {
+        const all = await getSessions(undefined, { includeContinued: true });
+        predecessorIds = collectContinuationChainIds(
+          new Map(all.map((session) => [session.id, session])),
+          sessionId,
+        ).slice(1);
+      } catch (error) {
+        console.warn('[App] Failed to resolve continuation chain for delete:', error);
+      }
+      const result = await deleteOneSession(sessionId);
+      if (result.deleted) {
+        for (const predecessorId of predecessorIds) {
+          const earlier = await deleteOneSession(predecessorId);
+          if (!earlier.deleted) {
+            console.warn(`[App] Earlier continuation segment ${predecessorId} not deleted:`, earlier.reason);
+          }
+        }
+      }
+      return result;
+    },
+    [deleteOneSession],
   );
 
   const requestLifecycleExitConfirmation =
@@ -4871,6 +5032,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       onUpdateUnread: updateTabUnread,
       onRenameSession: handleRenameSession,
       onForkSession: handleForkSession,
+      onContinueSessionInTab: handleContinueSessionInTab,
       onUpdateSessionId: updateTabSessionId,
       claimSessionOpeningTransition,
       onClearInitialMessage: clearInitialMessage,
@@ -4885,6 +5047,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       claimSessionOpeningTransition,
       clearInitialMessage,
       handleFilePreviewIntentConsumed,
+      handleContinueSessionInTab,
       handleForkSession,
       handleLaunchRuntimeBackedProviderSession,
       handleNewSession,

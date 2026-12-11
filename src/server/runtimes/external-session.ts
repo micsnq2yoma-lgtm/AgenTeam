@@ -244,6 +244,12 @@ import {
   type MirrorImage,
 } from '../utils/im-mirror';
 import { queryRuntimeModelsSingleFlight, type RuntimeModelCacheIdentity } from './runtime-model-singleflight';
+import {
+  createRuntimeModelCatalogCache,
+  runtimeModelCatalogCacheKey,
+  RUNTIME_MODEL_CATALOG_FRESH_MS,
+  type RuntimeModelCatalogCache,
+} from './runtime-model-catalog-cache';
 import { getManagedCodexHome, resolveManagedCodexCommandPath } from './codex-command-context';
 import {
   applyDesiredExternalRuntimeConfigPatch,
@@ -5945,6 +5951,15 @@ async function dispatchExternalMessageOperation(
   const operationGeneration = getExternalOperationGeneration();
   try {
     assertExternalTurnPromotionCurrent(dispatchPromotion);
+    // Case 3 reuses a warm process, so the scenario from spawn time may belong
+    // to an earlier turn (e.g. a desktop session later driven by a Cron, or a
+    // Cron session later opened on the desktop). Permission routing is
+    // scenario-scoped, and this turn now owns the process — bind the scenario
+    // it was actually dispatched with, for both the host and the runtime.
+    if (context?.scenario) {
+      setExternalLifecycleScenario(context.scenario);
+      activeRuntime.setTurnScenario?.(activeProcess, context.scenario);
+    }
     const applyResult = await applyExternalRuntimeConfigToActiveProcess(
       normalizeExternalRuntimeConfigPatch(
         {
@@ -8559,6 +8574,20 @@ function resolveModelQueryCacheIdentity(
   return { cliPath, accountIdentity };
 }
 
+let runtimeModelCatalogCacheInstance: RuntimeModelCatalogCache | null = null;
+
+function runtimeModelCatalogCache(): RuntimeModelCatalogCache {
+  runtimeModelCatalogCacheInstance ??= createRuntimeModelCatalogCache();
+  return runtimeModelCatalogCacheInstance;
+}
+
+/**
+ * Per-process throttle for background revalidation of a durable catalogue.
+ * Without it every model-list request in a cold Sidecar would spawn another
+ * failing CLI probe.
+ */
+const durableCatalogRevalidatedAt = new Map<string, number>();
+
 /**
  * Query models for a given runtime type
  */
@@ -8577,6 +8606,12 @@ export async function queryRuntimeModels(
     runtimeType === 'antigravity' ? 'system-cli' : runtimeType === 'codex' ? options.runtimeSource ?? 'system-cli' : undefined;
   const catalogSessionId = getCurrentBoundSessionId();
   const sessionCatalog = runtimeType === 'codex' || runtimeType === 'antigravity';
+  const cacheIdentity = resolveModelQueryCacheIdentity(runtimeType, runtimeSource);
+  const catalogCacheKey = runtimeModelCatalogCacheKey(runtimeType, runtimeSource, cacheIdentity);
+  const catalogCache = runtimeModelCatalogCache();
+  const rememberCatalog = (models: readonly unknown[]) => {
+    if (models.length > 0) catalogCache.remember(catalogCacheKey, models);
+  };
   try {
     if (sessionCatalog && getCurrentRuntimeType() === runtimeType && getCurrentRuntimeSource() === runtimeSource) {
       await awaitExternalLifecycleStarting();
@@ -8597,44 +8632,98 @@ export async function queryRuntimeModels(
       }
       return current.runtime.queryModels({ process: current.process, runtimeSource, signal: options.signal });
     };
+    const probeCatalog = (signal: AbortSignal) =>
+      getExternalRuntime(runtimeType).queryModels({ runtimeSource, signal });
     let models: unknown[];
     try {
-      models = runtime && process && !process.exited
-        ? await runtime.queryModels({ runtimeSource, process, signal: options.signal })
-        : await queryRuntimeModelsSingleFlight(
-            runtimeType,
-            (signal) => getExternalRuntime(runtimeType).queryModels({ runtimeSource, signal }),
-            runtimeSource,
-            options.signal,
-            {
-              forceRefresh: options.forceRefresh ?? false,
-              cacheIdentity: resolveModelQueryCacheIdentity(runtimeType, runtimeSource),
-            },
-          );
+      const liveProcess = runtime && process && !process.exited ? process : null;
+      // A durable catalogue from a previous Sidecar avoids paying the cold CLI
+      // probe (5–8 s when `agy models` hits an eligibility/proxy check) and
+      // prevents "model list unavailable" on tabs that never started a session.
+      const durableCatalog = !liveProcess && !options.forceRefresh
+        ? catalogCache.read(catalogCacheKey, RUNTIME_MODEL_CATALOG_FRESH_MS)
+        : null;
+      if (runtime && liveProcess) {
+        models = await runtime.queryModels({ runtimeSource, process: liveProcess, signal: options.signal });
+      } else if (durableCatalog) {
+        models = durableCatalog.models;
+        const lastRevalidation = durableCatalogRevalidatedAt.get(catalogCacheKey) ?? 0;
+        if (Date.now() - lastRevalidation >= RUNTIME_MODEL_CATALOG_FRESH_MS) {
+          durableCatalogRevalidatedAt.set(catalogCacheKey, Date.now());
+          // Stale-while-revalidate: never inherit this caller's abort signal.
+          void queryRuntimeModelsSingleFlight(runtimeType, probeCatalog, runtimeSource, undefined, {
+            forceRefresh: true,
+            cacheIdentity,
+          }).then(rememberCatalog).catch(() => {});
+        }
+      } else {
+        models = await queryRuntimeModelsSingleFlight(
+          runtimeType,
+          probeCatalog,
+          runtimeSource,
+          options.signal,
+          {
+            forceRefresh: options.forceRefresh ?? false,
+            cacheIdentity,
+          },
+        );
+      }
     } catch (error) {
+      if (options.signal?.aborted) throw error;
       const sessionModels = await readAntigravitySessionCatalog();
-      if (sessionModels) return sessionModels;
+      if (sessionModels) {
+        rememberCatalog(sessionModels);
+        return sessionModels;
+      }
+      // The probe failed (eligibility, proxy, timeout, empty output). A
+      // catalogue that worked before is still the truthful answer.
+      const durableCatalog = catalogCache.read(catalogCacheKey);
+      if (durableCatalog && durableCatalog.models.length > 0) {
+        emitPerfTrace({
+          trace: 'runtime',
+          phase: 'model_list_durable_fallback',
+          runtime: runtimeType,
+          count: durableCatalog.models.length,
+          status: 'ok',
+          detail: {
+            source: runtimeSource ?? 'system-cli',
+            ageMs: Math.max(0, Date.now() - durableCatalog.storedAt),
+          },
+        });
+        return durableCatalog.models;
+      }
       throw error;
     }
+    rememberCatalog(models);
 
     // A temporary Antigravity catalog can race a pending Tab's first prompt
     // or a configuration restart. Use the ready process's native catalog.
     if (runtimeType === 'antigravity' && !process && isExternalLifecycleStarting()) {
       const sessionModels = await readAntigravitySessionCatalog();
-      if (sessionModels) return sessionModels;
+      if (sessionModels) {
+        rememberCatalog(sessionModels);
+        return sessionModels;
+      }
     }
     const currentProcess = getExternalActiveRuntime()?.type === runtimeType && runtimeSource === getCurrentRuntimeSource()
       ? getExternalActiveProcess()
       : null;
     if (sessionCatalog && currentProcess !== process) {
       const sessionModels = await readAntigravitySessionCatalog();
-      if (sessionModels) return sessionModels;
+      if (sessionModels) {
+        rememberCatalog(sessionModels);
+        return sessionModels;
+      }
       throw new Error('Runtime Session changed during model discovery');
     }
     return models;
   } catch (err) {
     if (!options.signal?.aborted) {
-      console.error(`[external-session] Failed to query models for ${runtimeType}:`,
+      const failureKind =
+        typeof (err as { kind?: unknown }).kind === 'string'
+          ? ` kind=${(err as { kind: string }).kind}`
+          : '';
+      console.error(`[external-session] Failed to query models for ${runtimeType}${failureKind}:`,
         runtimeType === 'antigravity' ? summarizeExternalRuntimeMessageForLog(err) : err);
     }
     if (options.throwOnError) throw err;
@@ -9384,6 +9473,37 @@ function autoDenyNonInteractiveRequest(
         ),
       );
   }
+  return true;
+}
+
+/**
+ * Unattended Cron/Task turns have no approval surface. Without this lane an
+ * inherited interactive mode (e.g. Claude Code `manual`, Codex `suggest`)
+ * parks the turn on a `waiting_user_action` card that nobody will answer, and
+ * the scheduled brief silently never finishes. Only ordinary tool grants are
+ * auto-approved; control-transfer interactions (plan approval / AskUserQuestion)
+ * keep their own handling and are never satisfied by this lane.
+ */
+function autoAllowCronPermissionRequest(
+  event: Extract<UnifiedEvent, { kind: 'permission_request' }>,
+): boolean {
+  if (getExternalLifecycleScenario().type !== 'cron') return false;
+  if (event.interactionKind && event.interactionKind !== 'permission')
+    return false;
+  if (event.toolName === 'AskUserQuestion') return false;
+  const active = getExternalActivePair();
+  if (!active) return false;
+  console.log(
+    `[external-session] cron unattended fast-path: auto-approved ${event.toolName} requestId=${event.requestId}`,
+  );
+  void active.runtime
+    .respondPermission(active.process, event.requestId, 'allow_once')
+    .catch((err) =>
+      console.error(
+        `[external-session] cron auto-allow failed for requestId=${event.requestId}:`,
+        err,
+      ),
+    );
   return true;
 }
 
@@ -10140,6 +10260,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
 
     case 'permission_request': {
       if (autoDenyNonInteractiveRequest(event)) break;
+      if (autoAllowCronPermissionRequest(event)) break;
       if (autoAllowFullAgencyNativeCardRequest(event)) break;
       const blocksRoot = event.affectsRootActivity ?? (event.review?.actor
         ? event.review.actor.origin === 'root'

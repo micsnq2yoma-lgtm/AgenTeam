@@ -109,6 +109,8 @@ export interface SessionMetadata {
   };
   /** Product identity of the exact fork request; retained for response reconciliation. */
   forkOrigin?: { sessionId: string; messageId: string };
+  /** Cross-Runtime continuation birth fact; never inherited by Fork. See shared/sessionContinuation. */
+  continuationOf?: import('../../shared/sessionContinuation').SessionContinuationOf;
   /** Exact builtin continuation boundary until the next successful turn. */
   sdkResumeSessionAt?: string;
   /** Which runtime created this session. Absent = 'builtin' (backward compatible) */

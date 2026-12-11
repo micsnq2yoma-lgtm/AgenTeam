@@ -2048,6 +2048,27 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
     expect(onUpdate).toHaveBeenCalledOnce();
   });
 
+  it('renders retry row (never Login) when the Antigravity catalogue is unavailable', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const onRetry = vi.fn();
+    const onLogin = vi.fn();
+    renderInput({
+      runtime: 'builtin',
+      provider: sampleApiProvider,
+      providers: [sampleApiProvider],
+      availableProviderIds: ['anthropic-sub'],
+      selectedModel: 'claude-sonnet-4-6',
+      antigravityCatalog: { readiness: 'unavailable', models: [], error: true, onRetry, onLogin },
+    });
+    fireEvent.click(screen.getByTitle('切换模型'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
+    await waitFor(() => expect(screen.getByText('暂时无法加载模型列表。')).toBeVisible());
+    expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重新加载' }));
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(onLogin).not.toHaveBeenCalled();
+  });
+
   it('renders single-line not-signed-in row with primary Login button for auth_required', async () => {
     await i18n.changeLanguage('zh-CN');
     const onLogin = vi.fn();

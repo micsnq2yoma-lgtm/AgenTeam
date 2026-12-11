@@ -631,6 +631,12 @@ describe('App helper launch', () => {
     if (!props) throw new Error('Chat props were not captured');
     return props as {
       onNewSession: (sourceSessionId: string) => Promise<boolean>;
+      onContinueSessionInTab: (
+        sourceSessionId: string,
+        targetSessionId: string,
+        agentDir: string,
+        title: string,
+      ) => Promise<boolean>;
       onLaunchRuntimeBackedProviderSession: (
         project: typeof mocks.project,
         sessionBirthHint: {
@@ -689,6 +695,50 @@ describe('App helper launch', () => {
     expect(mocks.ensureSessionSidecar).toHaveBeenCalledWith(
       target.sessionId, mocks.project.path, 'tab', source.id,
     );
+  });
+
+  it('continues a cross-Runtime switch in the same Tab and releases the source owner', async () => {
+    render(<App />);
+    await screen.findByTestId('launcher-page');
+    await act(async () => {
+      await latestLauncherProps().onLaunchProject(mocks.project);
+    });
+    await waitFor(() => expect(mocks.chatProps.length).toBeGreaterThan(0));
+    const source = latestTabbarProps().tabs.find(tab => tab.view === 'chat')!;
+    const tabCount = latestTabbarProps().tabs.length;
+    mocks.ensureSessionSidecar.mockClear();
+    mocks.releaseTabSession.mockClear();
+    await act(async () => {
+      expect(await latestChatProps().onContinueSessionInTab(
+        source.sessionId!, 'continuation-1', mocks.project.path, 'Plan',
+      )).toBe(true);
+    });
+    const tabs = latestTabbarProps().tabs;
+    expect(tabs).toHaveLength(tabCount);
+    const target = tabs.find(tab => tab.id === source.id)!;
+    expect(target.sessionId).toBe('continuation-1');
+    expect(target.title).toBe('Plan');
+    expect(mocks.ensureSessionSidecar).toHaveBeenCalledWith('continuation-1', mocks.project.path, 'tab', source.id);
+    await waitFor(() => expect(mocks.releaseTabSession).toHaveBeenCalledWith(source.sessionId, source.id));
+  });
+
+  it('keeps the source attached when the continuation cannot start', async () => {
+    render(<App />);
+    await screen.findByTestId('launcher-page');
+    await act(async () => {
+      await latestLauncherProps().onLaunchProject(mocks.project);
+    });
+    await waitFor(() => expect(mocks.chatProps.length).toBeGreaterThan(0));
+    const source = latestTabbarProps().tabs.find(tab => tab.view === 'chat')!;
+    mocks.ensureSessionSidecar.mockRejectedValueOnce(new Error('startup failed'));
+    mocks.releaseTabSession.mockClear();
+    await act(async () => {
+      expect(await latestChatProps().onContinueSessionInTab(
+        source.sessionId!, 'continuation-2', mocks.project.path, 'Plan',
+      )).toBe(false);
+    });
+    expect(latestTabbarProps().tabs.find(tab => tab.id === source.id)!.sessionId).toBe(source.sessionId);
+    expect(mocks.releaseTabSession).not.toHaveBeenCalledWith(source.sessionId, source.id);
   });
 
   it('keeps the source attached when preparing its replacement conversation fails', async () => {

@@ -653,6 +653,101 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   color: var(--accent);
 }
 
+/* Primary top navigation tray (Plan 1 charcoal hero + micro-badges + Plan 3 nested tray). */
+.global-sidebar-nav-tray {
+  background-color: var(--paper-inset);
+  background-color: color-mix(in srgb, var(--paper-inset) 75%, var(--global-sidebar-surface));
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-xl);
+  padding: 0.375rem;
+}
+
+.global-sidebar-meeting-btn {
+  --sidebar-meeting-bg: var(--ink);
+  --sidebar-meeting-bg: color-mix(in srgb, var(--ink) 92%, var(--paper));
+  --sidebar-meeting-bg-hover: color-mix(in srgb, var(--ink) 84%, var(--paper));
+  --sidebar-meeting-ink: var(--paper);
+  --sidebar-meeting-badge-bg: color-mix(in srgb, var(--accent) 22%, var(--sidebar-meeting-bg));
+  --sidebar-meeting-badge-ink: color-mix(in srgb, var(--accent) 82%, var(--paper));
+
+  background-color: var(--sidebar-meeting-bg);
+  color: var(--sidebar-meeting-ink);
+  border: 1px solid transparent;
+  box-shadow: var(--theme-shadow-xs);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.global-sidebar-meeting-btn:hover:not(:disabled) {
+  background-color: var(--sidebar-meeting-bg-hover);
+}
+
+.global-sidebar-meeting-btn[aria-current='page'] {
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--paper));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.global-sidebar-meeting-badge {
+  background-color: var(--sidebar-meeting-badge-bg);
+  color: var(--sidebar-meeting-badge-ink);
+}
+
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-meeting-btn {
+  --sidebar-meeting-bg: var(--paper-elevated);
+  --sidebar-meeting-bg: color-mix(in srgb, var(--paper-elevated) 84%, var(--ink));
+  --sidebar-meeting-bg-hover: color-mix(in srgb, var(--paper-elevated) 76%, var(--ink));
+  --sidebar-meeting-ink: var(--ink);
+  --sidebar-meeting-badge-bg: color-mix(in srgb, var(--accent) 24%, transparent);
+  --sidebar-meeting-badge-ink: color-mix(in srgb, var(--accent) 82%, var(--ink));
+  border-color: var(--line-strong);
+}
+
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-meeting-btn[aria-current='page'] {
+  border-color: color-mix(in srgb, var(--accent) 75%, var(--line-strong));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.global-sidebar-nav-card {
+  background-color: var(--paper-elevated);
+  background-color: color-mix(in srgb, var(--paper-elevated) 72%, var(--global-sidebar-surface));
+  border: 1px solid var(--line-subtle);
+  color: var(--ink);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
+}
+
+.global-sidebar-nav-card:hover:not(:disabled) {
+  background-color: var(--paper-elevated);
+  border-color: var(--line-strong);
+}
+
+.global-sidebar-nav-card[aria-current='page'] {
+  background-color: var(--accent-warm-subtle);
+  background-color: color-mix(in srgb, var(--accent) 8%, var(--paper-elevated));
+  border: 1.5px solid var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
+}
+
+.global-sidebar-nav-card-badge {
+  background-color: var(--paper-inset);
+  background-color: color-mix(in srgb, var(--paper-inset) 80%, var(--paper-elevated));
+  color: var(--ink-muted);
+}
+
+.global-sidebar-nav-card[aria-current='page'] .global-sidebar-nav-card-badge {
+  background-color: var(--accent-warm-subtle);
+  color: var(--accent);
+}
+
+.global-sidebar-nav-card-badge--accent {
+  background-color: var(--accent-warm-subtle);
+  color: var(--accent);
+}
+
 /* A workspace just created from the New Agent panel flashes once, then
    settles back to its normal row surface. */
 .global-sidebar-resource-row[data-recently-created] {

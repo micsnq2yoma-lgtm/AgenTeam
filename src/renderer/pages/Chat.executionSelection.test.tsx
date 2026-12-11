@@ -34,6 +34,12 @@ const mocks = vi.hoisted(() => ({
     async <T,>() => ({ success: true }) as T,
   ),
   patchSession: vi.fn(),
+  createSession: vi.fn(async (_agentDir: string, runtime: string, _opts?: unknown) => ({
+    id: "session-born",
+    title: `${runtime} session`,
+    runtime,
+  })),
+  deleteSession: vi.fn(async () => undefined),
   patchProject: vi.fn(async () => undefined),
   toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() },
   noop: vi.fn(),
@@ -54,7 +60,11 @@ const mocks = vi.hoisted(() => ({
 // Only peripheral UI and external owners are replaced; assertions inspect Chat's
 // actual send callback and the picker props wired to its user-action handlers.
 vi.mock("@/hooks/useConfig", () => ({ useConfig: () => mocks.config }));
-vi.mock("@/api/sessionClient", () => ({ updateSession: mocks.patchSession }));
+vi.mock("@/api/sessionClient", () => ({
+  updateSession: mocks.patchSession,
+  createSession: mocks.createSession,
+  deleteSession: mocks.deleteSession,
+}));
 vi.mock("@/analytics", () => ({ track: vi.fn() }));
 vi.mock("@/components/Toast", () => ({ useToast: () => mocks.toast }));
 vi.mock("@/context/FileActionContext", () => ({
@@ -174,6 +184,7 @@ import {
   type Provider,
 } from "@/config/types";
 import { createRuntimeBackedProviderIdentity } from "../../shared/providerExecution";
+import { CLAUDE_CODE_CLI_PROVIDER_ID } from "../../shared/executionTarget";
 
 const chosenModel = "gpt-6.1-sol";
 const laterModel = "gpt-6.1";
@@ -356,6 +367,191 @@ describe("Chat execution selection (#685)", () => {
       expect.anything(),
     );
   });
+
+  it("rebinds an empty Antigravity Session in place instead of asking, when the picked model belongs to another Runtime", async () => {
+    const onContinueSessionInTab = vi.fn(async () => true);
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path === "/api/session/config")
+        return {
+          success: true,
+          runtime: "antigravity",
+          runtimeSource: "system-cli",
+          permissionMode: "default",
+          reasoningEffort: "default",
+        };
+      return { success: true, models: [], agents: {} };
+    });
+    render(
+      <Harness
+        runtime="antigravity"
+        source="system-cli"
+        sessionId="session-empty"
+        metadata={{
+          id: "session-empty",
+          agentDir: "/workspace",
+          title: "New Chat",
+          createdAt: "2026-11-02T00:00:00Z",
+          lastActiveAt: "2026-11-02T00:00:00Z",
+          runtime: "antigravity",
+          runtimeSource: "system-cli",
+          permissionMode: "default",
+        } as SessionMetadata}
+        onContinueSessionInTab={onContinueSessionInTab}
+      />,
+    );
+    await waitFor(() => expect(mocks.input?.onProviderChange).toBeTypeOf("function"));
+    await act(async () => {
+      await mocks.input?.onProviderChange?.(CLAUDE_CODE_CLI_PROVIDER_ID, "claude-sonnet-4-5");
+    });
+
+    // The empty Session is replaced by a Claude Code birth and this Tab is rebound
+    // to it: no confirmation dialog, and nothing is left half-open on failure.
+    await waitFor(() => expect(onContinueSessionInTab).toHaveBeenCalledWith(
+      "session-empty",
+      "session-born",
+      "/workspace",
+      expect.any(String),
+    ));
+    expect(mocks.createSession).toHaveBeenCalledWith(
+      "/workspace",
+      "claude-code",
+      expect.objectContaining({
+        runtimeSource: "system-cli",
+        model: "claude-sonnet-4-5",
+      }),
+    );
+    expect(mocks.deleteSession).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "创建新会话" })).toBeNull();
+  });
+
+  it("rebinds a pending-tab Antigravity new chat in place when switching to Managed Codex (gpt-6-astra)", async () => {
+    const onContinueSessionInTab = vi.fn(async () => true);
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path === "/api/session/config")
+        return {
+          success: true,
+          runtime: "antigravity",
+          runtimeSource: "system-cli",
+          permissionMode: "default",
+          reasoningEffort: "default",
+        };
+      return { success: true, models: [], agents: {} };
+    });
+    render(
+      <Harness
+        runtime="antigravity"
+        source="system-cli"
+        sessionId="pending-tab-1796963772362-vl73j1"
+        metadata={null}
+        onContinueSessionInTab={onContinueSessionInTab}
+      />,
+    );
+    await waitFor(() => expect(mocks.input?.onBuiltinModelSelect).toBeTypeOf("function"));
+    mocks.createSession.mockClear();
+    mocks.post.mockClear();
+
+    await act(async () => {
+      await mocks.input?.onBuiltinModelSelect?.({
+        providerId: "codex-sub",
+        model: "gpt-6-astra",
+      });
+    });
+
+    await waitFor(() => expect(onContinueSessionInTab).toHaveBeenCalledWith(
+      "pending-tab-1796963772362-vl73j1",
+      "session-born",
+      "/workspace",
+      expect.any(String),
+    ));
+    expect(mocks.createSession).toHaveBeenCalledWith(
+      "/workspace",
+      "codex",
+      expect.objectContaining({
+        runtimeSource: "managed-provider",
+        model: "gpt-6-astra",
+      }),
+    );
+    expect(mocks.post).not.toHaveBeenCalledWith("/api/model/set", expect.objectContaining({ model: "gpt-6-astra" }));
+    expect(screen.queryByRole("button", { name: "创建新会话" })).toBeNull();
+  });
+
+  it.each([
+    {
+      label: "antigravity -> builtin (DeepSeek/API)",
+      fromRuntime: "antigravity" as const,
+      fromSource: "system-cli" as const,
+      targetProviderId: "old-api",
+      targetModel: "mimo-v2.5",
+      expectedRuntime: "builtin",
+    },
+    {
+      label: "builtin -> antigravity",
+      fromRuntime: "builtin" as const,
+      fromSource: null,
+      targetProviderId: "antigravity-cli",
+      targetModel: "gemini-4-neon",
+      expectedRuntime: "antigravity",
+    },
+    {
+      label: "codex -> antigravity",
+      fromRuntime: "codex" as const,
+      fromSource: "managed-provider" as const,
+      targetProviderId: "antigravity-cli",
+      targetModel: "gemini-4-neon",
+      expectedRuntime: "antigravity",
+    },
+    {
+      label: "codex -> builtin",
+      fromRuntime: "codex" as const,
+      fromSource: "managed-provider" as const,
+      targetProviderId: "old-api",
+      targetModel: "mimo-v2.5",
+      expectedRuntime: "builtin",
+    },
+  ])(
+    "rebinds pending-tab in place across runtimes: $label",
+    async ({ fromRuntime, fromSource, targetProviderId, targetModel, expectedRuntime }) => {
+      const onContinueSessionInTab = vi.fn(async () => true);
+      mocks.get.mockImplementation(async (path: string) => {
+        if (path === "/api/session/config")
+          return {
+            success: true,
+            runtime: fromRuntime,
+            runtimeSource: fromSource,
+            permissionMode: fromRuntime === "builtin" ? "auto" : "default",
+            reasoningEffort: "default",
+          };
+        return { success: true, models: [], agents: {} };
+      });
+      render(
+        <Harness
+          runtime={fromRuntime}
+          source={fromSource}
+          sessionId="pending-tab-cross-rt"
+          metadata={null}
+          onContinueSessionInTab={onContinueSessionInTab}
+        />,
+      );
+      await waitFor(() => expect(mocks.input?.onProviderChange).toBeTypeOf("function"));
+      mocks.createSession.mockClear();
+
+      await act(async () => {
+        await mocks.input?.onProviderChange?.(targetProviderId, targetModel);
+      });
+
+      await waitFor(() => expect(onContinueSessionInTab).toHaveBeenCalledWith(
+        "pending-tab-cross-rt",
+        "session-born",
+        "/workspace",
+        expect.any(String),
+      ));
+      expect(mocks.createSession).toHaveBeenCalledWith(
+        "/workspace",
+        expectedRuntime,
+        expect.objectContaining({ model: targetModel }),
+      );
+    },
+  );
 
   it("switches in place between Antigravity families and clears effort for 0-tier Orchestrator models", async () => {
     mocks.realPicker = true;

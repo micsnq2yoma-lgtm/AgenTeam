@@ -145,6 +145,8 @@ interface MessageListProps {
   /** Stable projection of persisted native root-turn anchors for user-row eligibility. */
   rewindableUserMessageIds?: ReadonlySet<string>;
   bottomSpacerPx?: number;
+  /** Read-only content above the first row (earlier continuation segments). */
+  headerSlot?: React.ReactNode;
 }
 
 interface MessageActionContext {
@@ -357,6 +359,7 @@ interface MessageRowContext {
 interface MessageListContext extends MessageActionContext {
   rows: MessageRowContext;
   footer: FooterProps;
+  header: React.ReactNode;
 }
 
 /** What Virtuoso receives; frozen to the last committed visible state while hidden. */
@@ -438,7 +441,10 @@ const VirtuosoFooter = memo(function VirtuosoFooter({
 function MessageListFooter({ context }: { context?: MessageListContext }) {
   return context ? <VirtuosoFooter {...context.footer} /> : null;
 }
-const VIRTUOSO_COMPONENTS = { Footer: MessageListFooter };
+function MessageListHeader({ context }: { context?: MessageListContext }) {
+  return context?.header ? <div className="mx-auto max-w-3xl px-3">{context.header}</div> : null;
+}
+const VIRTUOSO_COMPONENTS = { Header: MessageListHeader, Footer: MessageListFooter };
 
 // ── No custom Scroller/List components ──
 // Tested: custom Scroller (py-3 padding) and List (mx-auto max-w-3xl) break Virtuoso's
@@ -491,6 +497,7 @@ const MessageList = memo(function MessageList({
   conversationOperations = 'builtin',
   rewindableUserMessageIds,
   bottomSpacerPx,
+  headerSlot = null,
 }: MessageListProps) {
   const { t } = useTranslation('chat');
   const viewportRootRef = useRef<HTMLDivElement>(null);
@@ -919,8 +926,10 @@ const MessageList = memo(function MessageList({
         onDismissSystemNotice,
         bottomSpacerPx,
       },
+      header: headerSlot,
     }),
     [
+      headerSlot,
       messageActionContext,
       rowContext,
       pendingPermission,

@@ -23,11 +23,11 @@ import {
   parseHfPapers,
   parsePageLinks,
   parseProductHunt,
-  parseSocialdata,
   parseTelegramPage,
   parseTwitterapi,
   parseV2ex,
-  parseWechatArticles,
+  parseDajialaHistory,
+  parseDajialaSearch,
   parseYoutube,
   parseZhihuHot,
   providerEndpointsUsed,
@@ -35,7 +35,7 @@ import {
 } from '../../bundled-skills/agenteam-industry-brief/scripts/sources.mjs';
 
 type ProviderCatalog = {
-  providers: Array<{ id: string; endpoints: Record<string, { params?: string[] }> }>;
+  providers: Array<{ id: string; platforms: string[]; endpoints: Record<string, { params?: string[] }> }>;
 };
 
 const RUST_CATALOG = JSON.parse(
@@ -67,8 +67,21 @@ describe('source catalog', () => {
     }
   });
 
-  it('lets the user pick either X provider, twitterapi.io first', () => {
-    expect(sourceById('x')?.providers).toEqual(['twitterapi', 'socialdata']);
+  it('has exactly one provider per platform', () => {
+    expect(sourceById('wechat')?.providers).toEqual(['dajiala']);
+    expect(sourceById('x')?.providers).toEqual(['twitterapi']);
+    const owners = new Map<string, string[]>();
+    for (const p of RUST_CATALOG.providers) {
+      for (const platform of p.platforms) if (platform !== 'news') owners.set(platform, [...(owners.get(platform) ?? []), p.id]);
+    }
+    for (const [platform, ids] of owners) expect(ids, platform).toHaveLength(1);
+    for (const retired of ['tavily', 'exa', 'newsapi', 'gnews']) expect(sourceById(retired)).toBeUndefined();
+  });
+
+  it('drops retired sources and gh_ WeChat follows from existing topics instead of failing', () => {
+    const t = topic({ sources: ['bing', 'tavily', 'gnews'], follow: ['wechat:gh_363b924965e9', 'wechat:人民日报'] });
+    expect(t.sources).toEqual(['bing']);
+    expect(t.follow).toEqual(['wechat:人民日报']);
   });
 
   it('only calls provider endpoints and params that Rust whitelists', () => {
@@ -90,12 +103,12 @@ describe('source catalog', () => {
 describe('topic model v2', () => {
   it('normalizes follows, pages and apis', () => {
     const t = topic({
-      follow: ['x:@OpenAI', 'wechat:gh_363b924965e9', 'bsky:bsky.app', 'x:OpenAI'],
+      follow: ['x:@OpenAI', 'wechat:rmrbwx', 'bsky:bsky.app', 'x:OpenAI'],
       pages: [{ url: 'https://example.com/news', linkPattern: '/news/\\d+/' }],
       apis: [{ url: 'https://example.com/api', items: 'data.list', title: 'title', link: 'url', date: 'ts' }],
     });
     expect(t.schemaVersion).toBe(2);
-    expect(t.follow).toEqual(['x:OpenAI', 'wechat:gh_363b924965e9', 'bsky:bsky.app']);
+    expect(t.follow).toEqual(['x:OpenAI', 'wechat:rmrbwx', 'bsky:bsky.app']);
     expect(t.pages[0]).toMatchObject({ url: 'https://example.com/news', linkPattern: '/news/\\d+/' });
     expect(t.apis[0]).toMatchObject({ items: 'data.list', date: 'ts' });
   });
@@ -124,14 +137,14 @@ describe('topic model v2', () => {
 
 describe('request building', () => {
   it('caps paid keyword queries and maps follows to provider calls', () => {
-    const t = topic({ keywords: ['a1', 'b2', 'c3', 'd4'], sources: ['xiaohongshu', 'x', 'bing'], follow: ['x:sama', 'wechat:gh_abc123', 'tg:durov'] });
+    const t = topic({ keywords: ['a1', 'b2', 'c3', 'd4'], sources: ['xiaohongshu', 'x', 'bing'], follow: ['x:sama', 'wechat:rmrbwx', 'tg:durov'] });
     const reqs = buildRequests(t, { now: NOW });
     expect(reqs.filter((r) => r.source === 'xiaohongshu')).toHaveLength(MAX_PROVIDER_QUERIES);
     expect(reqs.filter((r) => r.source === 'bing')).toHaveLength(4);
     const follow = reqs.filter((r) => r.follow);
     expect(follow.map((r) => r.source).sort()).toEqual(['telegram', 'wechat', 'x']);
     const xFollow = follow.find((r) => r.source === 'x');
-    expect(xFollow.choices.map((c: { provider: string }) => c.provider)).toEqual(['twitterapi', 'socialdata']);
+    expect(xFollow.choices.map((c: { provider: string }) => c.provider)).toEqual(['twitterapi']);
     expect(xFollow.choices[0].params).toEqual({ userName: 'sama' });
   });
 
@@ -142,14 +155,12 @@ describe('request building', () => {
 });
 
 describe('parsers', () => {
-  it('reads twitterapi.io and SocialData tweets', () => {
+  it('reads twitterapi.io tweets', () => {
     const a = parseTwitterapi({ tweets: [{ id: '1', url: 'https://x.com/a/status/1', text: 'Humanoid robots ship', createdAt: 'Tue Dec 08 07:00:30 +0000 2026', likeCount: 5, author: { userName: 'a' } }] });
     expect(a[0]).toMatchObject({ source: 'x', link: 'https://x.com/a/status/1', popularity: 5, publisher: 'X · @a' });
     expect(a[0].publishedAt).toBe('2026-12-08T07:00:30.000Z');
     const last = parseTwitterapi({ status: 'success', data: { tweets: [{ id: '2', text: 'hello world', author: { userName: 'b' } }] } });
     expect(last[0].link).toBe('https://x.com/b/status/2');
-    const s = parseSocialdata({ tweets: [{ id_str: '9', full_text: 'Embodied AI news', tweet_created_at: '2026-12-08T05:39:09.000000Z', user: { screen_name: 'c' } }] });
-    expect(s[0]).toMatchObject({ link: 'https://x.com/c/status/9', title: 'Embodied AI news' });
   });
 
   it('finds posts in nested TikHub responses and builds platform links', () => {
@@ -165,11 +176,6 @@ describe('parsers', () => {
     expect(xhs[0].publisher).toBe('小红书 · 小明');
     const bili = extractPosts('bilibili', 'bilibili', { data: { data: { result: [{ type: 'video', title: '<em class="keyword">具身智能</em>前沿', bvid: 'BV1xx411c7mD', pubdate: 1765180000, play: 999 }] } } });
     expect(bili[0]).toMatchObject({ title: '具身智能前沿', link: 'https://www.bilibili.com/video/BV1xx411c7mD' });
-  });
-
-  it('reads WeChat official-account articles', () => {
-    const items = parseWechatArticles({ data: { biz_username: 'gh_x', articles: [{ title: '季度报告', digest: '摘要', url: 'https://mp.weixin.qq.com/s/abc', create_time: 1765180000 }] } });
-    expect(items[0]).toMatchObject({ source: 'wechat', title: '季度报告', link: 'https://mp.weixin.qq.com/s/abc' });
   });
 
   it('reads free community sources', () => {
@@ -225,11 +231,13 @@ describe('provider requests through the grant proxy', () => {
       calls.push({ url, init });
       return new Response(JSON.stringify({ ok: true, status: 200, data: { tweets: [{ id: '1', text: '具身智能 新品发布', author: { userName: 'a' } }] } }));
     };
-    const out = await runRequest(request, { fetchImpl, grant: { endpoint: 'http://127.0.0.1:5/api/brief-sources/fetch', token: 'tok', providers: ['socialdata'] } });
+    // With several choices, the first provider the grant holds is used.
+    const twoChoices = { ...request, choices: [{ ...request.choices[0], provider: 'other' }, request.choices[0]] };
+    const out = await runRequest(twoChoices, { fetchImpl, grant: { endpoint: 'http://127.0.0.1:5/api/brief-sources/fetch', token: 'tok', providers: ['twitterapi'] } });
     expect(out.items).toHaveLength(1);
-    expect(out.provider).toBe('socialdata');
+    expect(out.provider).toBe('twitterapi');
     const body = JSON.parse(String(calls[0].init.body));
-    expect(body).toMatchObject({ provider: 'socialdata', endpoint: 'search' });
+    expect(body).toMatchObject({ provider: 'twitterapi', endpoint: 'search' });
     expect((calls[0].init.headers as Record<string, string>)['x-agenteam-source-grant']).toBe('tok');
   });
 
@@ -279,5 +287,37 @@ describe('ranking with follows and hot signals', () => {
     ];
     const { candidates } = rankCandidates(items, t, { now: NOW });
     expect(candidates.map((c) => c.url)).toEqual(['https://x.com/a/status/1']);
+  });
+});
+
+describe('极致了 (WeChat)', () => {
+  it('searches by keyword over the lookback window, newest first', () => {
+    const [req] = buildRequests(topic({ sources: ['wechat'], lookbackHours: 72 }), { now: NOW });
+    expect(req.choices.map((c: { provider: string }) => c.provider)).toEqual(['dajiala']);
+    expect(req.choices[0]).toMatchObject({ endpoint: 'kwSearch', params: { kw: '具身智能', sort_type: 2, mode: 1, period: 3 } });
+  });
+
+  it('follows WeChat IDs and account names through post_history and rejects gh_ ids', () => {
+    const reqs = buildRequests(topic({ follow: ['wechat:rmrbwx', 'wechat:人民日报'] }), { now: NOW })
+      .filter((r: { follow?: boolean }) => r.follow);
+    expect(reqs.map((r: { choices: Array<{ params: { name: string } }> }) => r.choices[0].params.name)).toEqual(['rmrbwx', '人民日报']);
+    expect(reqs[0].choices).toHaveLength(1);
+    expect(() => parseFollow('wechat:gh_363b924965e9')).toThrow(/Invalid wechat handle/);
+  });
+
+  it('parses keyword search and history, dropping deleted articles', () => {
+    const search = parseDajialaSearch({ code: 0, data: [{ title: '人形机器人<em>量产</em>', url: 'http://mp.weixin.qq.com/s?__biz=A&mid=1', publish_time: 1765267200, wx_name: '机器之心' }] });
+    expect(search[0]).toMatchObject({ source: 'wechat', title: '人形机器人量产', publisher: '微信公众号 · 机器之心' });
+    expect(search[0].publishedAt).toBe('2025-12-09T08:00:00.000Z');
+    const history = parseDajialaHistory({
+      code: 0, mp_nickname: '人民日报',
+      data: [
+        { title: '具身智能新进展', url: 'http://mp.weixin.qq.com/s?__biz=B&mid=2', post_time: 1765267200, digest: '摘要', is_deleted: '0' },
+        { title: '已删除', url: 'http://mp.weixin.qq.com/s?__biz=B&mid=3', post_time: 1765267200, is_deleted: '1' },
+      ],
+    });
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ title: '具身智能新进展', summary: '摘要', publisher: '微信公众号 · 人民日报' });
+    expect(parseDajialaSearch({ code: 10002, msg: 'key有误' })).toEqual([]);
   });
 });

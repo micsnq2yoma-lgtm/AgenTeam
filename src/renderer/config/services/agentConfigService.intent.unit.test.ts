@@ -169,6 +169,26 @@ describe('Agent/Project configuration intent ownership', () => {
     });
   });
 
+  it('forwards the initiating conversation origin to the Rust hot-reload only', async () => {
+    await patchAgentConfig('agent-1', { model: 'claude-opus-4-6' }, {
+      originSessionId: 'session-b',
+      originEmployeeId: 'emp-b',
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith('cmd_update_agent_config', {
+      agentId: 'agent-1',
+      patch: {
+        model: 'claude-opus-4-6',
+        originSessionId: 'session-b',
+        originEmployeeId: 'emp-b',
+      },
+    });
+    // Notification-scope metadata must never reach the persisted Agent.
+    expect(state.config.agents?.[0]).not.toHaveProperty('originSessionId');
+    expect(state.config.agents?.[0]).not.toHaveProperty('originEmployeeId');
+    expect(state.project).not.toHaveProperty('originSessionId');
+  });
+
   it('derives the master toggle from disk-latest state and resets every child', async () => {
     const current = state.config.agents![0];
     state.config = {

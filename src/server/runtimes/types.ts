@@ -700,6 +700,15 @@ export interface AgentRuntime {
   setPermissionMode?(process: RuntimeProcess, mode: string | undefined): Promise<void>;
 
   /**
+   * Bind the interaction scenario that owns the turn about to be dispatched.
+   * A warm process can outlive the scenario it was spawned for (a Cron-driven
+   * Session later opened on the desktop, or vice versa); runtimes that gate
+   * native permission requests by scenario must not keep the stale spawn-time
+   * value for later turns.
+   */
+  setTurnScenario?(process: RuntimeProcess, scenario: InteractionScenario): void;
+
+  /**
    * #324 — apply reasoning effort at the session layer's chosen turn boundary.
    * `effort` is a NORMALIZED level (never 'default'); undefined = runtime
    * default. Codex records next-turn process state; Claude Code omits this and

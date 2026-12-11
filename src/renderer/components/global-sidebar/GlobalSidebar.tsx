@@ -32,6 +32,7 @@ import {
   useRef,
   useState,
   type FocusEvent as ReactFocusEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
@@ -40,7 +41,8 @@ import { useTranslation } from 'react-i18next';
 
 import { track } from '@/analytics';
 import brandMark from '@/assets/brand/agenteam-mark.svg';
-import { updateSession, type SessionMetadata } from '@/api/sessionClient';
+import { getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
+import { resolveContinuationTail } from '../../../shared/sessionContinuation';
 import type { EmployeeRecord } from '@/config/services/employeeService';
 import { ProductWordmark } from '@/components/brand/ProductWordmark';
 import ConfirmDialog from '@/components/ConfirmDialog';
@@ -58,7 +60,6 @@ import {
   ArchiveIcon,
   CapabilitiesIcon,
   ChevronRightIcon,
-  ComposeIcon,
   ListFilterIcon,
   MoreIcon,
   PlusIcon,
@@ -66,7 +67,6 @@ import {
   SettingsIcon,
   SidebarIcon,
   TasksIcon,
-  TeamIcon,
   MessageCircleIcon,
   FolderIcon,
 } from '@/components/icons';
@@ -95,6 +95,12 @@ import {
   archiveProject,
   unarchiveProject,
 } from '@/config/services/projectService';
+import {
+  getDefaultTeamLeaderRoleTitle,
+  getDefaultTeamMemberRoleTitle,
+  setSessionAsTeamLeader,
+  unsetTeamLeader,
+} from '@/config/services/teamLeaderService';
 import { useConfig } from '@/hooks/useConfig';
 import {
   applyOptimisticEmployeeNameForSession,
@@ -109,6 +115,7 @@ import { ensureWorkspaceSessions, resolveSessionTagsWithActivity } from '@/hooks
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import type { Tab, InitialMessage } from '@/types/tab';
 import { isSupportedLocale } from '../../../shared/i18n';
+import { isAutomationHistoryOrigin } from '../../../shared/session-origin';
 import { normalizeWorkspacePathIdentity, workspacePathsEqual } from '../../../shared/workspacePath';
 import {
   DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
@@ -129,6 +136,17 @@ import { copyPlainText } from '@/utils/clipboard';
 import { OverflowNameTooltip } from '@/components/workspace-tree/OverflowNameTooltip';
 import SidebarPluginIconStack from './SidebarPluginIconStack';
 import AccountEntry from '@/features/account/AccountEntry';
+
+/** A search hit inside an earlier continuation segment opens the chain tail. */
+async function resolveSearchSessionTarget(session: SessionMetadata): Promise<SessionMetadata> {
+  try {
+    const all = await getSessions(session.agentDir, { includeContinued: true });
+    const tailId = resolveContinuationTail(all, session.id);
+    return all.find((item) => item.id === tailId) ?? session;
+  } catch {
+    return session;
+  }
+}
 
 const loadHistorySearchOverlayContent = () => import('@/components/HistorySearchOverlayContent');
 const HistorySearchOverlayContent = lazy(loadHistorySearchOverlayContent);
@@ -304,7 +322,7 @@ interface SidebarNavButtonProps {
   disabled?: boolean;
   hasPopup?: 'menu';
   ariaExpanded?: boolean;
-  onClick: () => void;
+  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }
 
 /**
@@ -480,9 +498,7 @@ export default memo(function GlobalSidebar({
   activeTab,
   activeWorkspacePath,
   sessionNotificationBadgeCounts,
-  onNewTab,
   onOpenTaskCenter,
-  onOpenTeamOffice,
   onOpenMeeting,
   onCreateTask,
   onOpenCapabilities,
@@ -497,7 +513,7 @@ export default memo(function GlobalSidebar({
   newAgentPanelOpen,
   onNewAgentPanelOpenChange,
 }: GlobalSidebarProps) {
-  const { t } = useTranslation('app');
+  const { t, i18n } = useTranslation('app');
   const { t: tLauncher } = useTranslation('launcher');
   const toast = useToast();
   const deleteSession = useSessionDeletion();
@@ -1065,11 +1081,16 @@ export default memo(function GlobalSidebar({
     }
   }, [closeFlyout, onOpenWorkspace, touchProject]);
 
-  const handleOpenSession = useCallback(async (session: SessionMetadata, project: Project) => {
+  const handleOpenSession = useCallback(async (
+    session: SessionMetadata,
+    project: Project,
+    resolveTarget?: (session: SessionMetadata) => Promise<SessionMetadata>,
+  ) => {
     const sourceActiveTabId = activeTabIdRef.current;
     const interactionGeneration = resourceSurfaceInteractionGenerationRef.current;
     try {
-      const opened = await onOpenSession(session, project);
+      const target = resolveTarget ? await resolveTarget(session) : session;
+      const opened = await onOpenSession(target, project);
       if (!opened) return;
       // A newly activated target already closes through the active-Tab
       // projection above. This success fallback covers same-Tab navigation,
@@ -1089,6 +1110,7 @@ export default memo(function GlobalSidebar({
       console.error('[GlobalSidebar] Failed to open Session:', error);
     }
   }, [closeFlyout, onOpenSession, touchProject]);
+
 
   const handleNewAgentCreated = useCallback((project: Project, meta?: NewAgentCreatedMeta) => {
     setRecentlyCreatedWorkspaceKey(normalizeWorkspacePathIdentity(project.path));
@@ -1135,6 +1157,50 @@ export default memo(function GlobalSidebar({
       toastRef.current.error(tLauncher('rightRail.sessionPinFailedRetry'));
     }
   }, [tLauncher, taskCenterData.actions]);
+
+  const handleToggleTeamLeader = useCallback(async (
+    session: SessionMetadata,
+    project: Project,
+    employee?: EmployeeRecord,
+  ) => {
+    const teamAgentId = project.agentId ?? project.id;
+    if (!teamAgentId) return;
+    const leaderRoleTitle = getDefaultTeamLeaderRoleTitle(i18n.language);
+    const memberRoleTitle = getDefaultTeamMemberRoleTitle(i18n.language);
+    const mutationSequence = taskCenterData.actions.beginSessionMetadataMutation(session.id, 'global');
+    try {
+      const sessionsById = new Map(taskCenterData.sessions.map((item) => [item.id, item]));
+      const result = employee && isLeaderEmployee(employee)
+        ? await unsetTeamLeader({
+            employee,
+            session,
+            memberRoleTitle,
+          })
+        : await setSessionAsTeamLeader({
+            teamAgentId,
+            session,
+            existingEmployee: employee ?? null,
+            teamEmployees: employees,
+            sessionsById,
+            leaderRoleTitle,
+            memberRoleTitle,
+          });
+      for (const updatedSession of result.updatedSessions) {
+        taskCenterData.actions.applySessionMetadata(updatedSession, mutationSequence);
+      }
+      if (result.updatedSessions.length > 1) {
+        taskCenterData.actions.refreshSessions();
+      }
+      window.dispatchEvent(
+        new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+          detail: { sessionId: session.id, source: 'global-sidebar-team-leader' },
+        }),
+      );
+    } catch (error) {
+      console.error('[GlobalSidebar] Failed to update team leader state:', error);
+      toastRef.current.error(tLauncher('rightRail.teamLeaderFailedRetry'));
+    }
+  }, [employees, i18n.language, tLauncher, taskCenterData.actions, taskCenterData.sessions]);
 
   const handleCopySessionId = useCallback(async (session: SessionMetadata) => {
     try {
@@ -1225,6 +1291,7 @@ export default memo(function GlobalSidebar({
       }}
       onToggleFavorite={handleToggleFavorite}
       onToggleSessionPin={(session) => { void handleToggleSessionPin(session); }}
+      onToggleTeamLeader={(session, project, employee) => { void handleToggleTeamLeader(session, project, employee); }}
       onRenameSession={handleRenameSession}
       onCopySessionId={(session) => { void handleCopySessionId(session); }}
       onShowStats={(session, origin) => {
@@ -1348,60 +1415,118 @@ export default memo(function GlobalSidebar({
         {/* Always shown when expanded; history search needs the desktop backend,
             so the browser preview shows it disabled instead of hiding it. */}
         <nav
-          className={`shrink-0 ${expanded ? 'flex flex-col gap-1 px-3 pb-1 pt-2' : 'global-sidebar-rail-stack pb-1 pt-0'}`}
+          className={`shrink-0 ${expanded ? 'px-3 pb-1 pt-2' : 'global-sidebar-rail-stack pb-1 pt-0'}`}
           data-global-sidebar-primary-nav
         >
-          <SidebarNavButton
-            expanded={expanded}
-            icon={<ComposeIcon className="h-4 w-4" />}
-            label={t('globalSidebar.newChat')}
-            onClick={onNewTab}
-          />
-          <SidebarNavButton
-            expanded={expanded}
-            active={activeView === 'teamoffice'}
-            disabled={!onOpenTeamOffice}
-            icon={<TeamIcon className="h-4 w-4" />}
-            label={t('globalSidebar.teamOffice')}
-            onClick={() => onOpenTeamOffice?.()}
-          />
-          <SidebarNavButton
-            expanded={expanded}
-            active={activeView === 'meeting'}
-            disabled={!onOpenMeeting}
-            icon={<MessageCircleIcon className="h-4 w-4" />}
-            label={t('globalSidebar.meeting')}
-            onClick={() => onOpenMeeting?.()}
-          />
-          <div className="group/task-create relative">
-            <SidebarNavButton
-              expanded={expanded}
-              active={activeView === 'taskcenter'}
-              icon={<TasksIcon className="h-4 w-4" />}
-              label={t('globalSidebar.tasks')}
-              onClick={handleOpenTaskCenter}
-            />
-            {expanded && (
-              <span className="absolute right-1 top-1">
-                <Tip
-                  label={t('globalSidebar.createTask')}
-                  position="right"
+          {expanded ? (
+            <div className="global-sidebar-nav-tray flex flex-col gap-1.5" data-global-sidebar-nav-tray>
+              <button
+                type="button"
+                onClick={() => onOpenMeeting?.()}
+                disabled={!onOpenMeeting}
+                aria-current={activeView === 'meeting' ? 'page' : undefined}
+                aria-label={t('globalSidebar.meeting')}
+                data-global-sidebar-nav-button
+                data-global-sidebar-meeting-button
+                className={`global-sidebar-meeting-btn flex h-9 w-full items-center justify-center gap-2 rounded-lg px-2.5 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  !onOpenMeeting ? 'cursor-not-allowed opacity-45' : ''
+                }`}
+              >
+                <span
+                  className="global-sidebar-meeting-badge flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
+                  aria-hidden="true"
                 >
+                  <MessageCircleIcon className="h-3.5 w-3.5" />
+                </span>
+                <span className="min-w-0 truncate">{t('globalSidebar.meeting')}</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-1.5" data-global-sidebar-nav-cards>
+                <div className="group/task-create relative">
                   <button
                     type="button"
-                    onClick={event => {
-                      event.stopPropagation();
-                      onCreateTask();
-                    }}
-                    aria-label={t('globalSidebar.createTask')}
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] opacity-0 transition-[opacity,color,background-color] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] group-hover/task-create:opacity-100 group-focus-within/task-create:opacity-100"
+                    onClick={handleOpenTaskCenter}
+                    aria-current={activeView === 'taskcenter' ? 'page' : undefined}
+                    aria-label={t('globalSidebar.tasks')}
+                    data-global-sidebar-nav-button
+                    data-global-sidebar-nav-card="tasks"
+                    className="global-sidebar-nav-card flex h-14 w-full flex-col items-center justify-center gap-1 rounded-lg px-1.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    <span
+                      className="global-sidebar-nav-card-badge flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                      aria-hidden="true"
+                    >
+                      <TasksIcon className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="max-w-full truncate text-xs font-semibold leading-tight">
+                      {t('globalSidebar.tasks')}
+                    </span>
+                  </button>
+                  <span className="absolute right-1 top-1">
+                    <Tip
+                      label={t('globalSidebar.createTask')}
+                      position="right"
+                    >
+                      <button
+                        type="button"
+                        onClick={event => {
+                          event.stopPropagation();
+                          onCreateTask();
+                        }}
+                        aria-label={t('globalSidebar.createTask')}
+                        className="flex h-5 w-5 items-center justify-center rounded-md text-[var(--ink-muted)] opacity-0 transition-[opacity,color,background-color] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] group-hover/task-create:opacity-100 group-focus-within/task-create:opacity-100"
+                      >
+                        <PlusIcon className="h-3 w-3" />
+                      </button>
+                    </Tip>
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={(event) => handleOpenNewAgentPanel(event.currentTarget)}
+                  aria-label={t('globalSidebar.createTeam')}
+                  data-global-sidebar-nav-button
+                  data-global-sidebar-nav-card="create-team"
+                  className="global-sidebar-nav-card flex h-14 w-full flex-col items-center justify-center gap-1 rounded-lg px-1.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  <span
+                    className="global-sidebar-nav-card-badge global-sidebar-nav-card-badge--accent flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                    aria-hidden="true"
                   >
                     <PlusIcon className="h-3.5 w-3.5" />
-                  </button>
-                </Tip>
-              </span>
-            )}
-          </div>
+                  </span>
+                  <span className="max-w-full truncate text-xs font-semibold leading-tight">
+                    {t('globalSidebar.createTeam')}
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <SidebarNavButton
+                expanded={false}
+                active={activeView === 'meeting'}
+                disabled={!onOpenMeeting}
+                icon={<MessageCircleIcon className="h-4 w-4" />}
+                label={t('globalSidebar.meeting')}
+                onClick={() => onOpenMeeting?.()}
+              />
+              <SidebarNavButton
+                expanded={false}
+                active={activeView === 'taskcenter'}
+                icon={<TasksIcon className="h-4 w-4" />}
+                label={t('globalSidebar.tasks')}
+                onClick={handleOpenTaskCenter}
+              />
+              <SidebarNavButton
+                expanded={false}
+                icon={<PlusIcon className="h-4 w-4" />}
+                label={t('globalSidebar.createTeam')}
+                onClick={(event) => handleOpenNewAgentPanel(event.currentTarget)}
+              />
+            </>
+          )}
         </nav>
 
         {expanded && <div className="mx-3 mb-3 mt-4 h-px shrink-0 bg-[var(--line)]" aria-hidden="true" data-global-sidebar-divider />}
@@ -1686,7 +1811,7 @@ export default memo(function GlobalSidebar({
               projects={activeProjects}
               taskCenterData={taskCenterData}
               onClose={handleSearchClose}
-              onOpenSession={(session, project) => { void handleOpenSession(session, project); }}
+              onOpenSession={(session, project) => { void handleOpenSession(session, project, resolveSearchSessionTarget); }}
               onRenameSession={handleRenameSession}
               tagIntent={historyTagIntent}
               onTagIntentConsumed={onHistoryTagIntentConsumed}
@@ -1739,6 +1864,7 @@ interface WorkspaceTreeProps {
   onRemove: (project: Project, origin?: HTMLElement | null) => void;
   onToggleFavorite: (session: SessionMetadata) => void;
   onToggleSessionPin: (session: SessionMetadata) => void;
+  onToggleTeamLeader: (session: SessionMetadata, project: Project, employee?: EmployeeRecord) => void;
   onRenameSession: (sessionId: string, title: string) => Promise<SessionMetadata | null>;
   onCopySessionId: (session: SessionMetadata) => void;
   onShowStats: (session: SessionMetadata, origin?: HTMLElement | null) => void;
@@ -1882,6 +2008,7 @@ function WorkspaceTree({
   onRemove,
   onToggleFavorite,
   onToggleSessionPin,
+  onToggleTeamLeader,
   onRenameSession,
   onCopySessionId,
   onShowStats,
@@ -2125,41 +2252,60 @@ function WorkspaceTree({
               const workspaceSessionState = taskCenterData.workspaceSessionStates.get(key);
               const isActiveWorkspaceContext = activeWorkspaceKey === key;
               const isLoadingEmpty = Boolean(workspaceSessionState?.isLoading && sessions.length === 0);
+              const isLeaderSession = (session: SessionMetadata) =>
+                isLeaderEmployee(employeesByActiveSessionId.get(session.id));
               const leaderSessions = isLoadingEmpty
                 ? []
-                : recent.filter((session) => isLeaderEmployee(employeesByActiveSessionId.get(session.id)));
+                : [...recent, ...earlier].filter(isLeaderSession);
               const memberRecent = leaderSessions.length > 0
-                ? recent.filter((session) => !isLeaderEmployee(employeesByActiveSessionId.get(session.id)))
+                ? recent.filter((session) => !isLeaderSession(session))
                 : recent;
+              const memberEarlier = leaderSessions.length > 0
+                ? earlier.filter((session) => !isLeaderSession(session))
+                : earlier;
               const hasTreeContent = leaderSessions.length === 0
                 || Boolean(workspaceSessionState?.error)
                 || memberRecent.length > 0
-                || earlier.length > 0;
-              const renderSessionRow = (session: SessionMetadata, isLeader = false) => (
-                <SessionRow
-                  key={session.id}
-                  session={session}
-                  employee={employeesByActiveSessionId.get(session.id)}
-                  isLeader={isLeader}
-                  project={project}
-                  activity={activity.get(session.id)}
-                  active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
-                  tags={taskCenterData.sessionTagsMap.get(session.id) ?? EMPTY_TAGS}
-                  unreadNotificationCount={sessionNotificationBadgeCounts?.get(session.id) ?? 0}
-                  deleteProtected={taskCenterData.deleteProtectedSessionIds.has(session.id)}
-                  onOpen={() => onOpenSession(session, project)}
-                  onToggleFavorite={() => onToggleFavorite(session)}
-                  onTogglePin={() => onToggleSessionPin(session)}
-                  onRenameSession={onRenameSession}
-                  onCopySessionId={() => onCopySessionId(session)}
-                  onShowStats={(origin) => onShowStats(session, origin)}
-                  onDelete={(origin) => onDeleteSession(session, origin)}
-                  onSessionMutationStart={taskCenterData.actions.beginSessionMetadataMutation}
-                  onSessionUpdated={taskCenterData.actions.applySessionMetadata}
-                  onGlobalTagChange={taskCenterData.actions.refreshSessions}
-                  onMenuOpenChange={(open) => onNestedInteractionChange(`session:${session.id}`, open)}
-                />
-              );
+                || memberEarlier.length > 0;
+              const teamAgentId = project.agentId ?? project.id;
+              const renderSessionRow = (session: SessionMetadata, isLeader = false) => {
+                const boundEmployee = employeesByActiveSessionId.get(session.id);
+                const canToggleTeamLeader = Boolean(teamAgentId)
+                  && !isAutomationHistoryOrigin(session.origin, {
+                    cronTaskId: session.cronTaskId,
+                    source: session.source,
+                  });
+                return (
+                  <SessionRow
+                    key={session.id}
+                    session={session}
+                    employee={boundEmployee}
+                    isLeader={isLeader}
+                    project={project}
+                    activity={activity.get(session.id)}
+                    active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
+                    tags={taskCenterData.sessionTagsMap.get(session.id) ?? EMPTY_TAGS}
+                    unreadNotificationCount={sessionNotificationBadgeCounts?.get(session.id) ?? 0}
+                    deleteProtected={taskCenterData.deleteProtectedSessionIds.has(session.id)}
+                    onOpen={() => onOpenSession(session, project)}
+                    onToggleFavorite={() => onToggleFavorite(session)}
+                    onTogglePin={() => onToggleSessionPin(session)}
+                    onToggleTeamLeader={
+                      canToggleTeamLeader
+                        ? () => onToggleTeamLeader(session, project, boundEmployee)
+                        : undefined
+                    }
+                    onRenameSession={onRenameSession}
+                    onCopySessionId={() => onCopySessionId(session)}
+                    onShowStats={(origin) => onShowStats(session, origin)}
+                    onDelete={(origin) => onDeleteSession(session, origin)}
+                    onSessionMutationStart={taskCenterData.actions.beginSessionMetadataMutation}
+                    onSessionUpdated={taskCenterData.actions.applySessionMetadata}
+                    onGlobalTagChange={taskCenterData.actions.refreshSessions}
+                    onMenuOpenChange={(open) => onNestedInteractionChange(`session:${session.id}`, open)}
+                  />
+                );
+              };
               return (
                 <div
                   key={project.id}
@@ -2241,7 +2387,7 @@ function WorkspaceTree({
                                 </span>
                               </button>
                             )}
-                            {earlier.length > 0 && (
+                            {memberEarlier.length > 0 && (
                               <div className={memberRecent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
                                 <button
                                   type="button"
@@ -2255,7 +2401,7 @@ function WorkspaceTree({
                                     <span>
                                       {earlierExpanded
                                         ? t('globalSidebar.earlierCollapse')
-                                        : t('globalSidebar.earlierCount', { count: earlier.length })}
+                                        : t('globalSidebar.earlierCount', { count: memberEarlier.length })}
                                     </span>
                                     <ChevronDownIcon
                                       className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
@@ -2266,17 +2412,17 @@ function WorkspaceTree({
                                 </button>
                                 {earlierExpanded && (
                                   <div data-global-sidebar-earlier-list>
-                                    {earlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
-                                    {earlierLimit < earlier.length && (
+                                    {memberEarlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
+                                    {earlierLimit < memberEarlier.length && (
                                       <button
                                         type="button"
-                                        onClick={() => onLoadMoreEarlier(project, earlier.length)}
+                                        onClick={() => onLoadMoreEarlier(project, memberEarlier.length)}
                                         className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                                         data-global-sidebar-earlier-load-more
                                       >
                                         <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
                                         <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                                          <span>{t('globalSidebar.earlierCount', { count: earlier.length - earlierLimit })}</span>
+                                          <span>{t('globalSidebar.earlierCount', { count: memberEarlier.length - earlierLimit })}</span>
                                           <ChevronDownIcon className="h-3 w-3 shrink-0" />
                                         </span>
                                       </button>
@@ -2512,6 +2658,7 @@ interface SessionRowProps {
   onPopout?: (position?: { x: number; y: number }) => void;
   onToggleFavorite: () => void;
   onTogglePin: () => void;
+  onToggleTeamLeader?: () => void;
   onRenameSession: (sessionId: string, title: string) => Promise<SessionMetadata | null>;
   onCopySessionId: () => void;
   onShowStats: (origin?: HTMLElement | null) => void;
@@ -2536,6 +2683,7 @@ function SessionRow({
   onPopout,
   onToggleFavorite,
   onTogglePin,
+  onToggleTeamLeader,
   onRenameSession,
   onCopySessionId,
   onShowStats,
@@ -2856,6 +3004,8 @@ function SessionRow({
         onCopySessionId={onCopySessionId}
         onToggleFavorite={onToggleFavorite}
         onTogglePin={onTogglePin}
+        isTeamLeader={isLeader}
+        onToggleTeamLeader={onToggleTeamLeader}
         onRenameSession={onRenameSession}
         onShowStats={onShowStats}
         onDelete={onDelete}

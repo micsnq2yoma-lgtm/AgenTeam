@@ -85,6 +85,7 @@ export function shouldShowIntroductionOverlay({
   isLoading,
   sessionState,
   showStartupOverlay,
+  isContinuation = false,
 }: {
   content?: string | null;
   historyMessageCount: number;
@@ -93,8 +94,11 @@ export function shouldShowIntroductionOverlay({
   isLoading: boolean;
   sessionState: string;
   showStartupOverlay: boolean;
+  /** A cross-Runtime continuation already shows its earlier segments above. */
+  isContinuation?: boolean;
 }): boolean {
   return historyMessageCount === 0
+    && !isContinuation
     && !hasStreamingMessage
     && !isSessionLoading
     && !isLoading

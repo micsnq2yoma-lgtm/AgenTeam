@@ -23,7 +23,7 @@ import type { AgentConfigMutation } from '../../shared/agentConfigMutation';
 //    Launcher (without).
 
 import { type PermissionMode, type Project, type McpServerDefinition } from '@/config/types';
-import { type RuntimeConfig } from '@/../shared/types/runtime';
+import { type RuntimeConfig, type RuntimeSource, type RuntimeType } from '@/../shared/types/runtime';
 import { createConcreteProviderRoute, type ProviderRoute } from '@/../shared/providerRoute';
 import {
   runtimeBackedProviderPermissionMode,
@@ -63,6 +63,12 @@ export interface InputOptionFields {
   runtimeBackedProviderSelection?: RuntimeBackedProviderIdentity;
   /** Existing Session execution context, not an instruction to change provider/model defaults. */
   runtimeBackedProviderContext?: RuntimeBackedProviderIdentity;
+  /** The Runtime that must execute this selection. A Model Picker item owns its
+   *  executor, so the Agent's saved Runtime preference is switched in the same
+   *  write as the Provider/model/effort/permission it belongs to. Without this,
+   *  picking `Codex (订阅) → GPT-6-Astra` could keep the previous Antigravity
+   *  session and send it a Codex model id (ACP `Unknown model ID`). */
+  executionRuntime?: { runtime: RuntimeType; runtimeSource?: RuntimeSource };
   /** Unified in-place execution target (ISS-002 Phase 3A). */
   activeTarget?: ExecutionTarget;
   /** Permission mode — split between `agent.permissionMode` (builtin) and
@@ -81,11 +87,28 @@ export interface InputOptionFields {
   enabledOfficialToolIds?: OfficialToolId[];
 }
 
+/**
+ * Identifies the conversation that initiated an Agent-default write.
+ *
+ * Team employees share one Agent, so every conversation writes the same
+ * defaults; without this origin the IM hot-reload cannot tell whether the
+ * Channel's own conversation changed or a sibling employee did, and it would
+ * notify the bound user about a model switch that never happened for them.
+ */
+export interface AgentConfigWriteOrigin {
+  originSessionId?: string;
+  originEmployeeId?: string;
+}
+
 export interface PersistInputOptionParams {
   /** Workspace (Project) id. Required — both Chat and Launcher always have one. */
   workspaceId: string;
   /** Agent id; null when the workspace has no Basic Agent yet. */
   agentId?: string | null;
+
+  /** Conversation that initiated this write (Chat only; Launcher has none). */
+  originSessionId?: string;
+  originEmployeeId?: string;
 
   /** Whether the active runtime uses the shared non-builtin process adapter. */
   isExternalRuntime: boolean;
@@ -100,12 +123,14 @@ export interface PersistInputOptionParams {
   patchAgentConfig: (
     agentId: string,
     patch: AgentConfigMutation,
+    options?: AgentConfigWriteOrigin,
   ) => Promise<unknown>;
   patchAgentProjectConfig: (
     agentId: string,
     agentPatch: AgentConfigMutation,
     projectId: string,
     projectPatch: Partial<Omit<Project, 'id'>>,
+    options?: AgentConfigWriteOrigin,
   ) => Promise<unknown>;
 
   /** Session snapshot writer — chat-tab only (owned sessions). Omit for
@@ -214,14 +239,31 @@ export async function persistInputOptionChange(
 
   const hasProjectPatch = Object.keys(projectPatch).length > 0;
   const hasAgentPatch = Object.keys(agentPatch).length > 0;
+  const origin: AgentConfigWriteOrigin | undefined =
+    params.originSessionId || params.originEmployeeId
+      ? {
+          originSessionId: params.originSessionId,
+          originEmployeeId: params.originEmployeeId,
+        }
+      : undefined;
   if (params.agentId && hasProjectPatch && hasAgentPatch) {
     try {
-      await params.patchAgentProjectConfig(
-        params.agentId,
-        agentPatch,
-        params.workspaceId,
-        projectPatch,
-      );
+      if (origin) {
+        await params.patchAgentProjectConfig(
+          params.agentId,
+          agentPatch,
+          params.workspaceId,
+          projectPatch,
+          origin,
+        );
+      } else {
+        await params.patchAgentProjectConfig(
+          params.agentId,
+          agentPatch,
+          params.workspaceId,
+          projectPatch,
+        );
+      }
     } catch (e) {
       errors.push(`agent/project intent: ${describe(e)}`);
     }
@@ -236,7 +278,11 @@ export async function persistInputOptionChange(
 
     if (params.agentId && hasAgentPatch) {
       try {
-        await params.patchAgentConfig(params.agentId, agentPatch);
+        if (origin) {
+          await params.patchAgentConfig(params.agentId, agentPatch, origin);
+        } else {
+          await params.patchAgentConfig(params.agentId, agentPatch);
+        }
       } catch (e) {
         errors.push(`agent: ${describe(e)}`);
       }
@@ -448,6 +494,17 @@ function buildAgentPatch(params: PersistInputOptionParams): AgentConfigMutation 
   const patch: AgentConfigMutation = {};
   const { fields } = params;
   const runtimeOwnsConfiguration = params.isExternalRuntime;
+  // The picked item owns its executor: switch the Agent Runtime in this write.
+  // `resolveAgentConfigMutation` scrubs the previous Runtime's non-portable
+  // fields and re-applies `runtimeConfigPatch` afterwards, so the model and
+  // permission below survive the switch.
+  if (fields.executionRuntime) patch.runtime = fields.executionRuntime.runtime;
+  if (fields.providerId === null) {
+    // A Provider selection cannot ride along into a CLI Runtime; clearing it
+    // keeps the next Launcher read from resolving back to the old Provider.
+    patch.providerId = undefined;
+    patch.model = undefined;
+  }
   if (fields.runtimeBackedProviderSelection) {
     patch.runtimeBackedProviderSelection = fields.runtimeBackedProviderSelection;
     if (fields.permissionMode !== undefined) patch.permissionMode = fields.permissionMode as PermissionMode;
@@ -461,7 +518,11 @@ function buildAgentPatch(params: PersistInputOptionParams): AgentConfigMutation 
   if (fields.enabledPluginIds !== undefined) patch.enabledPluginIds = fields.enabledPluginIds;
   if (fields.enabledOfficialToolIds !== undefined) patch.enabledOfficialToolIds = fields.enabledOfficialToolIds;
 
-  const writesOrdinaryProviderDefault = fields.builtinSelection !== undefined || fields.providerId !== undefined || fields.builtinModel !== undefined;
+  // `providerId: null` is an explicit clear, not a Product Provider selection;
+  // it must not suppress the external Runtime config write below.
+  const writesOrdinaryProviderDefault = fields.builtinSelection !== undefined
+    || (fields.providerId !== undefined && fields.providerId !== null)
+    || fields.builtinModel !== undefined;
   if (fields.runtimeBackedProviderSelection !== undefined) {
     // The locked config writer resolves selection and strips stale managed fields.
   } else if (fields.runtimeBackedProviderContext) {
@@ -469,6 +530,7 @@ function buildAgentPatch(params: PersistInputOptionParams): AgentConfigMutation 
     if (fields.reasoningEffort !== undefined) patch.runtimeConfigPatch = { reasoningEffort: fields.reasoningEffort };
   } else if (runtimeOwnsConfiguration && !writesOrdinaryProviderDefault) {
     const next: Partial<RuntimeConfig> = {};
+    if (fields.executionRuntime?.runtimeSource) next.source = fields.executionRuntime.runtimeSource;
     if (fields.permissionMode !== undefined) next.permissionMode = fields.permissionMode;
     if (fields.runtimeModel !== undefined) next.model = fields.runtimeModel ?? undefined;
     if (fields.reasoningEffort !== undefined) next.reasoningEffort = fields.reasoningEffort;

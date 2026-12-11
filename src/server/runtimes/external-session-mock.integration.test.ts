@@ -7926,6 +7926,46 @@ describe('external SessionEngine with fake runtime', () => {
     ).toHaveLength(1);
   });
 
+  it.each(['claude-code', 'codex'] as const)(
+    'auto-approves %s cron permission requests without surfacing a card',
+    async runtimeType => {
+      const harness = await createHarness(
+        [{ kind: 'permission', requestId: 'cron-perm', textAfterAllow: 'cron continued' }],
+        { runtimeType },
+      );
+      broadcastEvents.length = 0;
+      const result = await runInjectedTurn(harness, {
+        prompt: 'cron brief needs a shell command',
+        sessionId: `session-cron-permission-${runtimeType}`,
+        workspacePath: join(harness.home, 'workspace'),
+        scenario: {
+          type: 'cron',
+          taskId: `cron-permission-${runtimeType}`,
+          intervalMinutes: 5,
+          aiCanExit: true,
+        },
+        permissionMode:
+          runtimeType === 'claude-code' ? 'bypassPermissions' : 'no-restrictions',
+        timeoutMs: 2_000,
+        pollMs: 10,
+      });
+
+      expect(result).toMatchObject({ success: true });
+      expect(harness.runtime.permissionResponses).toEqual([
+        { requestId: 'cron-perm', decision: 'allow_once', reason: undefined },
+      ]);
+      expect(
+        harness.engine.getStreamReplaySnapshot().pendingInteractiveRequests,
+      ).toHaveLength(0);
+      expect(
+        broadcastEvents.some(event => event.event === 'permission:request'),
+      ).toBe(false);
+      expect(
+        (await harness.engine.getLatestAssistantResult()).latestResult,
+      ).toBe('cron continued');
+    },
+  );
+
 
   it('holds one Session mutation lease across reset so rewind and fork cannot race the rebind', async () => {
     const harness = await createHarness(
@@ -8909,6 +8949,60 @@ describe('external SessionEngine with fake runtime', () => {
     resolveInstalled([{ value: 'stale', displayName: 'Stale' }]);
     await expect(request).resolves.toEqual([{ value: 'effective', displayName: 'Effective', isCurrent: true }]);
     expect(discovery).toHaveBeenLastCalledWith(expect.objectContaining({ process: expect.any(FakeRuntimeProcess) }));
+  });
+
+  it.each(['antigravity', 'codex'] as const)(
+    'serves the last known %s catalogue when the cold CLI probe fails',
+    async (runtimeType) => {
+      const harness = await createHarness([], { runtimeType });
+      const discovery = vi
+        .spyOn(harness.runtime, 'queryModels')
+        .mockResolvedValueOnce([{ value: 'durable', displayName: 'Durable' } as RuntimeModelInfo])
+        .mockRejectedValue(new Error('probe failed: eligibility check'));
+
+      await expect(
+        harness.externalSession.queryRuntimeModels(runtimeType, {
+          runtimeSource: 'system-cli',
+          throwOnError: true,
+          forceRefresh: true,
+        }),
+      ).resolves.toEqual([{ value: 'durable', displayName: 'Durable' }]);
+
+      // A force refresh bypasses the durable catalogue, then the failing probe
+      // still degrades to it instead of surfacing "model list unavailable".
+      await expect(
+        harness.externalSession.queryRuntimeModels(runtimeType, {
+          runtimeSource: 'system-cli',
+          throwOnError: true,
+          forceRefresh: true,
+        }),
+      ).resolves.toEqual([{ value: 'durable', displayName: 'Durable' }]);
+      expect(discovery).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('answers a cold Antigravity catalogue from the durable cache without awaiting the probe', async () => {
+    const harness = await createHarness([], { runtimeType: 'antigravity' });
+    const discovery = vi
+      .spyOn(harness.runtime, 'queryModels')
+      .mockResolvedValueOnce([{ value: 'durable', displayName: 'Durable' } as RuntimeModelInfo]);
+
+    await harness.externalSession.queryRuntimeModels('antigravity', {
+      runtimeSource: 'system-cli',
+      throwOnError: true,
+      forceRefresh: true,
+    });
+
+    // The revalidation probe never settles: the caller must not wait for it.
+    discovery.mockClear();
+    discovery.mockImplementation(() => new Promise<RuntimeModelInfo[]>(() => {}));
+    await expect(
+      harness.externalSession.queryRuntimeModels('antigravity', {
+        runtimeSource: 'system-cli',
+        throwOnError: true,
+      }),
+    ).resolves.toEqual([{ value: 'durable', displayName: 'Durable' }]);
+    expect(discovery).toHaveBeenCalledTimes(1);
   });
 
   it('logs Antigravity tool categories while delivering the full tool card', async () => {

@@ -330,6 +330,7 @@
       "notLoggedIn": "未登录",
       "login": "登录",
       "ready": "已就绪",
+      "unavailable": "模型列表不可用",
       "refresh": "刷新状态"
     },
     "verifyPending": "待验证",
@@ -934,6 +935,7 @@
       "namePlaceholder": "例如：研发专员",
       "roleTitleLabel": "岗位头衔",
       "roleTitlePlaceholder": "可选，例如：架构师",
+      "setAsTeamLeader": "设为团队负责人",
       "providerLabel": "模型供应商",
       "inheritTeam": "跟随团队默认",
       "empty": "暂无智能体",

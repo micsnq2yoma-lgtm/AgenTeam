@@ -336,3 +336,20 @@ export function snapshotForOwnedSession(
     configSnapshotAt: new Date().toISOString(),
   };
 }
+
+/**
+ * Birth fields for a cross-Runtime continuation of `predecessor`.
+ * The chain is one conversation to the user, so a meaningful title carries
+ * over with its source (an inherited 'auto'/'user' title is not regenerated).
+ */
+export function continuationBirthFields(
+  predecessor: Pick<SessionMetadata, 'id' | 'title' | 'titleSource'>,
+  at: string,
+): Partial<Pick<SessionMetadata, 'continuationOf' | 'title' | 'titleSource'>> {
+  const title = predecessor.title?.trim() ?? '';
+  const inheritTitle = title !== '' && title !== 'New Chat' && title !== 'New Tab';
+  return {
+    continuationOf: { sessionId: predecessor.id, at },
+    ...(inheritTitle ? { title, titleSource: predecessor.titleSource ?? 'default' } : {}),
+  };
+}
