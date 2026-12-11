@@ -8,6 +8,8 @@ import type { RuntimeModelCacheIdentity } from './runtime-model-singleflight';
 
 const CACHE_VERSION = 1;
 const MAX_ENTRIES = 32;
+/** How often an unchanged catalogue is re-persisted so its freshness survives. */
+const UNCHANGED_PERSIST_INTERVAL_MS = 60_000;
 
 export const DEFAULT_RUNTIME_MODEL_CATALOG_CACHE_PATH = join(
   homedir(),
@@ -79,6 +81,7 @@ export function createRuntimeModelCatalogCache(
   const entries = new Map<string, RuntimeModelCatalogCacheEntry>();
   let loaded = false;
   let writeChain: Promise<void> = Promise.resolve();
+  let lastPersistAt = 0;
 
   const load = () => {
     if (loaded) return;
@@ -109,6 +112,7 @@ export function createRuntimeModelCatalogCache(
   };
 
   const scheduleWrite = () => {
+    lastPersistAt = now();
     writeChain = writeChain
       .then(async () => {
         const payload = {
@@ -139,8 +143,10 @@ export function createRuntimeModelCatalogCache(
       load();
       const existing = entries.get(key);
       if (existing && JSON.stringify(existing.models) === JSON.stringify(models)) {
-        // Same catalogue: refresh freshness in memory without rewriting disk.
         existing.storedAt = now();
+        // Persist the refreshed timestamp now and then: otherwise a later
+        // Sidecar would read the old age from disk and still pay a cold probe.
+        if (now() - lastPersistAt >= UNCHANGED_PERSIST_INTERVAL_MS) scheduleWrite();
         return;
       }
       entries.delete(key);

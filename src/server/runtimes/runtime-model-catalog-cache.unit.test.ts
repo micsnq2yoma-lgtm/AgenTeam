@@ -109,4 +109,22 @@ describe('durable runtime model catalog cache', () => {
     clock += 2;
     expect(cache.read(KEY, RUNTIME_MODEL_CATALOG_FRESH_MS)?.models).toEqual(models);
   });
+
+  it('persists the refreshed timestamp so the next Sidecar still sees a fresh entry', async () => {
+    const file = tempCachePath();
+    let clock = 1_000;
+    const cache = createRuntimeModelCatalogCache(file, () => clock);
+    const models = [{ value: 'gemini' }];
+    cache.remember(KEY, models);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    // Well past the fresh window: only the periodic re-persist can save the
+    // next Sidecar from a cold probe.
+    clock += RUNTIME_MODEL_CATALOG_FRESH_MS + 1;
+    cache.remember(KEY, models);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const restarted = createRuntimeModelCatalogCache(file, () => clock);
+    expect(restarted.read(KEY, RUNTIME_MODEL_CATALOG_FRESH_MS)?.models).toEqual(models);
+  });
 });
