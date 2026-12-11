@@ -8951,6 +8951,60 @@ describe('external SessionEngine with fake runtime', () => {
     expect(discovery).toHaveBeenLastCalledWith(expect.objectContaining({ process: expect.any(FakeRuntimeProcess) }));
   });
 
+  it.each(['antigravity', 'codex'] as const)(
+    'serves the last known %s catalogue when the cold CLI probe fails',
+    async (runtimeType) => {
+      const harness = await createHarness([], { runtimeType });
+      const discovery = vi
+        .spyOn(harness.runtime, 'queryModels')
+        .mockResolvedValueOnce([{ value: 'durable', displayName: 'Durable' } as RuntimeModelInfo])
+        .mockRejectedValue(new Error('probe failed: eligibility check'));
+
+      await expect(
+        harness.externalSession.queryRuntimeModels(runtimeType, {
+          runtimeSource: 'system-cli',
+          throwOnError: true,
+          forceRefresh: true,
+        }),
+      ).resolves.toEqual([{ value: 'durable', displayName: 'Durable' }]);
+
+      // A force refresh bypasses the durable catalogue, then the failing probe
+      // still degrades to it instead of surfacing "model list unavailable".
+      await expect(
+        harness.externalSession.queryRuntimeModels(runtimeType, {
+          runtimeSource: 'system-cli',
+          throwOnError: true,
+          forceRefresh: true,
+        }),
+      ).resolves.toEqual([{ value: 'durable', displayName: 'Durable' }]);
+      expect(discovery).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('answers a cold Antigravity catalogue from the durable cache without awaiting the probe', async () => {
+    const harness = await createHarness([], { runtimeType: 'antigravity' });
+    const discovery = vi
+      .spyOn(harness.runtime, 'queryModels')
+      .mockResolvedValueOnce([{ value: 'durable', displayName: 'Durable' } as RuntimeModelInfo]);
+
+    await harness.externalSession.queryRuntimeModels('antigravity', {
+      runtimeSource: 'system-cli',
+      throwOnError: true,
+      forceRefresh: true,
+    });
+
+    // The revalidation probe never settles: the caller must not wait for it.
+    discovery.mockClear();
+    discovery.mockImplementation(() => new Promise<RuntimeModelInfo[]>(() => {}));
+    await expect(
+      harness.externalSession.queryRuntimeModels('antigravity', {
+        runtimeSource: 'system-cli',
+        throwOnError: true,
+      }),
+    ).resolves.toEqual([{ value: 'durable', displayName: 'Durable' }]);
+    expect(discovery).toHaveBeenCalledTimes(1);
+  });
+
   it('logs Antigravity tool categories while delivering the full tool card', async () => {
     const harness = await createHarness([{ kind: 'silent' }], { runtimeType: 'antigravity' });
     const sent = await harness.engine.sendDesktopMessage({
