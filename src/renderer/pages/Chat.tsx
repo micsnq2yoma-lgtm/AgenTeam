@@ -6819,6 +6819,7 @@ export default function Chat({
     isLoading,
     sessionState,
     showStartupOverlay,
+    isContinuation: !!continuationOf,
   });
 
   // Channel discovery and idle/reset admission belong to Rust. A display

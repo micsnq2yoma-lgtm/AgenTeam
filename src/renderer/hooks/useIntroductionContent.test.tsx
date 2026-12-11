@@ -257,6 +257,7 @@ describe('shouldShowIntroductionOverlay', () => {
 
   it.each([
     ['existing history', { historyMessageCount: 1 }],
+    ['cross-Runtime continuation with earlier segments above', { isContinuation: true }],
     ['streaming assistant message', { hasStreamingMessage: true }],
     ['session restore loading', { isSessionLoading: true }],
     ['turn loading', { isLoading: true }],
