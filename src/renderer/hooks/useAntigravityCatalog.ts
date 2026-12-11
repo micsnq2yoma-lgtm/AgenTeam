@@ -81,9 +81,19 @@ export function useAntigravityCatalog({
   const request = localRequest + refreshSignal;
   const [fetchState, setFetchState] = useState<CatalogFetchResult | null>(null);
 
+  const normalizedExternal = useMemo(
+    () => (externalModels && externalModels.length > 0
+      ? normalizeAntigravityRuntimeModels(externalModels)
+      : EMPTY_MODELS),
+    [externalModels],
+  );
+
   const installed = detection?.installed === true;
   const protocolOutdated = installed && detection?.reason === 'protocol-mismatch';
-  const shouldFetch = enabled && installed && !protocolOutdated;
+  // The live ACP catalogue is authoritative. Querying `/api/runtime/models`
+  // anyway duplicates the request and, when the cold CLI probe fails, can
+  // flash an error over a catalogue the user can already use.
+  const shouldFetch = enabled && installed && !protocolOutdated && normalizedExternal.length === 0;
 
   const refresh = useCallback(() => {
     onRedetect?.();
@@ -121,13 +131,6 @@ export function useAntigravityCatalog({
 
     return () => controller.abort();
   }, [shouldFetch, fetcher, request]);
-
-  const normalizedExternal = useMemo(
-    () => (externalModels && externalModels.length > 0
-      ? normalizeAntigravityRuntimeModels(externalModels)
-      : EMPTY_MODELS),
-    [externalModels],
-  );
 
   const models = normalizedExternal.length > 0
     ? normalizedExternal

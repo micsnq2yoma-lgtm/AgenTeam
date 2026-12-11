@@ -1,4 +1,4 @@
-import { createContext, useContext, useCallback, useState, useMemo } from 'react';
+import { createContext, useContext, useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import {
@@ -93,6 +93,18 @@ function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => void }) {
 
 export function ToastProvider({ children }: { children: ReactNode }) {
     const [toasts, setToasts] = useState<Toast[]>([]);
+    const dismissTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+
+    // Timers outlive the component otherwise: in tests they fire after the
+    // window is torn down ("window is not defined"), and in the app they
+    // would call setState on an unmounted provider.
+    useEffect(() => {
+        const timers = dismissTimers.current;
+        return () => {
+            for (const timer of timers) clearTimeout(timer);
+            timers.clear();
+        };
+    }, []);
 
     const removeToast = useCallback((id: string) => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -104,9 +116,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         setToasts((prev) => [...prev, { id, message, type }]);
 
         // Auto dismiss
-        setTimeout(() => {
+        const timer = setTimeout(() => {
+            dismissTimers.current.delete(timer);
             removeToast(id);
         }, duration ?? DEFAULT_TOAST_DURATION);
+        dismissTimers.current.add(timer);
     }, [removeToast]);
 
     const success = useCallback((message: string, duration?: number) => showToast(message, 'success', duration), [showToast]);
