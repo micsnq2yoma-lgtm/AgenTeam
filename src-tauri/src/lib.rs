@@ -660,6 +660,8 @@ pub fn run() {
             sidecar::session_lifecycle::cmd_session_deletion_blocker,
             sidecar::session_lifecycle::cmd_delete_session_if_unowned,
             sidecar::session_lifecycle::cmd_release_tab_session,
+            sidecar::session_lifecycle::cmd_get_idle_tab_hibernate_ms,
+            sidecar::session_lifecycle::cmd_hibernate_idle_tab_session,
             sidecar::runtime_identity::cmd_can_restore_session,
             // Background session completion
             sidecar::background::cmd_start_background_completion,

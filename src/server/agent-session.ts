@@ -8371,6 +8371,7 @@ function pushInboxAbortReplyForQueuedItem(
  * Simply interrupting is not enough - we must wait for the session to fully end.
  */
 export async function resetSession(options?: { sessionId?: string }): Promise<void> {
+  pendingInitialTranscriptLoad = null;
   return runSerializedSessionMutation(async () => {
   console.log('[agent] resetSession: starting new conversation');
   // 1. Properly terminate the SDK session (same pattern as switchToSession)
@@ -8529,11 +8530,74 @@ async function recoverFromStaleSession(): Promise<void> {
  * Initialize agent with a new working directory
  * Called when switching to a different project/workspace
  */
+// ISS-016 P1-4: Single-flight deferred initial transcript hydration so
+// `/health/ready` is not blocked by replaying large V2 JSONL files before the
+// first turn or mutation.
+let pendingInitialTranscriptLoad: {
+  sessionId: string;
+  promise: Promise<void> | null;
+} | null = null;
+
+/**
+ * Ensure the initial persisted transcript (if deferred during `initializeAgent`)
+ * is hydrated into `transcriptState` before any turn, rewind, or fork runs.
+ * Single-flight and guarded by active `sessionId` so a session switch/reset can
+ * never be overwritten by an in-flight background load.
+ */
+export async function ensureInitialTranscriptLoaded(): Promise<void> {
+  const pending = pendingInitialTranscriptLoad;
+  if (!pending) return;
+  if (pending.sessionId !== sessionId) {
+    pendingInitialTranscriptLoad = null;
+    return;
+  }
+  if (!pending.promise) {
+    const targetSessionId = pending.sessionId;
+    pending.promise = (async () => {
+      const transcript = await loadSessionTranscript(targetSessionId);
+      if (
+        pendingInitialTranscriptLoad !== pending ||
+        sessionId !== targetSessionId
+      ) {
+        return;
+      }
+      loadTranscriptFromSessionMessages(transcript.messages, transcript.cursor);
+      pendingInitialTranscriptLoad = null;
+      if (transcript.messages.length > 0) {
+        console.log(
+          `[agent] deferred transcript load: loaded ${transcript.messages.length} existing messages, messageSequence=${transcriptState.messageSequence}`,
+        );
+      }
+    })().catch((error) => {
+      if (pendingInitialTranscriptLoad === pending) {
+        pending.promise = null;
+      }
+      throw error;
+    });
+  }
+  await pending.promise;
+}
+
+/**
+ * Kick off background hydration of a deferred initial transcript AFTER
+ * `/health/ready` turns 200. Non-fatal if background pre-load fails; the next
+ * write/turn entrypoint retries via `ensureInitialTranscriptLoaded()`.
+ */
+export function scheduleBackgroundInitialTranscriptLoad(): void {
+  if (!pendingInitialTranscriptLoad) return;
+  void ensureInitialTranscriptLoaded().catch((error) => {
+    console.warn(
+      '[agent] Background initial transcript preload failed (will retry on first turn):',
+      error instanceof Error ? error.message : String(error),
+    );
+  });
+}
+
 export async function initializeAgent(
   nextAgentDir: string,
   initialPrompt?: string | null,
   initialSessionId?: string,
-  options?: { preWarmDisabled?: boolean },
+  options?: { preWarmDisabled?: boolean; deferTranscriptLoad?: boolean },
 ): Promise<void> {
   if (options?.preWarmDisabled) {
     setPreWarmDisabled(true);
@@ -8607,6 +8671,7 @@ export async function initializeAgent(
   }
 
   // Clear message state (shared with resetSession)
+  pendingInitialTranscriptLoad = null;
   clearMessageState();
 
   // For resume sessions: load existing transcriptState.messages from disk into memory.
@@ -8629,11 +8694,26 @@ export async function initializeAgent(
   // (SessionStore.ts calculateSessionStats), whereas transcriptState.messageSequence indexes
   // every persisted message — so the seed would under-count and still collide.
   // Removed rather than fixed: the disk-first write order is the real guard.
-  if (initialSessionId && initMeta) {
-    const transcript = await loadSessionTranscript(initialSessionId);
-    loadTranscriptFromSessionMessages(transcript.messages, transcript.cursor);
-    if (transcript.messages.length > 0) {
-      console.log(`[agent] initializeAgent: loaded ${transcript.messages.length} existing transcriptState.messages, transcriptState.messageSequence=${transcriptState.messageSequence}`);
+  //
+  // ISS-016 P1-4:
+  // - External runtimes (antigravity/codex/claude-code) never consume builtin
+  //   `transcriptState.messages`; skip the redundant full JSONL replay here.
+  // - When `deferTranscriptLoad` is enabled (Sidecar boot before /health/ready),
+  //   defer loading until post-ready background preload or first turn/mutation
+  //   via `ensureInitialTranscriptLoaded()`, cutting large V2 replay out of
+  //   `sidecar_boot.ready_ok`.
+  if (initialSessionId && initMeta && !isExternalRuntime(getCurrentRuntimeType())) {
+    if (options?.deferTranscriptLoad) {
+      pendingInitialTranscriptLoad = {
+        sessionId: initialSessionId,
+        promise: null,
+      };
+    } else {
+      const transcript = await loadSessionTranscript(initialSessionId);
+      loadTranscriptFromSessionMessages(transcript.messages, transcript.cursor);
+      if (transcript.messages.length > 0) {
+        console.log(`[agent] initializeAgent: loaded ${transcript.messages.length} existing transcriptState.messages, transcriptState.messageSequence=${transcriptState.messageSequence}`);
+      }
     }
   }
 
@@ -8783,6 +8863,7 @@ export async function switchToSession(targetSessionId: string): Promise<boolean>
     console.log(`[agent] switchToSession: already on session ${targetSessionId}, skipping`);
     return true;
   }
+  pendingInitialTranscriptLoad = null;
 
   // Get the target session metadata to find SDK session_id
   let sessionMeta = getSessionMetadata(targetSessionId);
@@ -9314,6 +9395,8 @@ export async function enqueueUserMessage(
   if (!trimmed && !hasImages) {
     return { queued: false };
   }
+
+  await ensureInitialTranscriptLoaded();
 
   const canLazyMaterializeForThisMessage = () =>
     isLazySessionMaterializationAllowed() || options?.allowLazySessionMaterialization === true;
@@ -10904,6 +10987,7 @@ export async function rewindSession(userMessageId: string): Promise<{
 }> {
   let fileOutcome: { fileRewindStatus?: FileRewindStatus; skippedLinks?: number } = {};
   const doRewind = async () => {
+    await ensureInitialTranscriptLoaded();
     const productSessionId = sessionId;
     const observedHistory = getBuiltinMessages();
     // 1. 找到目标 user message
@@ -11110,6 +11194,7 @@ export async function forkSession(assistantMessageId: string, targetSessionId?: 
 }> {
   return runSerializedSessionMutation(async () => {
     try {
+      await ensureInitialTranscriptLoaded();
       const sourceId = sessionId;
       const source = getSessionMetadata(sourceId);
       if (!source) throw new Error('Fork source is unavailable');

@@ -497,6 +497,7 @@ process.on('SIGINT', () => {
 import {
   getLogLines,
   initializeAgent,
+  scheduleBackgroundInitialTranscriptLoad,
   getMcpServers,
   setGroupToolsDeny,
   setSidecarPort,
@@ -607,6 +608,7 @@ import {
   queryRuntimeModels,
   getRuntimePermissionModes,
   getActiveRuntimeType,
+  scheduleBackgroundExternalTranscriptLoad,
 } from './runtimes/external-session';
 import {
   getAskUserQuestionResponseEngine,
@@ -12283,7 +12285,7 @@ description: >
               currentAgentDir,
               initialPrompt,
               initialSessionId,
-              { preWarmDisabled: noPreWarm },
+              { preWarmDisabled: noPreWarm, deferTranscriptLoad: true },
             );
             console.log('[startup] initializeAgent done');
             emitDeferredPhaseDone('sdk-init');
@@ -12296,26 +12298,12 @@ description: >
                 await restoreInitialExternalSessionAtSelector(
                   initialSessionId,
                   currentAgentDir,
+                  { deferTranscriptLoad: true },
                 )
               ) {
                 emitDeferredPhaseDone('external-runtime-restore');
               }
             }
-
-            // ── Sidecar Boot Banner: single-line for AI grep ──
-            const model = getSessionModel() || '?';
-            const mcpList = getMcpServers();
-            const mcpNames = mcpList
-              ? Object.keys(mcpList).join(',') || 'none'
-              : 'none';
-            const bridge = hasActiveBridge() ? 'yes' : 'no';
-            const { listBuiltinMcpIds } = await import(
-              './tools/builtin-mcp-registry'
-            );
-            const builtinMcpMeta = listBuiltinMcpIds().join(',') || 'none';
-            console.log(
-              `[boot] pid=${process.pid} port=${port} node=${process.versions.node} workspace=${currentAgentDir} session=${initialSessionId ?? 'new'} resume=${!!initialSessionId} model=${model} bridge=${bridge} mcp=${mcpNames} builtin-mcp-meta=${builtinMcpMeta}`,
-            );
           },
         },
       ]);
@@ -12327,6 +12315,30 @@ description: >
         status: 'ok',
         detail: { port, sessionId: initialSessionId ?? 'new' },
       });
+
+      // ISS-016 P1-4: Post-ready non-blocking tasks — run AFTER /health/ready
+      // flips to 200 so boot banner dynamic imports and large transcript
+      // preloads never delay sidecar readiness.
+      if (sidecarComposition.capabilities.has('session')) {
+        scheduleBackgroundInitialTranscriptLoad();
+        scheduleBackgroundExternalTranscriptLoad();
+        void import('./tools/builtin-mcp-registry')
+          .then(({ listBuiltinMcpIds }) => {
+            const model = getSessionModel() || '?';
+            const mcpList = getMcpServers();
+            const mcpNames = mcpList
+              ? Object.keys(mcpList).join(',') || 'none'
+              : 'none';
+            const bridge = hasActiveBridge() ? 'yes' : 'no';
+            const builtinMcpMeta = listBuiltinMcpIds().join(',') || 'none';
+            console.log(
+              `[boot] pid=${process.pid} port=${port} node=${process.versions.node} workspace=${currentAgentDir} session=${initialSessionId ?? 'new'} resume=${!!initialSessionId} model=${model} bridge=${bridge} mcp=${mcpNames} builtin-mcp-meta=${builtinMcpMeta}`,
+            );
+          })
+          .catch(() => {
+            // Non-fatal diagnostic banner
+          });
+      }
     },
     () => currentInitPhase,
     (err) => {

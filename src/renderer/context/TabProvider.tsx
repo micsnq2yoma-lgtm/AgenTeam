@@ -183,6 +183,15 @@ import {
   resetTabServerUrlCache,
   setActiveCorrelation,
 } from '@/api/tauriClient';
+import {
+  DEFAULT_IDLE_TAB_HIBERNATE_MS,
+  createIdleTabHibernateController,
+  getIdleTabHibernateMs,
+  hibernateIdleTabSession,
+  wakeHibernatedTabSession,
+  type IdleTabHibernateController,
+  type IdleTabHibernationSnapshot,
+} from './idleTabHibernation';
 import { fetchJsonLargeValueRef } from '@/api/largeValueRef';
 import { resolveAttachmentUrl } from '@/utils/attachmentUrl';
 import {
@@ -900,12 +909,16 @@ function tabCorrelationHeaders(
 function createPostJson(
   tabId: string,
   sessionIdRef: React.MutableRefObject<string | null>,
+  beforeRequestRef?: React.MutableRefObject<(() => Promise<void>) | null>,
 ) {
   return async <T,>(
     path: string,
     body?: unknown,
     opts?: TabApiCallOptions,
   ): Promise<T> => {
+    if (beforeRequestRef?.current) {
+      await beforeRequestRef.current();
+    }
     const sessionId = sessionIdRef.current;
     const response = await sessionSidecarFetch(
       sessionId ?? '',
@@ -932,8 +945,12 @@ function createPostJson(
 function createApiGetJson(
   tabId: string,
   sessionIdRef: React.MutableRefObject<string | null>,
+  beforeRequestRef?: React.MutableRefObject<(() => Promise<void>) | null>,
 ) {
   return async <T,>(path: string, opts?: TabApiCallOptions): Promise<T> => {
+    if (beforeRequestRef?.current) {
+      await beforeRequestRef.current();
+    }
     const sessionId = sessionIdRef.current;
     const start = opts?.historyTrace ? performance.now() : 0;
     const response = await sessionSidecarFetch(
@@ -964,12 +981,16 @@ function createApiGetJson(
 function createApiPutJson(
   tabId: string,
   sessionIdRef: React.MutableRefObject<string | null>,
+  beforeRequestRef?: React.MutableRefObject<(() => Promise<void>) | null>,
 ) {
   return async <T,>(
     path: string,
     body?: unknown,
     opts?: TabApiCallOptions,
   ): Promise<T> => {
+    if (beforeRequestRef?.current) {
+      await beforeRequestRef.current();
+    }
     const sessionId = sessionIdRef.current;
     const response = await sessionSidecarFetch(
       sessionId ?? '',
@@ -996,8 +1017,12 @@ function createApiPutJson(
 function createApiDelete(
   tabId: string,
   sessionIdRef: React.MutableRefObject<string | null>,
+  beforeRequestRef?: React.MutableRefObject<(() => Promise<void>) | null>,
 ) {
   return async <T,>(path: string, opts?: TabApiCallOptions): Promise<T> => {
+    if (beforeRequestRef?.current) {
+      await beforeRequestRef.current();
+    }
     const sessionId = sessionIdRef.current;
     const response = await sessionSidecarFetch(
       sessionId ?? '',
@@ -1059,22 +1084,37 @@ export default function TabProvider({
   const currentSessionIdRef = useRef<string | null>(currentSessionId);
   currentSessionIdRef.current = currentSessionId;
 
+  // ISS-016 B2: Transparent wake hook invoked before any Sidecar HTTP request
+  // when this Tab's backend Sidecar was hibernated in the background.
+  const [isSidecarHibernated, setIsSidecarHibernated] = useState(false);
+  const isSidecarHibernatedRef = useRef(false);
+  const hibernatedSessionIdRef = useRef<string | null>(null);
+  const [idleHibernateMs, setIdleHibernateMs] = useState<number>(
+    DEFAULT_IDLE_TAB_HIBERNATE_MS,
+  );
+  const idleHibernateMsRef = useRef<number>(DEFAULT_IDLE_TAB_HIBERNATE_MS);
+  idleHibernateMsRef.current = idleHibernateMs;
+  const ensureSidecarAwakeRef = useRef<(() => Promise<void>) | null>(null);
+  const idleHibernateControllerRef = useRef<IdleTabHibernateController | null>(
+    null,
+  );
+
   // Create Tab-scoped API functions
   // Uses Session-centric port lookup via currentSessionIdRef
   const postJson = useMemo(
-    () => createPostJson(tabId, currentSessionIdRef),
+    () => createPostJson(tabId, currentSessionIdRef, ensureSidecarAwakeRef),
     [tabId],
   );
   const apiGetJson = useMemo(
-    () => createApiGetJson(tabId, currentSessionIdRef),
+    () => createApiGetJson(tabId, currentSessionIdRef, ensureSidecarAwakeRef),
     [tabId],
   );
   const apiPutJson = useMemo(
-    () => createApiPutJson(tabId, currentSessionIdRef),
+    () => createApiPutJson(tabId, currentSessionIdRef, ensureSidecarAwakeRef),
     [tabId],
   );
   const apiDeleteJson = useMemo(
-    () => createApiDelete(tabId, currentSessionIdRef),
+    () => createApiDelete(tabId, currentSessionIdRef, ensureSidecarAwakeRef),
     [tabId],
   );
 
@@ -6106,6 +6146,21 @@ export default function TabProvider({
     // A managed-provider discussion may still await its real metadata row.
     if (!agentDir || !sessionId || (isPendingSessionId(sessionId) && sidecarConfigDisposition === 'pending')) return;
 
+    // If this Tab switched to a different Session while hibernated, clear the
+    // stale hibernation flag so the new Session attaches normally.
+    if (
+      isSidecarHibernatedRef.current &&
+      hibernatedSessionIdRef.current !== sessionId
+    ) {
+      hibernatedSessionIdRef.current = null;
+      idleHibernateControllerRef.current?.reset();
+    }
+
+    // ISS-016 B2: While this Session's backend Sidecar is hibernated, do NOT
+    // auto-reconnect SSE on rerender or tab focus — wake happens lazily on send
+    // or explicit Sidecar API calls.
+    if (isSidecarHibernatedRef.current) return;
+
     const connectedSessionId = attachedSseSessionIdRef.current;
     const hasActiveSubscription = sseRef.current?.isActive() ?? false;
 
@@ -7739,6 +7794,132 @@ export default function TabProvider({
   );
 
   // Context value - use currentSessionId (which tracks the actually loaded session)
+  // ISS-016 B2: Load configurable idle-Tab hibernation timeout once.
+  useEffect(() => {
+    let active = true;
+    void getIdleTabHibernateMs().then((ms) => {
+      if (!active) return;
+      idleHibernateMsRef.current = ms;
+      setIdleHibernateMs(ms);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const idleHibernationSnapshotRef = useRef<IdleTabHibernationSnapshot>({
+    hibernateMs: DEFAULT_IDLE_TAB_HIBERNATE_MS,
+    isActive: Boolean(isActive),
+    agentDir,
+    sessionId: currentSessionId,
+    isBirthPending: Boolean(
+      currentSessionId &&
+        isPendingSessionId(currentSessionId) &&
+        sidecarConfigDisposition === 'pending',
+    ),
+    isHibernated: isSidecarHibernated,
+    isConnected,
+    isLoading,
+    isSessionActive: classifySessionActivity(sessionState) === 'active',
+    isStreaming: false,
+    hasPendingInteractiveRequest: false,
+    hasQueuedOrSendingMessages: false,
+    isRestoring: false,
+  });
+
+  const hasPendingInteractiveRequest = Boolean(
+    pendingPermissions.length > 0 ||
+      pendingAskUserQuestion ||
+      (pendingExitPlanMode && pendingExitPlanMode.resolved === undefined) ||
+      pendingEnterPlanMode,
+  );
+  const hasQueuedOrSendingMessages =
+    queuedMessages.length > 0 || pendingDesktopMessages.length > 0;
+  const isPersistedRestoring =
+    persistedRestoreLifecycle.phase === 'restoring';
+
+  idleHibernationSnapshotRef.current = {
+    hibernateMs: idleHibernateMs,
+    isActive: Boolean(isActive),
+    agentDir,
+    sessionId: currentSessionId,
+    isBirthPending: Boolean(
+      currentSessionId &&
+        isPendingSessionId(currentSessionId) &&
+        sidecarConfigDisposition === 'pending',
+    ),
+    isHibernated: isSidecarHibernatedRef.current,
+    isConnected,
+    isLoading,
+    isSessionActive:
+      isSessionActiveRef.current ||
+      classifySessionActivity(sessionState) === 'active',
+    isStreaming: isStreamingRef.current,
+    hasPendingInteractiveRequest,
+    hasQueuedOrSendingMessages,
+    isRestoring: isPersistedRestoring,
+  };
+
+  useEffect(() => {
+    const controller = createIdleTabHibernateController({
+      getSnapshot: () => idleHibernationSnapshotRef.current,
+      disconnectSseSilently: async () => {
+        const oldSse = sseRef.current;
+        sseRef.current = null;
+        attachedSseSessionIdRef.current = null;
+        updateConnection(false);
+        if (oldSse) {
+          await oldSse.disconnect();
+        }
+      },
+      reconnectSse: async () => {
+        await connectSse();
+      },
+      hibernateBackend: (targetSessionId) =>
+        hibernateIdleTabSession(targetSessionId, tabId),
+      wakeBackend: async (targetSessionId, targetAgentDir) => {
+        await wakeHibernatedTabSession(targetSessionId, targetAgentDir, tabId);
+      },
+      onHibernatedChange: (next) => {
+        isSidecarHibernatedRef.current = next;
+        hibernatedSessionIdRef.current = next
+          ? currentSessionIdRef.current
+          : null;
+        setIsSidecarHibernated(next);
+      },
+      onResetServerUrlCache: () => {
+        resetTabServerUrlCache(tabId);
+      },
+    });
+    idleHibernateControllerRef.current = controller;
+    ensureSidecarAwakeRef.current = () => controller.ensureAwake();
+    controller.sync();
+    return () => {
+      controller.dispose();
+      if (idleHibernateControllerRef.current === controller) {
+        idleHibernateControllerRef.current = null;
+      }
+      ensureSidecarAwakeRef.current = null;
+    };
+  }, [tabId, connectSse, updateConnection]);
+
+  useEffect(() => {
+    idleHibernateControllerRef.current?.sync();
+  }, [
+    idleHibernateMs,
+    isActive,
+    agentDir,
+    currentSessionId,
+    sidecarConfigDisposition,
+    isSidecarHibernated,
+    isConnected,
+    isLoading,
+    sessionState,
+    hasPendingInteractiveRequest,
+    hasQueuedOrSendingMessages,
+    isPersistedRestoring,
+  ]);
+
   const contextValue: TabContextValue = useMemo(
     () => ({
       tabId,
@@ -7779,6 +7960,7 @@ export default function TabProvider({
       toolCompleteCount,
       queuedMessages,
       isConnected,
+      isSidecarHibernated,
       setMessages,
       setIsLoading,
       setSessionState,
@@ -7842,6 +8024,7 @@ export default function TabProvider({
       toolCompleteCount,
       queuedMessages,
       isConnected,
+      isSidecarHibernated,
       getQueryElapsedSeconds,
       setMessages,
       setAgentError,
