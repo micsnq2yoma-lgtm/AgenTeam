@@ -35,6 +35,7 @@ import { supportsHostAskUserQuestion } from "../host-interaction";
 import { classifyMcpFailure } from "../../shared/mcpFailure";
 import type { McpEffectiveServerSnapshot } from "../../shared/mcpEffectiveState";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { McpServerDefinition } from "../../shared/config-types";
@@ -56,8 +57,10 @@ import {
 } from "../../shared/types/runtime";
 import {
   classifyAntigravityModelProbeFailure,
+  splitAntigravityModelSlug,
   type AntigravityModelProbeFailure,
 } from "../../shared/antigravityModels";
+import { DEFAULT_RUNTIME_MODEL_CATALOG_CACHE_PATH } from "./runtime-model-catalog-cache";
 import type { AskUserQuestionAnswers } from "../../shared/types/askUserQuestion";
 import { ensureShellPath } from "../utils/shell";
 import { normalizeImageMimeType } from "../utils/image-mime";
@@ -1175,6 +1178,145 @@ class AntigravitySession implements RuntimeProcess {
   }
 }
 
+const DEFAULT_SET_MODEL_RETRY_DELAYS_MS: readonly number[] = [400, 800];
+let setModelRetryDelaysMs: readonly number[] = DEFAULT_SET_MODEL_RETRY_DELAYS_MS;
+
+export function setAntigravitySetModelRetryDelaysForTest(delays?: readonly number[]): void {
+  setModelRetryDelaysMs = delays ?? DEFAULT_SET_MODEL_RETRY_DELAYS_MS;
+}
+
+const CROSS_RUNTIME_NON_ANTIGRAVITY_FAMILIES = [
+  "gpt",
+  "o1",
+  "o3",
+  "o4",
+  "codex",
+  "chatgpt",
+  "deepseek",
+  "qwen",
+  "glm",
+  "chatglm",
+  "kimi",
+  "moonshot",
+  "minimax",
+  "abab",
+  "doubao",
+  "grok",
+  "mistral",
+  "mixtral",
+  "llama",
+  "yi",
+  "baichuan",
+  "ernie",
+  "hunyuan",
+  "step",
+  "spark",
+  "mimo",
+] as const;
+
+const KNOWN_ANTIGRAVITY_FAMILIES = [
+  "gemini",
+  "claude",
+  "sonnet",
+  "opus",
+  "haiku",
+  "antigravity",
+  "orchestrator",
+] as const;
+
+function matchesModelFamily(modelId: string, families: readonly string[]): boolean {
+  const normalized = modelId.trim().toLowerCase();
+  if (!normalized) return false;
+  return families.some((family) => {
+    const escaped = family.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[./:_-])${escaped}([./:_-]|$)`).test(normalized);
+  });
+}
+
+export function isCrossRuntimeNonAntigravityModel(modelId: string): boolean {
+  return matchesModelFamily(modelId, CROSS_RUNTIME_NON_ANTIGRAVITY_FAMILIES);
+}
+
+export function isTransientUnknownModelError(error: unknown): boolean {
+  return (
+    error instanceof RequestError &&
+    error.code === -32602 &&
+    /unknown model/i.test(error.message)
+  );
+}
+
+export function isLikelyValidAntigravityModel(
+  modelId: string,
+  context: {
+    availableModels: readonly string[];
+    configFamilies: readonly string[];
+    cachedModels?: readonly string[];
+  },
+): boolean {
+  const trimmed = modelId.trim();
+  if (!trimmed || isCrossRuntimeNonAntigravityModel(trimmed)) {
+    return false;
+  }
+  const { familyId } = splitAntigravityModelSlug(trimmed);
+  const candidates = new Set<string>([trimmed, familyId]);
+  const matchesAny = (list?: readonly string[]) =>
+    Boolean(list?.some((item) => candidates.has(item) || candidates.has(splitAntigravityModelSlug(item).familyId)));
+
+  if (
+    matchesAny(context.availableModels) ||
+    matchesAny(context.configFamilies) ||
+    matchesAny(context.cachedModels)
+  ) {
+    return true;
+  }
+  // When agy already reported a non-empty model catalogue and the requested ID
+  // is absent from both live and cached catalogues, treat it as genuinely invalid.
+  if (context.availableModels.length > 0 || context.configFamilies.length > 0) {
+    return false;
+  }
+  return matchesModelFamily(trimmed, KNOWN_ANTIGRAVITY_FAMILIES);
+}
+
+function readCachedAntigravityModelIds(): string[] {
+  try {
+    const parsed = JSON.parse(
+      readFileSync(DEFAULT_RUNTIME_MODEL_CATALOG_CACHE_PATH, "utf8"),
+    ) as { entries?: Record<string, { models?: unknown[] }> };
+    if (!parsed?.entries || typeof parsed.entries !== "object") return [];
+    const ids: string[] = [];
+    for (const [key, entry] of Object.entries(parsed.entries)) {
+      if (!key.startsWith("antigravity\u0000") || !Array.isArray(entry?.models)) continue;
+      for (const item of entry.models) {
+        if (item && typeof item === "object" && typeof (item as { value?: unknown }).value === "string") {
+          ids.push((item as { value: string }).value);
+        }
+      }
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 function nativeError(error: unknown, method: string) {
   if (error instanceof RequestError) {
     console.warn(
@@ -1461,14 +1603,19 @@ export class AntigravityRuntime implements AgentRuntime {
       s.defaultModel = s.getCurrentModel();
     s.captureDefaultThoughtLevel();
       phase = "session/config";
-      if (options.model) await this.setModel(s, options.model);
+      if (options.model) {
+        await this.applySessionModel(s, options.model, {
+          isResume: Boolean(options.resumeSessionId),
+          explicitEffort: options.reasoningEffort,
+        });
+      }
       if (options.reasoningEffort)
         await this.setReasoningEffort(s, options.reasoningEffort);
       await this.setPermissionMode(s, options.permissionMode);
       emit({
         kind: "session_init",
         sessionId: s.sessionId,
-        model: options.model ?? s.defaultModel ?? "",
+        model: s.selectedModel ?? s.getCurrentModel() ?? options.model ?? s.defaultModel ?? "",
         tools: [],
         supportsImageInput: s.image,
       });
@@ -1510,26 +1657,108 @@ export class AntigravityRuntime implements AgentRuntime {
     }
   }
   async setModel(process: RuntimeProcess, model?: string) {
-    const s = session(process);
-    const id = model || s.defaultModel;
-    if (!id) throw new Error("Antigravity 没有报告默认模型");
-    if (s.modelFamilies().some((option) => option.value === id)) {
+    await this.applySessionModel(session(process), model, { isResume: false });
+  }
+  private async tryApplyModelViaConfigOrCurrent(
+    s: AntigravitySession,
+    id: string,
+    explicitEffort?: string,
+  ): Promise<boolean> {
+    const families = s.modelFamilies();
+    if (families.some((option) => option.value === id)) {
       if (id !== s.getCurrentModel()) {
         await s.setOption("model", id);
       }
-    } else {
-      await s.connection.agent
-        .request(
+      s.selectedModel = id;
+      s.captureDefaultThoughtLevel(id);
+      return true;
+    }
+    const { familyId, effort } = splitAntigravityModelSlug(id);
+    if (effort && familyId !== id && families.some((option) => option.value === familyId)) {
+      if (familyId !== s.getCurrentModel()) {
+        await s.setOption("model", familyId);
+      }
+      s.selectedModel = familyId;
+      s.captureDefaultThoughtLevel(familyId);
+      if (
+        !explicitEffort &&
+        s.selectOptions("thought_level").some((option) => option.value === effort) &&
+        effort !== s.selectedOption("thought_level")
+      ) {
+        await s.setOption("thought_level", effort);
+      }
+      return true;
+    }
+    if (id === s.getCurrentModel()) {
+      s.selectedModel = id;
+      s.captureDefaultThoughtLevel(id);
+      return true;
+    }
+    return false;
+  }
+  private async applySessionModel(
+    s: AntigravitySession,
+    model: string | undefined,
+    opts: { isResume: boolean; explicitEffort?: string },
+  ) {
+    const id = model || s.defaultModel;
+    if (!id) throw new Error("Antigravity 没有报告默认模型");
+    if (await this.tryApplyModelViaConfigOrCurrent(s, id, opts.explicitEffort)) {
+      return;
+    }
+
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await s.connection.agent.request(
           "session/set_model",
           { sessionId: s.sessionId, modelId: id },
           rpcDeadline(),
-        )
-        .catch((error) => {
+        );
+        s.selectedModel = id;
+        s.captureDefaultThoughtLevel(id);
+        return;
+      } catch (error) {
+        if (!isTransientUnknownModelError(error)) {
           throw nativeError(error, "session/set_model");
+        }
+        const availableModels = (s.models?.availableModels ?? []).map((m) => m.modelId);
+        const configFamilies = s.modelFamilies().map((o) => o.value);
+        const likelyValid = isLikelyValidAntigravityModel(id, {
+          availableModels,
+          configFamilies,
+          cachedModels: readCachedAntigravityModelIds(),
         });
+        if (!likelyValid) {
+          throw nativeError(error, "session/set_model");
+        }
+        if (attempt < setModelRetryDelaysMs.length) {
+          const delayMs = setModelRetryDelaysMs[attempt]!;
+          console.warn(
+            `[antigravity] session/set_model transient -32602 for ${id} (attempt ${attempt + 1}/${setModelRetryDelaysMs.length + 1}), retrying in ${delayMs}ms`,
+          );
+          await sleepMs(delayMs, s.connection.signal);
+          if (s.closing || s.exited || s.connection.signal.aborted) {
+            throw nativeError(error, "session/set_model");
+          }
+          if (await this.tryApplyModelViaConfigOrCurrent(s, id, opts.explicitEffort)) {
+            return;
+          }
+          continue;
+        }
+        if (opts.isResume && availableModels.length === 0 && configFamilies.length === 0) {
+          console.warn(
+            `[antigravity] session/set_model transient -32602 persisted on resume for ${id} with empty catalog; continuing with resumed session model (${s.getCurrentModel() ?? "native-default"})`,
+          );
+          return;
+        }
+        console.warn(
+          `[antigravity] session/set_model RPC failed after retries: code=-32602 message=Unknown model ID: ${id}`,
+        );
+        throw new Error(
+          `Antigravity 模型目录尚未就绪（${id}，ACP -32602），请稍后重试`,
+        );
+      }
     }
-    s.selectedModel = id;
-    s.captureDefaultThoughtLevel(id);
   }
   async setReasoningEffort(process: RuntimeProcess, effort?: string) {
     const s = session(process);
