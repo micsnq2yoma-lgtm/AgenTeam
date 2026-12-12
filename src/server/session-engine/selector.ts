@@ -213,9 +213,24 @@ export async function prewarmExternalRuntimeAtSelector(options: {
   return { httpStatus: 200, body: { success: true, ...result } };
 }
 
-export async function restoreInitialExternalSessionAtSelector(sessionId: string, workspacePath: string): Promise<boolean> {
+export async function restoreInitialExternalSessionAtSelector(
+  sessionId: string,
+  workspacePath: string,
+  options?: { deferTranscriptLoad?: boolean },
+): Promise<boolean> {
   if (!shouldUseExternalRuntime()) return false;
-  const restored = await restoreExternalSessionState(sessionId, workspacePath, { type: 'desktop' });
+  const restored = options
+    ? await restoreExternalSessionState(
+        sessionId,
+        workspacePath,
+        { type: 'desktop' },
+        options,
+      )
+    : await restoreExternalSessionState(
+        sessionId,
+        workspacePath,
+        { type: 'desktop' },
+      );
   if (!restored.success) throw new Error(restored.error ?? 'External Session restore failed');
   return true;
 }

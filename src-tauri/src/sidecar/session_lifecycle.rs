@@ -1,4 +1,4 @@
-use super::manager::{LingeringClaimOutcome, SessionOwnerRelease};
+use super::manager::{IdleTabHibernateAttempt, LingeringClaimOutcome, SessionOwnerRelease};
 use super::runtime_identity::{admit_runtime_identity, distribution_default_runtime_identity};
 use super::*;
 
@@ -2525,6 +2525,119 @@ pub async fn cmd_release_tab_session(
     .map_err(|error| format!("Tab Session release task failed: {error:?}"))?
 }
 
+/// Default idle timeout before a background Tab hibernates its backend Session
+/// Sidecar (12 minutes; within ISS-016 B2's 10–15 minute range).
+pub(crate) const DEFAULT_IDLE_TAB_HIBERNATE_MS: u64 = 12 * 60 * 1000;
+const IDLE_TAB_HIBERNATE_ENV_VAR: &str = "AGENTEAM_IDLE_TAB_HIBERNATE_MS";
+
+pub(crate) fn parse_idle_tab_hibernate_ms(raw: Option<&str>) -> u64 {
+    let Some(trimmed) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return DEFAULT_IDLE_TAB_HIBERNATE_MS;
+    };
+    match trimmed.parse::<u64>() {
+        Ok(value) => value,
+        Err(_) => {
+            ulog_warn!(
+                "[sidecar] Ignoring invalid {}={:?}; using default {}ms",
+                IDLE_TAB_HIBERNATE_ENV_VAR,
+                trimmed,
+                DEFAULT_IDLE_TAB_HIBERNATE_MS
+            );
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        }
+    }
+}
+
+/// Return the effective idle-tab hibernation timeout in milliseconds.
+/// `0` disables automatic background-tab hibernation.
+#[tauri::command]
+pub fn cmd_get_idle_tab_hibernate_ms() -> u64 {
+    let raw = std::env::var(IDLE_TAB_HIBERNATE_ENV_VAR).ok();
+    parse_idle_tab_hibernate_ms(raw.as_deref())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdleTabHibernateResult {
+    pub hibernated: bool,
+    pub reason: &'static str,
+}
+
+/// Atomically verify that a background Tab's Session Sidecar has no other live
+/// or persisted owners and no active turn, then gracefully retire its backend
+/// Sidecar (and attached external CLI children) while preserving the frontend
+/// Tab DOM, messages, and composer draft.
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn cmd_hibernate_idle_tab_session(
+    state: tauri::State<'_, ManagedSidecarManager>,
+    sessionId: String,
+    tabId: String,
+) -> Result<IdleTabHibernateResult, String> {
+    let _lifecycle = acquire_session_lifecycle(&[&sessionId]).await;
+    if has_persisted_session_owner(&sessionId).await? {
+        ulog_debug!(
+            "[sidecar] Skipped idle hibernation for session {} (tab {}): persisted non-tab owner active",
+            sessionId,
+            tabId
+        );
+        return Ok(IdleTabHibernateResult {
+            hibernated: false,
+            reason: "persisted-owner",
+        });
+    }
+
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let attempt = {
+            let mut manager_guard = manager.lock().map_err(|error| error.to_string())?;
+            manager_guard.prepare_idle_tab_hibernation(&sessionId, &tabId)
+        };
+        match attempt {
+            IdleTabHibernateAttempt::AlreadyStopped => Ok(IdleTabHibernateResult {
+                hibernated: true,
+                reason: "already-stopped",
+            }),
+            IdleTabHibernateAttempt::Refused(reason) => {
+                ulog_debug!(
+                    "[sidecar] Refused idle hibernation for session {} (tab {}): {}",
+                    sessionId,
+                    tabId,
+                    reason
+                );
+                Ok(IdleTabHibernateResult {
+                    hibernated: false,
+                    reason,
+                })
+            }
+            IdleTabHibernateAttempt::Hibernate(release) => {
+                // Bypass the P0-4 linger pool so idle hibernation immediately
+                // reclaims backend Sidecar + external CLI memory.
+                let (removed, stopped) =
+                    finish_session_owner_release_no_linger(&manager, release)?;
+                if removed && stopped {
+                    ulog_info!(
+                        "[sidecar] Hibernated idle background tab session={} tab={}",
+                        sessionId,
+                        tabId
+                    );
+                    Ok(IdleTabHibernateResult {
+                        hibernated: true,
+                        reason: "hibernated",
+                    })
+                } else {
+                    Ok(IdleTabHibernateResult {
+                        hibernated: false,
+                        reason: "not-stopped",
+                    })
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|error| format!("Idle tab hibernation task failed: {error:?}"))?
+}
+
 #[cfg(test)]
 mod session_birth_runtime_ipc_tests {
     use super::SessionBirthRuntime;
@@ -3541,5 +3654,52 @@ mod session_lifecycle_tests {
             .expect("same-session waiter must proceed after release")
             .expect("same-session task must complete");
         other_task.await.expect("other-session task must complete");
+    }
+
+    #[test]
+    fn parse_idle_tab_hibernate_ms_supports_default_override_disable_and_invalid_fallback() {
+        assert_eq!(
+            parse_idle_tab_hibernate_ms(None),
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        );
+        assert_eq!(
+            parse_idle_tab_hibernate_ms(Some("")),
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        );
+        assert_eq!(
+            parse_idle_tab_hibernate_ms(Some("   ")),
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        );
+        assert_eq!(parse_idle_tab_hibernate_ms(Some("0")), 0);
+        assert_eq!(parse_idle_tab_hibernate_ms(Some("600000")), 600_000);
+        assert_eq!(parse_idle_tab_hibernate_ms(Some(" 900000 ")), 900_000);
+        assert_eq!(
+            parse_idle_tab_hibernate_ms(Some("-1")),
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        );
+        assert_eq!(
+            parse_idle_tab_hibernate_ms(Some("abc")),
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        );
+    }
+
+    #[test]
+    fn idle_tab_hibernate_result_serializes_camel_case() {
+        assert_eq!(
+            serde_json::to_value(IdleTabHibernateResult {
+                hibernated: true,
+                reason: "hibernated",
+            })
+            .unwrap(),
+            serde_json::json!({ "hibernated": true, "reason": "hibernated" })
+        );
+        assert_eq!(
+            serde_json::to_value(IdleTabHibernateResult {
+                hibernated: false,
+                reason: "session-busy",
+            })
+            .unwrap(),
+            serde_json::json!({ "hibernated": false, "reason": "session-busy" })
+        );
     }
 }

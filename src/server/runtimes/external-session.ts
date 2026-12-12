@@ -1500,7 +1500,111 @@ function getExternalActiveSteerPair(): SteerCapableActivePair | null {
 
 /** Reset all module-level state for a clean session transition.
  *  Prevents cross-session contamination when Sidecar is reused (Handover scenario 4). */
+// ISS-016 P1-4: Single-flight deferred transcript hydration for external
+// runtime Sidecar startup so `/health/ready` does not block on full JSONL replay.
+let pendingExternalTranscriptLoad: {
+  sessionId: string;
+  currentRuntimeType: RuntimeType;
+  isCrossRuntime: boolean;
+  meta: ReturnType<typeof getSessionMetadata>;
+  promise: Promise<void> | null;
+} | null = null;
+
+function applyLoadedExternalTranscript(
+  sessionId: string,
+  currentRuntimeType: RuntimeType,
+  isCrossRuntime: boolean,
+  meta: ReturnType<typeof getSessionMetadata>,
+  transcript: Awaited<ReturnType<typeof loadSessionTranscript>>,
+): void {
+  const hasExistingMessages = transcript.messages.length > 0;
+  if (
+    !isCrossRuntime &&
+    !meta?.runtimeSessionId &&
+    meta?.runtime === 'claude-code' &&
+    hasExistingMessages &&
+    !getExternalRuntimeSessionId()
+  ) {
+    setExternalRuntimeSessionId(sessionId);
+  }
+  setExternalSessionMessages(sessionId, transcript.messages, transcript.cursor);
+  if (hasExistingMessages) {
+    forEachExternalSessionMessage((msg) => {
+      if (msg.role !== 'assistant' || typeof msg.content !== 'string') return;
+      try {
+        const blocks = JSON.parse(msg.content);
+        if (Array.isArray(blocks)) {
+          rebuildAttachmentRegistryFromBlocks(sessionId, blocks, msg.id);
+        }
+      } catch {
+        // Plain-text assistant messages have no blocks — fine.
+      }
+    });
+  }
+  const sessionMessagesSnapshot = getExternalSessionMessagesSnapshot();
+  setLastPersistedRuntimeUsageTotals(
+    restoreRuntimeUsageTotals(
+      currentRuntimeType,
+      sessionMessagesSnapshot,
+      meta?.runtimeUsageTotals,
+    ),
+  );
+}
+
+export async function ensureExternalSessionTranscriptLoaded(
+  targetSessionId?: string,
+): Promise<void> {
+  const pending = pendingExternalTranscriptLoad;
+  if (!pending) return;
+  const expectedSessionId = targetSessionId ?? getExternalLifecycleSessionId();
+  if (!expectedSessionId || pending.sessionId !== expectedSessionId) {
+    if (pending.sessionId !== getExternalLifecycleSessionId()) {
+      pendingExternalTranscriptLoad = null;
+    }
+    return;
+  }
+  if (!pending.promise) {
+    const sid = pending.sessionId;
+    pending.promise = (async () => {
+      const transcript = await loadSessionTranscript(sid);
+      if (
+        pendingExternalTranscriptLoad !== pending ||
+        getExternalLifecycleSessionId() !== sid
+      ) {
+        return;
+      }
+      applyLoadedExternalTranscript(
+        sid,
+        pending.currentRuntimeType,
+        pending.isCrossRuntime,
+        pending.meta,
+        transcript,
+      );
+      pendingExternalTranscriptLoad = null;
+    })().catch((error) => {
+      if (pendingExternalTranscriptLoad === pending) {
+        pending.promise = null;
+      }
+      throw error;
+    });
+  }
+  await pending.promise;
+}
+
+export function scheduleBackgroundExternalTranscriptLoad(): void {
+  if (!pendingExternalTranscriptLoad) return;
+  void ensureExternalSessionTranscriptLoaded(
+    pendingExternalTranscriptLoad.sessionId,
+  ).catch((error) => {
+    console.warn(
+      '[external-session] Background transcript preload failed (will retry on first turn):',
+      error instanceof Error ? error.message : String(error),
+    );
+  });
+}
+
 function resetModuleState(): void {
+  pendingExternalTranscriptLoad = null;
   resetExternalLifecycleState();
   resetExternalTurnLifecycleState();
   externalForceTransferQueueId = null;
@@ -2933,6 +3037,7 @@ export async function restoreExternalSessionState(
   sessionId: string,
   workspacePath: string,
   scenario: InteractionScenario,
+  options?: { deferTranscriptLoad?: boolean },
 ): Promise<{ success: boolean; error?: string }> {
   if (getSessionMetadata(sessionId)?.pendingConversationMutation) {
     const resolvedMutation =
@@ -2960,8 +3065,6 @@ export async function restoreExternalSessionState(
   // 3. Brand new session (no messages, or no metadata) → empty string → sendExternalMessage hits Case 1 (fresh start)
   const meta = getSessionMetadata(sessionId);
   await activateSessionTranscript(sessionId);
-  const transcript = await loadSessionTranscript(sessionId);
-  const hasExistingMessages = transcript.messages.length > 0;
   const currentRuntimeType = getCurrentRuntimeType();
 
   // Cross-runtime guard: session created by a different runtime (e.g., Codex session in CC Sidecar).
@@ -2973,56 +3076,66 @@ export async function restoreExternalSessionState(
     persistedRuntimeType !== undefined &&
     persistedRuntimeType !== currentRuntimeType;
 
-  if (isCrossRuntime) {
-    clearExternalRuntimeSessionId(); // Different runtime — cannot resume
-    console.log(
-      `[external-session] Cross-runtime session: persisted=${persistedRuntimeType}, current=${currentRuntimeType}, will start fresh`,
-    );
-  } else if (meta?.runtimeSessionId) {
-    setExternalRuntimeSessionId(meta.runtimeSessionId);
-  } else if (meta?.runtime === 'claude-code' && hasExistingMessages) {
-    setExternalRuntimeSessionId(sessionId); // CC: session ID === runtime session ID
-  } else {
-    clearExternalRuntimeSessionId(); // New session: nothing to resume
-  }
+  let restoredRuntimeReportedModel = meta?.runtimeUsageTotals?.model || '';
 
-  // Load existing messages for correct incremental save (or clear stale in-memory state)
-  setExternalSessionMessages(sessionId, transcript.messages, transcript.cursor);
-
-  // PRD 0.2.15 Review F2 — repopulate the external-path attachment registry
-  // from persisted ContentBlock[] so /api/attachment/tool/... can still resolve
-  // Codex savedPath attachments after a sidecar restart / Handover. Without
-  // this rebuild, history replay shows broken images for any savedPath that
-  // didn't land in our trusted root.
-  if (hasExistingMessages) {
-    forEachExternalSessionMessage((msg) => {
-      if (msg.role !== 'assistant' || typeof msg.content !== 'string') return;
-      try {
-        const blocks = JSON.parse(msg.content);
-        if (Array.isArray(blocks)) {
-          rebuildAttachmentRegistryFromBlocks(sessionId, blocks, msg.id);
-        }
-      } catch {
-        // Plain-text assistant messages have no blocks — fine.
-      }
-    });
-  }
-  const sessionMessagesSnapshot = getExternalSessionMessagesSnapshot();
-  setLastPersistedRuntimeUsageTotals(
-    restoreRuntimeUsageTotals(
+  if (options?.deferTranscriptLoad) {
+    const hasHintedMessages = (meta?.stats?.messageCount ?? 0) > 0;
+    if (isCrossRuntime) {
+      clearExternalRuntimeSessionId();
+      console.log(
+        `[external-session] Cross-runtime session: persisted=${persistedRuntimeType}, current=${currentRuntimeType}, will start fresh`,
+      );
+    } else if (meta?.runtimeSessionId) {
+      setExternalRuntimeSessionId(meta.runtimeSessionId);
+    } else if (meta?.runtime === 'claude-code' && hasHintedMessages) {
+      setExternalRuntimeSessionId(sessionId);
+    } else {
+      clearExternalRuntimeSessionId();
+    }
+    setLastPersistedRuntimeUsageTotals(meta?.runtimeUsageTotals ?? null);
+    pendingExternalTranscriptLoad = {
+      sessionId,
       currentRuntimeType,
-      sessionMessagesSnapshot,
-      meta?.runtimeUsageTotals,
-    ),
-  );
-  const restoredRuntimeReportedModel =
-    meta?.runtimeUsageTotals?.model ||
-    sessionMessagesSnapshot
-      .slice()
-      .reverse()
-      .find((msg) => msg.role === 'assistant' && msg.usage?.model)?.usage
-      ?.model ||
-    '';
+      isCrossRuntime,
+      meta,
+      promise: null,
+    };
+  } else {
+    pendingExternalTranscriptLoad = null;
+    const transcript = await loadSessionTranscript(sessionId);
+    const hasExistingMessages = transcript.messages.length > 0;
+
+    if (isCrossRuntime) {
+      clearExternalRuntimeSessionId(); // Different runtime — cannot resume
+      console.log(
+        `[external-session] Cross-runtime session: persisted=${persistedRuntimeType}, current=${currentRuntimeType}, will start fresh`,
+      );
+    } else if (meta?.runtimeSessionId) {
+      setExternalRuntimeSessionId(meta.runtimeSessionId);
+    } else if (meta?.runtime === 'claude-code' && hasExistingMessages) {
+      setExternalRuntimeSessionId(sessionId); // CC: session ID === runtime session ID
+    } else {
+      clearExternalRuntimeSessionId(); // New session: nothing to resume
+    }
+
+    // Load existing messages for correct incremental save (or clear stale in-memory state)
+    applyLoadedExternalTranscript(
+      sessionId,
+      currentRuntimeType,
+      isCrossRuntime,
+      meta,
+      transcript,
+    );
+    const sessionMessagesSnapshot = getExternalSessionMessagesSnapshot();
+    restoredRuntimeReportedModel =
+      meta?.runtimeUsageTotals?.model ||
+      sessionMessagesSnapshot
+        .slice()
+        .reverse()
+        .find((msg) => msg.role === 'assistant' && msg.usage?.model)?.usage
+        ?.model ||
+      '';
+  }
   // Rehydrate model/permission from session snapshot so a restored external
   // Sidecar can expose the session's last known config via /api/session/config.
   // Without this, starting an existing session with no runtime process leaves
@@ -5344,6 +5457,7 @@ export async function sendExternalMessage(
     scenario: getExternalLifecycleScenario(),
     channelDelivery: NO_CHANNEL_DELIVERY,
   };
+  await ensureExternalSessionTranscriptLoaded(operationContext.sessionId);
   const messageOperation =
     operation ??
     createExternalMessageOperation({
@@ -8323,6 +8437,7 @@ export async function popLastUserMessageForRetry(
       error: 'Cannot retry while a turn is in progress',
     };
   }
+  await ensureExternalSessionTranscriptLoaded(lifecycleSessionId);
   return rewindExternalConversation(userMessageId);
 }
 

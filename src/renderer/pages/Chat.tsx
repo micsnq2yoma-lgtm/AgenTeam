@@ -835,6 +835,7 @@ export default function Chat({
     cancelQueuedMessage,
     forceExecuteQueuedMessage,
     isConnected,
+    isSidecarHibernated,
   } = useTabState();
   const sessionMetaRef = useRef(sessionMeta);
   useLayoutEffect(() => { sessionMetaRef.current = sessionMeta; }, [sessionMeta]);
@@ -5404,13 +5405,13 @@ export default function Chat({
     answered: acceptedAsyncQuestionReplies(historyMessages),
     answeredContent: acceptedAsyncQuestionAnswers(historyMessages),
     queued: queuedMessages.flatMap(message => message.asyncQuestionReply ? [message.asyncQuestionReply] : []),
-    disabled: isSessionLoading || !isConnected || sessionState === 'stopping',
+    disabled: isSessionLoading || (!isConnected && !isSidecarHibernated) || sessionState === 'stopping',
     onReply: async (reply, text) => (await handleSendMessageRef.current(text, undefined, undefined, undefined, undefined, reply)) === true,
     onCompose: (reply, title) => {
       setQuestionDraft({ sessionId, reply, title });
       inputRef.current?.focus();
     },
-  }), [historyMessages, queuedMessages, isSessionLoading, isConnected, sessionState, sessionId, setQuestionDraft]);
+  }), [historyMessages, queuedMessages, isSessionLoading, isConnected, isSidecarHibernated, sessionState, sessionId, setQuestionDraft]);
 
   // Triggered from the SystemPromptsPanel empty state ("智能生成" card). Closes the
   // workspace settings overlay and dispatches `/init` to the current Tab so the user

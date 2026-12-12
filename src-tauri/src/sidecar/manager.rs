@@ -223,6 +223,17 @@ pub(crate) struct SessionOwnerRelease {
     pub(super) drain: Option<SessionGenerationDrain>,
 }
 
+/// Result of attempting to hibernate an idle background Tab's Session Sidecar.
+pub(crate) enum IdleTabHibernateAttempt {
+    /// Tab was the sole live owner and the Session was idle; admission is now
+    /// closed and the caller must drain and retire outside the manager mutex.
+    Hibernate(SessionOwnerRelease),
+    /// No live or recovering Sidecar exists for the Session (idempotent).
+    AlreadyStopped,
+    /// Refused because a safety invariant was not met.
+    Refused(&'static str),
+}
+
 impl SessionOwnerRelease {
     #[cfg(test)]
     pub(crate) fn summary(&self) -> (bool, bool) {
@@ -2362,6 +2373,59 @@ impl SidecarManager {
         self.remove_session_owner(session_id, &SidecarOwner::Tab(tab_id.to_string()))
     }
 
+    /// Atomically verify all safety invariants for idle background Tab
+    /// hibernation (ISS-016 B2) and, when safe, detach the sole Tab owner and
+    /// prepare immediate retirement of the Session Sidecar (and its external
+    /// CLI children).
+    ///
+    /// Refuses hibernation whenever:
+    /// - the Sidecar is recovering, still starting, dead, or already draining;
+    /// - the requesting Tab is not a current owner;
+    /// - any other owner (`Tab`, `Companion`, `Task`, `Goal`,
+    ///   `BackgroundCompletion`, `Agent`) also holds the Sidecar;
+    /// - `session_activity` reports an active turn (`Running` / `WaitingForUser`).
+    pub(crate) fn prepare_idle_tab_hibernation(
+        &mut self,
+        session_id: &str,
+        tab_id: &str,
+    ) -> IdleTabHibernateAttempt {
+        if self.recovering_sidecars.contains_key(session_id) {
+            return IdleTabHibernateAttempt::Refused("recovering");
+        }
+        let tab_owner = SidecarOwner::Tab(tab_id.to_string());
+        let refusal = match self.sidecars.get(session_id) {
+            None => return IdleTabHibernateAttempt::AlreadyStopped,
+            Some(sidecar) => {
+                if sidecar.state != SidecarState::Healthy {
+                    Some("not-healthy")
+                } else if !sidecar.dispatch_gate.is_accepting() {
+                    Some("draining")
+                } else if !sidecar.owners.contains(&tab_owner) {
+                    Some("tab-not-owner")
+                } else if sidecar.owners.len() > 1 {
+                    Some("other-active-owner")
+                } else if self.session_activity.is_live_busy(session_id) {
+                    Some("session-busy")
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(reason) = refusal {
+            return IdleTabHibernateAttempt::Refused(reason);
+        }
+
+        if let Some(sidecar) = self.sidecars.get_mut(session_id) {
+            sidecar.remove_owner(&tab_owner);
+        }
+        let drain = self.prepare_unowned_session_retirement(session_id);
+        IdleTabHibernateAttempt::Hibernate(SessionOwnerRelease {
+            removed: true,
+            stopped: true,
+            drain,
+        })
+    }
+
     /// Low-level Session identity rekey. Callers must first prove the complete
     /// participating owner set through one of the scoped upgrade methods below.
     fn upgrade_session_id_unchecked(
@@ -3493,6 +3557,88 @@ mod completion_claim_tests {
 
         manager.stop_all().finish();
         assert_eq!(manager.linger_count(), 0);
+    }
+
+    #[test]
+    fn idle_tab_hibernation_succeeds_only_when_sole_tab_owner_and_idle() {
+        let mut manager = SidecarManager::new();
+        let tab_owner = SidecarOwner::Tab("tab-idle".to_string());
+        manager.insert_test_ready_frontend_sidecar("session-idle", 33100, tab_owner);
+
+        match manager.prepare_idle_tab_hibernation("session-idle", "tab-idle") {
+            IdleTabHibernateAttempt::Hibernate(release) => {
+                assert!(release.removed);
+                assert!(release.stopped);
+                let drain = release.drain.expect("retirement drain");
+                drain.wait();
+                let retired = manager.finish_unowned_session_retirement(&drain);
+                assert_eq!(retired.len(), 1);
+                drop(retired);
+            }
+            IdleTabHibernateAttempt::AlreadyStopped => panic!("expected Hibernate, got AlreadyStopped"),
+            IdleTabHibernateAttempt::Refused(reason) => panic!("expected Hibernate, got Refused({reason})"),
+        }
+
+        assert!(matches!(
+            manager.prepare_idle_tab_hibernation("session-idle", "tab-idle"),
+            IdleTabHibernateAttempt::AlreadyStopped
+        ));
+    }
+
+    #[test]
+    fn idle_tab_hibernation_refuses_when_other_owner_or_busy_activity_present() {
+        use crate::session_activity::ActivityReport;
+
+        for extra_owner in [
+            SidecarOwner::Tab("tab-other".to_string()),
+            SidecarOwner::Companion("comp-1".to_string()),
+            SidecarOwner::Task("task-1".to_string()),
+            SidecarOwner::Goal("goal-1".to_string()),
+            SidecarOwner::BackgroundCompletion("session-shared".to_string()),
+            SidecarOwner::Agent("agent:a:weixin:dm:1".to_string()),
+        ] {
+            let mut manager = SidecarManager::new();
+            let tab_owner = SidecarOwner::Tab("tab-bg".to_string());
+            manager.insert_test_ready_frontend_sidecar("session-shared", 33110, tab_owner);
+            assert!(manager.add_session_owner("session-shared", extra_owner.clone()));
+
+            assert!(
+                matches!(
+                    manager.prepare_idle_tab_hibernation("session-shared", "tab-bg"),
+                    IdleTabHibernateAttempt::Refused("other-active-owner")
+                ),
+                "expected refusal when extra owner {extra_owner:?} is present"
+            );
+            drop(manager.remove_sidecar("session-shared"));
+        }
+
+        for busy_report in [ActivityReport::Running, ActivityReport::WaitingForUser] {
+            let mut manager = SidecarManager::new();
+            let tab_owner = SidecarOwner::Tab("tab-busy".to_string());
+            manager.insert_test_ready_frontend_sidecar("session-busy", 33120, tab_owner);
+            let generation = manager.generation_for("session-busy").expect("generation");
+            manager
+                .session_activity
+                .record("session-busy", generation, busy_report);
+
+            assert!(
+                matches!(
+                    manager.prepare_idle_tab_hibernation("session-busy", "tab-busy"),
+                    IdleTabHibernateAttempt::Refused("session-busy")
+                ),
+                "expected refusal for live activity {busy_report:?}"
+            );
+            drop(manager.remove_sidecar("session-busy"));
+        }
+
+        let mut manager = SidecarManager::new();
+        let tab_owner = SidecarOwner::Tab("tab-a".to_string());
+        manager.insert_test_ready_frontend_sidecar("session-wrong-tab", 33130, tab_owner);
+        assert!(matches!(
+            manager.prepare_idle_tab_hibernation("session-wrong-tab", "tab-b"),
+            IdleTabHibernateAttempt::Refused("tab-not-owner")
+        ));
+        drop(manager.remove_sidecar("session-wrong-tab"));
     }
 }
 

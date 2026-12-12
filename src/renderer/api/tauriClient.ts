@@ -1335,6 +1335,57 @@ export async function releaseTabSession(
     return await invoke<boolean>('cmd_release_tab_session', { sessionId, tabId });
 }
 
+export const DEFAULT_IDLE_TAB_HIBERNATE_MS = 12 * 60 * 1000;
+
+let cachedIdleTabHibernateMsPromise: Promise<number> | null = null;
+
+/**
+ * Resolve the effective idle-Tab hibernation timeout in ms from Rust
+ * (`AGENTEAM_IDLE_TAB_HIBERNATE_MS`, default 12 minutes, `0` disables).
+ */
+export function getIdleTabHibernateMs(): Promise<number> {
+    if (!isTauri()) {
+        return Promise.resolve(DEFAULT_IDLE_TAB_HIBERNATE_MS);
+    }
+    if (!cachedIdleTabHibernateMsPromise) {
+        cachedIdleTabHibernateMsPromise = invoke<number>('cmd_get_idle_tab_hibernate_ms')
+            .then((value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : DEFAULT_IDLE_TAB_HIBERNATE_MS))
+            .catch((error) => {
+                console.warn('[tauriClient] Failed to query idle tab hibernate timeout, using default:', error);
+                return DEFAULT_IDLE_TAB_HIBERNATE_MS;
+            });
+    }
+    return cachedIdleTabHibernateMsPromise;
+}
+
+export interface IdleTabHibernateResult {
+    hibernated: boolean;
+    reason: string;
+}
+
+/**
+ * Atomically verify backend safety invariants (no other live/persisted owners,
+ * no running/waiting_user_action turn) and retire an idle background Tab's
+ * Session Sidecar (plus external CLI children).
+ */
+export async function hibernateIdleTabSession(
+    sessionId: string,
+    tabId: string,
+): Promise<IdleTabHibernateResult> {
+    if (!isTauri()) {
+        return { hibernated: false, reason: 'non-tauri' };
+    }
+    try {
+        return await invoke<IdleTabHibernateResult>('cmd_hibernate_idle_tab_session', {
+            sessionId,
+            tabId,
+        });
+    } catch (error) {
+        console.warn(`[tauriClient] Failed to hibernate idle tab session ${sessionId}:`, error);
+        return { hibernated: false, reason: 'invoke-error' };
+    }
+}
+
 export interface UserSchedulerLifecycleSnapshot {
     runningTaskCount: number;
     /** Exact non-Tab owner projection used by the Rust deletion boundary. */

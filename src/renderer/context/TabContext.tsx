@@ -211,6 +211,12 @@ export interface TabContextValue extends TabState {
     // TabProvider drives both initial connect and session-switch reconnect, so
     // outside callers cannot accidentally race the owner.)
     isConnected: boolean;
+    /**
+     * True when this background Tab's backend Session Sidecar was gracefully
+     * hibernated after prolonged inactivity while keeping frontend DOM/history
+     * and composer draft intact. Any send or Sidecar write wakes it transparently.
+     */
+    isSidecarHibernated?: boolean;
 
     // Chat actions
     sendMessage: (text: string, images?: ImageAttachment[], permissionMode?: PermissionMode, model?: string, providerEnv?: ChatProviderEnv, isCron?: boolean, reasoningEffort?: string, providerRoute?: ProviderRoute, requiredSystemSkill?: ProductSystemSkillRequirement, asyncQuestionReply?: AsyncQuestionReply, agentMentions?: import("../../shared/agentMentions").AgentMentionSnapshot[], primaryContext?: import("../../shared/agentMentions").DesktopPrimaryContext, retryFailedMessageId?: string, clientRequestId?: string, onSubmitted?: () => void) => Promise<boolean>;
