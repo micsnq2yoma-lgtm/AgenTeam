@@ -10,9 +10,9 @@ import {
 } from '../integrated-runtimes/identity';
 import {
   AGENT_RUNTIME_DISTRIBUTION_POLICY,
-  defaultIntegratedRuntimeType,
   isRuntimeAllowedByDistribution,
   isRuntimeSelectorAvailable,
+  resolveConfiguredDefaultRuntime,
   resolveDefaultIntegratedRuntime,
   type AgentRuntimeDistributionPolicy,
 } from '../integrated-runtimes/distribution-policy';
@@ -252,10 +252,31 @@ function projectAgentRuntime(
     policy,
     configuredDefaultIntegratedRuntime,
   );
-  const distributionDefault = defaultIntegratedRuntimeType(
+  const distributionDefault = resolveConfiguredDefaultRuntime(
     policy,
     configuredDefaultIntegratedRuntime,
   );
+
+  // An Agent that never picked a Runtime follows the configured Default Agent
+  // Environment, which may be an External CLI. Provider-fixed execution owners
+  // still constrain that fallback before a Session is born.
+  const hasExplicitRuntime =
+    Boolean(agent?.runtimePreference) ||
+    (typeof agent?.runtime === 'string' && agent.runtime.length > 0);
+  if (!hasExplicitRuntime) {
+    if (executionProviderId === 'codex-sub') {
+      return isRuntimeAllowedByDistribution(policy, 'codex', 'managed-provider')
+        ? 'builtin'
+        : distributionDefault;
+    }
+    if (providerRequiresClaudeSdk(executionProviderId)) {
+      return isRuntimeAllowedByDistribution(policy, 'builtin')
+        ? 'builtin'
+        : distributionDefault;
+    }
+    return distributionDefault;
+  }
+
   const preference = isRuntimeSelectorAvailable(policy)
     ? resolveAgentRuntimePreference({
         runtimePreference: agent?.runtimePreference,

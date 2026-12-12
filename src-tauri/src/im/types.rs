@@ -1649,15 +1649,43 @@ impl ChannelConfigRust {
                 Self::runtime_config_for_preference(runtime_config, source.as_deref()),
             ));
         }
-        let runtime = agent
-            .runtime
-            .clone()
-            .filter(|runtime| runtime != "dsh")
-            .unwrap_or_else(|| {
-                policy
-                    .default_runtime_for_override(agent.default_integrated_runtime.as_deref())
-                    .to_string()
-            });
+        // A retired DSH projection resolves to the SDK it now stands for; it is
+        // an explicit Agent choice, not an unset default, so it must not inherit
+        // a newly configured External Default Agent Environment.
+        let agent_runtime = agent.runtime.as_deref().map(|runtime| {
+            if runtime == "dsh" {
+                "builtin".to_string()
+            } else {
+                runtime.to_string()
+            }
+        });
+        let used_default = agent_runtime.is_none();
+        // Providers that own execution still constrain an inherited Default
+        // Agent Environment; only the Agent's own Runtime choice outranks them.
+        if used_default
+            && matches!(
+                agent.provider_id.as_deref(),
+                Some(
+                    CODEX_SUBSCRIPTION_PROVIDER_ID
+                        | ANTHROPIC_SUBSCRIPTION_PROVIDER_ID
+                        | "anthropic-api"
+                )
+            )
+        {
+            return Ok((Some("builtin".to_string()), None));
+        }
+        let runtime = agent_runtime.unwrap_or_else(|| {
+            policy
+                .default_runtime_for_override(agent.default_integrated_runtime.as_deref())
+                .to_string()
+        });
+        // A configured External default must not inherit a stale managed
+        // Provider source from an Agent that never picked a Runtime itself.
+        let runtime_config = if used_default && runtime != "builtin" {
+            Self::runtime_config_for_preference(runtime_config, Some("system-cli"))
+        } else {
+            runtime_config
+        };
         Ok((Some(runtime), runtime_config))
     }
 
@@ -2119,6 +2147,47 @@ mod tests {
             family: "integrated".to_string(),
             id: "claude-agent-sdk".to_string(),
         });
+        assert_eq!(
+            base_channel().to_im_config(&agent).runtime.as_deref(),
+            Some("builtin")
+        );
+    }
+
+    #[test]
+    fn unset_agent_uses_the_configured_external_default() {
+        let mut agent = base_agent();
+        agent.runtime = None;
+        agent.default_integrated_runtime = Some("antigravity".to_string());
+
+        let config = base_channel().to_im_config(&agent);
+
+        assert_eq!(config.runtime.as_deref(), Some("antigravity"));
+        assert_eq!(
+            config.runtime_identity().runtime_source.as_deref(),
+            Some("system-cli")
+        );
+
+        // A Provider that owns execution still outranks an inherited default.
+        agent.default_integrated_runtime = Some("codex".to_string());
+        agent.provider_id = Some(CODEX_SUBSCRIPTION_PROVIDER_ID.to_string());
+        let projected = base_channel().to_im_config(&agent);
+        assert_eq!(projected.runtime.as_deref(), Some("codex"));
+        assert_eq!(
+            projected.runtime_identity().runtime_source.as_deref(),
+            Some("managed-provider")
+        );
+
+        agent.provider_id = Some("anthropic-api".to_string());
+        assert_eq!(
+            base_channel().to_im_config(&agent).runtime.as_deref(),
+            Some("builtin")
+        );
+
+        // A retired DSH Agent stays on the SDK instead of inheriting the new
+        // External default.
+        agent.provider_id = Some("openrouter".to_string());
+        agent.runtime = Some("dsh".to_string());
+        agent.default_integrated_runtime = Some("antigravity".to_string());
         assert_eq!(
             base_channel().to_im_config(&agent).runtime.as_deref(),
             Some("builtin")

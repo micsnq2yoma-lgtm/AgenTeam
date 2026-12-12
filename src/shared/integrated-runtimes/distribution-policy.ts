@@ -5,6 +5,7 @@ import {
   type ExternalRuntimeId,
   type IntegratedRuntimeId,
 } from "./identity";
+import type { RuntimeType } from "../types/runtime";
 
 export type DistributionRuntimeType = "builtin" | ExternalRuntimeId;
 
@@ -109,6 +110,35 @@ export function defaultIntegratedRuntimeType(
   return integratedRuntimeType(
     resolveDefaultIntegratedRuntime(policy, configuredDefault),
   );
+}
+
+/**
+ * Resolve the configured Default Agent Environment to a concrete Runtime.
+ *
+ * `defaultIntegratedRuntime` is a historical config name: it now also stores
+ * an External Runtime chosen in Settings ("默认 Agent 运行环境"). Values that
+ * this distribution does not allow (or a retired `dsh`) fall back to the
+ * distribution's Integrated default instead of leaving the App on an
+ * unavailable Runtime.
+ */
+export function resolveConfiguredDefaultRuntime(
+  policy: AgentRuntimeDistributionPolicy,
+  configuredDefault?: unknown,
+): RuntimeType {
+  if (configuredDefault === "builtin") {
+    return "builtin";
+  }
+  if (
+    typeof configuredDefault === "string" &&
+    (EXTERNAL_RUNTIME_IDS as readonly string[]).includes(configuredDefault)
+  ) {
+    return policy.allowedExternalRuntimes.includes(
+      configuredDefault as ExternalRuntimeId,
+    )
+      ? (configuredDefault as ExternalRuntimeId)
+      : defaultIntegratedRuntimeType(policy);
+  }
+  return defaultIntegratedRuntimeType(policy, configuredDefault);
 }
 
 export function isRuntimeAllowedByDistribution(

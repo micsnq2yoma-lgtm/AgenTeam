@@ -67,6 +67,20 @@ describe('resolveEffectiveRuntime', () => {
     expect(resolveEffectiveRuntime('dsh', undefined, undefined, undefined, undefined, 'claude-agent-sdk')).toBe('builtin');
   });
 
+  test('an Agent without a choice follows an External Default Agent Environment', () => {
+    expect(resolveEffectiveRuntime(undefined, undefined, undefined, undefined, undefined, 'antigravity')).toBe('antigravity');
+    expect(resolveAgentRuntimeSelection({}, 'codex')).toBe('codex');
+    expect(resolveAgentRuntimeSelection({ runtimeConfig: { source: null } }, 'claude-code')).toBe('claude-code');
+  });
+
+  test('explicit Agent choices and provider-fixed owners win over the External default', () => {
+    expect(resolveAgentRuntimeSelection({ runtime: 'builtin' }, 'codex')).toBe('builtin');
+    // The picker shows the configured default, but the spawn owner still
+    // constrains a Provider-backed Agent that never picked a Runtime itself.
+    expect(resolveEffectiveRuntime(undefined, undefined, undefined, 'anthropic-sub', undefined, 'codex')).toBe('builtin');
+    expect(resolveEffectiveRuntime(undefined, undefined, undefined, 'codex-sub', undefined, 'antigravity')).toBe('builtin');
+  });
+
   test('honors the configured (normalized) runtime', () => {
     expect(resolveEffectiveRuntime('codex')).toBe('codex');
     expect(resolveEffectiveRuntime('dsh')).toBe('builtin');

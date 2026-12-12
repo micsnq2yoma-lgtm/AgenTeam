@@ -4,6 +4,7 @@ import {
   AGENT_RUNTIME_DISTRIBUTION_POLICY,
   isRuntimeSelectorAvailable,
   parseAgentRuntimeDistributionPolicy,
+  resolveConfiguredDefaultRuntime,
   resolveDefaultIntegratedRuntime,
 } from "./distribution-policy";
 
@@ -61,6 +62,33 @@ describe("Agent Runtime distribution policy", () => {
         "future-runtime",
       ),
     ).toBe("claude-agent-sdk");
+  });
+
+  it("resolves a configured External default only when the distribution allows it", () => {
+    expect(
+      resolveConfiguredDefaultRuntime(
+        AGENT_RUNTIME_DISTRIBUTION_POLICY,
+        "antigravity",
+      ),
+    ).toBe("antigravity");
+    expect(
+      resolveConfiguredDefaultRuntime(
+        AGENT_RUNTIME_DISTRIBUTION_POLICY,
+        "claude-agent-sdk",
+      ),
+    ).toBe("builtin");
+    expect(
+      resolveConfiguredDefaultRuntime(AGENT_RUNTIME_DISTRIBUTION_POLICY, "dsh"),
+    ).toBe("builtin");
+
+    const sdkOnly = parseAgentRuntimeDistributionPolicy({
+      schemaVersion: 1,
+      allowedIntegratedRuntimes: ["claude-agent-sdk"],
+      allowedExternalRuntimes: [],
+      defaultIntegratedRuntime: "claude-agent-sdk",
+      selectorAvailability: "hidden",
+    });
+    expect(resolveConfiguredDefaultRuntime(sdkOnly, "codex")).toBe("builtin");
   });
 
   it("rejects unknown, duplicate, empty, and inconsistent policy", () => {

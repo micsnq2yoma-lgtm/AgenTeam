@@ -13,7 +13,7 @@ import {
 import type { RuntimeDetections } from "../../../../shared/types/runtime";
 import {
   AGENT_RUNTIME_DISTRIBUTION_POLICY,
-  defaultIntegratedRuntimeType,
+  resolveConfiguredDefaultRuntime,
 } from "../../../../shared/integrated-runtimes/distribution-policy";
 import { normalizeDefaultSessionPermissionMode } from "../../../../shared/runtimeBirthFields";
 import { DefaultModelSetting } from "./DefaultModelSetting";
@@ -34,7 +34,7 @@ export default function AgentFunctionSettings({
   const [savingPermissionMode, setSavingPermissionMode] = useState(false);
   const permissionMode = normalizeDefaultSessionPermissionMode(config.defaultPermissionMode);
   const permissionModeLabel = tSettings("general.defaultSessionModeTitle");
-  const defaultRuntime = defaultIntegratedRuntimeType(
+  const defaultRuntime = resolveConfiguredDefaultRuntime(
     AGENT_RUNTIME_DISTRIBUTION_POLICY,
     config.defaultIntegratedRuntime,
   );
@@ -90,10 +90,13 @@ export default function AgentFunctionSettings({
             value={defaultRuntime}
             detections={detections}
             variant="panel"
-            integratedOnly
-            onChange={() =>
-              void updateConfig({ defaultIntegratedRuntime: "claude-agent-sdk" })
+            onChange={(runtime) =>
+              void updateConfig({
+                defaultIntegratedRuntime:
+                  runtime === "builtin" ? "claude-agent-sdk" : runtime,
+              })
             }
+            onDetectAgain={redetectRuntimes}
           />
         </div>
       </div>

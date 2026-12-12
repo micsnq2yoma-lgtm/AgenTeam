@@ -75,14 +75,37 @@ impl RuntimeDistributionPolicy {
         &self,
         configured_default: Option<&str>,
     ) -> &'static str {
-        let default = configured_default
-            .filter(|id| self.allows_integrated(id))
-            .unwrap_or(&self.default_integrated_runtime);
-        match default {
+        if let Some(configured) = configured_default {
+            // `defaultIntegratedRuntime` is the historical config name for the
+            // Settings "Default Agent Environment". It may now carry an
+            // External Runtime; honor it only when this distribution allows it.
+            if configured == "builtin" && self.allows_integrated("claude-agent-sdk") {
+                return "builtin";
+            }
+            if self.allows_integrated(configured) {
+                return match configured {
+                    "claude-agent-sdk" => "builtin",
+                    // Validation makes this unreachable. Keep the match
+                    // exhaustive at the legacy Runtime projection boundary
+                    // rather than inventing a default for a future Integrated
+                    // Runtime.
+                    other => panic!("unsupported default Integrated Runtime {other}"),
+                };
+            }
+            if self.allows_external(configured) {
+                return match configured {
+                    "claude-code" => "claude-code",
+                    "codex" => "codex",
+                    "antigravity" => "antigravity",
+                    // Validation makes this unreachable; keeps the function
+                    // total without allocating a String.
+                    other => panic!("unsupported default External Runtime {other}"),
+                };
+            }
+        }
+        match self.default_integrated_runtime.as_str() {
             "claude-agent-sdk" => "builtin",
-            // Validation makes this unreachable. Keep the match exhaustive at
-            // the legacy Runtime projection boundary rather than silently
-            // inventing a default for a future Integrated Runtime.
+            // Validation makes this unreachable.
             other => panic!("unsupported default Integrated Runtime {other}"),
         }
     }
@@ -168,6 +191,37 @@ mod tests {
             policy.default_runtime_for_override(Some("future-runtime")),
             "builtin"
         );
+    }
+
+    #[test]
+    fn configured_external_default_is_honored_only_when_allowed() {
+        let policy = policy();
+        // Settings may save an External Runtime as the Default Agent Environment.
+        assert_eq!(
+            policy.default_runtime_for_override(Some("claude-code")),
+            "claude-code"
+        );
+        assert_eq!(policy.default_runtime_for_override(Some("codex")), "codex");
+        assert_eq!(
+            policy.default_runtime_for_override(Some("antigravity")),
+            "antigravity"
+        );
+        assert_eq!(
+            policy.default_runtime_for_override(Some("claude-agent-sdk")),
+            "builtin"
+        );
+
+        let sdk_only = RuntimeDistributionPolicy::parse(
+            r#"{
+                "schemaVersion": 1,
+                "allowedIntegratedRuntimes": ["claude-agent-sdk"],
+                "allowedExternalRuntimes": [],
+                "defaultIntegratedRuntime": "claude-agent-sdk",
+                "selectorAvailability": "hidden"
+            }"#,
+        )
+        .expect("valid SDK-only policy");
+        assert_eq!(sdk_only.default_runtime_for_override(Some("codex")), "builtin");
     }
 
     #[test]

@@ -31,7 +31,7 @@ describe('Agent function settings', () => {
     });
   });
 
-  it('groups default environment before queue mode and offers only the Claude Agent SDK', async () => {
+  it('offers every installed runtime as the default environment and saves the choice', async () => {
     const user = userEvent.setup();
     const updateConfig = vi.fn().mockResolvedValue(undefined);
     render(<AgentFunctionSettings config={{}} updateConfig={updateConfig} />, { wrapper: ToastProvider });
@@ -41,12 +41,42 @@ describe('Agent function settings', () => {
     expect(screen.queryByText('修改后默认以此运行环境运行，可在 Agent 设置中单独修改')).not.toBeInTheDocument();
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('cmd_detect_runtimes'));
     expect(updateConfig).not.toHaveBeenCalled();
+
     await user.click(screen.getByRole('button', { name: 'AgenTeam (Claude Agent SDK)' }));
-    expect(screen.queryByText('Codex CLI')).not.toBeInTheDocument();
-    expect(screen.queryByText('Claude Code CLI')).not.toBeInTheDocument();
-    // Integrated DSH was retired, so the SDK is the only Integrated choice.
+    // All implemented Runtimes stay visible; the Interactive DSH is retired.
+    expect(screen.getByText('Codex CLI')).toBeInTheDocument();
+    expect(screen.getByText('Claude Code CLI')).toBeInTheDocument();
+    expect(screen.getByText('Antigravity CLI')).toBeInTheDocument();
     expect(screen.queryByText('AgenTeam (DeepSeek Harness)')).not.toBeInTheDocument();
-    expect(updateConfig).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Codex CLI' }));
+    expect(updateConfig).toHaveBeenCalledExactlyOnceWith({ defaultIntegratedRuntime: 'codex' });
+  });
+
+  it('shows an installed External Runtime saved as the default and disables a missing one', async () => {
+    const user = userEvent.setup();
+    const updateConfig = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(invoke).mockResolvedValue({
+      builtin: { installed: true },
+      antigravity: { installed: true, reason: 'protocol-mismatch' },
+      'claude-code': { installed: false },
+      codex: { installed: true },
+    });
+    render(
+      <AgentFunctionSettings config={{ defaultIntegratedRuntime: 'codex' }} updateConfig={updateConfig} />,
+      { wrapper: ToastProvider },
+    );
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('cmd_detect_runtimes'));
+    const trigger = screen.getByRole('button', { name: 'Codex CLI' });
+    expect(trigger).toBeInTheDocument();
+
+    await user.click(trigger);
+    // Unavailable Runtimes stay listed with an explicit status instead of
+    // disappearing from the default-environment menu.
+    expect(screen.getByTitle('Claude Code CLI')).toBeDisabled();
+    expect(screen.getByText('未安装')).toBeInTheDocument();
+    expect(screen.getByTitle('Antigravity CLI')).toBeDisabled();
+    expect(screen.getByText('请升级 agy')).toBeInTheDocument();
   });
 
   it('keeps the queue control independent of the default runtime', async () => {
