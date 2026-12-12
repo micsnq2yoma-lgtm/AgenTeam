@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
+import { Z_CLASS, Z_LAYER } from '@/utils/zLayers';
 
 interface ConfirmDialogProps {
     title: string;
@@ -51,8 +52,9 @@ export default function ConfirmDialog({
     onCancel
 }: ConfirmDialogProps) {
     const { t } = useTranslation('common');
-    // Cmd+W dismissal: z-[300] matches the component's CSS z-index
-    useCloseLayer(() => { onCancel(); return true; }, 300);
+    // Cmd+W dismissal: the confirm rung of utils/zLayers.ts matches the
+    // component's CSS z-index.
+    useCloseLayer(() => { onCancel(); return true; }, Z_LAYER.confirmDialog);
 
     // Support both old and new props
     const finalConfirmText = confirmText || confirmLabel || t('actions.confirm');
@@ -77,12 +79,12 @@ export default function ConfirmDialog({
         return () => document.removeEventListener('keydown', handleKeyDown);
     }, [handleKeyDown]);
 
-    // Portal to body so z-[300] competes at the root stacking context. Without
-    // this, any caller whose ancestor creates a stacking context renders this
-    // dialog behind sibling FloatingPortal content (Popover/DropdownMenu) at
-    // body level — observed 2026-05-08 with SessionHistoryDropdown.
+    // Portal to body so the confirm rung competes at the root stacking context.
+    // Without this, any caller whose ancestor creates a stacking context renders
+    // this dialog behind sibling FloatingPortal content (Popover/DropdownMenu)
+    // at body level — observed 2026-05-08 with SessionHistoryDropdown.
     return createPortal(
-        <OverlayBackdrop onClose={loading ? undefined : onCancel} className="z-[300] px-4">
+        <OverlayBackdrop onClose={loading ? undefined : onCancel} className={`${Z_CLASS.confirmDialog} px-4`}>
             <div className="glass-panel w-full max-w-sm">
                 <div className="border-b border-[var(--line)] px-5 py-4">
                     <div className="break-words text-lg font-semibold text-[var(--ink)]">{title}</div>

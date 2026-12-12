@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { Z_LAYER } from '@/utils/zLayers';
+
 const root = resolve(import.meta.dirname, '../../..');
 
 function source(relativePath: string): string {
@@ -22,7 +24,10 @@ describe('App Shell chrome contract', () => {
     const drawerLayer = layer(chat.slice(chat.indexOf("'absolute bottom-0 right-0 top-0 z-")));
     expect(sidebarLayer).toBeGreaterThan(backdropLayer);
     expect(sidebarLayer).toBeGreaterThan(drawerLayer);
-    expect(sidebarLayer).toBeLessThan(layer(modal.slice(modal.indexOf('<OverlayBackdrop'))));
+    // ConfirmDialog rides the shared ladder (utils/zLayers.ts), which is the
+    // App-modal ceiling the sidebar must stay under.
+    expect(modal).toContain('Z_CLASS.confirmDialog');
+    expect(sidebarLayer).toBeLessThan(Z_LAYER.confirmDialog);
     const searchOverlay = sidebar.slice(sidebar.indexOf('function HistorySearchOverlayFrame'), sidebar.indexOf('function HistorySearchOverlayFallback'));
     expect(sidebarLayer).toBeLessThan(layer(searchOverlay));
   });

@@ -167,6 +167,9 @@ describe("Settings image-understanding enable flow", () => {
       enabledOfficialToolIds: [],
       officialToolSettings: {},
     };
+    // `invoke` is promise-returning in production; an unset mock returning
+    // `undefined` makes hooks that chain `.then` (runtime detection) throw.
+    settingsMocks.invoke.mockResolvedValue(undefined);
     settingsMocks.refreshConfig.mockResolvedValue(undefined);
     settingsMocks.apiPostJson.mockImplementation(async (path: string) => {
       if (path === "/api/admin/vision/models") {
@@ -187,6 +190,76 @@ describe("Settings image-understanding enable flow", () => {
       }
       return { success: true, data: {} };
     });
+  });
+
+  it("portals a drawer-opened config dialog above the drawer backdrop and dismisses only the dialog", async () => {
+    const user = userEvent.setup();
+    renderSettings();
+
+    const coreCard = document.querySelector<HTMLElement>(
+      '[data-plugin-card="agenteam"]',
+    );
+    if (!coreCard) throw new Error("AgenTeam Core card missing");
+    await user.click(coreCard);
+
+    const drawer = document.querySelector<HTMLElement>(
+      "[data-plugin-detail-drawer]",
+    );
+    const drawerBackdrop = drawer?.closest<HTMLElement>(
+      "[data-overlay-backdrop]",
+    );
+    expect(drawerBackdrop).not.toBeNull();
+    // The drawer escapes #root's stacking context by portaling to <body>.
+    expect(drawerBackdrop!.parentElement).toBe(document.body);
+    expect(drawerBackdrop!.className).toContain("z-40");
+
+    const imageToolCard = document.getElementById(
+      "official-tool-image-understanding",
+    );
+    const imageToolSwitch =
+      imageToolCard?.querySelector<HTMLElement>('[role="switch"]');
+    if (!imageToolSwitch) throw new Error("Image Understanding switch missing");
+    await user.click(imageToolSwitch);
+
+    const heading = await screen.findByRole("heading", {
+      name: "图片理解设置",
+    });
+    const dialogBackdrop = heading.closest<HTMLElement>(
+      "[data-overlay-backdrop]",
+    );
+    expect(dialogBackdrop).not.toBeNull();
+    // The dialog must live beside the drawer at the root, not inside or behind
+    // it — otherwise #root's stacking context traps it below the drawer.
+    expect(dialogBackdrop!.parentElement).toBe(document.body);
+    expect(dialogBackdrop!.contains(drawer)).toBe(false);
+    expect(drawerBackdrop!.contains(dialogBackdrop)).toBe(false);
+    expect(dialogBackdrop!.className).toContain("z-50");
+
+    // Interactive: the dialog's own controls work and closing it leaves the
+    // drawer (and its backdrop) untouched.
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(
+      screen.queryByRole("heading", { name: "图片理解设置" }),
+    ).not.toBeInTheDocument();
+    expect(
+      document.querySelector("[data-plugin-detail-drawer]"),
+    ).toBeInTheDocument();
+
+    // Escape dismisses exactly one layer: the dialog (50) closes before the
+    // drawer (40) in the close-layer stack.
+    await user.click(imageToolSwitch);
+    expect(
+      await screen.findByRole("heading", { name: "图片理解设置" }),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("heading", { name: "图片理解设置" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(
+      document.querySelector("[data-plugin-detail-drawer]"),
+    ).toBeInTheDocument();
   });
 
   it("keeps a real provider model panel stable when Settings receives request logs (#582)", async () => {

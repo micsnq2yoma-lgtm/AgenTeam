@@ -837,7 +837,10 @@ export function PluginsHubPage({
       if (feature.configKind === 'knowledge-bases') {
         // Knowledge bases are managed on the Launcher's Knowledge page, not in
         // Settings; `knowledge` is handled by the app-level OPEN_SETTINGS
-        // listener which focuses the Launcher in knowledge mode.
+        // listener which focuses the Launcher in knowledge mode. Close the
+        // drawer first: it is portaled to <body>, so leaving it open would
+        // float a stale drawer over the page we just navigated to.
+        setSelectedPluginId(null);
         if (onNavigateSettingsSection) {
           onNavigateSettingsSection('knowledge');
         } else {
