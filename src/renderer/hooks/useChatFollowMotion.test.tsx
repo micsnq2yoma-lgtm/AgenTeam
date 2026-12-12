@@ -216,7 +216,12 @@ describe('chat follow motion', () => {
     expect(f.scroller.scrollTop).toBe(2500);
     f.grow(100);
     advance();
+    const beforeShrink = f.scroller.scrollTop;
     f.grow(-200);
+    // First frame detects shrink and defers by 1 rAF to filter single-frame collapses
+    advance();
+    expect(f.scroller.scrollTop).toBe(beforeShrink);
+    // Second frame confirms persistent shrink and snaps to the new bottom
     advance();
     expect(f.scroller.scrollTop).toBe(2400);
     expect(frames.size).toBe(0);
@@ -230,6 +235,37 @@ describe('chat follow motion', () => {
     f.scrollTo.mockClear();
     advance();
     expect(f.scrollTo).not.toHaveBeenCalled();
+    expect(frames.size).toBe(0);
+  });
+
+  it('filters single-frame gap<0 collapses without yanking viewport back to history, and cleans up rAF on unmount', () => {
+    const f = fixture();
+    f.grow(2000);
+    advance();
+    expect(f.scroller.scrollTop).toBe(2500);
+    f.scrollTo.mockClear();
+
+    // Simulate a single-frame tail height collapse (gap < 0)
+    f.geometry.height -= 400;
+    act(() => f.result.current());
+    advance();
+    // Must NOT immediately yank scrollTop backwards on the first frame
+    expect(f.scrollTo).not.toHaveBeenCalled();
+    expect(f.scroller.scrollTop).toBe(2500);
+
+    // Height recovers before the confirmation frame fires
+    f.geometry.height += 400;
+    advance();
+    expect(f.scrollTo).not.toHaveBeenCalled();
+    expect(f.scroller.scrollTop).toBe(2500);
+    expect(frames.size).toBe(0);
+
+    // Unmounting while a shrink confirmation frame is pending must cancel the rAF handle
+    f.geometry.height -= 300;
+    act(() => f.result.current());
+    advance();
+    expect(frames.size).toBe(1);
+    f.unmount();
     expect(frames.size).toBe(0);
   });
 });

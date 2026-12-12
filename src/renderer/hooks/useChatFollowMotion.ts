@@ -40,14 +40,20 @@ export function useChatFollowMotion({
     if (!scroller || !admitted || recoveryFenced) return;
     const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     let frame: number | null = null;
+    let shrinkConfirmFrame: number | null = null;
     let initial = true;
     let position = scroller.scrollTop;
     let velocity = 0;
     let lastTime = 0;
 
+    const cancelShrinkConfirm = () => {
+      if (shrinkConfirmFrame !== null) cancelAnimationFrame(shrinkConfirmFrame);
+      shrinkConfirmFrame = null;
+    };
     const cancel = () => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
+      cancelShrinkConfirm();
       motionFrameRef.current = false;
       velocity = 0;
     };
@@ -55,9 +61,25 @@ export function useChatFollowMotion({
     const bottom = () => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     const write = (top: number) => virtuosoRef.current?.scrollTo({ top, behavior: 'auto' });
     const needsImmediate = (gap: number) => initial || motionPreference?.matches
-      || followEnabledRef.current === 'force' || gap < 0
+      || followEnabledRef.current === 'force'
       // A whole new screen should not leave the latest output trailing offscreen.
       || gap > Math.max(480, scroller.clientHeight);
+
+    const scheduleShrinkConfirm = () => {
+      if (shrinkConfirmFrame !== null) return;
+      shrinkConfirmFrame = requestAnimationFrame(() => {
+        shrinkConfirmFrame = null;
+        if (!canFollow()) { cancel(); return; }
+        const confirmedTarget = bottom();
+        const confirmedGap = confirmedTarget - scroller.scrollTop;
+        if (confirmedGap < 0) {
+          cancel();
+          write(confirmedTarget);
+        } else if (confirmedGap > 1) {
+          align();
+        }
+      });
+    };
 
     const tick = (now: number) => {
       frame = null;
@@ -66,6 +88,19 @@ export function useChatFollowMotion({
       const target = bottom();
       const actual = scroller.scrollTop;
       const gap = target - actual;
+      if (gap < 0) {
+        // Confirm a shrink across 1 animation frame so a single-frame tail height
+        // collapse never yanks the viewport back into earlier history.
+        if (initial || motionPreference?.matches || followEnabledRef.current === 'force') {
+          cancel();
+          write(target);
+        } else {
+          velocity = 0;
+          scheduleShrinkConfirm();
+        }
+        return;
+      }
+      cancelShrinkConfirm();
       if (needsImmediate(gap) || gap <= 1) {
         cancel();
         if (gap !== 0) write(target);
@@ -92,7 +127,18 @@ export function useChatFollowMotion({
       if (!canFollow()) { cancel(); return; }
       const target = bottom();
       const gap = target - scroller.scrollTop;
-      const immediate = needsImmediate(gap);
+      if (gap < 0 && !initial && !motionPreference?.matches && followEnabledRef.current !== 'force') {
+        if (frame !== null) {
+          cancelAnimationFrame(frame);
+          frame = null;
+          motionFrameRef.current = false;
+          velocity = 0;
+        }
+        scheduleShrinkConfirm();
+        return;
+      }
+      cancelShrinkConfirm();
+      const immediate = needsImmediate(gap) || gap < 0;
       initial = false;
       if (immediate) {
         cancel();
