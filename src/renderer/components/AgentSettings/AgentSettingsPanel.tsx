@@ -18,6 +18,7 @@ import AgentTasksSection from './sections/AgentTasksSection';
 import WorkspaceIcon from '../launcher/WorkspaceIcon';
 import { DEFAULT_WORKSPACE_ICON } from '@/assets/workspace-icons';
 import { resolveAgentWorkspaceProjections } from '../../../shared/agentWorkspaceIdentity';
+import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 
 interface AgentSettingsPanelProps {
   agentId: string;
@@ -55,7 +56,7 @@ export default function AgentSettingsPanel({ agentId }: AgentSettingsPanelProps)
 
   const status = statuses[agentId];
   const proj = projects.find(p => p.agentId === agentId);
-  const displayName = proj?.displayName || proj?.name || agent.name;
+  const displayName = resolveTeamDisplayName({ project: proj, agent, workspacePath });
   const iconId = proj?.icon || agent.icon || DEFAULT_WORKSPACE_ICON;
 
   return (

@@ -75,10 +75,10 @@ import {
   type SidecarConfigDisposition,
   type FilePreviewIntent,
   createNewTab,
-  getFolderName,
   buildChatFlipPatch,
   generateTabId,
 } from '@/types/tab';
+import { resolveTeamDisplayName } from '../shared/projectDisplayName';
 import { BuiltinTabSlot } from '@/tab-workspace/BuiltinTabSlot';
 import {
   builtinTabModules,
@@ -2306,7 +2306,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         // user lands in Chat instantly (the boot runs under the "AI 启动中" overlay).
         // `effectiveSessionId` is a prepared runtime-backed id or a fresh
         // `pending-<tabId>`, so the chat shell can mount before the cold boot.
-        const flipTitle = project.displayName || getFolderName(project.path);
+        const flipTitle = resolveTeamDisplayName({ project, workspacePath: project.path });
         perfMark('launch_flip', { tabId: targetTabId });
         console.log(
           `[App][launch] FLIP(flushSync) target=${targetTabId} active=${activeTabId} (chat shell should paint now)`,
@@ -2411,7 +2411,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           tabWorkspaceController.update(errorTabId, 'chat', (tab) => ({
             ...tab,
             agentDir: project.path,
-            title: project.displayName || getFolderName(project.path),
+            title: resolveTeamDisplayName({ project, workspacePath: project.path }),
             // Terminal: ensure failed — never leave a mounted chat 'pending'.
             sidecarConfigDisposition: 'push',
           }));
@@ -3019,10 +3019,13 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           );
           return true;
         }
+        const matchedProjectForSession = configProjectsRef.current.find((p) =>
+          workspacePathsEqual(p.path, sessionAgentDir),
+        );
         return await spawnTabForExistingSession(
           sessionId,
           sessionAgentDir,
-          title || getFolderName(sessionAgentDir),
+          title || resolveTeamDisplayName({ project: matchedProjectForSession, workspacePath: sessionAgentDir }),
           {
             pendingFilePreview: options?.pendingFilePreview,
           },
@@ -4400,8 +4403,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       await handleOpenTargetSession(
         sessionId,
         workspace?.path ?? workspacePath,
-        workspace?.displayName ||
-          getFolderName(workspace?.path ?? workspacePath),
+        resolveTeamDisplayName({ project: workspace, workspacePath: workspace?.path ?? workspacePath }),
         historyEntrySource,
         { pendingFilePreview },
       );
@@ -4473,7 +4475,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           await handleOpenTargetSession(
             resumeSessionId,
             project.path,
-            project.displayName || getFolderName(project.path),
+            resolveTeamDisplayName({ project, workspacePath: project.path }),
             'settings_helper_history',
           );
           return;

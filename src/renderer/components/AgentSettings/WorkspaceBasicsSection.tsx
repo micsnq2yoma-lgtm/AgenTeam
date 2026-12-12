@@ -57,6 +57,7 @@ import {
   resolveAntigravityModelDisplayName,
   resolveProviderModelDisplayName,
 } from '@/utils/modelDisplayName';
+import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 
 interface WorkspaceBasicsSectionProps {
   project: Project | undefined;
@@ -87,8 +88,8 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
   const managedBrowserReady = useBrowserResourceReady();
   // Derive canonical name from project — use as initializer key to reset input
   const canonicalName = useMemo(
-    () => project?.displayName || project?.name || '',
-    [project?.displayName, project?.name],
+    () => resolveTeamDisplayName({ project, agent, workspacePath: agentDir }),
+    [agent, agentDir, project],
   );
   const [name, setName] = useState(canonicalName);
   const [nameSubmitError, setNameSubmitError] = useState<string | null>(null);
@@ -213,7 +214,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
 
   const handleNameBlur = useCallback(() => {
     const trimmed = name.trim();
-    const currentName = project?.displayName || project?.name || '';
+    const currentName = resolveTeamDisplayName({ project, agent, workspacePath: agentDir });
     if (!trimmed || trimmed === currentName) {
       setNameSubmitError(null);
       return;
@@ -228,7 +229,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
         throw err;
       }
     });
-  }, [duplicateNameProject, name, project, saveProjectMeta, t]);
+  }, [agent, agentDir, duplicateNameProject, name, project, saveProjectMeta, t]);
 
   const handleIconSelect = useCallback((iconId: string) => {
     // Stays open: the avatar is a style + character pair picked in two clicks.

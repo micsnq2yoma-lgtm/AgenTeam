@@ -101,6 +101,7 @@ import {
   setSessionAsTeamLeader,
   unsetTeamLeader,
 } from '@/config/services/teamLeaderService';
+import { resolveTeamDisplayName } from '@/../shared/projectDisplayName';
 import { useConfig } from '@/hooks/useConfig';
 import {
   applyOptimisticEmployeeNameForSession,
@@ -1733,10 +1734,10 @@ export default memo(function GlobalSidebar({
             ? tLauncher('dialogs.hideDefaultWorkspace')
             : tLauncher('dialogs.removeWorkspace')}
           message={isSystemPresetProject(projectToRemove)
-            ? tLauncher('dialogs.hideWorkspaceMessage', { name: projectToRemove.displayName || projectToRemove.name })
+            ? tLauncher('dialogs.hideWorkspaceMessage', { name: resolveTeamDisplayName({ project: projectToRemove, agent: projectToRemove.agentId ? getAgentById(config, projectToRemove.agentId) : undefined }) })
             : canDeleteManagedFolder
-              ? tLauncher('dialogs.removeManagedWorkspaceMessage', { name: projectToRemove.displayName || projectToRemove.name })
-              : tLauncher('dialogs.removeWorkspaceMessage', { name: projectToRemove.displayName || projectToRemove.name })}
+              ? tLauncher('dialogs.removeManagedWorkspaceMessage', { name: resolveTeamDisplayName({ project: projectToRemove, agent: projectToRemove.agentId ? getAgentById(config, projectToRemove.agentId) : undefined }) })
+              : tLauncher('dialogs.removeWorkspaceMessage', { name: resolveTeamDisplayName({ project: projectToRemove, agent: projectToRemove.agentId ? getAgentById(config, projectToRemove.agentId) : undefined }) })}
           confirmText={isSystemPresetProject(projectToRemove) ? tLauncher('dialogs.hide') : tLauncher('dialogs.remove')}
           confirmVariant="danger"
           onConfirm={handleConfirmRemoveProject}
@@ -2518,7 +2519,7 @@ function WorkspaceRow({
   const { t: tLauncher } = useTranslation('launcher');
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLButtonElement | null>(null);
-  const displayName = project.displayName || project.name;
+  const displayName = resolveTeamDisplayName({ project });
 
   const setMenu = useCallback((open: boolean) => {
     setMenuOpen(open);
@@ -2704,7 +2705,7 @@ function SessionRow({
   } | null>(null);
   const displayTitle = employee?.name?.trim() || getSessionDisplayText(session);
   const fullTitle = employee?.name?.trim() || getFullSessionDisplayText(session);
-  const teamLabel = project.displayName?.trim() || project.name;
+  const teamLabel = resolveTeamDisplayName({ project });
   const resolvedTags = useMemo(
     () => resolveSessionTagsWithActivity(tags, activity),
     [tags, activity],
@@ -3060,7 +3061,7 @@ function ArchivedWorkspaceRow({ project, onUnarchive, onAgentSettings, onOpenFol
   return (
     <div className="group/archive flex h-8 items-center gap-2 rounded-lg px-3 text-sm text-[var(--ink-muted)] hover:bg-[var(--hover-bg)]">
       <WorkspaceIcon icon={project.icon} size={16} />
-      <span className="global-sidebar-label min-w-0 flex-1 truncate">{project.displayName || project.name}</span>
+      <span className="global-sidebar-label min-w-0 flex-1 truncate">{resolveTeamDisplayName({ project })}</span>
       <Tip label={tLauncher('workspaceCard.more')} align="end" disabled={menuOpen}>
         <button
           ref={menuRef}

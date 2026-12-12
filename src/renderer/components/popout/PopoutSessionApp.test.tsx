@@ -8,12 +8,17 @@ const {
   getSessionDetailsMock,
   updateSessionMock,
   listEmployeesMock,
+  useConfigMock,
 } = vi.hoisted(() => ({
   ensureSessionSidecarMock: vi.fn(),
   releaseSessionSidecarMock: vi.fn(),
   getSessionDetailsMock: vi.fn(),
   updateSessionMock: vi.fn(),
   listEmployeesMock: vi.fn(),
+  useConfigMock: vi.fn<() => { config?: { agents?: Array<{ id: string; name: string }> }; projects: Array<{ id: string; name: string; displayName?: string; path: string; agentId?: string }> }>(() => ({
+    config: { agents: [] },
+    projects: [],
+  })),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -45,9 +50,7 @@ vi.mock('@/config/services/employeeService', () => ({
 }));
 
 vi.mock('@/hooks/useConfig', () => ({
-  useConfig: () => ({
-    projects: [],
-  }),
+  useConfig: () => useConfigMock(),
 }));
 
 vi.mock('@/utils/browserMock', () => ({
@@ -123,6 +126,7 @@ describe('PopoutSessionApp', () => {
     releaseSessionSidecarMock.mockResolvedValue(undefined);
     listEmployeesMock.mockResolvedValue([]);
     updateSessionMock.mockResolvedValue(null);
+    useConfigMock.mockReturnValue({ config: { agents: [] }, projects: [] });
   });
 
   it('calls ensureSessionSidecar before mounting TabProvider when URL includes agentDir', async () => {
@@ -281,5 +285,60 @@ describe('PopoutSessionApp', () => {
         'chat-popout-sess-1',
       );
     });
+  });
+
+  it('displays renamed team displayName instead of folder basename and updates live on rename', async () => {
+    const projectPath = 'C:\\Users\\jielu\\.agenteam\\projects\\Yintu';
+    useConfigMock.mockReturnValue({
+      config: { agents: [{ id: 'agent-eent', name: 'EENT' }] },
+      projects: [
+        {
+          id: 'proj-yintu',
+          name: 'Yintu',
+          displayName: 'EENT',
+          path: projectPath,
+          agentId: 'agent-eent',
+        },
+      ],
+    });
+    getSessionDetailsMock.mockResolvedValue({
+      id: 'sess-eent',
+      agentDir: projectPath,
+      title: '团队负责人',
+    });
+    ensureSessionSidecarMock.mockResolvedValue({ port: 34001 });
+
+    const { rerender } = render(
+      <PopoutSessionApp
+        params={{ sessionId: 'sess-eent', projectId: 'proj-yintu', agentDir: projectPath }}
+        windowLabel="chat-popout-sess-eent"
+      />,
+    );
+
+    const titlebar = await screen.findByTestId('popout-titlebar');
+    expect(titlebar.textContent).toBe('EENT / 团队负责人');
+    expect(titlebar.textContent).not.toContain('Yintu');
+
+    // Live rename updates popout titlebar without reopening the window.
+    useConfigMock.mockReturnValue({
+      config: { agents: [{ id: 'agent-eent', name: 'EENT 麻醉科' }] },
+      projects: [
+        {
+          id: 'proj-yintu',
+          name: 'Yintu',
+          displayName: 'EENT 麻醉科',
+          path: projectPath,
+          agentId: 'agent-eent',
+        },
+      ],
+    });
+    rerender(
+      <PopoutSessionApp
+        params={{ sessionId: 'sess-eent', projectId: 'proj-yintu', agentDir: projectPath }}
+        windowLabel="chat-popout-sess-eent"
+      />,
+    );
+
+    expect(screen.getByTestId('popout-titlebar').textContent).toBe('EENT 麻醉科 / 团队负责人');
   });
 });
