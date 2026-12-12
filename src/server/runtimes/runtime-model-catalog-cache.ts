@@ -39,6 +39,24 @@ export interface RuntimeModelCatalogCacheEntry {
 }
 
 /**
+ * Decide whether a durable catalogue hit should trigger a background
+ * stale-while-revalidate refresh. Uses `max(storedAt, lastRevalidatedAt)` so a
+ * freshly spawned Sidecar (whose in-process Map starts empty) does NOT trigger
+ * a redundant `forceRefresh` CLI probe when the on-disk entry is still fresh.
+ */
+export function shouldRevalidateDurableCatalog(params: {
+  storedAt: number;
+  lastRevalidatedAt: number;
+  now: number;
+  freshMs?: number;
+}): boolean {
+  const freshMs = params.freshMs ?? RUNTIME_MODEL_CATALOG_FRESH_MS;
+  const lastFreshAt = Math.max(params.storedAt, params.lastRevalidatedAt);
+  const age = params.now - lastFreshAt;
+  return age < 0 || age >= freshMs;
+}
+
+/**
  * Identity-aware key: a different CLI binary/version or signed-in account can
  * return a different catalogue and must not reuse another account's entry.
  */

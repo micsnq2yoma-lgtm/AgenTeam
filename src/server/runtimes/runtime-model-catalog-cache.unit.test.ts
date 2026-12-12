@@ -8,6 +8,7 @@ import {
   runtimeModelCatalogCacheKey,
   RUNTIME_MODEL_CATALOG_FRESH_MS,
   RUNTIME_MODEL_CATALOG_MAX_AGE_MS,
+  shouldRevalidateDurableCatalog,
 } from './runtime-model-catalog-cache';
 
 const dirs: string[] = [];
@@ -126,5 +127,29 @@ describe('durable runtime model catalog cache', () => {
 
     const restarted = createRuntimeModelCatalogCache(file, () => clock);
     expect(restarted.read(KEY, RUNTIME_MODEL_CATALOG_FRESH_MS)?.models).toEqual(models);
+  });
+
+  it('does not trigger background forceRefresh in a new Sidecar when disk entry is still fresh', () => {
+    const storedAt = 100_000;
+    // Fresh Sidecar has in-process lastRevalidatedAt = 0; disk entry stored 5s ago must NOT trigger revalidation.
+    expect(shouldRevalidateDurableCatalog({
+      storedAt,
+      lastRevalidatedAt: 0,
+      now: storedAt + 5_000,
+    })).toBe(false);
+
+    // Exactly at fresh window boundary: triggers one background SWR revalidation.
+    expect(shouldRevalidateDurableCatalog({
+      storedAt,
+      lastRevalidatedAt: 0,
+      now: storedAt + RUNTIME_MODEL_CATALOG_FRESH_MS,
+    })).toBe(true);
+
+    // Once this process records a revalidation attempt, it throttles subsequent requests.
+    expect(shouldRevalidateDurableCatalog({
+      storedAt,
+      lastRevalidatedAt: storedAt + RUNTIME_MODEL_CATALOG_FRESH_MS,
+      now: storedAt + RUNTIME_MODEL_CATALOG_FRESH_MS + 1_000,
+    })).toBe(false);
   });
 });

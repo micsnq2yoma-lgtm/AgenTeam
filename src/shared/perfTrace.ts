@@ -26,6 +26,8 @@ export type PerfTraceDetail = Record<string, string | number | boolean | null | 
 export interface PerfTraceEvent {
     trace: PerfTraceName;
     phase: string;
+    appVersion?: string;
+    pid?: number;
     durationMs?: number;
     sessionId?: string;
     tabId?: string;
@@ -49,6 +51,11 @@ export const RENDERER_PERF_PHASE = {
     streamCommit: 'stream_commit',
     tabCacheHit: 'tab_cache_hit',
     tabCacheMiss: 'tab_cache_miss',
+    historyRowsVisible: 'history_rows_visible',
+    historyResponseDecoded: 'history_response_decoded',
+    historyPageRequested: 'history_page_requested',
+    longTaskWindow: 'longtask_window',
+    eventTimingWindow: 'event_timing_window',
 } as const;
 
 /**
@@ -58,6 +65,8 @@ export const RENDERER_PERF_PHASE = {
  */
 export function formatPerfLine(e: PerfTraceEvent): string {
     const parts = [`trace=${e.trace}`, `phase=${e.phase}`];
+    if (e.appVersion) parts.push(`appVersion=${e.appVersion}`);
+    if (e.pid !== undefined && e.pid !== null) parts.push(`pid=${e.pid}`);
     if (e.durationMs !== undefined && e.durationMs !== null) parts.push(`durationMs=${e.durationMs}`);
     if (e.status) parts.push(`status=${e.status}`);
     if (e.tabId) parts.push(`tabId=${e.tabId}`);
