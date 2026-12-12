@@ -686,14 +686,14 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       },
     });
 
-    const savedMetas: Array<Record<string, unknown>> = [];
+    const savedMetaIds: string[] = [];
     const deps = {
       homeDir,
       callerSessionId: 'caller-leader',
       sourceKind: 'internal-session' as const,
       resolveRegistry: vi.fn(async () => dirtyTeamRegistry),
-      saveMetadata: vi.fn(async (meta: Record<string, unknown>) => {
-        savedMetas.push(meta);
+      saveMetadata: vi.fn(async (meta: { id: string }) => {
+        savedMetaIds.push(meta.id);
       }),
     };
 

@@ -263,7 +263,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
         }
       : {
           permissionMode: mode as AgentConfig['permissionMode'],
-          ...(agent?.runtimeConfig?.permissionMode ? { runtimeConfigPatch: { permissionMode: null } } : {}),
+          ...(agent?.runtimeConfig?.permissionMode ? { runtimeConfigPatch: { permissionMode: undefined } } : {}),
         };
     void saveAgentConfig(patch).catch(() => toast.warning(tChat('shell.toasts.configPartiallySaved')));
     setOpenPopup(null);
