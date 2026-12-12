@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +19,7 @@ import {
   handleTeamShow,
 } from './admin-handlers';
 import {
+  assertUniqueEmployeeNameForSessionRename,
   DuplicateEmployeeNameError,
   findEmployeeBySessionId,
   getEmployeeById,
@@ -567,5 +568,107 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     const second = await handleEmployeeRemove({ employeeId: 'emp-rm' }, { homeDir });
     expect(second.success).toBe(false);
     expect(second.code).toBe('EMPLOYEE_DELETED');
+  });
+
+  it('allows renaming continuation tail back to original name after rebind or with folded predecessor ghost, while rejecting real same-team duplicate', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-continuation-rename-'));
+    tempDirs.push(homeDir);
+    const now = '2026-12-12T10:00:00.000Z';
+
+    // Case A: After rebind, activeSessionId is sess-2 and sess-1 is archived.
+    upsertEmployee(
+      {
+        id: 'emp-gpt',
+        teamAgentId: 'team-advisory',
+        name: 'GPT 高级顾问',
+        activeSessionId: 'sess-2',
+        archivedSessionIds: ['sess-1'],
+        createdAt: now,
+        updatedAt: now,
+      },
+      { homeDir },
+    );
+    upsertEmployee(
+      {
+        id: 'emp-peer',
+        teamAgentId: 'team-advisory',
+        name: 'Claude 资深架构师',
+        activeSessionId: 'sess-peer',
+        archivedSessionIds: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+      { homeDir },
+    );
+
+    expect(() =>
+      assertUniqueEmployeeNameForSessionRename('sess-2', 'GPT 高级顾问', { homeDir }),
+    ).not.toThrow();
+    const syncedSelf = syncEmployeeNameForSession('sess-2', 'GPT 高级顾问', {
+      homeDir,
+      mode: 'user',
+    });
+    expect(syncedSelf?.name).toBe('GPT 高级顾问');
+
+    // Colliding with another real visible teammate still throws DuplicateEmployeeNameError (409).
+    expect(() =>
+      assertUniqueEmployeeNameForSessionRename('sess-2', 'Claude 资深架构师', { homeDir }),
+    ).toThrow(DuplicateEmployeeNameError);
+
+    // Case B: Even if a legacy folded predecessor ghost record still exists in employees.json,
+    // sessions.json marks sess-legacy-1 as continued by sess-legacy-2, so renaming sess-legacy-2
+    // back to the original name must succeed without 409 deadlock.
+    writeFileSync(
+      join(homeDir, 'sessions.json'),
+      JSON.stringify([
+        {
+          id: 'sess-legacy-1',
+          agentId: 'team-advisory',
+          title: '历史顾问',
+          lastActiveAt: now,
+        },
+        {
+          id: 'sess-legacy-2',
+          agentId: 'team-advisory',
+          title: '历史顾问 (2)',
+          continuationOf: { sessionId: 'sess-legacy-1', at: now },
+          lastActiveAt: now,
+        },
+      ]),
+      'utf8',
+    );
+    upsertEmployee(
+      {
+        id: 'emp-legacy-1',
+        teamAgentId: 'team-advisory',
+        name: '历史顾问',
+        activeSessionId: 'sess-legacy-1',
+        archivedSessionIds: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+      { homeDir },
+    );
+    upsertEmployee(
+      {
+        id: 'sess-legacy-2',
+        teamAgentId: 'team-advisory',
+        name: '历史顾问 (2)',
+        activeSessionId: 'sess-legacy-2',
+        archivedSessionIds: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+      { homeDir },
+    );
+
+    expect(() =>
+      assertUniqueEmployeeNameForSessionRename('sess-legacy-2', '历史顾问', { homeDir }),
+    ).not.toThrow();
+    const renamedTail = syncEmployeeNameForSession('sess-legacy-2', '历史顾问', {
+      homeDir,
+      mode: 'user',
+    });
+    expect(renamedTail?.name).toBe('历史顾问');
   });
 });

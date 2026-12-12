@@ -144,6 +144,7 @@ import { recordGet } from '@/api/taskCenter';
 import { createSession, ensureMeetingSession, getSessionDetails, getSessions, updateSession } from '@/api/sessionClient';
 import { collectContinuationChainIds } from '../shared/sessionContinuation';
 import { listEmployees, updateEmployee } from '@/config/services/employeeService';
+import { rebindEmployeeForContinuationSession } from '@/features/chat/providerSwitchContinuation';
 import { dismissTopmost } from '@/utils/closeLayer';
 import { dispatchAppShortcut } from '@/utils/appShortcuts';
 import { handleSelectAllKeydown } from '@/utils/selectAllRouter';
@@ -2735,6 +2736,10 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           await releaseTabSession(targetSessionId, tabId).catch(() => {});
           return false;
         }
+        // Rebind any employee bound to the source session before switching the Tab
+        // so Chat's mount-time `refreshEmployees()` sees the rebound owner instead
+        // of triggering duplicate `(2)` promotion.
+        await rebindEmployeeForContinuationSession(sourceSessionId, targetSessionId);
         await stopSseProxy(tabId);
         // A persisted target enters TabProvider's REST restore lifecycle.
         tabWorkspaceController.update(tabId, 'chat', (tab) => ({

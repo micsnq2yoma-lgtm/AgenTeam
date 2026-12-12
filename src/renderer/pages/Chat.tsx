@@ -33,6 +33,11 @@ import {
   type AsyncQuestionReply,
 } from '../../shared/asyncUserQuestions';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
+import {
+  ContinuationOpenError,
+  resolveProviderSwitchDialogPresentation,
+  resolveProviderSwitchErrorToastKey,
+} from '@/features/chat/providerSwitchContinuation';
 import type { FilePreviewHandle } from '@/components/FilePreviewModal';
 import {
   WarningIcon,
@@ -5542,10 +5547,12 @@ export default function Chat({
     model?: string;
   } | null>(null);
 
-  // Only a materialized Session with history has a transcript worth handing off.
+  // Only a materialized Session with history and an active Tab continuation owner
+  // has a transcript worth handing off in place.
   const canKeepProviderContext =
     !!sessionId &&
     !isPendingSessionId(sessionId) &&
+    !!onContinueSessionInTab &&
     (historyMessages.length > 0 || effectiveStreamingMessageId !== null);
 
   const providerSwitchDialogCopy = useMemo(() => {
@@ -5690,7 +5697,7 @@ export default function Chat({
           // An unopened continuation would fold its source out of every list.
           const { deleteSession } = await import('@/api/sessionClient');
           await deleteSession(session.id);
-          throw new Error('Continuation failed to open in this Tab');
+          throw new ContinuationOpenError();
         }
         return session.id;
       }
@@ -5754,9 +5761,13 @@ export default function Chat({
       } catch (err) {
         console.error('[chat] Failed to create cross-runtime CLI session:', err);
         toastRef.current.error(
-          targetOpened
-            ? t('shell.toasts.providerSwitchChannelTransferFailed')
-            : t('shell.toasts.createNewSessionFailed'),
+          t(
+            resolveProviderSwitchErrorToastKey({
+              err,
+              targetOpened,
+              continuationRequested: Boolean(continuationSourceId),
+            }),
+          ),
         );
       }
       return;
@@ -5892,9 +5903,13 @@ export default function Chat({
     } catch (err) {
       console.error('[chat] Failed to create cross-provider session:', err);
       toastRef.current.error(
-        targetOpened
-          ? t('shell.toasts.providerSwitchChannelTransferFailed')
-          : t('shell.toasts.createNewSessionFailed'),
+        t(
+          resolveProviderSwitchErrorToastKey({
+            err,
+            targetOpened,
+            continuationRequested: Boolean(continuationSourceId),
+          }),
+        ),
       );
     }
   }, [
@@ -8291,37 +8306,27 @@ export default function Chat({
 
       {/* Provider / Model History-Boundary Confirm Dialog */}
       {unconfirmedRetry && <ConfirmDialog title={t('discussionRecovery.resend')} message={t('discussionRecovery.resendConfirm')} disableEnterShortcut onCancel={() => setUnconfirmedRetry(null)} onConfirm={() => { const message = unconfirmedRetry; setUnconfirmedRetry(null); resendFailedMessage(message); }} />}
-      {pendingProviderSwitch && (
-        <ConfirmDialog
-          title={
-            providerSwitchDialogCopy?.title ??
-            t('shell.providerSwitch.newSessionTitle')
-          }
-          message={
-            (providerSwitchDialogCopy?.message ?? t('shell.providerSwitch.defaultMessage'))
-            + (canKeepProviderContext ? `\n\n${t('shell.providerSwitch.keepContextHint')}` : '')
-            + (surfaces.channel ? `\n\n${t('shell.providerSwitch.channelTransferNotice')}` : '')
-          }
-          // Keeping context is the primary (Enter) action when there is history
-          // to hand off; a blank session stays available as the secondary action.
-          confirmText={
-            canKeepProviderContext
-              ? t('shell.providerSwitch.keepContext')
-              : (providerSwitchDialogCopy?.confirmText ??
-                t('shell.providerSwitch.createNewSession'))
-          }
-          cancelText={t('shell.common.cancel')}
-          secondaryText={
-            canKeepProviderContext
-              ? (providerSwitchDialogCopy?.confirmText ??
-                t('shell.providerSwitch.startBlank'))
-              : undefined
-          }
-          onSecondary={canKeepProviderContext ? () => void confirmProviderSwitch(false) : undefined}
-          onConfirm={() => void confirmProviderSwitch(canKeepProviderContext)}
-          onCancel={() => setPendingProviderSwitch(null)}
-        />
-      )}
+      {pendingProviderSwitch && (() => {
+        const dialog = resolveProviderSwitchDialogPresentation(t, {
+          copy: providerSwitchDialogCopy,
+          canKeepProviderContext,
+          hasChannelSurface: Boolean(surfaces.channel),
+        });
+        return (
+          <ConfirmDialog
+            title={dialog.title}
+            message={dialog.message}
+            // Keeping context is the primary (Enter) action when there is history
+            // to hand off; a blank session stays available as the secondary action.
+            confirmText={dialog.confirmText}
+            cancelText={t('shell.common.cancel')}
+            secondaryText={dialog.secondaryText}
+            onSecondary={canKeepProviderContext ? () => void confirmProviderSwitch(false) : undefined}
+            onConfirm={() => void confirmProviderSwitch(canKeepProviderContext)}
+            onCancel={() => setPendingProviderSwitch(null)}
+          />
+        );
+      })()}
 
       {/* Time Rewind Confirm Dialog */}
       {rewindTarget && (

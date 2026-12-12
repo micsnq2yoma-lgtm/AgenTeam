@@ -19,6 +19,7 @@ import {
   formatDuplicateEmployeeNameError,
   normalizeEmployeeNameKey,
 } from '../../shared/employeeName';
+import { collectContinuedSessionIds, normalizeContinuationOf } from '../../shared/sessionContinuation';
 
 export class DuplicateEmployeeNameError extends Error {
   readonly code = EMPLOYEE_NAME_DUPLICATE_CODE;
@@ -437,6 +438,27 @@ export function assertUniqueEmployeeNameInTeam(
   }
 }
 
+function readContinuedSessionIds(options?: EmployeeStoreOptions): Set<string> {
+  const sessionsPath = join(resolveAgenTeamHomeDir(options?.homeDir), 'sessions.json');
+  if (!existsSync(sessionsPath)) return new Set();
+  try {
+    const raw = readFileSync(sessionsPath, 'utf8').replace(/^\uFEFF/, '');
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    const nodes: { id: string; continuationOf?: ReturnType<typeof normalizeContinuationOf> }[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as Record<string, unknown>;
+      const id = typeof record.id === 'string' ? record.id.trim() : '';
+      if (!id) continue;
+      nodes.push({ id, continuationOf: normalizeContinuationOf(record.continuationOf) });
+    }
+    return collectContinuedSessionIds(nodes);
+  } catch {
+    return new Set();
+  }
+}
+
 export function assertUniqueEmployeeNameForSessionRename(
   sessionId: string,
   candidateName: string,
@@ -448,8 +470,12 @@ export function assertUniqueEmployeeNameForSessionRename(
   const employees = readEmployees(options);
   const current = employees.find((item) => item.activeSessionId === sid);
   if (!current) return null;
+  const continuedSessionIds = readContinuedSessionIds(options);
+  const visiblePeers = continuedSessionIds.size > 0
+    ? employees.filter((item) => item.id === current.id || !continuedSessionIds.has(item.activeSessionId))
+    : employees;
   const duplicate = findDuplicateEmployeeInTeam(
-    employees,
+    visiblePeers,
     current.teamAgentId,
     trimmedName,
     current.id,
@@ -601,10 +627,15 @@ export function syncEmployeeNameForSession(
     if (!isReplaceable) return null;
   }
 
+  const continuedSessionIds = readContinuedSessionIds(options);
+  const visiblePeers = continuedSessionIds.size > 0
+    ? employees.filter((item) => item.id === current.id || !continuedSessionIds.has(item.activeSessionId))
+    : employees;
+
   let resolvedName = trimmedName;
   if (isAutoMode) {
     const usedKeys = new Set<string>();
-    for (const emp of employees) {
+    for (const emp of visiblePeers) {
       if (emp.teamAgentId === current.teamAgentId && emp.id !== current.id) {
         usedKeys.add(normalizeEmployeeNameKey(emp.name));
       }
@@ -612,7 +643,7 @@ export function syncEmployeeNameForSession(
     resolvedName = allocateUniqueEmployeeName(trimmedName, usedKeys);
   } else {
     const duplicate = findDuplicateEmployeeInTeam(
-      employees,
+      visiblePeers,
       current.teamAgentId,
       trimmedName,
       current.id,
