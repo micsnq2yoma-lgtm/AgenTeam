@@ -51,6 +51,7 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import { DispatchTaskDialog } from '@/components/task-center/DispatchTaskDialog';
 import CustomTitleBar from '@/components/CustomTitleBar';
 import GlobalSidebar from '@/components/global-sidebar/GlobalSidebar';
+import { FloatingAssistant } from '@/components/FloatingAssistant';
 import {
   createSessionDraftKey,
   deleteComposerDraft,
@@ -4526,8 +4527,20 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         let providerExecutionIdentity:
           | RuntimeBackedProviderIdentity
           | undefined;
-        if (providerId && helperUsesProductProvider) {
-          const provider = helperProviders.find((p) => p.id === providerId);
+        let systemCliRuntime: 'antigravity' | undefined;
+        let systemCliModel: string | undefined;
+
+        if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+          // Explicit Antigravity selection: launch directly on external
+          // `antigravity` runtime without attaching any builtin provider route/env.
+          systemCliRuntime = 'antigravity';
+          systemCliModel = model || helperAgent?.model;
+        } else if (providerId) {
+          const allBuiltinProviders = projectProvidersForRuntime(
+            appProvidersRef.current,
+            'builtin',
+          );
+          const provider = allBuiltinProviders.find((p) => p.id === providerId);
           if (
             provider &&
             isProviderAvailable(
@@ -4546,8 +4559,12 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
               builtinSelection = pairBuiltinSelection(provider, model);
             }
           }
+        } else if (helperRuntime === 'antigravity') {
+          systemCliRuntime = 'antigravity';
+          systemCliModel = model || helperAgent?.model;
         }
         if (
+          !systemCliRuntime &&
           helperUsesProductProvider &&
           !builtinSelection &&
           !providerExecutionIdentity
@@ -4586,8 +4603,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           ...(helperPermissionMode
             ? { permissionMode: helperPermissionMode }
             : {}),
-          ...(builtinSelection ? { builtinSelection } : {}),
-          ...(providerExecutionIdentity
+          ...(systemCliRuntime
+            ? {
+                systemCliRuntime,
+                ...(systemCliModel ? { runtimeModel: systemCliModel } : {}),
+              }
+            : {}),
+          ...(!systemCliRuntime && builtinSelection ? { builtinSelection } : {}),
+          ...(!systemCliRuntime && providerExecutionIdentity
             ? {
                 providerExecutionIdentity,
                 runtimeModel: providerExecutionIdentity.model,
@@ -5344,6 +5367,10 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
               onCancel={dismissPendingUpdate}
             />
           )}
+
+          <FloatingAssistant
+            onNavigateToProviders={() => handleOpenSettings('providers')}
+          />
 
         </div>
       </LinkContextMenuProvider>
