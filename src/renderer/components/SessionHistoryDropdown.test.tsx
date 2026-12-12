@@ -167,17 +167,17 @@ describe('SessionHistoryDropdown row actions', () => {
         expect(screen.getByRole('button', { name: '更多操作' })).toBeInTheDocument();
 
         // The low-frequency actions are NOT on the row until 更多 is opened.
-        expect(screen.queryByText('收藏任务')).toBeNull();
+        expect(screen.queryByText('收藏智能体')).toBeNull();
         expect(screen.queryByText('导出为 md 文件')).toBeNull();
         expect(screen.queryByText('查看统计')).toBeNull();
-        expect(screen.queryByText('删除任务')).toBeNull();
+        expect(screen.queryByText('删除智能体')).toBeNull();
 
         fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
 
-        expect(screen.getByText('收藏任务')).toBeInTheDocument();
+        expect(screen.getByText('收藏智能体')).toBeInTheDocument();
         expect(screen.getByText('导出为 md 文件')).toBeInTheDocument();
         expect(screen.getByText('查看统计')).toBeInTheDocument();
-        expect(screen.getByText('删除任务')).toBeInTheDocument();
+        expect(screen.getByText('删除智能体')).toBeInTheDocument();
     });
 
     it('opens a session in a new tab and closes the dropdown', async () => {
@@ -205,7 +205,7 @@ describe('SessionHistoryDropdown row actions', () => {
         await screen.findByText('My session');
 
         fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
-        fireEvent.click(screen.getByText('收藏任务'));
+        fireEvent.click(screen.getByText('收藏智能体'));
 
         await waitFor(() => {
             expect(mocks.updateSession).toHaveBeenCalledWith(SESSION.id, { favorite: true });
@@ -218,7 +218,7 @@ describe('SessionHistoryDropdown row actions', () => {
         await screen.findByText('My session');
 
         fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
-        fireEvent.click(screen.getByText('删除任务'));
+        fireEvent.click(screen.getByText('删除智能体'));
         fireEvent.click(screen.getByRole('button', { name: '删除' }));
 
         await waitFor(() => {
