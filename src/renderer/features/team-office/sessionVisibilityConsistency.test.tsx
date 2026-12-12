@@ -171,7 +171,6 @@ function buildSidebarProps(): ComponentProps<typeof GlobalSidebar> {
     onNewTab: vi.fn(),
     onOpenTaskCenter: vi.fn(),
     onOpenTeamOffice: vi.fn(),
-    onCreateTask: vi.fn(),
     onOpenCapabilities: vi.fn(),
     onOpenSettings: vi.fn(),
     onOpenBots: vi.fn(),

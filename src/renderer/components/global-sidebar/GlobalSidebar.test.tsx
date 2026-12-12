@@ -221,7 +221,6 @@ function sidebar(overrides: Partial<SidebarProps> = {}) {
       activeWorkspacePath={null}
       onNewTab={vi.fn()}
       onOpenTaskCenter={vi.fn()}
-      onCreateTask={vi.fn()}
       onOpenCapabilities={vi.fn()}
       onOpenSettings={vi.fn()}
       onOpenWorkspace={vi.fn(async () => true)}
@@ -666,7 +665,6 @@ describe('GlobalSidebar rail flyout', () => {
     const onOpenMeeting = vi.fn();
     const onOpenTaskCenter = vi.fn();
     const onOpenKnowledge = vi.fn();
-    const onCreateTask = vi.fn();
     const onOpenTeamOffice = vi.fn();
 
     const { container, rerender } = renderSidebar({
@@ -674,7 +672,6 @@ describe('GlobalSidebar rail flyout', () => {
       onOpenMeeting,
       onOpenTaskCenter,
       onOpenKnowledge,
-      onCreateTask,
       onOpenTeamOffice,
     });
 
@@ -699,7 +696,6 @@ describe('GlobalSidebar rail flyout', () => {
     expect(
       within(cardsGrid).queryByRole('button', { name: String(i18n.t('app:globalSidebar.createTask')) }),
     ).toBeNull();
-    expect(onCreateTask).not.toHaveBeenCalled();
 
     const knowledgeCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) });
     expect(knowledgeCard).toHaveClass('global-sidebar-nav-card');
@@ -712,7 +708,6 @@ describe('GlobalSidebar rail flyout', () => {
       onOpenMeeting,
       onOpenTaskCenter,
       onOpenKnowledge,
-      onCreateTask,
     }));
     expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) }))
       .toHaveAttribute('aria-current', 'page');
@@ -723,7 +718,6 @@ describe('GlobalSidebar rail flyout', () => {
       onOpenMeeting,
       onOpenTaskCenter,
       onOpenKnowledge,
-      onCreateTask,
     }));
     expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) }))
       .toHaveAttribute('aria-current', 'page');
