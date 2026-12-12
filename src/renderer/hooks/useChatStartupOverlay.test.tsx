@@ -61,6 +61,27 @@ describe('Chat startup handoff', () => {
     expect(result.current.showStartupOverlay).toBe(false);
   });
 
+  it('dismisses overlay immediately when cold read-only history preview is ready without SSE connection', () => {
+    const { result, rerender } = renderHook(useChatStartupOverlay, {
+      initialProps: {
+        ...base,
+        hasInitialMessage: false,
+        isConnected: false,
+        isColdHistoryReady: false,
+        isSessionLoading: true,
+      },
+    });
+    expect(result.current.showStartupOverlay).toBe(true);
+    rerender({
+      ...base,
+      hasInitialMessage: false,
+      isConnected: false,
+      isColdHistoryReady: true,
+      isSessionLoading: false,
+    });
+    expect(result.current.showStartupOverlay).toBe(false);
+  });
+
   it.each(['error', 'interaction'] as const)('reveals a pending %s without requiring a query row', reason => {
     const { result, rerender } = renderHook(useChatStartupOverlay, { initialProps: base });
     rerender({ ...base, agentError: reason === 'error' ? 'send failed' : null,

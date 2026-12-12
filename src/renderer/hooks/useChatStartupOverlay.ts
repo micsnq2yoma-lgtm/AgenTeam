@@ -6,6 +6,7 @@ export function useChatStartupOverlay({
   hasInitialMessage,
   initialClientRequestId,
   isConnected,
+  isColdHistoryReady = false,
   isSessionLoading,
   agentError,
   startupError,
@@ -14,6 +15,7 @@ export function useChatStartupOverlay({
   hasInitialMessage: boolean;
   initialClientRequestId?: string;
   isConnected: boolean;
+  isColdHistoryReady?: boolean;
   isSessionLoading: boolean;
   agentError: string | null;
   startupError?: string | null;
@@ -35,9 +37,9 @@ export function useChatStartupOverlay({
   // Derive these one-way transitions from the current projection before paint,
   // rather than committing a stale shell and then correcting it in an effect.
   // Errors/human decisions must be reachable even without a query row; empty
-  // entries have no launch request to wait for.
+  // entries and cold read-only history previews have no launch request to wait for.
   if (showStartupOverlay && (agentError || startupError || hasPendingInteraction ||
-    (!hasInitialMessage && isConnected && !isSessionLoading))) {
+    (!hasInitialMessage && (isConnected || isColdHistoryReady) && !isSessionLoading))) {
     setShowStartupOverlay(false);
   }
 

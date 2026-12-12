@@ -5,6 +5,8 @@ import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SseEventMetadata } from '@/api/SseConnection';
+import { useChatStartupOverlay } from '@/hooks/useChatStartupOverlay';
+import { useProjectCapabilities } from '@/hooks/useProjectCapabilities';
 import {
   useTabCoreState,
   useTabStreamingMessage,
@@ -457,5 +459,116 @@ describe('TabProvider ISS-016 P1-1 (A1) & P1-2 integration', () => {
       expect(screen.getByTestId('stream-id').textContent).toBe('asst-hidden-1');
       expect(screen.getByTestId('leaf-content').textContent).toBe('First Second Third');
     });
+  });
+
+  it('hides startup overlay immediately on cold history preview and defers skills/agents apiGet until Session Sidecar connects', async () => {
+    tauriMocks.globalSidecarFetch.mockResolvedValue(
+      jsonRes({
+        success: true,
+        session: {
+          id: 'cold-overlay-1',
+          title: 'Cold Overlay Session',
+          runtime: 'builtin',
+          transcriptFormat: 2,
+          snapshotRevision: 3,
+          hasMoreBefore: false,
+          messages: [
+            { id: 'm1', role: 'user', content: 'Hello', timestamp: '2026-12-12T00:00:00.000Z' },
+          ],
+        },
+      }),
+    );
+
+    tauriMocks.sessionSidecarFetch.mockImplementation(async (_sid, _owner, path: string) => {
+      if (path === '/api/project-capabilities') {
+        return jsonRes({
+          success: true,
+          skills: [{ name: 'demo-skill', description: 'demo', scope: 'project', folderName: 'demo-skill', enabled: true }],
+          commands: [],
+        });
+      }
+      if (path === '/api/agents/enabled') {
+        return jsonRes({ success: true, agents: { reviewer: { description: 'Review', prompt: '...' } } });
+      }
+      return jsonRes({ success: true });
+    });
+
+    const onEnsureSessionSidecar = vi.fn(async () => true);
+
+    function ColdChatOverlayProbe() {
+      const {
+        isConnected,
+        isSessionLoading,
+        isColdReadOnlyPreview = false,
+        apiGet,
+      } = useTabCoreState();
+      const { showStartupOverlay } = useChatStartupOverlay({
+        hasInitialMessage: false,
+        isConnected,
+        isColdHistoryReady: isColdReadOnlyPreview,
+        isSessionLoading,
+        agentError: null,
+        hasPendingInteraction: false,
+      });
+      const { enabledSkills, loadSkillsAndCommands } = useProjectCapabilities(apiGet);
+
+      useEffect(() => {
+        if (!isConnected) return;
+        void apiGet('/api/agents/enabled');
+        void loadSkillsAndCommands();
+      }, [isConnected, apiGet, loadSkillsAndCommands]);
+
+      return (
+        <div>
+          <div data-testid="overlay-visible">{String(showStartupOverlay || isSessionLoading)}</div>
+          <div data-testid="cold-preview">{String(isColdReadOnlyPreview)}</div>
+          <div data-testid="skills-count">{enabledSkills.length}</div>
+        </div>
+      );
+    }
+
+    const view = render(
+      <TabProvider
+        tabId="tab-cold-overlay"
+        agentDir="/tmp/workspace"
+        sessionId="cold-overlay-1"
+        sidecarConfigDisposition="push"
+        coldReadOnly={true}
+        onEnsureSessionSidecar={onEnsureSessionSidecar}
+        claimSessionOpeningTransition={() => () => {}}
+      >
+        <ColdChatOverlayProbe />
+      </TabProvider>,
+    );
+
+    // 1. Cold history preview arrives via Global Sidecar: overlay hides immediately with 0 Session Sidecar calls
+    await waitFor(() => {
+      expect(screen.getByTestId('cold-preview').textContent).toBe('true');
+      expect(screen.getByTestId('overlay-visible').textContent).toBe('false');
+    });
+    expect(tauriMocks.sessionSidecarFetch).not.toHaveBeenCalled();
+    expect(onEnsureSessionSidecar).not.toHaveBeenCalled();
+
+    // 2. Simulate lazy Session Sidecar materialization (coldReadOnly flips false -> SSE connects)
+    view.rerender(
+      <TabProvider
+        tabId="tab-cold-overlay"
+        agentDir="/tmp/workspace"
+        sessionId="cold-overlay-1"
+        sidecarConfigDisposition="push"
+        coldReadOnly={false}
+        onEnsureSessionSidecar={onEnsureSessionSidecar}
+        claimSessionOpeningTransition={() => () => {}}
+      >
+        <ColdChatOverlayProbe />
+      </TabProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('skills-count').textContent).toBe('1');
+    });
+    const calledPaths = tauriMocks.sessionSidecarFetch.mock.calls.map((call) => call[2]);
+    expect(calledPaths).toContain('/api/project-capabilities');
+    expect(calledPaths).toContain('/api/agents/enabled');
   });
 });
