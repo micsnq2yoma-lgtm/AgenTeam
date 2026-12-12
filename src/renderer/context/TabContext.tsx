@@ -224,6 +224,11 @@ export interface TabContextValue extends TabState {
      * and composer draft intact. Any send or Sidecar write wakes it transparently.
      */
     isSidecarHibernated?: boolean;
+    /**
+     * True when a cold-opened persisted session has rendered its tail history
+     * from the Global Sidecar without starting a dedicated Session Sidecar yet.
+     */
+    isColdReadOnlyPreview?: boolean;
 
     // Chat actions
     sendMessage: (text: string, images?: ImageAttachment[], permissionMode?: PermissionMode, model?: string, providerEnv?: ChatProviderEnv, isCron?: boolean, reasoningEffort?: string, providerRoute?: ProviderRoute, requiredSystemSkill?: ProductSystemSkillRequirement, asyncQuestionReply?: AsyncQuestionReply, agentMentions?: import("../../shared/agentMentions").AgentMentionSnapshot[], primaryContext?: import("../../shared/agentMentions").DesktopPrimaryContext, retryFailedMessageId?: string, clientRequestId?: string, onSubmitted?: () => void) => Promise<boolean>;

@@ -839,6 +839,7 @@ export default function Chat({
     forceExecuteQueuedMessage,
     isConnected,
     isSidecarHibernated,
+    isColdReadOnlyPreview = false,
   } = useTabCoreState();
   const effectiveStreamingMessageId = tabStreamingMessageId ?? streamingMessage?.id ?? null;
   const sessionMetaRef = useRef(sessionMeta);
@@ -1690,6 +1691,7 @@ export default function Chat({
     initialClientRequestId: initialMessage?.clientRequestId,
     startupError,
     isConnected,
+    isColdHistoryReady: isColdReadOnlyPreview,
     isSessionLoading,
     agentError,
     hasPendingInteraction: Boolean(
@@ -3408,11 +3410,15 @@ export default function Chat({
     [apiPost, t],
   );
 
-  // Load capabilities on mount and when workspace config changes (e.g. skill copied, settings saved)
+  // Load capabilities once the Session Sidecar is connected and whenever workspace config changes
+  // (e.g. skill copied, settings saved). Cold read-only history previews intentionally do not
+  // spawn a Session Sidecar on mount, so deferring until `isConnected` avoids 33s proxy timeouts.
   useEffect(() => {
+    if (!isConnected) return;
     loadAndSyncAgents();
     loadSkillsAndCommands();
   }, [
+    isConnected,
     currentAgent?.capabilitySelection,
     loadAndSyncAgents,
     loadSkillsAndCommands,
@@ -4346,7 +4352,7 @@ export default function Chat({
   const onSidecarConfigAdoptedRef = useRef(onSidecarConfigAdopted);
   onSidecarConfigAdoptedRef.current = onSidecarConfigAdopted;
   useEffect(() => {
-    if (!isAdopt) return;
+    if (!isAdopt || !isConnected) return;
     // Capture the session this adoption is for; after the await, sessionId may
     // have advanced (user switched again), and we must not record adoption
     // ownership for a session whose live config we never actually read.
@@ -4483,8 +4489,8 @@ export default function Chat({
     };
 
     adoptConfig();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-time adoption when disposition becomes 'adopt'
-  }, [isAdopt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-time adoption when disposition becomes 'adopt' and sidecar is connected
+  }, [isAdopt, isConnected]);
 
   const chatScrollModel = useChatScrollModel({
     historyMessages,
@@ -5410,13 +5416,13 @@ export default function Chat({
     answered: acceptedAsyncQuestionReplies(historyMessages),
     answeredContent: acceptedAsyncQuestionAnswers(historyMessages),
     queued: queuedMessages.flatMap(message => message.asyncQuestionReply ? [message.asyncQuestionReply] : []),
-    disabled: isSessionLoading || (!isConnected && !isSidecarHibernated) || sessionState === 'stopping',
+    disabled: isSessionLoading || (!isConnected && !isSidecarHibernated && !isColdReadOnlyPreview) || sessionState === 'stopping',
     onReply: async (reply, text) => (await handleSendMessageRef.current(text, undefined, undefined, undefined, undefined, reply)) === true,
     onCompose: (reply, title) => {
       setQuestionDraft({ sessionId, reply, title });
       inputRef.current?.focus();
     },
-  }), [historyMessages, queuedMessages, isSessionLoading, isConnected, isSidecarHibernated, sessionState, sessionId, setQuestionDraft]);
+  }), [historyMessages, queuedMessages, isSessionLoading, isConnected, isSidecarHibernated, isColdReadOnlyPreview, sessionState, sessionId, setQuestionDraft]);
 
   // Triggered from the SystemPromptsPanel empty state ("智能生成" card). Closes the
   // workspace settings overlay and dispatches `/init` to the current Tab so the user
