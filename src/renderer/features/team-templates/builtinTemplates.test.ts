@@ -413,4 +413,61 @@ describe('templateProvisioner Antigravity & CLI target persistence and session i
       }
     }
   });
+
+  it('embeds the three-round full-scope double-blind roundtable workflow across all advisory-team modes and locales', () => {
+    const advisory = getBuiltinTeamTemplate('advisory-team');
+    for (const mode of TEMPLATE_DOMAIN_MODES) {
+      const prompts = getTemplateModePrompts(advisory, mode);
+      const teamZh = prompts.teamMd['zh-CN'];
+      const teamEn = prompts.teamMd['en-US'];
+      const leadZh = prompts.memberIdentity['advisory-lead']['zh-CN'];
+      const leadEn = prompts.memberIdentity['advisory-lead']['en-US'];
+      const expertZh = prompts.memberIdentity['senior-advisor-1']['zh-CN'];
+      const expertEn = prompts.memberIdentity['senior-advisor-1']['en-US'];
+
+      // TEAM.md & Lead: Round 1/2/3, no slicing, cross-review, lossless assembly, 2N original draft paths.
+      for (const zh of [teamZh, leadZh]) {
+        expect(zh).toContain('Round 1');
+        expect(zh).toContain('Round 2');
+        expect(zh).toContain('Round 3');
+        expect(zh).toContain('三轮全量双盲圆桌');
+        expect(zh).toMatch(/禁局部切片|严禁.*切片/);
+        expect(zh).toContain('交叉');
+        expect(zh).toMatch(/无损.*总装|无损汇编/);
+        expect(zh).toContain('round1');
+        expect(zh).toContain('round2');
+        expect(zh).toContain('2N');
+      }
+
+      for (const en of [teamEn, leadEn]) {
+        expect(en).toContain('Round 1');
+        expect(en).toContain('Round 2');
+        expect(en).toContain('Round 3');
+        expect(en).toMatch(/three-round full-scope double-blind roundtable/i);
+        expect(en).toMatch(/no (topic|module) slicing/i);
+        expect(en).toMatch(/cross-review/i);
+        expect(en).toMatch(/lossless assembly/i);
+        expect(en).toContain('round1');
+        expect(en).toContain('round2');
+        expect(en).toContain('2N');
+      }
+
+      // Senior Advisor: Round 1 double-blind discipline, Round 2 4-part cross-review, tiered compute economy (<= 2).
+      expect(expertZh).toContain('Round 1');
+      expect(expertZh).toContain('Round 2');
+      expect(expertZh).toContain('吸收补盲与自我修正');
+      expect(expertZh).toContain('实证反驳与排雷');
+      expect(expertZh).toContain('收敛后的终态建议');
+      expect(expertZh).toContain('保留实质分歧');
+      expect(expertZh).toMatch(/算力分层.*≤ 2/s);
+
+      expect(expertEn).toContain('Round 1');
+      expect(expertEn).toContain('Round 2');
+      expect(expertEn).toContain('Blind-spot adoption & self-correction');
+      expect(expertEn).toContain('Evidence-backed rebuttal & hazard removal');
+      expect(expertEn).toContain('Converged final recommendation');
+      expect(expertEn).toContain('Remaining substantive trade-offs');
+      expect(expertEn).toMatch(/tiered compute economy.*max 2 concurrent/is);
+    }
+  });
 });
