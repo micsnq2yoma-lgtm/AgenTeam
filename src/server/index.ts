@@ -557,7 +557,10 @@ import {
   isManagedCodexProviderReady,
   managedCodexNotReadyMessage,
 } from './utils/managed-codex-readiness';
-import { buildSessionSnapshotPatchUpdates } from './utils/session-snapshot-patch';
+import {
+  buildSessionSnapshotPatchUpdates,
+  validateSessionPermissionModeForPatch,
+} from './utils/session-snapshot-patch';
 import { validateKnowledgeBindings } from './utils/knowledge-bindings';
 import {
   resolveLastVisibleTurnPreview,
@@ -4401,6 +4404,8 @@ async function main() {
           favorite?: boolean;
           /** Pin/unpin inside the owning workspace's sidebar Session list. */
           pinned?: boolean;
+          runtime?: RuntimeType | null;
+          runtimeSource?: RuntimeSource | null;
           model?: string | null;
           /** #324 — reasoning effort snapshot ('default' | level); null clears. */
           reasoningEffort?: string | null;
@@ -4590,30 +4595,21 @@ async function main() {
                   : undefined;
               })();
           if (typeof payload.permissionMode === 'string') {
-            const requestedPermissionMode = payload.permissionMode.trim();
-            const permissionRuntime = (existingMeta.runtime ??
-              baseSnapshot?.runtime ??
-              'builtin') as RuntimeType;
-            const permissionRuntimeSource =
-              existingMeta.runtimeSource ??
-              existingMeta.providerExecutionIdentity?.runtimeSource ??
-              baseSnapshot?.runtimeSource;
-            if (
-              !isPermissionModeForRuntimeIdentity(
-                requestedPermissionMode,
-                permissionRuntime,
-                permissionRuntimeSource,
-              )
-            ) {
+            const permissionValidation = validateSessionPermissionModeForPatch({
+              existing: existingMeta,
+              payload,
+              baseSnapshot,
+            });
+            if (!permissionValidation.ok) {
               return jsonResponse(
                 {
                   success: false,
-                  error: `Invalid permissionMode '${payload.permissionMode}' for ${permissionRuntimeSource ?? permissionRuntime}.`,
+                  error: permissionValidation.error,
                 },
                 400,
               );
             }
-            payload.permissionMode = requestedPermissionMode;
+            payload.permissionMode = permissionValidation.permissionMode;
           }
           Object.assign(
             updates,

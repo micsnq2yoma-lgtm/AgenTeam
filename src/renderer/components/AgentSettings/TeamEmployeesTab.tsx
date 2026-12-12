@@ -66,6 +66,7 @@ import {
 } from '../../../shared/executionTarget';
 import { isLeaderEmployee } from '../../../shared/leaderEmployee';
 import { isRuntimeBackedProvider, type RuntimeBackedProviderIdentity } from '../../../shared/providerExecution';
+import { mapPermissionModeAcrossRuntimes } from '../../../shared/runtimeBirthFields';
 import { CC_MODELS, type RuntimeSource, type RuntimeType } from '../../../shared/types/runtime';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
 
@@ -145,7 +146,44 @@ function buildDefaultTarget(form: EmployeeFormState): EmployeeDefaultTarget | un
   return Object.keys(target).length > 0 ? target : undefined;
 }
 
-function buildEmployeeSessionTargetPatch(target: EmployeeDefaultTarget | undefined) {
+interface TeamDefaultRuntimeIdentity {
+  runtime: RuntimeType;
+  runtimeSource: RuntimeSource | null;
+}
+
+function resolveEmployeeRuntimeIdentity(
+  target: EmployeeDefaultTarget | undefined,
+  teamDefault?: TeamDefaultRuntimeIdentity | null,
+): { runtime: RuntimeType | null; runtimeSource: RuntimeSource | null } {
+  const rawRuntime = target?.runtime?.trim() ?? '';
+  const rawProviderId = target?.providerId?.trim() ?? '';
+  const model = target?.model?.trim() ?? '';
+  const reasoningEffort = target?.reasoningEffort?.trim() ?? '';
+
+  if (!rawRuntime && !rawProviderId && !model && !reasoningEffort) {
+    return teamDefault
+      ? { runtime: teamDefault.runtime, runtimeSource: teamDefault.runtimeSource }
+      : { runtime: null, runtimeSource: null };
+  }
+  if (rawRuntime === 'antigravity' || rawProviderId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+    return { runtime: 'antigravity', runtimeSource: 'system-cli' };
+  }
+  if (rawRuntime === 'claude-code' || rawProviderId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+    return { runtime: 'claude-code', runtimeSource: 'system-cli' };
+  }
+  if (rawProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+    return { runtime: 'codex', runtimeSource: 'managed-provider' };
+  }
+  if (rawRuntime === 'codex' || rawProviderId === SYSTEM_CODEX_PROVIDER_ID) {
+    return { runtime: 'codex', runtimeSource: 'system-cli' };
+  }
+  return { runtime: 'builtin', runtimeSource: null };
+}
+
+function buildEmployeeSessionTargetPatch(
+  target: EmployeeDefaultTarget | undefined,
+  teamDefault?: TeamDefaultRuntimeIdentity | null,
+) {
   const rawRuntime = target?.runtime?.trim() ?? '';
   const rawProviderId = target?.providerId?.trim() ?? '';
   const model = target?.model?.trim() ?? '';
@@ -153,6 +191,8 @@ function buildEmployeeSessionTargetPatch(target: EmployeeDefaultTarget | undefin
 
   if (!rawRuntime && !rawProviderId && !model && !reasoningEffort) {
     return {
+      runtime: teamDefault ? teamDefault.runtime : null,
+      runtimeSource: teamDefault ? teamDefault.runtimeSource : null,
       activeTarget: null,
       providerId: null,
       model: null,
@@ -161,20 +201,13 @@ function buildEmployeeSessionTargetPatch(target: EmployeeDefaultTarget | undefin
     };
   }
 
-  let sessionRuntime: RuntimeType = 'builtin';
-  let runtimeSource: RuntimeSource | undefined;
+  const resolved = resolveEmployeeRuntimeIdentity(target, teamDefault);
+  const sessionRuntime: RuntimeType = resolved.runtime ?? 'builtin';
+  const runtimeSource: RuntimeSource | undefined = resolved.runtimeSource ?? undefined;
   let sessionProviderId: string | null = null;
   let providerExecutionIdentity: RuntimeBackedProviderIdentity | null = null;
 
-  if (rawRuntime === 'antigravity' || rawProviderId === ANTIGRAVITY_CLI_PROVIDER_ID) {
-    sessionRuntime = 'antigravity';
-    runtimeSource = 'system-cli';
-  } else if (rawRuntime === 'claude-code' || rawProviderId === CLAUDE_CODE_CLI_PROVIDER_ID) {
-    sessionRuntime = 'claude-code';
-    runtimeSource = 'system-cli';
-  } else if (rawProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
-    sessionRuntime = 'codex';
-    runtimeSource = 'managed-provider';
+  if (rawProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
     sessionProviderId = CODEX_SUBSCRIPTION_PROVIDER_ID;
     if (model) {
       providerExecutionIdentity = {
@@ -185,11 +218,7 @@ function buildEmployeeSessionTargetPatch(target: EmployeeDefaultTarget | undefin
         model,
       };
     }
-  } else if (rawRuntime === 'codex' || rawProviderId === SYSTEM_CODEX_PROVIDER_ID) {
-    sessionRuntime = 'codex';
-    runtimeSource = 'system-cli';
-  } else {
-    sessionRuntime = 'builtin';
+  } else if (sessionRuntime === 'builtin') {
     sessionProviderId = rawProviderId || null;
   }
 
@@ -204,12 +233,54 @@ function buildEmployeeSessionTargetPatch(target: EmployeeDefaultTarget | undefin
     : null;
 
   return {
+    runtime: sessionRuntime,
+    runtimeSource: runtimeSource ?? null,
     activeTarget,
     providerId: sessionProviderId,
     model: model || null,
     reasoningEffort: reasoningEffort || 'default',
     providerExecutionIdentity,
   };
+}
+
+function buildSessionPermissionPatch(
+  permissionMode: string,
+  targetRuntime: RuntimeType | null,
+): { permissionMode?: string | null } {
+  const trimmed = permissionMode.trim();
+  if (!trimmed) return { permissionMode: null };
+  const effectiveRuntime: RuntimeType = targetRuntime ?? 'builtin';
+  const mapped = mapPermissionModeAcrossRuntimes(trimmed, effectiveRuntime);
+  return mapped ? { permissionMode: mapped } : {};
+}
+
+function formatEmployeePermissionLabel(
+  mode: string | undefined,
+  t: (key: string) => string,
+): string {
+  const raw = mode?.trim();
+  if (!raw) return '';
+  switch (raw) {
+    case 'plan':
+    case 'suggest':
+      return t('agentSettings.permission.plan');
+    case 'auto':
+    case 'accept-edits':
+    case 'auto-edit':
+    case 'default':
+    case 'acceptEdits':
+      return t('agentSettings.permission.auto');
+    case 'smartAuto':
+      return t('agentSettings.permission.smartAuto');
+    case 'fullAgency':
+    case 'full-auto':
+    case 'dangerously-skip-permissions':
+    case 'bypassPermissions':
+    case 'yolo':
+      return t('agentSettings.permission.fullAgency');
+    default:
+      return raw;
+  }
 }
 
 function formatRuntimeLabel(runtime?: string): string {
@@ -247,6 +318,22 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     () => config?.agents?.find((item) => item.id === teamAgentId) ?? null,
     [config?.agents, teamAgentId],
   );
+  const teamDefaultRuntime = useMemo<TeamDefaultRuntimeIdentity | null>(() => {
+    if (!teamAgent) return null;
+    const runtime = (teamAgent.runtime ?? 'builtin') as RuntimeType;
+    if (runtime === 'builtin') {
+      if (teamAgent.providerId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+        return { runtime: 'codex', runtimeSource: 'managed-provider' };
+      }
+      return { runtime: 'builtin', runtimeSource: null };
+    }
+    const source: RuntimeSource =
+      teamAgent.runtimeConfig?.source ??
+      (runtime === 'codex' && teamAgent.providerId === CODEX_SUBSCRIPTION_PROVIDER_ID
+        ? 'managed-provider'
+        : 'system-cli');
+    return { runtime, runtimeSource: source };
+  }, [teamAgent]);
 
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -401,30 +488,36 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           teamEmployees: employees,
         });
         const demotedById = new Map(demotedEmployees.map((item) => [item.id, item]));
+        let sessionSyncOk = true;
+        const prevRuntime = resolveEmployeeRuntimeIdentity(existingBeforeSave?.defaultTarget, teamDefaultRuntime).runtime;
+        const nextRuntime = resolveEmployeeRuntimeIdentity(defaultTarget, teamDefaultRuntime).runtime;
+        const runtimeChanged = Boolean(prevRuntime && nextRuntime && prevRuntime !== nextRuntime);
         if (updated.activeSessionId) {
-          const targetPatch = buildEmployeeSessionTargetPatch(defaultTarget);
+          const targetPatch = buildEmployeeSessionTargetPatch(defaultTarget, teamDefaultRuntime);
+          const permissionPatch = buildSessionPermissionPatch(form.permissionMode, targetPatch.runtime);
           const sessionPatch = {
             title: trimmedName,
             titleSource: 'user' as const,
             ...targetPatch,
-            ...(form.permissionMode ? { permissionMode: form.permissionMode } : { permissionMode: null }),
+            ...permissionPatch,
           };
-          void updateSession(updated.activeSessionId, sessionPatch)
-            .then((updatedMeta) => {
-              window.dispatchEvent(
-                new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
-                  detail: {
-                    sessionId: updated.activeSessionId,
-                    metadata: updatedMeta,
-                    patch: targetPatch,
-                  },
-                }),
-              );
-              taskCenterActions.refreshSessions();
-            })
-            .catch(() => {
-              taskCenterActions.refreshSessions();
-            });
+          try {
+            const updatedMeta = await updateSession(updated.activeSessionId, sessionPatch);
+            window.dispatchEvent(
+              new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
+                detail: {
+                  sessionId: updated.activeSessionId,
+                  metadata: updatedMeta,
+                  patch: { ...targetPatch, ...permissionPatch },
+                },
+              }),
+            );
+          } catch (syncErr) {
+            sessionSyncOk = false;
+            console.warn('[TeamEmployeesTab] Failed to sync employee session metadata:', syncErr);
+          } finally {
+            taskCenterActions.refreshSessions();
+          }
         } else {
           taskCenterActions.refreshSessions();
         }
@@ -438,7 +531,13 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
             detail: { sessionId: updated.activeSessionId, title: trimmedName, source: 'team-employees-tab' },
           }),
         );
-        toastRef.current.success(tRef.current('agentSettings.employees.updated'));
+        if (!sessionSyncOk) {
+          toastRef.current.warning(tRef.current('agentSettings.employees.sessionSyncFailed'));
+        } else if (runtimeChanged) {
+          toastRef.current.info(tRef.current('agentSettings.employees.runtimeChangeNextSession'));
+        } else {
+          toastRef.current.success(tRef.current('agentSettings.employees.updated'));
+        }
       } else {
         const session = await provisionEmployeeSession({
           agentDir,
@@ -489,7 +588,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setSaving(false);
     }
-  }, [agentDir, duplicateNameError, employees, form, i18n.language, saving, teamAgentId]);
+  }, [agentDir, duplicateNameError, employees, form, i18n.language, saving, teamAgentId, teamDefaultRuntime]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
@@ -553,27 +652,32 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   ) => {
     setSaving(true);
     try {
+      const prevRuntime = resolveEmployeeRuntimeIdentity(emp.defaultTarget, teamDefaultRuntime).runtime;
+      const nextRuntime = resolveEmployeeRuntimeIdentity(nextTarget ?? undefined, teamDefaultRuntime).runtime;
+      const runtimeChanged = Boolean(prevRuntime && nextRuntime && prevRuntime !== nextRuntime);
       const updated = await updateEmployee(emp.id, {
         defaultTarget: nextTarget,
       });
+      let sessionSyncOk = true;
       if (updated.activeSessionId) {
-        const targetPatch = buildEmployeeSessionTargetPatch(nextTarget ?? undefined);
-        void updateSession(updated.activeSessionId, targetPatch)
-          .then((updatedMeta) => {
-            window.dispatchEvent(
-              new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
-                detail: {
-                  sessionId: updated.activeSessionId,
-                  metadata: updatedMeta,
-                  patch: targetPatch,
-                },
-              }),
-            );
-            taskCenterActions.refreshSessions();
-          })
-          .catch(() => {
-            taskCenterActions.refreshSessions();
-          });
+        const targetPatch = buildEmployeeSessionTargetPatch(nextTarget ?? undefined, teamDefaultRuntime);
+        try {
+          const updatedMeta = await updateSession(updated.activeSessionId, targetPatch);
+          window.dispatchEvent(
+            new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
+              detail: {
+                sessionId: updated.activeSessionId,
+                metadata: updatedMeta,
+                patch: targetPatch,
+              },
+            }),
+          );
+        } catch (syncErr) {
+          sessionSyncOk = false;
+          console.warn('[TeamEmployeesTab] Failed to sync employee session target:', syncErr);
+        } finally {
+          taskCenterActions.refreshSessions();
+        }
       } else {
         taskCenterActions.refreshSessions();
       }
@@ -584,7 +688,13 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           detail: { sessionId: updated.activeSessionId, title: updated.name, source: 'team-employees-tab' },
         }),
       );
-      toastRef.current.success(tRef.current('agentSettings.employees.updated'));
+      if (!sessionSyncOk) {
+        toastRef.current.warning(tRef.current('agentSettings.employees.sessionSyncFailed'));
+      } else if (runtimeChanged) {
+        toastRef.current.info(tRef.current('agentSettings.employees.runtimeChangeNextSession'));
+      } else {
+        toastRef.current.success(tRef.current('agentSettings.employees.updated'));
+      }
     } catch (err) {
       if (isMountedRef.current) {
         toastRef.current.error(err instanceof Error ? err.message : tRef.current('agentSettings.common.saveFailed'));
@@ -592,7 +702,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setSaving(false);
     }
-  }, []);
+  }, [teamDefaultRuntime]);
 
   const buildModelPickerGroups = useCallback((
     onPick: (selection: {
@@ -1336,7 +1446,10 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
               const formattedEffort = emp.defaultTarget?.reasoningEffort && emp.defaultTarget.reasoningEffort !== 'default'
                 ? formatReasoningEffortLabel(emp.defaultTarget.reasoningEffort, tChat)
                 : '';
-              const overrideSummary = [formattedModel || runtimeLabel, formattedEffort]
+              const providerOnlyLabel = !formattedModel && !runtimeLabel && emp.defaultTarget?.providerId
+                ? (empProvider?.name || emp.defaultTarget.providerId)
+                : '';
+              const overrideSummary = [formattedModel || runtimeLabel || providerOnlyLabel, formattedEffort]
                 .filter(Boolean)
                 .join(' · ');
               const inheritLabel = teamDefaultDisplay
@@ -1346,9 +1459,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
               const pillModelId = emp.defaultTarget?.model || (!hasExplicitTarget ? teamDefaultDisplay?.modelId : undefined);
               const pillModelName = formattedModel || (!hasExplicitTarget ? teamDefaultDisplay?.modelName : undefined) || '';
               const isRowPickerOpen = rowPickerEmployeeId === emp.id;
-              const permissionLabel = emp.permissionMode === 'plan' || emp.permissionMode === 'auto' || emp.permissionMode === 'smartAuto' || emp.permissionMode === 'fullAgency'
-                ? t(`agentSettings.permission.${emp.permissionMode}`)
-                : emp.permissionMode || '';
+              const permissionLabel = formatEmployeePermissionLabel(emp.permissionMode, t);
               const avatarInitial = Array.from(emp.name.trim())[0]?.toUpperCase() || '?';
 
               return (
@@ -1374,7 +1485,8 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                     </span>
                     {emp.roleTitle && (
                       <span
-                        className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-xs font-medium ${
+                        title={emp.roleTitle}
+                        className={`max-w-32 shrink-0 truncate whitespace-nowrap rounded-full px-1.5 py-0.5 text-xs font-medium ${
                           isLeader
                             ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
                             : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]'

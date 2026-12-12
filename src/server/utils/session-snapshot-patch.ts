@@ -1,8 +1,15 @@
 import type { SessionMetadata } from '../types/session';
-import { getDefaultRuntimePermissionMode, type RuntimeType } from '../../shared/types/runtime';
+import {
+  getDefaultRuntimePermissionMode,
+  type RuntimeSource,
+  type RuntimeType,
+} from '../../shared/types/runtime';
+import { isPermissionModeForRuntimeIdentity } from '../../shared/providerExecution';
 import { isConcreteProviderRoute } from '../../shared/providerRoute';
 
 type SessionSnapshotPatchKey =
+  | 'runtime'
+  | 'runtimeSource'
   | 'model'
   | 'reasoningEffort'
   | 'permissionMode'
@@ -22,6 +29,8 @@ export type SessionSnapshotPatchPayload = {
 };
 
 const SNAPSHOT_KEYS = [
+  'runtime',
+  'runtimeSource',
   'model',
   'reasoningEffort',
   'permissionMode',
@@ -38,7 +47,6 @@ const SNAPSHOT_KEYS = [
 ] as const satisfies ReadonlyArray<keyof SessionSnapshotPatchPayload>;
 
 const BASELINE_KEYS = [
-  'runtime',
   ...SNAPSHOT_KEYS,
 ] as const satisfies ReadonlyArray<keyof SessionMetadata>;
 
@@ -163,4 +171,74 @@ export function buildSessionSnapshotPatchUpdates(args: {
     ...explicit,
     configSnapshotAt: args.nowIso,
   };
+}
+
+/**
+ * Validate `payload.permissionMode` against the post-patch effective runtime
+ * identity (`payload.runtime` / `payload.activeTarget` take precedence over
+ * `existing` / `baseSnapshot`) so cross-runtime `target + permissionMode`
+ * patches are validated against their destination runtime.
+ */
+export function validateSessionPermissionModeForPatch(args: {
+  existing: SessionMetadata;
+  payload: SessionSnapshotPatchPayload;
+  baseSnapshot?: Partial<SessionMetadata>;
+}): { ok: true; permissionMode?: string } | { ok: false; error: string } {
+  if (typeof args.payload.permissionMode !== 'string') {
+    return { ok: true };
+  }
+  const requestedPermissionMode = args.payload.permissionMode.trim();
+  const targetExecutor = args.payload.activeTarget?.executor;
+  const targetDerivedRuntime: RuntimeType | undefined =
+    targetExecutor === 'agy-acp'
+      ? 'antigravity'
+      : targetExecutor === 'cc-cli'
+        ? 'claude-code'
+        : targetExecutor === 'codex-cli' || targetExecutor === 'codex-managed'
+          ? 'codex'
+          : targetExecutor === 'builtin-sdk'
+            ? 'builtin'
+            : undefined;
+  const targetDerivedRuntimeSource: RuntimeSource | undefined =
+    targetExecutor === 'codex-managed'
+      ? 'managed-provider'
+      : targetExecutor === 'agy-acp' || targetExecutor === 'cc-cli' || targetExecutor === 'codex-cli'
+        ? 'system-cli'
+        : undefined;
+
+  const permissionRuntime = (
+    (typeof args.payload.runtime === 'string' && args.payload.runtime.trim()
+      ? args.payload.runtime.trim()
+      : undefined) ??
+    targetDerivedRuntime ??
+    args.existing.runtime ??
+    args.baseSnapshot?.runtime ??
+    'builtin'
+  ) as RuntimeType;
+
+  const permissionRuntimeSource: RuntimeSource | undefined =
+    permissionRuntime === 'builtin'
+      ? undefined
+      : args.payload.runtimeSource === null
+        ? targetDerivedRuntimeSource
+        : (args.payload.runtimeSource ??
+            targetDerivedRuntimeSource ??
+            args.payload.providerExecutionIdentity?.runtimeSource ??
+            args.existing.runtimeSource ??
+            args.existing.providerExecutionIdentity?.runtimeSource ??
+            args.baseSnapshot?.runtimeSource);
+
+  if (
+    !isPermissionModeForRuntimeIdentity(
+      requestedPermissionMode,
+      permissionRuntime,
+      permissionRuntimeSource,
+    )
+  ) {
+    return {
+      ok: false,
+      error: `Invalid permissionMode '${args.payload.permissionMode}' for ${permissionRuntimeSource ?? permissionRuntime}.`,
+    };
+  }
+  return { ok: true, permissionMode: requestedPermissionMode };
 }
