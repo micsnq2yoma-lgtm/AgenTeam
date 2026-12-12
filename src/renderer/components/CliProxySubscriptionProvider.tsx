@@ -74,6 +74,7 @@ export default function CliProxySubscriptionProvider({ status, refresh }: {
   };
   const label = status.active ? status.active.email ?? t('providers.cliproxy.account')
     : status.candidate?.email ?? (status.candidate ? t(`providers.cliproxy.phase.${status.candidate.phase}`) : t('providers.cliproxy.disconnected'));
+  const cardErrorText = accountError ?? status.policy.error?.message ?? t('providers.cliproxy.disabled');
   return <>
     <SubscriptionProviderCardContent
       description={t('providers.cliproxy.description')}
@@ -103,7 +104,7 @@ export default function CliProxySubscriptionProvider({ status, refresh }: {
           ] },
         ]} />
       </>}
-      error={!accountDialog && (accountError || !status.policy.usable) ? <p role="alert" className="break-words text-xs text-[var(--error)]">{accountError ?? status.policy.error?.message ?? t('providers.cliproxy.disabled')}</p> : undefined}
+      error={!accountDialog && (accountError || !status.policy.usable) ? <p role="alert" className="line-clamp-2 break-words text-xs text-[var(--error)]" title={cardErrorText}>{cardErrorText}</p> : undefined}
     />
     {accountDialog && createPortal(
       <OverlayBackdrop onClose={closeDialog} className="z-[200] overflow-y-auto px-4 py-8">

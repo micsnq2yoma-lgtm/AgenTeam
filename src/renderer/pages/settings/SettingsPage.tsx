@@ -3554,13 +3554,19 @@ export default function Settings({
         error={
           <>
             {isVerifyInvalid && subscriptionStatus?.verifyError && (
-              <p className="break-words text-xs text-[var(--error)]">
+              <p
+                className="line-clamp-2 break-words text-xs text-[var(--error)]"
+                title={subscriptionStatus.verifyError}
+              >
                 {subscriptionStatus.verifyError}
               </p>
             )}
             {subscriptionLoginState.status === 'error' &&
               subscriptionLoginState.error && (
-                <p className="break-words text-xs text-[var(--error)]">
+                <p
+                  className="line-clamp-2 break-words text-xs text-[var(--error)]"
+                  title={subscriptionLoginState.error}
+                >
                   {subscriptionLoginState.error}
                 </p>
               )}
@@ -3713,7 +3719,12 @@ export default function Settings({
               </button>
             </div>
             {runtimeError && (
-              <p className="text-xs text-[var(--error)]">{runtimeError}</p>
+              <p
+                className="line-clamp-2 break-words text-xs text-[var(--error)]"
+                title={runtimeError}
+              >
+                {runtimeError}
+              </p>
             )}
           </div>
         )}
@@ -3772,7 +3783,10 @@ export default function Settings({
                   })}
                 </p>
                 {runtimeError && (
-                  <p className="break-words text-xs text-[var(--error)]">
+                  <p
+                    className="line-clamp-2 break-words text-xs text-[var(--error)]"
+                    title={runtimeError}
+                  >
                     {runtimeError}
                   </p>
                 )}
@@ -4428,21 +4442,18 @@ export default function Settings({
     return (
       <div className="flex items-start gap-1.5 pt-1.5 text-xs text-[var(--error)]">
         <AlertIcon className="mt-0.5 h-3 w-3 shrink-0" />
-        <span className="min-w-0 line-clamp-2 break-words" title={errObj.error}>
+        <span className="min-w-0 flex-1 line-clamp-2 break-words" title={errObj.error}>
           {errObj.error}
-          {errObj.action === 'proxy-settings' && (
-            <>
-              <button
-                type="button"
-                onClick={navigateToProxySettings}
-                className="mx-1 font-medium text-[var(--accent)] underline decoration-dotted underline-offset-2 transition-colors hover:text-[var(--accent-warm-hover)]"
-              >
-                {tSettings('providers.verify.configureProxy')}
-              </button>
-              <span>。</span>
-            </>
-          )}
         </span>
+        {errObj.action === 'proxy-settings' && (
+          <button
+            type="button"
+            onClick={navigateToProxySettings}
+            className="shrink-0 whitespace-nowrap font-medium text-[var(--accent)] underline decoration-dotted underline-offset-2 transition-colors hover:text-[var(--accent-warm-hover)]"
+          >
+            {tSettings('providers.verify.configureProxy')}
+          </button>
+        )}
         {errObj.detail && errObj.detail !== errObj.error && (
           <div className="relative shrink-0">
             <button

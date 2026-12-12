@@ -355,7 +355,7 @@ export default function GrokSubscriptionProvider({ onAuthChanged }: GrokSubscrip
           </>
         }
         error={visibleError
-          ? <p className="break-words text-xs text-[var(--error)]">{visibleError}</p>
+          ? <p className="line-clamp-2 break-words text-xs text-[var(--error)]" title={visibleError}>{visibleError}</p>
           : undefined}
       />
 

@@ -129,4 +129,29 @@ describe('AntigravityCliProviderCard', () => {
       'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3',
     );
   });
+
+  it('keeps the proxy-settings action button outside the line-clamp-2 verify error span', () => {
+    const settingsSource = readFileSync(
+      resolve(process.cwd(), 'src/renderer/pages/settings/SettingsPage.tsx'),
+      'utf8',
+    );
+    const verifyStart = settingsSource.indexOf('const renderVerifyError =');
+    expect(verifyStart).toBeGreaterThan(-1);
+    const verifyBlock = settingsSource.slice(verifyStart, verifyStart + 1200);
+
+    const clampSpanMatch = verifyBlock.match(
+      /<span[^>]*line-clamp-2[^>]*>([\s\S]*?)<\/span>/,
+    );
+    expect(clampSpanMatch).not.toBeNull();
+    expect(clampSpanMatch![1]).not.toContain('configureProxy');
+    expect(clampSpanMatch![1]).not.toContain('<button');
+
+    const proxyActionIdx = verifyBlock.indexOf("errObj.action === 'proxy-settings'");
+    const clampSpanEndIdx =
+      verifyBlock.indexOf(clampSpanMatch![0]) + clampSpanMatch![0].length;
+    expect(proxyActionIdx).toBeGreaterThan(clampSpanEndIdx);
+    expect(verifyBlock.slice(proxyActionIdx, proxyActionIdx + 360)).toContain(
+      'shrink-0 whitespace-nowrap',
+    );
+  });
 });
