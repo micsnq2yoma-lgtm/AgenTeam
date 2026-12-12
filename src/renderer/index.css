@@ -707,7 +707,11 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   border: 1.5px solid var(--accent);
   border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
   padding-left: 6.5px;
-  padding-right: calc(0.25rem - 0.5px);
+  padding-right: 2.5px;
+}
+
+.global-sidebar-leader-row[aria-current='page'] [data-global-sidebar-session-action-overlay] {
+  right: 2.5px;
 }
 
 .global-sidebar-leader-row[aria-current='page'] [data-global-sidebar-session-pinned] {
