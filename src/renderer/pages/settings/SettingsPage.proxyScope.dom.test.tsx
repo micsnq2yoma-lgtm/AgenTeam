@@ -258,4 +258,35 @@ describe('proxy scope remains user configuration', () => {
     expect(settingsMocks.invoke).not.toHaveBeenCalledWith('cmd_probe_provider_network', expect.anything());
   });
 
+  it('keeps the Configure proxy button outside line-clamp-2 and navigates to proxy settings on click', async () => {
+    const existing = settingsMocks.invoke.getMockImplementation()!;
+    settingsMocks.invoke.mockImplementation(async (command, ...args) =>
+      command === 'cmd_probe_provider_network'
+        ? {
+            ok: false,
+            stage: 'network',
+            kind: 'network',
+            message: 'unreachable',
+            detail: 'ECONNREFUSED',
+            url: 'https://example.invalid',
+          }
+        : existing(command, ...args),
+    );
+    const { container } = render(
+      <ToastProvider>
+        <Settings mode="settings" initialSection="providers" isActive />
+      </ToastProvider>,
+    );
+    const visionCard = container.querySelector('[data-provider-card="vision-provider"]') as HTMLElement;
+    expect(visionCard).not.toBeNull();
+    const verifyBtn = visionCard.querySelector('button[title="Verify again"]') as HTMLButtonElement;
+    expect(verifyBtn).not.toBeNull();
+    fireEvent.click(verifyBtn);
+
+    const proxyBtn = await screen.findByRole('button', { name: /Configure proxy|配置代理/ });
+    expect(proxyBtn.closest('.line-clamp-2')).toBeNull();
+    fireEvent.click(proxyBtn);
+
+    expect(await screen.findByRole('button', { name: 'Custom' })).toBeVisible();
+  });
 });
