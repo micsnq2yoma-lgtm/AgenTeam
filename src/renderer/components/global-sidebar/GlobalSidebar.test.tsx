@@ -2943,7 +2943,16 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(memberTree!.contains(leaderRow)).toBe(false);
     expect(leaderRow).toHaveAttribute('data-global-sidebar-leader-row', 'true');
     expect(leaderRow).toHaveAttribute('aria-current', 'page');
-    expect(leaderRow).toHaveClass('global-sidebar-leader-row');
+    expect(leaderRow).toHaveClass('global-sidebar-leader-row', 'pl-[7px]');
+    // Pixel-exact status dot center alignment (24px):
+    // Leader: ml-2 (8px) + border-l (1px) + pl-[7px] (7px) = 16px (+ w-4/2 = 24px);
+    // Active leader: 8px + border-l (1.5px) + padding-left (6.5px) = 16px (+ w-4/2 = 24px).
+    // Member: ml-6 (24px) + border-l (1px) + pl-1.5 (6px) - left-[15px] = 16px (+ w-4/2 = 24px).
+    expect(leaderSection).toHaveClass('ml-2');
+    expect(memberTree).toHaveClass('ml-6', 'border-l', 'pl-1.5');
+    expect(leaderRow.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('w-4');
+    const leaderCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
+    expect(leaderCss).toMatch(/\.global-sidebar-leader-row\[aria-current='page'\][\s\S]*?border:\s*1\.5px[\s\S]*?padding-left:\s*6\.5px;/);
     expect(leaderRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-semibold');
     expect(leaderRow.querySelector('[data-global-sidebar-session-pinned]')).not.toBeNull();
     // Idle status dot stays unchanged (gray dot) even when leader row is active.
@@ -2956,6 +2965,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(memberTree!.contains(pinnedPlainRow)).toBe(true);
     expect(memberRow).not.toHaveAttribute('data-global-sidebar-leader-row');
     expect(memberRow).toHaveClass('global-sidebar-resource-row');
+    expect(memberRow.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('absolute', '-left-[15px]', 'w-4');
     expect(pinnedPlainRow).not.toHaveAttribute('data-global-sidebar-leader-row');
     expect(pinnedPlainRow).toHaveClass('global-sidebar-resource-row');
 
