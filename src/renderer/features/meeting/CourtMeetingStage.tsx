@@ -132,6 +132,7 @@ interface MinisterPlaqueProps {
   minister: CourtMinisterLayout;
   sw: number;
   sh: number;
+  hasMentionableMembers: boolean;
   onSelect: (team: MeetingTeamDirectoryEntry) => void;
 }
 
@@ -139,6 +140,7 @@ const MinisterPlaque = memo(function MinisterPlaque({
   minister,
   sw,
   sh,
+  hasMentionableMembers,
   onSelect,
 }: MinisterPlaqueProps) {
   const vpRef = useRef<HTMLSpanElement | null>(null);
@@ -188,7 +190,11 @@ const MinisterPlaque = memo(function MinisterPlaque({
     <button
       type="button"
       onClick={() => onSelect(minister.team)}
-      title={`${minister.team.name}（点击 @ 负责人）`}
+      title={
+        hasMentionableMembers
+          ? `${minister.team.name}（点击 @ 负责人）`
+          : `${minister.team.name}（暂无可 @ 成员）`
+      }
       aria-label={`@${minister.team.name}`}
       data-testid={`court-plaque-${minister.team.agentId}`}
       className={`meeting-court-plaque${marquee.overflowing ? ' is-overflowing' : ''}`}
@@ -211,6 +217,7 @@ const MinisterPlaque = memo(function MinisterPlaque({
 export interface CourtMeetingStageProps {
   visibleTeams: readonly MeetingTeamDirectoryEntry[];
   speakingTeamIds: ReadonlySet<string>;
+  mentionableTeamIds?: ReadonlySet<string>;
   eunuchThinking?: boolean;
   eunuchBoostTick?: number;
   collapsed: boolean;
@@ -222,6 +229,7 @@ export interface CourtMeetingStageProps {
 export const CourtMeetingStage = memo(function CourtMeetingStage({
   visibleTeams,
   speakingTeamIds,
+  mentionableTeamIds,
   eunuchThinking = false,
   eunuchBoostTick = 0,
   collapsed,
@@ -424,6 +432,9 @@ export const CourtMeetingStage = memo(function CourtMeetingStage({
                 minister={minister}
                 sw={layout.sw}
                 sh={layout.sh}
+                hasMentionableMembers={
+                  !mentionableTeamIds || mentionableTeamIds.has(minister.team.agentId)
+                }
                 onSelect={onSelectMinister}
               />
             ))}

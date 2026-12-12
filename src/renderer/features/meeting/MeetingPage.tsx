@@ -103,6 +103,7 @@ export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) 
     streamingMessage,
     isLoading,
     agentError,
+    setAgentError,
     apiPost,
   } = useTabState();
   const employees = useEmployees();
@@ -251,8 +252,13 @@ export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) 
     return map;
   }, [config, projects]);
 
+  const handleClearRuntimeError = useCallback(() => {
+    setAgentError(null);
+  }, [setAgentError]);
+
   const handleSelectModel = useCallback(
     async (option: MeetingModelOption) => {
+      setAgentError(null);
       setManualModelId(option.id);
       if (!sessionId) return;
       try {
@@ -285,11 +291,12 @@ export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) 
         console.error('[MeetingPage] Failed to switch Eunuch model:', err);
       }
     },
-    [sessionId, setSessionMeta, tabId],
+    [sessionId, setAgentError, setSessionMeta, tabId],
   );
 
   const handleSendRequest = useCallback(
     (request: MeetingSendRequest) => {
+      setAgentError(null);
       const enriched: MeetingSendRequest = {
         ...request,
         ...(effectiveEunuchExecution.providerId ? { providerId: effectiveEunuchExecution.providerId } : {}),
@@ -298,7 +305,7 @@ export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) 
       };
       return apiPost<MeetingSendResponse>('/api/meeting/send', enriched);
     },
-    [apiPost, effectiveEunuchExecution],
+    [apiPost, effectiveEunuchExecution, setAgentError],
   );
 
   return (
@@ -311,6 +318,7 @@ export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) 
       sessionActivity={activity}
       eunuchThinking={eunuchThinking}
       runtimeError={agentError}
+      onClearRuntimeError={handleClearRuntimeError}
       draftKey={sessionId ?? tabId}
       modelOptions={modelOptions}
       selectedModelId={selectedModelId}
