@@ -629,7 +629,7 @@
       "failed": "Repair is incomplete. Refresh to check team ownership."
     },
     "panel": {
-      "title": "Agent Settings",
+      "title": "Team Settings",
       "teamTitle": "Team Settings",
       "tabs": {
         "general": "General",

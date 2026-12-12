@@ -271,7 +271,7 @@ interface GlobalSidebarProps {
   onOpenMeeting?: () => void;
   /** 知识库: Launcher knowledge manager surface. */
   onOpenKnowledge?: () => void;
-  onCreateTask: () => void;
+  onCreateTask?: () => void;
   onOpenCapabilities: (section?: CapabilitySection) => void;
   onOpenSettings: () => void;
   /** 聊天机器人: its own page, not a Settings section. */
@@ -506,7 +506,6 @@ export default memo(function GlobalSidebar({
   onOpenTaskCenter,
   onOpenMeeting,
   onOpenKnowledge,
-  onCreateTask,
   onOpenCapabilities,
   onOpenSettings,
   onNewTaskInWorkspace,
@@ -1393,7 +1392,7 @@ export default memo(function GlobalSidebar({
             <div
               aria-hidden={!expanded && searchAvailable}
               inert={!expanded && searchAvailable}
-              className={`global-sidebar-brand flex h-10 items-center pr-1 text-left ${
+              className={`global-sidebar-brand flex h-10 items-center text-left ${
                 expanded ? 'min-w-0' : 'w-10 overflow-hidden'
               }`}
               data-global-sidebar-brand
@@ -1495,38 +1494,18 @@ export default memo(function GlobalSidebar({
               </button>
 
               <div className="grid grid-cols-2 gap-1.5" data-global-sidebar-nav-cards>
-                <div className="group/task-create relative">
-                  <button
-                    type="button"
-                    onClick={handleOpenTaskCenter}
-                    aria-current={activeView === 'taskcenter' ? 'page' : undefined}
-                    aria-label={t('globalSidebar.tasks')}
-                    data-global-sidebar-nav-button
-                    data-global-sidebar-nav-card="tasks"
-                    className="global-sidebar-nav-card flex w-full items-center justify-center gap-1.5 px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                  >
-                    <TasksIcon className="global-sidebar-nav-card-icon h-3.5 w-3.5 shrink-0" />
-                    <span className="min-w-0 truncate">{t('globalSidebar.tasks')}</span>
-                  </button>
-                  <span className="absolute right-0.5 top-1/2 -translate-y-1/2">
-                    <Tip
-                      label={t('globalSidebar.createTask')}
-                      position="right"
-                    >
-                      <button
-                        type="button"
-                        onClick={event => {
-                          event.stopPropagation();
-                          onCreateTask();
-                        }}
-                        aria-label={t('globalSidebar.createTask')}
-                        className="flex h-5 w-5 items-center justify-center rounded-md text-[var(--ink-muted)] opacity-0 transition-[opacity,color,background-color] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] group-hover/task-create:opacity-100 group-focus-within/task-create:opacity-100"
-                      >
-                        <PlusIcon className="h-3 w-3" />
-                      </button>
-                    </Tip>
-                  </span>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenTaskCenter}
+                  aria-current={activeView === 'taskcenter' ? 'page' : undefined}
+                  aria-label={t('globalSidebar.tasks')}
+                  data-global-sidebar-nav-button
+                  data-global-sidebar-nav-card="tasks"
+                  className="global-sidebar-nav-card flex w-full items-center justify-center gap-1.5 px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  <TasksIcon className="global-sidebar-nav-card-icon h-3.5 w-3.5 shrink-0" />
+                  <span className="min-w-0 truncate">{t('globalSidebar.tasks')}</span>
+                </button>
 
                 <button
                   type="button"

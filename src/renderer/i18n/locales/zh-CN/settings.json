@@ -629,7 +629,7 @@
       "failed": "修复未完成，请刷新后检查团队归属。"
     },
     "panel": {
-      "title": "Agent 设置",
+      "title": "团队设置",
       "teamTitle": "团队设置",
       "tabs": {
         "general": "通用",

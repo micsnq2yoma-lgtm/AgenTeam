@@ -237,7 +237,7 @@ html[data-font-size='xl'] {
   --global-sidebar-rail-width: 64px;
   --global-sidebar-toggle-left: 84px;
   --global-sidebar-tabbar-toggle-inset: 60px;
-  --global-sidebar-brand-icon-size: 32px;
+  --global-sidebar-brand-icon-size: 36px;
   --global-sidebar-brand-icon-left: 22px;
   --global-sidebar-rail-button-left: 12px;
   --global-sidebar-action-inset: 16px;
@@ -460,16 +460,40 @@ html[data-color-scheme='dark'] {
   position: absolute;
   top: var(--space-1);
   left: var(--global-sidebar-rail-button-left);
-  column-gap: calc(var(--space-2) + var(--space-0-5));
-  padding-left: calc(
-    var(--global-sidebar-brand-icon-left) - var(--global-sidebar-rail-button-left)
-  );
-  max-width: calc(
-    var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-button-left)
-    - var(--space-2) - var(--global-sidebar-action-size) - var(--space-2)
-  );
+  right: var(--global-sidebar-rail-button-left);
+  column-gap: var(--space-2-5, 0.625rem);
+  padding-left: 0;
+  padding-right: 0;
+  justify-content: space-between;
   opacity: 1;
   transition: opacity var(--duration-normal) var(--ease-in-out);
+}
+
+.global-sidebar[data-global-sidebar-mode='rail'] .global-sidebar-brand {
+  right: auto;
+  justify-content: flex-start;
+}
+
+.global-sidebar-brand [data-global-sidebar-brand-name] {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 1.375rem;
+  line-height: 1;
+}
+
+.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark {
+  width: 100%;
+  justify-content: space-between;
+  letter-spacing: 0.08em;
+}
+
+.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark > span {
+  display: inline-flex;
+  width: 100%;
+  justify-content: space-between;
 }
 
 .global-sidebar-brand[inert] {
@@ -690,33 +714,32 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   color: var(--accent);
 }
 
-/* Primary top navigation (C3 Warm Oat Stone + R3 compact rounded rect + R5 spring micro-motion). */
+/* Primary top navigation (v0.8.10 high-contrast meeting hero + R3 compact rounded rect + R5 spring micro-motion). */
 .global-sidebar-nav-tray {
   padding: 0;
 }
 
 .global-sidebar-meeting-btn {
-  --sidebar-meeting-bg-start: color-mix(in srgb, var(--paper-inset) 58%, var(--paper-elevated));
-  --sidebar-meeting-bg-end: color-mix(in srgb, var(--paper-inset) 92%, var(--paper-elevated));
-  --sidebar-meeting-ink: var(--ink);
-  --sidebar-meeting-border: color-mix(in srgb, var(--ink-muted) 26%, var(--line));
-  --sidebar-meeting-border-hover: color-mix(in srgb, var(--accent) 48%, var(--line));
-  --sidebar-meeting-badge-bg: color-mix(in srgb, var(--accent) 16%, transparent);
-  --sidebar-meeting-badge-ink: var(--accent);
+  --sidebar-meeting-bg: var(--ink);
+  --sidebar-meeting-bg: color-mix(in srgb, var(--ink) 92%, var(--paper));
+  --sidebar-meeting-bg-hover: color-mix(in srgb, var(--ink) 84%, var(--paper));
+  --sidebar-meeting-ink: var(--paper);
+  --sidebar-meeting-badge-bg: color-mix(in srgb, var(--accent) 22%, var(--sidebar-meeting-bg));
+  --sidebar-meeting-badge-ink: color-mix(in srgb, var(--accent) 82%, var(--paper));
 
   position: relative;
   overflow: hidden;
   height: 2.375rem;
   border-radius: 12px;
-  background: linear-gradient(135deg, var(--sidebar-meeting-bg-start) 0%, var(--sidebar-meeting-bg-end) 100%);
+  background-color: var(--sidebar-meeting-bg);
   color: var(--sidebar-meeting-ink);
-  border: 1px solid var(--sidebar-meeting-border);
-  box-shadow: var(--theme-shadow-xs), inset 0 1px 0 color-mix(in srgb, var(--paper-elevated) 70%, transparent);
+  border: 1px solid transparent;
+  box-shadow: var(--theme-shadow-xs);
   transition:
     transform 230ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-normal) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
+    box-shadow var(--duration-normal) var(--ease-default);
 }
 
 .global-sidebar-meeting-btn::after,
@@ -741,8 +764,8 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 
 .global-sidebar-meeting-btn:hover:not(:disabled) {
   transform: translateY(-1.5px);
-  border-color: var(--sidebar-meeting-border-hover);
-  box-shadow: var(--theme-shadow-sm), inset 0 1px 0 color-mix(in srgb, var(--paper-elevated) 84%, transparent);
+  background-color: var(--sidebar-meeting-bg-hover);
+  box-shadow: var(--theme-shadow-sm);
 }
 
 .global-sidebar-meeting-btn:active:not(:disabled) {
@@ -750,8 +773,8 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 .global-sidebar-meeting-btn[aria-current='page'] {
-  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent), var(--theme-shadow-xs);
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--paper));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .global-sidebar-meeting-badge {
@@ -765,19 +788,18 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 :is(.dark, html[data-color-scheme='dark']) .global-sidebar-meeting-btn {
-  --sidebar-meeting-bg-start: color-mix(in srgb, var(--ink-muted) 22%, var(--paper-elevated));
-  --sidebar-meeting-bg-end: color-mix(in srgb, var(--ink-muted) 14%, var(--paper-elevated));
+  --sidebar-meeting-bg: var(--paper-elevated);
+  --sidebar-meeting-bg: color-mix(in srgb, var(--paper-elevated) 84%, var(--ink));
+  --sidebar-meeting-bg-hover: color-mix(in srgb, var(--paper-elevated) 76%, var(--ink));
   --sidebar-meeting-ink: var(--ink);
-  --sidebar-meeting-border: color-mix(in srgb, var(--ink-muted) 30%, var(--line-strong));
-  --sidebar-meeting-border-hover: color-mix(in srgb, var(--accent) 54%, var(--line-strong));
-  --sidebar-meeting-badge-bg: color-mix(in srgb, var(--accent) 22%, transparent);
-  --sidebar-meeting-badge-ink: color-mix(in srgb, var(--accent) 88%, var(--ink));
-  box-shadow: var(--theme-shadow-xs), inset 0 1px 0 color-mix(in srgb, var(--ink) 10%, transparent);
+  --sidebar-meeting-badge-bg: color-mix(in srgb, var(--accent) 24%, transparent);
+  --sidebar-meeting-badge-ink: color-mix(in srgb, var(--accent) 82%, var(--ink));
+  border-color: var(--line-strong);
 }
 
 :is(.dark, html[data-color-scheme='dark']) .global-sidebar-meeting-btn[aria-current='page'] {
-  border-color: color-mix(in srgb, var(--accent) 70%, var(--line-strong));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 75%, var(--line-strong));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
 .global-sidebar-nav-card {
