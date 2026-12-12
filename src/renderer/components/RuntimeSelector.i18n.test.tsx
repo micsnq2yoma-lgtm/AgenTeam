@@ -4,7 +4,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
 import type { RuntimeDetections } from '@/../shared/types/runtime';
-import RuntimeSelector from './RuntimeSelector';
+import { ANTIGRAVITY_INSTALL_DOCS_URL } from '@/utils/antigravityCatalog';
+import * as openExternalModule from '@/utils/openExternal';
+import RuntimeSelector, {
+  CLAUDE_CODE_INSTALL_DOCS_URL,
+  CODEX_CLI_INSTALL_DOCS_URL,
+} from './RuntimeSelector';
 
 const detections: RuntimeDetections = {
   antigravity: { installed: true },
@@ -185,5 +190,40 @@ describe('RuntimeSelector i18n', () => {
     await user.click(screen.getByRole('button', { name: 'AgenTeam (Claude Agent SDK)' }));
     await user.click(screen.getAllByRole('button', { name: 'AgenTeam (Claude Agent SDK)' })[1]!);
     expect(onChange).toHaveBeenCalledExactlyOnceWith('builtin');
+  });
+
+  it('shows clickable setup guide links for uninstalled Antigravity, Codex CLI, and Claude Code CLI', async () => {
+    const user = userEvent.setup();
+    const openExternalSpy = vi.spyOn(openExternalModule, 'openExternal').mockResolvedValue();
+    const allExternalMissing: RuntimeDetections = {
+      builtin: { installed: true },
+      antigravity: { installed: false },
+      codex: { installed: false },
+      'claude-code': { installed: false },
+    };
+
+    render(
+      <RuntimeSelector
+        value="builtin"
+        detections={allExternalMissing}
+        onChange={vi.fn()}
+        variant="picker"
+      />,
+    );
+
+    await user.click(screen.getByTitle('Runtime: AgenTeam (Claude Agent SDK)'));
+
+    const agyGuide = screen.getByRole('button', { name: 'Antigravity setup guide' });
+    const codexGuide = screen.getByRole('button', { name: 'Codex setup guide' });
+    const claudeGuide = screen.getByRole('button', { name: 'Claude Code setup guide' });
+
+    await user.click(agyGuide);
+    await user.click(codexGuide);
+    await user.click(claudeGuide);
+
+    expect(openExternalSpy).toHaveBeenNthCalledWith(1, ANTIGRAVITY_INSTALL_DOCS_URL);
+    expect(openExternalSpy).toHaveBeenNthCalledWith(2, CODEX_CLI_INSTALL_DOCS_URL);
+    expect(openExternalSpy).toHaveBeenNthCalledWith(3, CLAUDE_CODE_INSTALL_DOCS_URL);
+    openExternalSpy.mockRestore();
   });
 });

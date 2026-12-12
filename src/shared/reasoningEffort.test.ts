@@ -90,10 +90,22 @@ describe('reasoning effort coercion', () => {
     expect(coerceReasoningEffortForRuntime(REASONING_EFFORT_DEFAULT, 'codex')).toBeUndefined();
   });
 
-  it('setting coercion preserves default so snapshots can override inherited values', () => {
+  it('setting coercion preserves default and future Codex tiers like persistent so snapshots can override inherited values', () => {
     expect(coerceReasoningEffortSettingForRuntime(REASONING_EFFORT_DEFAULT, 'codex')).toBe(REASONING_EFFORT_DEFAULT);
     expect(coerceReasoningEffortSettingForRuntime('xhigh', 'codex')).toBe('xhigh');
     expect(coerceReasoningEffortSettingForRuntime('max', 'codex')).toBe('max');
+    expect(coerceReasoningEffortSettingForRuntime('persistent', 'codex')).toBe('persistent');
+    expect(coerceReasoningEffortForRuntime('persistent', 'codex')).toBe('persistent');
+    expect(
+      reasoningEffortAfterModelChange('persistent', {
+        supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'persistent' }],
+      }),
+    ).toBe('persistent');
+    expect(
+      reasoningEffortAfterModelChange('persistent', {
+        supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+      }),
+    ).toBe(REASONING_EFFORT_DEFAULT);
   });
 });
 

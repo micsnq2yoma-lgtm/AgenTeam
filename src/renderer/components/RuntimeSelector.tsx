@@ -16,6 +16,7 @@ import Tip from '@/components/Tip';
 import { RUNTIME_PRESENTATION } from '@/components/runtimePresentation';
 import RuntimeIcon from '@/components/RuntimeIcon';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
+import { ANTIGRAVITY_INSTALL_DOCS_URL } from '@/utils/antigravityCatalog';
 import { openExternal } from '@/utils/openExternal';
 import type { RuntimeType, RuntimeDetections } from '../../shared/types/runtime';
 import {
@@ -26,6 +27,26 @@ import {
 
 // Runtime types that have backend implementations (not just type definitions)
 const IMPLEMENTED_RUNTIMES = new Set<RuntimeType>(['builtin', 'claude-code', 'codex', 'antigravity']);
+
+export const CODEX_CLI_INSTALL_DOCS_URL = 'https://developers.openai.com/codex/cli/';
+export const CLAUDE_CODE_INSTALL_DOCS_URL = 'https://docs.anthropic.com/en/docs/claude-code/overview';
+
+const EXTERNAL_CLI_INSTALL_GUIDES: Partial<
+  Record<RuntimeType, { url: string; labelKey: string }>
+> = {
+  antigravity: {
+    url: ANTIGRAVITY_INSTALL_DOCS_URL,
+    labelKey: 'runtime.agyInstallGuide',
+  },
+  codex: {
+    url: CODEX_CLI_INSTALL_DOCS_URL,
+    labelKey: 'runtime.codexInstallGuide',
+  },
+  'claude-code': {
+    url: CLAUDE_CODE_INSTALL_DOCS_URL,
+    labelKey: 'runtime.claudeCodeInstallGuide',
+  },
+};
 
 // ─── Runtime display metadata ───
 
@@ -232,7 +253,9 @@ export default memo(function RuntimeSelector({
           const detection = detections[opt.type];
           const installed = opt.type === 'builtin' || (detection?.installed && detection.reason !== 'protocol-mismatch' && IMPLEMENTED_RUNTIMES.has(opt.type));
           const selected = opt.type === (markedValue ?? value);
-          const help = opt.type === 'antigravity' && !installed && !detecting && !detectionFailed;
+          const installGuide = !installed && !detecting && !detectionFailed
+            ? EXTERNAL_CLI_INSTALL_GUIDES[opt.type]
+            : undefined;
           const groupStart = index === 0 || availableOptions[index - 1].group !== opt.group;
           return (
             <div key={opt.type}>
@@ -275,13 +298,16 @@ export default memo(function RuntimeSelector({
                   </span>
                 )}
               </button>
-              {help && (
+              {installGuide && (
                 <button
                   type="button"
                   className="ml-[60px] mb-1 rounded px-1.5 py-0.5 text-xs text-[var(--accent)] hover:underline"
-                  onClick={() => { void openExternal('https://antigravity.google/docs/cli/tutorial'); }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void openExternal(installGuide.url);
+                  }}
                 >
-                  {t('runtime.agyInstallGuide')}
+                  {t(installGuide.labelKey)}
                 </button>
               )}
             </div>

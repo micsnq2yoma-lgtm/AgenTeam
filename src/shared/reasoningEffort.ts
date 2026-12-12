@@ -189,5 +189,6 @@ export const REASONING_EFFORT_DESCRIPTIONS: Record<string, string> = {
   high: '较深',
   xhigh: '深度',
   max: '最深',
+  persistent: '持久',
   none: '关闭',
 };

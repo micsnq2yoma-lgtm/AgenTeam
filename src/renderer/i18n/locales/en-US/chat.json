@@ -45,7 +45,8 @@
       "medium": "Medium",
       "high": "High",
       "xhigh": "XHigh",
-      "max": "Max"
+      "max": "Max",
+      "persistent": "Persistent"
     },
     "modelPicker": {
       "showMore": "Show more",
@@ -506,6 +507,8 @@
     "detectFailed": "Detection failed",
     "detectAgain": "Detect again",
     "agyInstallGuide": "Antigravity setup guide",
+    "codexInstallGuide": "Codex setup guide",
+    "claudeCodeInstallGuide": "Claude Code setup guide",
     "installAgy": "Install agy",
     "upgradeAgy": "Update agy",
     "notInstalled": "Not installed",
