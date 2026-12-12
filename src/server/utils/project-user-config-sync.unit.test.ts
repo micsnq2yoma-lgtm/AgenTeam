@@ -351,4 +351,52 @@ describe('project-user-config-sync', () => {
       expect.any(String),
     );
   });
+
+  it('projects required system skills and user skills into claudeProjectDir/.claude/skills for Chinese workspaces without exposing mcp.json', () => {
+    const { home, root } = makeEnv();
+    const chineseWorkspace = join(root, '乱七八糟');
+    mkdirSync(chineseWorkspace, { recursive: true });
+    writeUserSkill(home, 'novel-recommender');
+    const mcpServers: McpServerDefinition[] = [{
+      id: 'secret-tools',
+      name: 'Secret Tools',
+      type: 'stdio',
+      isBuiltin: false,
+      command: 'node',
+      args: ['server.js'],
+      env: { API_TOKEN: 'super-secret' },
+    }];
+
+    const result = syncProjectUserConfigFiles(chineseWorkspace, {
+      cliToolRegistryEnabled: true,
+      mcpServers,
+    });
+
+    // Workspace remains 100% unpolluted even for non-ASCII workspace names.
+    expect(existsSync(join(chineseWorkspace, '.claude', 'skills', 'agenteam-task-alignment'))).toBe(false);
+    expect(result.claudeProjectDir).toBeDefined();
+    expect(result.claudeProjectDir).toMatch(/claude-project$/);
+    // All required system skills (including task-alignment & memory-update) and enabled global skills are projected.
+    for (const requiredSkill of ['agenteam-task-alignment', 'agenteam-memory-update', 'novel-recommender']) {
+      const projectedLink = join(result.claudeProjectDir!, '.claude', 'skills', requiredSkill);
+      expect(lstatSync(projectedLink).isSymbolicLink()).toBe(true);
+      expect(existsSync(join(projectedLink, 'SKILL.md'))).toBe(true);
+    }
+    // mcp.json stays in projectionDir, isolated outside claudeProjectDir.
+    expect(result.mcpConfigPath).toBeDefined();
+    expect(existsSync(join(result.claudeProjectDir!, 'mcp.json'))).toBe(false);
+
+    // Disabling a normal global skill removes it from claudeProjectDir/.claude/skills while preserving required skills.
+    writeFileSync(
+      join(home, '.agenteam', 'skills-config.json'),
+      JSON.stringify({ disabled: ['novel-recommender', 'agenteam-task-alignment'] }),
+    );
+    const updated = syncProjectUserConfigFiles(chineseWorkspace, {
+      cliToolRegistryEnabled: true,
+      mcpServers,
+    });
+    expect(updated.changed).toBe(true);
+    expect(existsSync(join(result.claudeProjectDir!, '.claude', 'skills', 'novel-recommender'))).toBe(false);
+    expect(existsSync(join(result.claudeProjectDir!, '.claude', 'skills', 'agenteam-task-alignment', 'SKILL.md'))).toBe(true);
+  });
 });

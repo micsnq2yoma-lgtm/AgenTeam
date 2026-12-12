@@ -180,6 +180,7 @@ import {
   type GlobalSkillInventorySnapshot,
 } from '../global-skill-inventory';
 import { trySyncProjectUserConfigFiles } from '../utils/project-user-config-sync';
+import { buildClaudeAdditionalDirectories } from '../builtin-session/capabilities';
 import type {
   MessageUsage,
   SessionMetadata,
@@ -3722,6 +3723,7 @@ type ExternalSkillAdmission = {
   globalSkillInventory: GlobalSkillInventorySnapshot;
   capabilitySnapshot: EffectiveProjectCapabilitySnapshot;
   unavailableSkillNames: string[];
+  claudeProjectDir?: string;
   revision: string;
 };
 
@@ -3755,6 +3757,7 @@ function buildCurrentExternalSkillAdmission(
     globalSkillInventory,
     capabilitySnapshot,
     unavailableSkillNames: projection.unavailableSkillNames,
+    claudeProjectDir: projection.claudeProjectDir,
     revision,
   };
 }
@@ -4925,13 +4928,19 @@ async function _doStartExternalSession(options: {
           ),
         ).map((plugin) => plugin.path).sort()
       : undefined;
+    const runtimeAdditionalDirectories = runtimeType === 'claude-code'
+      ? buildClaudeAdditionalDirectories(
+          additionalReadWriteDirs,
+          externalSkillAdmission.claudeProjectDir,
+        )
+      : additionalReadWriteDirs;
     const process = await runtime.startSession(
       {
         sessionId: options.sessionId,
         workspacePath: soulHomeDir,
         executionCwd,
-        ...(additionalReadWriteDirs.length > 0
-          ? { additionalDirectories: additionalReadWriteDirs }
+        ...(runtimeAdditionalDirectories.length > 0
+          ? { additionalDirectories: runtimeAdditionalDirectories }
           : {}),
         ...(claudePluginDirs && claudePluginDirs.length > 0
           ? { pluginDirs: claudePluginDirs }

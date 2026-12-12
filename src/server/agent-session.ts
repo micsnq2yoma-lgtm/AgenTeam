@@ -213,6 +213,7 @@ import {
 import { listPluginQualifiedSkillNames } from './plugins/manifest';
 import {
   buildBuiltinSkillAllowlist,
+  buildClaudeAdditionalDirectories,
   filterSlashCommandsForCapabilities,
   findDisabledCapabilityForSlashInput,
   sanitizeSdkSkillAllowlist,
@@ -11354,17 +11355,20 @@ async function startStreamingSession(preWarm = false): Promise<void> {
   // launch, so every Runtime observes one canonical result.
   let launchCapabilitySnapshot: EffectiveProjectCapabilitySnapshot;
   let unavailableBuiltinSkillNames: string[] = [];
+  let launchProjectionClaudeProjectDir: string | undefined;
   try {
     const globalSkillInventory = createGlobalSkillInventorySnapshot({ cliToolRegistryEnabled });
     launchCapabilitySnapshot = resolveEffectiveProjectCapabilities(agentDir, {
       globalSkillInventory,
       pluginOverrides: getCurrentProductSessionMetadata()?.pluginOverrides,
     });
-    unavailableBuiltinSkillNames = trySyncProjectUserConfigFiles(agentDir, {
+    const launchProjection = trySyncProjectUserConfigFiles(agentDir, {
       cliToolRegistryEnabled,
       globalSkillInventory,
       capabilitySnapshot: launchCapabilitySnapshot,
-    }).unavailableSkillNames;
+    });
+    unavailableBuiltinSkillNames = launchProjection.unavailableSkillNames;
+    launchProjectionClaudeProjectDir = launchProjection.claudeProjectDir;
   } catch (error) {
     const message = `Workspace capability admission failed: ${error instanceof Error ? error.message : String(error)}`;
     console.error(`[agent] ${message}`);
@@ -11833,6 +11837,10 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     const soulHomeDir = teamPaths?.soulHomeDir || agentDir || undefined;
     const executionCwd = teamPaths?.executionCwd || agentDir;
     const additionalReadWriteDirs = teamPaths?.additionalReadWriteDirs ?? [];
+    const sdkAdditionalDirectories = buildClaudeAdditionalDirectories(
+      additionalReadWriteDirs,
+      launchProjectionClaudeProjectDir,
+    );
     // Managed projects live under ~/.agenteam/projects; the SDK's upward
     // CLAUDE.md walk must not inherit the assistant workspace's own file.
     const claudeMdExcludes = resolveAncestorClaudeMdExcludes(executionCwd);
@@ -11873,7 +11881,9 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       ...(sdkEffort !== undefined ? { effort: sdkEffort } : {}),
       // Ordinary sessions load project settings. Restricted sessions exclude
       // filesystem settings so only the host controls their model routing.
-      // Enabled global Skills are projected into <cwd>/.claude/skills/ before Query launch.
+      // Enabled global Skills are projected into a private claude-project dir
+      // (`~/.agenteam/run/runtime-projections/<key>/claude-project/.claude/skills/`)
+      // and passed via `additionalDirectories` before Query launch.
       // CLAUDE_CONFIG_DIR is NOT set — preserves Anthropic subscription Keychain lookup
       settingSources: modelSdkSettingSources(),
       // SDK-level allowlist is the execution gate for both project and global
@@ -11981,8 +11991,8 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         ].filter(Boolean).join('\n\n'),
       },
       cwd: executionCwd,
-      ...(additionalReadWriteDirs.length > 0
-        ? { additionalDirectories: additionalReadWriteDirs }
+      ...(sdkAdditionalDirectories.length > 0
+        ? { additionalDirectories: sdkAdditionalDirectories }
         : {}),
       includePartialMessages: true,
       // AskUserQuestion preview: request HTML format so frontend can render rich previews
