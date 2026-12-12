@@ -945,6 +945,7 @@
       "setAsTeamLeader": "设为团队负责人",
       "providerLabel": "模型供应商",
       "inheritTeam": "跟随团队默认",
+      "inheritTeamShort": "默认",
       "empty": "暂无智能体",
       "created": "智能体已创建",
       "updated": "智能体已更新",

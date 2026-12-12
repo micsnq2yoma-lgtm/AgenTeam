@@ -225,7 +225,7 @@ function formatRuntimeLabel(runtime?: string): string {
 export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   const { t, i18n } = useTranslation('settings');
   const { t: tChat } = useTranslation('chat');
-  const { projects, providers, apiKeys, providerVerifyStatus } = useConfig();
+  const { config, projects, providers, apiKeys, providerVerifyStatus } = useConfig();
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const [rowPickerEmployeeId, setRowPickerEmployeeId] = useState<string | null>(null);
@@ -243,6 +243,10 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     [projects, agentDir],
   );
   const teamAgentId = project?.agentId ?? project?.id ?? '';
+  const teamAgent = useMemo(
+    () => config?.agents?.find((item) => item.id === teamAgentId) ?? null,
+    [config?.agents, teamAgentId],
+  );
 
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -399,13 +403,25 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         const demotedById = new Map(demotedEmployees.map((item) => [item.id, item]));
         if (updated.activeSessionId) {
           const targetPatch = buildEmployeeSessionTargetPatch(defaultTarget);
-          void updateSession(updated.activeSessionId, {
+          const sessionPatch = {
             title: trimmedName,
-            titleSource: 'user',
+            titleSource: 'user' as const,
             ...targetPatch,
             ...(form.permissionMode ? { permissionMode: form.permissionMode } : { permissionMode: null }),
-          })
-            .then(() => taskCenterActions.refreshSessions())
+          };
+          void updateSession(updated.activeSessionId, sessionPatch)
+            .then((updatedMeta) => {
+              window.dispatchEvent(
+                new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
+                  detail: {
+                    sessionId: updated.activeSessionId,
+                    metadata: updatedMeta,
+                    patch: targetPatch,
+                  },
+                }),
+              );
+              taskCenterActions.refreshSessions();
+            })
             .catch(() => {
               taskCenterActions.refreshSessions();
             });
@@ -543,7 +559,18 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       if (updated.activeSessionId) {
         const targetPatch = buildEmployeeSessionTargetPatch(nextTarget ?? undefined);
         void updateSession(updated.activeSessionId, targetPatch)
-          .then(() => taskCenterActions.refreshSessions())
+          .then((updatedMeta) => {
+            window.dispatchEvent(
+              new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
+                detail: {
+                  sessionId: updated.activeSessionId,
+                  metadata: updatedMeta,
+                  patch: targetPatch,
+                },
+              }),
+            );
+            taskCenterActions.refreshSessions();
+          })
           .catch(() => {
             taskCenterActions.refreshSessions();
           });
@@ -1011,6 +1038,37 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     [t],
   );
 
+  const teamDefaultDisplay = useMemo(() => {
+    const runtime = teamAgent?.runtime ?? 'builtin';
+    const providerId = teamAgent?.providerId ?? project?.providerId;
+    const rawModel = runtime === 'builtin'
+      ? (teamAgent?.model ?? project?.model ?? '')
+      : (teamAgent?.runtimeConfig?.model ?? teamAgent?.model ?? '');
+    const rawEffort = runtime === 'builtin'
+      ? (teamAgent?.reasoningEffort ?? '')
+      : (teamAgent?.runtimeConfig?.reasoningEffort ?? teamAgent?.reasoningEffort ?? '');
+    if (!rawModel) return null;
+    const teamProvider = providerId ? providers.find((p) => p.id === providerId) : undefined;
+    const modelName = runtime === 'antigravity'
+      ? resolveAntigravityModelDisplayName(normalizedAgyModels, rawModel, rawModel)
+      : runtime === 'claude-code' || runtime === 'codex'
+        ? resolveRuntimeModelDisplayName(
+            runtime === 'claude-code' ? CC_MODELS : codexCatalog.models,
+            rawModel,
+            rawModel,
+            runtime as RuntimeType,
+          )
+        : resolveProviderModelDisplayName(teamProvider, rawModel, rawModel);
+    const effortLabel = rawEffort && rawEffort !== 'default'
+      ? formatReasoningEffortLabel(rawEffort, tChat)
+      : '';
+    return {
+      modelId: rawModel,
+      modelName,
+      summary: [modelName, effortLabel].filter(Boolean).join(' · '),
+    };
+  }, [codexCatalog.models, normalizedAgyModels, project?.model, project?.providerId, providers, tChat, teamAgent]);
+
   if (!project) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -1020,14 +1078,14 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   }
 
   return (
-    <div className="h-full overflow-auto px-8 py-6">
-      <div className="mx-auto max-w-3xl space-y-5 pb-8">
+    <div className="h-full overflow-auto px-6 py-4">
+      <div className="mx-auto max-w-4xl space-y-3 pb-6">
         {/* Header */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <TeamIcon className="h-5 w-5 text-[var(--ink-muted)]" />
-            <h3 className="text-base font-medium text-[var(--ink)]">{t('agentSettings.employees.title')}</h3>
-            <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <TeamIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
+            <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{t('agentSettings.employees.title')}</h3>
+            <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
               {employees.length}
             </span>
           </div>
@@ -1035,7 +1093,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
             type="button"
             onClick={openCreateForm}
             disabled={formOpen}
-            className="flex items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
           >
             <PlusIcon className="h-3.5 w-3.5" />
             <span>{t('agentSettings.employees.add')}</span>
@@ -1240,22 +1298,29 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           </div>
         )}
 
-        {/* Roster List */}
+        {/* Compact High-Density Roster List */}
         {loading ? (
-          <div className="flex h-32 items-center justify-center">
+          <div className="flex h-28 items-center justify-center">
             <LoaderIcon className="h-5 w-5 animate-spin text-[var(--ink-muted)]" />
           </div>
         ) : employees.length === 0 ? (
-          <div className="flex h-36 items-center justify-center rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper-elevated)] text-sm text-[var(--ink-subtle)]">
+          <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper-elevated)] text-sm text-[var(--ink-subtle)]">
             {t('agentSettings.employees.empty')}
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div
+            data-employee-roster-list
+            className="divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)]"
+          >
             {employees.map((emp) => {
-              const runtimeLabel = emp.defaultTarget?.runtime ? formatRuntimeLabel(emp.defaultTarget.runtime) : '';
+              const isLeader = isLeaderEmployee(emp);
               const empProvider = emp.defaultTarget?.providerId
                 ? providers.find((p) => p.id === emp.defaultTarget?.providerId)
                 : undefined;
+              const hasExplicitTarget = Boolean(emp.defaultTarget?.model || emp.defaultTarget?.runtime || emp.defaultTarget?.providerId);
+              const runtimeLabel = !emp.defaultTarget?.model && emp.defaultTarget?.runtime
+                ? formatRuntimeLabel(emp.defaultTarget.runtime)
+                : '';
               const formattedModel = emp.defaultTarget?.model
                 ? emp.defaultTarget.runtime === 'antigravity' || emp.defaultTarget.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
                   ? resolveAntigravityModelDisplayName(normalizedAgyModels, emp.defaultTarget.model, emp.defaultTarget.model)
@@ -1271,97 +1336,125 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
               const formattedEffort = emp.defaultTarget?.reasoningEffort && emp.defaultTarget.reasoningEffort !== 'default'
                 ? formatReasoningEffortLabel(emp.defaultTarget.reasoningEffort, tChat)
                 : '';
-              const modelSummary = [runtimeLabel, formattedModel, formattedEffort]
+              const overrideSummary = [formattedModel || runtimeLabel, formattedEffort]
                 .filter(Boolean)
                 .join(' · ');
+              const inheritLabel = teamDefaultDisplay
+                ? `${t('agentSettings.employees.inheritTeamShort')} · ${teamDefaultDisplay.summary}`
+                : t('agentSettings.employees.inheritTeam');
+              const pillLabel = hasExplicitTarget ? (overrideSummary || inheritLabel) : inheritLabel;
+              const pillModelId = emp.defaultTarget?.model || (!hasExplicitTarget ? teamDefaultDisplay?.modelId : undefined);
+              const pillModelName = formattedModel || (!hasExplicitTarget ? teamDefaultDisplay?.modelName : undefined) || '';
               const isRowPickerOpen = rowPickerEmployeeId === emp.id;
               const permissionLabel = emp.permissionMode === 'plan' || emp.permissionMode === 'auto' || emp.permissionMode === 'smartAuto' || emp.permissionMode === 'fullAgency'
                 ? t(`agentSettings.permission.${emp.permissionMode}`)
-                : emp.permissionMode || t('agentSettings.employees.inheritTeam');
+                : emp.permissionMode || '';
+              const avatarInitial = Array.from(emp.name.trim())[0]?.toUpperCase() || '?';
 
               return (
                 <div
                   key={emp.id}
                   data-employee-row={emp.id}
-                  className="flex items-center justify-between gap-4 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-3.5"
+                  className="flex items-center justify-between gap-3 px-3.5 py-2 transition-colors hover:bg-[var(--hover-bg)]/60"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-[var(--ink)]">{emp.name}</span>
-                      {emp.roleTitle && (
-                        <span className="shrink-0 rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
-                          {emp.roleTitle}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-muted)]">
-                      <button
-                        type="button"
-                        ref={(el) => {
-                          if (el) rowTriggerRefs.current.set(emp.id, el);
-                          else rowTriggerRefs.current.delete(emp.id);
-                        }}
-                        disabled={saving}
-                        aria-label={`${t('agentSettings.basics.model')} ${emp.name}`}
-                        aria-expanded={isRowPickerOpen}
-                        aria-haspopup="dialog"
-                        data-employee-row-model-trigger={emp.id}
-                        onClick={() => {
-                          if (isRowPickerOpen) {
-                            setRowPickerEmployeeId(null);
-                            return;
-                          }
-                          activeRowTriggerRef.current = rowTriggerRefs.current.get(emp.id) ?? null;
-                          setRowPickerEmployeeId(emp.id);
-                        }}
-                        className={`inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 transition-colors disabled:opacity-50 ${
-                          isRowPickerOpen
-                            ? 'border-[var(--accent)] bg-[var(--hover-bg)] text-[var(--ink)]'
-                            : 'border-transparent bg-[var(--paper-inset)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
+                  {/* Left: Compact avatar + name + leader/role badge */}
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                        isLeader
+                          ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
+                          : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      {avatarInitial}
+                    </span>
+                    <span className="min-w-0 truncate text-sm font-medium text-[var(--ink)]">
+                      {emp.name}
+                    </span>
+                    {emp.roleTitle && (
+                      <span
+                        className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-xs font-medium ${
+                          isLeader
+                            ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
+                            : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]'
                         }`}
                       >
-                        {emp.defaultTarget?.model ? (
-                          <ModelVendorIcon
-                            modelId={emp.defaultTarget.model}
-                            modelName={formattedModel || emp.defaultTarget.model}
-                            className="h-3.5 w-3.5 shrink-0"
-                          />
-                        ) : (
-                          <ZapIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
-                        )}
-                        <span className="truncate">
-                          {modelSummary || t('agentSettings.employees.inheritTeam')}
-                        </span>
-                        <ChevronDownIcon
-                          aria-hidden="true"
-                          className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${
-                            isRowPickerOpen ? 'rotate-180' : ''
-                          }`}
-                        />
-                      </button>
-                      <span className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5">
+                        {emp.roleTitle}
+                      </span>
+                    )}
+                    {permissionLabel && (
+                      <span className="hidden shrink-0 whitespace-nowrap rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink-muted)] md:inline-flex">
                         {permissionLabel}
                       </span>
-                    </div>
+                    )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
+                  {/* Right: Inline model+effort quick pill + compact icon actions */}
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => openEditForm(emp)}
-                      aria-label={`${t('agentSettings.common.edit')} ${emp.name}`}
-                      className="rounded-lg p-2 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                      ref={(el) => {
+                        if (el) rowTriggerRefs.current.set(emp.id, el);
+                        else rowTriggerRefs.current.delete(emp.id);
+                      }}
+                      disabled={saving}
+                      aria-label={`${t('agentSettings.basics.model')} ${emp.name}`}
+                      aria-expanded={isRowPickerOpen}
+                      aria-haspopup="dialog"
+                      data-employee-row-model-trigger={emp.id}
+                      onClick={() => {
+                        if (isRowPickerOpen) {
+                          setRowPickerEmployeeId(null);
+                          return;
+                        }
+                        activeRowTriggerRef.current = rowTriggerRefs.current.get(emp.id) ?? null;
+                        setRowPickerEmployeeId(emp.id);
+                      }}
+                      className={`inline-flex max-w-64 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                        isRowPickerOpen
+                          ? 'border-[var(--accent)] bg-[var(--hover-bg)] text-[var(--ink)]'
+                          : hasExplicitTarget
+                            ? 'border-[var(--line-strong)] bg-[var(--paper)] text-[var(--ink)] hover:border-[var(--accent)] hover:bg-[var(--hover-bg)]'
+                            : 'border-[var(--line)] bg-[var(--paper-inset)] text-[var(--ink-muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
+                      }`}
                     >
-                      <EditIcon className="h-4 w-4" />
+                      {pillModelId ? (
+                        <ModelVendorIcon
+                          modelId={pillModelId}
+                          modelName={pillModelName || pillModelId}
+                          className="h-3.5 w-3.5 shrink-0"
+                        />
+                      ) : (
+                        <ZapIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                      )}
+                      <span className="min-w-0 truncate">{pillLabel}</span>
+                      <ChevronDownIcon
+                        aria-hidden="true"
+                        className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${
+                          isRowPickerOpen ? 'rotate-180' : ''
+                        }`}
+                      />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(emp)}
-                      aria-label={`${t('agentSettings.common.delete')} ${emp.name}`}
-                      className="rounded-lg p-2 text-[var(--ink-muted)] transition-colors hover:bg-[var(--error-bg)] hover:text-[var(--error)]"
-                    >
-                      <TrashIcon className="h-4 w-4" />
-                    </button>
+
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditForm(emp)}
+                        aria-label={`${t('agentSettings.common.edit')} ${emp.name}`}
+                        className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                      >
+                        <EditIcon className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(emp)}
+                        aria-label={`${t('agentSettings.common.delete')} ${emp.name}`}
+                        className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--error-bg)] hover:text-[var(--error)]"
+                      >
+                        <TrashIcon className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -1375,7 +1468,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           open={!saving}
           onClose={() => setRowPickerEmployeeId(null)}
           anchorRef={activeRowTriggerRef}
-          placement="bottom-start"
+          placement="bottom-end"
           groups={rowPickerGroups}
           selectedGroupId={rowPickerSelectedGroupId}
           selectedModelId={rowPickerSelectedModelId}

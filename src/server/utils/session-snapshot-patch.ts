@@ -14,7 +14,8 @@ type SessionSnapshotPatchKey =
   | 'providerId'
   | 'providerRoute'
   | 'providerExecutionIdentity'
-  | 'providerEnvJson';
+  | 'providerEnvJson'
+  | 'activeTarget';
 
 export type SessionSnapshotPatchPayload = {
   [K in SessionSnapshotPatchKey]?: SessionMetadata[K] | null;
@@ -33,6 +34,7 @@ const SNAPSHOT_KEYS = [
   'providerRoute',
   'providerExecutionIdentity',
   'providerEnvJson',
+  'activeTarget',
 ] as const satisfies ReadonlyArray<keyof SessionSnapshotPatchPayload>;
 
 const BASELINE_KEYS = [

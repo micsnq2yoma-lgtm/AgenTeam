@@ -4415,6 +4415,7 @@ async function main() {
           providerRoute?: ProviderRoute | null;
           providerExecutionIdentity?: RuntimeBackedProviderIdentity | null;
           providerEnvJson?: string | null;
+          activeTarget?: SessionMetadata['activeTarget'] | null;
           origin?: SessionOrigin | null;
         }
 

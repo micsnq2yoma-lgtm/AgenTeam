@@ -6900,10 +6900,33 @@ export default function Chat({
       void refreshEmployees({ force: true });
     };
     window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleChanged);
+    const handleConfigChanged = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          sessionId?: string;
+          metadata?: Parameters<typeof setSessionMeta>[0];
+          patch?: Parameters<typeof patchSessionMetadata>[1];
+        } | undefined>
+      ).detail;
+      if (!detail || detail.sessionId !== sessionId) return;
+      if (detail.metadata && typeof detail.metadata !== 'function') {
+        setSessionMeta(detail.metadata);
+      }
+      if (detail.patch && tabId) {
+        void patchSessionMetadata(sessionId, detail.patch, { type: 'tab', id: tabId })
+          .then((updated) => {
+            if (updated) setSessionMeta(updated);
+          })
+          .catch(() => {});
+      }
+      void refreshEmployees({ force: true });
+    };
+    window.addEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleConfigChanged);
     return () => {
       window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleChanged);
+      window.removeEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleConfigChanged);
     };
-  }, [sessionId]);
+  }, [sessionId, setSessionMeta, tabId]);
 
   const handleResetEmployeeTurn = useCallback(
     async (employee: EmployeeRecord) => {

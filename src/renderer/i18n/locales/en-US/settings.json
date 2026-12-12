@@ -945,6 +945,7 @@
       "setAsTeamLeader": "Set as team lead",
       "providerLabel": "Provider",
       "inheritTeam": "Team default",
+      "inheritTeamShort": "Default",
       "empty": "No agents yet",
       "created": "Agent created",
       "updated": "Agent updated",

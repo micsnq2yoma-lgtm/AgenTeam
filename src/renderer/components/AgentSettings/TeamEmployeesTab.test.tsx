@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
 import type { EmployeeRecord } from '@/config/services/employeeService';
+import { CUSTOM_EVENTS } from '../../../shared/constants';
 import TeamEmployeesTab from './TeamEmployeesTab';
 
 const mocks = vi.hoisted(() => ({
@@ -449,5 +450,41 @@ describe('TeamEmployeesTab', () => {
       model: 'gemini-4-neon',
       reasoningEffort: 'low',
     })));
+  });
+
+  it('renders high-density compact roster list and dispatches SESSION_CONFIG_CHANGED on inline update', async () => {
+    const configEvents: Array<{ sessionId?: string; patch?: Record<string, unknown> }> = [];
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; patch?: Record<string, unknown> }>).detail;
+      if (detail) configEvents.push(detail);
+    };
+    window.addEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, listener);
+
+    try {
+      render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+      expect(await screen.findByText('员工一号')).toBeInTheDocument();
+
+      // Compact single-container list with dense rows and inline model pill
+      const listContainer = document.querySelector('[data-employee-roster-list]');
+      expect(listContainer).not.toBeNull();
+      const row = document.querySelector('[data-employee-row="emp-1"]');
+      expect(row).not.toBeNull();
+      const pill = document.querySelector('[data-employee-row-model-trigger="emp-1"]');
+      expect(pill).not.toBeNull();
+      expect(pill).toHaveClass('whitespace-nowrap');
+
+      // Change effort inline -> emits SESSION_CONFIG_CHANGED for live Chat Tab sync
+      fireEvent.click(pill!);
+      fireEvent.click(await screen.findByRole('button', { name: '高' }));
+
+      await waitFor(() => expect(configEvents.length).toBeGreaterThanOrEqual(1));
+      expect(configEvents[0]?.sessionId).toBe('sess-1');
+      expect(configEvents[0]?.patch).toEqual(expect.objectContaining({
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      }));
+    } finally {
+      window.removeEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, listener);
+    }
   });
 });

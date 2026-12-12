@@ -230,4 +230,49 @@ describe('buildSessionSnapshotPatchUpdates', () => {
 
     expect(updates).toEqual({});
   });
+
+  it('persists activeTarget updates and clears activeTarget when patched with null', () => {
+    const target = {
+      executor: 'agy-acp' as const,
+      providerId: 'antigravity-cli',
+      modelId: 'gemini-4-neon',
+      reasoningEffort: 'high',
+    };
+    const setUpdates = buildSessionSnapshotPatchUpdates({
+      existing: metadata({ configSnapshotAt: '2026-06-24T00:00:00.000Z' }),
+      payload: {
+        activeTarget: target,
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      },
+      nowIso: '2026-06-24T01:00:00.000Z',
+    });
+    expect(setUpdates).toEqual({
+      activeTarget: target,
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+      configSnapshotAt: '2026-06-24T01:00:00.000Z',
+    });
+
+    const clearUpdates = buildSessionSnapshotPatchUpdates({
+      existing: metadata({
+        configSnapshotAt: '2026-06-24T01:00:00.000Z',
+        activeTarget: target,
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      }),
+      payload: {
+        activeTarget: null,
+        model: null,
+        reasoningEffort: null,
+      },
+      nowIso: '2026-06-24T02:00:00.000Z',
+    });
+    expect(clearUpdates).toEqual({
+      activeTarget: undefined,
+      model: undefined,
+      reasoningEffort: undefined,
+      configSnapshotAt: '2026-06-24T02:00:00.000Z',
+    });
+  });
 });
