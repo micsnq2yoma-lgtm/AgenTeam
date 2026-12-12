@@ -930,6 +930,124 @@ describe('NewAgentPanel AgenTeam templates', () => {
     expect(screen.queryByText(tl('newAgentPanel.agenteamTemplates.config.noModelsAvailable'))).not.toBeInTheDocument();
   });
 
+  it('opens the first template with the new global default model + effort, ignoring a stale defaultProviderId', async () => {
+    mocks.providers = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        vendor: 'Anthropic',
+        type: 'api',
+        primaryModel: 'claude-sonnet-4-5',
+        models: [{ model: 'claude-sonnet-4-5', modelName: 'Claude Sonnet 4.5', modelSeries: 'claude' }],
+      },
+      {
+        id: 'deepseek',
+        name: 'DeepSeek',
+        vendor: 'DeepSeek',
+        type: 'api',
+        primaryModel: 'deepseek-chat',
+        models: [{ model: 'deepseek-chat', modelName: 'DeepSeek Chat', modelSeries: 'deepseek' }],
+      },
+    ] as Provider[];
+    mocks.apiKeys = { anthropic: 'sk-ant', deepseek: 'sk-ds' };
+    // Settings saved the new default model + effort; defaultProviderId still
+    // holds the previous provider until the same write lands.
+    mocks.config = {
+      agents: [],
+      defaultProviderId: 'anthropic',
+      defaultModelSelection: {
+        providerId: 'deepseek',
+        model: 'deepseek-chat',
+        reasoningEffort: 'high',
+      },
+    } as unknown as AppConfig;
+
+    const { onCreated } = renderPanel();
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
+
+    const leadTrigger = await waitFor(() => {
+      const el = document.querySelector('[data-template-member-model-trigger="project-lead"]');
+      expect(el).toHaveTextContent('DeepSeek Chat');
+      return el!;
+    });
+    expect(leadTrigger.querySelector('[data-template-member-effort-badge="project-lead"]'))
+      .toHaveTextContent('高');
+
+    fireEvent.click(createButton());
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+
+    const [, projectOpts] = mocks.addProject.mock.calls[0];
+    expect(projectOpts.agentDefaults).toMatchObject({
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-chat',
+      reasoningEffort: 'high',
+    });
+    expect(mocks.createEmployee.mock.calls[0][0].defaultTarget).toMatchObject({
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-chat',
+      reasoningEffort: 'high',
+    });
+  });
+
+  it('honours a configured Antigravity default on the first open before its catalogue resolves', async () => {
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_detect_runtimes') {
+        return {
+          builtin: { installed: true },
+          antigravity: { installed: true, version: '2.4.0' },
+          'claude-code': { installed: false },
+          codex: { installed: false },
+        };
+      }
+      return undefined;
+    });
+    // The catalogue is still loading (never resolves) when Step 2 first paints.
+    mocks.apiFetch.mockImplementation((path: string) => {
+      if (String(path).includes('type=antigravity')) return new Promise(() => {});
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ models: [] }), text: async () => '' });
+    });
+    mocks.config = {
+      agents: [],
+      defaultProviderId: 'anthropic',
+      defaultModelSelection: {
+        providerId: 'antigravity-cli',
+        model: 'gemini-4-neon-medium',
+        reasoningEffort: 'high',
+      },
+    } as unknown as AppConfig;
+
+    const { onCreated } = renderPanel();
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
+
+    await waitFor(() => {
+      const el = document.querySelector('[data-template-member-model-trigger="project-lead"]');
+      expect(el).toHaveTextContent(/Gemini 4 Neon/);
+    });
+
+    fireEvent.click(createButton());
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+
+    const [, projectOpts] = mocks.addProject.mock.calls[0];
+    expect(projectOpts.agentDefaults).toMatchObject({
+      runtime: 'antigravity',
+      runtimeConfig: {
+        source: 'system-cli',
+        model: 'gemini-4-neon-medium',
+        reasoningEffort: 'high',
+      },
+    });
+    expect(mocks.createEmployee.mock.calls[0][0].defaultTarget).toMatchObject({
+      runtime: 'antigravity',
+      providerId: 'antigravity-cli',
+      model: 'gemini-4-neon-medium',
+      reasoningEffort: 'high',
+    });
+  });
+
   it('renders Antigravity auth_required notice and Codex CLI error retry action in Step 2 model picker', async () => {
     mocks.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'cmd_detect_runtimes') {

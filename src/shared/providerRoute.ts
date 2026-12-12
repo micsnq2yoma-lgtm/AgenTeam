@@ -1,4 +1,8 @@
-import type { Provider, ProviderVerifyStatus } from './config-types';
+import type {
+  DefaultModelSelection,
+  Provider,
+  ProviderVerifyStatus,
+} from './config-types';
 import {
   isBuiltinSubscriptionProviderId,
   isProviderEnabled,
@@ -54,15 +58,20 @@ export function providerDeclaresModel(
 }
 
 export function getInheritedDefaultModel(
-  selection: { providerId: string; model: string } | undefined,
+  selection: DefaultModelSelection | undefined,
   agentModel?: string | null,
   projectModel?: string | null,
-): { providerId: string; model: string } | undefined {
+): DefaultModelSelection | undefined {
   if ((typeof agentModel === 'string' && agentModel.trim())
     || (typeof projectModel === 'string' && projectModel.trim())) return undefined;
   const providerId = typeof selection?.providerId === 'string' ? selection.providerId.trim() : '';
   const model = typeof selection?.model === 'string' ? selection.model.trim() : '';
-  return providerId && model ? { providerId, model } : undefined;
+  if (!providerId || !model) return undefined;
+  const reasoningEffort =
+    typeof selection?.reasoningEffort === 'string' ? selection.reasoningEffort.trim() : '';
+  return reasoningEffort && reasoningEffort !== 'default'
+    ? { providerId, model, reasoningEffort }
+    : { providerId, model };
 }
 
 export function hasProviderRouteCredential(

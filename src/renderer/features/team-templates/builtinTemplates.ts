@@ -95,6 +95,8 @@ export interface DefaultModelSelection {
   runtime?: string;
   providerId?: string;
   model?: string;
+  /** Global default thinking tier inherited by freshly created member drafts. */
+  reasoningEffort?: string;
 }
 
 /** The subset of a draft that a domain-mode switch touches. */
@@ -773,7 +775,7 @@ export function createDraftMembersFromTemplate(
     runtime: defaultModel.runtime ?? '',
     providerId: defaultModel.providerId ?? '',
     model: defaultModel.model ?? '',
-    reasoningEffort: preset.defaultEffort,
+    reasoningEffort: defaultModel.reasoningEffort || preset.defaultEffort,
     permissionMode: preset.defaultPermission,
     identityPrompt: getMemberIdentityPrompt(template, mode, preset.id, language),
   }));
@@ -823,7 +825,7 @@ export function createExtraDraftMember(
     runtime: defaultModel.runtime ?? '',
     providerId: defaultModel.providerId ?? '',
     model: defaultModel.model ?? '',
-    reasoningEffort: memberPreset.defaultEffort,
+    reasoningEffort: defaultModel.reasoningEffort || memberPreset.defaultEffort,
     permissionMode: memberPreset.defaultPermission,
     identityPrompt: getMemberIdentityPrompt(template, mode, memberPreset.id, language),
   };

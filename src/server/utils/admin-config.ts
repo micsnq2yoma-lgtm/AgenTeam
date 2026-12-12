@@ -2194,11 +2194,18 @@ export function resolveWorkspaceConfig(
       (usesIntegratedProvider
         ? (agent?.reasoningEffort as string | undefined)
         : agentRuntimeConfig?.reasoningEffort));
+  // A birth that inherits the global default model also inherits the tier
+  // saved with it in Settings (only when the model itself was inherited).
+  const inheritedDefaultEffort =
+    usesIntegratedProvider && inheritedModel
+      ? defaultModel?.reasoningEffort
+      : inheritedAntigravityDefault?.reasoningEffort;
   // Neither the Session nor its Agent chose an effort (an explicit 'default'
-  // still wins): integrated providers fall back to the provider's 自定义默认设置,
-  // the same fallback the Launcher applies, so IM /new, Cron and other headless
-  // births match a desktop new task.
+  // still wins): the global default model's tier, then the provider's
+  // 自定义默认设置, the same fallback the Launcher applies, so IM /new, Cron and
+  // other headless births match a desktop new task.
   const rawReasoningEffort = explicitReasoningEffort
+    ?? inheritedDefaultEffort
     ?? (usesIntegratedProvider
       ? resolveProviderDefaultReasoningEffort(config.providerDefaultReasoningEfforts, providerId)
       : usesManagedCodexExecution

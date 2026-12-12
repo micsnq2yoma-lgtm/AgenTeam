@@ -1638,7 +1638,9 @@ export default function Chat({
       (currentAgent?.runtime && currentAgent.runtime !== 'builtin')
         ? rc?.reasoningEffort
         : currentAgent?.reasoningEffort;
-    return fromAgent ?? 'default';
+    // A brand-new session inheriting the global default model also inherits
+    // the thinking tier saved alongside it in Settings.
+    return fromAgent ?? inheritedModel?.reasoningEffort ?? 'default';
   });
   // Cron task state
   const [showCronSettings, setShowCronSettings] = useState(false);
@@ -3967,7 +3969,9 @@ export default function Chat({
       !inputUsesExternalRuntimeControls &&
       configDispositionRef.current === 'push'
     ) {
-      setReasoningEffort(currentAgent?.reasoningEffort ?? 'default');
+      setReasoningEffort(
+        inheritedModel?.reasoningEffort ?? currentAgent?.reasoningEffort ?? 'default',
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-time sync when project first loads
   }, [

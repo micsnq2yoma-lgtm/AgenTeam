@@ -407,6 +407,8 @@ export function resolveProvider(
 export interface ProviderModelPair {
     readonly provider: Provider;
     readonly model: string;
+    /** Global default thinking tier inherited with this selection, if any. */
+    readonly reasoningEffort?: string;
 }
 
 export function resolveAvailableDefaultModel(
@@ -417,10 +419,17 @@ export function resolveAvailableDefaultModel(
 ): ProviderModelPair | undefined {
     if (!selection) return undefined;
     const provider = providers.find(item => item.id === selection.providerId);
-    return provider && isProviderAvailable(provider, apiKeys, verifyStatus)
-        && providerDeclaresModel(provider, selection.model)
-        ? { provider, model: selection.model }
-        : undefined;
+    if (!provider
+        || !isProviderAvailable(provider, apiKeys, verifyStatus)
+        || !providerDeclaresModel(provider, selection.model)) {
+        return undefined;
+    }
+    const reasoningEffort = selection.reasoningEffort?.trim();
+    return {
+        provider,
+        model: selection.model,
+        ...(reasoningEffort && reasoningEffort !== 'default' ? { reasoningEffort } : {}),
+    };
 }
 
 /**
