@@ -3868,4 +3868,245 @@ describe('TabProvider question receipts and Task history ownership', () => {
       'chat-user-2',
     ]);
   });
+
+  it.each(['with-client-request-ids', 'message-id-echo-fallback'] as const)(
+    'clears optimistic sending state immediately when stop retracts a V2 cold-start message (%s)',
+    async (retractionShape) => {
+      const sessionId = `session-v2-cold-stop-${retractionShape}`;
+      let resolveStop!: (response: Response) => void;
+      let sessionStateCalls = 0;
+      tauriHarness.proxyFetch.mockImplementation((url) => {
+        const target = String(url);
+        if (target.endsWith('/chat/send')) {
+          return Promise.resolve(new Response(JSON.stringify({ success: true })));
+        }
+        if (target.endsWith('/chat/stop')) {
+          return new Promise<Response>((resolve) => {
+            resolveStop = resolve;
+          });
+        }
+        if (target.endsWith('/api/session-state')) {
+          sessionStateCalls += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ sessionId, sessionState: 'idle', isBusy: false }),
+            ),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({ success: true })));
+      });
+
+      const { get } = capture();
+      await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+      await act(async () => {
+        await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+      });
+      emit('chat:init', { sessionId, transcriptFormat: 2, sessionState: 'idle' });
+
+      const requestId = `req-cold-stop-${retractionShape}`;
+      await act(async () => {
+        await get().sendMessage(
+          'Create a Claude advisor',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          requestId,
+        );
+      });
+      expect(get().isLoading).toBe(true);
+      expect(get().historyMessages).toHaveLength(1);
+      expect(get().historyMessages[0]).toMatchObject({
+        deliveryStatus: 'sending',
+        metadata: { clientRequestId: requestId },
+      });
+
+      // V2 live-user-echo arrives before canonical message creation (matches external runtime cold start).
+      emit('chat:message-replay', {
+        sessionId,
+        replayKind: 'live-user-echo',
+        message: {
+          id: 'user-cold-echo-1',
+          role: 'user',
+          content: 'Create a Claude advisor',
+          timestamp: new Date(1000).toISOString(),
+          metadata: { source: 'desktop', clientRequestId: requestId },
+        },
+      });
+      expect(get().isLoading).toBe(true);
+
+      // User clicks Stop while runtime is still starting up.
+      let stopPromise!: Promise<{ success: boolean; alreadyStopped: boolean }>;
+      act(() => {
+        stopPromise = get().stopResponse();
+      });
+      await waitFor(() => expect(resolveStop).toBeTypeOf('function'));
+      expect(get().sessionState).toBe('stopping');
+
+      // Backend finishes startup teardown and broadcasts idle + message-stopped + messages-retracted
+      // BEFORE POST /chat/stop returns.
+      emit('chat:status', { sessionState: 'idle' });
+      emit('chat:message-stopped', null);
+      emit('chat:messages-retracted', {
+        messageIds: ['user-cold-echo-1'],
+        ...(retractionShape === 'with-client-request-ids'
+          ? { clientRequestIds: [requestId] }
+          : {}),
+        retractedStreamingTail: false,
+      });
+
+      expect(get().isLoading).toBe(false);
+      expect(get().sessionState).toBe('idle');
+      expect(get().historyMessages).toEqual([]);
+
+      await act(async () => {
+        resolveStop(new Response(JSON.stringify({ success: true, alreadyStopped: false })));
+        await stopPromise;
+      });
+      expect(get().isLoading).toBe(false);
+      expect(get().sessionState).toBe('idle');
+      expect(sessionStateCalls).toBe(0);
+    },
+  );
+
+  it('does not resurrect sending or failed ghost rows when /chat/send resolves after retraction', async () => {
+    const sessionId = 'session-late-send-after-retract';
+    let resolveSend!: (response: Response) => void;
+    tauriHarness.proxyFetch.mockImplementation((url) => {
+      if (String(url).endsWith('/chat/send')) {
+        return new Promise<Response>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      if (String(url).endsWith('/chat/stop')) {
+        return Promise.resolve(new Response(JSON.stringify({ success: true, alreadyStopped: false })));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true })));
+    });
+
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, transcriptFormat: 2, sessionState: 'idle' });
+
+    const requestId = 'req-late-send';
+    let sendPromise!: Promise<boolean>;
+    act(() => {
+      sendPromise = get().sendMessage(
+        'Will be cancelled before HTTP returns',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        requestId,
+      );
+    });
+    await waitFor(() => expect(resolveSend).toBeTypeOf('function'));
+    expect(get().isLoading).toBe(true);
+
+    await act(async () => {
+      await get().stopResponse();
+    });
+    emit('chat:status', { sessionState: 'idle' });
+    emit('chat:message-stopped', null);
+    emit('chat:messages-retracted', {
+      messageIds: ['user-late-1'],
+      clientRequestIds: [requestId],
+      retractedStreamingTail: false,
+    });
+    expect(get().isLoading).toBe(false);
+    expect(get().historyMessages).toEqual([]);
+
+    // Late HTTP receipt (even failure) must not resurrect loading or a failed ghost bubble.
+    await act(async () => {
+      resolveSend(new Response(JSON.stringify({ success: false, error: 'aborted' })));
+      await sendPromise;
+    });
+    expect(get().isLoading).toBe(false);
+    expect(get().historyMessages).toEqual([]);
+  });
+
+  it('converges stuck sending state to idle when Stop hits an already-idle backend', async () => {
+    const sessionId = 'session-stop-already-idle';
+    tauriHarness.proxyFetch.mockImplementation((url) => {
+      const target = String(url);
+      if (target.endsWith('/chat/send')) {
+        return Promise.resolve(new Response(JSON.stringify({ success: true })));
+      }
+      if (target.endsWith('/chat/stop')) {
+        return Promise.resolve(new Response(JSON.stringify({ success: true, alreadyStopped: true })));
+      }
+      if (target.endsWith('/api/session-state')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ sessionId, sessionState: 'idle', isBusy: false })),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true })));
+    });
+
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, transcriptFormat: 2, sessionState: 'idle' });
+
+    await act(async () => {
+      await get().sendMessage('Orphaned optimistic send');
+    });
+    expect(get().isLoading).toBe(true);
+
+    // Backend is already idle (e.g. missed SSE retraction); clicking Stop must immediately converge.
+    await act(async () => {
+      await get().stopResponse();
+    });
+    expect(get().isLoading).toBe(false);
+    expect(get().sessionState).toBe('idle');
+    expect(get().historyMessages).toEqual([]);
+  });
+
+  it('marks unconfirmed sending row as failed and exits loading on cold-start message-error', async () => {
+    const sessionId = 'session-cold-start-error';
+    tauriHarness.proxyFetch.mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({ success: true }))),
+    );
+
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, transcriptFormat: 2, sessionState: 'idle' });
+
+    await act(async () => {
+      await get().sendMessage('Fails before canonical row');
+    });
+    expect(get().isLoading).toBe(true);
+
+    emit('chat:status', { sessionState: 'error' });
+    emit('chat:message-error', { message: 'runtime startup failed' });
+
+    expect(get().isLoading).toBe(false);
+    expect(get().sessionState).toBe('error');
+    expect(get().historyMessages).toHaveLength(1);
+    expect(get().historyMessages[0].deliveryStatus).toBe('failed');
+  });
 });
