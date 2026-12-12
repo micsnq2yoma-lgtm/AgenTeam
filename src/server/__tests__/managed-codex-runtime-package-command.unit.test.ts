@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import managedCodexRuntimeLock from '../../shared/managed-codex-runtime.json';
 import upstreamNativeInventory from './fixtures/managed-codex-native-files.json';
@@ -6,8 +9,10 @@ import upstreamNativeInventory from './fixtures/managed-codex-native-files.json'
 // The publish helper lives under scripts/ because it is an operator entrypoint,
 // but its Windows process-spawn behavior is part of the managed runtime contract.
 import {
+  buildWindowsAuthenticodeScript,
   formatCommandFailure,
   resolveSpawnInvocation,
+  windowsPowerShellEnv,
 } from '../../../scripts/package-managed-codex-spawn.js';
 import {
   managedCodexMacHelperSigningCandidates,
@@ -179,4 +184,101 @@ describe('managed Codex package command spawning', () => {
     expect(message).toContain('spawnSync npm ENOENT');
     expect(message).not.toContain('secret-value');
   });
+
+  it('strips inherited PSModulePath (case-insensitive) when spawning Windows PowerShell 5.1', () => {
+    const baseEnv = {
+      PATH: 'C:\\Windows\\System32',
+      SystemRoot: 'C:\\Windows',
+      PSModulePath: 'C:\\Program Files\\PowerShell\\7\\Modules',
+      PSMODULEPATH: 'C:\\Users\\runner\\Documents\\PowerShell\\Modules',
+    };
+
+    const stripped = windowsPowerShellEnv(baseEnv);
+    expect(stripped).toEqual({
+      PATH: 'C:\\Windows\\System32',
+      SystemRoot: 'C:\\Windows',
+    });
+    expect(baseEnv.PSModulePath).toBe('C:\\Program Files\\PowerShell\\7\\Modules');
+
+    const psInvocation = resolveSpawnInvocation('powershell.exe', ['-NoProfile', '-Command', 'exit 0'], {
+      platform: 'win32',
+      env: baseEnv,
+    });
+    expect(psInvocation.command).toBe('powershell.exe');
+    expect(psInvocation.env).toEqual({
+      PATH: 'C:\\Windows\\System32',
+      SystemRoot: 'C:\\Windows',
+    });
+
+    const fullPathInvocation = resolveSpawnInvocation(
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      ['-NoProfile'],
+      { platform: 'win32', env: baseEnv },
+    );
+    expect(fullPathInvocation.env).toEqual({
+      PATH: 'C:\\Windows\\System32',
+      SystemRoot: 'C:\\Windows',
+    });
+
+    const pwshInvocation = resolveSpawnInvocation('pwsh.exe', ['-NoProfile'], {
+      platform: 'win32',
+      env: baseEnv,
+    });
+    expect(pwshInvocation.env).toBeUndefined();
+
+    const macInvocation = resolveSpawnInvocation('powershell.exe', ['-NoProfile'], {
+      platform: 'darwin',
+      env: baseEnv,
+    });
+    expect(macInvocation.env).toBeUndefined();
+  });
+
+  it('pins PSModulePath to $PSHOME\\Modules and imports Microsoft.PowerShell.Security in Authenticode script', () => {
+    const script = buildWindowsAuthenticodeScript("C:\\Users\\O'Brien\\codex.exe");
+    expect(script).toContain("$env:PSModulePath = Join-Path $PSHOME 'Modules'");
+    expect(script).toContain('Import-Module Microsoft.PowerShell.Security -ErrorAction Stop');
+    expect(script).toContain("Get-AuthenticodeSignature -LiteralPath 'C:\\Users\\O''Brien\\codex.exe'");
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'reads Authenticode via powershell.exe even when parent PSModulePath is polluted by PowerShell 7 modules',
+    () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'managed-codex-psmod-'));
+      try {
+        const fakeSecurityDir = join(scratch, 'Microsoft.PowerShell.Security');
+        mkdirSync(fakeSecurityDir, { recursive: true });
+        writeFileSync(
+          join(fakeSecurityDir, 'Microsoft.PowerShell.Security.psd1'),
+          "@{ RootModule = 'NonExistentPS7.dll'; ModuleVersion = '7.0.0.0'; PowerShellVersion = '7.4'; CmdletsToExport = @('Get-AuthenticodeSignature') }\n",
+        );
+        const pollutedEnv = {
+          ...process.env,
+          PSModulePath: `${scratch};${process.env.PSModulePath ?? ''}`,
+        };
+        const script = buildWindowsAuthenticodeScript(process.execPath);
+        const invocation = resolveSpawnInvocation(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+          { env: pollutedEnv },
+        );
+        const result = spawnSync(invocation.command, invocation.args, {
+          encoding: 'utf8',
+          env: invocation.env,
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.status, result.stderr || result.stdout).toBe(0);
+        const encodedJson = (result.stdout ?? '').replace(/[^A-Za-z0-9+/=]/g, '');
+        const parsed = JSON.parse(Buffer.from(encodedJson, 'base64').toString('utf8')) as {
+          status: string;
+          statusMessage: string;
+          subject: string | null;
+          sha256: string | null;
+        };
+        expect(['Valid', 'NotSigned', 'HashMismatch', 'UnknownError', 'NotTrusted', 'Incompatible']).toContain(parsed.status);
+        expect(typeof parsed.statusMessage).toBe('string');
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    },
+  );
 });
