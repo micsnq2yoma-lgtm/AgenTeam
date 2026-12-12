@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   findEffectiveProvider: vi.fn(),
   getAllEffectiveProviders: vi.fn(),
   processImage: vi.fn(async (image: unknown) => [image]),
+  runVisionThroughRuntime: vi.fn(),
 }));
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
@@ -65,6 +66,10 @@ vi.mock('../utils/admin-config', () => ({
 
 vi.mock('../utils/imageResize', () => ({
   processImage: mocks.processImage,
+}));
+
+vi.mock('./vision-runtime', () => ({
+  runVisionThroughRuntime: mocks.runVisionThroughRuntime,
 }));
 
 const { analyzeImages, buildVisionPrompt, getVisionToolReadme, isVisionUrlLikeInput, visionErrorResponse } = await import('./vision');
@@ -204,6 +209,66 @@ describe('official vision tool', () => {
     expect(isVisionUrlLikeInput('file:///tmp/screen.png')).toBe(true);
     expect(isVisionUrlLikeInput('C:\\Users\\me\\screen.png')).toBe(false);
     expect(isVisionUrlLikeInput('D:/workspace/screen.png')).toBe(false);
+  });
+
+  it('routes a runtime-backed selection through the CLI runtime, not the SDK provider path', async () => {
+    writeFileSync(join(mocks.workspace, 'screen.png'), pngBytes);
+    mocks.resolveImageUnderstandingToolAvailability.mockReturnValue({
+      ok: true,
+      kind: 'runtime',
+      providerId: 'runtime:antigravity',
+      model: 'gemini-4-neon',
+      runtimeType: 'antigravity',
+      runtimeSource: undefined,
+    });
+    mocks.runVisionThroughRuntime.mockResolvedValue('antigravity saw the screenshot');
+
+    const result = await analyzeImages({
+      workspacePath: mocks.workspace,
+      sessionMeta: { id: 'session-1', agentDir: mocks.workspace, title: 'Test', createdAt: '', lastActiveAt: '', enabledOfficialToolIds: ['image-understanding'] },
+      images: ['screen.png'],
+      prompt: 'What is on screen?',
+    });
+
+    expect(result.text).toBe('antigravity saw the screenshot');
+    expect(result.providerId).toBe('runtime:antigravity');
+    expect(mocks.runVisionThroughRuntime).toHaveBeenCalledWith(expect.objectContaining({
+      runtimeType: 'antigravity',
+      model: 'gemini-4-neon',
+      workspacePath: mocks.workspace,
+      images: [expect.objectContaining({ mimeType: 'image/png' })],
+    }));
+    expect(mocks.runVisionThroughRuntime.mock.calls[0][0].prompt).toContain('What is on screen?');
+    // No provider env / SDK query may be materialized for a runtime turn.
+    expect(mocks.resolveProviderEnv).not.toHaveBeenCalled();
+    expect(mocks.capturedPromptText).toBe('');
+  });
+
+  it('reports runtime vision failures as an actionable 502', async () => {
+    writeFileSync(join(mocks.workspace, 'screen.png'), pngBytes);
+    mocks.resolveImageUnderstandingToolAvailability.mockReturnValue({
+      ok: true,
+      kind: 'runtime',
+      providerId: 'runtime:codex:managed-provider',
+      model: 'gpt-6-sol',
+      runtimeType: 'codex',
+      runtimeSource: 'managed-provider',
+    });
+    mocks.runVisionThroughRuntime.mockRejectedValue(new Error('Codex returned no text.'));
+
+    try {
+      await analyzeImages({
+        workspacePath: mocks.workspace,
+        sessionMeta: { id: 'session-1', agentDir: mocks.workspace, title: 'Test', createdAt: '', lastActiveAt: '', enabledOfficialToolIds: ['image-understanding'] },
+        images: ['screen.png'],
+      });
+      throw new Error('expected rejection');
+    } catch (error) {
+      const response = visionErrorResponse(error);
+      expect(response.status).toBe(502);
+      expect(response.error).toContain('Codex returned no text.');
+      expect(response.recoveryHint?.message).toContain('runtime');
+    }
   });
 
   it('aborts and closes the one-shot SDK query when analysis times out', async () => {

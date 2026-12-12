@@ -20,6 +20,7 @@ import { buildAvailableProvidersJson } from '../../../shared/availableProvidersP
 import { providerDeclaresModel } from '../../../shared/providerRoute';
 import {
     isImageUnderstandingModelSelectable,
+    isImageUnderstandingRuntimeType,
     isImageUnderstandingToolConfigured,
     type OfficialToolSettings,
 } from '../../../shared/official-tools';
@@ -557,6 +558,9 @@ export function isImageUnderstandingSelectionAvailable(
 ): boolean {
     if (!isImageUnderstandingToolConfigured(settings)) return false;
     const selection = settings?.imageUnderstanding;
+    // Runtime-backed selections are executed by the installed CLI; provider
+    // availability and credentials do not apply to them.
+    if (selection?.runtimeType) return isImageUnderstandingRuntimeType(selection.runtimeType);
     const provider = providers.find(item => item.id === selection?.providerId);
     if (!provider || isRuntimeBackedProvider(provider)) return false;
     if (!isProviderAvailable(provider, apiKeys, verifyStatus)) return false;

@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { apiFetch } from "@/api/apiFetch";
 import { i18n } from "@/i18n";
 import { REACT_LOG_EVENT } from "@/utils/frontendLogger";
 
@@ -328,6 +329,55 @@ describe("Settings image-understanding enable flow", () => {
     ).toEqual({
       providerId: "vision-provider",
       model: "vision-model",
+    });
+  });
+
+  it("offers Antigravity runtime models and saves the runtime selection", async () => {
+    const user = userEvent.setup();
+    settingsMocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "cmd_detect_runtimes") {
+        return {
+          builtin: { installed: true },
+          antigravity: { installed: true, version: "1.5.29" },
+          codex: { installed: false },
+          "claude-code": { installed: false },
+        };
+      }
+      return undefined;
+    });
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path.includes("type=antigravity")) {
+        return {
+          ok: true,
+          json: async () => ({
+            models: [
+              { value: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)" },
+              { value: "gemini-4-neon-low", displayName: "Gemini 4 Neon (Low)" },
+            ],
+          }),
+        } as Response;
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+    renderSettings();
+
+    await user.click(await openImageToolSwitch(user));
+    await user.click(await screen.findByRole("button", { name: "Vision Provider / Vision Model" }));
+    await user.click(await screen.findByRole("button", { name: "Antigravity（CLI）" }));
+    await user.click(await screen.findByRole("button", { name: "Gemini 4 Neon" }));
+    expect(
+      screen.getByRole("button", { name: /Antigravity（CLI）.*Gemini 4 Neon/ }),
+    ).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(settingsMocks.atomicModifyConfig).toHaveBeenCalledOnce());
+    const modifier = settingsMocks.atomicModifyConfig.mock.calls[0][0] as (
+      current: AppConfig,
+    ) => AppConfig;
+    const saved = modifier(settingsMocks.config);
+    expect(saved.officialToolSettings?.imageUnderstanding).toEqual({
+      model: "gemini-4-neon",
+      runtimeType: "antigravity",
     });
   });
 

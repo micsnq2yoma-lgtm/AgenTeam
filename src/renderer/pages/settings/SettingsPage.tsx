@@ -132,10 +132,15 @@ import {
   IMAGE_UNDERSTANDING_TOOL_ID,
   TOGGLEABLE_OFFICIAL_TOOLS,
   SPEECH_RECOGNITION_TOOL_ID,
+  imageUnderstandingRuntimeProviderId,
+  isImageUnderstandingRuntimeType,
   normalizeOfficialToolIds,
   type ImageUnderstandingModelOption,
+  type ImageUnderstandingRuntimeType,
   type OfficialToolDefinition,
 } from '../../../shared/official-tools';
+import { loadVisionRuntimeModelOptions } from './visionRuntimeCatalog';
+import type { RuntimeModelInfo, RuntimeSource } from '../../../shared/types/runtime';
 import { normalizeProxyScope } from '../../../shared/proxyScope';
 import type { ProxyScopeSettings } from '../../../shared/config-types';
 import { describeProxyScopeSummary } from './proxyScopePresentation';
@@ -212,21 +217,59 @@ const EMPTY_MANAGED_CODEX_LOGIN_STATE: ManagedCodexLoginAttemptState = {
   error: null,
 };
 
-function visionModelOptionValue(providerId: string, model: string): string {
-  return JSON.stringify([providerId, model]);
+interface VisionModelOptionValue {
+  providerId: string;
+  model: string;
+  runtimeType?: ImageUnderstandingRuntimeType;
+  runtimeSource?: RuntimeSource;
+}
+
+function visionModelOptionValue(
+  selection: Pick<
+    ImageUnderstandingModelOption,
+    'providerId' | 'model' | 'runtimeType' | 'runtimeSource'
+  >,
+): string {
+  return JSON.stringify([
+    selection.providerId,
+    selection.model,
+    selection.runtimeType ?? null,
+    selection.runtimeSource ?? null,
+  ]);
 }
 
 function parseVisionModelOptionValue(
   value: string,
-): { providerId: string; model: string } | null {
+): VisionModelOptionValue | null {
   try {
     const parsed = JSON.parse(value) as unknown;
-    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
-    const [providerId, model] = parsed;
+    if (!Array.isArray(parsed) || (parsed.length !== 2 && parsed.length !== 4)) {
+      return null;
+    }
+    const [providerId, model, rawRuntimeType, rawRuntimeSource] = parsed;
     if (typeof providerId !== 'string' || typeof model !== 'string')
       return null;
     if (!providerId.trim() || !model.trim()) return null;
-    return { providerId, model };
+    // Two-element values are the pre-runtime encoding and stay readable.
+    if (parsed.length === 2) return { providerId, model };
+    // A provider-backed row encodes its runtime slots as null.
+    if (rawRuntimeType === null) {
+      return rawRuntimeSource === null ? { providerId, model } : null;
+    }
+    if (!isImageUnderstandingRuntimeType(rawRuntimeType)) return null;
+    if (
+      rawRuntimeSource !== null &&
+      rawRuntimeSource !== 'system-cli' &&
+      rawRuntimeSource !== 'managed-provider'
+    ) {
+      return null;
+    }
+    return {
+      providerId,
+      model,
+      runtimeType: rawRuntimeType,
+      ...(rawRuntimeSource ? { runtimeSource: rawRuntimeSource } : {}),
+    };
   } catch {
     return null;
   }
@@ -832,6 +875,11 @@ export default function Settings({
   const [visionModelCandidates, setVisionModelCandidates] = useState<
     ImageUnderstandingModelOption[]
   >([]);
+  // Runtime-backed candidates are discovered only while the dialog is open;
+  // they never gate the provider picker.
+  const [visionRuntimeCandidates, setVisionRuntimeCandidates] = useState<
+    ImageUnderstandingModelOption[]
+  >([]);
   const [visionModelsLoading, setVisionModelsLoading] = useState(false);
   const [visionModelsLoadFailed, setVisionModelsLoadFailed] = useState(false);
 
@@ -878,20 +926,35 @@ export default function Settings({
     void loadVisionModelCandidates();
   }, [loadVisionModelCandidates, providers, apiKeys, providerVerifyStatus]);
 
-  const visionModelOptions = useMemo(() => visionModelCandidates.map(candidate => {
-    const hint = candidate.capabilityConfidence === 'inferred' ? tSettings('toolbox.dialogs.vision.inferredBadge')
-      : candidate.capabilityConfidence === 'unknown' ? tSettings('toolbox.dialogs.vision.confirmBadge') : '';
-    const name = candidate.modelName || candidate.model;
-    return {
-      candidate, name, hint, value: visionModelOptionValue(candidate.providerId, candidate.model),
-      label: `${candidate.providerName} / ${name}${hint ? ` · ${hint}` : ''}`,
-    };
-  }), [tSettings, visionModelCandidates]);
+  const visionModelOptions = useMemo(
+    () => [...visionModelCandidates, ...visionRuntimeCandidates].map(candidate => {
+      const hint = candidate.capabilityConfidence === 'inferred' ? tSettings('toolbox.dialogs.vision.inferredBadge')
+        : candidate.capabilityConfidence === 'unknown' ? tSettings('toolbox.dialogs.vision.confirmBadge') : '';
+      const name = candidate.modelName || candidate.model;
+      return {
+        candidate, name, hint, value: visionModelOptionValue(candidate),
+        label: `${candidate.providerName} / ${name}${hint ? ` · ${hint}` : ''}`,
+      };
+    }),
+    [tSettings, visionModelCandidates, visionRuntimeCandidates],
+  );
 
   const savedVisionModelValue = useMemo(() => {
     const saved = config.officialToolSettings?.imageUnderstanding;
-    return saved?.providerId && saved.model
-      ? visionModelOptionValue(saved.providerId, saved.model)
+    if (!saved?.model) return '';
+    if (saved.runtimeType) {
+      return visionModelOptionValue({
+        providerId: imageUnderstandingRuntimeProviderId(
+          saved.runtimeType,
+          saved.runtimeSource,
+        ),
+        model: saved.model,
+        runtimeType: saved.runtimeType,
+        runtimeSource: saved.runtimeSource,
+      });
+    }
+    return saved.providerId
+      ? visionModelOptionValue({ providerId: saved.providerId, model: saved.model })
       : '';
   }, [config.officialToolSettings?.imageUnderstanding]);
   const savedVisionModelStillValid = isImageUnderstandingSelectionAvailable(
@@ -1240,9 +1303,16 @@ export default function Settings({
       return;
     }
     setVisionToolSaving(true);
+    const selection = parsed.runtimeType
+      ? {
+          model: parsed.model,
+          runtimeType: parsed.runtimeType,
+          ...(parsed.runtimeSource ? { runtimeSource: parsed.runtimeSource } : {}),
+        }
+      : { providerId: parsed.providerId, model: parsed.model };
     try {
       await atomicModifyConfig((current) =>
-        applyVisionToolSettings(current, parsed, visionToolEnableAfterSave),
+        applyVisionToolSettings(current, selection, visionToolEnableAfterSave),
       );
       await refreshConfig();
       resetVisionToolSettings();
@@ -2787,6 +2857,40 @@ export default function Settings({
     () => getManagedCodexProviderReadiness(config),
     [config],
   );
+  const managedCodexVerified =
+    providerVerifyStatus[CODEX_SUBSCRIPTION_PROVIDER_ID]?.status === 'valid';
+  // Runtime-backed vision models are discovered only while the dialog is open.
+  // Each runtime catalogue is cached server-side, and a runtime that is not
+  // installed (or fails to answer) is simply absent from the picker.
+  useEffect(() => {
+    if (!visionToolSettingsOpen) return;
+    let cancelled = false;
+    const managedCodexAvailable =
+      managedCodexProviderGateEnabled && managedCodexVerified;
+    void loadVisionRuntimeModelOptions({
+      detections: runtimeDetection.detections,
+      managedCodexAvailable,
+      fetchModels: async (path) => {
+        const response = await apiFetch(path);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return (await response.json()) as { models?: RuntimeModelInfo[] };
+      },
+    })
+      .then((options) => {
+        if (!cancelled) setVisionRuntimeCandidates(options);
+      })
+      .catch(() => {
+        if (!cancelled) setVisionRuntimeCandidates([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    visionToolSettingsOpen,
+    runtimeDetection.detections,
+    managedCodexProviderGateEnabled,
+    managedCodexVerified,
+  ]);
   const visibleProviders = useMemo(
     () => allProviders.filter((provider) => provider.enabled !== false),
     [allProviders],

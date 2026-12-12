@@ -9,12 +9,62 @@ export type OfficialToolId =
   | typeof KNOWLEDGE_TOOL_ID
   | typeof MAIL_TOOL_ID;
 
+import type { RuntimeSource, RuntimeType } from './types/runtime';
+
+/** External runtimes that can carry an image turn end-to-end. */
+export type ImageUnderstandingRuntimeType = Extract<
+  RuntimeType,
+  'antigravity' | 'claude-code' | 'codex'
+>;
+
+const IMAGE_UNDERSTANDING_RUNTIME_TYPES: readonly ImageUnderstandingRuntimeType[] = [
+  'antigravity',
+  'claude-code',
+  'codex',
+];
+
+/** Synthetic picker group id for a runtime-backed selection. */
+export const IMAGE_UNDERSTANDING_RUNTIME_PROVIDER_PREFIX = 'runtime:';
+
+export function isImageUnderstandingRuntimeType(
+  value: unknown,
+): value is ImageUnderstandingRuntimeType {
+  return (
+    typeof value === 'string' &&
+    (IMAGE_UNDERSTANDING_RUNTIME_TYPES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Group id used by the picker for runtime-backed models. Provider-backed
+ * selections keep their real provider id, so the two namespaces never collide.
+ */
+export function imageUnderstandingRuntimeProviderId(
+  runtimeType: ImageUnderstandingRuntimeType,
+  runtimeSource?: RuntimeSource,
+): string {
+  return runtimeSource
+    ? `${IMAGE_UNDERSTANDING_RUNTIME_PROVIDER_PREFIX}${runtimeType}:${runtimeSource}`
+    : `${IMAGE_UNDERSTANDING_RUNTIME_PROVIDER_PREFIX}${runtimeType}`;
+}
+
 export interface ImageUnderstandingToolSettings {
   providerId?: string;
   model?: string;
+  /**
+   * Runtime-backed selection. When set, the vision turn runs through the
+   * installed CLI runtime instead of a provider; `providerId` stays empty.
+   */
+  runtimeType?: ImageUnderstandingRuntimeType;
+  runtimeSource?: RuntimeSource;
 }
 
-export type ImageUnderstandingCapabilityConfidence = 'declared' | 'inferred' | 'unknown';
+export type ImageUnderstandingCapabilityConfidence =
+  | 'declared'
+  | 'inferred'
+  | 'unknown'
+  /** Offered by a runtime catalogue; modality metadata is not published. */
+  | 'runtime';
 
 export type ImageUnderstandingCapabilitySource =
   | 'provider'
@@ -31,6 +81,9 @@ export interface ImageUnderstandingModelOption {
   modelName: string;
   capabilityConfidence: ImageUnderstandingCapabilityConfidence;
   capabilitySource?: ImageUnderstandingCapabilitySource;
+  /** Present when this option is served by an installed CLI runtime. */
+  runtimeType?: ImageUnderstandingRuntimeType;
+  runtimeSource?: RuntimeSource;
 }
 
 export interface OfficialToolSettings {
@@ -123,9 +176,12 @@ export function normalizeOfficialToolIds(value: unknown): OfficialToolId[] {
 export function isImageUnderstandingToolConfigured(
   settings: OfficialToolSettings | undefined,
 ): boolean {
-  const providerId = settings?.imageUnderstanding?.providerId?.trim();
-  const model = settings?.imageUnderstanding?.model?.trim();
-  return Boolean(providerId && model);
+  const selection = settings?.imageUnderstanding;
+  const model = selection?.model?.trim();
+  if (!model) return false;
+  // Runtime-backed selections carry no provider id; the runtime is the executor.
+  if (selection?.runtimeType) return isImageUnderstandingRuntimeType(selection.runtimeType);
+  return Boolean(selection?.providerId?.trim());
 }
 
 /**
