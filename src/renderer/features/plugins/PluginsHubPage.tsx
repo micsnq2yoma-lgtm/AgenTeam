@@ -160,6 +160,8 @@ export interface PluginsHubPageProps {
   officialEnabledIds: OfficialToolId[];
   officialToolNeedsConfig?: Partial<Record<OfficialToolId, boolean>>;
   browserResourceStatus?: BrowserResourceStatus | null;
+  /** Set synchronously when the install click starts, before Rust reports. */
+  browserResourceInstalling?: boolean;
   onAddCustomMcp: () => void;
   onEditMcp: (server: McpServerDefinition) => void;
   onToggleOfficialTool?: (toolId: OfficialToolId, enabled: boolean) => void | Promise<void>;
@@ -278,6 +280,7 @@ export function PluginsHubPage({
   officialEnabledIds,
   officialToolNeedsConfig,
   browserResourceStatus,
+  browserResourceInstalling = false,
   onAddCustomMcp,
   onEditMcp,
   onToggleOfficialTool,
@@ -722,13 +725,22 @@ export function PluginsHubPage({
       // Enabling the managed browser before its Chromium kernel exists would
       // persist an unusable plugin. Route that click into the detail drawer and
       // kick off the Rust-owned install instead of silently flipping a switch.
+      //
+      // Deliberately STOP here: toggling the plugin at install time writes
+      // config and makes the server defer an active-session restart, which the
+      // user perceives as the app restarting mid-download. The install alone
+      // changes nothing the running Session consumes; the switch stays off
+      // until the resource is ready and the user enables it on purpose.
       if (
         plugin.id === OFFICIAL_BROWSER_PLUGIN_ID &&
         enabled &&
         !browserResourceReady
       ) {
         setSelectedPluginId(plugin.id);
-        onInstallBrowserResource?.();
+        if (browserResourceStatus && onInstallBrowserResource) {
+          onInstallBrowserResource();
+        }
+        return;
       }
       markBusy(plugin.id, true);
       setPlugins((prev) =>
@@ -765,6 +777,7 @@ export function PluginsHubPage({
     },
     [
       browserResourceReady,
+      browserResourceStatus,
       loadPlugins,
       markBusy,
       onInstallBrowserResource,
@@ -1492,6 +1505,7 @@ export function PluginsHubPage({
           workspaces={workspaces}
           mcpServers={mcpServers}
           browserResourceStatus={browserResourceStatus}
+          browserResourceInstalling={browserResourceInstalling}
           busy={busyIds.has(selectedPlugin.id)}
           onClose={() => setSelectedPluginId(null)}
           onToggleGlobal={handleToggleGlobal}

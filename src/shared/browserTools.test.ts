@@ -4,7 +4,9 @@ import {
   MANAGED_BROWSER_MCP_ID,
   STANDARD_PLAYWRIGHT_MCP_ID,
   applyBuiltinBrowserExecutionToolToggle,
+  browserResourceProgress,
   hasUserEditableMcpSettings,
+  isBrowserResourceBusy,
   isBrowserResourceReady,
   isReservedBuiltinBrowserMcpId,
   selectLatestBrowserResourceStatus,
@@ -126,6 +128,26 @@ describe('Browser resource policy', () => {
         installAuthorized: false,
       }),
     ).toBe(false);
+  });
+
+  it('treats every in-flight lifecycle state as busy so the UI never looks idle mid-install', () => {
+    for (const state of ['checking', 'downloading', 'verifying', 'installing', 'updating'] as const) {
+      expect(isBrowserResourceBusy({ ...readyStatus, state })).toBe(true);
+    }
+    for (const state of ['never_installed', 'ready', 'install_failed', 'update_failed', 'unsupported'] as const) {
+      expect(isBrowserResourceBusy({ ...readyStatus, state })).toBe(false);
+    }
+    expect(isBrowserResourceBusy(null)).toBe(false);
+    expect(isBrowserResourceBusy(undefined)).toBe(false);
+  });
+
+  it('collapses unknown progress to a safe percentage', () => {
+    expect(browserResourceProgress({ ...readyStatus, progressPercent: 42.4 })).toBe(42);
+    expect(browserResourceProgress({ ...readyStatus, progressPercent: -5 })).toBe(0);
+    expect(browserResourceProgress({ ...readyStatus, progressPercent: 140 })).toBe(100);
+    expect(browserResourceProgress({ ...readyStatus, progressPercent: undefined })).toBe(0);
+    expect(browserResourceProgress({ ...readyStatus, progressPercent: Number.NaN })).toBe(0);
+    expect(browserResourceProgress(null)).toBe(0);
   });
 
   it('does not let a stale command response overwrite a newer resource event', () => {

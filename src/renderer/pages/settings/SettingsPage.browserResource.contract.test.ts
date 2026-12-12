@@ -6,13 +6,29 @@ const settingsPageSource = readFileSync(
   resolve(import.meta.dirname, 'SettingsPage.tsx'),
   'utf8',
 );
+const browserResourceInstallSource = readFileSync(
+  resolve(import.meta.dirname, '../../hooks/useBrowserResourceInstall.ts'),
+  'utf8',
+);
 
 describe('Settings Browser resource projection contract', () => {
   it('observes Rust resource status on the capabilities surface that renders MCP tools', () => {
-    expect(settingsPageSource).toContain("if (mode !== 'capabilities' || !isTauriEnvironment()) return;");
-    expect(settingsPageSource).toContain("'browser-resource-status'");
-    expect(settingsPageSource).toContain("'cmd_browser_resource_status'");
-    expect(settingsPageSource).not.toContain("if (mode !== 'settings' || !isTauriEnvironment()) return;");
+    expect(settingsPageSource).toContain(
+      "enabled: mode === 'capabilities',",
+    );
+    expect(settingsPageSource).not.toContain(
+      "enabled: mode === 'settings',",
+    );
+    expect(browserResourceInstallSource).toContain("'browser-resource-status'");
+    expect(browserResourceInstallSource).toContain("'cmd_browser_resource_status'");
+    expect(browserResourceInstallSource).toContain('if (!enabled || !isTauriEnvironment()) return;');
+  });
+
+  it('turns the install click into an immediate busy projection', () => {
+    const setBusyIndex = browserResourceInstallSource.indexOf('setInstalling(true)');
+    const invokeIndex = browserResourceInstallSource.indexOf("await invoke<BrowserResourceStatus>(command)");
+    expect(setBusyIndex).toBeGreaterThan(-1);
+    expect(invokeIndex).toBeGreaterThan(setBusyIndex);
   });
 
   it('keeps standard Playwright at two user-facing profile modes', () => {

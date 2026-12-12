@@ -24,6 +24,7 @@ import {
   MANAGED_BROWSER_MCP_ID,
   STANDARD_PLAYWRIGHT_MCP_ID,
   hasUserEditableMcpSettings,
+  isBrowserResourceBusy,
   isBrowserResourceReady,
   type BrowserResourceStatus,
 } from '@/../shared/browserTools';
@@ -188,14 +189,7 @@ export function ToolboxSection({
           const isManagedBrowser = server.id === MANAGED_BROWSER_MCP_ID;
           const browserReady = isBrowserResourceReady(browserResourceStatus);
           const browserResourceBusy =
-            isManagedBrowser &&
-            [
-              'checking',
-              'downloading',
-              'verifying',
-              'installing',
-              'updating',
-            ].includes(browserResourceStatus?.state ?? '');
+            isManagedBrowser && isBrowserResourceBusy(browserResourceStatus);
           const disableToggle =
             isEnabling || (isManagedBrowser && !isEnabled && !browserReady);
           const showResourceAction =

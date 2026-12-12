@@ -25,7 +25,10 @@ import {
   type UnifiedPluginView,
 } from '../../../shared/unifiedPlugin';
 import {
+  browserResourceProgress,
   hasUserEditableMcpSettings,
+  isBrowserResourceBusy,
+  isBrowserResourceReady,
   type BrowserResourceStatus,
 } from '../../../shared/browserTools';
 import type { McpServerDefinition } from '@/config/types';
@@ -54,6 +57,8 @@ export interface PluginDetailDrawerProps {
   workspaces: WorkspaceScopeOption[];
   mcpServers: McpServerDefinition[];
   browserResourceStatus?: BrowserResourceStatus | null;
+  /** The install click already happened; show progress before Rust reports. */
+  browserResourceInstalling?: boolean;
   busy?: boolean;
   onClose: () => void;
   onToggleGlobal: (plugin: UnifiedPluginView, enabled: boolean) => void | Promise<void>;
@@ -75,6 +80,7 @@ export function PluginDetailDrawer({
   workspaces,
   mcpServers,
   browserResourceStatus,
+  browserResourceInstalling = false,
   busy = false,
   onClose,
   onToggleGlobal,
@@ -171,8 +177,25 @@ export function PluginDetailDrawer({
           ? 'plugins.hub.status.error'
           : 'plugins.hub.status.disabled';
 
-  const browserDownloading = browserResourceStatus?.state === 'installing';
-  const browserReady = browserResourceStatus?.state === 'ready';
+  // Every busy state (checking/downloading/verifying/installing/updating)
+  // must look busy. Only honouring `installing` left the whole Chromium
+  // download looking like an untouched "not installed" row.
+  const browserDownloading =
+    browserResourceInstalling || isBrowserResourceBusy(browserResourceStatus);
+  const browserReady = isBrowserResourceReady(browserResourceStatus);
+  const browserProgress = browserResourceProgress(browserResourceStatus);
+  // The busy phase is what the user is actually waiting on; the click itself
+  // has no state yet, so it falls back to the generic download label.
+  const browserBusyState = isBrowserResourceBusy(browserResourceStatus)
+    ? browserResourceStatus?.state
+    : null;
+  const browserStatusLabel = browserReady
+    ? t('plugins.hub.browser.ready')
+    : browserDownloading
+      ? browserBusyState
+        ? t(`toolbox.browserResource.states.${browserBusyState}`)
+        : t('plugins.hub.browser.downloading')
+      : t('plugins.hub.browser.notInstalled');
 
   return createPortal(
     <>
@@ -323,51 +346,72 @@ export function PluginDetailDrawer({
                 <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
                   {t('plugins.hub.drawer.configSection')}
                 </h3>
-                <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-3">
-                  <div className="flex min-w-0 items-center gap-2 text-sm text-[var(--ink)]">
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${
-                        browserReady
-                          ? 'bg-[var(--success)]'
-                          : browserDownloading
-                            ? 'bg-[var(--status-running)]'
-                            : 'bg-[var(--warning)]'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">
-                      {browserReady
-                        ? t('plugins.hub.browser.ready')
-                        : browserDownloading
-                          ? t('plugins.hub.browser.downloading')
-                          : t('plugins.hub.browser.notInstalled')}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {!browserReady && onInstallBrowserResource && (
-                      <button
-                        type="button"
-                        disabled={browserDownloading}
-                        onClick={onInstallBrowserResource}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
-                      >
-                        {browserDownloading && <LoaderIcon className="h-3 w-3 animate-spin" />}
-                        {t('plugins.hub.browser.install')}
-                      </button>
-                    )}
-                    {linkedMcpServer &&
-                      onEditMcp &&
-                      hasUserEditableMcpSettings(linkedMcpServer.id) && (
+                <div className="rounded-xl bg-[var(--paper-elevated)] px-3.5 py-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div
+                      className="flex min-w-0 items-center gap-2 text-sm text-[var(--ink)]"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          browserReady
+                            ? 'bg-[var(--success)]'
+                            : browserDownloading
+                              ? 'bg-[var(--status-running)]'
+                              : 'bg-[var(--warning)]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{browserStatusLabel}</span>
+                      {browserDownloading && (
+                        <span className="shrink-0 font-mono text-xs text-[var(--ink-muted)]">
+                          {browserProgress}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {!browserReady && onInstallBrowserResource && (
                         <button
                           type="button"
-                          onClick={() => onEditMcp(linkedMcpServer)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--paper-inset)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--line)]"
+                          disabled={browserDownloading}
+                          aria-busy={browserDownloading}
+                          onClick={onInstallBrowserResource}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
                         >
-                          <SlidersIcon className="h-3.5 w-3.5" />
-                          {t('plugins.hub.configure')}
+                          {browserDownloading && <LoaderIcon className="h-3 w-3 animate-spin" />}
+                          {t('plugins.hub.browser.install')}
                         </button>
                       )}
+                      {linkedMcpServer &&
+                        onEditMcp &&
+                        hasUserEditableMcpSettings(linkedMcpServer.id) && (
+                          <button
+                            type="button"
+                            onClick={() => onEditMcp(linkedMcpServer)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[var(--paper-inset)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--line)]"
+                          >
+                            <SlidersIcon className="h-3.5 w-3.5" />
+                            {t('plugins.hub.configure')}
+                          </button>
+                        )}
+                    </div>
                   </div>
+                  {browserDownloading && (
+                    <div
+                      className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--paper-inset)]"
+                      role="progressbar"
+                      aria-label={t('plugins.hub.browser.downloading')}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={browserProgress}
+                    >
+                      <div
+                        className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300"
+                        style={{ width: `${Math.max(2, browserProgress)}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
               </section>
             )}

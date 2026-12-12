@@ -110,6 +110,7 @@ import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
 import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { useHelperAgentModelDefaults } from '@/hooks/useHelperAgentModelDefaults';
 import { useAutostart } from '@/hooks/useAutostart';
+import { useBrowserResourceInstall } from '@/hooks/useBrowserResourceInstall';
 import { getBuildVersions } from '@/utils/debug';
 import { copyPlainText } from '@/utils/clipboard';
 import {
@@ -167,11 +168,8 @@ import { ThemePresetSelect } from './components/ThemePresetSelect';
 import { useResolvedTheme } from '@/theme';
 import {
   hasUserEditableMcpSettings,
-  selectLatestBrowserResourceStatus,
-  shouldAutoMaintainBrowserResource,
   splitStandardPlaywrightProfileArgs,
   standardPlaywrightProfileArgs,
-  type BrowserResourceStatus,
   type StandardPlaywrightProfileMode,
 } from '../../../shared/browserTools';
 import type {
@@ -796,68 +794,23 @@ export default function Settings({
 
   // MCP state
   const [mcpServers, setMcpServersState] = useState<McpServerDefinition[]>([]);
-  const [browserResourceStatus, setBrowserResourceStatus] =
-    useState<BrowserResourceStatus | null>(null);
-  const browserResourceOperationRef = useRef(false);
   const [showMcpForm, setShowMcpForm] = useState(false);
   const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
 
-  const acceptBrowserResourceStatus = useCallback(
-    (incoming: BrowserResourceStatus) => {
-      setBrowserResourceStatus((current) =>
-        selectLatestBrowserResourceStatus(current, incoming),
-      );
-    },
-    [],
-  );
-
-  const refreshBrowserResourceStatus = useCallback(async () => {
-    if (!isTauriEnvironment()) return;
-    try {
-      acceptBrowserResourceStatus(
-        await invoke<BrowserResourceStatus>('cmd_browser_resource_status'),
-      );
-    } catch (error) {
-      console.warn('[Settings] Failed to read Browser resource status:', error);
-    }
-  }, [acceptBrowserResourceStatus]);
-
-  useEffect(() => {
-    if (mode !== 'capabilities' || !isTauriEnvironment()) return;
-    const abortController = new AbortController();
-    void listenWithCleanup<BrowserResourceStatus>(
-      'browser-resource-status',
-      (event) => {
-        acceptBrowserResourceStatus(event.payload);
-      },
-      abortController.signal,
-    );
-    void refreshBrowserResourceStatus();
-    return () => abortController.abort();
-  }, [acceptBrowserResourceStatus, mode, refreshBrowserResourceStatus]);
-
-  const runBrowserResourceInstall = useCallback(async () => {
-    if (!isTauriEnvironment() || browserResourceOperationRef.current) return;
-    browserResourceOperationRef.current = true;
-    try {
-      const command = shouldAutoMaintainBrowserResource(browserResourceStatus)
-        ? 'cmd_browser_resource_maintain'
-        : 'cmd_browser_resource_install';
-      acceptBrowserResourceStatus(await invoke<BrowserResourceStatus>(command));
-    } catch (error) {
-      console.warn('[Settings] Browser resource operation failed:', error);
+  // Rust owns the Browser resource status; this projection subscribes only on
+  // the capabilities surface that renders the install action. `installing`
+  // flips synchronously on click so the button never looks dead while the
+  // multi-minute download starts.
+  const {
+    status: browserResourceStatus,
+    installing: browserResourceInstalling,
+    install: installBrowserResource,
+  } = useBrowserResourceInstall({
+    enabled: mode === 'capabilities',
+    onError: () => {
       toast.error(tSettings('toolbox.browserResource.operationFailed'));
-      await refreshBrowserResourceStatus();
-    } finally {
-      browserResourceOperationRef.current = false;
-    }
-  }, [
-    acceptBrowserResourceStatus,
-    browserResourceStatus,
-    refreshBrowserResourceStatus,
-    tSettings,
-    toast,
-  ]);
+    },
+  });
 
 
   // Whether any provider is available (for "AI 小助理安装" button)
@@ -4388,6 +4341,7 @@ export default function Settings({
               [IMAGE_UNDERSTANDING_TOOL_ID]: visionToolNeedsConfig,
             }}
             browserResourceStatus={browserResourceStatus}
+            browserResourceInstalling={browserResourceInstalling}
             onAddCustomMcp={() => {
               resetMcpForm();
               setShowMcpForm(true);
@@ -4413,7 +4367,7 @@ export default function Settings({
               }
             }}
             onInstallBrowserResource={() => {
-              void runBrowserResourceInstall();
+              void installBrowserResource();
             }}
             onNavigateSettingsSection={(section) => {
               window.dispatchEvent(

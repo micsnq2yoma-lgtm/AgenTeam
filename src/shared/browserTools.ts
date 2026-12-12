@@ -123,6 +123,31 @@ export interface BrowserResourceStatus {
   updatedAt: string;
 }
 
+/**
+ * States in which the Rust owner is actively working on the resource. Every
+ * surface that starts or observes an install must treat all of them as
+ * "busy": checking/verifying/installing arrive after the visible download and
+ * looking idle in between is exactly the "click did nothing" bug.
+ */
+const BROWSER_RESOURCE_BUSY_STATES: ReadonlySet<BrowserResourceState> = new Set([
+  'checking',
+  'downloading',
+  'verifying',
+  'installing',
+  'updating',
+]);
+
+export function isBrowserResourceBusy(status: BrowserResourceStatus | null | undefined): boolean {
+  return status !== null && status !== undefined && BROWSER_RESOURCE_BUSY_STATES.has(status.state);
+}
+
+/** Progress as a UI percentage; unknown/NaN/missing values collapse to 0. */
+export function browserResourceProgress(status: BrowserResourceStatus | null | undefined): number {
+  const value = status?.progressPercent;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
 export function isBrowserResourceReady(status: BrowserResourceStatus | null | undefined): boolean {
   return status?.state === 'ready' && status.installAuthorized && status.installedRevision === status.requiredRevision;
 }
