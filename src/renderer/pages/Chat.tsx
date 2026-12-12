@@ -4352,7 +4352,7 @@ export default function Chat({
   const onSidecarConfigAdoptedRef = useRef(onSidecarConfigAdopted);
   onSidecarConfigAdoptedRef.current = onSidecarConfigAdopted;
   useEffect(() => {
-    if (!isAdopt || !isConnected) return;
+    if (!isAdopt) return;
     // Capture the session this adoption is for; after the await, sessionId may
     // have advanced (user switched again), and we must not record adoption
     // ownership for a session whose live config we never actually read.
@@ -4489,8 +4489,8 @@ export default function Chat({
     };
 
     adoptConfig();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-time adoption when disposition becomes 'adopt' and sidecar is connected
-  }, [isAdopt, isConnected]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-time adoption when disposition becomes 'adopt'
+  }, [isAdopt]);
 
   const chatScrollModel = useChatScrollModel({
     historyMessages,
