@@ -112,10 +112,11 @@ function createDefaultWorkerSpawner(workerScriptUrl: string): WorkerSpawner {
       terminate: async () => {
         // Best-effort graceful stop before hard worker termination.
         try {
-          await cancellableFetch(`http://127.0.0.1:${payload.port}/stop`, {
-            method: 'POST',
-            timeoutMs: 1500,
-          }).catch(() => {});
+          await cancellableFetch(
+            `http://127.0.0.1:${payload.port}/stop`,
+            { method: 'POST' },
+            { timeoutMs: 1500 },
+          ).catch(() => {});
         } catch {
           // ignore graceful stop errors
         }
