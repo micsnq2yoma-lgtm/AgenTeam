@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
+  buildWindowsAuthenticodeScript,
   formatCommandFailure,
   resolveSpawnInvocation,
 } from './package-managed-codex-spawn.js';
@@ -109,11 +110,12 @@ function parseArgs(argv) {
 }
 
 function run(command, args, options = {}) {
-  const invocation = resolveSpawnInvocation(command, args);
+  const invocation = resolveSpawnInvocation(command, args, { env: options.env });
   const result = spawnSync(invocation.command, invocation.args, {
     stdio: options.stdio ?? 'pipe',
     encoding: 'utf8',
     ...options,
+    ...(invocation.env ? { env: invocation.env } : {}),
   });
   if (result.status !== 0 || result.error) {
     throw new Error(formatCommandFailure(invocation.displayCommand, invocation.displayArgs, result));
@@ -122,11 +124,12 @@ function run(command, args, options = {}) {
 }
 
 function tryRun(command, args, options = {}) {
-  const invocation = resolveSpawnInvocation(command, args);
+  const invocation = resolveSpawnInvocation(command, args, { env: options.env });
   const result = spawnSync(invocation.command, invocation.args, {
     stdio: options.stdio ?? 'pipe',
     encoding: 'utf8',
     ...options,
+    ...(invocation.env ? { env: invocation.env } : {}),
   });
   return {
     ok: result.status === 0 && !result.error,
@@ -377,25 +380,7 @@ function signingSpecForPlatform(platform, allowUnsigned) {
 }
 
 function readWindowsAuthenticode(executablePath) {
-  const script = `
-$ErrorActionPreference = 'Stop'
-$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-$OutputEncoding = $utf8NoBom
-[Console]::OutputEncoding = $utf8NoBom
-$sig = Get-AuthenticodeSignature -LiteralPath '${psSingleQuote(executablePath)}'
-$cert = $sig.SignerCertificate
-$sha256 = $null
-if ($cert -ne $null) {
-  $sha256 = [System.BitConverter]::ToString($cert.GetCertHash('SHA256')).Replace('-', '').ToLowerInvariant()
-}
-$json = [ordered]@{
-  status = [string]$sig.Status
-  statusMessage = [string]$sig.StatusMessage
-  subject = if ($cert -ne $null) { [string]$cert.Subject } else { $null }
-  sha256 = $sha256
-} | ConvertTo-Json -Compress
-[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($json))
-`;
+  const script = buildWindowsAuthenticodeScript(executablePath);
   const result = tryRun('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script]);
   if (!result.ok) {
     throw new Error(`Get-AuthenticodeSignature failed for ${executablePath}\n${result.error?.message || result.stderr || result.stdout}`);
@@ -437,10 +422,6 @@ function verifyMacSigning(executablePath, signing) {
     teamId,
     signingIdentity: authorities[0] || signing.signingIdentity,
   };
-}
-
-function psSingleQuote(value) {
-  return value.replace(/'/g, "''");
 }
 
 function verifyWindowsSigning(executablePath, signing) {

@@ -166,7 +166,10 @@ for (const scenario of ['empty', 'valid-cache', 'wrong-npm', 'missing-npx', 'old
 // on macOS too. Network, archive extraction and robocopy are isolated fixtures;
 // this does not replace Windows OS / real long-path copying acceptance.
 const powershell = process.env.AGENTEAM_TEST_PWSH || (process.platform === 'win32' ? 'powershell.exe' : 'pwsh');
-const hasPowershell = spawnSync(powershell, ['-NoProfile', '-Command', 'exit 0']).status === 0;
+const powershellSpawnEnv = /(?:^|[\\/])powershell(?:\.exe)?$/i.test(powershell)
+  ? Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath'))
+  : process.env;
+const hasPowershell = spawnSync(powershell, ['-NoProfile', '-Command', 'exit 0'], { env: powershellSpawnEnv }).status === 0;
 for (const scenario of ['valid', 'wrong-npm', 'missing-npx', 'bad-download', 'copy-failure']) {
   test(`Windows preparation with isolated IO: ${scenario}`, { skip: !hasPowershell }, (t) => {
     const root = fixture(t);
@@ -214,7 +217,7 @@ if ($Failed -ne $${['bad-download', 'copy-failure'].includes(scenario) ? 'true' 
 if ($global:TestDownloads -ne ${scenario === 'valid' ? 0 : 1}) { throw 'Unexpected download count' }
 if (-not $Failed -and $global:LASTEXITCODE -ne 0) { throw 'Successful preparation left failure exit status' }
 `);
-    const result = spawnSync(powershell, ['-NoProfile', '-File', harness], { encoding: 'utf8' });
+    const result = spawnSync(powershell, ['-NoProfile', '-File', harness], { encoding: 'utf8', env: powershellSpawnEnv });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     if (!['bad-download', 'copy-failure'].includes(scenario)) {
       assert.equal(JSON.parse(readFileSync(join(staging, 'node_modules/npm/package.json'))).version, versions.npm);
@@ -255,7 +258,7 @@ $Expected = '${['permanent', 'invalid-payload', 'exhausted'].includes(scenario) 
 if ((Get-Content -Raw ${psQuote(output)}).Trim() -ne $Expected) { throw 'wrong published bytes' }
 if (Get-ChildItem ${psQuote(root)} -Filter '*.partial') { throw 'partial file leaked' }
 `);
-    const result = spawnSync(powershell, ['-NoProfile', '-File', harness], { encoding: 'utf8' });
+    const result = spawnSync(powershell, ['-NoProfile', '-File', harness], { encoding: 'utf8', env: powershellSpawnEnv });
     assert.equal(result.status, 0, result.stdout + result.stderr);
   });
 }
