@@ -2973,9 +2973,7 @@ function SessionRow({
         </span>
       </button>
       <div
-        className={`pointer-events-none absolute inset-y-0 flex items-center justify-end gap-0.5 ${
-          isLeader ? 'right-[3px]' : 'right-1'
-        }`}
+        className="pointer-events-none absolute inset-y-0 right-1 flex items-center justify-end gap-0.5"
         data-global-sidebar-session-action-overlay
       >
         <Tip label={tLauncher('rightRail.more')} align="end" disabled={menuOpen}>

@@ -710,10 +710,6 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   padding-right: 2.5px;
 }
 
-.global-sidebar-leader-row[aria-current='page'] [data-global-sidebar-session-action-overlay] {
-  right: 2.5px;
-}
-
 .global-sidebar-leader-row[aria-current='page'] [data-global-sidebar-session-pinned] {
   color: var(--accent);
 }
@@ -901,6 +897,14 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 
 [data-global-sidebar-session-action-overlay] {
   right: calc(var(--global-sidebar-action-inset) - var(--space-2));
+}
+
+.global-sidebar-leader-row [data-global-sidebar-session-action-overlay] {
+  right: calc(var(--global-sidebar-action-inset) - var(--space-2) - 1px);
+}
+
+.global-sidebar-leader-row[aria-current='page'] [data-global-sidebar-session-action-overlay] {
+  right: calc(var(--global-sidebar-action-inset) - var(--space-2) - 1.5px);
 }
 
 .global-sidebar[data-global-sidebar-mode='rail'] .global-sidebar-copy {
