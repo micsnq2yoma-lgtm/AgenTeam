@@ -14,6 +14,7 @@ import {
   validateSessionPermissionModeForPatch,
   validateSessionRuntimeFieldsForPatch,
 } from '../utils/session-snapshot-patch';
+import { shouldBroadcastSessionConfigChanged } from './session-config-patch';
 
 export interface SessionPatchPayload {
   title?: string;
@@ -55,6 +56,7 @@ export interface PatchSessionRouteDeps {
   ) => Promise<SessionMetadata | null>;
   buildLegacyBaseSnapshot: (existingMeta: SessionMetadata) => Partial<SessionMetadata> | undefined;
   toClientSessionMetadata: (meta: SessionMetadata) => unknown;
+  broadcast?: (event: string, data: unknown) => void;
   assertUniqueEmployeeNameForSessionRename?: (sessionId: string, title: string) => unknown;
   syncEmployeeNameForSession?: (sessionId: string, title: string) => unknown;
 }
@@ -298,6 +300,10 @@ export async function handlePatchSessionRoute(
         syncError,
       );
     }
+  }
+
+  if (shouldBroadcastSessionConfigChanged(payload as Record<string, unknown>)) {
+    deps.broadcast?.('chat:session-config-changed', { sessionId: updated.id });
   }
 
   return deps.jsonResponse({

@@ -4403,6 +4403,7 @@ async function main() {
               : undefined;
           },
           toClientSessionMetadata,
+          broadcast,
         });
       }
 

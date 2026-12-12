@@ -986,13 +986,14 @@ describe('Task Center UX refinements', () => {
     );
   });
 
-  it('renders TaskCenter as a full-width task list without the removed thought panel', async () => {
-    taskApiMocks.taskList.mockResolvedValue([task({ name: '全宽单栏测试任务' })]);
+  it('renders TaskCenter as an independent automation task wall without the removed thought panel', async () => {
+    taskApiMocks.taskList.mockResolvedValue([task({ name: '旧团队任务应被过滤' })]);
 
     render(<TaskCenter isActive />);
 
-    expect(await screen.findByText('全宽单栏测试任务')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /新建任务|New task/ })).toBeInTheDocument();
+    expect(await screen.findByText('还没有独立自动化任务')).toBeInTheDocument();
+    expect(screen.queryByText('旧团队任务应被过滤')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /新建自动化任务/ }).length).toBeGreaterThan(0);
     expect(screen.queryByPlaceholderText(/随手记下想法|Capture a thought/)).not.toBeInTheDocument();
   });
 

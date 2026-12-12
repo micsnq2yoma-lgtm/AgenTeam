@@ -212,7 +212,11 @@ import { useSessionCronRestore } from '@/hooks/useSessionCronRestore';
 import { isDebugMode } from '@/utils/debug';
 import { getChannelTypeLabel } from '@/utils/taskCenterUtils';
 import { appendCronPromptToDraft } from '@/utils/cronComposerRecovery';
-import { resolveAgentRuntimeModelCatalogIdentity, runtimeModelCatalogPath } from '@/utils/runtimeModelCatalog';
+import {
+  fetchRuntimeModelCatalogViaGlobalSidecar,
+  resolveAgentRuntimeModelCatalogIdentity,
+  runtimeModelCatalogPath,
+} from '@/utils/runtimeModelCatalog';
 import { launchSupportDiagnostics } from '@/utils/supportDiagnostics';
 import { createDefaultSessionGoalDraftConfig } from '@/utils/sessionGoalDraft';
 import { MANAGED_CODEX_COMPACT_SLASH_COMMAND } from '@/utils/slashActions';
@@ -2162,8 +2166,8 @@ export default function Chat({
   const [antigravityModels, setAntigravityModels] = useState<typeof CC_MODELS>([]);
   const antigravityCatalog = useAntigravityCatalog({
     detection: runtimeDetections.antigravity,
-    enabled: isConnected,
-    fetcher: apiGet,
+    enabled: true,
+    fetcher: isConnected ? apiGet : undefined,
     externalModels: currentRuntime === 'antigravity' ? antigravityModels : undefined,
     refreshSignal: antigravityCatalogRefreshTick + runtimeModelsRequest,
     onRedetect: redetectRuntimes,
@@ -2194,7 +2198,7 @@ export default function Chat({
     return () => window.removeEventListener('focus', onFocus);
   }, [redetectRuntimes, retryRuntimeModels]);
   useEffect(() => {
-    if ((currentRuntime !== 'codex' && currentRuntime !== 'antigravity') || !isConnected) return;
+    if (currentRuntime !== 'codex' && currentRuntime !== 'antigravity') return;
     setRuntimeModelsLoading(true);
     setRuntimeModelsError(false);
     const setModels = currentRuntime === 'antigravity' ? setAntigravityModels : setCodexModels;
@@ -2205,13 +2209,14 @@ export default function Chat({
     // post-hoc filter in proxyFetch turns the rejection into a silent
     // AbortError instead of a noisy lifecycle log line.
     const controller = new AbortController();
-    apiGet(
-      runtimeModelCatalogPath(
-        currentRuntime,
-        managedProviderRuntimeActive ? 'managed-provider' : 'system-cli',
-      ),
-      { signal: controller.signal },
-    )
+    const catalogPath = runtimeModelCatalogPath(
+      currentRuntime,
+      managedProviderRuntimeActive ? 'managed-provider' : 'system-cli',
+    );
+    const load = isConnected
+      ? apiGet(catalogPath, { signal: controller.signal })
+      : fetchRuntimeModelCatalogViaGlobalSidecar(catalogPath, { signal: controller.signal });
+    load
       .then((res: unknown) => {
         const data = res as { models?: typeof CC_MODELS } | undefined;
         if (!controller.signal.aborted) setModels(data?.models ?? []);
@@ -3524,16 +3529,17 @@ export default function Chat({
         setSessionMeta(result.metadata);
         return;
       }
-      const updated = await patchSessionMetadata(sessionId, patch, {
-        type: 'tab',
-        id: tabId,
-      });
+      const updated = await patchSessionMetadata(
+        sessionId,
+        patch,
+        isConnected ? { type: 'tab', id: tabId } : undefined,
+      );
       if (!updated) {
         throw new Error(`Session ${sessionId} not found.`);
       }
       setSessionMeta(updated);
     },
-    [sessionId, tabId, agentDir, apiPost, adoptMigratedSession, setSessionMeta],
+    [sessionId, tabId, isConnected, agentDir, apiPost, adoptMigratedSession, setSessionMeta],
   );
 
   // Persist a Tab-UI config change to session snapshot (owned) + project + agent.
@@ -3639,13 +3645,10 @@ export default function Chat({
         // `pushMcpToSidecar` plumbing dead-code. Wire it through so the
         // "single source of truth" promise is real.
         pushMcpToSidecar: async (servers) => {
-          // Defer the live-sidecar push while the disposition is unresolved (instant
-          // flip pre-ensure) — pushing now could stomp a sidecar that resolves to
-          // 'adopt'. The disk dual-write (patchProject/patchSnapshot) still happens, so
-          // on 'push' the mount effect re-pushes the effective set on resolve, and on
-          // 'adopt' the user's choice is persisted for future sessions. Post-resolution
-          // (push OR adopt) a user toggle is explicit intent and DOES reach the sidecar.
-          if (configDispositionRef.current === 'pending') return;
+          // Defer the live-sidecar push while disconnected (cold read-only preview /
+          // hibernated sidecar) or while disposition is unresolved (instant flip
+          // pre-ensure) — disk dual-write (patchProject/patchSnapshot) still happens.
+          if (!isConnected || configDispositionRef.current === 'pending') return;
           const response = await pushSessionConfig(
             'mcp',
             '/api/mcp/set',
@@ -3660,7 +3663,7 @@ export default function Chat({
         // SDK options for the next pre-warm pick up the change immediately,
         // mirroring the MCP push above.
         pushPluginsToSidecar: async (enabledIds) => {
-          if (configDispositionRef.current === 'pending') return; // defer while unresolved; disk write still happens
+          if (!isConnected || configDispositionRef.current === 'pending') return; // defer while disconnected or unresolved; disk write still happens
           const response = await apiPost<ExtensionUpdateResponse>(
             '/api/cc-plugin/session-enable',
             { enabledIds },
@@ -3668,11 +3671,11 @@ export default function Chat({
           handleExtensionUpdateResponse(response);
         },
         pushOfficialToolsToSidecar: async (enabledIds) => {
-          if (configDispositionRef.current === 'pending') return;
+          if (!isConnected || configDispositionRef.current === 'pending') return;
           await apiPost('/api/official-tools/session-enable', { enabledIds });
         },
         pushRuntimeConfigToSidecar: async (runtimeConfig) => {
-          if (configDispositionRef.current === 'pending') return; // defer while unresolved; disk write still happens
+          if (!isConnected || configDispositionRef.current === 'pending') return; // defer while disconnected or unresolved; disk write still happens
           await apiPost('/api/runtime/config', {
             runtime: currentRuntime,
             runtimeConfig,
@@ -3680,6 +3683,7 @@ export default function Chat({
         },
         pushActiveTargetToSidecar: async (target) => {
           if (
+            !isConnected ||
             configDispositionRef.current === 'pending' ||
             !sessionId ||
             isPendingSessionId(sessionId)
@@ -3716,6 +3720,7 @@ export default function Chat({
       currentProject?.id,
       currentProject?.agentId,
       sessionId,
+      isConnected,
       isExternalRuntime,
       currentRuntime,
       currentAgent?.runtimeConfig,
@@ -5040,12 +5045,12 @@ export default function Chat({
     [apiPost],
   );
   useEffect(() => {
-    if (configPending) return;
+    if (!isConnected || configPending) return;
     const deferred = deferredEffortPushRef.current;
     if (deferred === null) return;
     deferredEffortPushRef.current = null;
     pushReasoningEffort(deferred);
-  }, [configPending, pushReasoningEffort]);
+  }, [isConnected, configPending, pushReasoningEffort]);
 
   const handleReasoningEffortChange = useCallback(
     async (effort: string) => {
@@ -5069,7 +5074,7 @@ export default function Chat({
       // the model-push effect). defer-while-pending: while the sidecar
       // disposition is unresolved we queue the push (flushed by the effect
       // above); push/adopt both push immediately — user intent.
-      if (configDispositionRef.current === 'pending') {
+      if (!isConnected || configDispositionRef.current === 'pending') {
         deferredEffortPushRef.current = effort;
       } else {
         pushReasoningEffort(effort);
@@ -5078,6 +5083,7 @@ export default function Chat({
     [
       reasoningEffort,
       tabId,
+      isConnected,
       currentRuntime,
       currentRuntimeSource,
       persistTabConfigChange,
@@ -5137,7 +5143,7 @@ export default function Chat({
         setPermissionMode(mode);
         // Push explicit desktop mode changes to a running builtin sidecar immediately so
         // mid-turn switches to fullAgency re-evaluate and release pending tool approvals.
-        if (configDispositionRef.current !== 'pending' && sessionId && !isPendingSessionId(sessionId)) {
+        if (isConnected && configDispositionRef.current !== 'pending' && sessionId && !isPendingSessionId(sessionId)) {
           void apiPost('/api/session/permission-mode', {
             permissionMode: mode,
             source: 'desktop',
@@ -5147,7 +5153,7 @@ export default function Chat({
         }
       }
     },
-    [isExternalRuntime, persistTabConfigChange, sessionId, apiPost],
+    [isConnected, isExternalRuntime, persistTabConfigChange, sessionId, apiPost],
   );
 
   const handleInputPermissionModeChange = useCallback(
@@ -7775,8 +7781,8 @@ export default function Chat({
                         ? runtimeModels
                         : undefined
               }
-              runtimeModelsLoading={isConnected && runtimeModelsLoading && (currentRuntime === 'codex' || currentRuntime === 'antigravity')}
-              runtimeModelsError={isConnected && runtimeModelsError && (currentRuntime === 'codex' || currentRuntime === 'antigravity')}
+              runtimeModelsLoading={runtimeModelsLoading && (currentRuntime === 'codex' || currentRuntime === 'antigravity')}
+              runtimeModelsError={runtimeModelsError && (currentRuntime === 'codex' || currentRuntime === 'antigravity')}
               onRuntimeModelsRetry={retryRuntimeModels}
               antigravityCatalog={{
                 readiness: antigravityCatalog.readiness,
