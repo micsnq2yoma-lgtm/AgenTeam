@@ -1114,29 +1114,30 @@
       "currentProviderFallback": "当前 Provider",
       "targetProviderFallback": "目标 Provider",
       "targetModelFallback": "目标模型",
-      "newSessionTitle": "需要新开会话",
+      "newSessionTitle": "切换 Runtime",
       "createNewSession": "创建新会话",
-      "defaultMessage": "当前会话的历史上下文不能可靠复用到目标模型。将保留当前会话，并在新 Tab 创建新会话。",
+      "defaultMessage": "目标模型需要新的会话环境。确认后将使用目标模型开始新的对话。",
       "codexTarget": {
-        "title": "需要新开 Codex 会话",
-        "message": "Codex（订阅）必须由 Codex Runtime 创建会话，不能复用当前会话历史。将保留当前会话，并在新 Tab 创建 Codex 会话。",
+        "title": "切换到 Codex 会话",
+        "message": "Codex（订阅）运行在 Codex Runtime 中。确认后将使用 Codex 开始新的对话。",
         "confirm": "创建 Codex 会话"
       },
       "codexCurrent": {
-        "message": "当前会话由 Codex Runtime 创建，不能直接切到内置模型供应商。将保留当前 Codex 会话，并在新 Tab 使用目标模型。"
+        "message": "当前会话运行在 Codex Runtime 中。确认后将使用目标内置模型开始新的对话。"
       },
       "runtimeBacked": {
-        "message": "目标 Provider 使用不同 Runtime，不能复用当前会话历史。将保留当前会话，并在新 Tab 创建新会话。"
+        "message": "目标 Provider 运行在另一个 Runtime 中。确认后将使用目标 Provider 开始新的对话。"
       },
       "sameProvider": {
-        "message": "「{{targetModel}}」需要独立会话，不能复用当前模型的历史。将保留当前会话，并在新 Tab 创建新会话。"
+        "message": "「{{targetModel}}」需要独立会话环境。确认后将使用该模型开始新的对话。"
       },
       "crossProvider": {
-        "message": "当前会话是在「{{currentProviderName}}」下创建的，切到「{{targetProviderName}}」后历史上下文不能可靠复用。将保留当前会话，并在新 Tab 使用目标模型。"
+        "message": "当前会话使用「{{currentProviderName}}」，目标为「{{targetProviderName}}」。确认后将使用目标模型开始新的对话。"
       },
       "keepContext": "保留上下文",
       "startBlank": "新建空白会话",
-      "keepContextHint": "选择「保留上下文」，会在当前对话中接着聊，前面的记录保留在上方。"
+      "keepContextHint": "选择「保留上下文」，会在当前对话中接着聊，前面的记录保留在上方。",
+      "keepContextMessage": "将接着当前对话继续，前面的记录保留在上方，由目标模型接续回答。"
     },
     "dialogs": {
       "crossRuntime": {
@@ -1185,6 +1186,7 @@
       "providerSwitchTargetUnavailable": "创建新会话失败：目标 Provider 不可用",
       "providerSwitchDefaultSaveFailed": "新会话已创建，但 Agent 默认模型未能保存",
       "providerSwitchChannelTransferFailed": "新会话已打开，但 Channel 绑定未迁移",
+      "providerSwitchKeepContextFailed": "无法在当前对话中接续，原对话与历史未改动，可重试或新建空白会话。",
       "createNewSessionFailed": "创建新会话失败",
       "imagesNotTransferred": "图片附件无法带入新会话，请重新添加",
       "newConversationFailed": "新任务创建失败",
