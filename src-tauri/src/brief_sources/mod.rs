@@ -86,6 +86,9 @@ enum AuthDef {
     Query {
         name: String,
     },
+    Body {
+        name: String,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -561,6 +564,12 @@ async fn call(
                 body.insert("variables".into(), Value::Object(params.clone()));
             }
             ParamsIn::Query => {}
+        }
+        // Some providers (dajiala) take the key as a JSON body field instead of
+        // a header or query parameter. Insert it last so neither caller params
+        // nor fixedBody can override it.
+        if let AuthDef::Body { name } = &def.auth {
+            body.insert(name.clone(), Value::String(secret.to_string()));
         }
         request = request.json(&Value::Object(body));
     }

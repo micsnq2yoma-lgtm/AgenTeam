@@ -300,7 +300,10 @@ describe('极致了 (WeChat)', () => {
   it('follows WeChat IDs and account names through post_history and rejects gh_ ids', () => {
     const reqs = buildRequests(topic({ follow: ['wechat:rmrbwx', 'wechat:人民日报'] }), { now: NOW })
       .filter((r: { follow?: boolean }) => r.follow);
-    expect(reqs.map((r: { choices: Array<{ params: { name: string } }> }) => r.choices[0].params.name)).toEqual(['rmrbwx', '人民日报']);
+    expect(reqs.map((r: { choices: Array<{ params: Record<string, string> }> }) => r.choices[0].params)).toEqual([
+      { ghid: 'rmrbwx' },
+      { nickname: '人民日报' },
+    ]);
     expect(reqs[0].choices).toHaveLength(1);
     expect(() => parseFollow('wechat:gh_363b924965e9')).toThrow(/Invalid wechat handle/);
   });
@@ -310,7 +313,7 @@ describe('极致了 (WeChat)', () => {
     expect(search[0]).toMatchObject({ source: 'wechat', title: '人形机器人量产', publisher: '微信公众号 · 机器之心' });
     expect(search[0].publishedAt).toBe('2025-12-09T08:00:00.000Z');
     const history = parseDajialaHistory({
-      code: 0, mp_nickname: '人民日报',
+      code: 0, nickname: '人民日报',
       data: [
         { title: '具身智能新进展', url: 'http://mp.weixin.qq.com/s?__biz=B&mid=2', post_time: 1765267200, digest: '摘要', is_deleted: '0' },
         { title: '已删除', url: 'http://mp.weixin.qq.com/s?__biz=B&mid=3', post_time: 1765267200, is_deleted: '1' },
@@ -318,6 +321,11 @@ describe('极致了 (WeChat)', () => {
     });
     expect(history).toHaveLength(1);
     expect(history[0]).toMatchObject({ title: '具身智能新进展', summary: '摘要', publisher: '微信公众号 · 人民日报' });
+    // Older responses used mp_nickname; keep reading it.
+    expect(parseDajialaHistory({
+      code: 0, mp_nickname: '旧字段',
+      data: [{ title: '旧文', url: 'https://mp.weixin.qq.com/s/old', post_time: 1765267200, is_deleted: '0' }],
+    })[0]).toMatchObject({ publisher: '微信公众号 · 旧字段' });
     expect(parseDajialaSearch({ code: 10002, msg: 'key有误' })).toEqual([]);
   });
 });

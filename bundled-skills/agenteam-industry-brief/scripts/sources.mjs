@@ -120,7 +120,8 @@ export const FOLLOW_PLATFORMS = Object.freeze({
   bsky: { source: 'bluesky', pattern: /^[a-z0-9][a-z0-9.-]{1,252}$/i },
   mastodon: { source: 'mastodon', pattern: /^@?[A-Za-z0-9_]{1,30}@[a-z0-9.-]+\.[a-z]{2,}$/i },
   tg: { source: 'telegram', pattern: /^@?[A-Za-z][A-Za-z0-9_]{3,31}$/ },
-  // 极致了 post_history takes a WeChat ID or the account name (may be Chinese), not a gh_ original ID.
+  // 极致了 post_history looks an account up by ghid (original id or WeChat alias)
+  // or nickname (may be Chinese). Continue rejecting the gh_ original id.
   wechat: { source: 'wechat', pattern: /^(?!gh_)[\p{L}\p{N}_@.-]{2,64}$/iu },
   xhs: { source: 'xiaohongshu', pattern: /^[0-9a-f]{24}$/i },
   douyin: { source: 'douyin', pattern: /^[A-Za-z0-9_-]{20,120}$/ },
@@ -484,12 +485,13 @@ export function parseDajialaSearch(data) {
   }));
 }
 
-/** 极致了 post_history: {code, mp_nickname?, data: [{title, url, post_time (s), digest, is_deleted}]}. */
+/** 极致了 post_history: {code, nickname?, data: [{title, url, post_time (s), digest, is_deleted}]}. */
 export function parseDajialaHistory(data) {
   const body = asJson(data);
+  const nickname = body.nickname ?? body.mp_nickname;
   return (Array.isArray(body?.data) ? body.data : []).filter((a) => String(a.is_deleted ?? '0') === '0').map((a) => item('wechat', {
     title: textTitle(a.title), link: a.url, publishedAt: parseDate(a.post_time), summary: a.digest ?? '',
-    publisher: body.mp_nickname ? `微信公众号 · ${body.mp_nickname}` : '微信公众号',
+    publisher: nickname ? `微信公众号 · ${nickname}` : '微信公众号',
   }));
 }
 
@@ -764,9 +766,15 @@ export function buildRequests(topic, { now = new Date() } = {}) {
       case 'tg':
         http('telegram', `https://t.me/s/${encodeURIComponent(handle)}`, (body) => parseTelegramPage(body, handle), 'text/html');
         break;
-      case 'wechat':
-        provider('wechat', [{ provider: 'dajiala', endpoint: 'postHistory', params: { name: handle, page: 1 }, parse: parseDajialaHistory }], { follow: true });
+      case 'wechat': {
+        // post_history takes ghid (original id or WeChat alias) or nickname;
+        // ASCII ids such as "rmrbwx" are aliases, Chinese names are nicknames.
+        const account = /^[A-Za-z0-9_][A-Za-z0-9_-]{5,}$/.test(handle)
+          ? { ghid: handle }
+          : { nickname: handle };
+        provider('wechat', [{ provider: 'dajiala', endpoint: 'postHistory', params: account, parse: parseDajialaHistory }], { follow: true });
         break;
+      }
       case 'xhs':
         provider('xiaohongshu', [{ provider: 'tikhub', endpoint: 'xhsUserNotes', params: { user_id: handle }, parse: tikhubParser('xiaohongshu') }], { follow: true });
         break;

@@ -214,7 +214,7 @@
       "name": "极致了",
       "baseUrl": "https://www.dajiala.com",
       "auth": {
-        "in": "query",
+        "in": "body",
         "name": "key"
       },
       "platforms": [
@@ -228,12 +228,19 @@
       },
       "endpoints": {
         "remainMoney": {
-          "method": "GET",
-          "path": "/fbmain/monitor/v3/get_remain_money"
+          "method": "POST",
+          "path": "/fbmain/monitor/v3/get_remain_money",
+          "fixedBody": {
+            "verifycode": ""
+          }
         },
         "kwSearch": {
-          "method": "GET",
+          "method": "POST",
           "path": "/fbmain/monitor/v3/kw_search",
+          "paramsIn": "body",
+          "fixedBody": {
+            "verifycode": ""
+          },
           "params": [
             "kw",
             "any_kw",
@@ -245,12 +252,17 @@
           ]
         },
         "postHistory": {
-          "method": "GET",
+          "method": "POST",
           "path": "/fbmain/monitor/v3/post_history",
+          "paramsIn": "body",
+          "fixedBody": {
+            "verifycode": ""
+          },
           "params": [
-            "name",
+            "ghid",
             "url",
-            "page"
+            "nickname",
+            "offset"
           ]
         }
       }

@@ -100,7 +100,7 @@ Detector 交付时把候选的指纹写入 `seen`，并写 `pending.json`（`ack
 1. Task Detector harness 清空环境变量后启动 `collect.mjs`，Key 不可能经环境变量传递。
 2. 对 `industry-brief` Task，`run_command_detector` 调 `issue_grant(timeout)`，把 `{endpoint, token, providers, expiresAt}` 作为 `sourceGrant` 写进 Detector stdin；`GrantGuard` 在运行结束时撤销授权，过期也失效。
 3. 脚本对已连接服务商发 `POST /api/brief-sources/fetch`（头 `x-agenteam-source-grant`，体 `{provider, endpoint, params}`）。
-4. Rust 校验授权 → 端点与参数白名单（仅标量、≤16 个、每个 ≤1000 字符）→ 计入每日上限 → 注入 Key（请求头带前缀或 query）→ 只发往该服务商的固定地址 → 返回 `{ok, status, data}` 或错误码。
+4. Rust 校验授权 → 端点与参数白名单（仅标量、≤16 个、每个 ≤1000 字符）→ 计入每日上限 → 注入 Key（`auth.in`：请求头带前缀、query，或 POST JSON 体字段——极致了把 `key` 放在 JSON 体里，与固定 `verifycode` 一起）→ 只发往该服务商的固定地址 → 返回 `{ok, status, data}` 或错误码。
 
 错误码：`credential_missing` / `credential_invalid`（401/403）/ `quota_exhausted`（402）/ `rate_limited` / `budget_exhausted` / `provider_unavailable` / `invalid_params` / `unknown_endpoint` / `response_too_large` / `vault_unavailable`；授权无效返回 HTTP 403 `forbidden`。服务商的错误原文从不回传（可能含账号信息）。连接时先用服务商的只读端点校验 Key（同时读余额），失败不保存；HTTP 200 但响应信封 `code` 非 0/200 也视为失败。
 
@@ -115,5 +115,5 @@ Detector 交付时把候选的指纹写入 `seen`，并写 `pending.json`（`ack
 - `src/server/industry-brief-skill-contract.unit.test.ts`：SKILL.md 中每条 `agenteam task …` 与 `brief.mjs …` 命令及其参数真实存在；插件默认关闭；Task 标签与抽屉一致。
 - `src/renderer/features/plugins/IndustryBriefTopicsSection.test.tsx`：按标签列出、启停走 Task 命令、删除需确认、示例提示词可复制。
 - `src/server/industry-brief-sources.unit.test.ts`：信源目录结构、关注账号格式、请求构造、各信源与 TikHub 响应解析、热榜加成、无授权跳过，以及脚本侧服务商 / 端点与 `providers.json` 的 parity。
-- `src-tauri/src/brief_sources/tests.rs`：目录与白名单、X 只有两家服务商、授权生命周期与过期、请求头 / query 鉴权与 POST / GraphQL 体（loopback mock）、错误映射不回传原文、每日上限、连接先校验再保存并读余额、信封失败、Key 长度边界。
+- `src-tauri/src/brief_sources/tests.rs`：目录与白名单（body 鉴权的端点必须是 POST）、X 只有两家服务商、授权生命周期与过期、请求头 / query / body 鉴权与 POST JSON / GraphQL 体（loopback mock）、错误映射不回传原文、每日上限、连接先校验再保存并读余额、信封失败、Key 长度边界。
 - `src/renderer/features/plugins/IndustryBriefSourcesSection.test.tsx`：连接 / 测试 / 上限 / 断开只走 Tauri 命令，错误码显示为本地化文案。
