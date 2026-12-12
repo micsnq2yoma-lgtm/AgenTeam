@@ -927,6 +927,29 @@
         "soul": "SOUL.md",
         "memory": "MEMORY.md"
       },
+      "syncDefaultPromptsButton": "更新默认提示词",
+      "syncDefaultPromptsSuccess": "默认提示词已更新",
+      "syncDialog": {
+        "title": "更新默认提示词",
+        "templateLabel": "团队类型",
+        "autoDetected": "已自动识别",
+        "selectTemplateRequired": "请选择模板类型",
+        "templates": {
+          "projectExecution": "项目执行团队",
+          "advisoryTeam": "顾问团队"
+        },
+        "modeLabel": "工作模式",
+        "modes": {
+          "general": "通用模式",
+          "coding": "研发模式"
+        },
+        "scopeLabel": "更新范围",
+        "scopeTeamMd": "团队规则 TEAM.md",
+        "preserveWorkDir": "保留工作目录",
+        "scopeIdentities": "各智能体默认 IDENTITY.md",
+        "safetyNote": "不会修改 SOUL.md、MEMORY.md、memory/ 与 USER.md",
+        "confirm": "确认更新"
+      },
       "ownerProfileButton": "用户画像 USER.md",
       "backToSoul": "返回团队灵魂",
       "openFile": "打开文件",
