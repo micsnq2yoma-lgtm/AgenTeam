@@ -9017,7 +9017,7 @@ describe('external SessionEngine with fake runtime', () => {
     },
   );
 
-  it('answers a cold Antigravity catalogue from the durable cache without awaiting the probe', async () => {
+  it('answers a cold Antigravity catalogue from a fresh durable cache without spawning a probe, and revalidates in background only after stale', async () => {
     const harness = await createHarness([], { runtimeType: 'antigravity' });
     const discovery = vi
       .spyOn(harness.runtime, 'queryModels')
@@ -9029,7 +9029,8 @@ describe('external SessionEngine with fake runtime', () => {
       forceRefresh: true,
     });
 
-    // The revalidation probe never settles: the caller must not wait for it.
+    // Fresh durable hit must return immediately without triggering a redundant
+    // background forceRefresh CLI probe.
     discovery.mockClear();
     discovery.mockImplementation(() => new Promise<RuntimeModelInfo[]>(() => {}));
     await expect(
@@ -9038,7 +9039,22 @@ describe('external SessionEngine with fake runtime', () => {
         throwOnError: true,
       }),
     ).resolves.toEqual([{ value: 'durable', displayName: 'Durable' }]);
-    expect(discovery).toHaveBeenCalledTimes(1);
+    expect(discovery).toHaveBeenCalledTimes(0);
+
+    // Once past the fresh window, the caller still returns the stale durable
+    // catalogue immediately without awaiting the background SWR probe.
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60_000);
+    try {
+      await expect(
+        harness.externalSession.queryRuntimeModels('antigravity', {
+          runtimeSource: 'system-cli',
+          throwOnError: true,
+        }),
+      ).resolves.toEqual([{ value: 'durable', displayName: 'Durable' }]);
+      expect(discovery).toHaveBeenCalledTimes(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('logs Antigravity tool categories while delivering the full tool card', async () => {
