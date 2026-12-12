@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { taskDelete, taskList, taskRun, taskUpdateStatus } from '@/api/taskCenter';
+import { taskDelete, taskList, taskRerun, taskRun, taskUpdateStatus } from '@/api/taskCenter';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { CheckIcon, CopyIcon, TrashIcon } from '@/components/icons';
 import { extractErrorMessage } from '@/components/task-center/errors';
@@ -111,9 +111,15 @@ export function IndustryBriefTopicsSection() {
 
   const toggle = useCallback(
     (task: Task, next: boolean) =>
-      act(task, () => (next
-        ? taskRun(task.id)
-        : taskUpdateStatus({ id: task.id, status: 'stopped' }))),
+      act(task, () => {
+        if (!next) {
+          return taskUpdateStatus({ id: task.id, status: 'stopped' });
+        }
+        if (task.status === 'todo' || task.status === 'running') {
+          return taskRun(task.id);
+        }
+        return taskRerun(task.id);
+      }),
     [act],
   );
 

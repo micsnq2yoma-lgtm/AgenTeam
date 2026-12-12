@@ -240,6 +240,12 @@
     "autoUpgradeSuccess": "Automatically upgraded {{count}} legacy scheduled task(s) to the new task model",
     "autoUpgradeFailed": "{{count}} legacy task(s) failed to auto-upgrade: {{message}}. Open the detail panel and click \"Upgrade to new task\" to retry manually.",
     "actionFailed": "{{action}} failed: {{message}}",
+    "errors": {
+      "invalidState": "This task is currently {{state}} and cannot be started directly. Refresh and try again.",
+      "rerunInvalidState": "This task is currently {{state}} and cannot be rerun. Refresh and try again.",
+      "busy": "This task is changing state. Please try again in a moment.",
+      "unresolvedExecution": "The previous run has not finished stopping yet. Please try again shortly."
+    },
     "deleteConfirm": "Delete task \"{{name}}\"? This cannot be undone.",
     "upgraded": "\"{{name}}\" was upgraded to the new task model",
     "created": "\"{{name}}\" was created",
