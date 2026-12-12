@@ -291,7 +291,7 @@ describe('GlobalSidebar rail flyout', () => {
     fireEvent.keyDown(screen.getByRole('separator'), { key: 'End' });
     const saved = JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!);
     expect(saved.expandedWidth).toBe(480);
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     expect(screen.queryByRole('separator')).toBeNull();
     expect(JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!).expandedWidth).toBe(480);
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) }));
@@ -661,20 +661,20 @@ describe('GlobalSidebar rail flyout', () => {
     expect(search).toHaveAttribute('title', String(i18n.t('settings:about.desktopOnly')));
   });
 
-  it('renders the redesigned nested primary nav tray (meeting hero + tasks/create-team cards) without teamOffice and adapts cleanly to rail mode', () => {
+  it('renders the redesigned C3 primary nav (meeting hero + tasks/knowledge cards) without teamOffice and adapts cleanly to rail mode', () => {
     mocks.forcedRail = false;
     const onOpenMeeting = vi.fn();
     const onOpenTaskCenter = vi.fn();
+    const onOpenKnowledge = vi.fn();
     const onCreateTask = vi.fn();
-    const onNewAgentPanelOpenChange = vi.fn();
     const onOpenTeamOffice = vi.fn();
 
     const { container, rerender } = renderSidebar({
       activeTab: { id: 'meeting-tab', view: 'meeting', title: 'Meeting' } as Tab,
       onOpenMeeting,
       onOpenTaskCenter,
+      onOpenKnowledge,
       onCreateTask,
-      onNewAgentPanelOpenChange,
       onOpenTeamOffice,
     });
 
@@ -700,34 +700,34 @@ describe('GlobalSidebar rail flyout', () => {
     fireEvent.click(createTaskBtn);
     expect(onCreateTask).toHaveBeenCalledTimes(1);
 
-    const createTeamCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.createTeam')) });
-    expect(createTeamCard).toHaveClass('global-sidebar-nav-card');
-    fireEvent.click(createTeamCard);
-    expect(onNewAgentPanelOpenChange).toHaveBeenCalledWith(true);
+    const knowledgeCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) });
+    expect(knowledgeCard).toHaveClass('global-sidebar-nav-card');
+    fireEvent.click(knowledgeCard);
+    expect(onOpenKnowledge).toHaveBeenCalledTimes(1);
 
     // Active state on taskcenter highlights the tasks card.
     rerender(sidebar({
       activeTab: { id: 'tc-tab', view: 'taskcenter', title: 'Tasks' } as Tab,
       onOpenMeeting,
       onOpenTaskCenter,
+      onOpenKnowledge,
       onCreateTask,
-      onNewAgentPanelOpenChange,
     }));
     expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) }))
       .toHaveAttribute('aria-current', 'page');
 
     // Collapsed rail mode cancels the tray and renders 3 compact icon buttons.
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     expect(primaryNav.querySelector('[data-global-sidebar-nav-tray]')).toBeNull();
     expect(primaryNav).toHaveClass('global-sidebar-rail-stack');
     const railButtons = within(primaryNav).getAllByRole('button');
     expect(railButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
       String(i18n.t('app:globalSidebar.meeting')),
       String(i18n.t('app:globalSidebar.tasks')),
-      String(i18n.t('app:globalSidebar.createTeam')),
+      String(i18n.t('app:globalSidebar.knowledge')),
     ]);
     fireEvent.click(railButtons[2]);
-    expect(onNewAgentPanelOpenChange).toHaveBeenCalledTimes(2);
+    expect(onOpenKnowledge).toHaveBeenCalledTimes(2);
   });
 
   it('uses instant portaled tooltips for workspace header and row actions', () => {
@@ -1179,7 +1179,7 @@ describe('GlobalSidebar rail flyout', () => {
     const rowOverlay = tooltipAnchor?.parentElement;
     expect(tooltipAnchor).toHaveClass('relative', 'inline-flex');
     expect(tooltipAnchor).not.toHaveClass('absolute');
-    expect(rowOverlay).toHaveClass('absolute', 'right-1', 'top-1');
+    expect(rowOverlay).toHaveClass('absolute', 'right-0.5', 'top-1/2');
     expect(rowOverlay?.parentElement).toHaveClass('group/task-create', 'relative');
   });
 
@@ -1410,17 +1410,11 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.getByRole('tooltip', { name: String(i18n.t('app:globalSidebar.expand')) }))
       .toHaveClass('bg-[var(--button-dark-bg)]/90');
     fireEvent.click(expand);
-    const collapse = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) });
-    expect(collapse).toBe(expand);
-    expect(collapse.closest('.absolute')).toBe(toggleSlot);
-    expect(collapse.querySelector('[data-global-sidebar-toggle-icon]')).toHaveClass('app-icon-sidebar');
+    expect(screen.queryByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) })).toBeNull();
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
-    fireEvent.mouseLeave(collapse.parentElement!);
-    fireEvent.mouseEnter(collapse.parentElement!);
-    expect(screen.getByRole('tooltip', { name: String(i18n.t('app:globalSidebar.collapse')) }))
-      .not.toHaveClass('delay-500', 'transition-opacity');
     expect(navigation).toHaveAttribute('data-global-sidebar-mode', 'expanded');
     expect(navigation).toHaveAttribute('data-global-sidebar-motion', 'expand');
+    expect(navigation).toHaveAttribute('data-global-sidebar-motion-source', 'button');
     expect(navigation).toHaveAttribute('data-global-sidebar-tabbar-toggle', 'false');
     expect(navigation.querySelector('[data-global-sidebar-brand-icon]')).toBe(brandIcon);
     expect(navigation.querySelector('[data-global-sidebar-brand]')).toBe(brand);
@@ -1442,9 +1436,10 @@ describe('GlobalSidebar rail flyout', () => {
     expect(brandName).not.toHaveClass('font-semibold', 'tracking-wide', 'theme-launcher-hero-title');
     expect(brandName).toHaveAttribute('aria-hidden', 'false');
 
-    fireEvent.click(collapse);
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     expect(navigation).toHaveAttribute('data-global-sidebar-mode', 'rail');
     expect(navigation).toHaveAttribute('data-global-sidebar-motion', 'collapse');
+    expect(navigation).toHaveAttribute('data-global-sidebar-motion-source', 'button');
     expect(brand).toHaveAttribute('inert');
     expect(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.search')) })).toBe(search);
     expect(screen.getByRole('button', { name: '设置' })).toBe(settings);
@@ -1455,7 +1450,7 @@ describe('GlobalSidebar rail flyout', () => {
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) }));
     expect(navigation).toHaveAttribute('data-global-sidebar-mode', 'expanded');
     expect(navigation).toHaveAttribute('data-global-sidebar-motion', 'expand');
-    act(() => { vi.advanceTimersByTime(200); });
+    act(() => { vi.advanceTimersByTime(260); });
     expect(navigation.querySelector('[data-global-sidebar-workspace-region]')).toBeInTheDocument();
     const headerSearch = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.search')) });
     expect(headerSearch).not.toBe(search);
@@ -1463,8 +1458,8 @@ describe('GlobalSidebar rail flyout', () => {
     expect(navigation.querySelector('[data-global-sidebar-workspace-header]')).toContainElement(headerSearch);
     expect(search).toHaveAttribute('aria-hidden', 'true');
 
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
-    act(() => { vi.advanceTimersByTime(200); });
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+    act(() => { vi.advanceTimersByTime(260); });
     expect(navigation.querySelector('[data-global-sidebar-workspace-region]')).not.toBeInTheDocument();
     first.unmount();
 
@@ -1493,13 +1488,13 @@ describe('GlobalSidebar rail flyout', () => {
     renderSidebar({ activeWorkspacePath: '/work/project-one' });
 
     const meetingAction = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
-    expect(meetingAction).toHaveClass('global-sidebar-meeting-btn', 'h-9');
+    expect(meetingAction).toHaveClass('global-sidebar-meeting-btn');
     for (const label of [
       i18n.t('app:globalSidebar.tasks'),
-      i18n.t('app:globalSidebar.createTeam'),
+      i18n.t('app:globalSidebar.knowledge'),
     ]) {
       const action = screen.getAllByRole('button', { name: String(label) }).find(button => button.hasAttribute('data-global-sidebar-nav-button'))!;
-      expect(action).toHaveClass('global-sidebar-nav-card', 'h-14');
+      expect(action).toHaveClass('global-sidebar-nav-card');
     }
     const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
     expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-full', 'flex-1');
@@ -1659,7 +1654,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(row.querySelector('[data-notification-center-trigger]')).toBeNull();
     expect(container.querySelector('.global-sidebar-notification-slot')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     expect(row.querySelector('[data-global-account-trigger]')).toBe(account);
     expect(row.querySelector('[data-global-sidebar-plugins-trigger]')).toBe(plugins);
     expect(row.querySelector('[data-global-sidebar-settings-trigger]')).toBe(settings);
@@ -2401,7 +2396,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.getByText('Old task 6')).toBeInTheDocument();
 
     // Collapsing and re-expanding the sidebar also retains the expanded earlier state.
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     act(() => { vi.advanceTimersByTime(200); });
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) }));
     expect(screen.getByText('Old task 6')).toBeInTheDocument();
@@ -2665,8 +2660,6 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const header = document.querySelector('[data-global-sidebar-header]') as HTMLElement;
     const titlebarSpacer = header.querySelector('[data-global-sidebar-titlebar-spacer]') as HTMLElement;
     const brandRow = header.querySelector('[data-global-sidebar-brand-row]') as HTMLElement;
-    const toggle = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) });
-    const toggleSlot = toggle.closest('.absolute') as HTMLElement;
     const footerActions = document.querySelector('[data-global-sidebar-footer-actions]') as HTMLElement;
     const workspaceHeader = document.querySelector('[data-global-sidebar-workspace-header]') as HTMLElement;
 
@@ -2675,10 +2668,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(titlebarSpacer).not.toHaveClass('h-2');
     expect(titlebarSpacer).toHaveAttribute('data-tauri-drag-region');
     expect(header).toContainElement(brandRow);
-    expect(header).toContainElement(toggle);
+    expect(screen.queryByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) })).toBeNull();
     expect(brandRow).toHaveAttribute('data-tauri-drag-region');
-    expect(toggle).toHaveAttribute('data-no-drag');
-    expect(toggleSlot).toHaveClass('bottom-2', 'right-2');
     expect(footerActions).toHaveClass('px-3', 'pt-2', 'pb-2.5');
     expect(workspaceHeader).toHaveClass('pr-2');
   });

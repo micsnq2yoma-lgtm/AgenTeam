@@ -135,4 +135,67 @@ describe('sidebar width transaction', () => {
     fireEvent.pointerUp(window, pointer(280));
     expect(commit).toHaveBeenCalledExactlyOnceWith(280);
   });
+
+  it('locks at minWidth, collapses past minWidth/2, re-expands on pull-back before release, and supports edge drag expand', () => {
+    const onCommit = vi.fn();
+    const onDragCollapse = vi.fn();
+    const onDragExpand = vi.fn();
+
+    function DragCollapseFixture() {
+      const [expanded, setExpanded] = useState(true);
+      const [w, setW] = useState(256);
+      return (
+        <div data-testid="shell" data-app-shell>
+          <aside>
+            <SidebarResizeHandle
+              expanded={expanded}
+              width={w}
+              onStart={() => {}}
+              onCommit={(value) => { setW(value); onCommit(value); }}
+              onDragCollapse={() => { setExpanded(false); onDragCollapse(); }}
+              onDragExpand={(value) => { setExpanded(true); setW(value); onDragExpand(value); }}
+            />
+          </aside>
+          <main />
+        </div>
+      );
+    }
+
+    render(<DragCollapseFixture />);
+    const handle = screen.getByRole('separator');
+
+    // Stage 01 & 02: drag to minWidth (224) and slightly below (160 > 112) — locks at 224 without collapsing
+    fireEvent.pointerDown(handle, pointer(256));
+    fireEvent.pointerMove(window, pointer(160));
+    act(() => vi.advanceTimersByTime(16));
+    expect(width()).toBe('224px');
+    expect(onDragCollapse).not.toHaveBeenCalled();
+
+    // Stage 02: drag past minWidth / 2 (112) -> collapses without ending pointer drag
+    fireEvent.pointerMove(window, pointer(100));
+    expect(onDragCollapse).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('shell')).not.toHaveAttribute('data-sidebar-resizing');
+
+    // Stage 03: without releasing, pull back right to >= minWidth (240) -> re-expands and tracks live
+    fireEvent.pointerMove(window, pointer(240));
+    act(() => vi.advanceTimersByTime(16));
+    expect(onDragExpand).toHaveBeenCalledWith(240);
+    expect(width()).toBe('240px');
+
+    // Pull back past threshold again and release -> stays collapsed without overwriting expandedWidth
+    fireEvent.pointerMove(window, pointer(90));
+    expect(onDragCollapse).toHaveBeenCalledTimes(2);
+    fireEvent.pointerUp(window, pointer(90));
+    expect(onCommit).not.toHaveBeenCalled();
+
+    // Collapsed edge handle: drag right from left edge past minWidth -> expands and commits
+    const edgeHandle = document.querySelector('[data-sidebar-edge-expand-handle]') as HTMLElement;
+    expect(edgeHandle).not.toBeNull();
+    fireEvent.pointerDown(edgeHandle, pointer(4));
+    fireEvent.pointerMove(window, pointer(270));
+    act(() => vi.advanceTimersByTime(16));
+    expect(onDragExpand).toHaveBeenCalledWith(270);
+    fireEvent.pointerUp(window, pointer(270));
+    expect(width()).toBe('270px');
+  });
 });

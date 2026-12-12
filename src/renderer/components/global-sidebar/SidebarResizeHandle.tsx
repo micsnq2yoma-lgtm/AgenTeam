@@ -2,27 +2,44 @@ import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
+  GLOBAL_SIDEBAR_COLLAPSE_THRESHOLD,
   GLOBAL_SIDEBAR_DEFAULT_WIDTH,
-  GLOBAL_SIDEBAR_MIN_WIDTH,
   GLOBAL_SIDEBAR_MAX_WIDTH,
+  GLOBAL_SIDEBAR_MIN_WIDTH,
   normalizeGlobalSidebarWidth,
 } from '@/utils/globalSidebarPreference';
 
 interface SidebarResizeHandleProps {
   expanded: boolean;
+  forceRail?: boolean;
   width: number;
   onCommit: (width: number) => void;
   onStart: () => void;
+  onDragCollapse?: () => void;
+  onDragExpand?: (width: number) => void;
 }
 
 /** Owns one pointer transaction and its paint projection, never the saved preference. */
-export function SidebarResizeHandle({ expanded, width, onCommit, onStart }: SidebarResizeHandleProps) {
+export function SidebarResizeHandle({
+  expanded,
+  forceRail = false,
+  width,
+  onCommit,
+  onStart,
+  onDragCollapse,
+  onDragExpand,
+}: SidebarResizeHandleProps) {
   const { t } = useTranslation('app');
   const handleRef = useRef<HTMLDivElement>(null);
+  const edgeHandleRef = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const stopRef = useRef<((commit: boolean, unmount?: boolean) => void) | null>(null);
-  const callbacks = useRef({ onCommit, onStart });
-  useLayoutEffect(() => { callbacks.current = { onCommit, onStart }; }, [onCommit, onStart]);
+  const dragOwnsModeRef = useRef(false);
+  const callbacks = useRef({ onCommit, onStart, onDragCollapse, onDragExpand });
+  useLayoutEffect(() => {
+    callbacks.current = { onCommit, onStart, onDragCollapse, onDragExpand };
+  }, [onCommit, onStart, onDragCollapse, onDragExpand]);
   const effectiveWidth = preview ?? width;
 
   // The immediate parent is the sidebar; its parent owns both sidebar and Tabs.
@@ -43,38 +60,94 @@ export function SidebarResizeHandle({ expanded, width, onCommit, onStart }: Side
     shell?.style.setProperty('--global-sidebar-expanded-width', `${effectiveWidth}px`);
   }, [effectiveWidth]);
   useLayoutEffect(() => {
-    if (!expanded) stopRef.current?.(false);
+    // Only cancel an in-flight drag if an external change (like window shrink)
+    // forced rail mode; keep the pointer transaction alive when the drag itself
+    // crossed the collapse threshold so the user can pull back right without releasing.
+    if (!expanded && !dragOwnsModeRef.current) {
+      stopRef.current?.(false);
+    }
   }, [expanded]);
+  useLayoutEffect(() => {
+    if (forceRail) stopRef.current?.(false);
+  }, [forceRail]);
 
-  const beginDrag = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || !expanded || stopRef.current) return;
+  const beginDrag = (event: PointerEvent<HTMLDivElement>, origin: 'resize' | 'edge') => {
+    if (event.button !== 0 || forceRail || stopRef.current) return;
+    if (origin === 'resize' && !expanded) return;
+    if (origin === 'edge' && expanded) return;
     event.preventDefault();
+
     const handle = event.currentTarget;
-    const shell = handle.parentElement?.parentElement;
+    const shell = handleRef.current?.parentElement?.parentElement
+      ?? handle.parentElement?.parentElement;
     const pointerId = event.pointerId;
     const startX = event.clientX;
+    const initialExpanded = expanded;
     const startWidth = width;
     let nextWidth = width;
+    let currentlyCollapsed = !initialExpanded;
     let frame: number | null = null;
     const previousCursor = document.body.style.cursor;
     const previousSelect = document.body.style.userSelect;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
-    shell?.setAttribute('data-sidebar-resizing', 'true');
+    if (!currentlyCollapsed) {
+      shell?.setAttribute('data-sidebar-resizing', 'true');
+    }
     callbacks.current.onStart();
+    setIsDragging(true);
     setPreview(width);
+
+    const schedulePreview = () => {
+      if (frame === null) {
+        frame = requestAnimationFrame(() => {
+          frame = null;
+          setPreview(nextWidth);
+        });
+      }
+    };
 
     const move = (e: globalThis.PointerEvent) => {
       if (e.pointerId !== pointerId) return;
-      nextWidth = normalizeGlobalSidebarWidth(startWidth + e.clientX - startX);
-      if (frame === null) frame = requestAnimationFrame(() => {
-        frame = null;
-        setPreview(nextWidth);
-      });
+      const rawWidth = origin === 'resize'
+        ? startWidth + (e.clientX - startX)
+        : Math.max(e.clientX, e.clientX - startX);
+
+      if (!currentlyCollapsed) {
+        if (
+          rawWidth <= GLOBAL_SIDEBAR_COLLAPSE_THRESHOLD
+          && callbacks.current.onDragCollapse
+        ) {
+          currentlyCollapsed = true;
+          dragOwnsModeRef.current = true;
+          nextWidth = GLOBAL_SIDEBAR_MIN_WIDTH;
+          if (frame !== null) {
+            cancelAnimationFrame(frame);
+            frame = null;
+          }
+          shell?.removeAttribute('data-sidebar-resizing');
+          callbacks.current.onDragCollapse();
+          return;
+        }
+        nextWidth = normalizeGlobalSidebarWidth(rawWidth);
+        schedulePreview();
+      } else if (
+        rawWidth >= GLOBAL_SIDEBAR_MIN_WIDTH
+        && callbacks.current.onDragExpand
+      ) {
+        currentlyCollapsed = false;
+        dragOwnsModeRef.current = false;
+        nextWidth = normalizeGlobalSidebarWidth(rawWidth);
+        shell?.setAttribute('data-sidebar-resizing', 'true');
+        callbacks.current.onDragExpand(nextWidth);
+        schedulePreview();
+      }
     };
+
     const stop = (commit: boolean, unmount = false) => {
       if (stopRef.current !== stop) return;
       stopRef.current = null;
+      dragOwnsModeRef.current = false;
       if (frame !== null) cancelAnimationFrame(frame);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
@@ -87,10 +160,23 @@ export function SidebarResizeHandle({ expanded, width, onCommit, onStart }: Side
       document.body.style.userSelect = previousSelect;
       shell?.removeAttribute('data-sidebar-resizing');
       if (!unmount) {
-        if (commit && nextWidth !== startWidth) callbacks.current.onCommit(nextWidth);
+        if (commit) {
+          if (!currentlyCollapsed && nextWidth !== startWidth) {
+            callbacks.current.onCommit(nextWidth);
+          }
+        } else if (currentlyCollapsed === initialExpanded) {
+          // Roll back mode if user cancelled mid-drag after crossing threshold.
+          if (initialExpanded) {
+            callbacks.current.onDragExpand?.(startWidth);
+          } else {
+            callbacks.current.onDragCollapse?.();
+          }
+        }
         setPreview(null);
+        setIsDragging(false);
       }
     };
+
     const up = (e: globalThis.PointerEvent) => {
       if (e.pointerId !== pointerId) return;
       move(e);
@@ -106,6 +192,7 @@ export function SidebarResizeHandle({ expanded, width, onCommit, onStart }: Side
       e.stopImmediatePropagation();
       stop(false);
     };
+
     stopRef.current = stop;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -130,7 +217,7 @@ export function SidebarResizeHandle({ expanded, width, onCommit, onStart }: Side
       title={t('globalSidebar.resizeHint')}
       data-no-drag
       className="global-sidebar-resize-handle"
-      onPointerDown={beginDrag}
+      onPointerDown={(event) => beginDrag(event, 'resize')}
       onDoubleClick={() => { stopRef.current?.(false); onStart(); onCommit(GLOBAL_SIDEBAR_DEFAULT_WIDTH); }}
       onKeyDown={(event) => {
         if (stopRef.current || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
@@ -146,7 +233,17 @@ export function SidebarResizeHandle({ expanded, width, onCommit, onStart }: Side
         onCommit(normalizeGlobalSidebarWidth(values[event.key]));
       }}
     />
-    {preview !== null && createPortal(
+    {!expanded && !forceRail && onDragExpand && (
+      <div
+        ref={edgeHandleRef}
+        aria-hidden="true"
+        data-no-drag
+        data-sidebar-edge-expand-handle
+        className="global-sidebar-edge-expand-handle"
+        onPointerDown={(event) => beginDrag(event, 'edge')}
+      />
+    )}
+    {isDragging && createPortal(
       <div data-sidebar-resize-shield data-suppress-browser data-no-drag className="fixed inset-0 z-[9999] cursor-col-resize" />,
       document.body,
     )}

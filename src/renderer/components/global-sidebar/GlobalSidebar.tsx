@@ -6,6 +6,7 @@ import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
   AlertIcon,
+  BookIcon,
   CheckIcon,
   ChevronDownIcon,
   EyeIcon,
@@ -120,6 +121,8 @@ import { isAutomationHistoryOrigin } from '../../../shared/session-origin';
 import { normalizeWorkspacePathIdentity, workspacePathsEqual } from '../../../shared/workspacePath';
 import {
   DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
+  GLOBAL_SIDEBAR_BUTTON_TRANSITION_MS,
+  GLOBAL_SIDEBAR_DRAG_TRANSITION_MS,
   getShowAutomationSessions,
   loadGlobalSidebarPreference,
   pruneRemovedWorkspaceKeys,
@@ -158,7 +161,6 @@ export const SIDEBAR_HISTORY_FOLD_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 const HISTORY_CLOCK_REFRESH_MS = 5 * 60 * 1000;
 const AUTO_RAIL_QUERY = '(max-width: 1080px)';
 const EMPTY_TAGS: SessionTag[] = [];
-const SIDEBAR_TRANSITION_MS = 200;
 const WORKSPACE_BRANCH_TRANSITION_MS = 200;
 const FLYOUT_FOCUS_ENTRY_SELECTOR = [
   'button:not([disabled])',
@@ -267,6 +269,8 @@ interface GlobalSidebarProps {
   onOpenTeamOffice?: () => void;
   /** 智能体会议: resident multi-agent group chat. */
   onOpenMeeting?: () => void;
+  /** 知识库: Launcher knowledge manager surface. */
+  onOpenKnowledge?: () => void;
   onCreateTask: () => void;
   onOpenCapabilities: (section?: CapabilitySection) => void;
   onOpenSettings: () => void;
@@ -501,6 +505,7 @@ export default memo(function GlobalSidebar({
   sessionNotificationBadgeCounts,
   onOpenTaskCenter,
   onOpenMeeting,
+  onOpenKnowledge,
   onCreateTask,
   onOpenCapabilities,
   onOpenSettings,
@@ -712,12 +717,31 @@ export default memo(function GlobalSidebar({
   const effectiveMode = resolveGlobalSidebarMode(preference.preferredMode, forceRail);
   const expanded = effectiveMode === 'expanded';
   const [sidebarMotion, setSidebarMotion] = useState<'expand' | 'collapse' | null>(null);
+  const [motionSource, setMotionSource] = useState<'button' | 'drag'>('button');
   const [expandedWorkspaceMounted, setExpandedWorkspaceMounted] = useState(expanded);
   const handleResizeStart = useCallback(() => setSidebarMotion(null), []);
   const handleWidthCommit = useCallback((expandedWidth: number) => {
     const saved = updatePreference((current) => ({ ...current, expandedWidth }));
     if (!saved) toastRef.current.warning(t('globalSidebar.resizeSaveFailed'));
   }, [t, updatePreference]);
+  const handleDragCollapse = useCallback(() => {
+    if (forceRail) return;
+    setMotionSource('drag');
+    setSidebarMotion('collapse');
+    updatePreference((current) => (
+      current.preferredMode === 'rail' ? current : { ...current, preferredMode: 'rail' }
+    ));
+  }, [forceRail, updatePreference]);
+  const handleDragExpand = useCallback((expandedWidth: number) => {
+    if (forceRail) return;
+    setMotionSource('drag');
+    setSidebarMotion('expand');
+    updatePreference((current) => ({
+      ...current,
+      preferredMode: 'expanded',
+      expandedWidth,
+    }));
+  }, [forceRail, updatePreference]);
 
   useEffect(() => {
     if (expanded) {
@@ -728,11 +752,14 @@ export default memo(function GlobalSidebar({
       setExpandedWorkspaceMounted(false);
       return;
     }
+    const durationMs = motionSource === 'drag'
+      ? GLOBAL_SIDEBAR_DRAG_TRANSITION_MS
+      : GLOBAL_SIDEBAR_BUTTON_TRANSITION_MS;
     const timeout = window.setTimeout(() => {
       setExpandedWorkspaceMounted(false);
-    }, SIDEBAR_TRANSITION_MS);
+    }, durationMs);
     return () => window.clearTimeout(timeout);
-  }, [expanded]);
+  }, [expanded, motionSource]);
 
   const clearFlyoutTimers = useCallback(() => {
     if (openTimerRef.current) clearTimeout(openTimerRef.current);
@@ -856,12 +883,29 @@ export default memo(function GlobalSidebar({
 
   const handleToggleMode = useCallback(() => {
     if (forceRail) return;
+    setMotionSource('button');
     setSidebarMotion(expanded ? 'collapse' : 'expand');
     updatePreference((current) => ({
       ...current,
       preferredMode: current.preferredMode === 'expanded' ? 'rail' : 'expanded',
     }));
   }, [expanded, forceRail, updatePreference]);
+
+  useEffect(() => {
+    if (forceRail) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposingEvent(event) || event.altKey || event.shiftKey) return;
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'b') return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      event.preventDefault();
+      handleToggleMode();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [forceRail, handleToggleMode]);
 
   const handleToggleWorkspace = useCallback((project: Project) => {
     const key = normalizeWorkspacePathIdentity(project.path);
@@ -1235,6 +1279,7 @@ export default memo(function GlobalSidebar({
   }, [closeFlyout, historyTagIntent]);
 
   const activeView = activeTab?.view;
+  const isKnowledgeActive = activeTab?.view === 'launcher' && activeTab.navigationIntent?.mode === 'knowledge';
   const searchAvailable = isTauriEnvironment();
   const isWindows = typeof navigator !== 'undefined'
     && navigator.platform.toLowerCase().includes('win');
@@ -1313,8 +1358,9 @@ export default memo(function GlobalSidebar({
         aria-label={t('globalSidebar.navigation')}
         data-global-sidebar-mode={effectiveMode}
         data-global-sidebar-motion={sidebarMotion ?? undefined}
+        data-global-sidebar-motion-source={motionSource}
         data-global-sidebar-titlebar-follow={isWindows ? 'full' : 'toggle-slot'}
-        data-global-sidebar-toggle-visible={forceRail ? 'false' : 'true'}
+        data-global-sidebar-toggle-visible={!forceRail && !expanded ? 'true' : 'false'}
         data-global-sidebar-tabbar-toggle={!isWindows && !forceRail && !expanded ? 'true' : 'false'}
         // The outer resize strip must beat page-local workspace layers (40/50),
         // while App dialogs (200+) still block the entire shell.
@@ -1322,8 +1368,15 @@ export default memo(function GlobalSidebar({
           expanded ? 'w-[var(--global-sidebar-expanded-width)]' : 'w-[var(--global-sidebar-rail-width)]'
         }`}
       >
-        <SidebarResizeHandle expanded={expanded} width={preference.expandedWidth}
-          onCommit={handleWidthCommit} onStart={handleResizeStart} />
+        <SidebarResizeHandle
+          expanded={expanded}
+          forceRail={forceRail}
+          width={preference.expandedWidth}
+          onCommit={handleWidthCommit}
+          onStart={handleResizeStart}
+          onDragCollapse={handleDragCollapse}
+          onDragExpand={handleDragExpand}
+        />
         <div className="relative shrink-0" data-global-sidebar-header>
           <div
             className="custom-titlebar h-11 shrink-0"
@@ -1387,22 +1440,20 @@ export default memo(function GlobalSidebar({
             )}
           </div>
 
-          {!forceRail && (
+          {!forceRail && !expanded && (
             <div
               className={`absolute ${
-                expanded
-                  ? 'bottom-2 right-2'
-                  : isWindows
-                    ? 'left-4 top-1.5'
-                    : 'left-[var(--global-sidebar-toggle-left)] top-1.5'
+                isWindows
+                  ? 'left-4 top-1.5'
+                  : 'left-[var(--global-sidebar-toggle-left)] top-1.5'
               }`}
             >
-              <Tip label={expanded ? t('globalSidebar.collapse') : t('globalSidebar.expand')} position="bottom">
+              <Tip label={t('globalSidebar.expand')} position="bottom">
                 <button
                   type="button"
                   onClick={handleToggleMode}
                   className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                  aria-label={expanded ? t('globalSidebar.collapse') : t('globalSidebar.expand')}
+                  aria-label={t('globalSidebar.expand')}
                   data-global-sidebar-toggle
                   data-no-drag
                 >
@@ -1429,7 +1480,7 @@ export default memo(function GlobalSidebar({
                 aria-label={t('globalSidebar.meeting')}
                 data-global-sidebar-nav-button
                 data-global-sidebar-meeting-button
-                className={`global-sidebar-meeting-btn flex h-9 w-full items-center justify-center gap-2 rounded-lg px-2.5 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                className={`global-sidebar-meeting-btn flex w-full items-center justify-center gap-2 px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                   !onOpenMeeting ? 'cursor-not-allowed opacity-45' : ''
                 }`}
               >
@@ -1451,19 +1502,12 @@ export default memo(function GlobalSidebar({
                     aria-label={t('globalSidebar.tasks')}
                     data-global-sidebar-nav-button
                     data-global-sidebar-nav-card="tasks"
-                    className="global-sidebar-nav-card flex h-14 w-full flex-col items-center justify-center gap-1 rounded-lg px-1.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="global-sidebar-nav-card flex w-full items-center justify-center gap-1.5 px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
-                    <span
-                      className="global-sidebar-nav-card-badge flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
-                      aria-hidden="true"
-                    >
-                      <TasksIcon className="h-3.5 w-3.5" />
-                    </span>
-                    <span className="max-w-full truncate text-xs font-semibold leading-tight">
-                      {t('globalSidebar.tasks')}
-                    </span>
+                    <TasksIcon className="global-sidebar-nav-card-icon h-3.5 w-3.5 shrink-0" />
+                    <span className="min-w-0 truncate">{t('globalSidebar.tasks')}</span>
                   </button>
-                  <span className="absolute right-1 top-1">
+                  <span className="absolute right-0.5 top-1/2 -translate-y-1/2">
                     <Tip
                       label={t('globalSidebar.createTask')}
                       position="right"
@@ -1485,21 +1529,18 @@ export default memo(function GlobalSidebar({
 
                 <button
                   type="button"
-                  onClick={(event) => handleOpenNewAgentPanel(event.currentTarget)}
-                  aria-label={t('globalSidebar.createTeam')}
+                  onClick={() => onOpenKnowledge?.()}
+                  disabled={!onOpenKnowledge}
+                  aria-current={isKnowledgeActive ? 'page' : undefined}
+                  aria-label={t('globalSidebar.knowledge')}
                   data-global-sidebar-nav-button
-                  data-global-sidebar-nav-card="create-team"
-                  className="global-sidebar-nav-card flex h-14 w-full flex-col items-center justify-center gap-1 rounded-lg px-1.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  data-global-sidebar-nav-card="knowledge"
+                  className={`global-sidebar-nav-card flex w-full items-center justify-center gap-1.5 px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    !onOpenKnowledge ? 'cursor-not-allowed opacity-45' : ''
+                  }`}
                 >
-                  <span
-                    className="global-sidebar-nav-card-badge global-sidebar-nav-card-badge--accent flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
-                    aria-hidden="true"
-                  >
-                    <PlusIcon className="h-3.5 w-3.5" />
-                  </span>
-                  <span className="max-w-full truncate text-xs font-semibold leading-tight">
-                    {t('globalSidebar.createTeam')}
-                  </span>
+                  <BookIcon className="global-sidebar-nav-card-icon h-3.5 w-3.5 shrink-0" />
+                  <span className="min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
                 </button>
               </div>
             </div>
@@ -1522,9 +1563,11 @@ export default memo(function GlobalSidebar({
               />
               <SidebarNavButton
                 expanded={false}
-                icon={<PlusIcon className="h-4 w-4" />}
-                label={t('globalSidebar.createTeam')}
-                onClick={(event) => handleOpenNewAgentPanel(event.currentTarget)}
+                active={isKnowledgeActive}
+                disabled={!onOpenKnowledge}
+                icon={<BookIcon className="h-4 w-4" />}
+                label={t('globalSidebar.knowledge')}
+                onClick={() => onOpenKnowledge?.()}
               />
             </>
           )}

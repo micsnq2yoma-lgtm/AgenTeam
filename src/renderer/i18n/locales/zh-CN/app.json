@@ -42,6 +42,7 @@
     "search": "搜索",
     "searchBarPlaceholder": "搜索智能体或对话",
     "tasks": "自动化任务",
+    "knowledge": "知识库",
     "createTask": "创建任务",
     "capabilities": "插件",
     "helper": "助理",

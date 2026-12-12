@@ -5203,6 +5203,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onCreateTask={handleSidebarCreateTask}
             onOpenTeamOffice={() => tabWorkspaceController.open('teamoffice', { title: t('tabs.teamOffice') })}
             onOpenMeeting={() => void handleOpenMeeting()}
+            onOpenKnowledge={handleOpenKnowledgeManager}
             onOpenBots={handleOpenBots}
             onOpenCapabilities={handleOpenCapabilities}
             onOpenSettings={handleOpenSettings}
