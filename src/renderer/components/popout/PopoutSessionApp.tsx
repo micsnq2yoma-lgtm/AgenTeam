@@ -20,6 +20,7 @@ import {
 } from '@/api/tauriClient';
 import ChatBootOverlay from '@/components/ChatBootOverlay';
 import PopoutTitleBar from '@/components/popout/PopoutTitleBar';
+import { getAgentById } from '@/config/services/agentConfigService';
 import { listEmployees, type EmployeeRecord } from '@/config/services/employeeService';
 import TabProvider from '@/context/TabProvider';
 import { useConfig } from '@/hooks/useConfig';
@@ -35,6 +36,7 @@ import {
   type PopoutWindowParams,
 } from '@/utils/popoutWindow';
 import { getSessionDisplayText } from '@/utils/taskCenterUtils';
+import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
 
 const Chat = lazy(() => import('@/pages/Chat'));
@@ -42,12 +44,6 @@ const Chat = lazy(() => import('@/pages/Chat'));
 interface PopoutSessionAppProps {
   params: PopoutWindowParams;
   windowLabel?: string;
-}
-
-function getWorkspaceLeafName(path: string | undefined): string {
-  if (!path) return '';
-  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean);
-  return parts.at(-1) ?? path;
 }
 
 type SidecarAttachState =
@@ -62,7 +58,7 @@ export default function PopoutSessionApp({
   windowLabel,
 }: PopoutSessionAppProps) {
   const { t } = useTranslation('chat');
-  const { projects } = useConfig();
+  const { config, projects } = useConfig();
 
   const [sessionId, setSessionId] = useState(params.sessionId);
   const [sessionMeta, setSessionMeta] = useState<SessionMetadata | null>(null);
@@ -257,12 +253,22 @@ export default function PopoutSessionApp({
     return bound?.name?.trim() || null;
   }, [employeeState, matchedProject?.id, sessionId]);
 
+  const matchedAgent = useMemo(
+    () =>
+      config && matchedProject?.agentId
+        ? getAgentById(config, matchedProject.agentId)
+        : undefined,
+    [config, matchedProject],
+  );
+
   const teamName = useMemo(
     () =>
-      matchedProject?.displayName?.trim()
-      || matchedProject?.name?.trim()
-      || getWorkspaceLeafName(resolvedAgentDir),
-    [matchedProject?.displayName, matchedProject?.name, resolvedAgentDir],
+      resolveTeamDisplayName({
+        project: matchedProject,
+        agent: matchedAgent,
+        workspacePath: resolvedAgentDir,
+      }),
+    [matchedAgent, matchedProject, resolvedAgentDir],
   );
 
   const sessionTitle = useMemo(() => {

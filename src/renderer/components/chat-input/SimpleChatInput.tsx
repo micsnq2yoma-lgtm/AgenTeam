@@ -34,6 +34,7 @@ import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import { type PermissionMode, PERMISSION_MODES, type Provider, type ProviderVerifyStatus } from '@/config/types';
 import { resolveAgentWorkspaceProjections } from '../../../shared/agentWorkspaceIdentity';
 import { isProjectArchived, isProjectVisibleToUser } from '../../../shared/config-types';
+import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 import { useConfigData } from '@/config/useConfigData';
 import { resolveEnterKeyAction, sendKeyHint } from '@/utils/chatSendKey';
 import SlashCommandMenu, {
@@ -484,14 +485,22 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     for (const identity of projections) {
       if (identity.projectId) agentIdByProjectId.set(identity.projectId, identity.agentId);
     }
-    const workspaces: SessionWorkspaceMeta[] = projects.map(project => ({
-      path: project.path,
-      name: (project.displayName || project.name || '').trim() || project.path,
-      agentId: agentIdByProjectId.get(project.id) ?? project.agentId,
-      icon: project.icon,
-      archived: isProjectArchived(project),
-      visible: isProjectVisibleToUser(project),
-    }));
+    const agentById = new Map((config.agents ?? []).map((agent) => [agent.id, agent]));
+    const workspaces: SessionWorkspaceMeta[] = projects.map(project => {
+      const resolvedAgentId = agentIdByProjectId.get(project.id) ?? project.agentId;
+      return {
+        path: project.path,
+        name: resolveTeamDisplayName({
+          project,
+          agent: resolvedAgentId ? agentById.get(resolvedAgentId) : undefined,
+          workspacePath: project.path,
+        }),
+        agentId: resolvedAgentId,
+        icon: project.icon,
+        archived: isProjectArchived(project),
+        visible: isProjectVisibleToUser(project),
+      };
+    });
     return { localWorkspaceIcons: icons, sessionWorkspaces: workspaces };
   }, [projects, config.agents]);
   const mentionTeamHints = useMemo<SessionMentionTeamHint[]>(

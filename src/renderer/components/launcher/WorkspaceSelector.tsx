@@ -31,7 +31,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Popover } from '@/components/ui/Popover';
 import { isDefaultAssistantWorkspacePath, type Project } from '@/config/types';
-import { getFolderName } from '@/types/tab';
+import { resolveTeamDisplayName } from '@/../shared/projectDisplayName';
 import { shortenPathForDisplay } from '@/utils/pathDetection';
 import { workspacePathsEqual } from '@/../shared/workspacePath';
 import WorkspaceIcon from './WorkspaceIcon';
@@ -128,7 +128,9 @@ export default function WorkspaceSelector({
             >
                 <WorkspaceIcon icon={selectedProject?.icon} size={16} />
                 <span className={variant === 'panel' ? 'min-w-0 flex-1 truncate' : 'max-w-[200px] truncate'}>
-                    {selectedProject ? (selectedProject.displayName || getFolderName(selectedProject.path)) : t('workspaceSelector.selectWorkspace')}
+                    {selectedProject
+                        ? resolveTeamDisplayName({ project: selectedProject, workspacePath: selectedProject.path })
+                        : t('workspaceSelector.selectWorkspace')}
                 </span>
                 <ChevronUpIcon className={`h-3 w-3 shrink-0 transition-transform ${variant === 'panel' ? '' : 'text-[var(--ink-muted)]'} ${isOpen ? '' : 'rotate-180'}`} />
             </button>
@@ -207,7 +209,7 @@ export function WorkspaceRow({
     showDefaultBadge = true,
 }: WorkspaceRowProps) {
     const { t } = useTranslation('launcher');
-    const displayName = project.displayName || getFolderName(project.path);
+    const displayName = resolveTeamDisplayName({ project, workspacePath: project.path });
     return (
         <div
             role="button"

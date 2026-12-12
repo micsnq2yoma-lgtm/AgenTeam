@@ -9,6 +9,37 @@ export function resolveProjectDisplayName(
   return project.displayName?.trim() || project.name?.trim() || '';
 }
 
+export interface ResolveTeamDisplayNameInput {
+  project?: Partial<Pick<Project, 'name' | 'displayName' | 'path'>> | null;
+  agent?: { name?: string | null } | null;
+  workspacePath?: string | null;
+}
+
+/**
+ * Single authoritative resolver for displaying a team/workspace name across UI
+ * surfaces (chat header breadcrumb, popout title bar, sidebar, launcher,
+ * meeting roster, settings, task details).
+ *
+ * Priority: renamed `project.displayName` -> `project.name` -> `agent.name`
+ * -> folder basename from `workspacePath` / `project.path`.
+ */
+export function resolveTeamDisplayName({
+  project,
+  agent,
+  workspacePath,
+}: ResolveTeamDisplayNameInput): string {
+  const displayName = project?.displayName?.trim();
+  if (displayName) return displayName;
+  const projectName = project?.name?.trim();
+  if (projectName) return projectName;
+  const agentName = agent?.name?.trim();
+  if (agentName) return agentName;
+  const rawPath = (workspacePath ?? project?.path)?.trim();
+  if (!rawPath) return '';
+  const leaf = rawPath.split(/[/\\]+/).filter(Boolean).pop();
+  return leaf ?? rawPath;
+}
+
 /** Case-insensitive, whitespace-trimmed key used for project display-name uniqueness checks. */
 export function normalizeProjectDisplayName(name: string): string {
   return name.trim().toLowerCase();

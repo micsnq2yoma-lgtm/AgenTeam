@@ -242,6 +242,7 @@ function Harness({
   metadata = null,
   connected = true,
   sessionId = "session-selection",
+  agentDir = "/workspace",
   agentError = null,
   ...props
 }: Partial<ComponentProps<typeof Chat>> & {
@@ -250,6 +251,7 @@ function Harness({
   metadata?: SessionMetadata | null;
   connected?: boolean;
   sessionId?: string;
+  agentDir?: string;
   agentError?: string | null;
 }) {
   const defaults = useContext(TabContext);
@@ -263,7 +265,7 @@ function Harness({
         value={{
           ...defaults,
           tabId: "tab-selection",
-          agentDir: "/workspace",
+          agentDir,
           sessionId,
           sessionRuntime: runtime,
           sessionRuntimeSource: source,
@@ -1369,5 +1371,118 @@ describe("Chat execution selection (#685)", () => {
     fireEvent.click(screen.getByText('Send'));
     await waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
     expect(mocks.send.mock.calls[0]?.[3]).not.toBe('deepseek-flash');
+  });
+
+  it('displays renamed team displayName instead of folder basename in chat header breadcrumb and updates live on rename', () => {
+    const teamPath = 'C:\\Users\\jielu\\.agenteam\\projects\\Yintu';
+    mocks.config = {
+      ...mocks.config,
+      config: {
+        ...DEFAULT_CONFIG,
+        agents: [
+          {
+            id: 'agent-eent',
+            name: 'EENT',
+            enabled: true,
+            channels: [],
+          },
+        ],
+      },
+      projects: [
+        {
+          id: 'proj-yintu',
+          path: teamPath,
+          name: 'Yintu',
+          displayName: 'EENT',
+          agentId: 'agent-eent',
+        },
+      ],
+    } as unknown as UseConfigResult;
+
+    const { container, rerender } = render(
+      <Harness
+        agentDir={teamPath}
+        sessionTitle="团队负责人"
+        sidecarConfigDisposition="push"
+      />,
+    );
+
+    const teamBreadcrumb = container.querySelector('[data-chat-team-name]');
+    expect(teamBreadcrumb?.textContent).toBe('EENT');
+    expect(teamBreadcrumb?.textContent).not.toContain('Yintu');
+
+    // Simulate online team rename refreshing ConfigProvider state.
+    mocks.config = {
+      ...mocks.config,
+      config: {
+        ...DEFAULT_CONFIG,
+        agents: [
+          {
+            id: 'agent-eent',
+            name: 'EENT 麻醉科',
+            enabled: true,
+            channels: [],
+          },
+        ],
+      },
+      projects: [
+        {
+          id: 'proj-yintu',
+          path: teamPath,
+          name: 'Yintu',
+          displayName: 'EENT 麻醉科',
+          agentId: 'agent-eent',
+        },
+      ],
+    } as unknown as UseConfigResult;
+
+    rerender(
+      <Harness
+        agentDir={teamPath}
+        sessionTitle="团队负责人"
+        sidecarConfigDisposition="push"
+      />,
+    );
+
+    expect(container.querySelector('[data-chat-team-name]')?.textContent).toBe(
+      'EENT 麻醉科',
+    );
+  });
+
+  it('falls back to project.name and folder basename in chat header breadcrumb when displayName is absent', () => {
+    const teamPath = 'C:\\Users\\jielu\\.agenteam\\projects\\Yintu';
+    mocks.config = {
+      ...mocks.config,
+      config: { ...DEFAULT_CONFIG, agents: [] },
+      projects: [
+        {
+          id: 'proj-yintu',
+          path: teamPath,
+          name: 'Yintu Team',
+        },
+      ],
+    } as unknown as UseConfigResult;
+
+    const { container, rerender } = render(
+      <Harness
+        agentDir={teamPath}
+        sessionTitle="团队负责人"
+        sidecarConfigDisposition="push"
+      />,
+    );
+    expect(container.querySelector('[data-chat-team-name]')?.textContent).toBe('Yintu Team');
+
+    mocks.config = {
+      ...mocks.config,
+      projects: [],
+    } as unknown as UseConfigResult;
+    rerender(
+      <Harness
+        agentDir={teamPath}
+        sessionTitle="团队负责人"
+        sidecarConfigDisposition="push"
+      />,
+    );
+    expect(container.querySelector('[data-chat-team-name]')?.textContent).toBe('Yintu');
   });
 });

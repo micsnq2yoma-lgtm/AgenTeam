@@ -1,11 +1,13 @@
 import { useCallback, useMemo } from 'react';
 
+import { getAgentById } from '@/config/services/agentConfigService';
 import { useTabState } from '@/context/TabContext';
 import { useConfig } from '@/hooks/useConfig';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useSessionActivity } from '@/hooks/useSessionActivity';
 import type { ContentBlock, Message } from '@/types/chat';
 import { isProjectArchived, isProjectVisibleToUser } from '../../../shared/config-types';
+import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 import type { MeetingTeamDirectoryEntry } from '../../../shared/meetingMentions';
 import type { MeetingSendRequest, MeetingSendResponse } from '../../../shared/types/meeting';
 import type { MeetingTimelineMessage } from './MeetingMessageList';
@@ -51,7 +53,7 @@ function toTimelineMessage(message: Message): MeetingTimelineMessage {
 export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) {
   const { messages, apiPost } = useTabState();
   const employees = useEmployees();
-  const { projects } = useConfig();
+  const { config, projects } = useConfig();
   const activity = useSessionActivity();
 
   const teams = useMemo<MeetingTeamDirectoryEntry[]>(() => {
@@ -59,11 +61,15 @@ export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) 
       .filter((project) => Boolean(project.agentId))
       .map((project) => ({
         agentId: project.agentId!,
-        name: (project.displayName || project.name || project.path).trim(),
+        name: resolveTeamDisplayName({
+          project,
+          agent: config && project.agentId ? getAgentById(config, project.agentId) : undefined,
+          workspacePath: project.path,
+        }),
         archived: isProjectArchived(project),
         visible: isProjectVisibleToUser(project),
       }));
-  }, [projects]);
+  }, [config, projects]);
 
   const timelineMessages = useMemo(
     () => messages.map(toTimelineMessage),

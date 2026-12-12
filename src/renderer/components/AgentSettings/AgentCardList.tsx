@@ -11,6 +11,7 @@ import WorkspaceIcon from '../launcher/WorkspaceIcon';
 import { DEFAULT_WORKSPACE_ICON } from '@/assets/workspace-icons';
 import { getPlatformLabel } from '@/utils/platformLabel';
 import { resolveAgentWorkspaceProjections } from '../../../shared/agentWorkspaceIdentity';
+import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 
 interface AgentCardListProps {
   onSelectAgent: (agentId: string, workspacePath: string) => void;
@@ -62,11 +63,11 @@ export default function AgentCardList({ onSelectAgent }: AgentCardListProps) {
         const totalChannels = agent.channels?.length ?? 0;
         const statusColor = getStatusColor(onlineChannels, totalChannels);
         const proj = projectByAgentId.get(agent.id);
-        const displayName = proj?.displayName || proj?.name || agent.name;
+        const workspacePath = workspaceByAgentId.get(agent.id);
+        const displayName = resolveTeamDisplayName({ project: proj, agent, workspacePath });
         const iconId = proj?.icon || agent.icon || DEFAULT_WORKSPACE_ICON;
         const providerName = providers.find(p => p.id === (proj?.providerId ?? agent.providerId))?.name;
         const modelDisplay = proj?.model || agent.model || t('agentSettings.agentList.defaultModel');
-        const workspacePath = workspaceByAgentId.get(agent.id);
         if (!workspacePath) return null;
 
         return (

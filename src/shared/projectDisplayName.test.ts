@@ -3,6 +3,7 @@ import {
   findProjectWithDuplicateDisplayName,
   normalizeProjectDisplayName,
   resolveProjectDisplayName,
+  resolveTeamDisplayName,
   suggestUniqueProjectDisplayName,
 } from './projectDisplayName';
 
@@ -46,5 +47,53 @@ describe('projectDisplayName', () => {
     expect(suggestUniqueProjectDisplayName(projects, 'fresh')).toBe('fresh');
     expect(suggestUniqueProjectDisplayName(projects, 'app')).toBe('app-3');
     expect(suggestUniqueProjectDisplayName(projects, 'app', 'p1')).toBe('app');
+  });
+
+  it('resolves team display name with priority displayName > project.name > agent.name > path basename', () => {
+    expect(
+      resolveTeamDisplayName({
+        project: {
+          name: 'Yintu',
+          displayName: 'EENT',
+          path: 'C:\\Users\\jielu\\.agenteam\\projects\\Yintu',
+        },
+        agent: { name: 'EENT' },
+        workspacePath: 'C:\\Users\\jielu\\.agenteam\\projects\\Yintu',
+      }),
+    ).toBe('EENT');
+
+    // Falls back to project.name when displayName is absent/blank (matching GlobalSidebar & duplicate checks)
+    expect(
+      resolveTeamDisplayName({
+        project: {
+          name: 'Test Workspace',
+          displayName: '   ',
+          path: '/test-workspace',
+        },
+        agent: { name: 'Test Agent' },
+        workspacePath: '/test-workspace',
+      }),
+    ).toBe('Test Workspace');
+
+    // Falls back to agent.name when project has no displayName or name
+    expect(
+      resolveTeamDisplayName({
+        agent: { name: 'EENT' },
+        workspacePath: 'C:\\Users\\jielu\\.agenteam\\projects\\Yintu',
+      }),
+    ).toBe('EENT');
+
+    // Falls back to folder basename (Windows and POSIX) when project/agent are unavailable
+    expect(
+      resolveTeamDisplayName({
+        workspacePath: 'C:\\Users\\jielu\\.agenteam\\projects\\Yintu\\',
+      }),
+    ).toBe('Yintu');
+    expect(
+      resolveTeamDisplayName({
+        workspacePath: '/Users/dev/.agenteam/projects/advisor/',
+      }),
+    ).toBe('advisor');
+    expect(resolveTeamDisplayName({})).toBe('');
   });
 });

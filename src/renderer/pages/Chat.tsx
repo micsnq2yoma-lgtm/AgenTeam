@@ -252,6 +252,7 @@ import {
   resolveWorkspaceOfficialToolIds,
 } from '../../shared/unifiedPlugin';
 import { isSupportedLocale } from '../../shared/i18n';
+import { resolveTeamDisplayName } from '../../shared/projectDisplayName';
 import { workspacePathsEqual } from '../../shared/workspacePath';
 import type { MainWindowPresentation } from '@/utils/mainWindowPresentation';
 import {
@@ -899,6 +900,11 @@ export default function Chat({
   const currentAgent = currentProject?.agentId
     ? getAgentById(config, currentProject.agentId)
     : undefined;
+  const currentTeamDisplayName = resolveTeamDisplayName({
+    project: currentProject,
+    agent: currentAgent,
+    workspacePath: agentDir,
+  });
   const availableDefault = isPendingSessionId(sessionId)
     ? resolveAvailableDefaultModel(
         getInheritedDefaultModel(config.defaultModelSelection, currentAgent?.model, currentProject?.model),
@@ -6968,10 +6974,13 @@ export default function Chat({
           <div className="relative z-10 flex h-12 flex-shrink-0 items-center justify-between bg-[var(--paper-elevated)] px-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-gradient-to-b after:from-[var(--paper-elevated)] after:to-[var(--paper-elevated-a0)]">
             <div className="flex min-w-0 items-center gap-2">
               {/* Project name */}
-              {agentDir && (
-                <span className="flex flex-shrink-0 items-center gap-1.5 text-sm font-medium text-[var(--ink)]">
+              {currentTeamDisplayName && (
+                <span
+                  data-chat-team-name
+                  className="flex flex-shrink-0 items-center gap-1.5 text-sm font-medium text-[var(--ink)]"
+                >
                   <WorkspaceIcon icon={currentProject?.icon} size={16} />
-                  {agentDir.split(/[/\\]/).filter(Boolean).pop()}
+                  {currentTeamDisplayName}
                 </span>
               )}
               {/* Session title — click to rename */}
@@ -7489,7 +7498,7 @@ export default function Chat({
                   <Suspense fallback={null}>
                     <LazyIntroductionOverlay
                       content={introductionContent}
-                      teamName={currentProject?.displayName?.trim() || currentProject?.name || currentAgent?.name}
+                      teamName={currentTeamDisplayName || undefined}
                       employeeName={activeEmployee?.name}
                       templateId={currentProject?.templateId}
                       onSelectPrompt={handleSelectWelcomePrompt}
@@ -7776,7 +7785,7 @@ export default function Chat({
                 ref={directoryPanelRef}
                 agentDir={agentDir}
                 projectIcon={currentProject?.icon}
-                projectDisplayName={currentProject?.displayName}
+                projectDisplayName={currentTeamDisplayName || undefined}
                 provider={effectiveModelProvider}
                 providers={providerUiProviders}
                 onProviderChange={handleProviderChange}
