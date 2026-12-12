@@ -56,6 +56,15 @@ export interface EmployeesStoreFile {
   /** Legacy TS schema version alias kept for backward compatibility. */
   schemaVersion: 1;
   employees: EmployeeRecord[];
+  deletedEmployeeIds?: string[];
+  deletedSessionIds?: string[];
+}
+
+export interface EmployeesStoreState {
+  version: number;
+  employees: EmployeeRecord[];
+  deletedEmployeeIds: string[];
+  deletedSessionIds: string[];
 }
 
 export interface EmployeeStoreOptions {
@@ -140,53 +149,233 @@ function normalizeEmployeeRecord(raw: unknown): EmployeeRecord | null {
   };
 }
 
-export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] {
+function normalizeIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (!isNonEmptyString(item)) continue;
+    const trimmed = item.trim();
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result;
+}
+
+function pushUniqueId(list: string[], id: string): void {
+  const trimmed = id.trim();
+  if (!trimmed) return;
+  if (!list.includes(trimmed)) {
+    list.push(trimmed);
+  }
+}
+
+export function readEmployeesStore(options?: EmployeeStoreOptions): EmployeesStoreState {
   const filePath = resolveEmployeesFilePath(options);
-  if (!existsSync(filePath)) return [];
+  if (!existsSync(filePath)) {
+    return {
+      version: 1,
+      employees: [],
+      deletedEmployeeIds: [],
+      deletedSessionIds: [],
+    };
+  }
   try {
     const stat = lstatSync(filePath);
-    if (stat.isSymbolicLink() || !stat.isFile()) return [];
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return {
+        version: 1,
+        employees: [],
+        deletedEmployeeIds: [],
+        deletedSessionIds: [],
+      };
+    }
     const raw = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
     const parsed = JSON.parse(raw) as unknown;
+    const obj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
     const entries = Array.isArray(parsed)
       ? parsed
-      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { employees?: unknown }).employees)
-        ? (parsed as { employees: unknown[] }).employees
+      : obj && Array.isArray(obj.employees)
+        ? obj.employees
         : [];
-    const result: EmployeeRecord[] = [];
+    const employees: EmployeeRecord[] = [];
     for (const item of entries) {
       const normalized = normalizeEmployeeRecord(item);
-      if (normalized) result.push(normalized);
+      if (normalized) employees.push(normalized);
     }
-    const { employees: deduplicated, renamed } = deduplicateTeamEmployeeNames(result);
-    if (renamed.length > 0) {
-      try {
-        writeEmployees(deduplicated, options);
-      } catch {
-        // Best-effort heal; still return deduplicated view.
-      }
-    }
-    return deduplicated;
+    const version = typeof obj?.version === 'number' && Number.isFinite(obj.version)
+      ? obj.version
+      : 1;
+    return {
+      version,
+      employees,
+      deletedEmployeeIds: normalizeIdList(obj?.deletedEmployeeIds),
+      deletedSessionIds: normalizeIdList(obj?.deletedSessionIds),
+    };
   } catch {
-    return [];
+    return {
+      version: 1,
+      employees: [],
+      deletedEmployeeIds: [],
+      deletedSessionIds: [],
+    };
   }
+}
+
+export function writeEmployeesStore(
+  store: EmployeesStoreState,
+  options?: EmployeeStoreOptions,
+): void {
+  const filePath = resolveEmployeesFilePath(options);
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true });
+  const deletedEmployeeIds = normalizeIdList(store.deletedEmployeeIds);
+  const deletedSessionIds = normalizeIdList(store.deletedSessionIds);
+  const payload: EmployeesStoreFile = {
+    version: 1,
+    schemaVersion: 1,
+    employees: [...store.employees],
+    ...(deletedEmployeeIds.length > 0 ? { deletedEmployeeIds } : {}),
+    ...(deletedSessionIds.length > 0 ? { deletedSessionIds } : {}),
+  };
+  const tmpPath = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  renameSync(tmpPath, filePath);
+}
+
+export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] {
+  const store = readEmployeesStore(options);
+  let visible = store.employees;
+  if (store.deletedEmployeeIds.length > 0 || store.deletedSessionIds.length > 0) {
+    const deletedEmpSet = new Set(store.deletedEmployeeIds);
+    const deletedSessSet = new Set(store.deletedSessionIds);
+    visible = store.employees.filter(
+      (emp) => !deletedEmpSet.has(emp.id) && !deletedSessSet.has(emp.activeSessionId),
+    );
+  }
+  const { employees: deduplicated, renamed } = deduplicateTeamEmployeeNames(visible);
+  if (renamed.length > 0) {
+    try {
+      writeEmployees(deduplicated, options);
+    } catch {
+      // Best-effort heal; still return deduplicated view.
+    }
+  }
+  return deduplicated;
 }
 
 export function writeEmployees(
   employees: readonly EmployeeRecord[],
   options?: EmployeeStoreOptions,
 ): void {
-  const filePath = resolveEmployeesFilePath(options);
-  const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const payload: EmployeesStoreFile = {
-    version: 1,
-    schemaVersion: 1,
-    employees: [...employees],
-  };
-  const tmpPath = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
+  const existing = readEmployeesStore(options);
+  writeEmployeesStore(
+    {
+      version: existing.version,
+      employees: [...employees],
+      deletedEmployeeIds: existing.deletedEmployeeIds,
+      deletedSessionIds: existing.deletedSessionIds,
+    },
+    options,
+  );
+}
+
+export function isEmployeeDeleted(
+  employeeId: string,
+  options?: EmployeeStoreOptions,
+): boolean {
+  const id = employeeId.trim();
+  if (!id) return false;
+  return readEmployeesStore(options).deletedEmployeeIds.includes(id);
+}
+
+export function isSessionDeleted(
+  sessionId: string,
+  options?: EmployeeStoreOptions,
+): boolean {
+  const sid = sessionId.trim();
+  if (!sid) return false;
+  return readEmployeesStore(options).deletedSessionIds.includes(sid);
+}
+
+export function removeEmployee(
+  employeeId: string,
+  options?: EmployeeStoreOptions,
+): { removed: EmployeeRecord; sessionIds: string[] } | null {
+  const id = employeeId.trim();
+  if (!id) return null;
+  const store = readEmployeesStore(options);
+  const idx = store.employees.findIndex((item) => item.id === id);
+  if (idx < 0) return null;
+  const removed = store.employees[idx]!;
+  const sessionIds: string[] = [];
+  pushUniqueId(sessionIds, removed.activeSessionId);
+  for (const sid of removed.archivedSessionIds) {
+    pushUniqueId(sessionIds, sid);
+  }
+  const nextEmployees = store.employees.filter((item) => item.id !== id);
+  const deletedEmployeeIds = [...store.deletedEmployeeIds];
+  const deletedSessionIds = [...store.deletedSessionIds];
+  pushUniqueId(deletedEmployeeIds, removed.id);
+  for (const sid of sessionIds) {
+    pushUniqueId(deletedSessionIds, sid);
+  }
+  writeEmployeesStore(
+    {
+      version: store.version,
+      employees: nextEmployees,
+      deletedEmployeeIds,
+      deletedSessionIds,
+    },
+    options,
+  );
+  return { removed, sessionIds };
+}
+
+export function tombstoneDeletedSession(
+  sessionId: string,
+  options?: EmployeeStoreOptions,
+): { removedEmployee: EmployeeRecord | null } {
+  const sid = sessionId.trim();
+  if (!sid) return { removedEmployee: null };
+  const store = readEmployeesStore(options);
+  const deletedEmployeeIds = [...store.deletedEmployeeIds];
+  const deletedSessionIds = [...store.deletedSessionIds];
+  pushUniqueId(deletedSessionIds, sid);
+
+  let removedEmployee: EmployeeRecord | null = null;
+  const nextEmployees: EmployeeRecord[] = [];
+  for (const emp of store.employees) {
+    if (emp.activeSessionId === sid || emp.id === sid) {
+      removedEmployee = emp;
+      pushUniqueId(deletedEmployeeIds, emp.id);
+      pushUniqueId(deletedSessionIds, emp.activeSessionId);
+      for (const archivedSid of emp.archivedSessionIds) {
+        pushUniqueId(deletedSessionIds, archivedSid);
+      }
+    } else if (emp.archivedSessionIds.includes(sid)) {
+      nextEmployees.push({
+        ...emp,
+        archivedSessionIds: emp.archivedSessionIds.filter((item) => item !== sid),
+      });
+    } else {
+      nextEmployees.push(emp);
+    }
+  }
+  writeEmployeesStore(
+    {
+      version: store.version,
+      employees: nextEmployees,
+      deletedEmployeeIds,
+      deletedSessionIds,
+    },
+    options,
+  );
+  return { removedEmployee };
 }
 
 export function listEmployees(

@@ -16,7 +16,7 @@ import {
 } from '../inbox/session-overrides';
 import { handleAdminSessionStart } from '../inbox/start-admin-handler';
 import { resolveEmployeePersona } from '../runtimes/workspace-instructions';
-import { saveSessionMetadata, updateSessionMetadata } from '../SessionStore';
+import { deleteSession, saveSessionMetadata, updateSessionMetadata } from '../SessionStore';
 import {
   agentWorkspaceIdentityFailure,
   resolvePersistedAgentWorkspaceRegistry,
@@ -29,8 +29,11 @@ import {
   createEmployeeId,
   DuplicateEmployeeNameError,
   getEmployeeById,
+  isEmployeeDeleted,
   isSafeEmployeeIdentifier,
+  isSessionDeleted,
   listEmployees,
+  removeEmployee,
   removeEmployeeById,
   renameEmployee,
   resetEmployeeActiveSession,
@@ -59,6 +62,7 @@ export interface EmployeeAdminDeps extends EmployeeStoreOptions {
   startSession?: typeof handleAdminSessionStart;
   sendInbox?: typeof handleAdminInbox;
   saveMetadata?: typeof saveSessionMetadata;
+  deleteSession?: typeof deleteSession;
 }
 
 function buildEmployeeDefaultTarget(params: {
@@ -161,6 +165,13 @@ export async function handleEmployeeShow(
       success: false,
       code: 'ARGUMENT_REQUIRED',
       error: 'employee show requires <employeeId>.',
+    };
+  }
+  if (isEmployeeDeleted(employeeId, { homeDir: deps?.homeDir })) {
+    return {
+      success: false,
+      code: 'EMPLOYEE_DELETED',
+      error: `Employee '${employeeId}' has been deleted.`,
     };
   }
   const employee = getEmployeeById(employeeId, { homeDir: deps?.homeDir });
@@ -535,7 +546,12 @@ export type ResolveEmployeeActiveTargetResult =
     }
   | {
       ok: false;
-      code: 'ARGUMENT_REQUIRED' | 'employee_not_found' | 'employee_session_missing';
+      code:
+        | 'ARGUMENT_REQUIRED'
+        | 'employee_not_found'
+        | 'employee_session_missing'
+        | 'EMPLOYEE_DELETED'
+        | 'SESSION_DELETED';
       error: string;
     };
 
@@ -555,6 +571,13 @@ export function resolveEmployeeActiveTarget(
       error: 'employee send requires <employeeId>.',
     };
   }
+  if (isEmployeeDeleted(employeeId, options)) {
+    return {
+      ok: false,
+      code: 'EMPLOYEE_DELETED',
+      error: `Employee '${employeeId}' has been deleted and cannot receive messages.`,
+    };
+  }
   const employee = getEmployeeById(employeeId, options);
   if (!employee) {
     return {
@@ -569,6 +592,13 @@ export function resolveEmployeeActiveTarget(
       ok: false,
       code: 'employee_session_missing',
       error: `Employee '${employeeId}' has no active session.`,
+    };
+  }
+  if (isSessionDeleted(activeSessionId, options)) {
+    return {
+      ok: false,
+      code: 'SESSION_DELETED',
+      error: `Employee '${employeeId}' active session '${activeSessionId}' has been deleted.`,
     };
   }
   return {
@@ -647,6 +677,13 @@ export async function handleEmployeeReset(
       success: false,
       code: 'ARGUMENT_REQUIRED',
       error: 'employee reset requires <employeeId>.',
+    };
+  }
+  if (isEmployeeDeleted(employeeId, { homeDir: deps.homeDir })) {
+    return {
+      success: false,
+      code: 'EMPLOYEE_DELETED',
+      error: `Employee '${employeeId}' has been deleted.`,
     };
   }
   const employee = getEmployeeById(employeeId, { homeDir: deps.homeDir });
@@ -775,6 +812,13 @@ export async function handleEmployeeRename(
       error: 'employee rename requires --name <name>.',
     };
   }
+  if (isEmployeeDeleted(employeeId, { homeDir: deps?.homeDir })) {
+    return {
+      success: false,
+      code: 'EMPLOYEE_DELETED',
+      error: `Employee '${employeeId}' has been deleted.`,
+    };
+  }
 
   let updated: EmployeeRecord | null;
   try {
@@ -814,5 +858,61 @@ export async function handleEmployeeRename(
     employee: updated,
     data: updated,
     sessionId: updated.activeSessionId,
+  };
+}
+
+export async function handleEmployeeRemove(
+  payload: { employeeId?: string; id?: string },
+  deps?: Partial<EmployeeAdminDeps>,
+): Promise<EmployeeAdminResult> {
+  const employeeId = (payload.employeeId ?? payload.id ?? '').trim();
+  if (!employeeId) {
+    return {
+      success: false,
+      code: 'ARGUMENT_REQUIRED',
+      error: 'employee remove requires <employeeId>.',
+    };
+  }
+  if (isEmployeeDeleted(employeeId, { homeDir: deps?.homeDir })) {
+    return {
+      success: false,
+      code: 'EMPLOYEE_DELETED',
+      error: `Employee '${employeeId}' has already been deleted.`,
+    };
+  }
+  const result = removeEmployee(employeeId, { homeDir: deps?.homeDir });
+  if (!result) {
+    return {
+      success: false,
+      code: 'employee_not_found',
+      error: `Employee '${employeeId}' not found.`,
+    };
+  }
+
+  const deleteSessionFn = deps?.deleteSession ?? (deps?.homeDir ? undefined : deleteSession);
+  if (deleteSessionFn) {
+    for (const sid of result.sessionIds) {
+      try {
+        await deleteSessionFn(sid, { kind: 'user-delete' });
+      } catch (err) {
+        console.warn(`[employee-remove] Best-effort session delete failed for ${sid}:`, err);
+      }
+    }
+  }
+
+  return {
+    success: true,
+    removed: true,
+    employeeId: result.removed.id,
+    teamId: result.removed.teamAgentId,
+    name: result.removed.name,
+    removedSessionIds: result.sessionIds,
+    data: {
+      removed: true,
+      employeeId: result.removed.id,
+      teamId: result.removed.teamAgentId,
+      name: result.removed.name,
+      removedSessionIds: result.sessionIds,
+    },
   };
 }

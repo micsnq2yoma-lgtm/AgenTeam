@@ -2326,6 +2326,28 @@ fn retire_session_writer(sidecars: &ManagedSidecarManager, session_id: &str) -> 
     }
 }
 
+/// Best-effort retirement of a session writer and its activity marker when an
+/// employee is deleted via roster management or CLI.
+pub(crate) fn retire_session_writer_best_effort(
+    sidecars: &ManagedSidecarManager,
+    session_id: &str,
+) {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if let Err(err) = retire_session_writer(sidecars, trimmed) {
+        ulog_warn!(
+            "[sidecar] retire_session_writer_best_effort failed for {}: {}",
+            trimmed,
+            err
+        );
+    }
+    if let Ok(mut manager) = sidecars.lock() {
+        manager.session_activity.remove(trimmed);
+    }
+}
+
 /// Delete a transcript while releasing only the exact mounted Tab owners named
 /// by App. The per-Session lifecycle guard stays held across owner validation,
 /// the local DELETE, and successful owner release, so every refusal preserves
@@ -2493,6 +2515,13 @@ pub async fn cmd_delete_session_if_unowned(
         };
         for release in releases {
             finish_session_owner_release_no_linger(&sidecars, release)?;
+        }
+        if let Err(err) = crate::employee_store::tombstone_session(&sessionId) {
+            ulog_warn!(
+                "[sidecar] Failed to tombstone deleted session {} in employee store: {}",
+                sessionId,
+                err
+            );
         }
         Ok(result)
     })

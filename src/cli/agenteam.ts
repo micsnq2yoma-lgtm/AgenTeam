@@ -413,7 +413,7 @@ Commands:
   model     Manage model providers
   agent     Discover local/network Agents; manage local settings and channels
   team      Manage Teams (top-level workspaces with shared Team Soul and channels)
-  employee  Manage persistent Agents under a Team (compatible CLI: list/show/hire/send/reset)
+  employee  Manage persistent Agents under a Team (compatible CLI: list/show/hire/send/reset/remove)
   runtime   Inspect Agent Runtimes (list installed + describe models/modes)
   skill     Manage skills (install from URL/local source, list, enable/disable, sync)
   cron      Legacy-compatible scheduled Task aliases
@@ -1309,6 +1309,19 @@ export function printResult(
     console.log(`✓ agent turn reset ${String(emp.id ?? '')}`.trim());
     console.log(`  previous: ${String(result.previousSessionId ?? '?')}`);
     console.log(`  active:   ${String(result.activeSessionId ?? emp.activeSessionId ?? '?')}`);
+    return;
+  }
+  if (group === 'employee' && (action === 'remove' || action === 'delete')) {
+    const removedSessions = Array.isArray(result.removedSessionIds)
+      ? (result.removedSessionIds as unknown[]).map(String)
+      : [];
+    console.log(`✓ agent removed ${String(result.employeeId ?? '')}`.trim());
+    if (typeof result.name === 'string' && result.name) {
+      console.log(`  name:     ${result.name}`);
+    }
+    if (removedSessions.length > 0) {
+      console.log(`  sessions: ${removedSessions.join(', ')}`);
+    }
     return;
   }
   if (group === 'agent' && action === 'show') {
@@ -3599,6 +3612,9 @@ export function buildRoute(group: string, action: string, rest: string[]): strin
   if (group === 'task' && action === 'remove') {
     return 'task/delete';
   }
+  if (group === 'employee' && action === 'delete') {
+    return 'employee/remove';
+  }
   return `${group}/${action}`;
 }
 
@@ -3615,7 +3631,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'model/list', 'model/add', 'model/remove', 'model/set-key', 'model/set-default', 'model/verify',
   'agent/list', 'agent/create', 'agent/current', 'agent/show', 'agent/enable', 'agent/disable', 'agent/archive', 'agent/unarchive',
   'team/list', 'team/show',
-  'employee/list', 'employee/show', 'employee/hire', 'employee/send', 'employee/reset', 'employee/rename',
+  'employee/list', 'employee/show', 'employee/hire', 'employee/send', 'employee/reset', 'employee/rename', 'employee/remove',
   'agent/set', 'agent/channel/list', 'agent/channel/add', 'agent/channel/remove', 'agent/runtime-status',
   'runtime/list', 'runtime/describe', 'runtime/diagnose', 'diagnose/runtime',
   'cron/list', 'cron/add', 'cron/start', 'cron/run-now', 'cron/stop', 'cron/remove', 'cron/update', 'cron/runs',
@@ -5187,6 +5203,15 @@ export function buildRequestBody(
         );
       }
       return { employeeId, name };
+    }
+    if (action === 'remove' || action === 'delete') {
+      const employeeId = requirePositional(
+        rest[0] ?? (flags.employeeId as string | undefined) ?? (flags.id as string | undefined),
+        'employeeId',
+        'employee remove',
+        'employeeId',
+      );
+      return { employeeId };
     }
     return {};
   }

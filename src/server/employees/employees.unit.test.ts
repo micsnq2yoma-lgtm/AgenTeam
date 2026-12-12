@@ -10,6 +10,7 @@ import { resolveSessionConfig } from '../utils/resolve-session-config';
 import {
   handleEmployeeHire,
   handleEmployeeList,
+  handleEmployeeRemove,
   handleEmployeeRename,
   handleEmployeeReset,
   handleEmployeeSend,
@@ -21,11 +22,15 @@ import {
   DuplicateEmployeeNameError,
   findEmployeeBySessionId,
   getEmployeeById,
+  isEmployeeDeleted,
+  isSessionDeleted,
   readEmployees,
   resolveEmployeeIdentityPath,
   resolveEmployeesFilePath,
   syncEmployeeNameForSession,
+  tombstoneDeletedSession,
   upsertEmployee,
+  writeEmployees,
 } from './employee-store';
 
 const tempDirs: string[] = [];
@@ -455,5 +460,112 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     const rawAfterFirstRead = readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8');
     expect(readEmployees({ homeDir }).length).toBe(2);
     expect(readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8')).toBe(rawAfterFirstRead);
+  });
+
+  it('tombstones deleted session, removes bound employee, and hard-rejects subsequent show/send/reset', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-tombstone-'));
+    tempDirs.push(homeDir);
+    const now = '2026-12-12T10:00:00.000Z';
+
+    upsertEmployee(
+      {
+        id: 'emp-ghost',
+        teamAgentId: 'team-advisory',
+        name: '旧 Claude 顾问',
+        activeSessionId: 'sess-ghost',
+        archivedSessionIds: ['sess-ghost-old'],
+        createdAt: now,
+        updatedAt: now,
+      },
+      { homeDir },
+    );
+    upsertEmployee(
+      {
+        id: 'emp-active',
+        teamAgentId: 'team-advisory',
+        name: '新 Claude 顾问',
+        activeSessionId: 'sess-active',
+        archivedSessionIds: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+      { homeDir },
+    );
+
+    const { removedEmployee } = tombstoneDeletedSession('sess-ghost', { homeDir });
+    expect(removedEmployee?.id).toBe('emp-ghost');
+    expect(isEmployeeDeleted('emp-ghost', { homeDir })).toBe(true);
+    expect(isSessionDeleted('sess-ghost', { homeDir })).toBe(true);
+    expect(isSessionDeleted('sess-ghost-old', { homeDir })).toBe(true);
+
+    // Subsequent writeEmployees must preserve existing tombstones.
+    writeEmployees(readEmployees({ homeDir }), { homeDir });
+    expect(isEmployeeDeleted('emp-ghost', { homeDir })).toBe(true);
+    expect(isSessionDeleted('sess-ghost', { homeDir })).toBe(true);
+
+    // Listing only exposes live employees.
+    const listed = handleEmployeeList({ teamId: 'team-advisory' }, { homeDir });
+    expect(listed.success).toBe(true);
+    expect((listed.data as Array<{ id: string }>).map((e) => e.id)).toEqual(['emp-active']);
+
+    // Show, send, and reset hard-reject the deleted employee with EMPLOYEE_DELETED.
+    const shown = await handleEmployeeShow({ employeeId: 'emp-ghost' }, { homeDir });
+    expect(shown.success).toBe(false);
+    expect(shown.code).toBe('EMPLOYEE_DELETED');
+
+    const sendInbox = vi.fn();
+    const sent = await handleEmployeeSend(
+      { employeeId: 'emp-ghost', prompt: 'hello' },
+      { callerSessionId: 'caller-1', sourceKind: 'external-cli', homeDir, sendInbox },
+    );
+    expect(sent.success).toBe(false);
+    expect(sent.code).toBe('EMPLOYEE_DELETED');
+    expect(sendInbox).not.toHaveBeenCalled();
+
+    const resetRes = await handleEmployeeReset(
+      { employeeId: 'emp-ghost' },
+      { callerSessionId: 'caller-1', sourceKind: 'external-cli', homeDir },
+    );
+    expect(resetRes.success).toBe(false);
+    expect(resetRes.code).toBe('EMPLOYEE_DELETED');
+  });
+
+  it('handleEmployeeRemove removes employee, tombstones all sessions, and deletes underlying sessions', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-remove-'));
+    tempDirs.push(homeDir);
+    const now = '2026-12-12T10:00:00.000Z';
+
+    upsertEmployee(
+      {
+        id: 'emp-rm',
+        teamAgentId: 'team-advisory',
+        name: '待移除智能体',
+        activeSessionId: 'sess-rm-2',
+        archivedSessionIds: ['sess-rm-1'],
+        createdAt: now,
+        updatedAt: now,
+      },
+      { homeDir },
+    );
+
+    const deleteSessionMock = vi.fn().mockResolvedValue({ deleted: true });
+    const removed = await handleEmployeeRemove(
+      { employeeId: 'emp-rm' },
+      { homeDir, deleteSession: deleteSessionMock },
+    );
+    expect(removed.success).toBe(true);
+    expect(removed.removed).toBe(true);
+    expect(removed.removedSessionIds).toEqual(['sess-rm-2', 'sess-rm-1']);
+    expect(deleteSessionMock).toHaveBeenCalledTimes(2);
+    expect(deleteSessionMock).toHaveBeenNthCalledWith(1, 'sess-rm-2', { kind: 'user-delete' });
+    expect(deleteSessionMock).toHaveBeenNthCalledWith(2, 'sess-rm-1', { kind: 'user-delete' });
+    expect(isEmployeeDeleted('emp-rm', { homeDir })).toBe(true);
+    expect(isSessionDeleted('sess-rm-1', { homeDir })).toBe(true);
+    expect(isSessionDeleted('sess-rm-2', { homeDir })).toBe(true);
+
+    // Second remove returns EMPLOYEE_DELETED.
+    const second = await handleEmployeeRemove({ employeeId: 'emp-rm' }, { homeDir });
+    expect(second.success).toBe(false);
+    expect(second.code).toBe('EMPLOYEE_DELETED');
   });
 });

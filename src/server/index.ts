@@ -1968,6 +1968,25 @@ async function routeAdminApi(
     return result;
   }
 
+  if (route === 'employee/remove') {
+    const { handleEmployeeRemove } = await import('./employees/admin-handlers');
+    const result = await handleEmployeeRemove(
+      payload as { employeeId?: string; id?: string },
+      {
+        callerSessionId: getRuntimeSessionIdForRequest(),
+        sourceKind,
+      },
+    );
+    if (result.success && Array.isArray(result.removedSessionIds)) {
+      for (const sid of result.removedSessionIds) {
+        if (typeof sid === 'string' && sid.trim()) {
+          await notifySessionMetadataChanged({ sessionId: sid });
+        }
+      }
+    }
+    return result;
+  }
+
   // Session Inbox (PRD 0.2.18) — `agenteam session send`
   if (route === 'session/list') {
     return await api.handleSessionList(

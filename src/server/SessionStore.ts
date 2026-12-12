@@ -33,6 +33,7 @@ import type { DecodedTranscript } from './session-transcript/codec';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../shared/config-types';
 import { isPendingSessionId } from '../shared/constants';
 import { isSystemMaintenanceSession } from '../shared/managedScheduledJob';
+import { tombstoneDeletedSession } from './employees/employee-store';
 import {
     deriveSessionUserTagSummaries,
     MAX_SESSION_USER_TAGS,
@@ -1345,6 +1346,13 @@ async function deleteSessionOwned(
                 await asyncFs.rename(SESSIONS_TMP_FILE, SESSIONS_FILE);
                 await syncTranscriptDirectory(AGENTEAM_DIR);
             }
+            if (intent.kind === 'user-delete') {
+                try {
+                    tombstoneDeletedSession(sessionId);
+                } catch (err) {
+                    console.warn(`[SessionStore] Failed to tombstone deleted session ${sessionId}:`, err);
+                }
+            }
             // Retain the revoked in-process identity until this Sidecar exits.
             return { deleted: true };
         }))).catch((error): SessionDeleteResult => {
@@ -1432,6 +1440,14 @@ async function deleteSessionOwned(
             }
 
             atomicWriteSessionsFile(JSON.stringify(filtered, null, 2));
+
+            if (intent.kind === 'user-delete') {
+                try {
+                    tombstoneDeletedSession(sessionId);
+                } catch (err) {
+                    console.warn(`[SessionStore] Failed to tombstone deleted session ${sessionId}:`, err);
+                }
+            }
 
             return { deleted: true };
         }));
