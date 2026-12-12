@@ -696,9 +696,10 @@ describe('GlobalSidebar rail flyout', () => {
     fireEvent.click(tasksCard);
     expect(onOpenTaskCenter).toHaveBeenCalledTimes(1);
 
-    const createTaskBtn = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.createTask')) });
-    fireEvent.click(createTaskBtn);
-    expect(onCreateTask).toHaveBeenCalledTimes(1);
+    expect(
+      within(cardsGrid).queryByRole('button', { name: String(i18n.t('app:globalSidebar.createTask')) }),
+    ).toBeNull();
+    expect(onCreateTask).not.toHaveBeenCalled();
 
     const knowledgeCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) });
     expect(knowledgeCard).toHaveClass('global-sidebar-nav-card');
@@ -1171,7 +1172,7 @@ describe('GlobalSidebar rail flyout', () => {
     fireEvent.mouseLeave(taskButton.parentElement!);
   });
 
-  it('keeps the hover Task-create tooltip trigger inside an absolute row overlay', () => {
+  it('renders the tasks card symmetrically without the inline + create-task button', () => {
     mocks.forcedRail = false;
     window.localStorage.setItem(
       GLOBAL_SIDEBAR_PREFERENCE_KEY,
@@ -1185,13 +1186,8 @@ describe('GlobalSidebar rail flyout', () => {
     );
     renderSidebar();
 
-    const createButton = screen.getByRole('button', { name: '创建任务' });
-    const tooltipAnchor = createButton.parentElement;
-    const rowOverlay = tooltipAnchor?.parentElement;
-    expect(tooltipAnchor).toHaveClass('relative', 'inline-flex');
-    expect(tooltipAnchor).not.toHaveClass('absolute');
-    expect(rowOverlay).toHaveClass('absolute', 'right-0.5', 'top-1/2');
-    expect(rowOverlay?.parentElement).toHaveClass('group/task-create', 'relative');
+    expect(screen.queryByRole('button', { name: '创建任务' })).toBeNull();
+    expect(screen.getByRole('button', { name: '自动化任务' })).toHaveClass('global-sidebar-nav-card');
   });
 
   it('keeps the workspace surface open when Session navigation is rejected', async () => {
