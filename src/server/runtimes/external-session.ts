@@ -248,6 +248,8 @@ import {
   createRuntimeModelCatalogCache,
   runtimeModelCatalogCacheKey,
   RUNTIME_MODEL_CATALOG_FRESH_MS,
+  RUNTIME_MODEL_CATALOG_MAX_AGE_MS,
+  shouldRevalidateDurableCatalog,
   type RuntimeModelCatalogCache,
 } from './runtime-model-catalog-cache';
 import { getManagedCodexHome, resolveManagedCodexCommandPath } from './codex-command-context';
@@ -8642,21 +8644,42 @@ export async function queryRuntimeModels(
     const probeCatalog = (signal: AbortSignal) =>
       getExternalRuntime(runtimeType).queryModels({ runtimeSource, signal });
     let models: unknown[];
+    let servedFromDurableCache = false;
     try {
       const liveProcess = runtime && process && !process.exited ? process : null;
       // A durable catalogue from a previous Sidecar avoids paying the cold CLI
       // probe (5–8 s when `agy models` hits an eligibility/proxy check) and
       // prevents "model list unavailable" on tabs that never started a session.
       const durableCatalog = !liveProcess && !options.forceRefresh
-        ? catalogCache.read(catalogCacheKey, RUNTIME_MODEL_CATALOG_FRESH_MS)
+        ? catalogCache.read(catalogCacheKey, RUNTIME_MODEL_CATALOG_MAX_AGE_MS)
         : null;
       if (runtime && liveProcess) {
         models = await runtime.queryModels({ runtimeSource, process: liveProcess, signal: options.signal });
       } else if (durableCatalog) {
         models = durableCatalog.models;
+        servedFromDurableCache = true;
+        const now = Date.now();
         const lastRevalidation = durableCatalogRevalidatedAt.get(catalogCacheKey) ?? 0;
-        if (Date.now() - lastRevalidation >= RUNTIME_MODEL_CATALOG_FRESH_MS) {
-          durableCatalogRevalidatedAt.set(catalogCacheKey, Date.now());
+        const shouldRevalidate = shouldRevalidateDurableCatalog({
+          storedAt: durableCatalog.storedAt,
+          lastRevalidatedAt: lastRevalidation,
+          now,
+          freshMs: RUNTIME_MODEL_CATALOG_FRESH_MS,
+        });
+        emitPerfTrace({
+          trace: 'runtime',
+          phase: 'model_list_durable_hit',
+          runtime: runtimeType,
+          count: durableCatalog.models.length,
+          status: 'ok',
+          detail: {
+            source: runtimeSource ?? 'system-cli',
+            ageMs: Math.max(0, now - durableCatalog.storedAt),
+            revalidating: shouldRevalidate,
+          },
+        });
+        if (shouldRevalidate) {
+          durableCatalogRevalidatedAt.set(catalogCacheKey, now);
           // Stale-while-revalidate: never inherit this caller's abort signal.
           void queryRuntimeModelsSingleFlight(runtimeType, probeCatalog, runtimeSource, undefined, {
             forceRefresh: true,
@@ -8701,7 +8724,9 @@ export async function queryRuntimeModels(
       }
       throw error;
     }
-    rememberCatalog(models);
+    if (!servedFromDurableCache) {
+      rememberCatalog(models);
+    }
 
     // A temporary Antigravity catalog can race a pending Tab's first prompt
     // or a configuration restart. Use the ready process's native catalog.

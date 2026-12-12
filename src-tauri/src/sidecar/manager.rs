@@ -6,6 +6,44 @@ const RECOVERY_FAST_RETRY_DELAY: Duration = Duration::from_secs(15);
 const RECOVERY_SLOW_RETRY_INITIAL_DELAY: Duration = Duration::from_secs(60);
 const RECOVERY_SLOW_RETRY_MAX_DELAY: Duration = Duration::from_secs(5 * 60);
 
+const DEFAULT_SIDECAR_LINGER_SECS: u64 = 240;
+const DEFAULT_SIDECAR_LINGER_MAX: usize = 4;
+const SIDECAR_LINGER_SECS_ENV: &str = "AGENTEAM_SIDECAR_LINGER_SECS";
+const SIDECAR_LINGER_MAX_ENV: &str = "AGENTEAM_SIDECAR_LINGER_MAX";
+
+fn configured_sidecar_linger_ttl() -> Duration {
+    let secs = std::env::var(SIDECAR_LINGER_SECS_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_SIDECAR_LINGER_SECS);
+    Duration::from_secs(secs)
+}
+
+fn configured_sidecar_linger_capacity() -> usize {
+    std::env::var(SIDECAR_LINGER_MAX_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(DEFAULT_SIDECAR_LINGER_MAX)
+}
+
+pub(super) struct LingeringSessionSidecar {
+    pub(super) sidecar: SessionSidecar,
+    pub(super) generation: u64,
+    pub(super) entered_at: std::time::Instant,
+    pub(super) expires_at: std::time::Instant,
+}
+
+pub(super) enum LingeringClaimOutcome {
+    Claimed {
+        port: u16,
+        generation: u64,
+        runtime: String,
+        runtime_source: Option<String>,
+    },
+    Rejected(SessionSidecar),
+    Miss,
+}
+
 /// Manager-owned recovery authority for one logical Session.
 ///
 /// The retained Sidecar remains the sole owner-token source while candidate
@@ -242,6 +280,12 @@ pub struct SidecarManager {
     /// replacement. Keeping the object manager-owned lets ordinary release
     /// calls mutate the same owner set during the restart wait.
     pub(super) recovering_sidecars: HashMap<String, RecoveringSessionSidecar>,
+    /// Bounded same-identity warm pool for healthy Session Sidecars whose last
+    /// owner just released. Entries may ONLY be claimed back by the exact same
+    /// `session_id` + `workspace_path` + compatible runtime before `expires_at`.
+    pub(super) lingering_sidecars: HashMap<String, LingeringSessionSidecar>,
+    linger_ttl: Duration,
+    linger_capacity: usize,
 
     // ===== Legacy Storage (kept for backward compatibility) =====
     /// Tab ID -> Sidecar Instance (legacy, used for Global Sidecar)
@@ -315,6 +359,9 @@ impl SidecarManager {
             session_activity: Arc::new(crate::session_activity::SessionActivityRegistry::default()),
             sidecars: HashMap::new(),
             recovering_sidecars: HashMap::new(),
+            lingering_sidecars: HashMap::new(),
+            linger_ttl: configured_sidecar_linger_ttl(),
+            linger_capacity: configured_sidecar_linger_capacity(),
             instances: HashMap::new(),
             global_sidecar_intent: GlobalSidecarIntent::Stopped,
             port_counter: Arc::new(AtomicU16::new(BASE_PORT)),
@@ -972,6 +1019,11 @@ impl SidecarManager {
                 ports.push(sc.port);
             }
         }
+        for lingering in self.lingering_sidecars.values_mut() {
+            if !lingering.sidecar.is_dead() {
+                ports.push(lingering.sidecar.port);
+            }
+        }
         // Legacy instances (Global Sidecar)
         for inst in self.instances.values_mut() {
             if inst.is_running() {
@@ -1071,6 +1123,11 @@ impl SidecarManager {
             std::mem::take(&mut self.recovering_sidecars)
                 .into_values()
                 .map(|recovery| recovery.sidecar),
+        );
+        sessions.extend(
+            std::mem::take(&mut self.lingering_sidecars)
+                .into_values()
+                .map(|lingering| lingering.sidecar),
         );
         let globals = std::mem::take(&mut self.instances)
             .into_values()
@@ -2067,6 +2124,20 @@ impl SidecarManager {
         &mut self,
         drain: &SessionGenerationDrain,
     ) -> Vec<SessionSidecar> {
+        self.finish_unowned_session_retirement_with_linger(drain, false, std::time::Instant::now())
+    }
+
+    /// Complete an unowned session retirement, optionally parking a healthy
+    /// non-pending Session Sidecar in the bounded same-identity linger pool so
+    /// immediate re-entry (e.g. BackgroundCompletion → Tab, inbox bursts) avoids
+    /// a cold Node boot. Any evicted or non-lingerable sidecars are returned for
+    /// lock-free retirement and drop.
+    pub(super) fn finish_unowned_session_retirement_with_linger(
+        &mut self,
+        drain: &SessionGenerationDrain,
+        allow_linger: bool,
+        now: std::time::Instant,
+    ) -> Vec<SessionSidecar> {
         let session_id = &drain.session_id;
         if self.session_has_owners(session_id) {
             return Vec::new();
@@ -2079,8 +2150,79 @@ impl SidecarManager {
             _ => false,
         };
         if active_matches {
-            if let Some(sidecar) = self.remove_sidecar(session_id) {
-                retired.push(sidecar);
+            let can_linger = allow_linger
+                && self.linger_ttl > Duration::ZERO
+                && self.linger_capacity > 0
+                && !session_id.starts_with("pending-")
+                && !self.recovering_sidecars.contains_key(session_id)
+                && self.sidecars.get_mut(session_id).is_some_and(|sidecar| {
+                    matches!(sidecar.state, SidecarState::Healthy)
+                        && !sidecar.is_dead()
+                        && sidecar.owners.is_empty()
+                });
+            let generation = self.current_generation(session_id);
+            if let Some(mut sidecar) = self.remove_sidecar(session_id) {
+                if can_linger {
+                    let port = sidecar.port;
+                    let runtime = normalize_runtime_name(sidecar.runtime.as_deref()).to_string();
+                    sidecar.dispatch_gate = DispatchGate::new();
+                    if let Some(replaced) = self.lingering_sidecars.insert(
+                        session_id.to_string(),
+                        LingeringSessionSidecar {
+                            sidecar,
+                            generation,
+                            entered_at: now,
+                            expires_at: now + self.linger_ttl,
+                        },
+                    ) {
+                        retired.push(replaced.sidecar);
+                    }
+                    while self.lingering_sidecars.len() > self.linger_capacity {
+                        let oldest_key = self
+                            .lingering_sidecars
+                            .iter()
+                            .min_by_key(|(_, entry)| entry.entered_at)
+                            .map(|(key, _)| key.clone());
+                        let Some(oldest_key) = oldest_key else {
+                            break;
+                        };
+                        if let Some(evicted) = self.lingering_sidecars.remove(&oldest_key) {
+                            ulog_info!(
+                                "[sidecar] Evicting LRU lingering Sidecar for session {} (port {}, cap={})",
+                                oldest_key,
+                                evicted.sidecar.port,
+                                self.linger_capacity
+                            );
+                            emit_perf_trace(
+                                PerfTrace::new(PerfTraceName::SidecarBoot, "linger_evicted")
+                                    .session_id(Some(&oldest_key))
+                                    .status("ok")
+                                    .detail("port", evicted.sidecar.port)
+                                    .detail("reason", "capacity"),
+                            );
+                            retired.push(evicted.sidecar);
+                        }
+                    }
+                    ulog_info!(
+                        "[sidecar] Parked healthy Sidecar for session {} in linger pool (port={}, ttl={}s, count={}/{})",
+                        session_id,
+                        port,
+                        self.linger_ttl.as_secs(),
+                        self.lingering_sidecars.len(),
+                        self.linger_capacity
+                    );
+                    emit_perf_trace(
+                        PerfTrace::new(PerfTraceName::SidecarBoot, "linger_parked")
+                            .session_id(Some(session_id))
+                            .runtime(Some(&runtime))
+                            .status("ok")
+                            .detail("port", port)
+                            .detail("ttlSecs", self.linger_ttl.as_secs())
+                            .detail("lingerCount", self.lingering_sidecars.len()),
+                    );
+                } else {
+                    retired.push(sidecar);
+                }
             }
         }
 
@@ -2109,6 +2251,106 @@ impl SidecarManager {
             self.clear_generation(session_id);
         }
         retired
+    }
+
+    /// Claim a lingering Sidecar back into active `sidecars` ONLY when the exact
+    /// same `session_id`, `workspace_path`, and compatible runtime identity match
+    /// and its linger TTL has not expired. Cross-session reuse is impossible.
+    pub(super) fn try_claim_lingering_sidecar(
+        &mut self,
+        session_id: &str,
+        workspace_path: &std::path::Path,
+        expected_runtime_identity: &RuntimeIdentity,
+        now: std::time::Instant,
+    ) -> LingeringClaimOutcome {
+        let Some(mut entry) = self.lingering_sidecars.remove(session_id) else {
+            return LingeringClaimOutcome::Miss;
+        };
+        let valid = entry.expires_at > now
+            && matches!(entry.sidecar.state, SidecarState::Healthy)
+            && !entry.sidecar.is_dead()
+            && entry.sidecar.workspace_path == workspace_path
+            && validate_sidecar_runtime_invariant(
+                session_id,
+                expected_runtime_identity,
+                entry.sidecar.runtime.as_deref(),
+                entry.sidecar.runtime_source.as_deref(),
+                "reuse-linger",
+            )
+            .is_ok();
+        if !valid {
+            return LingeringClaimOutcome::Rejected(entry.sidecar);
+        }
+
+        entry.sidecar.update_active_runtime(
+            expected_runtime_identity.runtime_for_env(),
+            expected_runtime_identity.runtime_source_for_env(),
+        );
+        entry.sidecar.dispatch_gate = DispatchGate::new();
+        let port = entry.sidecar.port;
+        let generation = entry.generation;
+        let runtime = normalize_runtime_name(entry.sidecar.runtime.as_deref()).to_string();
+        let runtime_source = entry.sidecar.runtime_source.clone();
+        self.sidecar_generations
+            .insert(session_id.to_string(), generation);
+        self.sidecars.insert(session_id.to_string(), entry.sidecar);
+        LingeringClaimOutcome::Claimed {
+            port,
+            generation,
+            runtime,
+            runtime_source,
+        }
+    }
+
+    pub(super) fn evict_lingering_sidecar(&mut self, session_id: &str) -> Option<SessionSidecar> {
+        self.lingering_sidecars
+            .remove(session_id)
+            .map(|entry| entry.sidecar)
+    }
+
+    pub(super) fn take_expired_lingering_sidecars(
+        &mut self,
+        now: std::time::Instant,
+    ) -> Vec<SessionSidecar> {
+        let expired_keys: Vec<String> = self
+            .lingering_sidecars
+            .iter_mut()
+            .filter_map(|(session_id, entry)| {
+                (entry.expires_at <= now || entry.sidecar.is_dead()).then(|| session_id.clone())
+            })
+            .collect();
+        let mut retired = Vec::with_capacity(expired_keys.len());
+        for key in expired_keys {
+            if let Some(entry) = self.lingering_sidecars.remove(&key) {
+                emit_perf_trace(
+                    PerfTrace::new(PerfTraceName::SidecarBoot, "linger_evicted")
+                        .session_id(Some(&key))
+                        .status("ok")
+                        .detail("port", entry.sidecar.port)
+                        .detail("reason", "expired"),
+                );
+                retired.push(entry.sidecar);
+            }
+        }
+        retired
+    }
+
+    pub(super) fn take_all_lingering_sidecars(&mut self) -> Vec<SessionSidecar> {
+        std::mem::take(&mut self.lingering_sidecars)
+            .into_values()
+            .map(|entry| entry.sidecar)
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_linger_policy_for_test(&mut self, ttl: Duration, capacity: usize) {
+        self.linger_ttl = ttl;
+        self.linger_capacity = capacity;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn linger_count(&self) -> usize {
+        self.lingering_sidecars.len()
     }
 
     pub(crate) fn release_tab_session(
@@ -3148,6 +3390,109 @@ mod completion_claim_tests {
         }
         assert!(!owners_are_attended_desktop(&set(&[done])));
         assert!(!owners_are_attended_desktop(&set(&[])));
+    }
+
+    #[test]
+    fn linger_pool_reclaims_exact_same_identity_and_rejects_cross_session_or_mismatched_workspace() {
+        let mut manager = SidecarManager::new();
+        manager.set_linger_policy_for_test(Duration::from_secs(240), 2);
+        let owner = SidecarOwner::BackgroundCompletion("session-a".to_string());
+        manager.insert_test_ready_frontend_sidecar("session-a", 32101, owner.clone());
+        let orig_gen = manager.generation_for("session-a").expect("generation");
+        let now = std::time::Instant::now();
+
+        let release = manager.remove_session_owner("session-a", &owner);
+        assert!(release.removed && release.stopped);
+        let drain = release.drain.expect("last owner drain");
+        drain.wait();
+        let retired = manager.finish_unowned_session_retirement_with_linger(&drain, true, now);
+        assert!(retired.is_empty());
+        assert!(!manager.sidecars.contains_key("session-a"));
+        assert!(!manager.is_live("session-a", orig_gen));
+        assert_eq!(manager.linger_count(), 1);
+
+        // Cross-session lookup must miss and preserve session-a in the linger pool.
+        let builtin = RuntimeIdentity::new(None, None);
+        assert!(matches!(
+            manager.try_claim_lingering_sidecar(
+                "session-other",
+                std::path::Path::new("/tmp/sse-supervisor-test"),
+                &builtin,
+                now + Duration::from_secs(1),
+            ),
+            LingeringClaimOutcome::Miss
+        ));
+        assert_eq!(manager.linger_count(), 1);
+
+        // Same session + same workspace + compatible runtime reclaims exact process & generation.
+        match manager.try_claim_lingering_sidecar(
+            "session-a",
+            std::path::Path::new("/tmp/sse-supervisor-test"),
+            &builtin,
+            now + Duration::from_secs(5),
+        ) {
+            LingeringClaimOutcome::Claimed {
+                port, generation, ..
+            } => {
+                assert_eq!(port, 32101);
+                assert_eq!(generation, orig_gen);
+            }
+            _ => panic!("expected same-identity linger claim"),
+        }
+        assert_eq!(manager.linger_count(), 0);
+        assert!(manager.is_live("session-a", orig_gen));
+        manager.stop_all().finish();
+    }
+
+    #[test]
+    fn linger_pool_evicts_lru_over_capacity_and_expires_after_ttl() {
+        let mut manager = SidecarManager::new();
+        manager.set_linger_policy_for_test(Duration::from_secs(180), 2);
+        let base = std::time::Instant::now();
+
+        for (idx, sid) in ["s1", "s2", "s3"].iter().enumerate() {
+            let owner = SidecarOwner::Task(format!("task-{idx}"));
+            manager.insert_test_ready_frontend_sidecar(sid, 32200 + idx as u16, owner.clone());
+            let release = manager.remove_session_owner(sid, &owner);
+            let drain = release.drain.expect("drain");
+            drain.wait();
+            let retired = manager.finish_unowned_session_retirement_with_linger(
+                &drain,
+                true,
+                base + Duration::from_secs(idx as u64 * 10),
+            );
+            if idx < 2 {
+                assert!(retired.is_empty());
+            } else {
+                // Capacity is 2, so s1 (oldest entered_at) is evicted immediately.
+                assert_eq!(retired.len(), 1);
+                assert_eq!(retired[0].session_id, "s1");
+                drop(retired);
+            }
+        }
+        assert_eq!(manager.linger_count(), 2);
+
+        // At base + 195s: s2 (entered at +10s, expires +190s) expires; s3 (expires +200s) stays.
+        let expired = manager.take_expired_lingering_sidecars(base + Duration::from_secs(195));
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].session_id, "s2");
+        drop(expired);
+        assert_eq!(manager.linger_count(), 1);
+
+        // Pending sessions must never enter linger.
+        let pending_owner = SidecarOwner::Tab("tab-p".to_string());
+        manager.insert_test_ready_frontend_sidecar("pending-tab-1", 32299, pending_owner.clone());
+        let release = manager.remove_session_owner("pending-tab-1", &pending_owner);
+        let drain = release.drain.expect("drain");
+        drain.wait();
+        let retired =
+            manager.finish_unowned_session_retirement_with_linger(&drain, true, base);
+        assert_eq!(retired.len(), 1);
+        drop(retired);
+        assert_eq!(manager.linger_count(), 1);
+
+        manager.stop_all().finish();
+        assert_eq!(manager.linger_count(), 0);
     }
 }
 

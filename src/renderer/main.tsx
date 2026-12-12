@@ -15,6 +15,7 @@ import {
   primeThemeRuntimeFromBootstrap,
 } from './theme';
 import { initFrontendLogger, setRendererLogLabel } from './utils/frontendLogger';
+import { installRendererPerfObserver } from './utils/rendererPerfObserver';
 import { installMacFunctionKeyGuard } from './utils/macFunctionKeyGuard';
 import { installTextCorrectionPolicy } from './utils/textCorrectionPolicy';
 import { dispatchNativeHistoryCommand, type NativeHistoryCommand } from './utils/nativeHistoryCommands';
@@ -38,6 +39,7 @@ try {
 // Initialize frontend logger to capture React console logs
 setRendererLogLabel(tauriWindowLabel);
 initFrontendLogger();
+installRendererPerfObserver();
 reportBootEvent('renderer-entry-evaluated');
 
 // Optional Theme packages are inline-only and validated before activation.

@@ -675,15 +675,17 @@ import { readProactiveHeartbeatNotice } from './utils/proactive-heartbeat';
 
 // Node v24 V8 compile cache. `server-dist.js` is a multi-megabyte bundle, so
 // caching compiled modules removes repeat parse/compile work from Sidecar
-// cold start. Enable it at the earliest executable point in the entry module;
-// best-effort, and never allowed to block boot.
+// cold start. Production Rust spawns inject `NODE_COMPILE_CACHE` before Node
+// parses the entry bundle; keep this fallback for direct/dev invocations.
 try {
-  const compileCacheDir = join(homedir(), '.agenteam', 'cache', 'node-compile-cache');
-  mkdirSync(compileCacheDir, { recursive: true });
-  const enableCompileCache = (nodeModule as typeof nodeModule & {
-    enableCompileCache?: (cacheDir?: string) => unknown;
-  }).enableCompileCache;
-  enableCompileCache?.(compileCacheDir);
+  if (!process.env.NODE_COMPILE_CACHE && process.env.NODE_DISABLE_COMPILE_CACHE !== '1') {
+    const compileCacheDir = join(homedir(), '.agenteam', 'cache', 'node-compile-cache');
+    mkdirSync(compileCacheDir, { recursive: true });
+    const enableCompileCache = (nodeModule as typeof nodeModule & {
+      enableCompileCache?: (cacheDir?: string) => unknown;
+    }).enableCompileCache;
+    enableCompileCache?.(compileCacheDir);
+  }
 } catch {
   // Compile cache is an optimization; a broken cache dir must not fail boot.
 }
@@ -12233,15 +12235,14 @@ description: >
           },
         },
         {
-          capability: 'common',
+          capability: 'global',
           run: () => {
             currentInitPhase = 'skill-seed';
             setDeferredInitPhase(currentInitPhase);
             initPhaseStarted = nowMs();
-            // Keep seed/dir setup common: a Session may be the first process
-            // after an app update and must see required bundled skills before
-            // accepting a turn. These operations are idempotent initialization,
-            // not recurring singleton maintenance.
+            // Seed bundled skills and plugin dirs once on the singleton Global
+            // Sidecar so Session Sidecars skip redundant filesystem walks on
+            // every cold boot.
             seedBundledSkills();
             console.log('[startup] seedBundledSkills done');
             ensurePluginsDirs();
@@ -12288,15 +12289,15 @@ description: >
             emitDeferredPhaseDone('sdk-init');
 
             if (initialSessionId) {
+              currentInitPhase = 'external-runtime-restore';
+              setDeferredInitPhase(currentInitPhase);
+              initPhaseStarted = nowMs();
               if (
                 await restoreInitialExternalSessionAtSelector(
                   initialSessionId,
                   currentAgentDir,
                 )
               ) {
-                currentInitPhase = 'external-runtime-restore';
-                setDeferredInitPhase(currentInitPhase);
-                initPhaseStarted = nowMs();
                 emitDeferredPhaseDone('external-runtime-restore');
               }
             }

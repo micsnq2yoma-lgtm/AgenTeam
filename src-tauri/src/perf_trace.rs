@@ -120,10 +120,12 @@ fn sanitize(value: &str) -> String {
         .collect()
 }
 
-pub fn emit_perf_trace(event: PerfTrace<'_>) {
+fn format_perf_trace(event: PerfTrace<'_>) -> String {
     let mut fields = vec![
         format!("trace={}", event.trace.as_str()),
         format!("phase={}", sanitize(event.phase)),
+        format!("appVersion={}", env!("CARGO_PKG_VERSION")),
+        format!("pid={}", std::process::id()),
     ];
 
     if let Some(v) = event.duration_ms {
@@ -160,5 +162,28 @@ pub fn emit_perf_trace(event: PerfTrace<'_>) {
         fields.push(format!("detail.{}={}", sanitize(key), sanitize(&value)));
     }
 
-    crate::ulog_info!("[perf] {}", fields.join(" "));
+    fields.join(" ")
+}
+
+pub fn emit_perf_trace(event: PerfTrace<'_>) {
+    crate::ulog_info!("[perf] {}", format_perf_trace(event));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn perf_trace_includes_host_version_and_pid() {
+        let formatted = format_perf_trace(
+            PerfTrace::new(PerfTraceName::SidecarBoot, "ensure_done")
+                .duration_ms(12.345)
+                .status("ok")
+                .detail("is_new", false),
+        );
+        assert!(formatted.contains("trace=sidecar_boot phase=ensure_done"));
+        assert!(formatted.contains(&format!("appVersion={}", env!("CARGO_PKG_VERSION"))));
+        assert!(formatted.contains(&format!("pid={}", std::process::id())));
+        assert!(formatted.contains("durationMs=12.345 status=ok detail.is_new=false"));
+    }
 }
