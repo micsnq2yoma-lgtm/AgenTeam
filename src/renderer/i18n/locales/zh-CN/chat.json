@@ -45,7 +45,8 @@
       "medium": "中",
       "high": "高",
       "xhigh": "超高",
-      "max": "最高"
+      "max": "最高",
+      "persistent": "持久"
     },
     "modelPicker": {
       "showMore": "展开更多",
@@ -506,6 +507,8 @@
     "detectFailed": "检测失败",
     "detectAgain": "重新检测",
     "agyInstallGuide": "Antigravity 安装说明",
+    "codexInstallGuide": "Codex 安装说明",
+    "claudeCodeInstallGuide": "Claude Code 安装说明",
     "installAgy": "请安装 agy",
     "upgradeAgy": "请升级 agy",
     "notInstalled": "未安装",

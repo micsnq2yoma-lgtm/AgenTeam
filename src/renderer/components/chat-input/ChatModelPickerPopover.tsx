@@ -38,6 +38,7 @@ const KNOWN_EFFORT_KEYS = new Set([
   'high',
   'xhigh',
   'max',
+  'persistent',
 ]);
 
 export interface ModelPickerItem {
