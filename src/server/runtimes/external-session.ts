@@ -270,6 +270,7 @@ import {
   isExternalRuntimeConfigPatchNoopAgainstDesired,
   normalizeExternalRuntimeConfigPatch,
   resetExternalRuntimeConfigState,
+  resolveExternalRuntimeFallbackModel,
   restoreExternalRuntimeConfigFromMetadata,
   setExternalRuntimeLiveReportedModel,
 } from './external-session/runtime-config';
@@ -4566,12 +4567,60 @@ async function _doStartExternalSession(options: {
     }
     updateExternalLifecycleStartingSessionId(originalSessionId, realId);
   }
-  const startModel = coerceExternalRuntimeModel(
+  let startModel = coerceExternalRuntimeModel(
     options.model,
     runtimeType,
     options.resumeSessionId ? 'resume-start-options' : 'start-options',
     options.sessionId,
   );
+  let startModelIsFallback = false;
+  if (!startModel) {
+    const adminConfig = loadAdminConfig();
+    const workspaceAgent = findProjectAgentByWorkspacePath(options.workspacePath);
+    const cacheIdentity = resolveModelQueryCacheIdentity(runtimeType, runtimeSource);
+    const catalogCacheKey = runtimeModelCatalogCacheKey(
+      runtimeType,
+      runtimeSource,
+      cacheIdentity,
+    );
+    let catalogModels: readonly unknown[] | undefined =
+      runtimeModelCatalogCache().read(catalogCacheKey, RUNTIME_MODEL_CATALOG_MAX_AGE_MS)?.models;
+    let resolvedFallback = resolveExternalRuntimeFallbackModel({
+      runtime: runtimeType,
+      runtimeSource,
+      explicitModel: undefined,
+      agent: workspaceAgent,
+      globalConfig: adminConfig,
+      catalogModels,
+      sessionId: options.sessionId,
+    });
+    if (!resolvedFallback && runtimeType === 'antigravity' && (!catalogModels || catalogModels.length === 0)) {
+      try {
+        catalogModels = await queryRuntimeModels('antigravity', {
+          runtimeSource: 'system-cli',
+          signal: AbortSignal.timeout(4_000),
+        });
+        resolvedFallback = resolveExternalRuntimeFallbackModel({
+          runtime: runtimeType,
+          runtimeSource,
+          explicitModel: undefined,
+          agent: workspaceAgent,
+          globalConfig: adminConfig,
+          catalogModels,
+          sessionId: options.sessionId,
+        });
+      } catch {
+        // Non-fatal: AntigravityRuntime.startSession also resolves a safe fallback from its live ACP catalog.
+      }
+    }
+    if (resolvedFallback) {
+      startModel = resolvedFallback.model;
+      startModelIsFallback = true;
+      console.log(
+        `[external-session] Resolved fallback model for ${runtimeType} session ${options.sessionId}: model=${startModel} source=${resolvedFallback.source}`,
+      );
+    }
+  }
   const startPermissionMode = coerceExternalRuntimePermissionMode(
     options.permissionMode,
     runtimeType,
@@ -4951,6 +5000,7 @@ async function _doStartExternalSession(options: {
         initialTurn: runtimeInitialTurn,
         systemPromptAppend,
         model: startModel,
+        ...(startModelIsFallback ? { modelIsFallback: true } : {}),
         permissionMode: runtimePermissionMode,
         reasoningEffort: startReasoningEffort,
         scenario: options.scenario,
