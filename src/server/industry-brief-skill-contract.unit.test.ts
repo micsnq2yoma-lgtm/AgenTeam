@@ -43,6 +43,10 @@ describe('agenteam-industry-brief Skill contract', () => {
     expect(SKILL).toContain('今天没有新消息');
   });
 
+  it('documents the default 15 items per issue', () => {
+    expect(SKILL).toContain('默认 15（3–20）');
+  });
+
   const agenteamLines = invocations(/agenteam task [a-z][^`\n]*/g);
 
   it('uses Task CLI commands', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  DEFAULT_MAX_ITEMS,
   DEFAULT_SOURCES,
   EMPTY_MESSAGE,
   MAX_CANDIDATES,
@@ -96,6 +97,14 @@ describe('industry brief topic model', () => {
     const gdelt = buildRequests(topic({ sources: ['gdelt'] }), { now: NOW });
     expect(gdelt).toHaveLength(1);
     expect(decodeURIComponent(gdelt[0].url)).toContain('(具身智能 OR "humanoid robot")');
+  });
+
+  it('defaults maxItems to 15 and clamps custom values into 3..20', () => {
+    expect(DEFAULT_MAX_ITEMS).toBe(15);
+    expect(topic().maxItems).toBe(15);
+    expect(topic({ maxItems: 12 }).maxItems).toBe(12);
+    expect(topic({ maxItems: 1 }).maxItems).toBe(3);
+    expect(topic({ maxItems: 99 }).maxItems).toBe(20);
   });
 });
 

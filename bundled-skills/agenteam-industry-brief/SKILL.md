@@ -31,7 +31,7 @@ metadata:
    - 付费信源（`ready: false` 表示还没连接）：新闻搜索 `braveNews`、`serperNews`；`youtube`、`productHunt`；`x`（twitterapi.io）；`wechat`（极致了）；`xiaohongshu`、`douyin`、`kuaishou`、`weibo`、`bilibili`、`zhihu`、`tiktok`、`instagram`、`threads`、`linkedin`（TikHub；`linkedin` 只能关注账号）。用户想要的平台未连接时，照常写进 `sources`，并告诉用户到插件页「信源账号」连接对应服务商；未连接期间这些信源会被跳过。
    - `follow`：关注的账号，格式 `平台:账号`，最多 20 个；关注账号的内容不要求命中关键词（`!词` 排除仍生效）。`x:OpenAI`、`bsky:bsky.app`、`mastodon:user@mastodon.social`、`tg:频道名`（免费）；`wechat:<微信号>` 或 `wechat:<公众号名称>`（不支持 `gh_` 原始 ID）、`xhs:<用户ID>`、`weibo:<uid>`、`bilibili:<uid>`、`douyin:<sec_user_id>`、`kuaishou:<用户ID>`、`zhihu:<专栏ID>`、`tiktok:<secUid>`、`instagram:<用户ID>`、`threads:<用户ID>`、`linkedin:in/<用户名>` 或 `linkedin:company/<公司名>`（需连接对应服务商）。
    - `rss`：用户给的 RSS/Atom 地址（含自建 RSSHub、WeRSS 生成的公众号订阅）。`pages`：没有 RSS 的列表页，`[{"url": "...", "linkPattern": "/news/\\d+"}]`（只读静态 HTML，`linkPattern` 是正则，筛文章链接）。`apis`：公开 JSON 接口，`[{"url": "...", "items": "data.list", "title": "title", "link": "url", "date": "ts"}]`（点路径）。
-   - `lang`：`zh`（默认）或 `en`；`maxItems`：每期条数，默认 10（3–20）；`lookbackHours`：默认 36。
+   - `lang`：`zh`（默认）或 `en`；`maxItems`：每期条数，默认 15（3–20）；`lookbackHours`：默认 36。
    - 推送时间：默认每天 08:30，使用本机 IANA 时区。
 2. **一次性给用户确认**：主题名、关键词、信源、推送时间、每期条数，各一行。用户确认或修改后再继续。
 3. **写配置并试跑**。用文件工具写 `topic.json`（只含上面的字段），然后：

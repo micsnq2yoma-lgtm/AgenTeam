@@ -30,6 +30,7 @@ export const SKILL_NAME = 'agenteam-industry-brief';
 /** v2 adds follow / pages / apis and the catalog source ids; v1 topics stay valid. */
 export const TOPIC_SCHEMA_VERSION = 2;
 export const SEEN_RETENTION_DAYS = 30;
+export const DEFAULT_MAX_ITEMS = 15;
 export const MAX_CANDIDATES = 40;
 export const MAX_SNIPPET_CHARS = 280;
 export const REQUEST_TIMEOUT_MS = 15_000;
@@ -113,7 +114,7 @@ export function normalizeTopic(input, { now = new Date() } = {}) {
     throw new Error('Hot lists only add heat; pick at least one news source too');
   }
   const lang = input.lang === 'en' ? 'en' : 'zh';
-  const maxItems = clampInt(input.maxItems, 3, 20, 10);
+  const maxItems = clampInt(input.maxItems, 3, 20, DEFAULT_MAX_ITEMS);
   const lookbackHours = clampInt(input.lookbackHours, 6, 168, 36);
   const fb = input.feedback ?? {};
   const id = input.id ?? newTopicId(now.getTime());
