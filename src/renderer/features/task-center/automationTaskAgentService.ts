@@ -3,17 +3,21 @@ import { mkdir } from '@tauri-apps/plugin-fs';
 
 import {
   createSession,
+  deleteSession,
+  getSessionDetails,
   updateSession,
   type SessionMetadata,
 } from '@/api/sessionClient';
 import {
   taskAppendSession,
   taskCreateDirect,
+  taskDelete,
   taskRerun,
   taskRun,
   taskUpdate,
   taskUpdateStatus,
 } from '@/api/taskCenter';
+import { releaseSessionSidecar } from '@/api/tauriClient';
 import { isProviderAvailable } from '@/config/configService';
 import { getConfigDir, isBrowserDevMode } from '@/config/services/configStore';
 import {
@@ -689,7 +693,12 @@ export async function ensureAutomationTaskSession(params: {
 
   const existingSessionId = resolveAutomationTaskSessionId(params.task);
   if (existingSessionId) {
-    return { sessionId: existingSessionId, agentDir, created: false };
+    // Verify the persisted session still exists before reusing it; if it was
+    // deleted or corrupted, fall through and auto-provision a fresh session.
+    const existingDetails = await getSessionDetails(existingSessionId);
+    if (existingDetails) {
+      return { sessionId: existingSessionId, agentDir, created: false };
+    }
   }
 
   const modelValue = resolveTaskModelValue(params.task, params.project);
@@ -824,4 +833,39 @@ export async function toggleAutomationTaskEnabled(
     status: 'stopped',
     message: 'Paused by user',
   });
+}
+
+export async function deleteAutomationTaskAgent(params: {
+  task: Task;
+  project?: Project;
+  sessionId?: string | null;
+  tabId?: string;
+  removeProject: (projectId: string) => Promise<void>;
+}): Promise<void> {
+  // 1. Delete the Task from TaskStore first so the scheduler stops firing.
+  await taskDelete(params.task.id);
+
+  // 2. Release any attached sidecar owner and delete associated isolated sessions.
+  const sessionIds = Array.from(
+    new Set(
+      [
+        params.sessionId,
+        params.task.preselectedSessionId,
+        ...(params.task.sessionIds ?? []),
+      ].filter((id): id is string => typeof id === 'string' && id.trim().length > 0),
+    ),
+  );
+  const releasableTabIds = params.tabId ? [params.tabId] : [];
+  for (const sid of sessionIds) {
+    if (params.tabId) {
+      await releaseSessionSidecar(sid, 'tab', params.tabId).catch(() => false);
+    }
+    await deleteSession(sid, releasableTabIds);
+  }
+
+  // 3. Remove the isolated hidden Project ONLY if explicitly marked as an
+  // independent automation task agent (never touch regular user teams).
+  if (params.project && isAutomationTaskAgentProject(params.project)) {
+    await params.removeProject(params.project.id);
+  }
 }

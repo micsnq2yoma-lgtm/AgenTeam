@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   createSession: vi.fn(),
+  deleteSession: vi.fn(async () => ({ deleted: true })),
+  getSessionDetails: vi.fn(),
   updateSession: vi.fn(),
   taskCreateDirect: vi.fn(),
+  taskDelete: vi.fn(async () => undefined),
   taskRun: vi.fn(),
   taskRerun: vi.fn(),
   taskUpdate: vi.fn(),
   taskAppendSession: vi.fn(),
   taskUpdateStatus: vi.fn(),
+  releaseSessionSidecar: vi.fn(async () => true),
 }));
 
 vi.mock('@tauri-apps/api/path', () => ({
@@ -21,16 +25,23 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
 
 vi.mock('@/api/sessionClient', () => ({
   createSession: mocks.createSession,
+  deleteSession: mocks.deleteSession,
+  getSessionDetails: mocks.getSessionDetails,
   updateSession: mocks.updateSession,
 }));
 
 vi.mock('@/api/taskCenter', () => ({
   taskCreateDirect: mocks.taskCreateDirect,
+  taskDelete: mocks.taskDelete,
   taskRun: mocks.taskRun,
   taskRerun: mocks.taskRerun,
   taskUpdate: mocks.taskUpdate,
   taskAppendSession: mocks.taskAppendSession,
   taskUpdateStatus: mocks.taskUpdateStatus,
+}));
+
+vi.mock('@/api/tauriClient', () => ({
+  releaseSessionSidecar: mocks.releaseSessionSidecar,
 }));
 
 import {
@@ -45,6 +56,7 @@ import {
   buildAutomationSchedulePayload,
   buildModelSelectionValue,
   createIndependentAutomationTask,
+  deleteAutomationTaskAgent,
   ensureAutomationTaskSession,
   formatAutomationScheduleLabel,
   GLOBAL_DEFAULT_MODEL_VALUE,
@@ -387,5 +399,63 @@ describe('automationTaskAgentService', () => {
     expect(resolveAutomationTaskStatusBucket({ status: 'todo', executionState: 'checking' })).toBe('running');
     expect(resolveAutomationTaskStatusBucket({ status: 'todo' })).toBe('scheduled');
     expect(resolveAutomationTaskStatusBucket({ status: 'stopped' })).toBe('paused');
+  });
+
+  it('auto-recreates and rebinds a fresh session when persisted sessionId is stale/deleted (P2-3)', async () => {
+    mocks.getSessionDetails.mockResolvedValueOnce(null);
+    mocks.createSession.mockResolvedValueOnce({
+      id: 'sess-rebuilt',
+      agentDir: '/home/.agenteam/automation-agents/task-1',
+      title: '每日简报',
+      createdAt: '2026-12-12T00:00:00Z',
+      lastActiveAt: '2026-12-12T00:00:00Z',
+    });
+    mocks.updateSession.mockResolvedValueOnce(null);
+    mocks.taskAppendSession.mockResolvedValueOnce(makeTask());
+    mocks.taskUpdate.mockResolvedValueOnce(makeTask({ preselectedSessionId: 'sess-rebuilt' }));
+
+    const ensured = await ensureAutomationTaskSession({
+      task: makeTask({ preselectedSessionId: 'sess-stale-deleted', sessionIds: ['sess-stale-deleted'] }),
+      project: makeProject(),
+      providers: baseProviders,
+      config: baseConfig,
+      apiKeys,
+    });
+
+    expect(mocks.getSessionDetails).toHaveBeenCalledWith('sess-stale-deleted');
+    expect(ensured.created).toBe(true);
+    expect(ensured.sessionId).toBe('sess-rebuilt');
+    expect(mocks.taskUpdate).toHaveBeenCalledWith({
+      id: 'task-1',
+      runMode: 'single-session',
+      preselectedSessionId: 'sess-rebuilt',
+    });
+  });
+
+  it('deletes task, sessions, and hidden automationTaskAgent project without touching regular team projects (P1-3)', async () => {
+    const removeProject = vi.fn(async () => undefined);
+
+    await deleteAutomationTaskAgent({
+      task: makeTask({ id: 'task-1', preselectedSessionId: 'sess-1', sessionIds: ['sess-1', 'sess-2'] }),
+      project: makeProject({ id: 'proj-auto-1', automationTaskAgent: true, hidden: true }),
+      sessionId: 'sess-1',
+      tabId: 'automation-task-task-1',
+      removeProject,
+    });
+
+    expect(mocks.taskDelete).toHaveBeenCalledWith('task-1');
+    expect(mocks.releaseSessionSidecar).toHaveBeenCalledWith('sess-1', 'tab', 'automation-task-task-1');
+    expect(mocks.deleteSession).toHaveBeenCalledWith('sess-1', ['automation-task-task-1']);
+    expect(mocks.deleteSession).toHaveBeenCalledWith('sess-2', ['automation-task-task-1']);
+    expect(removeProject).toHaveBeenCalledWith('proj-auto-1');
+
+    // Safety guard: NEVER remove a regular non-automation team project.
+    removeProject.mockClear();
+    await deleteAutomationTaskAgent({
+      task: makeTask({ id: 'task-regular' }),
+      project: makeProject({ id: 'team-regular', automationTaskAgent: undefined, hidden: false }),
+      removeProject,
+    });
+    expect(removeProject).not.toHaveBeenCalled();
   });
 });

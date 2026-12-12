@@ -27,8 +27,6 @@ import { listenWithCleanup } from '@/utils/tauriListen';
 import type { PendingAppRoute } from '@/../shared/appRoute';
 import type { Task } from '@/../shared/types/task';
 
-export const OPEN_AUTOMATION_TASK_CREATE_EVENT = 'agenteam:open-automation-task-create';
-
 interface Props {
   isActive?: boolean;
   /** Canonical Session id of the Chat tab from which Task Center was opened. */
@@ -39,6 +37,12 @@ interface Props {
     consumed?: boolean;
   } | null;
   onSearchIntentConsumed?: (generation: number) => void;
+  pendingCreateIntent?: {
+    openCreateModal?: boolean;
+    nonce: number;
+    consumed?: boolean;
+  } | null;
+  onCreateIntentConsumed?: (generation: number) => void;
   pendingRoute?: PendingAppRoute | null;
   onRouteConsumed?: (generation: number) => void;
 }
@@ -54,6 +58,8 @@ export default function TaskCenter({
   isActive,
   pendingIntent,
   onSearchIntentConsumed,
+  pendingCreateIntent,
+  onCreateIntentConsumed,
 }: Props) {
   const { t } = useTranslation('task');
   const { config, projects, providers, apiKeys, providerVerifyStatus } = useConfig();
@@ -133,16 +139,21 @@ export default function TaskCenter({
     return () => ac.abort();
   }, []);
 
-  // Listen for direct "open create modal" event routed from sidebar/launcher.
+  // Deterministically consume createIntent even across React.lazy mounts (zero rAF race).
+  const createIntentNonce = pendingCreateIntent?.nonce ?? 0;
+  const createIntentOpen = pendingCreateIntent?.openCreateModal ?? false;
+  const createIntentConsumed = pendingCreateIntent?.consumed ?? false;
+  const lastHandledCreateNonceRef = useRef(0);
   useEffect(() => {
-    const handler = () => {
+    if (!createIntentOpen || createIntentNonce === 0 || createIntentConsumed) return;
+    if (lastHandledCreateNonceRef.current === createIntentNonce) return;
+    lastHandledCreateNonceRef.current = createIntentNonce;
+    const raf = requestAnimationFrame(() => {
       setCreateModalOpen(true);
-    };
-    window.addEventListener(OPEN_AUTOMATION_TASK_CREATE_EVENT, handler);
-    return () => {
-      window.removeEventListener(OPEN_AUTOMATION_TASK_CREATE_EVENT, handler);
-    };
-  }, []);
+      onCreateIntentConsumed?.(createIntentNonce);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [createIntentConsumed, createIntentNonce, createIntentOpen, onCreateIntentConsumed]);
 
   // Support autofocus search intent when routed from Launcher.
   const intentNonce = pendingIntent?.nonce ?? 0;

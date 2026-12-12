@@ -15,11 +15,14 @@ const mocks = vi.hoisted(() => ({
   taskReadDoc: vi.fn(async () => '每天整理 AI 新闻'),
   taskAppendSession: vi.fn(),
   createSession: vi.fn(),
+  deleteSession: vi.fn(async () => ({ deleted: true })),
+  getSessionDetails: vi.fn(async (id: string) => ({ id, agentDir: '/home/.agenteam/automation-agents/proj-auto-1' })),
   updateSession: vi.fn(),
   ensureSessionSidecar: vi.fn(async (..._args: unknown[]) => ({ port: 12345 })),
   releaseSessionSidecar: vi.fn(async () => true),
   addProject: vi.fn(),
   patchProject: vi.fn(async () => undefined),
+  removeProject: vi.fn(async () => undefined),
   projects: [] as Project[],
   tabProviderMountOrder: [] as string[],
 }));
@@ -53,6 +56,8 @@ vi.mock('@/api/taskCenter', () => ({
 
 vi.mock('@/api/sessionClient', () => ({
   createSession: mocks.createSession,
+  deleteSession: mocks.deleteSession,
+  getSessionDetails: mocks.getSessionDetails,
   updateSession: mocks.updateSession,
 }));
 
@@ -126,6 +131,7 @@ vi.mock('@/hooks/useConfig', () => ({
     providerVerifyStatus: {},
     addProject: mocks.addProject,
     patchProject: mocks.patchProject,
+    removeProject: mocks.removeProject,
   }),
 }));
 
@@ -326,5 +332,22 @@ describe('TaskCenter independent automation task card wall', () => {
     // Editing clears previous error
     fireEvent.change(nameInput, { target: { value: 'CI 构建巡检 v2' } });
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('deterministically opens CreateAutomationTaskModal from pendingCreateIntent and marks consumed (P1-2)', async () => {
+    const onCreateIntentConsumed = vi.fn();
+    render(
+      <TaskCenter
+        isActive={true}
+        pendingCreateIntent={{ openCreateModal: true, nonce: 42, consumed: false }}
+        onCreateIntentConsumed={onCreateIntentConsumed}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+    expect(screen.getByText('将自动创建独立智能体，不显示在团队管理，彼此互不相通')).toBeInTheDocument();
+    expect(onCreateIntentConsumed).toHaveBeenCalledWith(42);
   });
 });

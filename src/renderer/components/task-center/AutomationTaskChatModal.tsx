@@ -10,7 +10,6 @@ import {
 import CustomSelect, { type SelectOption } from '@/components/CustomSelect';
 import { CloseIcon, SettingsIcon, TrashIcon } from '@/components/icons';
 import {
-  taskDelete,
   taskReadDoc,
   taskUpdate,
 } from '@/api/taskCenter';
@@ -23,6 +22,7 @@ import TabProvider from '@/context/TabProvider';
 import { useConfig } from '@/hooks/useConfig';
 import {
   buildAutomationSchedulePayload,
+  deleteAutomationTaskAgent,
   ensureAutomationTaskSession,
   formatAutomationScheduleLabel,
   isAutomationTaskEnabled,
@@ -72,7 +72,7 @@ export function AutomationTaskChatModal({
   onTaskUpdated,
   onTaskDeleted,
 }: AutomationTaskChatModalProps) {
-  const { config, providers, apiKeys, providerVerifyStatus, patchProject } = useConfig();
+  const { config, providers, apiKeys, providerVerifyStatus, patchProject, removeProject } = useConfig();
 
   const [bootRetrySeq, setBootRetrySeq] = useState(0);
   const [bootState, setBootState] = useState<BootState | null>(null);
@@ -405,7 +405,13 @@ export function AutomationTaskChatModal({
     setDrawerError(null);
     setDeleting(true);
     try {
-      await taskDelete(task.id);
+      await deleteAutomationTaskAgent({
+        task,
+        project,
+        sessionId: activeReadyBoot?.sessionId ?? null,
+        tabId,
+        removeProject,
+      });
       setDrawerOpen(false);
       onTaskDeleted(task.id);
       onClose();
@@ -414,7 +420,7 @@ export function AutomationTaskChatModal({
     } finally {
       setDeleting(false);
     }
-  }, [deleting, onClose, onTaskDeleted, task]);
+  }, [activeReadyBoot?.sessionId, deleting, onClose, onTaskDeleted, project, removeProject, tabId, task]);
 
   const noopGenerating = useCallback(() => {}, []);
   const noopTitleChange = useCallback(() => {}, []);

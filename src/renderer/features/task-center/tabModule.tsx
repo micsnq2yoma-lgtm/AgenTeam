@@ -1,6 +1,10 @@
 import { lazy, memo, Suspense } from 'react';
 
-import type { TaskCenterSearchIntent, TaskCenterTab } from '@/features/task-center/tabContract';
+import type {
+  TaskCenterCreateIntent,
+  TaskCenterSearchIntent,
+  TaskCenterTab,
+} from '@/features/task-center/tabContract';
 import type { TabModuleDefinition } from '@/tab-workspace/contracts';
 import { PAGE_FALLBACK } from '@/tab-workspace/PageFallback';
 import type { PendingAppRoute } from '@/../shared/appRoute';
@@ -11,6 +15,7 @@ export interface TaskCenterOpenIntent {
   title: string;
   searchIntent?: TaskCenterSearchIntent;
   clearSearchIntent?: boolean;
+  createIntent?: TaskCenterCreateIntent;
   routeIntent?: PendingAppRoute;
   updateCurrentSession?: boolean;
   currentSessionId?: string | null;
@@ -18,6 +23,7 @@ export interface TaskCenterOpenIntent {
 
 export interface TaskCenterRenderBinding {
   onSearchIntentConsumed: (tabId: string, generation: number) => void;
+  onCreateIntentConsumed?: (tabId: string, generation: number) => void;
   onRouteConsumed: (tabId: string, generation: number) => void;
 }
 
@@ -47,6 +53,16 @@ const TaskCenterTabRenderer = memo(function TaskCenterTabRenderer({
             : null
         }
         onSearchIntentConsumed={(generation) => binding.onSearchIntentConsumed(tab.id, generation)}
+        pendingCreateIntent={
+          tab.createIntent
+            ? {
+                openCreateModal: true,
+                nonce: tab.createIntent.generation,
+                consumed: tab.createIntent.consumed,
+              }
+            : null
+        }
+        onCreateIntentConsumed={(generation) => binding.onCreateIntentConsumed?.(tab.id, generation)}
         currentSessionId={tab.currentSessionId}
         pendingRoute={tab.routeIntent ?? null}
         onRouteConsumed={(generation) => binding.onRouteConsumed(tab.id, generation)}
@@ -70,6 +86,7 @@ export const taskCenterTabModule = {
       view: 'taskcenter',
       title: intent.title,
       ...(intent.searchIntent ? { searchIntent: intent.searchIntent } : {}),
+      ...(intent.createIntent ? { createIntent: intent.createIntent } : {}),
       ...(intent.routeIntent ? { routeIntent: intent.routeIntent } : {}),
       ...(intent.updateCurrentSession ? { currentSessionId: intent.currentSessionId ?? null } : {}),
     }),
@@ -80,6 +97,7 @@ export const taskCenterTabModule = {
         : intent.searchIntent
           ? { searchIntent: intent.searchIntent }
           : {}),
+      ...(intent.createIntent ? { createIntent: intent.createIntent } : {}),
       ...(intent.routeIntent ? { routeIntent: intent.routeIntent } : {}),
       ...(intent.updateCurrentSession ? { currentSessionId: intent.currentSessionId ?? null } : {}),
     }),
