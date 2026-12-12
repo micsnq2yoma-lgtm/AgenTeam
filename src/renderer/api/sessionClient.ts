@@ -405,7 +405,25 @@ export async function updateSession(
         // real failures the caller needs to know about.
         if (result.status === 404) return null;
         const body = await result.text().catch(() => '');
-        throw new Error(`PATCH /sessions/${sessionId} failed: HTTP ${result.status} ${body.slice(0, 200)}`);
+        let serverError: string | undefined;
+        let serverCode: string | undefined;
+        try {
+            const parsed = JSON.parse(body) as { error?: unknown; code?: unknown };
+            if (typeof parsed.error === 'string' && parsed.error.trim()) {
+                serverError = parsed.error.trim();
+            }
+            if (typeof parsed.code === 'string' && parsed.code.trim()) {
+                serverCode = parsed.code.trim();
+            }
+        } catch {
+            // Non-JSON error body; fall back to HTTP status string below.
+        }
+        const err = new Error(
+            serverError ?? `PATCH /sessions/${sessionId} failed: HTTP ${result.status} ${body.slice(0, 200)}`,
+        ) as Error & { status?: number; code?: string };
+        err.status = result.status;
+        if (serverCode) err.code = serverCode;
+        throw err;
     }
     const data = await result.json() as { success: boolean; session: SessionMetadata };
     return data.session ?? null;

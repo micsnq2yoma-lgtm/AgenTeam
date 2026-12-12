@@ -921,10 +921,13 @@ function handleSessionMetadataChanged(payload: SessionMetadataChangedPayload): v
     // headers, and the task center converge without a remount.
     const changedSessionId = payload.sessionId?.trim();
     const changedTitle = payload.title?.trim();
-    if (changedSessionId && changedTitle && typeof window !== 'undefined') {
+    if (changedSessionId && typeof window !== 'undefined') {
         window.dispatchEvent(
             new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
-                detail: { sessionId: changedSessionId, title: changedTitle },
+                detail: {
+                    sessionId: changedSessionId,
+                    ...(changedTitle ? { title: changedTitle } : {}),
+                },
             }),
         );
     }

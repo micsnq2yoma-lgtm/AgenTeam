@@ -11,6 +11,23 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 import type { ExecutionTarget } from '../../shared/executionTarget';
+import {
+  allocateUniqueEmployeeName,
+  deduplicateTeamEmployeeNames,
+  EMPLOYEE_NAME_DUPLICATE_CODE,
+  findDuplicateEmployeeInTeam,
+  formatDuplicateEmployeeNameError,
+  normalizeEmployeeNameKey,
+} from '../../shared/employeeName';
+
+export class DuplicateEmployeeNameError extends Error {
+  readonly code = EMPLOYEE_NAME_DUPLICATE_CODE;
+
+  constructor(name: string) {
+    super(formatDuplicateEmployeeNameError(name));
+    this.name = 'DuplicateEmployeeNameError';
+  }
+}
 
 /**
  * Schema aligned with ISS-005 Phase 1A (`~/.agenteam/employees.json`).
@@ -34,6 +51,9 @@ export interface EmployeeRecord {
 }
 
 export interface EmployeesStoreFile {
+  /** Rust `employee_store.rs` canonical schema version field. */
+  version: 1;
+  /** Legacy TS schema version alias kept for backward compatibility. */
   schemaVersion: 1;
   employees: EmployeeRecord[];
 }
@@ -138,7 +158,15 @@ export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] 
       const normalized = normalizeEmployeeRecord(item);
       if (normalized) result.push(normalized);
     }
-    return result;
+    const { employees: deduplicated, renamed } = deduplicateTeamEmployeeNames(result);
+    if (renamed.length > 0) {
+      try {
+        writeEmployees(deduplicated, options);
+      } catch {
+        // Best-effort heal; still return deduplicated view.
+      }
+    }
+    return deduplicated;
   } catch {
     return [];
   }
@@ -152,6 +180,7 @@ export function writeEmployees(
   const dir = dirname(filePath);
   mkdirSync(dir, { recursive: true });
   const payload: EmployeesStoreFile = {
+    version: 1,
     schemaVersion: 1,
     employees: [...employees],
   };
@@ -192,6 +221,76 @@ export function findEmployeeBySessionId(
   );
 }
 
+export function findEmployeeByActiveSessionId(
+  sessionId: string,
+  options?: EmployeeStoreOptions,
+): EmployeeRecord | undefined {
+  const sid = sessionId.trim();
+  if (!sid) return undefined;
+  return readEmployees(options).find((employee) => employee.activeSessionId === sid);
+}
+
+export function assertUniqueEmployeeNameInTeam(
+  teamAgentId: string,
+  candidateName: string,
+  excludeEmployeeId?: string,
+  options?: EmployeeStoreOptions,
+): void {
+  const employees = readEmployees(options);
+  const duplicate = findDuplicateEmployeeInTeam(
+    employees,
+    teamAgentId,
+    candidateName,
+    excludeEmployeeId,
+  );
+  if (duplicate) {
+    throw new DuplicateEmployeeNameError(candidateName);
+  }
+}
+
+export function assertUniqueEmployeeNameForSessionRename(
+  sessionId: string,
+  candidateName: string,
+  options?: EmployeeStoreOptions,
+): EmployeeRecord | null {
+  const sid = sessionId.trim();
+  const trimmedName = candidateName.trim();
+  if (!sid || !trimmedName) return null;
+  const employees = readEmployees(options);
+  const current = employees.find((item) => item.activeSessionId === sid);
+  if (!current) return null;
+  const duplicate = findDuplicateEmployeeInTeam(
+    employees,
+    current.teamAgentId,
+    trimmedName,
+    current.id,
+  );
+  if (duplicate) {
+    throw new DuplicateEmployeeNameError(trimmedName);
+  }
+  return current;
+}
+
+export function resolveUniqueAutoTitleForSession(
+  sessionId: string,
+  candidateTitle: string,
+  options?: EmployeeStoreOptions,
+): string {
+  const trimmed = candidateTitle.trim();
+  const sid = sessionId.trim();
+  if (!sid || !trimmed) return trimmed;
+  const employees = readEmployees(options);
+  const current = employees.find((item) => item.activeSessionId === sid);
+  if (!current) return trimmed;
+  const usedKeys = new Set<string>();
+  for (const emp of employees) {
+    if (emp.teamAgentId === current.teamAgentId && emp.id !== current.id) {
+      usedKeys.add(normalizeEmployeeNameKey(emp.name));
+    }
+  }
+  return allocateUniqueEmployeeName(trimmed, usedKeys);
+}
+
 export function createEmployeeId(): string {
   return `emp-${randomUUID().slice(0, 8)}`;
 }
@@ -201,6 +300,15 @@ export function upsertEmployee(
   options?: EmployeeStoreOptions,
 ): EmployeeRecord {
   const employees = readEmployees(options);
+  const duplicate = findDuplicateEmployeeInTeam(
+    employees,
+    record.teamAgentId,
+    record.name,
+    record.id,
+  );
+  if (duplicate) {
+    throw new DuplicateEmployeeNameError(record.name);
+  }
   const idx = employees.findIndex((item) => item.id === record.id);
   const next = [...employees];
   if (idx >= 0) {
@@ -210,6 +318,55 @@ export function upsertEmployee(
   }
   writeEmployees(next, options);
   return record;
+}
+
+export function removeEmployeeById(
+  employeeId: string,
+  options?: EmployeeStoreOptions,
+): boolean {
+  const id = employeeId.trim();
+  if (!id) return false;
+  const employees = readEmployees(options);
+  const next = employees.filter((item) => item.id !== id);
+  if (next.length === employees.length) return false;
+  writeEmployees(next, options);
+  return true;
+}
+
+export function renameEmployee(
+  employeeId: string,
+  nextName: string,
+  options?: EmployeeStoreOptions,
+): EmployeeRecord | null {
+  const id = employeeId.trim();
+  const trimmedName = nextName.trim();
+  if (!id || !trimmedName) return null;
+
+  const employees = readEmployees(options);
+  const idx = employees.findIndex((item) => item.id === id);
+  if (idx < 0) return null;
+
+  const current = employees[idx]!;
+  const duplicate = findDuplicateEmployeeInTeam(
+    employees,
+    current.teamAgentId,
+    trimmedName,
+    current.id,
+  );
+  if (duplicate) {
+    throw new DuplicateEmployeeNameError(trimmedName);
+  }
+  if (current.name === trimmedName) return current;
+
+  const updated: EmployeeRecord = {
+    ...current,
+    name: trimmedName,
+    updatedAt: new Date().toISOString(),
+  };
+  const next = [...employees];
+  next[idx] = updated;
+  writeEmployees(next, options);
+  return updated;
 }
 
 const DEFAULT_EMPLOYEE_PLACEHOLDER_NAMES = new Set([
@@ -231,7 +388,10 @@ const DEFAULT_EMPLOYEE_PLACEHOLDER_NAMES = new Set([
 export function syncEmployeeNameForSession(
   sessionId: string,
   nextName: string,
-  options?: EmployeeStoreOptions & { onlyIfDefaultOrMatches?: string },
+  options?: EmployeeStoreOptions & {
+    onlyIfDefaultOrMatches?: string;
+    mode?: 'user' | 'auto';
+  },
 ): EmployeeRecord | null {
   const sid = sessionId.trim();
   const trimmedName = nextName.trim();
@@ -242,7 +402,7 @@ export function syncEmployeeNameForSession(
   if (idx < 0) return null;
 
   const current = employees[idx]!;
-  if (current.name === trimmedName) return current;
+  const isAutoMode = options?.mode === 'auto' || options?.onlyIfDefaultOrMatches !== undefined;
 
   if (options?.onlyIfDefaultOrMatches !== undefined) {
     const prevTitle = options.onlyIfDefaultOrMatches.trim();
@@ -252,9 +412,32 @@ export function syncEmployeeNameForSession(
     if (!isReplaceable) return null;
   }
 
+  let resolvedName = trimmedName;
+  if (isAutoMode) {
+    const usedKeys = new Set<string>();
+    for (const emp of employees) {
+      if (emp.teamAgentId === current.teamAgentId && emp.id !== current.id) {
+        usedKeys.add(normalizeEmployeeNameKey(emp.name));
+      }
+    }
+    resolvedName = allocateUniqueEmployeeName(trimmedName, usedKeys);
+  } else {
+    const duplicate = findDuplicateEmployeeInTeam(
+      employees,
+      current.teamAgentId,
+      trimmedName,
+      current.id,
+    );
+    if (duplicate) {
+      throw new DuplicateEmployeeNameError(trimmedName);
+    }
+  }
+
+  if (current.name === resolvedName) return current;
+
   const updated: EmployeeRecord = {
     ...current,
-    name: trimmedName,
+    name: resolvedName,
     updatedAt: new Date().toISOString(),
   };
   const next = [...employees];

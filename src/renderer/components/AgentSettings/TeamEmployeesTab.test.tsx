@@ -350,4 +350,28 @@ describe('TeamEmployeesTab', () => {
 
     await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-created-2', { pinned: false }));
   });
+
+  it('blocks creating a duplicate agent name within the same team with immediate alert', async () => {
+    mocks.listEmployees.mockResolvedValue([
+      {
+        id: 'emp-existing',
+        teamAgentId: 'team-agent-1',
+        name: 'Claude 顾问',
+        activeSessionId: 'sess-existing',
+        archivedSessionIds: [],
+        createdAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      },
+    ]);
+
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+    await screen.findByText('Claude 顾问');
+
+    fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
+    fireEvent.change(screen.getByLabelText('智能体名称'), { target: { value: '  claude   顾问 ' } });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('当前团队已存在同名智能体');
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+    expect(mocks.createEmployee).not.toHaveBeenCalled();
+  });
 });

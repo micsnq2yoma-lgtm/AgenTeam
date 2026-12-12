@@ -25,7 +25,10 @@
 import type { RuntimeType } from '../shared/types/runtime';
 import type { ProviderEnv } from './provider-types';
 import { getSessionData, getSessionMetadata, updateSessionMetadata } from './SessionStore';
-import { syncEmployeeNameForSession } from './employees/employee-store';
+import {
+  resolveUniqueAutoTitleForSession,
+  syncEmployeeNameForSession,
+} from './employees/employee-store';
 import { broadcast } from './sse';
 import { setPostTurnTitleHook } from './turn-hooks';
 import {
@@ -91,22 +94,32 @@ export async function applyRuntimeTitle(sessionId: string, title: string): Promi
   const fresh = getSessionMetadata(sessionId);
   if (!fresh || fresh.titleSource === 'user') return null;
 
+  let resolvedTitle = title.trim();
+  try {
+    resolvedTitle = resolveUniqueAutoTitleForSession(sessionId, resolvedTitle);
+  } catch {
+    // Best-effort disambiguation; auto-title must never fail the session.
+  }
+
   const applied = await updateSessionMetadata(
     sessionId,
-    { title, titleSource: 'auto' },
+    { title: resolvedTitle, titleSource: 'auto' },
     (current) => current.titleSource !== 'user',
   );
   if (!applied) return null; // user renamed inside the window — leave it.
   try {
-    syncEmployeeNameForSession(sessionId, title, { onlyIfDefaultOrMatches: fresh.title });
+    syncEmployeeNameForSession(sessionId, resolvedTitle, {
+      onlyIfDefaultOrMatches: fresh.title,
+      mode: 'auto',
+    });
   } catch {
     // Best-effort sync; auto-title must never fail the session.
   }
   // Renderer consumes this to update the tab header + refresh session-list
   // surfaces. Scoped naturally: the broadcast reaches only this session's
   // sidecar SSE connection (Tab-scoped isolation).
-  broadcast('chat:session-title-changed', { sessionId, title, titleSource: 'auto' });
-  return title;
+  broadcast('chat:session-title-changed', { sessionId, title: resolvedTitle, titleSource: 'auto' });
+  return resolvedTitle;
 }
 
 /**

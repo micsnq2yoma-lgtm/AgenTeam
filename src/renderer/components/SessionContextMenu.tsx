@@ -9,8 +9,14 @@ import {
   TrashIcon,
   UserCheckIcon,
 } from '@/components/icons';
-import { useState, type RefObject } from 'react';
+import { useCallback, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+
+import {
+    findDuplicateEmployeeInTeam,
+    formatDuplicateEmployeeNameError,
+} from '../../shared/employeeName';
+import { useEmployees } from '@/hooks/useEmployees';
 
 import type { SessionMetadata } from '@/api/sessionClient';
 import { MenuItem } from '@/components/ui/MenuItem';
@@ -68,8 +74,24 @@ export default function SessionContextMenu({
     onGlobalTagChange,
 }: SessionContextMenuProps) {
     const { t } = useTranslation('launcher');
+    const employees = useEmployees();
     const [tagLayerOpen, setTagLayerOpen] = useState(false);
     const [renameOpen, setRenameOpen] = useState(false);
+
+    const validateRenameTitle = useCallback(
+        (candidateTitle: string): string | null => {
+            const currentEmployee = employees.find((emp) => emp.activeSessionId === session.id);
+            if (!currentEmployee) return null;
+            const duplicate = findDuplicateEmployeeInTeam(
+                employees,
+                currentEmployee.teamAgentId,
+                candidateTitle,
+                currentEmployee.id,
+            );
+            return duplicate ? formatDuplicateEmployeeNameError(candidateTitle) : null;
+        },
+        [employees, session.id],
+    );
 
     const closeRename = () => {
         setRenameOpen(false);
@@ -170,6 +192,7 @@ export default function SessionContextMenu({
             {renameOpen && (
                 <SessionRenameDialog
                     currentTitle={displayTitle?.trim() || session.title}
+                    validateTitle={validateRenameTitle}
                     onCancel={closeRename}
                     onConfirm={async (title) => {
                         const updated = await onRenameSession(session.id, title);

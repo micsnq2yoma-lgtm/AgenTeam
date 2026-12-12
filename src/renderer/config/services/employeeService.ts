@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 
+import {
+  EMPLOYEE_NAME_DUPLICATE_CODE,
+  findDuplicateEmployeeInTeam,
+  formatDuplicateEmployeeNameError,
+} from '../../../shared/employeeName';
 import { isTauriEnvironment } from '@/utils/browserMock';
 
 export interface EmployeeDefaultTarget {
@@ -204,6 +209,13 @@ export async function createEmployee(input: CreateEmployeeInput): Promise<Employ
     return created;
   }
 
+  const existingInTeam = Array.from(fallbackEmployees.values());
+  if (findDuplicateEmployeeInTeam(existingInTeam, normalized.teamAgentId, normalized.name)) {
+    const err = new Error(formatDuplicateEmployeeNameError(normalized.name)) as Error & { code?: string };
+    err.code = EMPLOYEE_NAME_DUPLICATE_CODE;
+    throw err;
+  }
+
   const now = new Date().toISOString();
   const id = nextFallbackId('emp');
   const record: EmployeeRecord = {
@@ -234,6 +246,19 @@ export async function updateEmployee(employeeId: string, patch: UpdateEmployeePa
   const existing = fallbackEmployees.get(employeeId);
   if (!existing) {
     throw new Error(`Employee not found: ${employeeId}`);
+  }
+
+  if (patch.name !== undefined) {
+    const trimmedName = patch.name.trim();
+    if (!trimmedName) {
+      throw new Error('智能体名称不能为空');
+    }
+    const existingInTeam = Array.from(fallbackEmployees.values());
+    if (findDuplicateEmployeeInTeam(existingInTeam, existing.teamAgentId, trimmedName, employeeId)) {
+      const err = new Error(formatDuplicateEmployeeNameError(trimmedName)) as Error & { code?: string };
+      err.code = EMPLOYEE_NAME_DUPLICATE_CODE;
+      throw err;
+    }
   }
 
   const next: EmployeeRecord = {

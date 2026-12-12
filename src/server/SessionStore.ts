@@ -3045,7 +3045,13 @@ export async function updateSessionTitleFromMessage(sessionId: string, message: 
         return;
     }
 
-    const title = generateSessionTitle(message);
+    let title = generateSessionTitle(message);
+    try {
+        const { resolveUniqueAutoTitleForSession } = await import('./employees/employee-store');
+        title = resolveUniqueAutoTitleForSession(sessionId, title);
+    } catch {
+        // Best-effort disambiguation; never block message titling.
+    }
     await updateSessionMetadata(sessionId, { title, titleSource: 'default' });
 }
 

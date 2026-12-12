@@ -10,6 +10,7 @@ import { resolveSessionConfig } from '../utils/resolve-session-config';
 import {
   handleEmployeeHire,
   handleEmployeeList,
+  handleEmployeeRename,
   handleEmployeeReset,
   handleEmployeeSend,
   handleEmployeeShow,
@@ -17,6 +18,7 @@ import {
   handleTeamShow,
 } from './admin-handlers';
 import {
+  DuplicateEmployeeNameError,
   findEmployeeBySessionId,
   getEmployeeById,
   readEmployees,
@@ -324,5 +326,134 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     });
     expect(refined?.name).toBe('日报汇总智能体');
     expect(getEmployeeById('sess-fresh', { homeDir })?.name).toBe('日报汇总智能体');
+  });
+
+  it('writes Rust-compatible version field, blocks duplicate names within team, disambiguates auto titles, and heals legacy duplicates idempotently', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'emp-unique-'));
+    const workspacePath = await mkdtemp(join(tmpdir(), 'emp-unique-ws-'));
+    tempDirs.push(homeDir, workspacePath);
+
+    const savedMetaIds: string[] = [];
+    const deps = {
+      homeDir,
+      callerSessionId: 'caller-1',
+      sourceKind: 'internal-session' as const,
+      resolveRegistry: vi.fn(async () => makeRegistry(workspacePath)),
+      saveMetadata: vi.fn(async (meta: { id: string }) => {
+        savedMetaIds.push(meta.id);
+      }),
+    };
+
+    // 1. Hire first employee and verify employees.json includes both version=1 and schemaVersion=1
+    const first = await handleEmployeeHire(
+      { teamId: 'team-alpha', name: 'Claude 顾问' },
+      deps,
+    );
+    expect(first.success).toBe(true);
+    const rawFile = JSON.parse(readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8')) as {
+      version?: number;
+      schemaVersion?: number;
+    };
+    expect(rawFile.version).toBe(1);
+    expect(rawFile.schemaVersion).toBe(1);
+
+    // 2. Duplicate hire in same team (whitespace + case insensitive) is rejected
+    const dupHire = await handleEmployeeHire(
+      { teamId: 'team-alpha', name: '  claude   顾问 ' },
+      deps,
+    );
+    expect(dupHire.success).toBe(false);
+    expect(dupHire.code).toBe('EMPLOYEE_NAME_DUPLICATE');
+    expect(dupHire.error).toContain('当前团队已存在同名智能体');
+
+    // 3. Hire second distinct employee and verify rename collision rejection + valid rename
+    const second = await handleEmployeeHire(
+      { teamId: 'team-alpha', name: 'GPT 顾问' },
+      deps,
+    );
+    expect(second.success).toBe(true);
+    const secondId = (second.employee as { id: string }).id;
+
+    const dupRename = await handleEmployeeRename(
+      { employeeId: secondId, name: 'CLAUDE 顾问' },
+      { homeDir },
+    );
+    expect(dupRename.success).toBe(false);
+    expect(dupRename.code).toBe('EMPLOYEE_NAME_DUPLICATE');
+
+    const updateMetadata = vi.fn(async () => null);
+    const okRename = await handleEmployeeRename(
+      { employeeId: secondId, name: 'Gemini 顾问' },
+      { homeDir, updateMetadata: updateMetadata as never },
+    );
+    expect(okRename.success).toBe(true);
+    expect(getEmployeeById(secondId, { homeDir })?.name).toBe('Gemini 顾问');
+    expect(updateMetadata).toHaveBeenCalledTimes(1);
+
+    // 4. User session sync rejects duplicate; auto-title mode disambiguates to "(2)"
+    const secondSessionId = getEmployeeById(secondId, { homeDir })!.activeSessionId;
+    expect(() =>
+      syncEmployeeNameForSession(secondSessionId, 'claude 顾问', { homeDir, mode: 'user' }),
+    ).toThrow(DuplicateEmployeeNameError);
+
+    const autoDisambiguated = syncEmployeeNameForSession(secondSessionId, 'Claude 顾问', {
+      homeDir,
+      onlyIfDefaultOrMatches: 'Gemini 顾问',
+      mode: 'auto',
+    });
+    expect(autoDisambiguated?.name).toBe('Claude 顾问 (2)');
+
+    // 5. Reset writes employees.json BEFORE saveMetadata and rolls back if saveMetadata throws
+    const firstId = (first.employee as { id: string }).id;
+    const beforeResetActive = getEmployeeById(firstId, { homeDir })!.activeSessionId;
+    let employeesDuringSave: ReturnType<typeof readEmployees> = [];
+    const resetRes = await handleEmployeeReset(
+      { employeeId: firstId },
+      {
+        ...deps,
+        saveMetadata: vi.fn(async () => {
+          employeesDuringSave = readEmployees({ homeDir });
+        }),
+      },
+    );
+    expect(resetRes.success).toBe(true);
+    const rotated = employeesDuringSave.find((e) => e.id === firstId);
+    expect(rotated?.activeSessionId).toBe(resetRes.activeSessionId);
+    expect(rotated?.archivedSessionIds).toContain(beforeResetActive);
+
+    // 6. Legacy duplicate names on disk heal idempotently keeping most recently updated
+    await writeFile(
+      resolveEmployeesFilePath({ homeDir }),
+      JSON.stringify({
+        schemaVersion: 1,
+        employees: [
+          {
+            id: 'emp-old',
+            teamAgentId: 'team-heal',
+            name: 'Claude 顾问',
+            activeSessionId: 's-old',
+            archivedSessionIds: [],
+            createdAt: '2026-12-08T00:00:00Z',
+            updatedAt: '2026-12-09T00:00:00Z',
+          },
+          {
+            id: 'emp-new',
+            teamAgentId: 'team-heal',
+            name: 'Claude 顾问',
+            activeSessionId: 's-new',
+            archivedSessionIds: [],
+            createdAt: '2026-12-08T00:00:00Z',
+            updatedAt: '2026-12-12T00:00:00Z',
+          },
+        ],
+      }),
+      'utf8',
+    );
+    const healed = readEmployees({ homeDir });
+    expect(healed.find((e) => e.id === 'emp-new')?.name).toBe('Claude 顾问');
+    expect(healed.find((e) => e.id === 'emp-old')?.name).toBe('Claude 顾问 (2)');
+    const rawAfterFirstRead = readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8');
+    expect(readEmployees({ homeDir }).length).toBe(2);
+    expect(readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8')).toBe(rawAfterFirstRead);
   });
 });
