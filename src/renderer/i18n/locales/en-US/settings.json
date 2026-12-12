@@ -927,6 +927,29 @@
         "soul": "SOUL.md",
         "memory": "MEMORY.md"
       },
+      "syncDefaultPromptsButton": "Sync default prompts",
+      "syncDefaultPromptsSuccess": "Default prompts synced",
+      "syncDialog": {
+        "title": "Sync default prompts",
+        "templateLabel": "Team type",
+        "autoDetected": "Auto-detected",
+        "selectTemplateRequired": "Select a template",
+        "templates": {
+          "projectExecution": "Project Execution Team",
+          "advisoryTeam": "Advisory Team"
+        },
+        "modeLabel": "Mode",
+        "modes": {
+          "general": "General",
+          "coding": "Coding"
+        },
+        "scopeLabel": "Sync scope",
+        "scopeTeamMd": "Team rules (TEAM.md)",
+        "preserveWorkDir": "Keep working dir",
+        "scopeIdentities": "Default agent IDENTITY.md",
+        "safetyNote": "SOUL.md, MEMORY.md, memory/, and USER.md will not be modified",
+        "confirm": "Sync now"
+      },
       "ownerProfileButton": "User Profile (USER.md)",
       "backToSoul": "Back to Team Soul",
       "openFile": "Open file",
