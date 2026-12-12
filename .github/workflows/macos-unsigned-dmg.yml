@@ -1,0 +1,131 @@
+name: Build unsigned macOS DMG (aarch64)
+# Manual workflow on GitHub-hosted free `macos-26` runner.
+# Produces an unsigned single-arch DMG artifact (14-day retention) so users can
+# download and test on a local Mac via `xattr -cr /Applications/AgenTeam.app`.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Git ref (branch, tag, or SHA) to build; leave empty for the workflow ref'
+        type: string
+        required: false
+        default: ''
+      target:
+        description: 'macOS Rust target triple (thin single-arch build)'
+        type: choice
+        required: false
+        default: 'aarch64-apple-darwin'
+        options:
+          - 'aarch64-apple-darwin'
+          - 'x86_64-apple-darwin'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-unsigned-dmg-${{ inputs.ref || github.ref }}-${{ inputs.target || 'aarch64-apple-darwin' }}
+  cancel-in-progress: true
+
+jobs:
+  build_unsigned_dmg:
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
+    name: Unsigned macOS DMG (${{ inputs.target || 'aarch64-apple-darwin' }})
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      CARGO_INCREMENTAL: '0'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      NODE_OPTIONS: '--max-old-space-size=4096'
+      TARGET: ${{ inputs.target || 'aarch64-apple-darwin' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || '' }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri
+            src-tauri/document-worker
+          shared-key: macos-release-${{ inputs.target || 'aarch64-apple-darwin' }}
+          cache-on-failure: true
+      - name: Cache prepared document-processing resources
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/document-processing-cache/prepared
+          key: docproc-prepared-${{ runner.os }}-${{ inputs.target || 'aarch64-apple-darwin' }}-${{ hashFiles('src-tauri/document-worker/resource-lock.json', 'scripts/prepare-document-processing.mjs') }}
+          restore-keys: |
+            docproc-prepared-${{ runner.os }}-${{ inputs.target || 'aarch64-apple-darwin' }}-
+      - name: Install locked npm dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build unsigned macOS App and DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          ./build_macos.sh --ci --unsigned --target "$TARGET" --allow-missing-updater-key
+      - name: Verify DMG, App bundle metadata, and record digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle"
+          APP_PATH="${BUNDLE_DIR}/macos/AgenTeam.app"
+          DMG_PATH="$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' -print -quit)"
+
+          test -d "$APP_PATH"
+          test -n "$DMG_PATH"
+          test -f "$DMG_PATH"
+
+          DMG_BYTES="$(stat -f%z "$DMG_PATH")"
+          echo "Built DMG: $(basename "$DMG_PATH") (${DMG_BYTES} bytes)"
+          if [ "$DMG_BYTES" -lt 104857600 ]; then
+            echo "ERROR: DMG size (${DMG_BYTES} bytes) is unexpectedly small (< 100 MiB)" >&2
+            exit 1
+          fi
+
+          PLIST="${APP_PATH}/Contents/Info.plist"
+          test -f "$PLIST"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
+          MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")"
+          echo "Info.plist CFBundleIdentifier=${BUNDLE_ID} LSMinimumSystemVersion=${MIN_OS}"
+          if [ "$BUNDLE_ID" != "com.agenteam.desktop" ]; then
+            echo "ERROR: Expected CFBundleIdentifier=com.agenteam.desktop, got ${BUNDLE_ID}" >&2
+            exit 1
+          fi
+          if [ "$MIN_OS" != "13.5" ]; then
+            echo "ERROR: Expected LSMinimumSystemVersion=13.5, got ${MIN_OS}" >&2
+            exit 1
+          fi
+
+          test -d "${APP_PATH}/Contents/Resources/cliproxy"
+
+          mkdir -p unsigned-artifacts
+          cp "$DMG_PATH" "unsigned-artifacts/$(basename "$DMG_PATH")"
+          (cd unsigned-artifacts && shasum -a 256 "$(basename "$DMG_PATH")" > SHA256SUMS.macos)
+          cat unsigned-artifacts/SHA256SUMS.macos
+
+          {
+            echo "### Unsigned macOS DMG Build (${TARGET})"
+            echo "- **File**: \`$(basename "$DMG_PATH")\`"
+            echo "- **Size**: \`${DMG_BYTES}\` bytes"
+            echo "- **CFBundleIdentifier**: \`${BUNDLE_ID}\`"
+            echo "- **LSMinimumSystemVersion**: \`${MIN_OS}\`"
+            echo "- **SHA-256**: \`$(awk '{print $1}' unsigned-artifacts/SHA256SUMS.macos)\`"
+            echo ""
+            echo "Local test hint: after dragging \`AgenTeam.app\` to \`/Applications\`, run \`xattr -cr /Applications/AgenTeam.app\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgenTeam-macOS-unsigned-${{ inputs.target || 'aarch64-apple-darwin' }}-${{ github.sha }}
+          path: unsigned-artifacts/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

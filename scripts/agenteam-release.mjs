@@ -74,28 +74,82 @@ export async function prepareRelease(directory, options = {}) {
   await writeFile(join(directory, 'SHA256SUMS'), sums.join('\n') + '\n');
 }
 
+export async function prepareMacosRelease(directory, options = {}) {
+  const { version, productName, plugins } = config;
+  const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  const macosConf = JSON.parse(await readFile(join(root, 'src-tauri/tauri.macos.conf.json'), 'utf8'));
+  const expectedMacosEndpoint = `${DEFAULT_RELEASE_BASE_URL}/latest-macos.json`;
+  if (
+    productName !== 'AgenTeam'
+    || pkg.version !== version
+    || !/^\d+\.\d+\.\d+$/.test(version)
+    || macosConf.identifier !== 'com.agenteam.desktop'
+    || macosConf.bundle?.macOS?.minimumSystemVersion !== '13.5'
+    || macosConf.plugins?.updater?.endpoints?.[0] !== expectedMacosEndpoint
+  ) {
+    throw new Error('Inconsistent macOS release configuration');
+  }
+  const baseUrl = normalizeBaseUrl(
+    options.baseUrl ?? process.env.AGENTEAM_RELEASE_BASE_URL ?? DEFAULT_RELEASE_BASE_URL,
+  );
+  const dmgName = `AgenTeam_${version}_aarch64.dmg`;
+  const tarName = `AgenTeam_${version}_aarch64.app.tar.gz`;
+  const dmgPath = join(directory, dmgName);
+  const tarPath = join(directory, tarName);
+  const sigPath = `${tarPath}.sig`;
+  const signature = (await readFile(sigPath, 'utf8')).trim();
+  await verifyInstaller(tarPath, signature, plugins.updater.pubkey);
+  const manifest = {
+    version,
+    platforms: {
+      'darwin-aarch64': {
+        signature,
+        url: `${baseUrl}/v${version}/${tarName}`,
+      },
+    },
+  };
+  const feed = join(directory, 'latest-macos.json');
+  await writeFile(feed, JSON.stringify(manifest, null, 2) + '\n');
+  const sums = [];
+  for (const file of [dmgPath, tarPath, sigPath, feed]) {
+    sums.push(`${(await digest(file, 'sha256')).toString('hex')}  ${basename(file)}`);
+  }
+  await writeFile(join(directory, 'SHA256SUMS.macos'), sums.join('\n') + '\n');
+}
+
 function parseCliArgs(argv) {
   let directory = null;
   let baseUrl;
+  let platform = 'windows-x86_64';
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--base-url') {
       baseUrl = argv[index + 1];
       index += 1;
       if (!baseUrl) throw new Error('Missing value for --base-url');
+    } else if (arg === '--platform') {
+      platform = argv[index + 1];
+      index += 1;
+      if (!platform || !['windows-x86_64', 'darwin-aarch64'].includes(platform)) {
+        throw new Error(`Unsupported --platform value: ${platform}`);
+      }
     } else if (!arg.startsWith('--') && !directory) {
       directory = arg;
     } else {
-      throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory> [--base-url <url>]');
+      throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory> [--platform <windows-x86_64|darwin-aarch64>] [--base-url <url>]');
     }
   }
   if (!directory) {
-    throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory> [--base-url <url>]');
+    throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory> [--platform <windows-x86_64|darwin-aarch64>] [--base-url <url>]');
   }
-  return { directory, baseUrl };
+  return { directory, baseUrl, platform };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { directory, baseUrl } = parseCliArgs(process.argv.slice(2));
-  await prepareRelease(resolve(directory), baseUrl ? { baseUrl } : {});
+  const { directory, baseUrl, platform } = parseCliArgs(process.argv.slice(2));
+  if (platform === 'darwin-aarch64') {
+    await prepareMacosRelease(resolve(directory), baseUrl ? { baseUrl } : {});
+  } else {
+    await prepareRelease(resolve(directory), baseUrl ? { baseUrl } : {});
+  }
 }

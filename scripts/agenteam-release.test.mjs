@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { verifyInstaller } from './agenteam-release.mjs';
+import { publishMacosReleaseToR2 } from './publish-r2-release.mjs';
 import { importProfile } from './import-agenteam-profile.mjs';
 
 async function scratch(t) {
@@ -119,4 +120,106 @@ test('self-hosted release mirror, updater endpoint, upgrade feed, and release CI
 
   const cargoToml = await readFile(join(repoRoot, 'src-tauri/Cargo.toml'), 'utf8');
   assert.match(cargoToml, /\[profile\.release\][\s\S]*opt-level\s*=\s*3[\s\S]*lto\s*=\s*"thin"[\s\S]*codegen-units\s*=\s*16[\s\S]*strip\s*=\s*true/);
+});
+
+test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphold all redlines', async () => {
+  const repoRoot = resolve(import.meta.dirname, '..');
+  const macosConf = JSON.parse(await readFile(join(repoRoot, 'src-tauri/tauri.macos.conf.json'), 'utf8'));
+  const unsignedWorkflow = await readFile(join(repoRoot, '.github/workflows/macos-unsigned-dmg.yml'), 'utf8');
+  const releaseWorkflow = await readFile(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+
+  // macOS isolated static feed & bundle identity
+  assert.equal(macosConf.identifier, 'com.agenteam.desktop');
+  assert.equal(macosConf.bundle.macOS.minimumSystemVersion, '13.5');
+  assert.deepEqual(macosConf.plugins.updater.endpoints, [
+    'https://download.agenteamhub.com/releases/latest-macos.json',
+  ]);
+
+  // macos-unsigned-dmg.yml: free macos-26 runner, never self-hosted, dual caches, Info.plist checks, 14-day artifact
+  assert.match(unsignedWorkflow, /runs-on:\s*macos-26/);
+  assert.doesNotMatch(unsignedWorkflow, /self-hosted/i);
+  assert.match(unsignedWorkflow, /Swatinem\/rust-cache@v2[\s\S]*src-tauri[\s\S]*src-tauri\/document-worker/);
+  assert.match(unsignedWorkflow, /path:\s*src-tauri\/resources\/document-processing-cache\/prepared/);
+  assert.match(unsignedWorkflow, /\.\/build_macos\.sh\s+--ci\s+--unsigned\s+--target/);
+  assert.match(unsignedWorkflow, /CFBundleIdentifier/);
+  assert.match(unsignedWorkflow, /com\.agenteam\.desktop/);
+  assert.match(unsignedWorkflow, /LSMinimumSystemVersion/);
+  assert.match(unsignedWorkflow, /13\.5/);
+  assert.match(unsignedWorkflow, /retention-days:\s*14/);
+
+  // release.yml: isolated macos_arm64 -> publish_macos_r2 channel, never blocks Windows publish_r2
+  assert.doesNotMatch(releaseWorkflow, /self-hosted/i);
+  assert.match(releaseWorkflow, /macos_arm64:[\s\S]*runs-on:\s*macos-26[\s\S]*environment:\s*agenteam-signing/);
+  assert.match(releaseWorkflow, /signing_ready=false/);
+  assert.match(releaseWorkflow, /security set-key-partition-list -S apple-tool:,apple:,codesign:/);
+  assert.match(releaseWorkflow, /COPYFILE_DISABLE=1 tar -C "\$\{BUNDLE_DIR\}\/macos" -czf "\$TAR_PATH" "AgenTeam\.app"/);
+  assert.match(releaseWorkflow, /xcrun stapler validate "\$\{VERIFY_TMP\}\/AgenTeam\.app"/);
+  assert.match(releaseWorkflow, /xcrun notarytool submit "\$DMG_PATH"/);
+  assert.match(releaseWorkflow, /xcrun stapler staple "\$DMG_PATH"/);
+  assert.match(releaseWorkflow, /com\.apple\.security\.get-task-allow/);
+  assert.match(releaseWorkflow, /publish_macos_r2:[\s\S]*needs:\s*\[macos_arm64\]/);
+  assert.match(releaseWorkflow, /node scripts\/agenteam-release\.mjs candidate-macos --platform darwin-aarch64/);
+  assert.match(releaseWorkflow, /node scripts\/publish-r2-release\.mjs candidate-macos --platform darwin-aarch64/);
+});
+
+test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/latest-macos.json', async t => {
+  const dir = await scratch(t);
+  const version = '0.8.11';
+  const dmgName = `AgenTeam_${version}_aarch64.dmg`;
+  const tarName = `AgenTeam_${version}_aarch64.app.tar.gz`;
+  const sigName = `${tarName}.sig`;
+  const dmgBytes = Buffer.from('fake-dmg-payload');
+  const tarBytes = Buffer.from('fake-tar-payload');
+  const signature = 'dW50cnVzdGVkIGNvbW1lbnQ6IGZha2Utc2lnCg==';
+  const baseUrl = 'https://download.agenteamhub.com/releases';
+  const tarUrl = `${baseUrl}/v${version}/${tarName}`;
+  const dmgUrl = `${baseUrl}/v${version}/${dmgName}`;
+
+  await writeFile(join(dir, dmgName), dmgBytes);
+  await writeFile(join(dir, tarName), tarBytes);
+  await writeFile(join(dir, sigName), signature + '\n');
+  await writeFile(join(dir, 'SHA256SUMS.macos'), 'deadbeef  fixture\n');
+  const manifest = {
+    version,
+    platforms: {
+      'darwin-aarch64': {
+        signature,
+        url: tarUrl,
+      },
+    },
+  };
+  await writeFile(join(dir, 'latest-macos.json'), JSON.stringify(manifest, null, 2) + '\n');
+
+  const uploadedKeys = [];
+  const mockClient = {
+    async uploadFile(key) {
+      uploadedKeys.push(key);
+      return { key, ok: true };
+    },
+  };
+  const mockFetch = async (url, init) => {
+    if (init?.method === 'HEAD') {
+      const len = String(url).startsWith(dmgUrl) ? dmgBytes.length : tarBytes.length;
+      return new Response(null, { status: 200, headers: { 'content-length': String(len) } });
+    }
+    return new Response(JSON.stringify(manifest), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  const result = await publishMacosReleaseToR2(dir, {
+    client: mockClient,
+    fetchImpl: mockFetch,
+    sleep: async () => {},
+    verifyAttempts: 1,
+  });
+
+  assert.equal(result.version, version);
+  assert.equal(result.latestUrl, `${baseUrl}/latest-macos.json`);
+  assert.ok(uploadedKeys.includes('releases/latest-macos.json'));
+  assert.ok(!uploadedKeys.includes('releases/latest.json'), 'must NEVER touch Windows releases/latest.json');
+  assert.ok(uploadedKeys.includes(`releases/v${version}/${dmgName}`));
+  assert.ok(uploadedKeys.includes(`releases/v${version}/${tarName}`));
+  assert.ok(uploadedKeys.includes(`releases/v${version}/${sigName}`));
 });
