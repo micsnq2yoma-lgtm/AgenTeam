@@ -14,6 +14,7 @@ import {
 import ConfirmDialog from '@/components/ConfirmDialog';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
+import { Z_CLASS, Z_LAYER } from '@/utils/zLayers';
 import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_BROWSER_PLUGIN_ID,
@@ -97,11 +98,14 @@ export function PluginDetailDrawer({
   const [workspaceBusyId, setWorkspaceBusyId] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
+  // Sits on the drawer rung of the ladder (utils/zLayers.ts): dialogs opened
+  // from here are portaled to <body> above it, so a single Cmd+W / Escape
+  // press dismisses the dialog without also closing the drawer.
   useCloseLayer(() => {
     if (confirmUninstall) return false;
     onClose();
     return true;
-  }, 40);
+  }, Z_LAYER.pluginDrawer);
 
   const isSystemCore = plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID || plugin.protected;
   const isBrowser = plugin.id === OFFICIAL_BROWSER_PLUGIN_ID;
@@ -201,7 +205,7 @@ export function PluginDetailDrawer({
     <>
       <OverlayBackdrop
         onClose={onClose}
-        className="z-40 !items-stretch !justify-end !p-0"
+        className={`${Z_CLASS.pluginDrawer} !items-stretch !justify-end !p-0`}
       >
         <aside
           role="dialog"

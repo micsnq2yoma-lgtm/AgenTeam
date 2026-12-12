@@ -43,6 +43,8 @@ import { homeDir, join } from '@tauri-apps/api/path';
 
 import { track } from '@/analytics';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
+import { useEscapeCloseLayer } from '@/hooks/useEscapeCloseLayer';
+import { Z_CLASS, Z_LAYER } from '@/utils/zLayers';
 import { useTtsPreview, type TtsPreviewSettings } from './hooks/useTtsPreview';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import { apiFetch, apiGetJson, apiPostJson } from '@/api/apiFetch';
@@ -1114,8 +1116,11 @@ export default function Settings({
   const [mcpHeadersExpanded, setMcpHeadersExpanded] = useState(false);
   const [mcpOAuthExpanded, setMcpOAuthExpanded] = useState(false);
 
-  // Cmd+W dismissal for all inline Settings overlays (z-50 / z-[60]).
+  // Cmd+W / Escape dismissal for all Settings overlays.
   // Checks from highest z-index down; first truthy state gets closed.
+  // The z-index passed here is the settingsDialog rung of utils/zLayers.ts —
+  // above the plugin drawer (40) so a dialog closes before the drawer under
+  // it, below popovers / confirms / toasts that may belong to the dialog.
   useCloseLayer(() => {
     // z-[60]: delete confirmation (highest)
     if (deleteConfirmProvider) {
@@ -1177,7 +1182,29 @@ export default function Settings({
       return true;
     }
     return false;
-  }, 50);
+  }, Z_LAYER.settingsDialog);
+
+  // Escape mirrors the close-layer stack: exactly one topmost dialog closes.
+  // Mounted only while a Settings overlay is open so the key keeps its usual
+  // meaning (and never reaches the plugin drawer underneath) otherwise.
+  useEscapeCloseLayer(
+    Boolean(
+      deleteConfirmProvider ||
+        subscriptionLoginDialogOpen ||
+        managedCodexLoginDialogOpen ||
+        managedCodexDetailsOpen ||
+        editingProvider ||
+        showProviderOrderDialog ||
+        showProxyScopeDialog ||
+        showCustomForm ||
+        showMcpForm ||
+        visionToolSettingsOpen ||
+        builtinMcpSettings ||
+        geminiImageSettings ||
+        playwrightSettings ||
+        edgeTtsSettings,
+    ),
+  );
 
   // Load MCP config on mount
   useEffect(() => {
@@ -6023,7 +6050,11 @@ export default function Settings({
 
       {/* Official image understanding tool settings */}
       {visionToolSettingsOpen && (
-        <OverlayBackdrop onClose={closeVisionToolSettings} className="z-50">
+        <OverlayBackdrop
+          portal
+          onClose={closeVisionToolSettings}
+          className={Z_CLASS.settingsDialog}
+        >
           <div className="mx-4 flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl bg-[var(--paper-elevated)] shadow-xl">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-6 py-4">
               <div className="min-w-0 flex-1">
@@ -6131,7 +6162,7 @@ export default function Settings({
 
       {/* Builtin MCP Settings Modal */}
       {builtinMcpSettings && (
-        <OverlayBackdrop className="z-50">
+        <OverlayBackdrop portal className={Z_CLASS.settingsDialog}>
           <div className="mx-4 w-full max-w-lg rounded-2xl bg-[var(--paper-elevated)] shadow-xl max-h-[85vh] flex flex-col">
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--line)]">
@@ -6429,7 +6460,7 @@ export default function Settings({
 
       {/* Gemini Image Settings Modal */}
       {geminiImageSettings && (
-        <OverlayBackdrop className="z-50">
+        <OverlayBackdrop portal className={Z_CLASS.settingsDialog}>
           <div className="mx-4 w-full max-w-lg rounded-2xl bg-[var(--paper-elevated)] shadow-xl max-h-[85vh] flex flex-col">
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--line)]">
@@ -6772,7 +6803,7 @@ export default function Settings({
 
       {/* Playwright Settings Modal */}
       {playwrightSettings && (
-        <OverlayBackdrop className="z-50">
+        <OverlayBackdrop portal className={Z_CLASS.settingsDialog}>
           <div className="mx-4 w-full max-w-lg rounded-2xl bg-[var(--paper-elevated)] shadow-xl max-h-[85vh] flex flex-col">
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--line)]">
@@ -7119,7 +7150,7 @@ export default function Settings({
 
       {/* Edge TTS Settings Modal */}
       {edgeTtsSettings && (
-        <OverlayBackdrop className="z-50">
+        <OverlayBackdrop portal className={Z_CLASS.settingsDialog}>
           <div className="mx-4 w-full max-w-lg rounded-2xl bg-[var(--paper-elevated)] shadow-xl max-h-[85vh] flex flex-col">
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--line)]">
@@ -7455,7 +7486,7 @@ export default function Settings({
 
       {/* Add MCP Modal */}
       {showMcpForm && (
-        <OverlayBackdrop className="z-50">
+        <OverlayBackdrop portal className={Z_CLASS.settingsDialog}>
           <div className="mx-4 w-full max-w-lg rounded-2xl bg-[var(--paper-elevated)] shadow-xl max-h-[85vh] flex flex-col">
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--line)]">
@@ -9071,7 +9102,7 @@ export default function Settings({
 
       {/* Delete Confirmation Modal */}
       {deleteConfirmProvider && (
-        <OverlayBackdrop className="z-[60]">
+        <OverlayBackdrop className={Z_CLASS.settingsDeleteConfirm}>
           <div className="mx-4 w-full max-w-sm rounded-2xl bg-[var(--paper-elevated)] p-6 shadow-xl">
             <div className="mb-4 flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--error-bg)]">
