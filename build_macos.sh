@@ -474,6 +474,12 @@ done
 
 "${PROJECT_DIR}/scripts/ensure_claude_sdk_package.sh" "${REQUIRED_SDK_ARCHES[@]}"
 
+build_unsigned_target() {
+    local TARGET_TRIPLE="$1"
+    local SCRIPT_NAME="tauri:build:prepared"
+    npm run "$SCRIPT_NAME" -- --target "$TARGET_TRIPLE" --no-sign --bundles dmg,app --config '{"build":{"beforeBuildCommand":null},"bundle":{"createUpdaterArtifacts":false}}'
+}
+
 echo ""
 echo -e "${BLUE}[7/7] 构建 Tauri 应用 (Release + 签名 + 公证)...${NC}"
 echo -e "${YELLOW}这可能需要 5-10 分钟 (包含公证等待时间)...${NC}"
@@ -600,19 +606,20 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
 
     if [ "$UNSIGNED_MODE" = true ]; then
         echo -e "  ${CYAN}构建未签名 macOS App + DMG (${TARGET})...${NC}"
-        npm run tauri:build:prepared -- --target "$TARGET" --no-sign --bundles dmg,app \
-            --config '{"build":{"beforeBuildCommand":null},"bundle":{"createUpdaterArtifacts":false}}'
-    else
-        echo -e "  ${CYAN}Apple 公证上传：关闭 S3 加速${NC}"
-        PATH="${PROJECT_DIR}/scripts/macos-notary-tools:$PATH" npm run tauri:build:prepared -- --target "$TARGET" --config "$BUILD_ASSETS_CONFIG"
-
-        # Tauri 2.11.4 does not check stapler's exit status. Confirm the actual ticket
-        # before reporting this target as complete (also catches skipped notarization).
-        TARGET_APP="${PROJECT_DIR}/src-tauri/target/${TARGET}/release/bundle/macos/AgenTeam.app"
-        codesign --verify --deep --strict "$TARGET_APP"
-        xcrun stapler validate "$TARGET_APP"
-        spctl --assess --type exec "$TARGET_APP"
+        build_unsigned_target "$TARGET"
+        echo -e "${GREEN}✓ $TARGET 未签名构建完成${NC}"
+        continue
     fi
+
+    echo -e "  ${CYAN}Apple 公证上传：关闭 S3 加速${NC}"
+    PATH="${PROJECT_DIR}/scripts/macos-notary-tools:$PATH" npm run tauri:build:prepared -- --target "$TARGET" --config "$BUILD_ASSETS_CONFIG"
+
+    # Tauri 2.11.4 does not check stapler's exit status. Confirm the actual ticket
+    # before reporting this target as complete (also catches skipped notarization).
+    TARGET_APP="${PROJECT_DIR}/src-tauri/target/${TARGET}/release/bundle/macos/AgenTeam.app"
+    codesign --verify --deep --strict "$TARGET_APP"
+    xcrun stapler validate "$TARGET_APP"
+    spctl --assess --type exec "$TARGET_APP"
 
     echo -e "${GREEN}✓ $TARGET 构建完成${NC}"
 done
