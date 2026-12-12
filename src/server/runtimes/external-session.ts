@@ -4570,6 +4570,7 @@ async function _doStartExternalSession(options: {
     options.resumeSessionId ? 'resume-start-options' : 'start-options',
     options.sessionId,
   );
+  let startModelIsFallback = false;
   if (!startModel) {
     const adminConfig = loadAdminConfig();
     const workspaceAgent = findProjectAgentByWorkspacePath(options.workspacePath);
@@ -4611,6 +4612,7 @@ async function _doStartExternalSession(options: {
     }
     if (resolvedFallback) {
       startModel = resolvedFallback.model;
+      startModelIsFallback = true;
       console.log(
         `[external-session] Resolved fallback model for ${runtimeType} session ${options.sessionId}: model=${startModel} source=${resolvedFallback.source}`,
       );
@@ -4989,6 +4991,7 @@ async function _doStartExternalSession(options: {
         initialTurn: runtimeInitialTurn,
         systemPromptAppend,
         model: startModel,
+        ...(startModelIsFallback ? { modelIsFallback: true } : {}),
         permissionMode: runtimePermissionMode,
         reasoningEffort: startReasoningEffort,
         scenario: options.scenario,

@@ -5,19 +5,32 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchRuntimeModelCatalogViaGlobalSidecar, runtimeModelCatalogPath } from '@/utils/runtimeModelCatalog';
+import {
+  fetchRuntimeModelCatalogViaGlobalSidecar,
+  runtimeModelCatalogPath,
+} from '@/utils/runtimeModelCatalog';
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../shared/executionTarget';
 
 const mockApiFetch = vi.fn();
+const mockSessionSidecarFetch = vi.fn();
 
 vi.mock('@/api/apiFetch', () => ({
   apiFetch: (...args: unknown[]) => mockApiFetch(...args),
 }));
 
-import { useAntigravityCatalog } from './useAntigravityCatalog';
+vi.mock('@/api/tauriClient', () => ({
+  sessionSidecarFetch: (...args: unknown[]) => mockSessionSidecarFetch(...args),
+}));
 
-describe('cold read-only history model catalog loading', () => {
+import { useAntigravityCatalog } from './useAntigravityCatalog';
+import { updateSession as patchSessionMetadata } from '@/api/sessionClient';
+import { persistInputOptionChange } from '@/api/persistInputOption';
+import { buildExecutionTargetFromModelSelection } from '@/utils/antigravityCatalog';
+
+describe('cold read-only history model catalog loading & switching', () => {
   beforeEach(() => {
     mockApiFetch.mockReset();
+    mockSessionSidecarFetch.mockReset();
   });
 
   afterEach(() => {
@@ -63,6 +76,7 @@ describe('cold read-only history model catalog loading', () => {
       runtimeModelCatalogPath('antigravity', 'system-cli'),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+    expect(mockSessionSidecarFetch).not.toHaveBeenCalled();
 
     // Refresh re-queries Global Sidecar cleanly without deadlock.
     await act(async () => {
@@ -72,6 +86,127 @@ describe('cold read-only history model catalog loading', () => {
       expect(mockApiFetch).toHaveBeenCalledTimes(2);
     });
     expect(result.current.readiness).toBe('ready');
+  });
+
+  it('persists model switch via Global Sidecar without touching sessionSidecarFetch when disconnected', async () => {
+    const sessionId = 'sess-cold-123';
+    const tabId = 'tab-cold-1';
+    const isConnected = false;
+    const toastWarning = vi.fn();
+    const sidecarRuntimePush = vi.fn();
+    const sidecarActiveTargetPush = vi.fn();
+    let uiRuntimeModel: string | undefined;
+    let uiSessionMetaModel: string | undefined;
+
+    mockApiFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        session: {
+          id: sessionId,
+          model: 'gemini-4-neon',
+          reasoningEffort: 'medium',
+          configSnapshotAt: '2026-12-12T15:00:00.000Z',
+        },
+      }),
+    });
+
+    const nextTarget = buildExecutionTargetFromModelSelection({
+      providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+      model: 'gemini-4-neon',
+      reasoningEffort: 'medium',
+    });
+
+    const persistResult = await persistInputOptionChange({
+      workspaceId: 'proj-1',
+      agentId: 'agent-1',
+      originSessionId: sessionId,
+      isExternalRuntime: true,
+      fields: {
+        activeTarget: nextTarget,
+        runtimeModel: nextTarget.modelId,
+        reasoningEffort: 'medium',
+      },
+      patchProject: vi.fn().mockResolvedValue(undefined),
+      patchAgentConfig: vi.fn().mockResolvedValue(undefined),
+      patchAgentProjectConfig: vi.fn().mockResolvedValue(undefined),
+      patchSnapshot: async (patch) => {
+        const updated = await patchSessionMetadata(
+          sessionId,
+          patch,
+          isConnected ? { type: 'tab', id: tabId } : undefined,
+        );
+        if (!updated) throw new Error(`Session ${sessionId} not found.`);
+        uiSessionMetaModel = updated.model;
+      },
+      snapshotWriteMode: 'required',
+      defaultsWriteMode: 'enabled',
+      pushRuntimeConfigToSidecar: async (runtimeConfig) => {
+        if (!isConnected) return;
+        sidecarRuntimePush(runtimeConfig);
+      },
+      pushActiveTargetToSidecar: async (target) => {
+        if (!isConnected) return;
+        sidecarActiveTargetPush(target);
+      },
+    });
+
+    if (!persistResult.ok) {
+      toastWarning('configPartiallySaved');
+    }
+    if (!persistResult.snapshotWriteFailed) {
+      uiRuntimeModel = nextTarget.modelId;
+    }
+
+    // Must route PATCH /sessions/:id to Global Sidecar (`apiFetch`), never Session Sidecar.
+    expect(mockSessionSidecarFetch).not.toHaveBeenCalled();
+    expect(sidecarRuntimePush).not.toHaveBeenCalled();
+    expect(sidecarActiveTargetPush).not.toHaveBeenCalled();
+    expect(mockApiFetch).toHaveBeenCalledWith(
+      `/sessions/${sessionId}`,
+      expect.objectContaining({
+        method: 'PATCH',
+      }),
+    );
+    const patchBody = JSON.parse(
+      (mockApiFetch.mock.calls[0]?.[1] as { body: string }).body,
+    ) as { model?: string; activeTarget?: { modelId?: string } };
+    expect(patchBody.model).toBe('gemini-4-neon');
+    expect(patchBody.activeTarget?.modelId).toBe('gemini-4-neon');
+
+    // No failure toast, and UI state updates immediately.
+    expect(persistResult.ok).toBe(true);
+    expect(persistResult.snapshotWriteFailed).toBe(false);
+    expect(toastWarning).not.toHaveBeenCalled();
+    expect(uiRuntimeModel).toBe('gemini-4-neon');
+    expect(uiSessionMetaModel).toBe('gemini-4-neon');
+  });
+
+  it('routes patchSessionMetadata to sessionSidecarFetch when connected', async () => {
+    const sessionId = 'sess-live-456';
+    mockSessionSidecarFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        session: { id: sessionId, model: 'claude-opus-5-5' },
+      }),
+    });
+
+    const updated = await patchSessionMetadata(
+      sessionId,
+      { model: 'claude-opus-5-5' },
+      { type: 'tab', id: 'tab-live-1' },
+    );
+    expect(updated?.model).toBe('claude-opus-5-5');
+    expect(mockSessionSidecarFetch).toHaveBeenCalledWith(
+      sessionId,
+      { type: 'tab', id: 'tab-live-1' },
+      `/sessions/${sessionId}`,
+      expect.objectContaining({ method: 'PATCH' }),
+    );
+    expect(mockApiFetch).not.toHaveBeenCalled();
   });
 
   it('loads Codex & Antigravity runtime models via fetchRuntimeModelCatalogViaGlobalSidecar', async () => {
@@ -95,7 +230,7 @@ describe('cold read-only history model catalog loading', () => {
     });
   });
 
-  it('guards Chat.tsx against gating catalog fetch on isConnected or pushing to dead sidecar when disconnected', () => {
+  it('wires Chat.tsx patchSnapshot and catalog fetch to Global Sidecar when disconnected', () => {
     const chatSource = readFileSync(
       resolve(__dirname, '../pages/Chat.tsx'),
       'utf8',
@@ -104,7 +239,7 @@ describe('cold read-only history model catalog loading', () => {
     expect(chatSource).toContain('fetcher: isConnected ? apiGet : undefined,');
     expect(chatSource).toContain('fetchRuntimeModelCatalogViaGlobalSidecar(catalogPath');
     expect(chatSource).toContain(
-      "if (!isConnected || configDispositionRef.current === 'pending') return; // defer while disconnected or unresolved; disk write still happens",
+      "isConnected ? { type: 'tab', id: tabId } : undefined,",
     );
   });
 });

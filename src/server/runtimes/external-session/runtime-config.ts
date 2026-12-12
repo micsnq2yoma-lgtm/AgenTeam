@@ -31,10 +31,27 @@ const PREFERRED_ANTIGRAVITY_FAMILY_ID = 'gemini-4-neon';
 export function isRetiredExternalRuntimeModelKey(
   model: string | null | undefined,
   runtime: RuntimeType,
+  catalogModels?: readonly unknown[] | null,
 ): boolean {
-  const trimmed = typeof model === 'string' ? model.trim().toLowerCase() : '';
+  const trimmed = typeof model === 'string' ? model.trim() : '';
   if (!trimmed) return false;
-  return runtime === 'antigravity' && RETIRED_ANTIGRAVITY_MODEL_KEYS.has(trimmed);
+  if (runtime !== 'antigravity') return false;
+  const lower = trimmed.toLowerCase();
+  if (RETIRED_ANTIGRAVITY_MODEL_KEYS.has(lower)) return true;
+  if (!MODEL_PLACEHOLDER_RE.test(trimmed)) return false;
+  if (!Array.isArray(catalogModels) || catalogModels.length === 0) return false;
+  const knownLower = new Set<string>();
+  for (const entry of catalogModels) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rawValue = (entry as { value?: unknown }).value;
+    if (typeof rawValue !== 'string' || !rawValue.trim()) continue;
+    const v = rawValue.trim();
+    knownLower.add(v.toLowerCase());
+    knownLower.add(splitAntigravityModelSlug(v).familyId.toLowerCase());
+  }
+  if (knownLower.size === 0) return false;
+  const familyLower = splitAntigravityModelSlug(trimmed).familyId.toLowerCase();
+  return !knownLower.has(lower) && !knownLower.has(familyLower);
 }
 
 let desiredModel = '';
@@ -388,6 +405,12 @@ export function resolveExternalRuntimeFallbackModel(
   ): string | undefined => {
     const trimmed = typeof raw === 'string' ? raw.trim() : '';
     if (!trimmed) return undefined;
+    if (isRetiredExternalRuntimeModelKey(trimmed, runtime, params.catalogModels)) {
+      console.warn(
+        `[runtime-coerce] dropping retired/stale placeholder model='${trimmed}' on runtime='${runtime}' source=${sourceLabel}; falling back to default model. sessionId=${sessionId || '(none)'}`,
+      );
+      return undefined;
+    }
     return coerceExternalRuntimeModel(trimmed, runtime, sourceLabel, sessionId);
   };
 

@@ -5,7 +5,10 @@ import {
   pickPreferredCatalogModelForRuntime,
   resolveExternalRuntimeFallbackModel,
 } from './runtime-config';
-import { resolveAntigravityStartModel } from '../antigravity';
+import {
+  resolveAntigravityStartModel,
+  resolveAntigravityStartModelPlan,
+} from '../antigravity';
 import {
   ANTIGRAVITY_CLI_PROVIDER_ID,
   CLAUDE_CODE_CLI_PROVIDER_ID,
@@ -154,14 +157,63 @@ describe('external runtime default model fallback & retired placeholder guard', 
     ).toBe('gpt-5.4');
   });
 
-  it('guards Antigravity ACP startSession against retired MODEL_PLACEHOLDER_M533 defaults', () => {
-    // Empty requested model + retired ACP default -> force-select preferred live model
+  it('treats any MODEL_PLACEHOLDER_* absent from catalog as retired while keeping live placeholders', () => {
+    const liveCatalog = [
+      { value: 'MODEL_PLACEHOLDER_M18', displayName: 'Gemini 4 Carbon' },
+      { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon' },
+    ];
+
     expect(
-      resolveAntigravityStartModel(undefined, {
+      isRetiredExternalRuntimeModelKey('MODEL_PLACEHOLDER_M777', 'antigravity', liveCatalog),
+    ).toBe(true);
+    expect(
+      isRetiredExternalRuntimeModelKey('MODEL_PLACEHOLDER_M18', 'antigravity', liveCatalog),
+    ).toBe(false);
+
+    // Explicit stale placeholder absent from catalog falls back to catalog preferred model
+    expect(
+      resolveExternalRuntimeFallbackModel({
+        runtime: 'antigravity',
+        runtimeSource: 'system-cli',
+        explicitModel: 'MODEL_PLACEHOLDER_M777',
+        catalogModels: liveCatalog,
+      }),
+    ).toEqual({ model: 'gemini-4-neon', source: 'catalog-default' });
+
+    // Live placeholder present in catalog is preserved
+    expect(
+      resolveExternalRuntimeFallbackModel({
+        runtime: 'antigravity',
+        runtimeSource: 'system-cli',
+        explicitModel: 'MODEL_PLACEHOLDER_M18',
+        catalogModels: liveCatalog,
+      }),
+    ).toEqual({ model: 'MODEL_PLACEHOLDER_M18', source: 'explicit' });
+  });
+
+  it('guards Antigravity ACP startSession against retired MODEL_PLACEHOLDER_M533 defaults and builds ordered fallback plan', () => {
+    // Empty requested model + retired ACP default -> force-select preferred live model with ordered fallbacks
+    expect(
+      resolveAntigravityStartModelPlan(undefined, {
         defaultModel: 'MODEL_PLACEHOLDER_M533',
         configFamilies: ['claude-sonnet-5-5', 'gemini-4-neon'],
       }),
-    ).toBe('gemini-4-neon');
+    ).toEqual({
+      candidates: ['gemini-4-neon', 'claude-sonnet-5-5'],
+      isAutoFallback: true,
+    });
+
+    // Auto-resolved fallback model that was retired upstream is dropped in favor of live ACP catalog candidates
+    expect(
+      resolveAntigravityStartModelPlan('deprecated-model-x', {
+        defaultModel: 'MODEL_PLACEHOLDER_M533',
+        configFamilies: ['claude-opus-5-5', 'gemini-4-neon'],
+        requestedIsFallback: true,
+      }),
+    ).toEqual({
+      candidates: ['gemini-4-neon', 'claude-opus-5-5'],
+      isAutoFallback: true,
+    });
 
     // Retired requested model -> force-select preferred live model
     expect(
@@ -187,12 +239,15 @@ describe('external runtime default model fallback & retired placeholder guard', 
       }),
     ).toBeUndefined();
 
-    // Valid explicit model -> return requested model
+    // Valid explicit model -> return requested model with isAutoFallback: false
     expect(
-      resolveAntigravityStartModel('claude-opus-5-5', {
+      resolveAntigravityStartModelPlan('claude-opus-5-5', {
         defaultModel: 'gemini-4-neon',
         configFamilies: ['gemini-4-neon', 'claude-opus-5-5'],
       }),
-    ).toBe('claude-opus-5-5');
+    ).toEqual({
+      candidates: ['claude-opus-5-5'],
+      isAutoFallback: false,
+    });
   });
 });

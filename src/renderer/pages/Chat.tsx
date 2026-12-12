@@ -3520,16 +3520,17 @@ export default function Chat({
         setSessionMeta(result.metadata);
         return;
       }
-      const updated = await patchSessionMetadata(sessionId, patch, {
-        type: 'tab',
-        id: tabId,
-      });
+      const updated = await patchSessionMetadata(
+        sessionId,
+        patch,
+        isConnected ? { type: 'tab', id: tabId } : undefined,
+      );
       if (!updated) {
         throw new Error(`Session ${sessionId} not found.`);
       }
       setSessionMeta(updated);
     },
-    [sessionId, tabId, agentDir, apiPost, adoptMigratedSession, setSessionMeta],
+    [sessionId, tabId, isConnected, agentDir, apiPost, adoptMigratedSession, setSessionMeta],
   );
 
   // Persist a Tab-UI config change to session snapshot (owned) + project + agent.

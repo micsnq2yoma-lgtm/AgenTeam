@@ -114,21 +114,29 @@ const ANTIGRAVITY_RETIRED_PLACEHOLDERS = new Set(["model_placeholder_m533"]);
 const ANTIGRAVITY_PLACEHOLDER_RE = /^model_placeholder_/i;
 const ANTIGRAVITY_PREFERRED_FALLBACK_FAMILY = "gemini-4-neon";
 
+export interface AntigravityStartModelPlan {
+  /** Ordered model IDs to attempt; empty when the session's current default is already valid. */
+  candidates: string[];
+  /** True when the model was auto-selected (empty or retired requested model) and may degrade gracefully on RPC error. */
+  isAutoFallback: boolean;
+}
+
 /**
- * Pick the effective model ID to apply when an Antigravity ACP session opens.
+ * Build the start-time model application plan for an Antigravity ACP session.
  *
- * Prevents an empty `(default)` model or a retired placeholder (such as
- * `MODEL_PLACEHOLDER_M533`) from staying active on a newly opened or resumed
- * ACP session when valid models exist in the live session catalog.
+ * Prevents an empty `(default)` model or a retired/stale `MODEL_PLACEHOLDER_*`
+ * key from staying active when valid models exist in the live session catalog.
  */
-export function resolveAntigravityStartModel(
+export function resolveAntigravityStartModelPlan(
   requestedModel: string | undefined,
   catalog: {
     defaultModel?: string;
     availableModels?: readonly string[];
     configFamilies?: readonly string[];
+    /** True when `requestedModel` was auto-resolved as a fallback rather than explicitly requested. */
+    requestedIsFallback?: boolean;
   },
-): string | undefined {
+): AntigravityStartModelPlan {
   const families = (catalog.configFamilies ?? []).filter((m) => m.trim().length > 0);
   const available = (catalog.availableModels ?? []).filter((m) => m.trim().length > 0);
   const pool = families.length > 0 ? families : available;
@@ -148,34 +156,73 @@ export function resolveAntigravityStartModel(
     return !exactLower.has(lower) && !knownLower.has(familyLower);
   };
 
-  const pickPreferredFromPool = (): string | undefined => {
-    if (pool.length === 0) return undefined;
-    const usable = pool.filter((id) => !ANTIGRAVITY_RETIRED_PLACEHOLDERS.has(id.toLowerCase()));
-    if (usable.length === 0) return undefined;
-    const preferred = usable.find(
-      (id) =>
-        splitAntigravityModelSlug(id).familyId.toLowerCase() ===
-        ANTIGRAVITY_PREFERRED_FALLBACK_FAMILY,
-    );
-    if (preferred) return splitAntigravityModelSlug(preferred).familyId;
-    const firstNonPlaceholder = usable.find((id) => !ANTIGRAVITY_PLACEHOLDER_RE.test(id));
-    if (firstNonPlaceholder) return splitAntigravityModelSlug(firstNonPlaceholder).familyId;
-    return splitAntigravityModelSlug(usable[0]!).familyId;
+  const buildOrderedFallbackCandidates = (): string[] => {
+    if (pool.length === 0) return [];
+    const seen = new Set<string>();
+    const preferred: string[] = [];
+    const nonPlaceholders: string[] = [];
+    const placeholders: string[] = [];
+    for (const raw of pool) {
+      if (ANTIGRAVITY_RETIRED_PLACEHOLDERS.has(raw.toLowerCase())) continue;
+      const normalized = splitAntigravityModelSlug(raw).familyId;
+      const key = normalized.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (key === ANTIGRAVITY_PREFERRED_FALLBACK_FAMILY) {
+        preferred.push(normalized);
+      } else if (!ANTIGRAVITY_PLACEHOLDER_RE.test(normalized)) {
+        nonPlaceholders.push(normalized);
+      } else {
+        placeholders.push(normalized);
+      }
+    }
+    return [...preferred, ...nonPlaceholders, ...placeholders];
   };
 
   const trimmedRequested = requestedModel?.trim();
+  const isKnownInPool = (id: string): boolean => {
+    if (pool.length === 0) return true;
+    const lower = id.toLowerCase();
+    const familyLower = splitAntigravityModelSlug(id).familyId.toLowerCase();
+    return exactLower.has(lower) || knownLower.has(familyLower);
+  };
   if (trimmedRequested && !isRetiredOrStalePlaceholder(trimmedRequested)) {
-    return trimmedRequested;
+    if (catalog.requestedIsFallback) {
+      const ordered = buildOrderedFallbackCandidates();
+      const requestedNormalized = splitAntigravityModelSlug(trimmedRequested).familyId;
+      const requestedKnown = isKnownInPool(trimmedRequested);
+      const candidates = [
+        ...(requestedKnown ? [requestedNormalized] : []),
+        ...ordered.filter((c) => c.toLowerCase() !== requestedNormalized.toLowerCase()),
+      ];
+      return { candidates, isAutoFallback: true };
+    }
+    return { candidates: [trimmedRequested], isAutoFallback: false };
   }
 
   // Requested model was omitted or retired. If the opened session's current
   // default model is itself missing or a retired/stale placeholder, force-switch
   // to a valid model from the live ACP catalog.
   if (!catalog.defaultModel || isRetiredOrStalePlaceholder(catalog.defaultModel)) {
-    return pickPreferredFromPool();
+    return { candidates: buildOrderedFallbackCandidates(), isAutoFallback: true };
   }
 
-  return undefined;
+  return { candidates: [], isAutoFallback: true };
+}
+
+/**
+ * Convenience helper returning the top model ID selected by
+ * `resolveAntigravityStartModelPlan`.
+ */
+export function resolveAntigravityStartModel(
+  requestedModel: string | undefined,
+  catalog: {
+    defaultModel?: string;
+    availableModels?: readonly string[];
+    configFamilies?: readonly string[];
+  },
+): string | undefined {
+  return resolveAntigravityStartModelPlan(requestedModel, catalog).candidates[0];
 }
 
 async function executable(policy?: RuntimeEnvPolicy) {
@@ -1671,16 +1718,35 @@ export class AntigravityRuntime implements AgentRuntime {
       s.defaultModel = s.getCurrentModel();
     s.captureDefaultThoughtLevel();
       phase = "session/config";
-      const effectiveStartModel = resolveAntigravityStartModel(options.model, {
+      const startModelPlan = resolveAntigravityStartModelPlan(options.model, {
         defaultModel: s.defaultModel,
         availableModels: (s.models?.availableModels ?? []).map((m) => m.modelId),
         configFamilies: s.modelFamilies().map((o) => o.value),
+        requestedIsFallback: options.modelIsFallback,
       });
-      if (effectiveStartModel) {
-        await this.applySessionModel(s, effectiveStartModel, {
+      let appliedStartModel: string | undefined;
+      if (!startModelPlan.isAutoFallback && startModelPlan.candidates[0]) {
+        await this.applySessionModel(s, startModelPlan.candidates[0], {
           isResume: Boolean(options.resumeSessionId),
           explicitEffort: options.reasoningEffort,
         });
+        appliedStartModel = startModelPlan.candidates[0];
+      } else if (startModelPlan.isAutoFallback && startModelPlan.candidates.length > 0) {
+        for (const candidate of startModelPlan.candidates) {
+          try {
+            await this.applySessionModel(s, candidate, {
+              isResume: Boolean(options.resumeSessionId),
+              explicitEffort: options.reasoningEffort,
+            });
+            appliedStartModel = candidate;
+            break;
+          } catch (fallbackError) {
+            console.warn(
+              `[antigravity] auto-fallback model '${candidate}' failed during startSession; trying next candidate:`,
+              fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
+            );
+          }
+        }
       }
       if (options.reasoningEffort)
         await this.setReasoningEffort(s, options.reasoningEffort);
@@ -1688,7 +1754,7 @@ export class AntigravityRuntime implements AgentRuntime {
       emit({
         kind: "session_init",
         sessionId: s.sessionId,
-        model: s.selectedModel ?? s.getCurrentModel() ?? effectiveStartModel ?? options.model ?? s.defaultModel ?? "",
+        model: s.selectedModel ?? s.getCurrentModel() ?? appliedStartModel ?? options.model ?? s.defaultModel ?? "",
         tools: [],
         supportsImageInput: s.image,
       });
