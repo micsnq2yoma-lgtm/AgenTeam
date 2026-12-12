@@ -165,7 +165,7 @@ function buildFilteredSessionPicks(
   const picks: TeamAgentMentionPick[] = [];
   for (const session of sessions) {
     if (session.id === currentSessionId || !session.title.trim()) continue;
-    if (session.sessionKind === 'meeting') continue;
+    if (session.sessionKind === 'meeting' || session.sessionKind === 'assistant') continue;
     if (isAutomationMentionSession(session)) continue;
     const sameWorkspace =
       !!workspace && workspacePathsEqual(session.agentDir, workspace);
