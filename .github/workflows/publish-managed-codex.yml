@@ -3,8 +3,10 @@ name: Publish Managed Codex runtime to R2
 #   - AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY (+ optional AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD)
 #   - R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
 #   - R2_BUCKET (optional variable/secret, defaults to `agenteam-downloads`)
-# Optional macOS secret when publishing darwin-* platforms with unsigned helpers:
+# Optional macOS secrets when publishing darwin-* platforms with unsigned helpers (e.g. rg):
 #   - APPLE_SIGNING_IDENTITY
+#   - APPLE_CERTIFICATE_BASE64
+#   - APPLE_CERTIFICATE_PASSWORD
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +25,11 @@ on:
           - 'darwin-arm64'
           - 'darwin-x64'
           - 'all'
+      allow_unsigned_macos_helpers:
+        description: 'Allow ad-hoc / unsigned macOS helper binaries when Apple Developer ID certificate secrets are not yet configured'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -105,7 +112,7 @@ jobs:
   publish_macos:
     needs: resolve
     if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (inputs.platforms == 'darwin-arm64' || inputs.platforms == 'darwin-x64' || inputs.platforms == 'all')
-    runs-on: macos-latest
+    runs-on: macos-26
     environment: agenteam-signing
     timeout-minutes: 30
     steps:
@@ -118,6 +125,37 @@ jobs:
           cache: 'npm'
       - name: Install locked packaging and signing dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Import Apple Developer ID certificate into ephemeral keychain (when configured)
+        id: macos_keychain
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE_BASE64:-}" ] || [ -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]; then
+            echo "Apple certificate secrets not configured; skipping ephemeral keychain import."
+            echo "keychain_configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          KEYCHAIN_PATH="${RUNNER_TEMP}/agenteam-codex-signing.keychain-db"
+          CERT_PATH="${RUNNER_TEMP}/agenteam-codex-signing.p12"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+
+          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+
+          echo "keychain_path=$KEYCHAIN_PATH" >> "$GITHUB_OUTPUT"
+          echo "keychain_configured=true" >> "$GITHUB_OUTPUT"
+          echo "Ephemeral macOS signing keychain ready."
       - name: Package and sign Managed Codex (macOS)
         env:
           CODEX_VERSION: ${{ needs.resolve.outputs.codex_version }}
@@ -125,14 +163,28 @@ jobs:
           AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY: ${{ secrets.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY }}
           AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          KEYCHAIN_CONFIGURED: ${{ steps.macos_keychain.outputs.keychain_configured }}
+          ALLOW_UNSIGNED_HELPERS: ${{ inputs.allow_unsigned_macos_helpers }}
         run: |
-          set -eu
+          set -euo pipefail
           test -n "$AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY"
           AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD="${AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD:-}"
           AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD="${AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD#"${AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD%%[!$'\r\n']*}"}"
           AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD="${AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD%"${AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD##*[!$'\r\n']}"}"
           export AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD
-          node scripts/package-managed-codex-runtime.mjs --codex-version "$CODEX_VERSION" --platforms "$TARGET_PLATFORMS" --out dist/managed-codex
+
+          EXTRA_ARGS=()
+          if [ "$KEYCHAIN_CONFIGURED" != "true" ] || [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            if [ "$ALLOW_UNSIGNED_HELPERS" = "true" ]; then
+              echo "Apple signing certificate not configured and allow_unsigned_macos_helpers=true; passing --allow-unsigned."
+              EXTRA_ARGS+=(--allow-unsigned)
+            else
+              echo "Apple Developer ID signing certificate secrets (APPLE_CERTIFICATE_BASE64 / APPLE_CERTIFICATE_PASSWORD / APPLE_SIGNING_IDENTITY) are not configured; skipping helper codesign with --allow-unsigned only when allow_unsigned_macos_helpers=true." >&2
+              exit 1
+            fi
+          fi
+
+          node scripts/package-managed-codex-runtime.mjs --codex-version "$CODEX_VERSION" --platforms "$TARGET_PLATFORMS" --out dist/managed-codex "${EXTRA_ARGS[@]}"
       - name: Upload to Cloudflare R2 and verify public CDN + Ed25519 signature
         env:
           CODEX_VERSION: ${{ needs.resolve.outputs.codex_version }}
@@ -142,5 +194,12 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
         run: |
-          set -eu
+          set -euo pipefail
           node scripts/publish-r2-managed-codex.mjs dist/managed-codex --codex-version "$CODEX_VERSION" --platforms "$TARGET_PLATFORMS"
+      - name: Clean up ephemeral macOS signing keychain
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/agenteam-codex-signing.p12"
+          if [ -f "${RUNNER_TEMP}/agenteam-codex-signing.keychain-db" ]; then
+            security delete-keychain "${RUNNER_TEMP}/agenteam-codex-signing.keychain-db" || true
+          fi

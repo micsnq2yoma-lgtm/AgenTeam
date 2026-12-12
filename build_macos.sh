@@ -9,6 +9,48 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VERSION=$(grep '"version"' "${PROJECT_DIR}/src-tauri/tauri.conf.json" | head -1 | sed 's/.*"version": "\([^"]*\)".*/\1/')
 TAURI_CONF="${PROJECT_DIR}/src-tauri/tauri.conf.json"
 ENV_FILE="${PROJECT_DIR}/.env"
+SIDECAR_ENTITLEMENTS="${PROJECT_DIR}/src-tauri/Entitlements.sidecar.plist"
+
+# 非交互 CI 模式 & CLI 参数解析（兼容本地手动交互执行）
+CI_MODE=false
+if [[ "${CI:-}" == "true" || "${CI:-}" == "1" ]]; then
+    CI_MODE=true
+fi
+CLI_TARGET="${MACOS_BUILD_TARGET:-}"
+ALLOW_MISSING_UPDATER_KEY=false
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --ci)
+            CI_MODE=true
+            shift
+            ;;
+        --target)
+            if [[ $# -lt 2 ]]; then
+                echo "错误: --target 需要参数 (aarch64-apple-darwin | x86_64-apple-darwin | both)" >&2
+                exit 1
+            fi
+            CLI_TARGET="$2"
+            shift 2
+            ;;
+        --target=*)
+            CLI_TARGET="${1#*=}"
+            shift
+            ;;
+        --allow-missing-updater-key)
+            ALLOW_MISSING_UPDATER_KEY=true
+            shift
+            ;;
+        -h|--help)
+            echo "用法: ./build_macos.sh [--ci] [--target <aarch64-apple-darwin|x86_64-apple-darwin|both>] [--allow-missing-updater-key]"
+            exit 0
+            ;;
+        *)
+            echo "错误: 未知参数: $1" >&2
+            exit 1
+            ;;
+    esac
+done
 
 # 颜色输出
 RED='\033[0;31m'
@@ -38,6 +80,10 @@ if [ "$PKG_VERSION" != "$TAURI_VERSION" ] || [ "$PKG_VERSION" != "$CARGO_VERSION
     echo -e "  tauri.conf.json:   ${CYAN}${TAURI_VERSION}${NC}"
     echo -e "  Cargo.toml:        ${CYAN}${CARGO_VERSION}${NC}"
     echo ""
+    if [ "$CI_MODE" = true ]; then
+        echo -e "${RED}✗ CI 模式下禁止版本号不一致，请先运行 node scripts/sync-version.js 对齐版本${NC}"
+        exit 1
+    fi
     read -p "是否同步版本号到 ${PKG_VERSION}? (y/N) " -n 1 -r
     echo ""
     if [[ $REPLY =~ ^[Yy]$ ]]; then
@@ -56,8 +102,10 @@ if [ -f "$ENV_FILE" ]; then
     source "$ENV_FILE"
     set +a
     echo -e "${GREEN}✓ 已加载 .env${NC}"
-else
-    echo -e "${RED}错误: .env 文件不存在!${NC}"
+elif [ "$CI_MODE" = true ]; then
+    echo -e "${GREEN}✓ CI 模式：使用当前环境变量中的签名配置${NC}"
+elif [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+    echo -e "${RED}错误: .env 文件不存在且未设置 APPLE_SIGNING_IDENTITY!${NC}"
     echo "请创建 .env 文件并配置以下变量:"
     echo "  APPLE_SIGNING_IDENTITY"
     echo "  APPLE_TEAM_ID"
@@ -68,12 +116,12 @@ else
 fi
 
 # 验证签名环境变量
-if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
     echo -e "${RED}错误: APPLE_SIGNING_IDENTITY 未设置!${NC}"
     exit 1
 fi
 
-if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
     echo -e "${YELLOW}╔═══════════════════════════════════════════════════════════╗${NC}"
     echo -e "${YELLOW}║ 警告: TAURI_SIGNING_PRIVATE_KEY 未设置                     ║${NC}"
     echo -e "${YELLOW}║ 自动更新功能将不可用!                                      ║${NC}"
@@ -83,11 +131,20 @@ if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
     echo -e "${YELLOW}║   TAURI_SIGNING_PRIVATE_KEY_PASSWORD=<密码>                ║${NC}"
     echo -e "${YELLOW}╚═══════════════════════════════════════════════════════════╝${NC}"
     echo ""
-    read -p "是否继续构建? (Y/n) " -n 1 -r
-    echo ""
-    if [[ $REPLY =~ ^[Nn]$ ]]; then
-        echo -e "${RED}构建已取消${NC}"
-        exit 1
+    if [ "$CI_MODE" = true ]; then
+        if [ "$ALLOW_MISSING_UPDATER_KEY" = true ]; then
+            echo -e "${YELLOW}⚠ CI 模式已指定 --allow-missing-updater-key，继续构建（无 .app.tar.gz.sig）${NC}"
+        else
+            echo -e "${RED}✗ CI 模式下必须设置 TAURI_SIGNING_PRIVATE_KEY（或显式传 --allow-missing-updater-key）${NC}"
+            exit 1
+        fi
+    else
+        read -p "是否继续构建? (Y/n) " -n 1 -r
+        echo ""
+        if [[ $REPLY =~ ^[Nn]$ ]]; then
+            echo -e "${RED}构建已取消${NC}"
+            exit 1
+        fi
     fi
 else
     echo -e "  ${GREEN}✓ Tauri 签名私钥已配置${NC}"
@@ -99,41 +156,70 @@ echo ""
 # ========================================
 # 清理残留进程
 # ========================================
-echo -e "${BLUE}[准备] 清理残留进程...${NC}"
-pkill -f "node.*src/server/index.ts" 2>/dev/null || true
-pkill -f "node.*server-dist.js" 2>/dev/null || true
-pkill -f "AgenTeam.app" 2>/dev/null || true
-sleep 1
-echo -e "${GREEN}✓ 进程已清理${NC}"
-echo ""
+if [ "$CI_MODE" = true ]; then
+    echo -e "${BLUE}[准备] CI 临时环境，跳过 pkill 残留进程清理${NC}"
+    echo ""
+else
+    echo -e "${BLUE}[准备] 清理残留进程...${NC}"
+    pkill -f "node.*src/server/index.ts" 2>/dev/null || true
+    pkill -f "node.*server-dist.js" 2>/dev/null || true
+    pkill -f "AgenTeam.app" 2>/dev/null || true
+    sleep 1
+    echo -e "${GREEN}✓ 进程已清理${NC}"
+    echo ""
+fi
 
 # 架构选择
-echo -e "${YELLOW}请选择目标架构:${NC}"
-echo "  1) ARM (Apple Silicon M1/M2) [默认]"
-echo "  2) Intel (x86_64)"
-echo "  3) Both (同时构建两个版本)"
-echo ""
-read -p "请输入选项 (1/2/3) [1]: " -r ARCH_CHOICE
-ARCH_CHOICE=${ARCH_CHOICE:-1}
+if [ -n "$CLI_TARGET" ]; then
+    case "$CLI_TARGET" in
+        aarch64-apple-darwin|arm64|1)
+            BUILD_TARGETS=("aarch64-apple-darwin")
+            echo -e "${GREEN}✓ 将构建 ARM 版本 (aarch64-apple-darwin)${NC}"
+            ;;
+        x86_64-apple-darwin|x64|intel|2)
+            BUILD_TARGETS=("x86_64-apple-darwin")
+            echo -e "${GREEN}✓ 将构建 Intel 版本 (x86_64-apple-darwin)${NC}"
+            ;;
+        both|all|3)
+            BUILD_TARGETS=("aarch64-apple-darwin" "x86_64-apple-darwin")
+            echo -e "${GREEN}✓ 将构建 ARM 和 Intel 两个版本${NC}"
+            ;;
+        *)
+            echo -e "${RED}✗ 不支持的 --target 值: ${CLI_TARGET}${NC}"
+            exit 1
+            ;;
+    esac
+elif [ "$CI_MODE" = true ]; then
+    BUILD_TARGETS=("aarch64-apple-darwin")
+    echo -e "${GREEN}✓ CI 模式默认构建 ARM 单架构版本 (aarch64-apple-darwin)${NC}"
+else
+    echo -e "${YELLOW}请选择目标架构:${NC}"
+    echo "  1) ARM (Apple Silicon M1/M2) [默认]"
+    echo "  2) Intel (x86_64)"
+    echo "  3) Both (同时构建两个版本)"
+    echo ""
+    read -p "请输入选项 (1/2/3) [1]: " -r ARCH_CHOICE
+    ARCH_CHOICE=${ARCH_CHOICE:-1}
 
-case $ARCH_CHOICE in
-    1)
-        BUILD_TARGETS=("aarch64-apple-darwin")
-        echo -e "${GREEN}✓ 将构建 ARM 版本${NC}"
-        ;;
-    2)
-        BUILD_TARGETS=("x86_64-apple-darwin")
-        echo -e "${GREEN}✓ 将构建 Intel 版本${NC}"
-        ;;
-    3)
-        BUILD_TARGETS=("aarch64-apple-darwin" "x86_64-apple-darwin")
-        echo -e "${GREEN}✓ 将构建 ARM 和 Intel 两个版本${NC}"
-        ;;
-    *)
-        BUILD_TARGETS=("aarch64-apple-darwin")
-        echo -e "${GREEN}✓ 将构建 ARM 版本 (默认)${NC}"
-        ;;
-esac
+    case $ARCH_CHOICE in
+        1)
+            BUILD_TARGETS=("aarch64-apple-darwin")
+            echo -e "${GREEN}✓ 将构建 ARM 版本${NC}"
+            ;;
+        2)
+            BUILD_TARGETS=("x86_64-apple-darwin")
+            echo -e "${GREEN}✓ 将构建 Intel 版本${NC}"
+            ;;
+        3)
+            BUILD_TARGETS=("aarch64-apple-darwin" "x86_64-apple-darwin")
+            echo -e "${GREEN}✓ 将构建 ARM 和 Intel 两个版本${NC}"
+            ;;
+        *)
+            BUILD_TARGETS=("aarch64-apple-darwin")
+            echo -e "${GREEN}✓ 将构建 ARM 版本 (默认)${NC}"
+            ;;
+    esac
+fi
 echo ""
 
 # 检查依赖
@@ -436,12 +522,12 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
     fi
     echo -e "    ${GREEN}✓ tsx-runtime esbuild 签名完成 (${TSX_SIGNED_COUNT} 个)${NC}"
 
-    # 签名 Node.js 二进制 (TCC / notarization 需要统一签名)
+    # 签名 Node.js 二进制 (TCC / notarization 需要统一签名；使用 JS Sidecar 专属 entitlements)
     NODE_BINARY="${NODEJS_DIR}/bin/node"
     if [ -f "$NODE_BINARY" ]; then
         xattr -d com.apple.quarantine "$NODE_BINARY" 2>/dev/null || true
         if codesign --force --options runtime --timestamp \
-            --entitlements "${PROJECT_DIR}/src-tauri/Entitlements.plist" \
+            --entitlements "$SIDECAR_ENTITLEMENTS" \
             --sign "$APPLE_SIGNING_IDENTITY" "$NODE_BINARY"; then
             echo -e "    ${GREEN}✓ node (${NODE_TARGET_ARCH}) 签名成功${NC}"
         else
@@ -453,7 +539,7 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
     # ---- 拷贝并签名 Claude Agent SDK native binary ----
     # SDK 0.2.113+ 通过 per-platform optional deps 分发 `bun build --compile` 产物。
     # 每个 target 架构拷对应的 binary；binary 内嵌 Bun runtime，需 allow-jit entitlements
-    # （与 Node 一致，已在 Entitlements.plist 声明）。
+    # （与 Node 一致，已在 Entitlements.sidecar.plist 声明）。
     if [[ "$NODE_TARGET_ARCH" == "arm64" ]]; then
         SDK_ARCH="arm64"
         SDK_TRIPLE="darwin-arm64"
@@ -474,7 +560,7 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
         exit 1
     fi
     if codesign --force --options runtime --timestamp \
-        --entitlements "${PROJECT_DIR}/src-tauri/Entitlements.plist" \
+        --entitlements "$SIDECAR_ENTITLEMENTS" \
         --sign "$APPLE_SIGNING_IDENTITY" "$CLAUDE_DEST"; then
         echo -e "    ${GREEN}✓ claude (${SDK_TRIPLE}) 签名成功${NC}"
     else
@@ -484,7 +570,7 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
 
     echo -e "  ${CYAN}准备离线文档处理资源 (${TARGET})...${NC}"
     node "${PROJECT_DIR}/scripts/prepare-native-inference.mjs" "$TARGET"
-    node "${PROJECT_DIR}/scripts/prepare-cuse-bundle.mjs" "$TARGET"
+    node "${PROJECT_DIR}/scripts/prepare-cuse-bundle.mjs" "$TARGET" --locked
     codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "${PROJECT_DIR}/bundled-skills/cuse/scripts/cuse"
 
     echo -e "  ${CYAN}Apple 公证上传：关闭 S3 加速${NC}"
@@ -500,32 +586,30 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
     echo -e "${GREEN}✓ $TARGET 构建完成${NC}"
 done
 
-# 产物已在各自 target 构建时复制完毕。收尾时一起恢复主机架构的
-# Node 和业务 bundle，避免本地启动混用最后一个 target 的资源。
-# 这里不修改已打包的产物。
+# 产物已在各自 target 构建时复制完毕。本地模式下恢复主机架构的
+# Node 和业务 bundle，避免本地启动混用最后一个 target 的资源；CI 临时机跳过。
 if [[ "$(uname -m)" == "arm64" ]]; then
     HOST_NODE_TARGET_ARCH="arm64"
 else
     HOST_NODE_TARGET_ARCH="x64"
 fi
-echo ""
-echo -e "${CYAN}恢复本地运行资源到当前主机架构 (${HOST_NODE_TARGET_ARCH})...${NC}"
-"${PROJECT_DIR}/scripts/download_nodejs.sh" --target "$HOST_NODE_TARGET_ARCH"
-npm run build:assets
-node "${PROJECT_DIR}/scripts/prepare-cliproxy.mjs" "darwin-${HOST_NODE_TARGET_ARCH}"
+if [ "${CI_MODE:-false}" != true ]; then
+    echo ""
+    echo -e "${CYAN}恢复本地运行资源到当前主机架构 (${HOST_NODE_TARGET_ARCH})...${NC}"
+    "${PROJECT_DIR}/scripts/download_nodejs.sh" --target "$HOST_NODE_TARGET_ARCH"
+    npm run build:assets
+    node "${PROJECT_DIR}/scripts/prepare-cliproxy.mjs" "darwin-${HOST_NODE_TARGET_ARCH}"
+fi
 
 echo ""
 
 # 检查输出
 BUNDLE_DIR="${PROJECT_DIR}/src-tauri/target"
 
-echo -e "${GREEN}═══════════════════════════════════════════════════════${NC}"
-echo -e "${GREEN}  🎉 签名版构建成功!${NC}"
-echo -e "${GREEN}═══════════════════════════════════════════════════════${NC}"
-echo ""
-
-# 显示构建产物
-UPDATER_READY=true
+# 显示并校验构建产物
+DMG_READY=true
+UPDATER_TAR_READY=true
+UPDATER_SIG_READY=true
 for TARGET in "${BUILD_TARGETS[@]}"; do
     TARGET_BUNDLE_DIR="${BUNDLE_DIR}/${TARGET}/release/bundle"
     DMG_PATH=$(find "${TARGET_BUNDLE_DIR}/dmg" -name "*.dmg" 2>/dev/null | head -1)
@@ -548,6 +632,7 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
         echo -e "    📦 DMG: $(basename "$DMG_PATH") (${DMG_SIZE})"
     else
         echo -e "    ${RED}✗${NC} DMG: 未找到"
+        DMG_READY=false
     fi
 
     # tar.gz (自动更新用)
@@ -555,8 +640,8 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
         TAR_SIZE=$(du -h "$TAR_GZ_PATH" | cut -f1)
         echo -e "    📄 tar.gz: $(basename "$TAR_GZ_PATH") (${TAR_SIZE})"
     else
-        echo -e "    ${YELLOW}⚠️${NC} tar.gz: 未找到"
-        UPDATER_READY=false
+        echo -e "    ${RED}✗${NC} tar.gz: 未找到"
+        UPDATER_TAR_READY=false
     fi
 
     # 签名文件 (自动更新验证用)
@@ -564,7 +649,7 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
         echo -e "    🔐 签名: $(basename "$SIG_PATH")"
     else
         echo -e "    ${YELLOW}⚠️${NC} 签名: 未找到 (自动更新将不可用)"
-        UPDATER_READY=false
+        UPDATER_SIG_READY=false
     fi
 
     if [ -n "$APP_PATH" ]; then
@@ -585,8 +670,35 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
     echo ""
 done
 
+if [ "$DMG_READY" != true ]; then
+    echo -e "${RED}✗ 错误: 缺少必要的 .dmg 安装包产物${NC}"
+    exit 1
+fi
+
+# 自动更新产物检查：缺失 .app.tar.gz 在 CI 模式下必须硬失败（防止静默产出残缺发布包）
+if [ "$UPDATER_TAR_READY" != true ]; then
+    if [ "$CI_MODE" = true ]; then
+        echo -e "${RED}✗ 错误: CI 模式下缺少 .app.tar.gz 自动更新包产物${NC}"
+        exit 1
+    else
+        echo -e "  ${YELLOW}⚠️  自动更新: 缺少 .app.tar.gz 更新归档${NC}"
+    fi
+fi
+
+if [ "$UPDATER_SIG_READY" != true ]; then
+    if [ "$CI_MODE" = true ] && [ "$ALLOW_MISSING_UPDATER_KEY" != true ]; then
+        echo -e "${RED}✗ 错误: CI 模式下缺少 .app.tar.gz.sig 签名产物${NC}"
+        exit 1
+    fi
+fi
+
+echo -e "${GREEN}═══════════════════════════════════════════════════════${NC}"
+echo -e "${GREEN}  🎉 签名版构建成功!${NC}"
+echo -e "${GREEN}═══════════════════════════════════════════════════════${NC}"
+echo ""
+
 # 自动更新状态总结
-if [ "$UPDATER_READY" = true ]; then
+if [ "$UPDATER_TAR_READY" = true ] && [ "$UPDATER_SIG_READY" = true ]; then
     echo -e "  ${GREEN}✅ 自动更新: 所有文件就绪${NC}"
 else
     echo -e "  ${YELLOW}⚠️  自动更新: 缺少必要文件 (tar.gz 或 .sig)${NC}"
@@ -602,11 +714,13 @@ echo -e "    ✅ CSP 安全策略"
 echo -e "    ✅ Release 优化"
 echo ""
 
-read -p "是否打开输出目录? (y/N) " -n 1 -r
-echo ""
-if [[ $REPLY =~ ^[Yy]$ ]]; then
-    FIRST_TARGET="${BUILD_TARGETS[0]}"
-    open "${BUNDLE_DIR}/${FIRST_TARGET}/release/bundle"
+if [ "$CI_MODE" = false ]; then
+    read -p "是否打开输出目录? (y/N) " -n 1 -r
+    echo ""
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+        FIRST_TARGET="${BUILD_TARGETS[0]}"
+        open "${BUNDLE_DIR}/${FIRST_TARGET}/release/bundle"
+    fi
 fi
 
 echo ""

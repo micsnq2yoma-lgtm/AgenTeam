@@ -1096,6 +1096,18 @@ fn get_update_target() -> &'static str {
     }
 }
 
+/// Resolve an updater endpoint URL for raw HTTP connectivity diagnostics.
+/// Static feeds (e.g. `releases/latest.json` on Windows, `releases/latest-macos.json`
+/// on macOS) pass through unchanged; Tauri placeholder templates are expanded if present
+/// so diagnostics never request a literal `{{arch}}` URL.
+fn resolve_diagnostic_endpoint_url(raw_url: &str, target: &str, current_version: &str) -> String {
+    let arch = target.rsplit_once('-').map_or(target, |(_, arch)| arch);
+    raw_url
+        .replace("{{target}}", target)
+        .replace("{{arch}}", arch)
+        .replace("{{current_version}}", current_version)
+}
+
 /// Command: Test HTTP connectivity to update server (diagnostic)
 /// This bypasses tauri-plugin-updater to test raw HTTP connectivity
 #[tauri::command]
@@ -1106,16 +1118,19 @@ pub async fn test_update_connectivity(app: AppHandle) -> Result<String, String> 
     }
     // Detect architecture
     let target = get_update_target();
+    let current_version = app.package_info().version.to_string();
 
-    let url = updater_setting(&app, "endpoints")?[0].as_str().ok_or("Missing update endpoint")?;
+    let raw_url = updater_setting(&app, "endpoints")?[0]
+        .as_str()
+        .ok_or("Missing update endpoint")?;
+    let url = resolve_diagnostic_endpoint_url(raw_url, target, &current_version);
     logger::info(
         &app,
         format!("[Updater] Testing HTTP connectivity to: {}", url),
     );
 
     // Build a reqwest client with user's proxy configuration. Updater talks
-    // to GitHub Releases — external host, system proxy wanted.
-    let current_version = app.package_info().version.to_string();
+    // to external CDN/Releases — external host, system proxy wanted.
     #[allow(clippy::disallowed_methods)]
     let builder = reqwest::Client::builder()
         .user_agent(format!("AgenTeam-Updater/{}", current_version))
@@ -1125,7 +1140,7 @@ pub async fn test_update_connectivity(app: AppHandle) -> Result<String, String> 
         .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
     // Make the request
-    let response = client.get(url).send().await.map_err(|e| {
+    let response = client.get(&url).send().await.map_err(|e| {
         let error_msg = format!(
             "HTTP request failed: {} (is_connect: {}, is_timeout: {}, is_request: {})",
             e,
@@ -1322,5 +1337,71 @@ mod tests {
         assert_eq!(stats.skipped_reparse_or_symlink, 1);
         assert!(std::fs::symlink_metadata(&link).is_ok());
         assert!(target.exists());
+    }
+
+    #[test]
+    fn resolves_static_and_templated_update_endpoints() {
+        assert_eq!(
+            resolve_diagnostic_endpoint_url(
+                "https://download.agenteamhub.com/releases/latest.json",
+                "windows-x86_64",
+                "0.8.11",
+            ),
+            "https://download.agenteamhub.com/releases/latest.json"
+        );
+        assert_eq!(
+            resolve_diagnostic_endpoint_url(
+                "https://download.agenteamhub.com/releases/latest-macos.json",
+                "darwin-aarch64",
+                "0.8.11",
+            ),
+            "https://download.agenteamhub.com/releases/latest-macos.json"
+        );
+        assert_eq!(
+            resolve_diagnostic_endpoint_url(
+                "https://download.agenteamhub.com/releases/{{target}}/{{arch}}/{{current_version}}.json",
+                "darwin-aarch64",
+                "0.8.11",
+            ),
+            "https://download.agenteamhub.com/releases/darwin-aarch64/aarch64/0.8.11.json"
+        );
+    }
+
+    #[test]
+    fn platform_tauri_configs_preserve_windows_feed_and_isolate_macos_feed() {
+        let base: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("valid tauri.conf.json");
+        let macos: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.macos.conf.json"))
+                .expect("valid tauri.macos.conf.json");
+
+        // Windows base config stays untouched (identifier + releases/latest.json).
+        assert_eq!(
+            base["identifier"].as_str(),
+            Some("io.github.micsnq2yoma-lgtm.agenteam")
+        );
+        assert_eq!(
+            base["bundle"]["macOS"]["minimumSystemVersion"].as_str(),
+            Some("13.5")
+        );
+        assert_eq!(
+            base["plugins"]["updater"]["endpoints"][0].as_str(),
+            Some("https://download.agenteamhub.com/releases/latest.json")
+        );
+
+        // macOS overlay overrides identifier & isolated static feed without template vars.
+        assert_eq!(macos["identifier"].as_str(), Some("com.agenteam.desktop"));
+        assert_eq!(
+            macos["bundle"]["macOS"]["minimumSystemVersion"].as_str(),
+            Some("13.5")
+        );
+        let macos_endpoint = macos["plugins"]["updater"]["endpoints"][0]
+            .as_str()
+            .expect("macOS updater endpoint");
+        assert_eq!(
+            macos_endpoint,
+            "https://download.agenteamhub.com/releases/latest-macos.json"
+        );
+        assert!(!macos_endpoint.contains("{{"));
     }
 }

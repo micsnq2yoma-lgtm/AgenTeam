@@ -70,7 +70,7 @@
       "infoplist/zh-Hans.lproj/InfoPlist.strings": "zh-Hans.lproj/InfoPlist.strings"
     },
     "macOS": {
-      "minimumSystemVersion": "13.0",
+      "minimumSystemVersion": "13.5",
       "entitlements": "Entitlements.plist",
       "exceptionDomain": "",
       "frameworks": [],
