@@ -12,8 +12,9 @@ import type { AsyncQuestionReply } from '../../shared/asyncUserQuestions';
  * - SSE connection
  */
 
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
+import type { TabStreamingStore } from './tabStreamingStore';
 
 import type { ImageAttachment } from '@/components/SimpleChatInput';
 import type { AgentStatusTodoSnapshot, Message } from '@/types/chat';
@@ -79,7 +80,13 @@ export interface TabState {
     // Chat state
     messages: Message[];           // Combined view (history + streaming) for backward compat
     historyMessages: Message[];    // Immutable during streaming — zero re-render for history
-    streamingMessage: Message | null;  // Only this updates during streaming
+    streamingMessage: Message | null;  // Only this updates during streaming (via external store)
+    /** Low-frequency streaming tail identity (null <-> id); safe to read without 30Hz re-renders. */
+    streamingMessageId?: string | null;
+    /** Per-Tab external streaming store for leaf-level subscriptions (ISS-016 P1-2). */
+    streamingStore?: TabStreamingStore | null;
+    /** On-demand authoritative combined messages (history + latest streaming) without subscribing to 30Hz deltas. */
+    getMessages?: () => Message[];
     // Pagination (session-load-time): initial load pulls the last N messages;
     // older pages load lazily as the user scrolls up.
     firstItemIndex: number;        // Absolute index of the first visible chat row in Virtuoso
@@ -261,6 +268,9 @@ const defaultContextValue: TabContextValue = {
     messages: [],
     historyMessages: [],
     streamingMessage: null,
+    streamingMessageId: null,
+    streamingStore: null,
+    getMessages: () => [],
     firstItemIndex: 0,
     olderPageFailed: false,
     hasMoreBefore: false,
@@ -360,17 +370,84 @@ export const TabApiContext = createContext<TabApiContextValue>(defaultApiContext
  */
 export const TabActiveContext = createContext<boolean>(false);
 
+// ─── TabStreamingStoreContext (isolated external store for ~30Hz streaming deltas) ───
+
+/**
+ * Stable reference to the per-Tab external streaming store (ISS-016 P1-2).
+ * Its identity never changes for the lifetime of a TabProvider, so providing
+ * it never triggers re-renders; only leaf components calling
+ * `useTabStreamingMessage()` re-render on 33ms text/thinking/tool updates.
+ */
+export const TabStreamingStoreContext = createContext<TabStreamingStore | null>(null);
+
+const noopSubscribe = () => () => {};
+const getNullStreamingMessage = (): Message | null => null;
+
 // ─── Hooks ───
 
 /**
- * Hook to access Tab state - throws if used outside TabProvider
+ * Access the per-Tab streaming store without subscribing to 33ms deltas.
+ */
+export function useTabStreamingStore(): TabStreamingStore | null {
+    return useContext(TabStreamingStoreContext);
+}
+
+/**
+ * Subscribe strictly to the Tab's high-frequency streamingMessage snapshots.
+ * Use in leaf components (e.g. the active streaming row in MessageList) so
+ * Chat.tsx stays at 0 commits/s during streaming.
+ */
+export function useTabStreamingMessage(): Message | null {
+    const store = useContext(TabStreamingStoreContext);
+    return useSyncExternalStore(
+        store ? store.subscribe : noopSubscribe,
+        store ? store.getSnapshot : getNullStreamingMessage,
+        store ? store.getSnapshot : getNullStreamingMessage,
+    );
+}
+
+/**
+ * Hook to access low-frequency Tab state WITHOUT subscribing to 33ms streaming deltas.
+ * Use this in heavy containers (like Chat.tsx) so streaming text/thinking/tool chunks
+ * cause 0 commits/s on the main tree. Throws if used outside TabProvider.
+ */
+export function useTabCoreState(): TabContextValue {
+    const context = useContext(TabContext);
+    if (!context.tabId) {
+        throw new Error('useTabCoreState must be used within a TabProvider');
+    }
+    return context;
+}
+
+/**
+ * Safe version of useTabCoreState - returns null if outside TabProvider.
+ */
+export function useTabCoreStateOptional(): TabContextValue | null {
+    const context = useContext(TabContext);
+    return context.tabId ? context : null;
+}
+
+/**
+ * Hook to access Tab state - throws if used outside TabProvider.
+ * Backward-compatible hook that combines low-frequency TabContext with live
+ * streamingMessage from TabStreamingStoreContext.
  */
 export function useTabState(): TabContextValue {
     const context = useContext(TabContext);
+    const store = useContext(TabStreamingStoreContext);
+    const liveStreaming = useTabStreamingMessage();
+    const combinedMessages = useMemo(
+        () => (store && liveStreaming ? [...context.historyMessages, liveStreaming] : context.messages),
+        [store, liveStreaming, context.historyMessages, context.messages],
+    );
+    const merged = useMemo(
+        () => (store ? { ...context, streamingMessage: liveStreaming, messages: combinedMessages } : context),
+        [store, context, liveStreaming, combinedMessages],
+    );
     if (!context.tabId) {
         throw new Error('useTabState must be used within a TabProvider');
     }
-    return context;
+    return merged;
 }
 
 /**
@@ -381,7 +458,17 @@ export function useTabState(): TabContextValue {
  */
 export function useTabStateOptional(): TabContextValue | null {
     const context = useContext(TabContext);
-    return context.tabId ? context : null;
+    const store = useContext(TabStreamingStoreContext);
+    const liveStreaming = useTabStreamingMessage();
+    const combinedMessages = useMemo(
+        () => (store && liveStreaming ? [...context.historyMessages, liveStreaming] : context.messages),
+        [store, liveStreaming, context.historyMessages, context.messages],
+    );
+    const merged = useMemo(
+        () => (store ? { ...context, streamingMessage: liveStreaming, messages: combinedMessages } : context),
+        [store, context, liveStreaming, combinedMessages],
+    );
+    return context.tabId ? merged : null;
 }
 
 /**

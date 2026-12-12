@@ -89,6 +89,7 @@ import {
   TabContext,
   TabApiContext,
   TabActiveContext,
+  TabStreamingStoreContext,
   type AdoptMigratedSessionOptions,
   type CurrentSessionRestoreResult,
   type LoadOlderMessagesOptions,
@@ -97,6 +98,7 @@ import {
   type TabContextValue,
   type TabApiContextValue,
 } from './TabContext';
+import { createTabStreamingStore } from './tabStreamingStore';
 import {
   appendUniqueMessageById,
   upsertMessageById,
@@ -184,6 +186,10 @@ import {
   setActiveCorrelation,
 } from '@/api/tauriClient';
 import { fetchJsonLargeValueRef } from '@/api/largeValueRef';
+import {
+  fetchColdHistoryPageFromGlobal,
+  probeColdHistoryFastPathEligible,
+} from './coldHistoryFastPath';
 import { resolveAttachmentUrl } from '@/utils/attachmentUrl';
 import {
   isResetSessionBirth,
@@ -777,6 +783,10 @@ interface TabProviderProps {
   /** Current App-shell title projection, used to preserve newer manual/AI titles during rollback. */
   sessionTitle?: string;
   sidecarConfigDisposition?: import("@/features/chat/tabContract").SidecarConfigDisposition;
+  /** True when opened via the cold history read-only Global Sidecar fast path (ISS-016 P1-1 / A1). */
+  coldReadOnly?: boolean;
+  /** Materialize the dedicated Session Sidecar on demand (e.g. first send in a cold read-only Tab). */
+  onEnsureSessionSidecar?: () => Promise<boolean>;
   /** Whether this Tab is currently visible — fed into TabActiveContext for useTabActive() consumers */
   isActive?: boolean;
   /** Callback when generating state changes (for close confirmation) */
@@ -1040,6 +1050,8 @@ export default function TabProvider({
   sessionId = null,
   sessionTitle,
   sidecarConfigDisposition = 'push',
+  coldReadOnly = false,
+  onEnsureSessionSidecar,
   isActive,
   onGeneratingChange,
   onSessionIdChange,
@@ -1217,22 +1229,41 @@ export default function TabProvider({
     },
     [setPendingDesktopMessages],
   );
-  const [streamingMessage, rawSetStreamingMessage] = useState<Message | null>(
+  // ISS-016 P1-2: High-frequency (~30Hz) streamingMessage updates live in a
+  // per-Tab external store rather than React state inside TabProvider.
+  // TabProvider only keeps the low-frequency `streamingMessageId` (null <-> id),
+  // so 33ms text/thinking/tool deltas trigger 0 TabProvider/TabContext/Chat commits.
+  const streamingStore = useMemo(
+    () => createTabStreamingStore({ initialActive: isActive ?? true }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one stable store per TabProvider instance
+    [],
+  );
+  useLayoutEffect(() => {
+    streamingStore.setActive(isActive ?? true);
+  }, [isActive, streamingStore]);
+  useEffect(() => () => streamingStore.dispose(), [streamingStore]);
+
+  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(
     null,
   );
   const streamingMessageRef = useRef<Message | null>(null);
 
-  // State and ref share one update entry, including terminal and steer drains.
+  // Store, low-frequency id state, and ref share one update entry, including terminal and steer drains.
   const setStreamingMessage = useCallback(
     (action: React.SetStateAction<Message | null>) => {
-      const next =
-        typeof action === 'function'
-          ? action(streamingMessageRef.current)
-          : action;
-        streamingMessageRef.current = next;
-      rawSetStreamingMessage(next);
+      const prev = streamingMessageRef.current;
+      const next = typeof action === 'function' ? action(prev) : action;
+      const prevStored = streamingStore.getLatest();
+      streamingMessageRef.current = next;
+      if (next === prevStored) return;
+      const prevId = prevStored?.id ?? null;
+      const nextId = next?.id ?? null;
+      streamingStore.setSnapshot(next);
+      if (prevId !== nextId) {
+        setStreamingMessageId(nextId);
+      }
     },
-    [],
+    [streamingStore],
   );
 
   const updateDisplayedMessages = useCallback(
@@ -1254,18 +1285,21 @@ export default function TabProvider({
   );
 
   // Mid-turn injection: user messages yielded to SDK during active streaming.
-  // Combined view for backward compat (used by Chat.tsx messagesRef, rewind, error handling)
   // Mid-turn injected user messages are inserted into historyMessages via the mid-turn break
   // mechanism (queue:started with midTurnBreak=true splits the streaming message).
   const displayedHistoryMessages = useMemo(
     () => projectOptimisticUserMessages(historyMessages, pendingDesktopMessages),
     [historyMessages, pendingDesktopMessages],
   );
-  const messages = useMemo<Message[]>(() => {
-    return streamingMessage
-      ? [...displayedHistoryMessages, streamingMessage]
-      : displayedHistoryMessages;
-  }, [displayedHistoryMessages, streamingMessage]);
+  const displayedHistoryMessagesRef = useRef(displayedHistoryMessages);
+  displayedHistoryMessagesRef.current = displayedHistoryMessages;
+
+  const getMessages = useCallback((): Message[] => {
+    const live = streamingMessageRef.current;
+    return live
+      ? [...displayedHistoryMessagesRef.current, live]
+      : displayedHistoryMessagesRef.current;
+  }, []);
 
   // Compat wrapper: setMessages operates on combined array, drains streaming into history.
   // Note: The functional-update path has side effects (clearing streamingMessage) inside
@@ -1280,16 +1314,18 @@ export default function TabProvider({
           : prevHistory;
         const next = action(combined);
         streamingMessageRef.current = null;
-        rawSetStreamingMessage(null);
+        streamingStore.setSnapshot(null);
+        setStreamingMessageId(null);
         return next;
       });
     } else {
       streamingMessageRef.current = null;
-      rawSetStreamingMessage(null);
+      streamingStore.setSnapshot(null);
+      setStreamingMessageId(null);
       setHistoryMessages(action);
     }
     },
-    [setHistoryMessages],
+    [setHistoryMessages, streamingStore],
   );
 
   const [backendIsLoading, setIsLoading] = useState(false);
@@ -1327,16 +1363,38 @@ export default function TabProvider({
     },
     [],
   );
+  const coldReadOnlyRef = useRef(coldReadOnly);
+  coldReadOnlyRef.current = coldReadOnly;
+  const onEnsureSessionSidecarRef = useRef(onEnsureSessionSidecar);
+  onEnsureSessionSidecarRef.current = onEnsureSessionSidecar;
+  const [coldReadOnlyPreviewSessionId, setColdReadOnlyPreviewSessionId] =
+    useState<string | null>(null);
+  const coldReadOnlyPreviewSessionIdRef = useRef<string | null>(null);
+  const coldReadOnlyTraceRef = useRef<string | null>(null);
+  const setColdReadOnlyPreview = useCallback((sid: string | null, trace?: string | null) => {
+    coldReadOnlyPreviewSessionIdRef.current = sid;
+    coldReadOnlyTraceRef.current = sid ? (trace ?? null) : null;
+    setColdReadOnlyPreviewSessionId(sid);
+  }, []);
+  const isColdReadOnlyPreview = Boolean(
+    coldReadOnlyPreviewSessionId &&
+      coldReadOnlyPreviewSessionId === currentSessionId,
+  );
   const isSessionLoading =
-    persistedRestoreLifecycle.phase === 'restoring' ||
-    persistedRestoreLifecycle.phase === 'failed';
+    !isColdReadOnlyPreview &&
+    (persistedRestoreLifecycle.phase === 'restoring' ||
+      persistedRestoreLifecycle.phase === 'failed');
   const sessionRestoreError =
     persistedRestoreLifecycle.phase === 'failed'
       ? persistedRestoreLifecycle.error
       : null;
   const sessionRestoreMode = persistedRestoreLifecycle.mode;
-  const historyTrace = persistedRestoreLifecycle.phase === 'ready'
-    ? `${tabId}-${persistedRestoreLifecycle.restoreToken}` : null;
+  const historyTrace =
+    persistedRestoreLifecycle.phase === 'ready'
+      ? `${tabId}-${persistedRestoreLifecycle.restoreToken}`
+      : isColdReadOnlyPreview
+        ? coldReadOnlyTraceRef.current
+        : null;
   // Pagination state for large sessions. firstItemIndex is Virtuoso's
   // mechanism for maintaining visible scroll position when items are
   // prepended — on prepend we decrement it by the number of added items.
@@ -6104,7 +6162,15 @@ export default function TabProvider({
   useEffect(() => {
     // Rust must finish Session birth/owner reconciliation before attachment.
     // A managed-provider discussion may still await its real metadata row.
-    if (!agentDir || !sessionId || (isPendingSessionId(sessionId) && sidecarConfigDisposition === 'pending')) return;
+    // Cold read-only history Tabs intentionally defer Session Sidecar spawn and
+    // SSE attachment until the user triggers a live action (ISS-016 P1-1 / A1).
+    if (
+      !agentDir ||
+      !sessionId ||
+      coldReadOnly ||
+      (isPendingSessionId(sessionId) && sidecarConfigDisposition === 'pending')
+    )
+      return;
 
     const connectedSessionId = attachedSseSessionIdRef.current;
     const hasActiveSubscription = sseRef.current?.isActive() ?? false;
@@ -6166,7 +6232,7 @@ export default function TabProvider({
     return () => {
       cancelled = true;
     };
-  }, [agentDir, sessionId, tabId, connectSse, sidecarConfigDisposition, updateConnection]);
+  }, [agentDir, sessionId, tabId, connectSse, sidecarConfigDisposition, coldReadOnly, updateConnection]);
 
   // Cleanup on unmount - disconnect SSE and clear pending timers
   // NOTE: Sidecar lifecycle is now managed by App.tsx performCloseTab(),
@@ -6279,8 +6345,22 @@ export default function TabProvider({
       const trimmed = text.trim();
       if (sidecarConfigDisposition === 'pending' && (!currentSessionIdRef.current || isPendingSessionId(currentSessionIdRef.current))) return false;
       if (!trimmed && (!images || images.length === 0)) return false;
-      if (isRestoreActionBlocked(persistedRestoreLifecycleRef.current.phase))
+      const isColdPreviewReadyForSend =
+        Boolean(currentSessionIdRef.current) &&
+        coldReadOnlyPreviewSessionIdRef.current === currentSessionIdRef.current;
+      if (
+        isRestoreActionBlocked(persistedRestoreLifecycleRef.current.phase) &&
+        !isColdPreviewReadyForSend
+      )
         return false;
+      if (
+        coldReadOnlyRef.current &&
+        !connectedRef.current &&
+        onEnsureSessionSidecarRef.current
+      ) {
+        const materialized = await onEnsureSessionSidecarRef.current();
+        if (!materialized || !isMountedRef.current) return false;
+      }
       const visibleQueueText = queueDisplayText(trimmed);
 
       // Detect skill/slash command: /command at start of message (for analytics)
@@ -6737,6 +6817,233 @@ export default function TabProvider({
 
   useEffect(() => () => clearHistoryPrefetch(), [clearHistoryPrefetch]);
 
+  // ─── Cold-history read-only fast path (ISS-016 P1-1 / A1) ───
+  // When a persisted Session currently has NO active Session Sidecar, read its
+  // initial tail page directly from the already-warm Global Node Sidecar so the
+  // first screen paints in <150ms without blocking on Session Sidecar boot.
+  // Active Sessions (hasSessionSidecar === true) NEVER enter this path and keep
+  // using Session Sidecar overlay + liveRevisionFence.
+  type ColdHistoryPreviewRequest = {
+    sessionId: string;
+    controller: AbortController;
+  };
+  const coldHistoryPreviewRequestRef =
+    useRef<ColdHistoryPreviewRequest | null>(null);
+  const coldHistoryPreviewSeqRef = useRef(0);
+
+  const clearColdHistoryPreview = useCallback(
+    (keepSessionId?: string | null) => {
+      const req = coldHistoryPreviewRequestRef.current;
+      if (req && (!keepSessionId || req.sessionId !== keepSessionId)) {
+        coldHistoryPreviewRequestRef.current = null;
+        req.controller.abort();
+      }
+      if (
+        coldReadOnlyPreviewSessionIdRef.current &&
+        (!keepSessionId ||
+          coldReadOnlyPreviewSessionIdRef.current !== keepSessionId)
+      ) {
+        setColdReadOnlyPreview(null);
+      }
+    },
+    [setColdReadOnlyPreview],
+  );
+
+  useEffect(
+    () => () => clearColdHistoryPreview(),
+    [clearColdHistoryPreview],
+  );
+
+  const armSseAttachFallbackRef = useRef<(target: string) => void>(() => {});
+  const startColdHistoryFastPathOrPrefetch = useCallback(
+    (targetSessionId: string) => {
+      if (!coldReadOnlyRef.current && !isTauri()) {
+        startHistoryPrefetch(targetSessionId);
+        armSseAttachFallbackRef.current(targetSessionId);
+        return;
+      }
+      if (
+        coldHistoryPreviewRequestRef.current?.sessionId === targetSessionId ||
+        coldReadOnlyPreviewSessionIdRef.current === targetSessionId
+      ) {
+        return;
+      }
+      const controller = new AbortController();
+      const request: ColdHistoryPreviewRequest = {
+        sessionId: targetSessionId,
+        controller,
+      };
+      coldHistoryPreviewRequestRef.current = request;
+
+      const isStillCurrentColdPreview = (): boolean =>
+        isMountedRef.current &&
+        coldHistoryPreviewRequestRef.current === request &&
+        !controller.signal.aborted &&
+        currentSessionIdRef.current === targetSessionId &&
+        !(
+          persistedRestoreLifecycleRef.current.sessionId === targetSessionId &&
+          persistedRestoreLifecycleRef.current.phase === 'ready'
+        );
+
+      const fallbackToSessionSidecar = () => {
+        if (
+          !isMountedRef.current ||
+          controller.signal.aborted ||
+          currentSessionIdRef.current !== targetSessionId
+        ) {
+          return;
+        }
+        if (coldReadOnlyRef.current) {
+          // Cold-opened Tab could not read from Global Sidecar; materialize
+          // dedicated Session Sidecar so normal SSE + REST restore takes over.
+          void onEnsureSessionSidecarRef.current?.();
+          return;
+        }
+        startHistoryPrefetch(targetSessionId);
+        armSseAttachFallbackRef.current(targetSessionId);
+      };
+
+      void (async () => {
+        const eligible = coldReadOnlyRef.current
+          ? true
+          : await probeColdHistoryFastPathEligible(targetSessionId);
+        if (!isStillCurrentColdPreview()) return;
+        if (!eligible) {
+          // Active Session Sidecar exists (or non-Tauri): strictly stay on
+          // Session Sidecar overlay + liveRevisionFence path.
+          if (coldHistoryPreviewRequestRef.current === request) {
+            coldHistoryPreviewRequestRef.current = null;
+          }
+          fallbackToSessionSidecar();
+          return;
+        }
+
+        const historyTrace = `${tabId}-cold-${++coldHistoryPreviewSeqRef.current}`;
+        perfMark('history_page_requested', {
+          tabId,
+          sessionId: targetSessionId,
+          requestId: historyTrace,
+          source: 'global',
+        });
+
+        try {
+          const response =
+            await fetchColdHistoryPageFromGlobal<PersistedHistoryResponse>({
+              tabId,
+              sessionId: targetSessionId,
+              path: `/sessions/${encodeURIComponent(targetSessionId)}?limit=${INITIAL_PAGE_SIZE}&historyTrace=${encodeURIComponent(historyTrace)}`,
+              headers: tabCorrelationHeaders(tabId, targetSessionId),
+              historyTrace,
+              signal: controller.signal,
+              parseResponse: handleApiResponse,
+            });
+          if (!isStillCurrentColdPreview()) return;
+          // If SSE connected while the Global read was in flight, let the
+          // authoritative Session Sidecar restore own the commit.
+          if (
+            connectedRef.current &&
+            attachedSseSessionIdRef.current === targetSessionId
+          ) {
+            return;
+          }
+          if (!response.success || !response.session) {
+            fallbackToSessionSidecar();
+            return;
+          }
+
+          const loadedMessages = response.session.messages.map(
+            wireSessionMessageToMessage,
+          );
+          transcriptSessionIdRef.current =
+            response.session.transcriptFormat === 2 ? targetSessionId : null;
+          consumeTranscriptSaveStatus(response.session.transcriptSaveStatus);
+
+          setFirstItemIndex(PAGINATION_START_INDEX);
+          const nextHasMore = response.session.hasMoreBefore ?? false;
+          setHasMoreBefore(nextHasMore);
+          hasMoreBeforeRef.current = nextHasMore;
+          discardOlderRequest();
+
+          seenIdsRef.current.clear();
+          for (const message of loadedMessages) {
+            seenIdsRef.current.add(message.id);
+          }
+          historyMessagesRef.current = loadedMessages;
+          setHistoryMessages(loadedMessages);
+
+          const loadedRuntime = response.session.runtime || 'builtin';
+          setSessionRuntime(loadedRuntime);
+          setSessionRuntimeSource(
+            runtimeSourceForRuntimeType(
+              normalizeRuntime(loadedRuntime),
+              response.session.runtimeSource,
+            ) ?? null,
+          );
+          setSessionRuntimeSessionId(targetSessionId);
+
+          const { messages: _metaMessages, ...metaOnly } =
+            response.session as SessionMetadata & { messages?: unknown };
+          void _metaMessages;
+          setSessionMeta(metaOnly as SessionMetadata);
+
+          const restoredTitle = getSessionDisplayText(response.session);
+          currentSessionTitleRef.current = restoredTitle;
+          onTitleChangeRef.current?.(restoredTitle);
+
+          const persistedUsage = response.session.lastContextUsage ?? null;
+          const seedDecision = decidePersistedContextUsageSeed({
+            snapshotSource: persistedUsage?.source,
+            seedRuntime: loadedRuntime,
+            targetSessionId,
+            liveSessionId: liveContextUsageSessionIdRef.current,
+          });
+          if (seedDecision === 'seed') {
+            setContextUsage(persistedUsage);
+          } else if (seedDecision === 'clear') {
+            liveContextUsageSessionIdRef.current = null;
+            setContextUsage(null);
+          }
+
+          currentSessionIdRef.current = targetSessionId;
+          setCurrentSessionId(targetSessionId);
+          setColdReadOnlyPreview(targetSessionId, historyTrace);
+          perfMark('cold_history_preview_committed', {
+            tabId,
+            sessionId: targetSessionId,
+            requestId: historyTrace,
+            count: loadedMessages.length,
+          });
+
+          if (!coldReadOnlyRef.current) {
+            // Non-coldReadOnly caller (e.g. startup restore) is still booting
+            // the Session Sidecar in the background; keep the fallback armed
+            // until SSE attaches and reconciles liveRevisionFence.
+            armSseAttachFallbackRef.current(targetSessionId);
+          }
+        } catch (error) {
+          if (error instanceof Error && error.name === 'AbortError') return;
+          console.warn(
+            `[TabProvider ${tabId}] Cold Global history fast path failed for ${targetSessionId}, falling back:`,
+            error,
+          );
+          fallbackToSessionSidecar();
+        } finally {
+          if (coldHistoryPreviewRequestRef.current === request) {
+            coldHistoryPreviewRequestRef.current = null;
+          }
+        }
+      })();
+    },
+    [
+      tabId,
+      startHistoryPrefetch,
+      consumeTranscriptSaveStatus,
+      discardOlderRequest,
+      setHistoryMessages,
+      setColdReadOnlyPreview,
+    ],
+  );
+
   // Read and project the current Tab's persisted Session. This internal
   // function accepts an explicit target only so fence-driven recovery can
   // retain its captured identity; the public context exposes current-Session
@@ -7057,6 +7364,7 @@ export default function TabProvider({
         }
 
         liveRevisionFenceRef.current = restoreCompletion.fence;
+        setColdReadOnlyPreview(null);
         publishPersistedRestoreLifecycle({
           phase: 'ready',
           mode: restoreMode,
@@ -7118,9 +7426,19 @@ export default function TabProvider({
       }
       const sid = currentSessionIdRef.current;
       const oldest = historyMessagesRef.current[0];
-      if (!sid || !oldest || !hasMoreBeforeRef.current || liveRevisionFenceRef.current.restoring) return;
+      const isColdReadOnlyPaging =
+        !connectedRef.current &&
+        Boolean(sid) &&
+        coldReadOnlyPreviewSessionIdRef.current === sid;
+      if (
+        !sid ||
+        !oldest ||
+        !hasMoreBeforeRef.current ||
+        (liveRevisionFenceRef.current.restoring && !isColdReadOnlyPaging)
+      )
+        return;
       const speculative = options?.action === 'prefetch';
-      const v2 = transcriptSessionIdRef.current === sid;
+      const v2 = transcriptSessionIdRef.current === sid && !isColdReadOnlyPaging;
       if ((speculative && !v2) || (v2 && !connectedRef.current)) return;
       const token = liveRevisionFenceRef.current.restoreToken;
       const generation = sseRef.current?.getConnectionGeneration() ?? 0;
@@ -7134,14 +7452,39 @@ export default function TabProvider({
       if (!request) {
         const controller = new AbortController();
         const page = v2 ? new TranscriptPage(sid, token, generation) : null;
-        request = { before: oldest.id, sessionId: sid, token, generation, controller, page, adopting: false,
-          response: apiGetJson(`/sessions/${encodeURIComponent(sid)}?limit=${OLDER_PAGE_SIZE}&before=${encodeURIComponent(oldest.id)}`,
-            { signal: controller.signal }) };
+        const olderPath = `/sessions/${encodeURIComponent(sid)}?limit=${OLDER_PAGE_SIZE}&before=${encodeURIComponent(oldest.id)}`;
+        request = {
+          before: oldest.id,
+          sessionId: sid,
+          token,
+          generation,
+          controller,
+          page,
+          adopting: false,
+          response: isColdReadOnlyPaging
+            ? fetchColdHistoryPageFromGlobal<PersistedHistoryResponse>({
+                tabId,
+                sessionId: sid,
+                path: olderPath,
+                headers: tabCorrelationHeaders(tabId, sid),
+                signal: controller.signal,
+                parseResponse: handleApiResponse,
+              })
+            : apiGetJson<PersistedHistoryResponse>(olderPath, {
+                signal: controller.signal,
+              }),
+        };
         olderRequest.current = request;
       }
-      const current = () => (!v2 || connectedRef.current) && olderRequest.current === request && currentSessionIdRef.current === sid &&
-        historyMessagesRef.current[0]?.id === oldest.id && liveRevisionFenceRef.current.restoreToken === token &&
-        !liveRevisionFenceRef.current.restoring && (sseRef.current?.getConnectionGeneration() ?? 0) === generation;
+      const current = () =>
+        (!v2 || connectedRef.current) &&
+        olderRequest.current === request &&
+        currentSessionIdRef.current === sid &&
+        historyMessagesRef.current[0]?.id === oldest.id &&
+        liveRevisionFenceRef.current.restoreToken === token &&
+        (!liveRevisionFenceRef.current.restoring ||
+          coldReadOnlyPreviewSessionIdRef.current === sid) &&
+        (sseRef.current?.getConnectionGeneration() ?? 0) === generation;
       if (speculative) {
         try {
           if (!(await request.response).success && !request.adopting && current()) discardOlderRequest();
@@ -7360,6 +7703,7 @@ export default function TabProvider({
     },
     [tabId, clearSseAttachFallback],
   );
+  armSseAttachFallbackRef.current = armSseAttachFallback;
   useEffect(() => clearSseAttachFallback, [clearSseAttachFallback]);
 
   useEffect(() => {
@@ -7388,6 +7732,7 @@ export default function TabProvider({
     // keep the in-flight prefetch when the effect re-runs for the same id
     // (isConnected flips false→true).
     clearHistoryPrefetch(sessionId);
+    clearColdHistoryPreview(sessionId);
 
     if (!sessionId || isPendingSession) return;
 
@@ -7413,10 +7758,11 @@ export default function TabProvider({
     if (activeRestoreRequestRef.current?.sessionId === sessionId) return;
 
     if (!isConnected || attachedSseSessionIdRef.current !== sessionId) {
-      // Fetch the snapshot now, in parallel with the SSE handshake. It is only
-      // committed by restorePersistedSession after attach + fence validation.
-      startHistoryPrefetch(sessionId);
-      armSseAttachFallback(sessionId);
+      // ISS-016 P1-1 (A1): Probe whether this Session is cold (no active
+      // Session Sidecar). Cold Sessions paint their initial tail page via the
+      // warm Global Node Sidecar in <150ms; active Sessions immediately take
+      // the existing Session Sidecar prefetch + SSE attach + fence path.
+      startColdHistoryFastPathOrPrefetch(sessionId);
       return;
     }
 
@@ -7434,8 +7780,9 @@ export default function TabProvider({
     restorePersistedSession,
     armSseAttachFallback,
     clearSseAttachFallback,
-    startHistoryPrefetch,
+    startColdHistoryFastPathOrPrefetch,
     clearHistoryPrefetch,
+    clearColdHistoryPreview,
   ]);
 
   const retryCurrentSessionRestore = useCallback(
@@ -7744,9 +8091,12 @@ export default function TabProvider({
       tabId,
       agentDir,
       sessionId: currentSessionId,
-      messages,
+      messages: displayedHistoryMessages,
       historyMessages: displayedHistoryMessages,
-      streamingMessage,
+      streamingMessage: null,
+      streamingMessageId,
+      streamingStore,
+      getMessages,
       firstItemIndex,
       historyTrace,
       olderPageFailed,
@@ -7808,9 +8158,10 @@ export default function TabProvider({
       tabId,
       agentDir,
       currentSessionId,
-      messages,
       displayedHistoryMessages,
-      streamingMessage,
+      streamingMessageId,
+      streamingStore,
+      getMessages,
       firstItemIndex,
       historyTrace,
       olderPageFailed,
@@ -7882,9 +8233,11 @@ export default function TabProvider({
   return (
     <TabActiveContext.Provider value={isActiveValue}>
       <TabApiContext.Provider value={apiContextValue}>
-        <TabContext.Provider value={contextValue}>
-          {children}
-        </TabContext.Provider>
+        <TabStreamingStoreContext.Provider value={streamingStore}>
+          <TabContext.Provider value={contextValue}>
+            {children}
+          </TabContext.Provider>
+        </TabStreamingStoreContext.Provider>
       </TabApiContext.Provider>
     </TabActiveContext.Provider>
   );
