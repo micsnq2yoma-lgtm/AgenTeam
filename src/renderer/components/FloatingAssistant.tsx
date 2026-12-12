@@ -80,6 +80,10 @@ export interface ViewportSize {
 }
 
 export interface FloatingAssistantProps {
+  /** Whether the floating ATM Assistant trigger is visible (defaults to true). */
+  visible?: boolean;
+  /** Persists hiding the floating ATM Assistant (wired to App config.showFloatingAssistant). */
+  onHide?: () => Promise<void> | void;
   onNavigateToProviders?: () => void;
 }
 
@@ -1036,10 +1040,12 @@ function FloatingAssistantPanel({
  * - Right-click context menu to hide (synced with Settings -> General toggle)
  * - In-panel persistent multi-turn conversation (never opens a new main Tab or sidebar employee)
  */
-export function FloatingAssistant({ onNavigateToProviders }: FloatingAssistantProps) {
+export function FloatingAssistant({
+  visible = true,
+  onHide,
+  onNavigateToProviders,
+}: FloatingAssistantProps) {
   const { t } = useTranslation('settings');
-  const { config } = useConfigData();
-  const { updateConfig } = useConfigActions();
   const toast = useToastOptional();
 
   const [open, setOpen] = useState(false);
@@ -1191,16 +1197,20 @@ export function FloatingAssistant({ onNavigateToProviders }: FloatingAssistantPr
   const handleHideAssistant = useCallback(() => {
     setContextMenuPos(null);
     setOpen(false);
-    void updateConfig({ showFloatingAssistant: false })
+    if (!onHide) {
+      toast?.info(t('helper.hiddenToast'));
+      return;
+    }
+    void Promise.resolve(onHide())
       .then(() => {
         toast?.info(t('helper.hiddenToast'));
       })
       .catch(() => {
         toast?.error(t('general.saveFailedRetry'));
       });
-  }, [updateConfig, toast, t]);
+  }, [onHide, toast, t]);
 
-  if (config?.showFloatingAssistant === false) {
+  if (!visible) {
     return null;
   }
 

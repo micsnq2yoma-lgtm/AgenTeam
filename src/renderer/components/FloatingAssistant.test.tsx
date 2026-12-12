@@ -215,9 +215,10 @@ describe('FloatingAssistant (ATM Assistant)', () => {
     expect(typeof saved.y).toBe('number');
   });
 
-  it('hides ATM Assistant via right-click context menu and syncs config + toast', async () => {
+  it('hides ATM Assistant via right-click context menu and invokes onHide + toast', async () => {
     const user = userEvent.setup();
-    const { container } = renderAssistant(<FloatingAssistant />);
+    const onHide = vi.fn(async () => undefined);
+    const { container } = renderAssistant(<FloatingAssistant onHide={onHide} />);
 
     const trigger = container.querySelector('[data-floating-assistant-trigger]') as HTMLButtonElement;
     fireEvent.contextMenu(trigger, { clientX: 300, clientY: 300 });
@@ -226,7 +227,7 @@ describe('FloatingAssistant (ATM Assistant)', () => {
     expect(menuItem).toBeVisible();
     await user.click(menuItem);
 
-    expect(mockUpdateConfig).toHaveBeenCalledWith({ showFloatingAssistant: false });
+    expect(onHide).toHaveBeenCalledOnce();
     await waitFor(() => {
       expect(mockToastInfo).toHaveBeenCalledWith(
         '已隐藏 ATM 助理，可在「设置 → 通用设置」重新开启',
@@ -234,9 +235,8 @@ describe('FloatingAssistant (ATM Assistant)', () => {
     });
   });
 
-  it('does not render when showFloatingAssistant is false in config', () => {
-    mockConfig = { showFloatingAssistant: false };
-    const { container } = renderAssistant(<FloatingAssistant />);
+  it('does not render when visible is false', () => {
+    const { container } = renderAssistant(<FloatingAssistant visible={false} />);
     expect(container.querySelector('[data-floating-assistant-trigger]')).toBeNull();
   });
 
