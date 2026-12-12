@@ -1891,22 +1891,11 @@ mod tests {
     fn tombstone_session_removes_bound_employee_and_blocks_migration_resurrection() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
-            dir.path().join("config.json"),
-            serde_json::to_string(&json!({
-                "agents": [{
-                    "id": "team-advisory",
-                    "name": "智囊团队",
-                    "workspacePath": "/work/advisory"
-                }]
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        fs::write(
             dir.path().join("sessions.json"),
             serde_json::to_string(&json!([
                 {
                     "id": "sess-ghost",
+                    "agentId": "team-advisory",
                     "agentDir": "/work/advisory",
                     "title": "旧 Claude 顾问",
                     "titleSource": "user",
@@ -1914,6 +1903,7 @@ mod tests {
                 },
                 {
                     "id": "sess-keep",
+                    "agentId": "team-advisory",
                     "agentDir": "/work/advisory",
                     "title": "新 Claude 顾问",
                     "titleSource": "user",
