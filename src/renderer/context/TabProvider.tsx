@@ -1128,11 +1128,63 @@ export default function TabProvider({
   // ── Split message state: history (stable during streaming) + streaming (updates on every SSE event)
   const [pendingDesktopMessages, rawSetPendingDesktopMessages] = useState<Message[]>([]);
   const pendingDesktopMessagesRef = useRef<Message[]>([]);
+  // Track server echo messageId -> clientRequestId (V2 live-user-echo skips historyMessages
+  // until canonical creation), retracted/stopped request IDs, and HTTP-in-flight /chat/send IDs
+  // so retracted or stopped sends can never leave an orphaned deliveryStatus='sending' row.
+  const echoedMessageIdToClientRequestIdRef = useRef<Map<string, string>>(new Map());
+  const inFlightDesktopSendIdsRef = useRef<Set<string>>(new Set());
+  const retractedClientRequestIdsRef = useRef<Set<string>>(new Set());
+  const stopPendingClientIdsRef = useRef<Set<string>>(new Set());
+  const stopTerminalGenerationRef = useRef(0);
   const setPendingDesktopMessages = useCallback((action: React.SetStateAction<Message[]>) => {
     const next = typeof action === 'function' ? action(pendingDesktopMessagesRef.current) : action;
     pendingDesktopMessagesRef.current = next;
     rawSetPendingDesktopMessages(next);
   }, []);
+  const clearSettledPendingSendingMessages = useCallback(
+    (includeIds?: ReadonlySet<string>) => {
+      const current = pendingDesktopMessagesRef.current;
+      if (!current.some(row => row.deliveryStatus === 'sending')) return;
+      const next = current.filter(row => {
+        if (row.deliveryStatus !== 'sending') return true;
+        const reqId = row.metadata?.clientRequestId;
+        if (reqId && includeIds?.has(reqId)) {
+          retractedClientRequestIdsRef.current.add(reqId);
+          return false;
+        }
+        if (reqId && inFlightDesktopSendIdsRef.current.has(reqId)) {
+          return true;
+        }
+        if (reqId) retractedClientRequestIdsRef.current.add(reqId);
+        return false;
+      });
+      if (next.length !== current.length) {
+        setPendingDesktopMessages(next);
+        if (!next.some(row => row.deliveryStatus === 'sending')) {
+          pendingAttachmentsRef.current = null;
+        }
+      }
+    },
+    [setPendingDesktopMessages],
+  );
+  const failSettledPendingSendingMessages = useCallback(() => {
+    const current = pendingDesktopMessagesRef.current;
+    if (!current.some(row => row.deliveryStatus === 'sending')) return;
+    let changed = false;
+    const next = current.map(row => {
+      if (row.deliveryStatus !== 'sending') return row;
+      const reqId = row.metadata?.clientRequestId;
+      if (reqId && inFlightDesktopSendIdsRef.current.has(reqId)) return row;
+      changed = true;
+      return { ...row, deliveryStatus: 'failed' as const };
+    });
+    if (changed) {
+      setPendingDesktopMessages(next);
+      if (!next.some(row => row.deliveryStatus === 'sending')) {
+        pendingAttachmentsRef.current = null;
+      }
+    }
+  }, [setPendingDesktopMessages]);
   const [historyMessages, rawSetHistoryMessages] = useState<Message[]>([]);
   // Publish each event's projection before React batches its rendering. A
   // second SSE event/RAF callback in the same batch must see the first one.
@@ -1521,7 +1573,14 @@ export default function TabProvider({
     liveContextUsageSessionIdRef.current = null;
     setContextUsage(null);
     if (!shouldPreservePendingBirthSnapshots) {
-      if (previousSessionId !== sessionId) { setPendingDesktopMessages([]); setQueuedMessages([]); }
+      if (previousSessionId !== sessionId) {
+        setPendingDesktopMessages([]);
+        setQueuedMessages([]);
+        echoedMessageIdToClientRequestIdRef.current.clear();
+        inFlightDesktopSendIdsRef.current.clear();
+        retractedClientRequestIdsRef.current.clear();
+        stopPendingClientIdsRef.current.clear();
+      }
       setAgentPlanTodos(null);
       setSdkSlashCommands([]);
       setSystemInitInfo(null);
@@ -1778,6 +1837,10 @@ export default function TabProvider({
     // Clear only after the replacement has been admitted and prepared.
     transcriptSessionIdRef.current = null;
     setPendingDesktopMessages([]);
+    echoedMessageIdToClientRequestIdRef.current.clear();
+    inFlightDesktopSendIdsRef.current.clear();
+    retractedClientRequestIdsRef.current.clear();
+    stopPendingClientIdsRef.current.clear();
     setHistoryMessages([]);
     resetPaginationState();
     setStreamingMessage(null);
@@ -3063,6 +3126,13 @@ export default function TabProvider({
           )
             break;
 
+          if (msg.role === 'user' && msg.metadata?.clientRequestId) {
+            echoedMessageIdToClientRequestIdRef.current.set(
+              msg.id,
+              msg.metadata.clientRequestId,
+            );
+          }
+
           if (isExplicitLiveEcho && msg.role === 'user') {
             // This is the authoritative admission signal for an IM turn.
             // A terminal error belongs to the previous turn and must not
@@ -3215,11 +3285,47 @@ export default function TabProvider({
           // Virtuoso doesn't reconcile an identical list.
           const payload = data as {
             messageIds?: string[];
+            clientRequestIds?: string[];
             retractedStreamingTail?: boolean;
           } | null;
           const ids = payload?.messageIds;
+          const idSet = new Set(ids ?? []);
+          const retractedClientIds = new Set<string>(payload?.clientRequestIds ?? []);
+          for (const id of idSet) {
+            const mappedClientId = echoedMessageIdToClientRequestIdRef.current.get(id);
+            if (mappedClientId) {
+              retractedClientIds.add(mappedClientId);
+              echoedMessageIdToClientRequestIdRef.current.delete(id);
+            }
+          }
+          if (idSet.size > 0) {
+            for (const row of historyMessagesRef.current) {
+              if (idSet.has(row.id) && row.metadata?.clientRequestId) {
+                retractedClientIds.add(row.metadata.clientRequestId);
+              }
+            }
+          }
+          for (const clientId of retractedClientIds) {
+            retractedClientRequestIdsRef.current.add(clientId);
+          }
+          if (idSet.size > 0 || retractedClientIds.size > 0) {
+            const currentPending = pendingDesktopMessagesRef.current;
+            if (currentPending.length > 0) {
+              const nextPending = currentPending.filter(row => {
+                if (idSet.has(row.id)) return false;
+                const reqId = row.metadata?.clientRequestId;
+                if (reqId && retractedClientIds.has(reqId)) return false;
+                return true;
+              });
+              if (nextPending.length !== currentPending.length) {
+                setPendingDesktopMessages(nextPending);
+                if (!nextPending.some(row => row.deliveryStatus === 'sending')) {
+                  pendingAttachmentsRef.current = null;
+                }
+              }
+            }
+          }
           if (ids && ids.length > 0) {
-            const idSet = new Set(ids);
             const titleProjection = firstUserTitleProjectionRef.current;
             if (
               titleProjection !== null &&
@@ -4076,6 +4182,12 @@ export default function TabProvider({
           // Pattern 3 §3.2.2 — drain all pending RAF-batched tool deltas
           // before finalising the message; otherwise stragglers would
           // land on a freshly-cleared streaming slot.
+          stopTerminalGenerationRef.current += 1;
+          stopPendingClientIdsRef.current.clear();
+          if (stopTimeoutRef.current) {
+            clearTimeout(stopTimeoutRef.current);
+            stopTimeoutRef.current = null;
+          }
           flushAllPendingToolDeltas();
           flushSync(() => {
             // NOTE: isStreamingRef.current is set to false inside moveStreamingToHistory's
@@ -4245,13 +4357,19 @@ export default function TabProvider({
 
         case 'chat:message-stopped': {
           console.log(`[TabProvider ${tabId}] message-stopped received`);
+          stopTerminalGenerationRef.current += 1;
           const stoppedSessionId = currentSessionIdRef.current;
           if (stoppedSessionId && !isPendingSessionId(stoppedSessionId)) {
             loadBornSessionMetadata(stoppedSessionId);
           }
+          const stopPendingIds = stopPendingClientIdsRef.current;
+          stopPendingClientIdsRef.current = new Set();
           flushSync(() => {
             // isStreamingRef.current set inside moveStreamingToHistory's updater
             moveStreamingToHistory('stopped');
+            if (!isSessionActiveRef.current) {
+              clearSettledPendingSendingMessages(stopPendingIds);
+            }
             settleTurnActivity();
             setSystemStatus(null); // Clear system status when user stops response
             clearRuntimePlanTodos();
@@ -4269,6 +4387,8 @@ export default function TabProvider({
 
         case 'chat:message-error': {
           console.log(`[TabProvider ${tabId}] message-error received`);
+          stopTerminalGenerationRef.current += 1;
+          stopPendingClientIdsRef.current.clear();
           const failedSessionId = currentSessionIdRef.current;
           if (failedSessionId && !isPendingSessionId(failedSessionId)) {
             loadBornSessionMetadata(failedSessionId);
@@ -4285,6 +4405,9 @@ export default function TabProvider({
             moveStreamingToHistory('failed');
             if (errorMessage) {
               setAgentError(errorMessage);
+            }
+            if (!isSessionActiveRef.current) {
+              failSettledPendingSendingMessages();
             }
             settleTurnActivity();
             setSystemStatus(null); // Clear system status on error
@@ -5700,6 +5823,9 @@ export default function TabProvider({
       restoredPersistedSessionId,
       projectAcceptedFirstUserTitle,
       consumeTranscriptSaveStatus,
+      setPendingDesktopMessages,
+      clearSettledPendingSendingMessages,
+      failSettledPendingSendingMessages,
       setHistoryMessages,
       updateDisplayedMessages,
       flushTranscriptToolEvents,
@@ -6252,7 +6378,7 @@ export default function TabProvider({
       };
       const hasCanonicalRow = () => historyMessagesRef.current.some(row => row.role === 'user' && row.metadata?.clientRequestId === clientRequestId && row.content !== '');
       const retainFailedSend = (deliveryUnconfirmed = false) => {
-        if (hasCanonicalRow()) return;
+        if (hasCanonicalRow() || retractedClientRequestIdsRef.current.has(clientRequestId)) return;
         setPendingDesktopMessages(rows => {
           const failed = { ...pendingMessage, deliveryStatus: 'failed' as const, deliveryUnconfirmed };
           return rows.some(row => row.id === pendingMessage.id)
@@ -6261,6 +6387,8 @@ export default function TabProvider({
         });
       };
       if (!localQueueId) {
+        retractedClientRequestIdsRef.current.delete(clientRequestId);
+        inFlightDesktopSendIdsRef.current.add(clientRequestId);
         setIsLoading(true);
         setPendingDesktopMessages(previous => [...previous, pendingMessage]);
       }
@@ -6308,7 +6436,14 @@ export default function TabProvider({
         canForceExecute?: boolean;
       }>('/chat/send', sendPayload)
         .then((response) => {
+          inFlightDesktopSendIdsRef.current.delete(clientRequestId);
           if (!isMountedRef.current || !stillTargetsConversation()) return false;
+          if (retractedClientRequestIdsRef.current.has(clientRequestId)) {
+            if (!isSessionActiveRef.current && !isStreamingRef.current) {
+              setIsLoading(false);
+            }
+            return response.success;
+          }
           if (response.success) {
             if (response.agentMentionsNeedReselect) setSystemNotice({ kind: 'agent-mention', level: 'warning', message: appText('tabProvider.agentMentionsNeedReselect') });
             trackTabEvent('message_send', {
@@ -6429,6 +6564,7 @@ export default function TabProvider({
           return response.success;
         })
         .catch((error) => {
+          inFlightDesktopSendIdsRef.current.delete(clientRequestId);
           if (!isMountedRef.current) return false;
           if (localQueueId) setQueuedMessages(rows => rows.filter(row => row.queueId !== localQueueId));
           if (!stillTargetsConversation()) return false;
@@ -6449,6 +6585,7 @@ export default function TabProvider({
           return false;
         })
         .finally(() => {
+          inFlightDesktopSendIdsRef.current.delete(clientRequestId);
           releaseSendTransition?.();
         });
 
@@ -6466,6 +6603,14 @@ export default function TabProvider({
         stopTimeoutRef.current = null;
         const targetId = currentSessionIdRef.current;
         const previousState = sessionState;
+        const stopStartedTerminalGen = stopTerminalGenerationRef.current;
+        const stopSnapshotClientIds = new Set<string>();
+        for (const row of pendingDesktopMessagesRef.current) {
+            if (row.deliveryStatus === 'sending' && row.metadata?.clientRequestId) {
+                stopSnapshotClientIds.add(row.metadata.clientRequestId);
+                stopPendingClientIdsRef.current.add(row.metadata.clientRequestId);
+            }
+        }
         setSessionState('stopping');
         const refreshState = async () => {
             const observation = executionObservationRef.current;
@@ -6484,10 +6629,17 @@ export default function TabProvider({
                 setSessionState(state.sessionState);
                 isSessionActiveRef.current = state.isBusy;
                 setIsLoading(state.isBusy);
-                if (!state.isBusy && state.completionTerminal) {
-                    const status = state.completionTerminal.status;
-                    moveStreamingToHistory(status === 'complete' ? 'completed' : status === 'error' ? 'failed' : 'stopped');
-                    clearRuntimePlanTodos();
+                if (!state.isBusy) {
+                    clearSettledPendingSendingMessages(stopSnapshotClientIds);
+                    setSystemStatus(null);
+                    if (state.completionTerminal) {
+                        const status = state.completionTerminal.status;
+                        moveStreamingToHistory(status === 'complete' ? 'completed' : status === 'error' ? 'failed' : 'stopped');
+                        clearRuntimePlanTodos();
+                    } else if (streamingMessageRef.current) {
+                        moveStreamingToHistory('stopped');
+                        clearRuntimePlanTodos();
+                    }
                 }
             } catch (error) {
                 if (!isCurrent()) return;
@@ -6503,7 +6655,7 @@ export default function TabProvider({
             if (!response.success) throw new Error(response.error ?? 'Stop was not confirmed');
             if (response.alreadyStopped) {
                 await refreshState();
-            } else {
+            } else if (stopTerminalGenerationRef.current === stopStartedTerminalGen) {
                 stopTimeoutRef.current = setTimeout(() => {
                     stopTimeoutRef.current = null;
                     void refreshState();
@@ -6516,7 +6668,7 @@ export default function TabProvider({
             if (currentSessionIdRef.current === targetId) setAgentError(error instanceof Error ? error.message : String(error));
             return { success: false, alreadyStopped: false };
         }
-    }, [apiGetJson, postJson, tabId, sessionState, moveStreamingToHistory, clearRuntimePlanTodos, setAgentError]);
+    }, [apiGetJson, postJson, tabId, sessionState, moveStreamingToHistory, clearRuntimePlanTodos, setAgentError, clearSettledPendingSendingMessages]);
 
   // ─── Initial-history prefetch ───
   // Opening a persisted Session used to serialize two independent phases:

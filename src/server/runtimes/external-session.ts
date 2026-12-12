@@ -995,8 +995,10 @@ async function retractRejectedExternalUserMessage(
 
   markExternalUserMessageRetracted(operation);
   if (projection.surfaced) {
+    const clientRequestId = projection.message.metadata?.clientRequestId;
     broadcast('chat:messages-retracted', {
       messageIds: [projection.message.id],
+      ...(clientRequestId ? { clientRequestIds: [clientRequestId] } : {}),
       retractedStreamingTail: false,
     });
   }
@@ -8077,8 +8079,13 @@ export async function rewindExternalConversation(
     }
 
     if (!getActiveSessionTranscript(sessionId)) {
+      const retractedMessages = data.messages.slice(targetUserIndex);
+      const clientRequestIds = retractedMessages
+        .map(message => message.metadata?.clientRequestId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0);
       broadcast('chat:messages-retracted', {
-        messageIds: data.messages.slice(targetUserIndex).map(message => message.id),
+        messageIds: retractedMessages.map(message => message.id),
+        ...(clientRequestIds.length > 0 ? { clientRequestIds } : {}),
         retractedStreamingTail: true,
       });
     }

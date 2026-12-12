@@ -4393,6 +4393,42 @@ describe('external SessionEngine with fake runtime', () => {
     });
   });
 
+  it('includes clientRequestIds when retracting a desktop user message with clientRequestId', async () => {
+    const harness = await createHarness([], { rejectMessagePersist: true });
+    const sessionId = 'session-retract-client-request-id';
+    const workspacePath = join(harness.home, 'workspace');
+    const clientRequestId = 'desktop-req-retract-1';
+
+    const result = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'retract with client request id'),
+      clientRequestId,
+      queueId: 'queue-retract-client-id',
+      turnBoundaryOnly: true,
+    });
+
+    await expect(result.dispatchAcceptance).resolves.toEqual({
+      accepted: false,
+      error: expect.stringContaining('fake user persist failed'),
+    });
+    const replay = broadcastEvents.find(
+      (item) =>
+        item.event === 'chat:message-replay' &&
+        (item.data as { message?: { content?: string } }).message?.content ===
+          'retract with client request id',
+    );
+    const replayId = (replay?.data as { message?: { id?: string } } | undefined)
+      ?.message?.id;
+    expect(replayId).toBeDefined();
+    expect(broadcastEvents).toContainEqual({
+      event: 'chat:messages-retracted',
+      data: {
+        messageIds: [replayId],
+        clientRequestIds: [clientRequestId],
+        retractedStreamingTail: false,
+      },
+    });
+  });
+
 
   it('keeps maintenance-only external turns out of session recency', async () => {
     const harness = await createHarness([

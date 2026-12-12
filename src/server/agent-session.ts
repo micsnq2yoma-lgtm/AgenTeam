@@ -1120,7 +1120,10 @@ async function surfaceBuiltinUserMessage(
   return activityMerged;
 }
 
-async function rollbackFailedBuiltinUserSurface(messageId: string): Promise<void> {
+async function rollbackFailedBuiltinUserSurface(
+  messageId: string,
+  clientRequestId?: string,
+): Promise<void> {
   try {
     await applyTranscriptRetractionToPersistence(
       sessionId,
@@ -1129,6 +1132,7 @@ async function rollbackFailedBuiltinUserSurface(messageId: string): Promise<void
     );
     broadcast('chat:messages-retracted', {
       messageIds: [messageId],
+      ...(clientRequestId ? { clientRequestIds: [clientRequestId] } : {}),
       retractedStreamingTail: false,
     });
   } catch (rollbackError) {
@@ -10220,7 +10224,10 @@ export async function enqueueUserMessage(
       await surfaceBuiltinUserMessage(directUserSurface, 'pre-admission');
       await flushSessionKnowledgeForDispatch(sessionId);
     } catch (error) {
-      await rollbackFailedBuiltinUserSurface(userMessage.id);
+      await rollbackFailedBuiltinUserSurface(
+        userMessage.id,
+        userMessage.metadata?.clientRequestId,
+      );
       reportBuiltinAdmissionPersistenceFailure(queueId, requestId, error);
       throw error;
     }
@@ -10983,11 +10990,18 @@ export async function rewindSession(userMessageId: string): Promise<{
     await truncateTranscriptPersistenceForRewind(productSessionId, targetMessage.id, targetIndex, {
       sourceSdkSessionId, replacementSdkSessionId, resumeSessionAt,
     });
-    const removedMessageIds = history.slice(targetIndex).map(message => message.id);
+    const retractedMessages = history.slice(targetIndex);
+    const removedMessageIds = retractedMessages.map(message => message.id);
+    const retractedClientRequestIds = retractedMessages
+      .map(message => message.metadata?.clientRequestId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
     truncateMessages(targetIndex);
     if (!getBuiltinProductContent()) {
       broadcast('chat:messages-retracted', {
         messageIds: removedMessageIds,
+        ...(retractedClientRequestIds.length > 0
+          ? { clientRequestIds: retractedClientRequestIds }
+          : {}),
         retractedStreamingTail: true,
       });
     }
@@ -15169,7 +15183,10 @@ async function* messageGenerator(
       } catch (error) {
         const failedSurface = item.deferredUserSurface;
         item.deferredUserSurface = undefined;
-        await rollbackFailedBuiltinUserSurface(failedSurface.message.id);
+        await rollbackFailedBuiltinUserSurface(
+          failedSurface.message.id,
+          failedSurface.message.metadata?.clientRequestId,
+        );
         if (
           lifecycleState.abortRequested
           || builtinInterrupt.isInterrupting()
