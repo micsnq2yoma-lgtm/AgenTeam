@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import * as Icons from './AppIcons';
-import { CheckIcon, ListFilterIcon, PinIcon, SettingsIcon, StarIcon, TasksIcon } from './AppIcons';
+import { CheckIcon, ListFilterIcon, PinIcon, QuoteIcon, SettingsIcon, StarIcon, TasksIcon } from './AppIcons';
 
 const iconEntries = Object.entries(Icons).filter(([name]) => name.endsWith('Icon'));
 
@@ -75,5 +75,17 @@ describe('AppIcons', () => {
 
     expect(svg).toHaveClass('app-icon', 'app-icon-list-filter');
     expect(paths).toEqual(['M3.5 5.5h13', 'M6 10h8', 'M8 14.5h4']);
+  });
+
+  it('draws QuoteIcon with full-scale Q5 outline double-quote geometry aligned to 3.25..16.75 bounds', () => {
+    const { container } = render(<QuoteIcon />);
+    const svg = container.querySelector('svg')!;
+    const paths = [...svg.querySelectorAll('path')].map((path) => path.getAttribute('d'));
+
+    expect(svg).toHaveClass('app-icon', 'app-icon-quote');
+    expect(paths).toEqual([
+      'M8.75 10.25H4.85a1.6 1.6 0 0 1-1.6-1.6V5.85a1.6 1.6 0 0 1 1.6-1.6h2.3a1.6 1.6 0 0 1 1.6 1.6v4.4c0 2.75-1.35 4.5-4.35 5.35',
+      'M16.75 10.25h-3.9a1.6 1.6 0 0 1-1.6-1.6V5.85a1.6 1.6 0 0 1 1.6-1.6h2.3a1.6 1.6 0 0 1 1.6 1.6v4.4c0 2.75-1.35 4.5-4.35 5.35',
+    ]);
   });
 });
