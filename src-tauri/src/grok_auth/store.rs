@@ -528,7 +528,7 @@ mod tests {
         assert!(disk_raw.contains(KEYCHAIN_TOKEN_SENTINEL));
 
         let restored = read_store(&path).unwrap();
-        let grant = restored.grant.expect("grant restored from secret store");
+        let grant = restored.grant.as_ref().expect("grant restored from secret store");
         assert_eq!(grant.access_token, "sk-grok-access-secret-value");
         assert_eq!(grant.refresh_token, "sk-grok-refresh-secret-value");
         assert_eq!(grant.id_token.as_deref(), Some("eyJ.id-token-secret"));

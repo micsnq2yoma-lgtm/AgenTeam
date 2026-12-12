@@ -164,7 +164,7 @@ fn seal_envelope(plaintext: &[u8], master_key: &[u8; 32]) -> Result<Vec<u8>, Str
 
     let mut mac = HmacSha256::new_from_slice(&*mac_key).expect("HMAC-SHA256 accepts 32-byte keys");
     mac.update(b"v1");
-    mac.update(nonce);
+    mac.update(&nonce);
     mac.update(&ciphertext);
     let tag = mac.finalize().into_bytes();
 
@@ -207,7 +207,7 @@ fn open_envelope(
     let mac_key = derive_subkey(master_key, b"agenteam-browser-identity-mac-v1", &nonce);
     let mut mac = HmacSha256::new_from_slice(&*mac_key).expect("HMAC-SHA256 accepts 32-byte keys");
     mac.update(b"v1");
-    mac.update(nonce);
+    mac.update(&nonce);
     mac.update(&ciphertext);
     mac.verify_slice(&tag)
         .map_err(|_| "Browser Identity Store integrity verification failed".to_string())?;
