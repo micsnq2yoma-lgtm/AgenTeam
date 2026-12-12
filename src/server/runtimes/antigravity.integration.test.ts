@@ -9,8 +9,11 @@ import {
   AntigravityRuntime,
   buildAntigravitySpawnArgs,
   FORBIDDEN_ANTIGRAVITY_CLI_FLAGS,
+  isCrossRuntimeNonAntigravityModel,
+  isLikelyValidAntigravityModel,
   parseAntigravityHttpMcpToolName,
   resolveAntigravityPermissionOption,
+  setAntigravitySetModelRetryDelaysForTest,
 } from "./antigravity";
 
 // Keep real SDK framing, pipes and process teardown. Only substitute the external executable.
@@ -202,6 +205,7 @@ async function setup() {
   };
 }
 afterEach(async () => {
+  setAntigravitySetModelRetryDelaysForTest();
   if (processHandle) await runtime.stopSession(processHandle);
   processHandle = undefined;
   vi.restoreAllMocks();
@@ -717,4 +721,211 @@ it("normalizes mismatched image MIME types and omits empty text blocks on multi-
     { type: "image", mimeType: "image/png" },
     { type: "image", mimeType: "image/png" },
   ]);
+});
+
+it("distinguishes Antigravity family models from cross-runtime invalid models", () => {
+  expect(isCrossRuntimeNonAntigravityModel("gpt-6-astra")).toBe(true);
+  expect(isCrossRuntimeNonAntigravityModel("deepseek-flash")).toBe(true);
+  expect(isCrossRuntimeNonAntigravityModel("gemini-4-neon-medium")).toBe(false);
+  expect(isCrossRuntimeNonAntigravityModel("claude-opus-5-5-high")).toBe(false);
+
+  // Valid Antigravity family with empty cold-boot catalog => transient/retryable.
+  expect(
+    isLikelyValidAntigravityModel("gemini-4-neon-medium", {
+      availableModels: [],
+      configFamilies: [],
+    }),
+  ).toBe(true);
+
+  // Cross-runtime Codex model is NEVER treated as transient even with empty catalog.
+  expect(
+    isLikelyValidAntigravityModel("gpt-6-astra", {
+      availableModels: [],
+      configFamilies: [],
+    }),
+  ).toBe(false);
+
+  // Unknown non-family model rejected when agy already reported a non-empty catalog.
+  expect(
+    isLikelyValidAntigravityModel("mystery-model-x", {
+      availableModels: ["gemini-4-neon-medium"],
+      configFamilies: ["gemini-4-neon"],
+    }),
+  ).toBe(false);
+
+  // Known from durable cache even if live list has not caught up yet.
+  expect(
+    isLikelyValidAntigravityModel("gemini-4-neon-medium", {
+      availableModels: [],
+      configFamilies: [],
+      cachedModels: ["gemini-4-neon-medium"],
+    }),
+  ).toBe(true);
+});
+
+async function setupWithFixture(customFixture: string) {
+  directory = await mkdtemp(join(tmpdir(), "AgenTeam 测试 "));
+  vi.spyOn(subprocess, "spawn").mockImplementation((_argv, options) =>
+    originalSpawn([process.execPath, "-e", customFixture], options),
+  );
+  const events: UnifiedEvent[] = [];
+  return {
+    options: {
+      workspacePath: directory,
+      sessionId: "product",
+      scenario: { type: "desktop" as const },
+    },
+    events,
+    receive: (e: UnifiedEvent) => {
+      events.push(e);
+    },
+  };
+}
+
+it("skips redundant session/set_model on resume when currentModelId already matches target", async () => {
+  const resumeFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/resume') return send({id:f.id, result:{sessionId:f.params.sessionId, models:{currentModelId:'gemini-4-neon-medium', availableModels:[]}, configOptions:[]}});
+  if (f.method === 'session/set_model') return send({id:f.id, error:{code:-32602, message:'Unexpected redundant session/set_model'}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, events, receive } = await setupWithFixture(resumeFixture);
+  processHandle = await runtime.startSession(
+    { ...options, resumeSessionId: "resumed-1", model: "gemini-4-neon-medium" },
+    receive,
+  );
+  expect(events.find((e) => e.kind === "session_init")).toMatchObject({
+    sessionId: "resumed-1",
+    model: "gemini-4-neon-medium",
+  });
+});
+
+it("folds cold slug into configOptions model family + thought_level without calling session/set_model", async () => {
+  const foldFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+let model = 'gemini-4-neon';
+let thought = 'high';
+let mode = 'accept-edits';
+const opts = () => [
+  {id:'model',name:'model',type:'select',currentValue:model,options:[{value:'gemini-4-neon',name:'Gemini 4 Neon'}]},
+  {id:'thought_level',name:'thought_level',type:'select',currentValue:thought,options:[{value:'medium',name:'Medium'},{value:'high',name:'High'}]},
+  {id:'mode',name:'mode',type:'select',currentValue:mode,options:[{value:'accept-edits',name:'Accept Edits'}]},
+];
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/resume') return send({id:f.id, result:{sessionId:f.params.sessionId, configOptions:opts()}});
+  if (f.method === 'session/set_model') return send({id:f.id, error:{code:-32602, message:'Must not call session/set_model for folded family'}});
+  if (f.method === 'session/set_config_option') {
+    if (f.params.configId === 'model') model = f.params.value;
+    if (f.params.configId === 'thought_level') thought = f.params.value;
+    if (f.params.configId === 'mode') mode = f.params.value;
+    return send({id:f.id, result:{configOptions:opts()}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive } = await setupWithFixture(foldFixture);
+  processHandle = await runtime.startSession(
+    { ...options, resumeSessionId: "resumed-fold", model: "gemini-4-neon-medium" },
+    receive,
+  );
+  const catalog = await runtime.queryModels({ process: processHandle });
+  expect(catalog).toMatchObject([
+    { value: "gemini-4-neon", isCurrent: true, currentReasoningEffort: "medium" },
+  ]);
+});
+
+it("retries transient ACP -32602 Unknown model ID on cold boot and succeeds", async () => {
+  setAntigravitySetModelRetryDelaysForTest([10, 10]);
+  const transientFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+let setModelAttempts = 0;
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/resume') return send({id:f.id, result:{sessionId:f.params.sessionId, models:{currentModelId:'gemini-4-carbon-high', availableModels:[]}, configOptions:[]}});
+  if (f.method === 'session/set_model') {
+    setModelAttempts += 1;
+    if (setModelAttempts === 1) {
+      return send({id:f.id, error:{code:-32602, message:'Unknown model ID: ' + f.params.modelId}});
+    }
+    return send({id:f.id, result:{}});
+  }
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, events, receive } = await setupWithFixture(transientFixture);
+  processHandle = await runtime.startSession(
+    { ...options, resumeSessionId: "resumed-retry", model: "gemini-4-neon-medium" },
+    receive,
+  );
+  expect(events.find((e) => e.kind === "session_init")).toMatchObject({
+    sessionId: "resumed-retry",
+    model: "gemini-4-neon-medium",
+  });
+});
+
+it("fails immediately without retry when a cross-runtime invalid model triggers ACP -32602", async () => {
+  setAntigravitySetModelRetryDelaysForTest([10, 10]);
+  const crossRuntimeFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+let attempts = 0;
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'native-cross', models:{currentModelId:'gemini-4-neon-medium', availableModels:[]}, configOptions:[]}});
+  if (f.method === 'session/set_model') {
+    attempts += 1;
+    return send({id:f.id, error:{code:-32602, message:'Unknown model ID: ' + f.params.modelId + ' (attempt ' + attempts + ')'}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { options, receive } = await setupWithFixture(crossRuntimeFixture);
+  await expect(
+    runtime.startSession({ ...options, model: "gpt-6-astra" }, receive),
+  ).rejects.toThrow(/session\/set_model 失败（ACP -32602）/);
+  const setModelWarnings = warnSpy.mock.calls
+    .map((args) => String(args[0] ?? ""))
+    .filter((msg) => msg.includes("session/set_model"));
+  // Only 1 RPC call (no retries for cross-runtime invalid model).
+  expect(setModelWarnings).toHaveLength(1);
+  expect(setModelWarnings[0]).toContain("attempt 1");
+});
+
+it("continues with resumed session model if transient -32602 persists with empty catalog on resume", async () => {
+  setAntigravitySetModelRetryDelaysForTest([10, 10]);
+  const persistentEmptyCatalogFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/resume') return send({id:f.id, result:{sessionId:f.params.sessionId, models:{currentModelId:'gemini-4-carbon-medium', availableModels:[]}, configOptions:[]}});
+  if (f.method === 'session/set_model') return send({id:f.id, error:{code:-32602, message:'Unknown model ID: ' + f.params.modelId}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, events, receive } = await setupWithFixture(persistentEmptyCatalogFixture);
+  processHandle = await runtime.startSession(
+    { ...options, resumeSessionId: "resumed-empty", model: "gemini-4-neon-medium" },
+    receive,
+  );
+  expect(events.find((e) => e.kind === "session_init")).toMatchObject({
+    sessionId: "resumed-empty",
+    model: "gemini-4-carbon-medium",
+  });
 });
