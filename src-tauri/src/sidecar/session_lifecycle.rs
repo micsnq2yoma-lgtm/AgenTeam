@@ -2720,10 +2720,11 @@ mod session_birth_runtime_ipc_tests {
 #[cfg(test)]
 mod session_lifecycle_tests {
     use super::{
-        acquire_session_lifecycle, is_canonical_session_id, resolve_runtime_identity_for_owner,
-        retained_session_runtime_identity, retire_session_writer,
-        validate_sidecar_runtime_invariant, EnsureSidecarResult, RuntimeIdentity,
-        SessionDeleteCommandResult, SidecarManager, SidecarOwner,
+        acquire_session_lifecycle, is_canonical_session_id, parse_idle_tab_hibernate_ms,
+        resolve_runtime_identity_for_owner, retained_session_runtime_identity,
+        retire_session_writer, validate_sidecar_runtime_invariant, EnsureSidecarResult,
+        IdleTabHibernateResult, RuntimeIdentity, SessionDeleteCommandResult, SidecarManager,
+        SidecarOwner, DEFAULT_IDLE_TAB_HIBERNATE_MS,
     };
     use std::time::Duration;
 

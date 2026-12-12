@@ -8565,7 +8565,7 @@ export async function ensureInitialTranscriptLoaded(): Promise<void> {
       pendingInitialTranscriptLoad = null;
       if (transcript.messages.length > 0) {
         console.log(
-          `[agent] deferred transcript load: loaded ${transcript.messages.length} existing transcriptState.messages, transcriptState.messageSequence=${transcriptState.messageSequence}`,
+          `[agent] deferred transcript load: loaded ${transcript.messages.length} existing messages, messageSequence=${transcriptState.messageSequence}`,
         );
       }
     })().catch((error) => {
