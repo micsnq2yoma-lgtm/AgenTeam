@@ -316,8 +316,7 @@ export function snapshotForOwnedSession(
       ? coerceReasoningEffortSettingForRuntime(snapshotAgent.runtimeConfig?.reasoningEffort, runtime)
       : snapshotAgent.reasoningEffort,
     permissionMode: isExternal
-      ? (resolveInheritedAgentPermissionMode(snapshotAgent, runtime)
-        ?? projectPermissionModeForRuntime(snapshotAgent.runtimeConfig?.permissionMode, runtime)
+      ? (projectPermissionModeForRuntime(snapshotAgent.runtimeConfig?.permissionMode, runtime)
         ?? (options?.permissionPolicy
           ? getDefaultNewSessionPermissionMode(runtime, options.permissionPolicy.defaultPermissionMode)
           : undefined))
