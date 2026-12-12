@@ -1,0 +1,146 @@
+name: Publish Managed Codex runtime to R2
+# Required secrets in `agenteam-signing` environment:
+#   - AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY (+ optional AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD)
+#   - R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+#   - R2_BUCKET (optional variable/secret, defaults to `agenteam-downloads`)
+# Optional macOS secret when publishing darwin-* platforms with unsigned helpers:
+#   - APPLE_SIGNING_IDENTITY
+on:
+  workflow_dispatch:
+    inputs:
+      codex_version:
+        description: 'Managed Codex semver to publish (leave empty to use src/shared/managed-codex-runtime.json)'
+        type: string
+        required: false
+        default: ''
+      platforms:
+        description: 'Target platforms to package, sign, and publish to Cloudflare R2'
+        type: choice
+        required: false
+        default: 'win32-x64'
+        options:
+          - 'win32-x64'
+          - 'darwin-arm64'
+          - 'darwin-x64'
+          - 'all'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-managed-codex-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
+    runs-on: ubuntu-latest
+    outputs:
+      codex_version: ${{ steps.resolve.outputs.codex_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve Managed Codex version
+        id: resolve
+        run: |
+          set -eu
+          locked_version="$(node -p "JSON.parse(require('fs').readFileSync('src/shared/managed-codex-runtime.json','utf8')).version")"
+          version="${{ inputs.codex_version }}"
+          if [ -z "$version" ]; then
+            version="$locked_version"
+          fi
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid Managed Codex semver: $version" >&2
+            exit 1
+          fi
+          echo "codex_version=$version" >> "$GITHUB_OUTPUT"
+          echo "Resolved Managed Codex version: $version (locked: $locked_version)"
+
+  publish_windows:
+    needs: resolve
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (inputs.platforms == 'win32-x64' || inputs.platforms == 'all')
+    runs-on: windows-2022
+    environment: agenteam-signing
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install locked packaging and signing dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Package and sign Managed Codex (win32-x64)
+        shell: pwsh
+        env:
+          CODEX_VERSION: ${{ needs.resolve.outputs.codex_version }}
+          AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY: ${{ secrets.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY }}
+          AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY)) {
+            throw 'Missing AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY secret in agenteam-signing environment'
+          }
+          if ($null -ne $env:AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD) {
+            $env:AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD = $env:AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD.Trim("`r", "`n")
+          }
+          node scripts/package-managed-codex-runtime.mjs --codex-version $env:CODEX_VERSION --platforms win32-x64 --out dist/managed-codex
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload to Cloudflare R2 and verify public CDN + Ed25519 signature
+        shell: pwsh
+        env:
+          CODEX_VERSION: ${{ needs.resolve.outputs.codex_version }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/publish-r2-managed-codex.mjs dist/managed-codex --codex-version $env:CODEX_VERSION --platforms win32-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  publish_macos:
+    needs: resolve
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (inputs.platforms == 'darwin-arm64' || inputs.platforms == 'darwin-x64' || inputs.platforms == 'all')
+    runs-on: macos-latest
+    environment: agenteam-signing
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install locked packaging and signing dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Package and sign Managed Codex (macOS)
+        env:
+          CODEX_VERSION: ${{ needs.resolve.outputs.codex_version }}
+          TARGET_PLATFORMS: ${{ inputs.platforms == 'all' && 'darwin-arm64,darwin-x64' || inputs.platforms }}
+          AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY: ${{ secrets.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY }}
+          AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -eu
+          test -n "$AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY"
+          AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD="${AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD:-}"
+          AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD="${AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD#"${AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD%%[!$'\r\n']*}"}"
+          AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD="${AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD%"${AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD##*[!$'\r\n']}"}"
+          export AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD
+          node scripts/package-managed-codex-runtime.mjs --codex-version "$CODEX_VERSION" --platforms "$TARGET_PLATFORMS" --out dist/managed-codex
+      - name: Upload to Cloudflare R2 and verify public CDN + Ed25519 signature
+        env:
+          CODEX_VERSION: ${{ needs.resolve.outputs.codex_version }}
+          TARGET_PLATFORMS: ${{ inputs.platforms == 'all' && 'darwin-arm64,darwin-x64' || inputs.platforms }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
+        run: |
+          set -eu
+          node scripts/publish-r2-managed-codex.mjs dist/managed-codex --codex-version "$CODEX_VERSION" --platforms "$TARGET_PLATFORMS"

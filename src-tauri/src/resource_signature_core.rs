@@ -2,23 +2,38 @@
 //!
 //! Required context: specs/handoff/upstream_cdn_migration.md §2.
 //! AgenTeam component publishing and AgenTeam application updates use separate
-//! keys. Release builds trust exactly one compiled-in component key; the former
-//! upstream publisher key is not trusted. Unit-test builds additionally trust a
-//! test-only key so fixtures never need the production private key.
+//! keys. Release builds trust the active compiled-in component key plus the
+//! previous AgenTeam component key during key rotation so already-published
+//! components remain verifiable; the former upstream publisher key is not
+//! trusted. Unit-test builds additionally trust a test-only key so fixtures
+//! never need the production private key.
 
 use base64::{engine::general_purpose, Engine as _};
 use minisign_verify::{PublicKey, Signature};
 
 const COMPONENT_MINISIGN_PUBKEY: &str = include_str!("../component-resources.pub");
 
+/// Previous AgenTeam component publisher key (minisign key id B96CBCECCBDAC1C3).
+/// Kept trusted alongside `COMPONENT_MINISIGN_PUBKEY` during rotation so existing
+/// first-party R2 components (e.g. CLIProxy and earlier Managed Codex sets) keep
+/// verifying cleanly. Never overlaps with the desktop updater key.
+const PREVIOUS_COMPONENT_MINISIGN_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI5NkNCQ0VDQ0JEQUMxQzMKUldURHdkckw3THhzdVpyc1VVeXh4anhZQXM0YmVpa0xvMjcyUExtMGxGMXd5MVdSVEpxSVJDUDQK";
+
 #[cfg(test)]
 const TEST_COMPONENT_MINISIGN_PUBKEY: &str =
     include_str!("cliproxy/fixtures/component-test-key.pub");
 
 #[cfg(not(test))]
-const TRUSTED_COMPONENT_KEYS: &[&str] = &[COMPONENT_MINISIGN_PUBKEY];
+const TRUSTED_COMPONENT_KEYS: &[&str] = &[
+    COMPONENT_MINISIGN_PUBKEY,
+    PREVIOUS_COMPONENT_MINISIGN_PUBKEY,
+];
 #[cfg(test)]
-const TRUSTED_COMPONENT_KEYS: &[&str] = &[COMPONENT_MINISIGN_PUBKEY, TEST_COMPONENT_MINISIGN_PUBKEY];
+const TRUSTED_COMPONENT_KEYS: &[&str] = &[
+    COMPONENT_MINISIGN_PUBKEY,
+    PREVIOUS_COMPONENT_MINISIGN_PUBKEY,
+    TEST_COMPONENT_MINISIGN_PUBKEY,
+];
 
 fn decode_base64_text(value: &str, label: &str) -> Result<String, String> {
     let bytes = general_purpose::STANDARD
@@ -32,7 +47,7 @@ fn decode_public_key(value: &str) -> Result<PublicKey, String> {
     PublicKey::decode(&decoded).map_err(|error| format!("invalid minisign public key: {error}"))
 }
 
-/// Every component key this build trusts (exactly one outside unit tests).
+/// Every component key this build trusts (active + previous rotation key outside unit tests).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn public_keys() -> Result<Vec<PublicKey>, String> {
     TRUSTED_COMPONENT_KEYS.iter().map(|key| decode_public_key(key)).collect()
@@ -105,16 +120,29 @@ mod tests {
             .and_then(|value| value.as_str())
             .expect("updater pubkey");
         assert_ne!(updater_pubkey, COMPONENT_MINISIGN_PUBKEY.trim());
+        assert_ne!(updater_pubkey, PREVIOUS_COMPONENT_MINISIGN_PUBKEY.trim());
         assert_ne!(updater_pubkey, TEST_COMPONENT_MINISIGN_PUBKEY.trim());
+        assert_ne!(
+            COMPONENT_MINISIGN_PUBKEY.trim(),
+            PREVIOUS_COMPONENT_MINISIGN_PUBKEY.trim()
+        );
         assert_ne!(COMPONENT_MINISIGN_PUBKEY.trim(), TEST_COMPONENT_MINISIGN_PUBKEY.trim());
     }
 
     #[test]
-    fn release_trust_root_is_the_single_component_key() {
-        let release_key = decode_base64_text(COMPONENT_MINISIGN_PUBKEY, "public key").unwrap();
-        assert!(release_key.contains("minisign public key: B96CBCECCBDAC1C3"));
+    fn release_trust_root_contains_active_and_previous_component_keys() {
+        let active_key = decode_base64_text(COMPONENT_MINISIGN_PUBKEY, "public key").unwrap();
+        let previous_key =
+            decode_base64_text(PREVIOUS_COMPONENT_MINISIGN_PUBKEY, "public key").unwrap();
+        assert!(active_key.contains("minisign public key: 785311721CA0EAEE"));
+        assert!(previous_key.contains("minisign public key: B96CBCECCBDAC1C3"));
         assert_eq!(TRUSTED_COMPONENT_KEYS[0], COMPONENT_MINISIGN_PUBKEY);
-        assert_eq!(public_keys().unwrap().len(), 2, "release key + unit-test key only");
+        assert_eq!(TRUSTED_COMPONENT_KEYS[1], PREVIOUS_COMPONENT_MINISIGN_PUBKEY);
+        assert_eq!(
+            public_keys().unwrap().len(),
+            3,
+            "active key + previous rotation key + unit-test key only"
+        );
     }
 
     #[test]
