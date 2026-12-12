@@ -149,6 +149,14 @@ fn catalog_is_well_formed() {
             if endpoint.method == HttpMethod::GET {
                 assert_eq!(endpoint.params_in, ParamsIn::Query, "{}.{id}", def.id);
             }
+            if matches!(&def.auth, AuthDef::Body { .. }) {
+                assert_eq!(
+                    endpoint.method,
+                    HttpMethod::POST,
+                    "{}.{id}: a body-auth key needs a JSON POST body",
+                    def.id
+                );
+            }
         }
     }
     // The user chooses one of the two X providers.
@@ -248,7 +256,7 @@ async fn proxy_injects_the_header_key_only_toward_the_provider() {
 }
 
 #[tokio::test]
-async fn query_auth_and_post_bodies_follow_the_catalog() {
+async fn auth_and_post_bodies_follow_the_catalog() {
     let seen = mock_provider("dajiala", 200, json!({"code": 0, "data": []})).await;
     store_key("dajiala", "secret-dajiala");
     let (grant, _guard) = issue_grant_on_port(1, 60_000).unwrap();
@@ -262,8 +270,14 @@ async fn query_auth_and_post_bodies_follow_the_catalog() {
     )
     .await
     .unwrap();
-    let query = seen.lock().unwrap()[0].query.clone();
-    assert!(query.contains("key=secret-dajiala") && query.contains("kw=ai"));
+    let seen = seen.lock().unwrap();
+    let call = &seen[0];
+    assert_eq!(call.method, "POST");
+    assert!(call.query.is_empty(), "{}", call.query);
+    let body: Value = serde_json::from_str(&call.body).unwrap();
+    assert_eq!(body["key"], "secret-dajiala");
+    assert_eq!(body["kw"], "ai");
+    assert_eq!(body["verifycode"], "");
 
     let seen = mock_provider(
         "producthunt",
@@ -478,7 +492,7 @@ async fn envelope_failures_in_a_200_body_fail_validation() {
 }
 
 #[tokio::test]
-async fn dajiala_puts_the_key_in_the_query_and_reads_its_balance() {
+async fn dajiala_posts_the_key_in_the_json_body_and_reads_its_balance() {
     let _seen = mock_provider("dajiala", 200, json!({"code": 10002, "msg": "key有误"})).await;
     assert_eq!(
         connect("dajiala".into(), "k".into()).await,
@@ -494,8 +508,12 @@ async fn dajiala_puts_the_key_in_the_query_and_reads_its_balance() {
     );
     let seen = seen.lock().unwrap();
     let call = seen.last().unwrap();
+    assert_eq!(call.method, "POST");
     assert_eq!(call.path, "/fbmain/monitor/v3/get_remain_money");
-    assert!(call.query.contains("key=dj-key"), "{}", call.query);
+    assert!(call.query.is_empty(), "{}", call.query);
+    let body: Value = serde_json::from_str(&call.body).unwrap();
+    assert_eq!(body["key"], "dj-key");
+    assert_eq!(body["verifycode"], "");
 }
 
 #[test]
