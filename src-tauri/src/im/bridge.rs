@@ -6,9 +6,9 @@
 
 use tauri::Manager;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc as StdArc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
 use reqwest::Client;
@@ -1428,43 +1428,190 @@ pub async fn restart_gateway(
 
 // ===== Bridge Process Management =====
 
-/// Handle to a running bridge process
+/// C1 shared plugin host: one OS Node process per OpenClaw `plugin_dir`
+/// (e.g. two Weixin bots share 1 process via isolated `worker_threads`, while
+/// Weixin / Lark / WeCom remain isolated in separate OS processes).
+struct SharedPluginHost {
+    host_port: u16,
+    child: StdMutex<Option<crate::process_cmd::ChildTree>>,
+    active_bots: StdMutex<HashSet<String>>,
+}
+
+impl SharedPluginHost {
+    fn new(host_port: u16, child: crate::process_cmd::ChildTree) -> Self {
+        Self {
+            host_port,
+            child: StdMutex::new(Some(child)),
+            active_bots: StdMutex::new(HashSet::new()),
+        }
+    }
+
+    fn is_alive(&self) -> bool {
+        let mut guard = self
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(None)),
+            None => false,
+        }
+    }
+
+    fn add_bot(&self, bot_id: &str) {
+        self.active_bots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(bot_id.to_owned());
+    }
+
+    fn remove_bot_and_take_child_if_empty(
+        &self,
+        bot_id: &str,
+    ) -> Option<crate::process_cmd::ChildTree> {
+        let empty = {
+            let mut bots = self
+                .active_bots
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            bots.remove(bot_id);
+            bots.is_empty()
+        };
+        if empty {
+            self.child
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+        } else {
+            None
+        }
+    }
+}
+
+static SHARED_PLUGIN_HOSTS: OnceLock<StdMutex<HashMap<PathBuf, StdArc<SharedPluginHost>>>> =
+    OnceLock::new();
+
+fn shared_plugin_hosts() -> &'static StdMutex<HashMap<PathBuf, StdArc<SharedPluginHost>>> {
+    SHARED_PLUGIN_HOSTS.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+fn shared_plugin_host_key(plugin_dir: &Path) -> PathBuf {
+    std::fs::canonicalize(plugin_dir).unwrap_or_else(|_| plugin_dir.to_path_buf())
+}
+
+fn should_inject_tsx_loader(bridge_script: &Path) -> bool {
+    if std::env::var("AGENTEAM_BRIDGE_USE_TSX").ok().as_deref() == Some("1") {
+        return true;
+    }
+    bridge_script
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"))
+}
+
+fn shared_host_enabled() -> bool {
+    std::env::var("AGENTEAM_BRIDGE_DISABLE_SHARED_HOST")
+        .ok()
+        .as_deref()
+        != Some("1")
+}
+
+fn kill_child_tree(child: &mut crate::process_cmd::ChildTree) -> Result<(), String> {
+    let root_already_exited = match child.try_wait() {
+        Ok(Some(_)) => true,
+        Ok(None) => false,
+        Err(error) => {
+            return Err(format!("failed to inspect Plugin Bridge process: {error}"));
+        }
+    };
+
+    // The command wrapper may exit before one of its descendants. Always
+    // terminate the retained process-group / Job authority, even after the
+    // direct child has already been reaped.
+    if let Err(kill_error) = child.kill() {
+        return match child.try_wait() {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(format!(
+                "failed to terminate Plugin Bridge process: {kill_error}"
+            )),
+            Err(wait_error) => Err(format!(
+                "failed to terminate Plugin Bridge process: {kill_error}; status check failed: {wait_error}"
+            )),
+        };
+    }
+
+    if root_already_exited {
+        return Ok(());
+    }
+
+    child
+        .wait()
+        .map(|_| ())
+        .map_err(|error| format!("failed to reap Plugin Bridge process: {error}"))
+}
+
+enum BridgeProcessKind {
+    Standalone(crate::process_cmd::ChildTree),
+    Hosted {
+        host_key: PathBuf,
+        host: StdArc<SharedPluginHost>,
+        bot_id: String,
+    },
+}
+
+/// Handle to a running bridge process (or an isolated bot worker inside a C1
+/// shared per-plugin host process).
 pub struct BridgeProcess {
-    child: crate::process_cmd::ChildTree,
+    kind: BridgeProcessKind,
     pub port: u16,
+}
+
+fn encode_url_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 impl BridgeProcess {
     pub fn kill_sync(&mut self) -> Result<(), String> {
-        let root_already_exited = match self.child.try_wait() {
-            Ok(Some(_)) => true,
-            Ok(None) => false,
-            Err(error) => {
-                return Err(format!("failed to inspect Plugin Bridge process: {error}"));
+        match &mut self.kind {
+            BridgeProcessKind::Standalone(child) => kill_child_tree(child),
+            BridgeProcessKind::Hosted {
+                host_key,
+                host,
+                bot_id,
+            } => {
+                if let Some(client) = crate::local_http::shared_blocking_client() {
+                    let url = format!(
+                        "http://127.0.0.1:{}/host/bots/{}",
+                        host.host_port,
+                        encode_url_component(bot_id)
+                    );
+                    let _ = client.delete(&url).timeout(BRIDGE_STOP_REQUEST_TIMEOUT).send();
+                }
+                if let Some(mut child) = host.remove_bot_and_take_child_if_empty(bot_id) {
+                    {
+                        let mut hosts = shared_plugin_hosts()
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if hosts
+                            .get(host_key)
+                            .is_some_and(|entry| StdArc::ptr_eq(entry, host))
+                        {
+                            hosts.remove(host_key);
+                        }
+                    }
+                    return kill_child_tree(&mut child);
+                }
+                Ok(())
             }
-        };
-
-        // The command wrapper may exit before one of its descendants. Always
-        // terminate the retained process-group / Job authority, even after the
-        // direct child has already been reaped.
-        if let Err(kill_error) = self.child.kill() {
-            return match self.child.try_wait() {
-                Ok(Some(_)) => Ok(()),
-                Ok(None) => Err(format!("failed to terminate Plugin Bridge process: {kill_error}")),
-                Err(wait_error) => Err(format!(
-                    "failed to terminate Plugin Bridge process: {kill_error}; status check failed: {wait_error}"
-                )),
-            };
         }
-
-        if root_already_exited {
-            return Ok(());
-        }
-
-        self.child
-            .wait()
-            .map(|_| ())
-            .map_err(|error| format!("failed to reap Plugin Bridge process: {error}"))
     }
 
     pub async fn kill(&mut self) -> Result<(), String> {
@@ -1741,6 +1888,32 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn production_mjs_bridge_skips_tsx_loader_while_dev_ts_enables_it() {
+        assert!(!should_inject_tsx_loader(Path::new(
+            "/app/resources/plugin-bridge-dist.mjs"
+        )));
+        assert!(should_inject_tsx_loader(Path::new(
+            "/repo/src/server/plugin-bridge/index.ts"
+        )));
+    }
+
+    #[test]
+    fn shared_plugin_host_keys_group_same_plugin_and_isolate_different_plugins() {
+        let root = tempfile::tempdir().unwrap();
+        let weixin = root.path().join("openclaw-weixin");
+        let lark = root.path().join("openclaw-lark");
+        std::fs::create_dir_all(&weixin).unwrap();
+        std::fs::create_dir_all(&lark).unwrap();
+
+        let weixin_key_a = shared_plugin_host_key(&weixin);
+        let weixin_key_b = shared_plugin_host_key(&weixin.join("."));
+        let lark_key = shared_plugin_host_key(&lark);
+
+        assert_eq!(weixin_key_a, weixin_key_b);
+        assert_ne!(weixin_key_a, lark_key);
+    }
 }
 
 /// Spawn a plugin bridge with the application-owned Node distribution
@@ -1815,7 +1988,13 @@ pub async fn spawn_plugin_bridge<R: tauri::Runtime>(
     // actual node spawn — bridges run independently after the prep
     // phase.
     let plugin_dir_buf = std::path::PathBuf::from(plugin_dir);
-    {
+    let host_key = shared_plugin_host_key(&plugin_dir_buf);
+    let use_tsx = should_inject_tsx_loader(&bridge_script);
+
+    // Ensure shim integrity & (in C1 shared-host mode) get or spawn the single
+    // OS Node host process for this `plugin_dir`. Different plugins always get
+    // separate OS processes for crash isolation.
+    let shared_host: Option<StdArc<SharedPluginHost>> = {
         let lock_arc = plugin_install_lock(&plugin_dir_buf);
         let _lock_guard = lock_arc.lock().await;
 
@@ -1845,42 +2024,241 @@ pub async fn spawn_plugin_bridge<R: tauri::Runtime>(
                 ulog_error!("[bridge] SDK shim re-install FAILED for {}: {} — bridge will fail to load openclaw plugins", plugin_dir, e);
             }
         }
-        // _lock_guard drops here, releasing the mutex before Node spawn.
+
+        if shared_host_enabled() {
+            let existing = {
+                let mut hosts = shared_plugin_hosts()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                match hosts.get(&host_key).cloned() {
+                    Some(host) if host.is_alive() => Some(host),
+                    Some(_) => {
+                        hosts.remove(&host_key);
+                        None
+                    }
+                    None => None,
+                }
+            };
+
+            if let Some(host) = existing {
+                ulog_info!(
+                    "[bridge] Reusing C1 shared plugin host for {} on host_port={} (bot={})",
+                    plugin_dir,
+                    host.host_port,
+                    bot_id
+                );
+                Some(host)
+            } else {
+                let host_port = std::net::TcpListener::bind("127.0.0.1:0")
+                    .and_then(|l| l.local_addr().map(|a| a.port()))
+                    .map_err(|e| format!("Failed to allocate shared plugin host port: {e}"))?;
+                let mut host_cmd = plugin_node_command(&node_path)?;
+                crate::external_cli::inject_internal_token(&mut host_cmd);
+                crate::process_cleanup::mark_startup_owned_process(&mut host_cmd);
+                if use_tsx {
+                    if let Some(tsx_loader) = find_tsx_runtime_loader(app_handle) {
+                        host_cmd.arg("--import").arg(path_to_file_url(&tsx_loader));
+                    }
+                }
+                host_cmd
+                    .arg(bridge_script.to_string_lossy().as_ref())
+                    .arg("--agenteam-sidecar")
+                    .arg("--host-mode")
+                    .arg("--host-port")
+                    .arg(host_port.to_string())
+                    .arg("--plugin-dir")
+                    .arg(plugin_dir);
+                if plugin_dir_buf.exists() {
+                    host_cmd.current_dir(&plugin_dir_buf);
+                } else if let Some(script_dir) = bridge_script.parent() {
+                    host_cmd.current_dir(script_dir);
+                }
+                apply_proxy_env(&mut host_cmd);
+                host_cmd
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+
+                let mut host_child = crate::process_cmd::spawn_tree(&mut host_cmd)
+                    .map_err(|e| format!("Failed to spawn shared plugin host: {e}"))?;
+                let plugin_label = plugin_dir_buf
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("plugin")
+                    .to_string();
+                {
+                    use std::io::{BufRead, BufReader};
+                    if let Some(stdout) = host_child.stdout.take() {
+                        let label = plugin_label.clone();
+                        std::thread::spawn(move || {
+                            let reader = BufReader::new(stdout);
+                            for line in reader.lines().flatten() {
+                                if line.contains("Heartbeat sent")
+                                    || line.contains("Heartbeat ACK")
+                                    || line.contains("Received op=11")
+                                {
+                                    continue;
+                                }
+                                ulog_info!("[bridge-out][{}] {}", label, line);
+                            }
+                        });
+                    }
+                    if let Some(stderr) = host_child.stderr.take() {
+                        let label = plugin_label;
+                        std::thread::spawn(move || {
+                            let reader = BufReader::new(stderr);
+                            for line in reader.lines().flatten() {
+                                match crate::sidecar::classify_sidecar_stderr(&line) {
+                                    crate::sidecar::SidecarStderrLevel::Info => {
+                                        ulog_info!("[bridge-err][{}] {}", label, line)
+                                    }
+                                    crate::sidecar::SidecarStderrLevel::Warn => {
+                                        ulog_warn!("[bridge-err][{}] {}", label, line)
+                                    }
+                                    crate::sidecar::SidecarStderrLevel::Error => {
+                                        ulog_error!("[bridge-err][{}] {}", label, line)
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
+
+                let host_client = crate::local_http::json_client(Duration::from_secs(3));
+                let host_health_url = format!("http://127.0.0.1:{}/host/health", host_port);
+                let mut host_ready = false;
+                for _ in 0..40 {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    if let Ok(resp) = host_client.get(&host_health_url).send().await {
+                        if resp.status().is_success() {
+                            host_ready = true;
+                            break;
+                        }
+                    }
+                }
+                if !host_ready {
+                    let _ = host_child.kill();
+                    let _ = host_child.wait();
+                    return Err("Shared plugin bridge host did not become healthy within 10s".into());
+                }
+
+                let host = StdArc::new(SharedPluginHost::new(host_port, host_child));
+                shared_plugin_hosts()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(host_key.clone(), StdArc::clone(&host));
+                ulog_info!(
+                    "[bridge] Started C1 shared plugin host for {} on host_port={} (tsx={})",
+                    plugin_dir,
+                    host_port,
+                    use_tsx
+                );
+                Some(host)
+            }
+        } else {
+            None
+        }
+        // _lock_guard drops here, releasing the mutex.
+    };
+
+    if let Some(host) = shared_host {
+        let client = crate::local_http::json_client(Duration::from_secs(5));
+        let launch_url = format!("http://127.0.0.1:{}/host/bots", host.host_port);
+        let launch_resp = client
+            .post(&launch_url)
+            .json(&json!({
+                "botId": bot_id,
+                "port": port,
+                "rustPort": rust_port,
+                "pluginDir": plugin_dir,
+                "configJson": config_json,
+                "stateDir": path_env_value(&state_env.state_dir),
+                "configPath": path_env_value(&state_env.config_path),
+                "oauthDir": path_env_value(&state_env.oauth_dir),
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to launch bot worker on shared plugin host: {e}"))?;
+        if !launch_resp.status().is_success() {
+            return Err(format!(
+                "Shared plugin host rejected bot {} launch ({})",
+                bot_id,
+                launch_resp.status()
+            ));
+        }
+        host.add_bot(bot_id);
+
+        let health_url = format!("http://127.0.0.1:{}/health", port);
+        let mut healthy = false;
+        for attempt in 0..30 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            match client.get(&health_url).send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    ulog_info!(
+                        "[bridge] Shared-host bot {} health check passed after {} attempts (port={})",
+                        bot_id,
+                        attempt + 1,
+                        port
+                    );
+                    healthy = true;
+                    break;
+                }
+                _ => {
+                    if attempt % 5 == 4 {
+                        ulog_debug!(
+                            "[bridge] Shared-host bot {} health check attempt {} failed, retrying...",
+                            bot_id,
+                            attempt + 1
+                        );
+                    }
+                }
+            }
+        }
+        if !healthy {
+            let mut failed_handle = BridgeProcess {
+                kind: BridgeProcessKind::Hosted {
+                    host_key,
+                    host,
+                    bot_id: bot_id.to_string(),
+                },
+                port,
+            };
+            let _ = failed_handle.kill_sync();
+            return Err("Bridge worker did not become healthy within 15s".to_string());
+        }
+
+        return Ok(BridgeProcess {
+            kind: BridgeProcessKind::Hosted {
+                host_key,
+                host,
+                bot_id: bot_id.to_string(),
+            },
+            port,
+        });
     }
 
     ulog_info!(
-        "[bridge] Spawning bridge: node={:?} script={:?} plugin_dir={} port={} rust_port={}",
+        "[bridge] Spawning standalone bridge: node={:?} script={:?} plugin_dir={} port={} rust_port={} tsx={}",
         node_path,
         bridge_script,
         plugin_dir,
         port,
-        rust_port
+        rust_port,
+        use_tsx
     );
 
     let mut cmd = plugin_node_command(&node_path)?;
     crate::external_cli::inject_internal_token(&mut cmd);
     crate::process_cleanup::mark_startup_owned_process(&mut cmd);
-    // Inject tsx via absolute file URL pointing at the bundled
-    // `resources/tsx-runtime/` (prod) or the project's own `node_modules/tsx`
-    // (dev). The loader has zero side effects on `.js` plugin loads (esbuild's
-    // transform path matches on `.ts`/`.tsx`/`.jsx` only), so we can inject
-    // it unconditionally — JS-only plugins pay essentially zero cost. Plugins
-    // shipping `.ts` source get type-stripping for free.
-    //
-    // Why absolute file URL instead of bare specifier `tsx/esm`:
-    //   - Bare specifier resolution depends on cwd's `node_modules` walk-up.
-    //     With `cwd = plugin_dir`, that path doesn't contain tsx anymore
-    //     (we no longer install it per-plugin), so a bare specifier would
-    //     fail with `Cannot find package 'tsx'`.
-    //   - Absolute file URL is location-independent. cwd can be anywhere.
     let plugin_dir_path = std::path::PathBuf::from(plugin_dir);
-    if let Some(tsx_loader) = find_tsx_runtime_loader(app_handle) {
-        cmd.arg("--import").arg(path_to_file_url(&tsx_loader));
-    } else {
-        ulog_warn!(
-            "[bridge] tsx loader not found — `.ts`-shipped plugins will fail. \
-             Run `node scripts/setup-tsx-runtime.mjs <os> <cpu>` and rebuild."
-        );
+    if use_tsx {
+        if let Some(tsx_loader) = find_tsx_runtime_loader(app_handle) {
+            cmd.arg("--import").arg(path_to_file_url(&tsx_loader));
+        } else {
+            ulog_warn!(
+                "[bridge] tsx loader not found — `.ts`-shipped plugins will fail. \
+                 Run `node scripts/setup-tsx-runtime.mjs <os> <cpu>` and rebuild."
+            );
+        }
     }
     cmd.arg(bridge_script.to_string_lossy().as_ref())
         // Same updater-discovery marker as regular sidecars.
@@ -2022,7 +2400,10 @@ pub async fn spawn_plugin_bridge<R: tauri::Runtime>(
         return Err("Bridge process did not become healthy within 15s".to_string());
     }
 
-    Ok(BridgeProcess { child, port })
+    Ok(BridgeProcess {
+        kind: BridgeProcessKind::Standalone(child),
+        port,
+    })
 }
 
 /// Apply AgenTeam proxy policy to a child `Command`.

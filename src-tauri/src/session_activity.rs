@@ -409,6 +409,7 @@ impl SessionActivityRegistry {
                 None
             }
         };
+        crate::sidecar::background::notify_session_activity(session_id);
         self.enqueue_persist(pending_persist);
     }
 

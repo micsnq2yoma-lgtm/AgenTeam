@@ -3,13 +3,20 @@ use super::manager::{
     SessionOwnerRelease,
 };
 use super::*;
+use std::sync::{Condvar, OnceLock, PoisonError};
+use std::time::Instant;
 
 // ============= Background Session Completion =============
 // Keeps a Sidecar alive in the background while AI finishes responding,
 // even after the Tab releases its ownership.
 
-/// Background completion polling interval (2 seconds)
+/// Initial / recovery probe interval (2 seconds)
 const BG_POLL_INTERVAL_SECS: u64 = 2;
+/// Steady-state fallback reconciliation interval (30 seconds).
+/// Normal turn completion wakes the waiter immediately via `notify_session_activity`
+/// from `SessionActivityRegistry`; this long fallback bounds missed events or
+/// legacy sidecars without burning 2s HTTP polls.
+const BG_FALLBACK_POLL_INTERVAL_SECS: u64 = 30;
 /// Background completion safety budget (60 minutes of *active* work).
 ///
 /// Time spent blocked on a human response (permission prompt,
@@ -18,6 +25,95 @@ const BG_POLL_INTERVAL_SECS: u64 = 2;
 /// steps away would come back to a task that can no longer be approved. The
 /// budget still bounds a runaway turn that keeps working without end.
 const BG_MAX_DURATION_SECS: u64 = 3600;
+
+/// Per-session event wake registry so background completion threads sleep on a
+/// `Condvar` instead of polling `/api/session-state` every 2 seconds.
+#[derive(Default)]
+struct BackgroundWakeRegistry {
+    waiters: Mutex<HashMap<String, Arc<(Mutex<u64>, Condvar)>>>,
+}
+
+static BG_WAKE_REGISTRY: OnceLock<BackgroundWakeRegistry> = OnceLock::new();
+
+fn bg_wake_registry() -> &'static BackgroundWakeRegistry {
+    BG_WAKE_REGISTRY.get_or_init(BackgroundWakeRegistry::default)
+}
+
+/// Wake any background completion watcher waiting on `session_id`.
+/// Called when `SessionActivityRegistry` observes a state transition or when
+/// background completion is cancelled.
+pub(crate) fn notify_session_activity(session_id: &str) {
+    let slot = {
+        let map = bg_wake_registry()
+            .waiters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        map.get(session_id).cloned()
+    };
+    if let Some(slot) = slot {
+        let (lock, cvar) = &*slot;
+        let mut seq = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        *seq = seq.wrapping_add(1);
+        cvar.notify_all();
+    }
+}
+
+struct BackgroundWaiter {
+    session_id: String,
+    slot: Arc<(Mutex<u64>, Condvar)>,
+    seen_seq: u64,
+}
+
+impl BackgroundWaiter {
+    fn register(session_id: &str) -> Self {
+        let slot = {
+            let mut map = bg_wake_registry()
+                .waiters
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(
+                map.entry(session_id.to_owned())
+                    .or_insert_with(|| Arc::new((Mutex::new(0u64), Condvar::new()))),
+            )
+        };
+        let seen_seq = *slot.0.lock().unwrap_or_else(PoisonError::into_inner);
+        Self {
+            session_id: session_id.to_owned(),
+            slot,
+            seen_seq,
+        }
+    }
+
+    /// Block until `notify_session_activity` advances the sequence or `timeout`
+    /// elapses. Returns `(woken_by_event, actual_elapsed)`.
+    fn wait_timeout(&mut self, timeout: Duration) -> (bool, Duration) {
+        let started = Instant::now();
+        let (lock, cvar) = &*self.slot;
+        let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let target_seq = self.seen_seq;
+        let (guard, _wait_res) = cvar
+            .wait_timeout_while(guard, timeout, |seq| *seq == target_seq)
+            .unwrap_or_else(PoisonError::into_inner);
+        let woken = *guard != target_seq;
+        self.seen_seq = *guard;
+        drop(guard);
+        (woken, started.elapsed())
+    }
+}
+
+impl Drop for BackgroundWaiter {
+    fn drop(&mut self) {
+        let mut map = bg_wake_registry()
+            .waiters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(current) = map.get(&self.session_id) {
+            if Arc::ptr_eq(current, &self.slot) && Arc::strong_count(current) <= 2 {
+                map.remove(&self.session_id);
+            }
+        }
+    }
+}
 
 /// Result from start_background_completion
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -293,13 +389,16 @@ fn poll_background_completion<R: Runtime>(
     initial_generation: Option<u64>,
 ) {
     ulog_info!(
-        "[bg-completion] Starting polling for session {} at generation {:?}",
+        "[bg-completion] Starting event-driven watcher for session {} at generation {:?}",
         session_id,
         initial_generation
     );
     let max_duration = Duration::from_secs(BG_MAX_DURATION_SECS);
-    let poll_interval = Duration::from_secs(BG_POLL_INTERVAL_SECS);
+    let fast_interval = Duration::from_secs(BG_POLL_INTERVAL_SECS);
+    let fallback_interval = Duration::from_secs(BG_FALLBACK_POLL_INTERVAL_SECS);
     let bg_owner = SidecarOwner::BackgroundCompletion(session_id.to_string());
+    let mut waiter = BackgroundWaiter::register(session_id);
+    let mut next_wait = fast_interval;
     let mut consecutive_http_failures: u32 = 0;
     let mut expected_generation = initial_generation;
     // Count intervals observed active on the current generation. Keep spent
@@ -309,7 +408,7 @@ fn poll_background_completion<R: Runtime>(
     const MAX_HTTP_FAILURES: u32 = 3;
 
     loop {
-        thread::sleep(poll_interval);
+        let (_woken_by_event, step_elapsed) = waiter.wait_timeout(next_wait);
         let binding = {
             let mut manager_guard = match manager.lock() {
                 Ok(g) => g,
@@ -319,6 +418,7 @@ fn poll_background_completion<R: Runtime>(
                 BackgroundPollTarget::Current(binding) => binding,
                 BackgroundPollTarget::Recovering => {
                     consecutive_http_failures = 0;
+                    next_wait = fast_interval;
                     ulog_debug!(
                         "[bg-completion] Session {} is recovering; waiting to rebind",
                         session_id
@@ -327,7 +427,7 @@ fn poll_background_completion<R: Runtime>(
                 }
                 BackgroundPollTarget::Gone => {
                     ulog_info!(
-                        "[bg-completion] BackgroundCompletion owner removed for session {}, exiting poll",
+                        "[bg-completion] BackgroundCompletion owner removed for session {}, exiting watcher",
                         session_id
                     );
                     return;
@@ -356,6 +456,7 @@ fn poll_background_completion<R: Runtime>(
             background_response_is_current(manager, session_id, &bg_owner, binding);
         if !response_is_current {
             consecutive_http_failures = 0;
+            next_wait = fast_interval;
             ulog_debug!(
                 "[bg-completion] Discarded stale response for session {} generation {}",
                 session_id,
@@ -371,14 +472,15 @@ fn poll_background_completion<R: Runtime>(
                 // interval. Inspect the new snapshot before deciding to stop.
                 active_spent = advance_active_budget(
                     active_spent,
-                    poll_interval,
+                    step_elapsed,
                     waiting_for_user,
                     snapshot.waiting_for_user,
                 );
                 waiting_for_user = snapshot.waiting_for_user;
                 if waiting_for_user || active_spent <= max_duration {
+                    next_wait = fallback_interval;
                     ulog_debug!(
-                        "[bg-completion] Session {} still active (state: {}), continuing poll",
+                        "[bg-completion] Session {} still active (state: {}), waiting for completion event",
                         session_id,
                         snapshot.session_state
                     );
@@ -390,6 +492,7 @@ fn poll_background_completion<R: Runtime>(
             None => {
                 consecutive_http_failures += 1;
                 if consecutive_http_failures < MAX_HTTP_FAILURES {
+                    next_wait = fast_interval;
                     ulog_warn!(
                         "[bg-completion] Session {} HTTP unreachable ({}/{}), retrying...",
                         session_id,
@@ -793,6 +896,26 @@ mod tests {
         assert!(!guard.session_has_exact_owner("session-a", &owner));
         assert!(!guard.has_session_recovery("session-a"));
     }
+
+    #[test]
+    fn event_notification_wakes_background_waiter_immediately_instead_of_waiting_for_fallback() {
+        use super::{notify_session_activity, BackgroundWaiter};
+        use std::thread;
+
+        let mut waiter = BackgroundWaiter::register("session-wake-test");
+        let notifier = thread::spawn(|| {
+            thread::sleep(Duration::from_millis(30));
+            notify_session_activity("session-wake-test");
+        });
+
+        let (woken, elapsed) = waiter.wait_timeout(Duration::from_secs(10));
+        notifier.join().unwrap();
+        assert!(woken, "waiter should wake on activity event");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "event-driven wake took too long: {elapsed:?}"
+        );
+    }
 }
 
 /// Cancel background completion for a session (e.g., when user reconnects).
@@ -831,6 +954,7 @@ pub async fn cancel_background_completion(
     // Delegate to the canonical release path so the "owners empty → stop"
     // invariant is enforced and any ancillary cleanup runs.
     let stopped = release_session_sidecar(manager, session_id, &bg_owner).await?;
+    notify_session_activity(session_id);
     ulog_info!(
         "[bg-completion] Cancelled background completion for session {} (sidecar_stopped: {})",
         session_id,
