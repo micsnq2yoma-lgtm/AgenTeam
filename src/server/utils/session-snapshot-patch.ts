@@ -173,6 +173,68 @@ export function buildSessionSnapshotPatchUpdates(args: {
   };
 }
 
+const ALLOWED_PATCH_RUNTIMES = new Set<string>([
+  'builtin',
+  'claude-code',
+  'codex',
+  'antigravity',
+]);
+
+const ALLOWED_PATCH_RUNTIME_SOURCES = new Set<string>([
+  'system-cli',
+  'managed-provider',
+]);
+
+/**
+ * Validate `runtime` and `runtimeSource` fields on PATCH /sessions/:id against
+ * canonical whitelists. Returns 400-ready error on invalid values.
+ */
+export function validateSessionRuntimeFieldsForPatch(
+  payload: Record<string, unknown>,
+): { ok: true } | { ok: false; error: string } {
+  const hasRuntime = Object.prototype.hasOwnProperty.call(payload, 'runtime');
+  const hasRuntimeSource = Object.prototype.hasOwnProperty.call(payload, 'runtimeSource');
+
+  let normalizedRuntime: string | null | undefined;
+  if (hasRuntime) {
+    const raw = payload.runtime;
+    if (raw === null || raw === undefined) {
+      normalizedRuntime = raw;
+    } else if (typeof raw === 'string' && ALLOWED_PATCH_RUNTIMES.has(raw.trim())) {
+      normalizedRuntime = raw.trim();
+      payload.runtime = normalizedRuntime;
+    } else {
+      return {
+        ok: false,
+        error: `Invalid runtime '${String(raw)}'.`,
+      };
+    }
+  }
+
+  if (hasRuntimeSource) {
+    const rawSource = payload.runtimeSource;
+    if (rawSource === null || rawSource === undefined) {
+      // valid clear / omitted
+    } else if (typeof rawSource === 'string' && ALLOWED_PATCH_RUNTIME_SOURCES.has(rawSource.trim())) {
+      const trimmedSource = rawSource.trim();
+      if (normalizedRuntime === 'builtin') {
+        return {
+          ok: false,
+          error: `Invalid runtimeSource '${trimmedSource}' for builtin runtime.`,
+        };
+      }
+      payload.runtimeSource = trimmedSource;
+    } else {
+      return {
+        ok: false,
+        error: `Invalid runtimeSource '${String(rawSource)}'.`,
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
 /**
  * Validate `payload.permissionMode` against the post-patch effective runtime
  * identity (`payload.runtime` / `payload.activeTarget` take precedence over

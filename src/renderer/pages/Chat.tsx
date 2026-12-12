@@ -6927,6 +6927,7 @@ export default function Chat({
         tabId,
         isConnected,
         currentRuntime,
+        currentRuntimeSource,
         setSessionMeta,
         patchSessionMetadata,
         refreshEmployees: () => {
@@ -6935,6 +6936,9 @@ export default function Chat({
         onCrossRuntimeNotice: () => {
           toastRef.current.info(t('shell.toasts.runtimeChangeNextSession'));
         },
+        onSyncError: () => {
+          toastRef.current.warning(t('shell.toasts.configPartiallySaved'));
+        },
       });
     };
     window.addEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleConfigChanged);
@@ -6942,7 +6946,7 @@ export default function Chat({
       window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleChanged);
       window.removeEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleConfigChanged);
     };
-  }, [currentRuntime, isConnected, sessionId, setSessionMeta, t, tabId]);
+  }, [currentRuntime, currentRuntimeSource, isConnected, sessionId, setSessionMeta, t, tabId]);
 
   const handleResetEmployeeTurn = useCallback(
     async (employee: EmployeeRecord) => {

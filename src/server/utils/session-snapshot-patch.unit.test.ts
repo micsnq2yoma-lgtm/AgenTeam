@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildSessionSnapshotPatchUpdates } from './session-snapshot-patch';
+import {
+  buildSessionSnapshotPatchUpdates,
+  validateSessionPermissionModeForPatch,
+  validateSessionRuntimeFieldsForPatch,
+} from './session-snapshot-patch';
 import type { SessionMetadata } from '../types/session';
 
 function metadata(partial: Partial<SessionMetadata> = {}): SessionMetadata {
@@ -274,5 +278,80 @@ describe('buildSessionSnapshotPatchUpdates', () => {
       reasoningEffort: undefined,
       configSnapshotAt: '2026-06-24T02:00:00.000Z',
     });
+  });
+
+  it('validates permissionMode using activeTarget executor alone when payload.runtime is omitted', () => {
+    const builtinExisting = metadata({ runtime: 'builtin', permissionMode: 'auto' });
+
+    // activeTarget alone derives antigravity -> accepts 'accept-edits', rejects builtin 'smartAuto'
+    expect(
+      validateSessionPermissionModeForPatch({
+        existing: builtinExisting,
+        payload: {
+          activeTarget: { executor: 'agy-acp', providerId: 'antigravity-cli', modelId: 'gemini-4-neon' },
+          permissionMode: 'accept-edits',
+        },
+      }),
+    ).toEqual({ ok: true, permissionMode: 'accept-edits' });
+
+    expect(
+      validateSessionPermissionModeForPatch({
+        existing: builtinExisting,
+        payload: {
+          activeTarget: { executor: 'agy-acp', providerId: 'antigravity-cli', modelId: 'gemini-4-neon' },
+          permissionMode: 'smartAuto',
+        },
+      }).ok,
+    ).toBe(false);
+
+    // activeTarget alone derives codex managed-provider vs system-cli
+    expect(
+      validateSessionPermissionModeForPatch({
+        existing: builtinExisting,
+        payload: {
+          activeTarget: { executor: 'managed-codex', providerId: 'codex-sub', modelId: 'gpt-5.3-codex' },
+          permissionMode: 'no-restrictions',
+        },
+      }),
+    ).toEqual({ ok: true, permissionMode: 'no-restrictions' });
+
+    expect(
+      validateSessionPermissionModeForPatch({
+        existing: builtinExisting,
+        payload: {
+          activeTarget: { executor: 'managed-codex', providerId: 'codex-sub', modelId: 'gpt-5.3-codex' },
+          permissionMode: 'full-auto',
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateSessionPermissionModeForPatch({
+        existing: builtinExisting,
+        payload: {
+          activeTarget: { executor: 'system-codex', providerId: 'codex-cli', modelId: 'gpt-5.3-codex' },
+          permissionMode: 'full-auto',
+        },
+      }),
+    ).toEqual({ ok: true, permissionMode: 'full-auto' });
+
+    // activeTarget alone derives claude-code
+    expect(
+      validateSessionPermissionModeForPatch({
+        existing: builtinExisting,
+        payload: {
+          activeTarget: { executor: 'claude-code', providerId: 'claude-code-cli', modelId: 'claude-sonnet-4-5' },
+          permissionMode: 'bypassPermissions',
+        },
+      }),
+    ).toEqual({ ok: true, permissionMode: 'bypassPermissions' });
+  });
+
+  it('validates runtime and runtimeSource against canonical whitelists', () => {
+    expect(validateSessionRuntimeFieldsForPatch({ runtime: 'antigravity', runtimeSource: 'system-cli' })).toEqual({ ok: true });
+    expect(validateSessionRuntimeFieldsForPatch({ runtime: null, runtimeSource: null })).toEqual({ ok: true });
+    expect(validateSessionRuntimeFieldsForPatch({ runtime: 'unknown-rt' }).ok).toBe(false);
+    expect(validateSessionRuntimeFieldsForPatch({ runtime: 'codex', runtimeSource: 'unknown-src' }).ok).toBe(false);
+    expect(validateSessionRuntimeFieldsForPatch({ runtime: 'builtin', runtimeSource: 'system-cli' }).ok).toBe(false);
   });
 });

@@ -120,6 +120,36 @@ describe('handleExternalSessionConfigChange (Chat SESSION_CONFIG_CHANGED listene
     expect(patchSessionMetadata).not.toHaveBeenCalled();
   });
 
+  it('defers same-runtime codex system-cli vs managed-provider runtimeSource mismatch', async () => {
+    const patchSessionMetadata = vi.fn();
+    const onCrossRuntimeNotice = vi.fn();
+
+    const outcome = await handleExternalSessionConfigChange({
+      detail: {
+        sessionId: 'sess-1',
+        metadata: makeMeta({ runtime: 'codex', runtimeSource: 'managed-provider', model: 'gpt-5.3-codex' }),
+        patch: {
+          runtime: 'codex',
+          runtimeSource: 'managed-provider',
+          model: 'gpt-5.3-codex',
+        },
+      },
+      sessionId: 'sess-1',
+      tabId: 'tab-codex',
+      isConnected: true,
+      currentRuntime: 'codex',
+      currentRuntimeSource: 'system-cli',
+      setSessionMeta: vi.fn(),
+      patchSessionMetadata,
+      refreshEmployees: vi.fn(),
+      onCrossRuntimeNotice,
+    });
+
+    expect(outcome).toBe('cross-runtime-deferred');
+    expect(onCrossRuntimeNotice).toHaveBeenCalledTimes(1);
+    expect(patchSessionMetadata).not.toHaveBeenCalled();
+  });
+
   it('logs and reports owner PATCH failure instead of silently swallowing errors', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const onSyncError = vi.fn();
