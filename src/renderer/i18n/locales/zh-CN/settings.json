@@ -96,7 +96,7 @@
     },
     "agentFeaturesTitle": "Agent 功能设置",
     "defaultRuntimeTitle": "默认 Agent 运行环境",
-    "defaultRuntimeDescription": "修改后默认以此运行环境运行，可在 Agent 设置中单独修改",
+    "defaultRuntimeDescription": "修改后默认以此运行环境运行，可在团队设置中单独修改",
     "defaultSessionModeTitle": "默认会话模式",
     "defaultSessionModeDescription": "用于未单独设置权限的新会话。",
     "defaultModelTitle": "默认模型",
@@ -2301,7 +2301,7 @@
     "marketplace": {
       "title": "插件市场",
       "count": "内置 {{count}} 个",
-      "description": "一键连接常用的第三方服务。安装后在浏览器里完成授权，凭据只保存在本机；之后在 Agent 设置或对话输入框的工具菜单里为需要的工作区开启。",
+      "description": "一键连接常用的第三方服务。安装后在浏览器里完成授权，凭据只保存在本机；之后在团队设置或对话输入框的工具菜单里为需要的工作区开启。",
       "actions": {
         "install": "安装",
         "connect": "连接",
@@ -2342,7 +2342,7 @@
         "auth": "授权方式",
         "oauth": "OAuth（在浏览器中登录授权）",
         "installHint": "安装后会打开浏览器完成授权。目前只对内置 Runtime 生效。",
-        "enableHint": "已安装。在 Agent 设置或对话输入框的工具菜单里为工作区开启后，Agent 才能使用它。目前只对内置 Runtime 生效。",
+        "enableHint": "已安装。在团队设置或对话输入框的工具菜单里为工作区开启后，Agent 才能使用它。目前只对内置 Runtime 生效。",
         "unavailableHint": "这个连接器还在验证中，暂时不能安装。"
       },
       "categories": {

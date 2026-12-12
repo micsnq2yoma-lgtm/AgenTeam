@@ -4006,16 +4006,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       id: `task-create-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     });
   }, []);
-  const handleSidebarCreateTask = useCallback(() => {
-    const taskCenterCurrentSessionId = tabWorkspaceController
-      .getSnapshot()
-      .tabs.find((tab) => tab.view === 'taskcenter')?.currentSessionId;
-    handleOpenTaskCreate({
-      initialMode: 'smart',
-      source: 'sidebar',
-      currentSessionId: taskCenterCurrentSessionId ?? null,
-    });
-  }, [handleOpenTaskCreate, tabWorkspaceController]);
 
   // Listen for OPEN_TASK_CENTER custom event from child components
   useEffect(() => {
@@ -5242,7 +5232,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             sessionNotificationBadgeCounts={sessionNotificationBadgeCounts}
             onNewTab={handleSidebarNewChat}
             onOpenTaskCenter={handleOpenTaskCenter}
-            onCreateTask={handleSidebarCreateTask}
             onOpenTeamOffice={() => tabWorkspaceController.open('teamoffice', { title: t('tabs.teamOffice') })}
             onOpenMeeting={() => void handleOpenMeeting()}
             onOpenKnowledge={handleOpenKnowledgeManager}
