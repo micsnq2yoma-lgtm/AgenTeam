@@ -228,6 +228,12 @@
     }
   },
   "providers": {
+    "groups": {
+      "subscriptionCli": "Subscriptions & CLI",
+      "orgModels": "Organization",
+      "apiProviders": "API Providers"
+    },
+    "modelCount": "{{count}} models",
     "orgQuota": "Org quota",
     "orgTodayUsage": "{{percent}}% used today",
     "orgQuotaExhausted": "Today's quota is used up",

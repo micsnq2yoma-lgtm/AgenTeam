@@ -123,7 +123,12 @@ import {
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import BugReportOverlay from '@/components/BugReportOverlay';
-import SettingsHelperInbox from '@/components/SettingsHelperInbox';
+import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { DefaultModelSetting } from './sections/DefaultModelSetting';
+import {
+  AGENT_RUNTIME_DISTRIBUTION_POLICY,
+  resolveConfiguredDefaultRuntime,
+} from '../../../shared/integrated-runtimes/distribution-policy';
 import ShortcutRecorder from '@/components/ShortcutRecorder';
 import { VISIBLE_APP_SHORTCUTS } from '@/utils/appShortcuts';
 import { shouldDebounceAutoVerify } from '@/utils/apiKeyAutoVerify';
@@ -857,17 +862,6 @@ export default function Settings({
     },
   });
 
-
-  // Whether any provider is available (for "AI 小助理安装" button)
-  const showAiInstallButton = useMemo(
-    () =>
-      providers.some(
-        (p) =>
-          p.models.length > 0 &&
-          isProviderAvailable(p, apiKeys, providerVerifyStatus),
-      ),
-    [providers, apiKeys, providerVerifyStatus],
-  );
 
   const [visionToolSettingsOpen, setVisionToolSettingsOpen] = useState(false);
   const [visionToolEnableAfterSave, setVisionToolEnableAfterSave] =
@@ -3635,49 +3629,67 @@ export default function Settings({
         ? install.error
         : null;
 
+    const codexStatusDotClass = isLoggedIn
+      ? 'bg-[var(--success)]'
+      : authStatus === 'error' || authStatus === 'invalid' || installStatus === 'error'
+        ? 'bg-[var(--error)]'
+        : 'bg-[var(--ink-subtle)]';
+
     return (
       <div
         key={provider.id}
-        className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5"
+        data-provider-card={provider.id}
+        className="group flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
       >
-        <div className="mb-4 flex min-w-0 items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex min-w-0 items-center gap-2">
-              <h3 className="truncate text-lg font-semibold text-[var(--ink)]">
-                {tSettings('providers.cardTitles.chatgptSubscription')}
-              </h3>
-              <SubscriptionProviderInfo providerId={provider.id} />
-              <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-                {tSettings('providers.official')}
+        {/* Top row: official OpenAI icon + status dot + settings */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--paper)]">
+            <ModelVendorIcon modelId="openai" modelName="OpenAI Codex" className="h-6 w-6" />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${codexStatusDotClass}`} aria-hidden="true" />
+            {isUpdatingRuntime && (
+              <span className="shrink-0 text-xs font-medium text-[var(--success)]">
+                {tSettings('providers.managedCodex.updating')}
               </span>
-              {isUpdatingRuntime && (
-                <span className="shrink-0 text-xs font-medium text-[var(--success)]">
-                  {tSettings('providers.managedCodex.updating')}
-                </span>
-              )}
-            </div>
-            <p className="mt-1 truncate text-xs text-[var(--ink-muted)]">
+            )}
+            <SubscriptionProviderInfo providerId={provider.id} />
+            {!showDownloadRow && (
+              <button
+                type="button"
+                onClick={() => setManagedCodexDetailsOpen(true)}
+                className="shrink-0 rounded-md p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                title={tSettings('providers.managedCodex.settingsTitle')}
+              >
+                <SlidersIcon className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Middle: title + model summary */}
+        <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h3 className="truncate text-sm font-semibold text-[var(--ink)]">
+              {tSettings('providers.cardTitles.chatgptSubscription')}
+            </h3>
+            <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+              {tSettings('providers.official')}
+            </span>
+          </div>
+          {modelLine && (
+            <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
               {modelLine}
             </p>
-          </div>
-          {!showDownloadRow && (
-            <button
-              type="button"
-              onClick={() => setManagedCodexDetailsOpen(true)}
-              className="shrink-0 rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-              title={tSettings('providers.managedCodex.settingsTitle')}
-            >
-              <SlidersIcon className="h-4 w-4" />
-            </button>
           )}
         </div>
 
         {showDownloadRow && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <DownloadIcon className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                <span className="truncate text-sm font-semibold text-[var(--ink)]">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <DownloadIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                <span className="truncate text-xs font-medium text-[var(--ink)]">
                   {runtimeRowLabel}
                 </span>
               </div>
@@ -3685,10 +3697,10 @@ export default function Settings({
                 type="button"
                 disabled={busy}
                 onClick={() => void runManagedCodexDownload()}
-                className="flex min-w-16 items-center justify-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-wait disabled:opacity-70"
+                className="flex shrink-0 items-center justify-center gap-1 rounded-md bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-wait disabled:opacity-70"
               >
                 {isDownloadingRuntime && progressPercent == null && (
-                  <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
+                  <LoaderIcon className="h-3 w-3 animate-spin" />
                 )}
                 {downloadButtonLabel}
               </button>
@@ -3699,12 +3711,9 @@ export default function Settings({
           </div>
         )}
         {runtimeUsable && (
-          <div className="space-y-3">
-            <p className="text-sm text-[var(--ink-muted)]">
-              {tSettings('providers.managedCodex.description')}
-            </p>
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
                 {isLoggedIn ? (
                   <>
                     <span className="truncate font-mono text-xs text-[var(--ink-muted)]">
@@ -3737,12 +3746,12 @@ export default function Settings({
                   type="button"
                   disabled={busy}
                   onClick={() => void startManagedCodexLogin()}
-                  className="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-wait disabled:opacity-60"
+                  className="flex shrink-0 items-center gap-1 rounded-md bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-wait disabled:opacity-60"
                 >
                   {loginInProgress ? (
-                    <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
+                    <LoaderIcon className="h-3 w-3 animate-spin" />
                   ) : (
-                    <LinkIcon className="h-3.5 w-3.5" />
+                    <LinkIcon className="h-3 w-3" />
                   )}
                   {tSettings('providers.login')}
                 </button>
@@ -4544,181 +4553,302 @@ export default function Settings({
           <AgentNetworkSettingsSection isActive={isActive} />
         )}
 
-        {/* Providers section uses wider layout */}
-        {activeSection === 'providers' && (
-          <div className="mx-auto max-w-4xl px-8 py-8">
-            {showAiInstallButton && (
-              <SettingsHelperInbox
-                providers={providers}
-                apiKeys={apiKeys}
-                providerVerifyStatus={providerVerifyStatus}
-                appVersion={appVersion}
-                initialProviderId={helperAgentDefaults.initialProviderId}
-                initialModel={helperAgentDefaults.initialModel}
-                onModelChange={helperAgentDefaults.onModelChange}
-              />
-            )}
-            <div className="mb-8 flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-[var(--ink)]">
-                {tSettings('providers.title')}
-              </h2>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={openProviderOrderDialog}
-                  className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-1.5 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)]"
-                >
-                  <SlidersIcon className="h-3.5 w-3.5" />
-                  {tSettings('providers.enableAndSort')}
-                </button>
-                <button
-                  onClick={() => setShowCustomForm(true)}
-                  className="flex items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
-                >
-                  <PlusIcon className="h-3.5 w-3.5" />
-                  {tSettings('providers.addProvider')}
-                </button>
+        {/* Providers section — M4 compact 3-column micro-card matrix */}
+        {activeSection === 'providers' && (() => {
+          const subscriptionProviders = visibleProviders.filter(
+            (p) =>
+              p.id === CODEX_SUBSCRIPTION_PROVIDER_ID ||
+              p.type === 'subscription',
+          );
+          const orgProviders = visibleProviders.filter((p) =>
+            isOrgLlmProviderId(p.id),
+          );
+          const apiProviders = visibleProviders.filter(
+            (p) =>
+              p.id !== CODEX_SUBSCRIPTION_PROVIDER_ID &&
+              p.type !== 'subscription' &&
+              !isOrgLlmProviderId(p.id),
+          );
+
+          const renderStandardMicroCard = (provider: Provider) => {
+            const verify = providerVerifyStatus[provider.id];
+            const hasKey = Boolean(apiKeys[provider.id]?.trim());
+            const isAvailable = isProviderAvailable(
+              provider,
+              apiKeys,
+              providerVerifyStatus,
+            );
+            const statusDotClass =
+              verify?.status === 'invalid'
+                ? 'bg-[var(--error)]'
+                : isAvailable
+                  ? 'bg-[var(--success)]'
+                  : hasKey
+                    ? 'bg-[var(--warning)]'
+                    : 'bg-[var(--ink-subtle)]';
+            const displayTitle =
+              provider.id === 'anthropic-sub'
+                ? tSettings('providers.cardTitles.claudeSubscription')
+                : provider.id === 'anthropic-api'
+                  ? tSettings('providers.cardTitles.claudeApi')
+                  : provider.name;
+            const iconHint =
+              provider.id === 'anthropic-sub' || provider.id === 'anthropic-api'
+                ? 'claude'
+                : provider.models[0]?.model || provider.vendor || provider.id;
+            const primaryModelEntity =
+              provider.models.find((m) => m.model === provider.primaryModel) ??
+              provider.models[0];
+            const primaryModelLabel = primaryModelEntity
+              ? primaryModelEntity.modelName || primaryModelEntity.model
+              : tSettings('providers.noModels');
+
+            return (
+              <div
+                key={provider.id}
+                data-provider-card={provider.id}
+                className="group flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
+              >
+                {/* Top row: official brand icon + status dot + manage gear */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--paper)]">
+                    <ModelVendorIcon
+                      modelId={iconHint}
+                      modelName={displayTitle}
+                      className="h-6 w-6"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass}`}
+                      aria-hidden="true"
+                    />
+                    {provider.type === 'subscription' && (
+                      <SubscriptionProviderInfo providerId={provider.id} />
+                    )}
+                    {provider.websiteUrl && (
+                      <ExternalLink
+                        href={provider.websiteUrl}
+                        className="rounded-md px-1.5 py-1 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                      >
+                        {tSettings('providers.website')}
+                      </ExternalLink>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openProviderManage(provider)}
+                      className="rounded-md p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                      title={tSettings('providers.manage')}
+                      aria-label={tSettings('providers.manage')}
+                    >
+                      <SlidersIcon className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Middle: provider name + primary model summary */}
+                <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <h3 className="truncate text-sm font-semibold text-[var(--ink)]">
+                      {displayTitle}
+                    </h3>
+                    {provider.apiProtocol === 'openai' && (
+                      <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+                        {tSettings('providers.openaiProtocol')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
+                    {(provider.id !== ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID ||
+                      provider.models.length > 0) && (
+                      <p className="min-w-0 flex-1 truncate text-xs text-[var(--ink-muted)]">
+                        {primaryModelLabel}
+                      </p>
+                    )}
+                    {provider.models.length > 0 && (
+                      <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
+                        {tSettings('providers.modelCount', {
+                          count: provider.models.length,
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Compact API Key input */}
+                {provider.type === 'api' && (
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1">
+                        <KeyIcon className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+                        <input
+                          type="password"
+                          placeholder={tSettings(
+                            'providers.apiKeyPlaceholder',
+                          )}
+                          value={apiKeys[provider.id] || ''}
+                          onChange={(e) =>
+                            handleSaveApiKey(provider, e.target.value)
+                          }
+                          className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--ink)] placeholder-[var(--ink-muted)] transition-colors focus:border-[var(--focus-border)] focus:outline-none"
+                        />
+                      </div>
+                      {renderVerifyStatus(provider)}
+                    </div>
+                    {renderVerifyError(provider)}
+                  </div>
+                )}
+
+                {/* Subscription actions */}
+                {provider.type === 'subscription' &&
+                  (provider.id === XAI_SUBSCRIPTION_PROVIDER_ID ? (
+                    <GrokSubscriptionProvider
+                      onAuthChanged={async () => {
+                        await refreshConfig();
+                        await refreshProviders();
+                      }}
+                    />
+                  ) : provider.id === ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID &&
+                    cliProxy.status ? (
+                    <CliProxySubscriptionProvider
+                      provider={provider}
+                      status={cliProxy.status}
+                      refresh={cliProxy.refresh}
+                    />
+                  ) : (
+                    renderSubscriptionProviderContent()
+                  ))}
+              </div>
+            );
+          };
+
+          return (
+            <div className="mx-auto max-w-5xl px-8 py-6">
+              {/* Top compact bar: Global Default Model + Quick Actions */}
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2.5">
+                <DefaultModelSetting
+                  compact
+                  selection={config.defaultModelSelection}
+                  runtime={resolveConfiguredDefaultRuntime(
+                    AGENT_RUNTIME_DISTRIBUTION_POLICY,
+                    config.defaultIntegratedRuntime,
+                  )}
+                  antigravityDetection={runtimeDetection.detections.antigravity}
+                  onRedetectAntigravity={runtimeDetection.retry}
+                  updateConfig={updateConfig}
+                />
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={openProviderOrderDialog}
+                    className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)]"
+                  >
+                    <SlidersIcon className="h-3.5 w-3.5" />
+                    {tSettings('providers.enableAndSort')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomForm(true)}
+                    className="flex items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
+                  >
+                    <PlusIcon className="h-3.5 w-3.5" />
+                    {tSettings('providers.addProvider')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-6">
+                {/* Group 1: Subscriptions & CLI */}
+                <section data-provider-group="subscription-cli">
+                  <div className="mb-2.5 flex items-center gap-2">
+                    <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+                      {tSettings('providers.groups.subscriptionCli')}
+                    </h3>
+                    <span className="rounded-full bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-subtle)]">
+                      {1 + subscriptionProviders.length}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <AntigravityCliProviderCard
+                      catalog={{
+                        readiness: antigravityCliCatalog.readiness,
+                        models: antigravityCliCatalog.models,
+                        version: antigravityCliCatalog.version,
+                        loading: antigravityCliCatalog.loading,
+                        error: antigravityCliCatalog.error,
+                      }}
+                      onRefresh={antigravityCliCatalog.refresh}
+                    />
+                    {subscriptionProviders.map((provider) =>
+                      provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
+                        ? renderManagedCodexProviderCard(provider)
+                        : renderStandardMicroCard(provider),
+                    )}
+                  </div>
+                </section>
+
+                {/* Group 2: Organization Models (only rendered when joined) */}
+                {orgProviders.length > 0 && (
+                  <section data-provider-group="org-models">
+                    <div className="mb-2.5 flex items-center gap-2">
+                      <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+                        {tSettings('providers.groups.orgModels')}
+                      </h3>
+                      <span className="rounded-full bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-subtle)]">
+                        {orgProviders.length}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {orgProviders.map((provider) => (
+                        <OrgLlmProviderCard
+                          key={provider.id}
+                          provider={provider}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Group 3: API Providers */}
+                <section data-provider-group="api-providers">
+                  <div className="mb-2.5 flex items-center gap-2">
+                    <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+                      {tSettings('providers.groups.apiProviders')}
+                    </h3>
+                    <span className="rounded-full bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-subtle)]">
+                      {apiProviders.length}
+                    </span>
+                  </div>
+                  {apiProviders.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {apiProviders.map((provider) =>
+                        renderStandardMicroCard(provider),
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper-elevated)] p-6 text-center">
+                      <p className="text-sm font-medium text-[var(--ink)]">
+                        {tSettings('providers.noEnabledTitle')}
+                      </p>
+                      <p className="mt-1 text-xs text-[var(--ink-muted)]">
+                        {tSettings('providers.noEnabledDescription')}
+                      </p>
+                    </div>
+                  )}
+                </section>
+
+                <EmbeddingModelCard
+                  providers={providers}
+                  apiKeys={apiKeys}
+                  embeddingModel={config.embeddingModel}
+                  onSaveEmbeddingModel={async (next) => {
+                    await updateConfig({ embeddingModel: next });
+                  }}
+                />
               </div>
             </div>
-
-            <div className="mt-4" />
-
-            <EmbeddingModelCard
-              providers={providers}
-              apiKeys={apiKeys}
-              embeddingModel={config.embeddingModel}
-              onSaveEmbeddingModel={async (next) => {
-                await updateConfig({ embeddingModel: next });
-              }}
-            />
-
-            {/* Provider list */}
-            <div className="grid grid-cols-2 gap-4">
-              <AntigravityCliProviderCard
-                catalog={{
-                  readiness: antigravityCliCatalog.readiness,
-                  models: antigravityCliCatalog.models,
-                  version: antigravityCliCatalog.version,
-                  loading: antigravityCliCatalog.loading,
-                  error: antigravityCliCatalog.error,
-                }}
-                onRefresh={antigravityCliCatalog.refresh}
-              />
-              {visibleProviders.map((provider) =>
-                provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID ? (
-                  renderManagedCodexProviderCard(provider)
-                ) : isOrgLlmProviderId(provider.id) ? (
-                  <OrgLlmProviderCard key={provider.id} provider={provider} />
-                ) : (
-                  <div
-                    key={provider.id}
-                    className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5"
-                  >
-                    {/* Provider header */}
-                    <div className="mb-4 flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <h3 className="truncate text-lg font-semibold text-[var(--ink)]">
-                            {provider.id === 'anthropic-sub'
-                              ? tSettings(
-                                  'providers.cardTitles.claudeSubscription',
-                                )
-                              : provider.id === 'anthropic-api'
-                                ? tSettings('providers.cardTitles.claudeApi')
-                                : provider.name}
-                          </h3>
-                          {provider.type === 'subscription' && (
-                            <SubscriptionProviderInfo providerId={provider.id} />
-                          )}
-                          <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-                            {provider.cloudProvider}
-                          </span>
-                          {provider.apiProtocol === 'openai' && (
-                            <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-                              {tSettings('providers.openaiProtocol')}
-                            </span>
-                          )}
-                        </div>
-                        {(provider.id !== ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID || provider.models.length > 0) && <p className="mt-1 truncate text-xs text-[var(--ink-muted)]">
-                          {provider.models.length > 0
-                            ? provider.models
-                                .map((m) => m.modelName || m.model)
-                                .join(', ')
-                            : tSettings('providers.noModels')}
-                        </p>}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {provider.websiteUrl && (
-                          <ExternalLink
-                            href={provider.websiteUrl}
-                            className="rounded-lg px-1.5 py-1.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-                          >
-                            {tSettings('providers.website')}
-                          </ExternalLink>
-                        )}
-                        <button
-                          onClick={() => openProviderManage(provider)}
-                          className="rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-                          title={tSettings('providers.manage')}
-                        >
-                          <SlidersIcon className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* API Key input */}
-                    {provider.type === 'api' && (
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <div className="relative flex-1">
-                            <KeyIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
-                            <input
-                              type="password"
-                              placeholder={tSettings(
-                                'providers.apiKeyPlaceholder',
-                              )}
-                              value={apiKeys[provider.id] || ''}
-                              onChange={(e) =>
-                                handleSaveApiKey(provider, e.target.value)
-                              }
-                              className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] py-2.5 pl-10 pr-4 text-sm text-[var(--ink)] placeholder-[var(--ink-muted)] transition-colors focus:border-[var(--focus-border)] focus:outline-none"
-                            />
-                          </div>
-                          {renderVerifyStatus(provider)}
-                        </div>
-                        {renderVerifyError(provider)}
-                      </div>
-                    )}
-
-                    {/* Subscription type - show status */}
-                    {provider.type === 'subscription' &&
-                      (provider.id === XAI_SUBSCRIPTION_PROVIDER_ID ? (
-                        <GrokSubscriptionProvider
-                          onAuthChanged={async () => {
-                            await refreshConfig();
-                            await refreshProviders();
-                          }}
-                        />
-                      ) : provider.id === ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID && cliProxy.status ? (
-                        <CliProxySubscriptionProvider provider={provider} status={cliProxy.status} refresh={cliProxy.refresh} />
-                      ) : (
-                        renderSubscriptionProviderContent()
-                      ))}
-                  </div>
-                ),
-              )}
-              {visibleProviders.length === 0 && (
-                <div className="col-span-2 rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper-elevated)] p-8 text-center">
-                  <p className="text-sm font-medium text-[var(--ink)]">
-                    {tSettings('providers.noEnabledTitle')}
-                  </p>
-                  <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                    {tSettings('providers.noEnabledDescription')}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Other sections use narrower layout */}
         <div

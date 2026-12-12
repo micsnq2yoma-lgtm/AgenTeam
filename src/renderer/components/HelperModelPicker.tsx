@@ -19,13 +19,23 @@ import { useTranslation } from 'react-i18next';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID, type Provider, type ProviderVerifyStatus } from '@/config/types';
 import { isProviderAvailable } from '@/config/configService';
 import { isRuntimeBackedProvider } from '../../shared/providerExecution';
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../shared/executionTarget';
+import type { RuntimeModelInfo } from '../../shared/types/runtime';
 import type { PopoverPlacement } from '@/components/ui/Popover';
 import {
     ChatModelPickerPopover,
     type ModelPickerGroup,
 } from '@/components/chat-input/ChatModelPickerPopover';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
-import { resolveProviderModelDisplayName } from '@/utils/modelDisplayName';
+import {
+    filterVisibleProvidersForModelMenu,
+    findAntigravityRuntimeModel,
+    normalizeAntigravityRuntimeModels,
+} from '@/utils/antigravityCatalog';
+import {
+    resolveAntigravityModelDisplayName,
+    resolveProviderModelDisplayName,
+} from '@/utils/modelDisplayName';
 
 export interface HelperModelPickerValue {
     providerId: string;
@@ -50,6 +60,8 @@ export interface HelperModelPickerProps {
     onOpenChange?: (open: boolean) => void;
     /** Override the trigger button class. Default = Ghost toolbar style. */
     triggerClassName?: string;
+    /** Optional Antigravity CLI folded/raw models to surface as a dedicated group. */
+    antigravityModels?: readonly RuntimeModelInfo[];
 }
 
 const DEFAULT_TRIGGER_CLASS =
@@ -76,19 +88,42 @@ export function resolveInitialHelperModel(
     apiKeys: Record<string, string>,
     verifyStatus: Record<string, ProviderVerifyStatus>,
     persisted?: { providerId?: string; model?: string },
+    antigravityModels?: readonly RuntimeModelInfo[],
 ): HelperModelPickerValue {
+    const visibleProviders = filterVisibleProvidersForModelMenu(providers);
+    const normalizedAgy = normalizeAntigravityRuntimeModels(antigravityModels);
+
     if (persisted?.providerId && persisted?.model) {
-        const p = providers.find(x => x.id === persisted.providerId);
-        if (
-            p &&
-            isProviderAvailable(p, apiKeys, verifyStatus) &&
-            (isRuntimeBackedProvider(p) || p.models.some(m => m.model === persisted.model))
-        ) {
-            return { providerId: p.id, model: persisted.model };
+        if (persisted.providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+            if (normalizedAgy.length > 0) {
+                const matched = findAntigravityRuntimeModel(normalizedAgy, persisted.model);
+                return {
+                    providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+                    model: matched?.value ?? persisted.model,
+                };
+            }
+        } else {
+            const p = visibleProviders.find(x => x.id === persisted.providerId);
+            if (
+                p &&
+                isProviderAvailable(p, apiKeys, verifyStatus) &&
+                (isRuntimeBackedProvider(p) || p.models.some(m => m.model === persisted.model))
+            ) {
+                return { providerId: p.id, model: persisted.model };
+            }
         }
     }
-    const first = providers.find(p => isProviderAvailable(p, apiKeys, verifyStatus) && p.primaryModel);
-    return { providerId: first?.id ?? '', model: first?.primaryModel ?? '' };
+    const first = visibleProviders.find(p => isProviderAvailable(p, apiKeys, verifyStatus) && p.primaryModel);
+    if (first?.primaryModel) {
+        return { providerId: first.id, model: first.primaryModel };
+    }
+    if (normalizedAgy.length > 0) {
+        const defaultAgy = findAntigravityRuntimeModel(normalizedAgy, undefined) ?? normalizedAgy[0];
+        if (defaultAgy?.value) {
+            return { providerId: ANTIGRAVITY_CLI_PROVIDER_ID, model: defaultAgy.value };
+        }
+    }
+    return { providerId: '', model: '' };
 }
 
 export function HelperModelPicker({
@@ -101,6 +136,7 @@ export function HelperModelPicker({
     placement = 'top-start',
     onOpenChange,
     triggerClassName,
+    antigravityModels,
 }: HelperModelPickerProps) {
     const { t } = useTranslation('app');
     const [open, setOpenState] = useState(false);
@@ -111,20 +147,56 @@ export function HelperModelPicker({
         onOpenChange?.(v);
     }, [onOpenChange]);
 
-    const selectedProvider = providers.find(p => p.id === value.providerId);
+    const normalizedAgyModels = useMemo(
+        () => normalizeAntigravityRuntimeModels(antigravityModels),
+        [antigravityModels],
+    );
+
+    const isAntigravitySelected = value.providerId === ANTIGRAVITY_CLI_PROVIDER_ID;
+    const selectedProvider = isAntigravitySelected
+        ? undefined
+        : providers.find(p => p.id === value.providerId);
     const modelDisplayName = useMemo(() => {
-        if (!selectedProvider || !value.model) return t('helperModelPicker.noModelSelected');
+        if (!value.model) return t('helperModelPicker.noModelSelected');
+        if (isAntigravitySelected) {
+            return resolveAntigravityModelDisplayName(
+                normalizedAgyModels,
+                value.model,
+                t('helperModelPicker.noModelSelected'),
+            );
+        }
+        if (!selectedProvider) return t('helperModelPicker.noModelSelected');
         return resolveProviderModelDisplayName(selectedProvider, value.model, t('helperModelPicker.noModelSelected'));
-    }, [selectedProvider, value.model, t]);
+    }, [isAntigravitySelected, normalizedAgyModels, selectedProvider, value.model, t]);
 
     const groups = useMemo<ModelPickerGroup[]>(() => {
-        const availableProviders = providers.filter(p => isProviderAvailable(p, apiKeys, verifyStatus));
-        return availableProviders.map((provider) => {
+        const result: ModelPickerGroup[] = [];
+        if (normalizedAgyModels.length > 0) {
+            result.push({
+                id: ANTIGRAVITY_CLI_PROVIDER_ID,
+                name: 'Antigravity',
+                iconVendorHint: 'antigravity',
+                iconVendorName: 'Antigravity',
+                models: normalizedAgyModels.map((m) => ({
+                    id: m.value,
+                    name: m.displayName || m.value,
+                    groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+                    groupName: 'Antigravity',
+                    select: () => {
+                        onChange(ANTIGRAVITY_CLI_PROVIDER_ID, m.value);
+                        setOpen(false);
+                    },
+                })),
+            });
+        }
+        const availableProviders = filterVisibleProvidersForModelMenu(providers)
+            .filter(p => isProviderAvailable(p, apiKeys, verifyStatus));
+        for (const provider of availableProviders) {
             const iconVendorHint =
                 provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
                     ? 'openai'
                     : (provider.models[0]?.model || provider.vendor || provider.id);
-            return {
+            result.push({
                 id: provider.id,
                 name: provider.name,
                 iconVendorHint,
@@ -140,9 +212,12 @@ export function HelperModelPicker({
                         setOpen(false);
                     },
                 })),
-            };
-        });
-    }, [apiKeys, onChange, providers, setOpen, verifyStatus]);
+            });
+        }
+        return result;
+    }, [apiKeys, normalizedAgyModels, onChange, providers, setOpen, verifyStatus]);
+
+    const hasSelectedIcon = Boolean(value.model && (isAntigravitySelected || selectedProvider));
 
     return (
         <>
@@ -154,9 +229,9 @@ export function HelperModelPicker({
                 onClick={() => setOpen(!open)}
                 className={triggerClassName ?? DEFAULT_TRIGGER_CLASS}
             >
-                {selectedProvider && value.model ? (
+                {hasSelectedIcon ? (
                     <ModelVendorIcon
-                        modelId={value.model}
+                        modelId={isAntigravitySelected ? (value.model || 'antigravity') : value.model}
                         modelName={modelDisplayName}
                         className="h-3.5 w-3.5 shrink-0"
                     />
