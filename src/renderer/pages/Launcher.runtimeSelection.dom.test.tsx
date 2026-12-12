@@ -225,14 +225,46 @@ describe('Launcher runtime display', () => {
     expect(screen.queryByText(/only runs on/)).not.toBeInTheDocument();
   });
 
-  it('switches to the knowledge page from the top switch and keeps the chat composer mounted for when you return', async () => {
-    renderLauncher();
+  it('switches to the knowledge page via sidebar intent without a top switch and keeps the chat composer mounted for when you return', async () => {
+    const view = renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={vi.fn()} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
     await screen.findByTitle('Switch model');
-    fireEvent.click(screen.getByRole('tab', { name: 'Knowledge' }));
+    expect(screen.queryByTestId('launcher-mode-switch')).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Knowledge' })).toBeNull();
+
+    view.rerender(
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+        <ToastProvider><ImagePreviewProvider>
+          <Launcher
+            onLaunchProject={vi.fn()}
+            isStarting={false}
+            isActive
+            knowledgeModeNonce={1}
+            onOpenNewAgentPanel={vi.fn()}
+          />
+        </ImagePreviewProvider></ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
     expect(await screen.findByTestId('knowledge-home')).toBeInTheDocument();
     // The chat composer stays mounted (hidden) so a draft there is not thrown away.
     expect(screen.getByTitle('Switch model')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Chat' }));
+
+    view.rerender(
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+        <ToastProvider><ImagePreviewProvider>
+          <Launcher
+            onLaunchProject={vi.fn()}
+            isStarting={false}
+            isActive
+            chatModeNonce={2}
+            onOpenNewAgentPanel={vi.fn()}
+          />
+        </ImagePreviewProvider></ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
     expect(screen.queryByTestId('knowledge-home')).not.toBeInTheDocument();
   });
 

@@ -201,6 +201,7 @@ vi.mock('@/components/global-sidebar/GlobalSidebar', () => ({
     mocks.sidebarProps.push(props);
     const onNewTab = props.onNewTab as (() => void) | undefined;
     const onOpenSettings = props.onOpenSettings as (() => void) | undefined;
+    const onOpenKnowledge = props.onOpenKnowledge as (() => void) | undefined;
     const onOpenWorkspace = props.onOpenWorkspace as (
       (
         project: typeof mocks.projectA,
@@ -238,6 +239,7 @@ vi.mock('@/components/global-sidebar/GlobalSidebar', () => ({
       <aside data-testid="global-sidebar">
         <button data-testid="sidebar-new-chat" onClick={() => onNewTab?.()}>new-chat</button>
         <button data-testid="sidebar-settings" onClick={() => onOpenSettings?.()}>settings</button>
+        <button data-testid="sidebar-knowledge" onClick={() => onOpenKnowledge?.()}>knowledge</button>
         <button
           data-testid="sidebar-project-a-new-task"
           onClick={() => triggerProjectNewTask(mocks.projectA)}
@@ -688,10 +690,14 @@ describe('App project row new-task routing', () => {
     renderWithTheme(<App />);
     await waitFor(() => expect(screen.getByRole('textbox')).toBeInTheDocument());
 
-    // Switch Launcher into knowledge mode.
-    const knowledgeBtn = screen.getByRole('tab', { name: /知识库|Knowledge/i });
-    fireEvent.click(knowledgeBtn);
+    // Switch Launcher into knowledge mode via the sidebar Knowledge entry (top toggle is removed).
+    expect(screen.queryByRole('tab', { name: /知识库|Knowledge/i })).toBeNull();
+    fireEvent.click(screen.getByTestId('sidebar-knowledge'));
     await waitFor(() => expect(screen.getByTestId('knowledge-home')).toBeInTheDocument());
+    await waitFor(() => {
+      const { activeTab } = latestSidebarProps();
+      expect(activeTab?.view === 'launcher' ? activeTab.launcherMode : null).toBe('knowledge');
+    });
 
     // Click project B's new-task icon.
     fireEvent.click(screen.getByTestId('sidebar-project-b-new-task'));
