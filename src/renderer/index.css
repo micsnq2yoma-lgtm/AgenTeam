@@ -2325,9 +2325,12 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 }
 
 .meeting-court-plaque-vp {
+  display: block;
   width: 100%;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
   text-align: center;
 }
 
@@ -2361,16 +2364,28 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 .meeting-stage-divider {
   position: relative;
   flex-shrink: 0;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--paper);
+  z-index: 30;
+}
+
+.meeting-stage-divider::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
   height: 1px;
   background-color: var(--line);
-  z-index: 12;
+  pointer-events: none;
 }
 
 .meeting-stage-fold-handle {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  position: relative;
+  z-index: 1;
   height: 24px;
   padding: 0 12px;
   border-radius: 999px;
@@ -2384,7 +2399,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   gap: 5px;
   cursor: pointer;
   box-shadow: var(--theme-shadow-xs);
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .meeting-stage-fold-handle:hover {
@@ -2523,7 +2538,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 
 /* Right-side full roster panel (Plan B + Palette 3 + Native Sidebar Status Dots) */
 .meeting-roster-panel {
-  width: 310px;
+  width: 300px;
   flex-shrink: 0;
   border-left: 1px solid var(--line);
   background-color: var(--paper);
@@ -2536,13 +2551,21 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 .meeting-roster-row {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  padding: 7px 10px;
+  gap: 8px;
+  padding: 6px 9px;
   border-radius: var(--radius-md);
   cursor: pointer;
   border: 1px solid transparent;
   transition: background-color 0.12s ease, border-color 0.12s ease;
-  margin-bottom: 2px;
+  margin-bottom: 1px;
+}
+
+.meeting-roster-row.is-compact {
+  align-items: center;
+}
+
+.meeting-roster-row.is-compact .meeting-native-dot {
+  margin-top: 0;
 }
 
 .meeting-roster-row:hover {
@@ -2560,7 +2583,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   height: 7px;
   border-radius: 999px;
   flex-shrink: 0;
-  margin-top: 5px;
+  margin-top: 4px;
   background-color: color-mix(in srgb, var(--ink-subtle) 55%, transparent);
 }
 
@@ -2594,7 +2617,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   padding: 1px 7px;
   font-size: var(--text-xs);
   font-weight: 600;
-  max-width: 112px;
+  max-width: 110px;
 }
 
 .meeting-team-dot {

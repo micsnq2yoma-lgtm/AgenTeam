@@ -613,6 +613,7 @@ export async function handleMeetingSend(
         workspacePath: meetingMeta.agentDir,
         scenario: { type: 'desktop' },
         ...(request.model ? { model: request.model } : {}),
+        ...(request.providerEnv ? { providerEnv: request.providerEnv } : {}),
         ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
         analyticsSource: 'desktop',
         turnBoundaryOnly: true,

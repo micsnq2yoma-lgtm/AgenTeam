@@ -7,6 +7,7 @@ import {
   SuccessIcon,
   WarningIcon,
 } from '@/components/icons';
+import Markdown from '@/components/Markdown';
 
 import {
   parseLeadingSystemReminder,
@@ -242,13 +243,13 @@ export const MeetingMessageList = memo(function MeetingMessageList({
               )}
             </div>
             <div
-              className={`whitespace-pre-wrap rounded-xl border px-3.5 py-2.5 text-sm leading-relaxed ${
+              className={`rounded-xl border px-3.5 py-2.5 text-sm leading-relaxed ${
                 isError
                   ? 'border-red-500/30 bg-red-500/5 text-red-600 dark:text-red-400'
                   : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink)]'
               }`}
             >
-              {cleanContent}
+              <Markdown compact>{cleanContent}</Markdown>
             </div>
           </div>
         );

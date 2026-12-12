@@ -702,4 +702,57 @@ describe('Agent Meeting orchestrator & inbox receiver (A1-A6)', () => {
     expect(res.accepted).toBe(false);
     expect(res.reason).toContain('meeting_session_rejects_send_request');
   });
+
+  it('forwards providerEnv and model to engine.sendDesktopMessage when @公公（会议助理） is mentioned', async () => {
+    const { transcript } = createInMemoryTranscript();
+    const sendDesktopMessage = vi.fn(async () => ({ success: true }));
+
+    const result = await handleMeetingSend(
+      'meeting-1',
+      {
+        clientRequestId: 'req-provider-env-1',
+        text: '@公公（会议助理） 汇总当前议题',
+        mentions: [{ kind: 'assistant', displayName: '公公（会议助理）' }],
+        providerId: 'deepseek',
+        model: 'deepseek-chat',
+        providerEnv: {
+          providerId: 'deepseek',
+          providerName: 'DeepSeek',
+          baseUrl: 'https://api.deepseek.com/anthropic',
+          apiKey: 'sk-test-key',
+          authType: 'auth_token',
+        },
+      },
+      {
+        getSessionMeta: () => ({
+          id: 'meeting-1',
+          agentDir: '/tmp/meeting-ws',
+          title: '智能体会议',
+          sessionKind: 'meeting',
+          createdAt: '2026-12-12T10:00:00Z',
+          lastActiveAt: '2026-12-12T10:00:00Z',
+        }),
+        getTranscript: async () => transcript,
+        listAllEmployees: () => [],
+        resolveWorkspaceRegistry: () => ({ workspaces: [], projects: [] }) as never,
+        getEngine: () => ({ sendDesktopMessage }),
+      },
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.response.ok).toBe(true);
+    expect(result.response.assistantTriggered).toBe(true);
+    expect(sendDesktopMessage).toHaveBeenCalledTimes(1);
+    expect(sendDesktopMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'meeting-1',
+        model: 'deepseek-chat',
+        providerEnv: expect.objectContaining({
+          providerId: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/anthropic',
+          apiKey: 'sk-test-key',
+        }),
+      }),
+    );
+  });
 });

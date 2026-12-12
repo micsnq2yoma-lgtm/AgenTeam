@@ -23,10 +23,12 @@ import {
 } from '../../../shared/meetingMentions';
 import type { MeetingMentionTarget } from '../../../shared/types/meeting';
 import {
+  buildTeamColorMap,
   formatEmployeeRuntimeMeta,
   getDeterministicTeamColor,
   mentionTargetKey,
   mentionTargetToken,
+  resolveEmployeeMentionDisplayName,
   type MeetingEmployeeWithMeta,
   type MeetingModelOption,
 } from './meetingHelpers';
@@ -39,6 +41,7 @@ export interface MeetingComposerHandle {
 export interface MeetingComposerProps {
   employees: readonly MeetingEmployeeWithMeta[];
   teams: readonly MeetingTeamDirectoryEntry[];
+  teamFallbackMetaById?: ReadonlyMap<string, string>;
   sending?: boolean;
   /** Optional key used to preserve draft text across tab switches. */
   draftKey?: string;
@@ -106,6 +109,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     {
       employees,
       teams,
+      teamFallbackMetaById,
       sending = false,
       draftKey,
       modelOptions,
@@ -123,6 +127,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     const [pickerOpen, setPickerOpen] = useState(false);
     const [pickerQuery, setPickerQuery] = useState('');
     const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
+    const [pickerFocusCol, setPickerFocusCol] = useState<'teams' | 'members'>('members');
     const [pickerKbdIdx, setPickerKbdIdx] = useState(0);
     const [modelMenuOpen, setModelMenuOpen] = useState(false);
     const [pendingConfirm, setPendingConfirm] = useState<{
@@ -178,6 +183,11 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     const visibleTeams = useMemo(
       () => teams.filter((team) => !team.archived && team.visible !== false),
       [teams],
+    );
+
+    const teamColorMap = useMemo(
+      () => buildTeamColorMap(visibleTeams),
+      [visibleTeams],
     );
 
     const teamNameMap = useMemo(() => {
@@ -259,7 +269,6 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
           for (const item of prev) {
             next = stripMentionTokensFromText(next, item);
           }
-          // Also strip any stray shortcut tokens
           next = stripMentionTokensFromText(next, { kind: 'all_leaders', displayName: '所有人' });
           next = stripMentionTokensFromText(next, { kind: 'assistant', displayName: '公公（会议助理）' });
           return next;
@@ -323,8 +332,10 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       setSelectedMentions((prev) => syncMentionsWithText(value, prev));
       const match = value.match(/(?:^|\s)@([^\s@]*)$/u);
       if (match) {
+        const q = match[1] ?? '';
         setPickerOpen(true);
-        setPickerQuery(match[1] ?? '');
+        setPickerQuery(q);
+        setPickerFocusCol(q.trim() ? 'members' : 'members');
         setPickerKbdIdx(0);
       } else {
         setPickerOpen(false);
@@ -332,41 +343,113 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       }
     }, []);
 
+    // Unified dual-column keyboard navigation for @ picker (works from textarea or search input).
+    const handlePickerKeyDown = useCallback(
+      (e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>): boolean => {
+        if (!pickerOpen) return false;
+        const hasQuery = Boolean(pickerQuery.trim());
+        const effectiveCol: 'teams' | 'members' =
+          hasQuery || visibleTeams.length === 0 ? 'members' : pickerFocusCol;
+
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setPickerOpen(false);
+          return true;
+        }
+
+        if (e.key === 'ArrowLeft' && !hasQuery && visibleTeams.length > 0 && effectiveCol === 'members') {
+          e.preventDefault();
+          setPickerFocusCol('teams');
+          return true;
+        }
+
+        if (e.key === 'ArrowRight' && effectiveCol === 'teams') {
+          e.preventDefault();
+          setPickerFocusCol('members');
+          setPickerKbdIdx(0);
+          return true;
+        }
+
+        if (effectiveCol === 'teams' && visibleTeams.length > 0) {
+          const curTeamIdx = Math.max(
+            0,
+            visibleTeams.findIndex((t) => t.agentId === activeTeamId),
+          );
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            const nextTeam = visibleTeams[(curTeamIdx + 1) % visibleTeams.length];
+            if (nextTeam) {
+              setSelectedTeamId(nextTeam.agentId);
+              setPickerKbdIdx(0);
+            }
+            return true;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            const prevTeam = visibleTeams[(curTeamIdx - 1 + visibleTeams.length) % visibleTeams.length];
+            if (prevTeam) {
+              setSelectedTeamId(prevTeam.agentId);
+              setPickerKbdIdx(0);
+            }
+            return true;
+          }
+          if (e.key === 'Enter' || e.key === 'Tab') {
+            e.preventDefault();
+            setPickerFocusCol('members');
+            setPickerKbdIdx(0);
+            return true;
+          }
+          return false;
+        }
+
+        // Members column navigation
+        if (e.key === 'ArrowDown' && pickerRightEmployees.length > 0) {
+          e.preventDefault();
+          setPickerKbdIdx((prev) => (prev + 1) % pickerRightEmployees.length);
+          return true;
+        }
+        if (e.key === 'ArrowUp' && pickerRightEmployees.length > 0) {
+          e.preventDefault();
+          setPickerKbdIdx((prev) => (prev - 1 + pickerRightEmployees.length) % pickerRightEmployees.length);
+          return true;
+        }
+        if ((e.key === 'Enter' || e.key === 'Tab') && pickerRightEmployees.length > 0) {
+          e.preventDefault();
+          const chosen = pickerRightEmployees[pickerKbdIdx] ?? pickerRightEmployees[0];
+          if (chosen) {
+            const teamName = teamNameMap.get(chosen.teamAgentId);
+            addMention({
+              kind: 'employee',
+              employeeId: chosen.id,
+              displayName: resolveEmployeeMentionDisplayName(chosen, teamName, employees),
+              teamAgentId: chosen.teamAgentId,
+              teamName,
+            });
+          }
+          return true;
+        }
+
+        return false;
+      },
+      [
+        activeTeamId,
+        addMention,
+        employees,
+        pickerFocusCol,
+        pickerKbdIdx,
+        pickerOpen,
+        pickerQuery,
+        pickerRightEmployees,
+        teamNameMap,
+        visibleTeams,
+      ],
+    );
+
     const handleKeyDown = useCallback(
       (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
         if (isImeComposingEvent(e.nativeEvent)) return;
 
-        if (pickerOpen) {
-          if (e.key === 'ArrowDown' && pickerRightEmployees.length > 0) {
-            e.preventDefault();
-            setPickerKbdIdx((prev) => (prev + 1) % pickerRightEmployees.length);
-            return;
-          }
-          if (e.key === 'ArrowUp' && pickerRightEmployees.length > 0) {
-            e.preventDefault();
-            setPickerKbdIdx((prev) => (prev - 1 + pickerRightEmployees.length) % pickerRightEmployees.length);
-            return;
-          }
-          if ((e.key === 'Enter' || e.key === 'Tab') && pickerRightEmployees.length > 0) {
-            e.preventDefault();
-            const chosen = pickerRightEmployees[pickerKbdIdx] ?? pickerRightEmployees[0];
-            if (chosen) {
-              addMention({
-                kind: 'employee',
-                employeeId: chosen.id,
-                displayName: chosen.name,
-                teamAgentId: chosen.teamAgentId,
-                teamName: teamNameMap.get(chosen.teamAgentId),
-              });
-            }
-            return;
-          }
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            setPickerOpen(false);
-            return;
-          }
-        }
+        if (handlePickerKeyDown(e)) return;
 
         // Atomic Backspace deletion for @mention tokens
         if (e.key === 'Backspace') {
@@ -402,19 +485,12 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
           handleSubmit();
         }
       },
-      [
-        addMention,
-        handleSubmit,
-        pickerKbdIdx,
-        pickerOpen,
-        pickerRightEmployees,
-        selectedMentions,
-        teamNameMap,
-        text,
-      ],
+      [handlePickerKeyDown, handleSubmit, selectedMentions, text],
     );
 
     const activeTeam = visibleTeams.find((t) => t.agentId === activeTeamId);
+    const effectiveFocusCol: 'teams' | 'members' =
+      pickerQuery.trim() || visibleTeams.length === 0 ? 'members' : pickerFocusCol;
 
     return (
       <div
@@ -426,6 +502,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
           <div
             className="meeting-at-picker"
             data-testid="meeting-mention-picker"
+            data-picker-focus-col={effectiveFocusCol}
           >
             <div className="flex items-center gap-2 border-b border-[var(--line)] px-2.5 py-2">
               <input
@@ -434,22 +511,35 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
                 onChange={(e) => {
                   setPickerQuery(e.target.value);
                   setPickerKbdIdx(0);
+                  if (e.target.value.trim()) {
+                    setPickerFocusCol('members');
+                  }
                 }}
-                placeholder="搜索团队或成员..."
+                onKeyDown={(e) => {
+                  if (isImeComposingEvent(e.nativeEvent)) return;
+                  handlePickerKeyDown(e);
+                }}
+                placeholder="搜索团队或成员...（← 选团队 · → 选成员）"
                 aria-label="搜索团队或成员"
                 className="flex-1 rounded-md border border-[var(--line)] bg-[var(--paper)] px-2 py-1 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 data-testid="meeting-picker-search"
               />
             </div>
             <div className="grid h-56 grid-cols-[152px_1fr]">
-              <div className="overflow-y-auto border-r border-[var(--line)] bg-[var(--paper-inset)]/40 p-1.5">
+              <div
+                className="overflow-y-auto border-r border-[var(--line)] bg-[var(--paper-inset)]/40 p-1.5"
+                data-testid="meeting-picker-teams-col"
+              >
                 {visibleTeams.map((team) => {
                   const isActive = team.agentId === activeTeamId && !pickerQuery.trim();
+                  const isKbdFocused = isActive && effectiveFocusCol === 'teams';
                   const cnt = employeeCountByTeam.get(team.agentId) ?? 0;
                   return (
                     <button
                       key={team.agentId}
                       type="button"
+                      data-testid={`meeting-picker-team-${team.agentId}`}
+                      data-kbd-focused={isKbdFocused ? 'true' : undefined}
                       onMouseEnter={() => {
                         if (!pickerQuery.trim() && activeTeamId !== team.agentId) {
                           setSelectedTeamId(team.agentId);
@@ -459,18 +549,19 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
                       onClick={() => {
                         setPickerQuery('');
                         setSelectedTeamId(team.agentId);
+                        setPickerFocusCol('members');
                         setPickerKbdIdx(0);
                       }}
                       className={`flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
                         isActive
                           ? 'bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
                           : 'text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]'
-                      }`}
+                      } ${isKbdFocused ? 'ring-1 ring-[var(--accent)]' : ''}`}
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
                         <span
                           className="meeting-team-dot"
-                          style={{ backgroundColor: getDeterministicTeamColor(team.agentId) }}
+                          style={{ backgroundColor: getDeterministicTeamColor(team.agentId, teamColorMap) }}
                           aria-hidden="true"
                         />
                         <span className="truncate">{team.name}</span>
@@ -481,7 +572,10 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
                 })}
               </div>
 
-              <div className="overflow-y-auto p-1.5">
+              <div
+                className="overflow-y-auto p-1.5"
+                data-testid="meeting-picker-members-col"
+              >
                 <div className="px-1.5 pb-1.5 pt-1 text-xs font-semibold text-[var(--ink-muted)]">
                   {pickerQuery.trim() ? '搜索结果' : `${activeTeam?.name ?? ''} · 团队成员`}
                 </div>
@@ -489,13 +583,15 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
                   pickerRightEmployees.map((emp, idx) => {
                     const key = `employee:${emp.id}`;
                     const isSel = selectedMentions.some((item) => mentionTargetKey(item) === key);
+                    const isKbdFocused = effectiveFocusCol === 'members' && idx === pickerKbdIdx;
                     const isLeader = isLeaderEmployee(emp);
                     const teamName = teamNameMap.get(emp.teamAgentId);
-                    const meta = formatEmployeeRuntimeMeta(emp);
+                    const meta = formatEmployeeRuntimeMeta(emp, teamFallbackMetaById?.get(emp.teamAgentId));
                     return (
                       <button
                         key={emp.id}
                         type="button"
+                        data-kbd-focused={isKbdFocused ? 'true' : undefined}
                         onClick={() => {
                           if (isSel) {
                             removeMention(key);
@@ -503,7 +599,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
                             addMention({
                               kind: 'employee',
                               employeeId: emp.id,
-                              displayName: emp.name,
+                              displayName: resolveEmployeeMentionDisplayName(emp, teamName, employees),
                               teamAgentId: emp.teamAgentId,
                               teamName,
                             });
@@ -512,8 +608,8 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
                         className={`mb-0.5 flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
                           isSel
                             ? 'border-[var(--accent-warm-muted)] bg-[var(--paper)]'
-                            : idx === pickerKbdIdx
-                              ? 'border-transparent bg-[var(--paper-inset)]'
+                            : isKbdFocused
+                              ? 'border-[var(--accent-warm-muted)] bg-[var(--paper-inset)]'
                               : 'border-transparent hover:bg-[var(--paper-inset)]'
                         }`}
                         data-testid={`mention-option-employee-${emp.id}`}
@@ -678,7 +774,14 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
               <button
                 type="button"
                 onClick={() => {
-                  setPickerOpen((prev) => !prev);
+                  setPickerOpen((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setPickerFocusCol('members');
+                      setPickerKbdIdx(0);
+                    }
+                    return next;
+                  });
                   setModelMenuOpen(false);
                 }}
                 aria-expanded={pickerOpen}

@@ -261,4 +261,90 @@ describe('MeetingView', () => {
     fireEvent.click(within(menu).getByTestId('eunuch-model-option-anthropic::claude-sonnet-4'));
     expect(onSelectModel).toHaveBeenCalledWith(MODEL_OPTIONS[1]);
   });
+
+  it('supports ArrowLeft/ArrowRight dual-pane keyboard navigation in @ picker', () => {
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    // Open picker via "@"
+    fireEvent.change(input, { target: { value: '@' } });
+    const picker = screen.getByTestId('meeting-mention-picker');
+    expect(picker).toHaveAttribute('data-picker-focus-col', 'members');
+
+    // Press ArrowLeft -> moves focus to left teams column
+    fireEvent.keyDown(input, { key: 'ArrowLeft' });
+    expect(picker).toHaveAttribute('data-picker-focus-col', 'teams');
+    expect(screen.getByTestId('meeting-picker-team-team-1')).toHaveAttribute('data-kbd-focused', 'true');
+
+    // Press ArrowDown -> switches to team-2 (产品设计)
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(screen.getByTestId('meeting-picker-team-team-2')).toHaveAttribute('data-kbd-focused', 'true');
+
+    // Press ArrowRight -> enters team-2's members column, then Enter selects 设计负责人
+    fireEvent.keyDown(input, { key: 'ArrowRight' });
+    expect(picker).toHaveAttribute('data-picker-focus-col', 'members');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('@设计负责人 ');
+  });
+
+  it('renders Markdown in replies, surfaces runtimeError, omits blank roster meta rows, and disambiguates duplicate employee names', () => {
+    const duplicateEmployees = [
+      { id: 'dup-1', teamAgentId: 'team-1', name: '项目负责人', roleTitle: '负责人', activeSessionId: 'sd1' },
+      { id: 'dup-2', teamAgentId: 'team-2', name: '项目负责人', roleTitle: '负责人', activeSessionId: 'sd2' },
+      { id: 'plain-no-meta', teamAgentId: 'team-1', name: '静默成员', activeSessionId: 'sd3' },
+    ];
+
+    render(
+      <MeetingView
+        messages={[
+          {
+            id: 'a-md',
+            role: 'assistant',
+            content: '### 进度汇总\n\n**核心结论**：全部验证通过。',
+            timestamp: '2026-12-12T10:00:00Z',
+            meetingMeta: {
+              kind: 'agent-reply',
+              speakerType: 'employee',
+              employeeId: 'dup-1',
+              teamName: '核心研发',
+              speakerName: '项目负责人',
+              sourceSessionId: 'sd1',
+              eventId: 'ev-md',
+              status: 'ok',
+            },
+          },
+        ]}
+        employees={duplicateEmployees}
+        teams={TEAMS}
+        runtimeError="authentication_failed: API Key 无效"
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+
+    // 1. Runtime error banner is visible instead of silently swallowed
+    expect(screen.getByTestId('meeting-error-banner')).toHaveTextContent('authentication_failed: API Key 无效');
+
+    // 2. Markdown heading & bold render structurally (not raw ### / **)
+    const reply = screen.getByTestId('meeting-agent-reply');
+    expect(reply.querySelector('h3')).toHaveTextContent('进度汇总');
+    expect(reply.querySelector('strong')).toHaveTextContent('核心结论');
+
+    // 3. Roster row without meta or running status omits empty 2nd line
+    expect(screen.queryByTestId('meeting-roster-meta-plain-no-meta')).toBeNull();
+    expect(screen.getByTestId('meeting-roster-row-plain-no-meta')).toHaveClass('is-compact');
+
+    // 4. Clicking duplicate-name ministers disambiguates with teamName·name
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    fireEvent.click(screen.getByTestId('court-plaque-team-1'));
+    expect(input.value).toBe('@核心研发·项目负责人 ');
+    fireEvent.click(screen.getByTestId('court-plaque-team-2'));
+    expect(input.value).toBe('@核心研发·项目负责人 @产品设计·项目负责人 ');
+  });
 });

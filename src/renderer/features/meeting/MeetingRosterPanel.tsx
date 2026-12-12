@@ -6,8 +6,10 @@ import { isLeaderEmployee } from '../../../shared/leaderEmployee';
 import type { MeetingTeamDirectoryEntry } from '../../../shared/meetingMentions';
 import type { MeetingMentionTarget } from '../../../shared/types/meeting';
 import {
+  buildTeamColorMap,
   formatEmployeeRuntimeMeta,
   getDeterministicTeamColor,
+  resolveEmployeeMentionDisplayName,
   type MeetingEmployeeWithMeta,
 } from './meetingHelpers';
 
@@ -15,6 +17,7 @@ export interface MeetingRosterPanelProps {
   open: boolean;
   employees: readonly MeetingEmployeeWithMeta[];
   teams: readonly MeetingTeamDirectoryEntry[];
+  teamFallbackMetaById?: ReadonlyMap<string, string>;
   runningSessionIds?: ReadonlySet<string>;
   sessionActivity?: ReadonlyMap<string, SessionActivity>;
   onClose: () => void;
@@ -26,6 +29,7 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
   open,
   employees,
   teams,
+  teamFallbackMetaById,
   runningSessionIds,
   sessionActivity,
   onClose,
@@ -34,23 +38,34 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
 }: MeetingRosterPanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
 
+  const visibleTeams = useMemo(
+    () => teams.filter((team) => !team.archived && team.visible !== false && Boolean(team.agentId)),
+    [teams],
+  );
+
   const visibleTeamsById = useMemo(() => {
     const map = new Map<string, MeetingTeamDirectoryEntry>();
-    for (const team of teams) {
-      if (!team.archived && team.visible !== false && team.agentId) {
-        map.set(team.agentId, team);
-      }
+    for (const team of visibleTeams) {
+      map.set(team.agentId, team);
     }
     return map;
-  }, [teams]);
+  }, [visibleTeams]);
+
+  const teamColorMap = useMemo(
+    () => buildTeamColorMap(visibleTeams),
+    [visibleTeams],
+  );
+
+  const allVisibleEmployees = useMemo(
+    () => employees.filter((emp) => teams.length === 0 || visibleTeamsById.has(emp.teamAgentId)),
+    [employees, teams.length, visibleTeamsById],
+  );
 
   const { leaders, members } = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase();
-    const visibleEmployees = employees.filter((emp) => {
-      const team = visibleTeamsById.get(emp.teamAgentId);
-      if (teams.length > 0 && !team) return false;
+    const filtered = allVisibleEmployees.filter((emp) => {
       if (!q) return true;
-      const teamName = team?.name ?? '';
+      const teamName = visibleTeamsById.get(emp.teamAgentId)?.name ?? '';
       return (
         emp.name.toLocaleLowerCase().includes(q)
         || (emp.roleTitle?.toLocaleLowerCase().includes(q) ?? false)
@@ -60,7 +75,7 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
 
     const nextLeaders: MeetingEmployeeWithMeta[] = [];
     const nextMembers: MeetingEmployeeWithMeta[] = [];
-    for (const emp of visibleEmployees) {
+    for (const emp of filtered) {
       if (isLeaderEmployee(emp)) {
         nextLeaders.push(emp);
       } else {
@@ -68,24 +83,25 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
       }
     }
     return { leaders: nextLeaders, members: nextMembers };
-  }, [employees, searchQuery, teams.length, visibleTeamsById]);
+  }, [allVisibleEmployees, searchQuery, visibleTeamsById]);
 
   if (!open) return null;
 
   const renderRow = (emp: MeetingEmployeeWithMeta, isLeader: boolean) => {
     const team = visibleTeamsById.get(emp.teamAgentId);
     const teamName = team?.name ?? '';
-    const dotColor = getDeterministicTeamColor(emp.teamAgentId);
+    const dotColor = getDeterministicTeamColor(emp.teamAgentId, teamColorMap);
     const isRunning = Boolean(emp.activeSessionId && runningSessionIds?.has(emp.activeSessionId));
     const activityStatus = emp.activeSessionId ? sessionActivity?.get(emp.activeSessionId) : undefined;
     const isCompleted = !isRunning && activityStatus === 'completed';
-    const metaText = formatEmployeeRuntimeMeta(emp);
+    const metaText = formatEmployeeRuntimeMeta(emp, teamFallbackMetaById?.get(emp.teamAgentId));
+    const hasSecondRow = Boolean(metaText) || isRunning;
 
     const handlePick = () => {
       onSelectMention({
         kind: 'employee',
         employeeId: emp.id,
-        displayName: emp.name,
+        displayName: resolveEmployeeMentionDisplayName(emp, teamName || undefined, allVisibleEmployees),
         teamAgentId: emp.teamAgentId,
         teamName: teamName || undefined,
       });
@@ -108,7 +124,9 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
             handlePick();
           }
         }}
-        className={`meeting-roster-row group${isRunning ? ' is-speaking' : ''}`}
+        className={`meeting-roster-row group${isRunning ? ' is-speaking' : ''}${
+          hasSecondRow ? '' : ' is-compact'
+        }`}
         data-testid={`meeting-roster-row-${emp.id}`}
         data-roster-section={isLeader ? 'leader' : 'member'}
       >
@@ -122,37 +140,13 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <span
-              className={`min-w-0 truncate text-xs text-[var(--ink)] ${
+              className={`min-w-0 truncate text-xs leading-snug text-[var(--ink)] ${
                 isLeader ? 'font-semibold' : 'font-medium'
               }`}
             >
               {emp.name}
             </span>
-            {teamName && (
-              <span
-                className="meeting-team-chip"
-                title={teamName}
-                data-testid={`meeting-roster-team-chip-${emp.id}`}
-              >
-                <span
-                  className="meeting-team-dot"
-                  style={{ backgroundColor: dotColor }}
-                  aria-hidden="true"
-                />
-                <span className="truncate">{teamName}</span>
-              </span>
-            )}
-          </div>
-          <div className="mt-0.5 flex items-center justify-between gap-1.5">
-            <span className="min-w-0 truncate text-xs text-[var(--ink-muted)]">
-              {metaText || '\u00A0'}
-            </span>
             <div className="flex shrink-0 items-center gap-1">
-              {isRunning && (
-                <span className="text-xs font-semibold text-[var(--accent)]">
-                  {isLeader ? '奏报中' : '思考中'}
-                </span>
-              )}
               {emp.activeSessionId && onOpenSession && (
                 <button
                   type="button"
@@ -167,8 +161,37 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
                   <ExternalIcon className="h-3 w-3" />
                 </button>
               )}
+              {teamName && (
+                <span
+                  className="meeting-team-chip"
+                  title={teamName}
+                  data-testid={`meeting-roster-team-chip-${emp.id}`}
+                >
+                  <span
+                    className="meeting-team-dot"
+                    style={{ backgroundColor: dotColor }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{teamName}</span>
+                </span>
+              )}
             </div>
           </div>
+          {hasSecondRow && (
+            <div
+              className="mt-0.5 flex items-center justify-between gap-1.5"
+              data-testid={`meeting-roster-meta-${emp.id}`}
+            >
+              <span className="min-w-0 truncate text-xs leading-tight text-[var(--ink-muted)]">
+                {metaText}
+              </span>
+              {isRunning && (
+                <span className="shrink-0 text-xs font-semibold text-[var(--accent)]">
+                  {isLeader ? '奏报中' : '思考中'}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -180,9 +203,9 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
       aria-label="会议成员"
       data-testid="meeting-roster-panel"
     >
-      <div className="flex items-start justify-between border-b border-[var(--line)] px-3.5 py-3">
-        <div>
-          <div className="text-sm font-semibold text-[var(--ink)]">会议成员</div>
+      <div className="flex items-center justify-between border-b border-[var(--line)] px-3.5 py-2.5">
+        <div className="min-w-0">
+          <div className="text-sm font-semibold leading-tight text-[var(--ink)]">会议成员</div>
           <div className="mt-0.5 text-xs text-[var(--ink-muted)]">智能体会议 · 全员预览</div>
         </div>
         <button
@@ -190,37 +213,37 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
           onClick={onClose}
           title="收起成员栏"
           aria-label="收起成员栏"
-          className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
           data-testid="meeting-roster-close"
         >
           <CloseIcon className="h-3.5 w-3.5" />
         </button>
       </div>
 
-      <div className="px-3 pb-1.5 pt-2.5">
+      <div className="px-3 pb-1 pt-2">
         <input
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="搜索成员 / 团队..."
           aria-label="搜索会议成员"
-          className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+          className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-1 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
           data-testid="meeting-roster-search"
         />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4 pt-1.5">
-        <div className="flex items-center justify-between px-1.5 py-1.5 text-xs font-semibold text-[var(--ink-secondary)]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-16 pt-1">
+        <div className="flex items-center justify-between px-1.5 py-1 text-xs font-semibold text-[var(--ink-secondary)]">
           <span>在朝负责人（大臣） {leaders.length}</span>
           <span className="font-medium text-[var(--accent)]">点一下 @ 它</span>
         </div>
         {leaders.length > 0 ? (
           leaders.map((emp) => renderRow(emp, true))
         ) : (
-          <div className="px-2 py-2 text-xs text-[var(--ink-muted)]">暂无匹配的负责人</div>
+          <div className="px-2 py-1.5 text-xs text-[var(--ink-muted)]">暂无匹配的负责人</div>
         )}
 
-        <div className="mx-1.5 my-2.5 h-px bg-[var(--line)]" aria-hidden="true" />
+        <div className="mx-1.5 my-2 h-px bg-[var(--line)]" aria-hidden="true" />
 
         <div className="flex items-center justify-between px-1.5 py-1 text-xs font-semibold text-[var(--ink-secondary)]">
           <span>团队成员（助手） {members.length}</span>
@@ -228,7 +251,7 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
         {members.length > 0 ? (
           members.map((emp) => renderRow(emp, false))
         ) : (
-          <div className="px-2 py-2 text-xs text-[var(--ink-muted)]">暂无匹配的团队成员</div>
+          <div className="px-2 py-1.5 text-xs text-[var(--ink-muted)]">暂无匹配的团队成员</div>
         )}
       </div>
     </aside>

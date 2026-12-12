@@ -97,12 +97,30 @@ export interface MeetingEnsureResponse {
   created: boolean;
 }
 
+import type { ModelAliases } from '../config-types';
+
+export interface MeetingProviderEnv {
+  providerId?: string;
+  providerName?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  authType?: 'auth_token' | 'api_key' | 'both' | 'auth_token_clear_api_key';
+  apiProtocol?: 'anthropic' | 'openai';
+  maxOutputTokens?: number;
+  maxOutputTokensParamName?: 'max_tokens' | 'max_completion_tokens' | 'max_output_tokens';
+  upstreamFormat?: 'chat_completions' | 'responses';
+  modelAliases?: ModelAliases;
+  orgSlug?: string;
+}
+
 export interface MeetingSendRequest {
   clientRequestId: string;
   text: string;
   mentions: MeetingMentionTarget[];
-  /** Optional model override for the meeting assistant turn (when @会议助理 is present). */
+  /** Optional provider/model/env override for the meeting assistant (公公) turn. */
+  providerId?: string;
   model?: string;
+  providerEnv?: MeetingProviderEnv | 'subscription';
   reasoningEffort?: string;
 }
 

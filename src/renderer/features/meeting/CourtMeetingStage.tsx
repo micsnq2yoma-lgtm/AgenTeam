@@ -169,9 +169,15 @@ const MinisterPlaque = memo(function MinisterPlaque({
     };
     const raf = window.requestAnimationFrame(measure);
     window.addEventListener('resize', measure);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && vpRef.current) {
+      ro = new ResizeObserver(measure);
+      ro.observe(vpRef.current);
+    }
     return () => {
       window.cancelAnimationFrame(raf);
       window.removeEventListener('resize', measure);
+      ro?.disconnect();
     };
   }, [minister.team.name]);
 

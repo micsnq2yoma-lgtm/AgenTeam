@@ -17,7 +17,11 @@ import {
   type MeetingTimelineMessage,
 } from './MeetingMessageList';
 import { MeetingRosterPanel } from './MeetingRosterPanel';
-import type { MeetingEmployeeWithMeta, MeetingModelOption } from './meetingHelpers';
+import {
+  resolveEmployeeMentionDisplayName,
+  type MeetingEmployeeWithMeta,
+  type MeetingModelOption,
+} from './meetingHelpers';
 
 export interface MeetingViewProps {
   title?: string;
@@ -27,9 +31,11 @@ export interface MeetingViewProps {
   runningSessionIds?: ReadonlySet<string>;
   sessionActivity?: ReadonlyMap<string, SessionActivity>;
   eunuchThinking?: boolean;
+  runtimeError?: string | null;
   draftKey?: string;
   modelOptions?: readonly MeetingModelOption[];
   selectedModelId?: string;
+  teamFallbackMetaById?: ReadonlyMap<string, string>;
   onSelectModel?: (option: MeetingModelOption) => void;
   onSendRequest: (request: MeetingSendRequest) => Promise<MeetingSendResponse>;
   onOpenSession?: (sessionId: string) => void;
@@ -43,9 +49,11 @@ export function MeetingView({
   runningSessionIds,
   sessionActivity,
   eunuchThinking = false,
+  runtimeError = null,
   draftKey,
   modelOptions,
   selectedModelId,
+  teamFallbackMetaById,
   onSelectModel,
   onSendRequest,
   onOpenSession,
@@ -126,7 +134,7 @@ export function MeetingView({
         composerRef.current?.addMention({
           kind: 'employee',
           employeeId: leader.id,
-          displayName: leader.name,
+          displayName: resolveEmployeeMentionDisplayName(leader, team.name, visibleEmployees),
           teamAgentId: team.agentId,
           teamName: team.name,
         });
@@ -217,12 +225,13 @@ export function MeetingView({
         onSelectEunuch={handleSelectEunuch}
       />
 
-      {errorMessage && (
+      {(errorMessage || runtimeError) && (
         <div
           role="alert"
           className="shrink-0 border-b border-red-500/20 bg-red-500/10 px-5 py-1.5 text-xs text-red-600 dark:text-red-400"
+          data-testid="meeting-error-banner"
         >
-          {errorMessage}
+          {errorMessage || runtimeError}
         </div>
       )}
 
@@ -240,6 +249,7 @@ export function MeetingView({
             ref={composerRef}
             employees={visibleEmployees}
             teams={visibleTeams}
+            teamFallbackMetaById={teamFallbackMetaById}
             sending={sending}
             draftKey={draftKey}
             modelOptions={modelOptions}
@@ -253,6 +263,7 @@ export function MeetingView({
           open={rosterOpen}
           employees={visibleEmployees}
           teams={visibleTeams}
+          teamFallbackMetaById={teamFallbackMetaById}
           runningSessionIds={runningSessionIds}
           sessionActivity={sessionActivity}
           onClose={() => setRosterOpen(false)}
