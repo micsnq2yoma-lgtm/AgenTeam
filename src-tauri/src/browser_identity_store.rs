@@ -1,7 +1,9 @@
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD as BASE64_STD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
+use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(unix)]
 use std::fs::File;
@@ -9,9 +11,211 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use zeroize::Zeroizing;
+
+use crate::mcp_credentials::SecretStore;
 
 const IDENTITY_SCHEMA_VERSION: u32 = 2;
 const IDENTITY_FILE_NAME: &str = "browser-identity-store.json";
+const IDENTITY_ENVELOPE_VERSION: u32 = 1;
+const IDENTITY_ENVELOPE_ALG: &str = "hmac-sha256-ctr";
+const BROWSER_IDENTITY_KEYCHAIN_SERVICE: &str = "AgenTeam.BrowserIdentity.v1";
+const BROWSER_IDENTITY_MASTER_KEY_NAME: &str = "master-key:v1";
+
+type HmacSha256 = Hmac<Sha256>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EncryptedIdentityEnvelope {
+    envelope_version: u32,
+    alg: String,
+    nonce: String,
+    ciphertext: String,
+    tag: String,
+}
+
+#[cfg(not(test))]
+fn secret_store() -> Option<&'static dyn SecretStore> {
+    static STORE: OnceLock<Option<Box<dyn SecretStore>>> = OnceLock::new();
+    STORE
+        .get_or_init(|| {
+            crate::mcp_credentials::select_store(
+                BROWSER_IDENTITY_KEYCHAIN_SERVICE,
+                "browser_identity_vault.json",
+                "browser-identity-store",
+            )
+        })
+        .as_deref()
+}
+
+#[cfg(test)]
+mod test_vault {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use zeroize::Zeroizing;
+
+    use crate::mcp_credentials::{SecretStore, VaultUnavailable};
+
+    pub struct MemorySecretStore {
+        entries: Mutex<HashMap<String, Vec<u8>>>,
+    }
+
+    impl MemorySecretStore {
+        pub fn new() -> Self {
+            Self {
+                entries: Mutex::new(HashMap::new()),
+            }
+        }
+    }
+
+    impl SecretStore for MemorySecretStore {
+        fn load(&self, key: &str) -> Result<Option<Zeroizing<Vec<u8>>>, VaultUnavailable> {
+            let guard = self
+                .entries
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Ok(guard.get(key).cloned().map(Zeroizing::new))
+        }
+
+        fn save(&self, key: &str, bytes: &[u8]) -> Result<(), VaultUnavailable> {
+            let mut guard = self
+                .entries
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.insert(key.to_string(), bytes.to_vec());
+            Ok(())
+        }
+
+        fn delete(&self, key: &str) -> Result<(), VaultUnavailable> {
+            let mut guard = self
+                .entries
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.remove(key);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+fn secret_store() -> Option<&'static dyn SecretStore> {
+    static STORE: OnceLock<Box<dyn SecretStore>> = OnceLock::new();
+    Some(STORE.get_or_init(|| Box::new(test_vault::MemorySecretStore::new())).as_ref())
+}
+
+fn load_or_create_master_key(store: &dyn SecretStore) -> Result<Zeroizing<[u8; 32]>, String> {
+    if let Ok(Some(raw)) = store.load(BROWSER_IDENTITY_MASTER_KEY_NAME) {
+        if let Ok(text) = std::str::from_utf8(&raw) {
+            if let Ok(decoded) = BASE64_STD.decode(text.trim()) {
+                if decoded.len() == 32 {
+                    let mut key = [0u8; 32];
+                    key.copy_from_slice(&decoded);
+                    return Ok(Zeroizing::new(key));
+                }
+            }
+        }
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(uuid::Uuid::new_v4().as_bytes());
+    hasher.update(uuid::Uuid::new_v4().as_bytes());
+    hasher.update(uuid::Uuid::new_v4().as_bytes());
+    let digest = hasher.finalize();
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&digest);
+    let encoded = Zeroizing::new(BASE64_STD.encode(key));
+    store
+        .save(BROWSER_IDENTITY_MASTER_KEY_NAME, encoded.as_bytes())
+        .map_err(|_| "Cannot persist Browser Identity Store master key".to_string())?;
+    Ok(Zeroizing::new(key))
+}
+
+fn derive_subkey(master_key: &[u8; 32], label: &[u8], nonce: &[u8; 16]) -> Zeroizing<[u8; 32]> {
+    let mut mac = HmacSha256::new_from_slice(master_key).expect("HMAC-SHA256 accepts 32-byte keys");
+    mac.update(label);
+    mac.update(nonce);
+    let bytes = mac.finalize().into_bytes();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&bytes);
+    Zeroizing::new(out)
+}
+
+fn apply_ctr_keystream(enc_key: &[u8; 32], nonce: &[u8; 16], data: &mut [u8]) {
+    for (counter, chunk) in data.chunks_mut(32).enumerate() {
+        let mut hasher = Sha256::new();
+        hasher.update(enc_key);
+        hasher.update(nonce);
+        hasher.update((counter as u64).to_be_bytes());
+        let mask = hasher.finalize();
+        for (byte, mask_byte) in chunk.iter_mut().zip(mask.iter()) {
+            *byte ^= *mask_byte;
+        }
+    }
+}
+
+fn seal_envelope(plaintext: &[u8], master_key: &[u8; 32]) -> Result<Vec<u8>, String> {
+    let nonce = *uuid::Uuid::new_v4().as_bytes();
+    let enc_key = derive_subkey(master_key, b"agenteam-browser-identity-enc-v1", &nonce);
+    let mac_key = derive_subkey(master_key, b"agenteam-browser-identity-mac-v1", &nonce);
+
+    let mut ciphertext = plaintext.to_vec();
+    apply_ctr_keystream(&enc_key, &nonce, &mut ciphertext);
+
+    let mut mac = HmacSha256::new_from_slice(&*mac_key).expect("HMAC-SHA256 accepts 32-byte keys");
+    mac.update(b"v1");
+    mac.update(&nonce);
+    mac.update(&ciphertext);
+    let tag = mac.finalize().into_bytes();
+
+    let envelope = EncryptedIdentityEnvelope {
+        envelope_version: IDENTITY_ENVELOPE_VERSION,
+        alg: IDENTITY_ENVELOPE_ALG.to_string(),
+        nonce: BASE64_STD.encode(nonce),
+        ciphertext: BASE64_STD.encode(&ciphertext),
+        tag: BASE64_STD.encode(tag),
+    };
+    serde_json::to_vec(&envelope)
+        .map_err(|_| "Cannot serialize encrypted Browser Identity Store".to_string())
+}
+
+fn open_envelope(
+    envelope: &EncryptedIdentityEnvelope,
+    master_key: &[u8; 32],
+) -> Result<Zeroizing<Vec<u8>>, String> {
+    if envelope.envelope_version != IDENTITY_ENVELOPE_VERSION
+        || envelope.alg != IDENTITY_ENVELOPE_ALG
+    {
+        return Err("Unsupported Browser Identity Store envelope".to_string());
+    }
+    let nonce_vec = BASE64_STD
+        .decode(envelope.nonce.trim())
+        .map_err(|_| "Invalid Browser Identity Store nonce".to_string())?;
+    if nonce_vec.len() != 16 {
+        return Err("Invalid Browser Identity Store nonce length".to_string());
+    }
+    let mut nonce = [0u8; 16];
+    nonce.copy_from_slice(&nonce_vec);
+
+    let mut ciphertext = BASE64_STD
+        .decode(envelope.ciphertext.trim())
+        .map_err(|_| "Invalid Browser Identity Store ciphertext".to_string())?;
+    let tag = BASE64_STD
+        .decode(envelope.tag.trim())
+        .map_err(|_| "Invalid Browser Identity Store tag".to_string())?;
+
+    let mac_key = derive_subkey(master_key, b"agenteam-browser-identity-mac-v1", &nonce);
+    let mut mac = HmacSha256::new_from_slice(&*mac_key).expect("HMAC-SHA256 accepts 32-byte keys");
+    mac.update(b"v1");
+    mac.update(&nonce);
+    mac.update(&ciphertext);
+    mac.verify_slice(&tag)
+        .map_err(|_| "Browser Identity Store integrity verification failed".to_string())?;
+
+    let enc_key = derive_subkey(master_key, b"agenteam-browser-identity-enc-v1", &nonce);
+    apply_ctr_keystream(&enc_key, &nonce, &mut ciphertext);
+    Ok(Zeroizing::new(ciphertext))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -537,33 +741,80 @@ fn quarantine(path: &Path) {
 fn load_store() -> Result<(PathBuf, StoredIdentity), String> {
     let root = identity_root()?;
     let path = root.join(IDENTITY_FILE_NAME);
+    let stored = load_store_from_path(&path, secret_store())?;
+    Ok((path, stored))
+}
+
+fn load_store_from_path(
+    path: &Path,
+    store: Option<&dyn SecretStore>,
+) -> Result<StoredIdentity, String> {
     let mut current_corrupt = false;
-    reject_symlink(&path)?;
+    reject_symlink(path)?;
     if path.exists() {
         let bytes =
-            fs::read(&path).map_err(|_| "Cannot read Browser Identity Store".to_string())?;
-        if let Ok((stored, migrated)) = decode_store(&bytes) {
-            if migrated {
-                persist_store(&path, &stored)?;
+            fs::read(path).map_err(|_| "Cannot read Browser Identity Store".to_string())?;
+        if let Ok(envelope) = serde_json::from_slice::<EncryptedIdentityEnvelope>(&bytes) {
+            if let Some(secret_store) = store {
+                if let Ok(master_key) = load_or_create_master_key(secret_store) {
+                    if let Ok(plaintext) = open_envelope(&envelope, &master_key) {
+                        if let Ok((stored, migrated)) = decode_store(&plaintext) {
+                            if migrated {
+                                persist_store_to_path(path, &stored, store)?;
+                            }
+                            return Ok(stored);
+                        }
+                    }
+                }
             }
-            return Ok((path, stored));
+            quarantine(path);
+            current_corrupt = true;
+        } else if let Ok((stored, migrated)) = decode_store(&bytes) {
+            if migrated || store.is_some() {
+                // Smoothly upgrade legacy plaintext store to an encrypted envelope.
+                let _ = persist_store_to_path(path, &stored, store);
+            }
+            return Ok(stored);
+        } else {
+            quarantine(path);
+            current_corrupt = true;
         }
-        quarantine(&path);
-        current_corrupt = true;
     }
 
     let mut stored = empty_store();
     if current_corrupt {
         stored.recovery = Some("corrupt-current".to_string());
     }
-    persist_store(&path, &stored)?;
-    Ok((path, stored))
+    persist_store_to_path(path, &stored, store)?;
+    Ok(stored)
 }
 
 fn persist_store(path: &Path, stored: &StoredIdentity) -> Result<(), String> {
-    let bytes = serde_json::to_vec(stored)
-        .map_err(|_| "Cannot serialize Browser Identity Store".to_string())?;
-    synced_atomic_write(path, &bytes)
+    persist_store_to_path(path, stored, secret_store())
+}
+
+fn persist_store_to_path(
+    path: &Path,
+    stored: &StoredIdentity,
+    store: Option<&dyn SecretStore>,
+) -> Result<(), String> {
+    let plaintext = Zeroizing::new(
+        serde_json::to_vec(stored)
+            .map_err(|_| "Cannot serialize Browser Identity Store".to_string())?,
+    );
+    if let Some(secret_store) = store {
+        match load_or_create_master_key(secret_store)
+            .and_then(|key| seal_envelope(&plaintext, &key))
+        {
+            Ok(sealed) => return synced_atomic_write(path, &sealed),
+            Err(_) => {
+                crate::ulog_warn!(
+                    "[browser-identity-store] secret store unavailable; falling back to 0600 file persistence"
+                );
+            }
+        }
+    }
+    synced_atomic_write(path, &plaintext)
 }
 
 fn store_lock() -> &'static Mutex<()> {
@@ -967,5 +1218,83 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn persist_and_load_encrypts_cookies_on_disk_and_round_trips() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(IDENTITY_FILE_NAME);
+        let vault = test_vault::MemorySecretStore::new();
+        let stored = StoredIdentity {
+            schema_version: IDENTITY_SCHEMA_VERSION,
+            revision: 4,
+            state: state(Some("super-secret-cookie-value"), Some(("auth", "jwt-secret"))),
+            key_revisions: BTreeMap::new(),
+            recovery: None,
+        };
+
+        persist_store_to_path(&path, &stored, Some(&vault)).unwrap();
+
+        let disk_raw = fs::read_to_string(&path).unwrap();
+        assert!(!disk_raw.contains("super-secret-cookie-value"));
+        assert!(!disk_raw.contains("jwt-secret"));
+        assert!(disk_raw.contains("envelopeVersion"));
+
+        let restored = load_store_from_path(&path, Some(&vault)).unwrap();
+        assert_eq!(restored.revision, 4);
+        assert_eq!(restored.state, stored.state);
+    }
+
+    #[test]
+    fn load_store_migrates_legacy_plaintext_file_to_encrypted_envelope() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(IDENTITY_FILE_NAME);
+        let vault = test_vault::MemorySecretStore::new();
+        let legacy = StoredIdentity {
+            schema_version: IDENTITY_SCHEMA_VERSION,
+            revision: 2,
+            state: state(Some("legacy-cookie-secret"), None),
+            key_revisions: BTreeMap::new(),
+            recovery: None,
+        };
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        let restored = load_store_from_path(&path, Some(&vault)).unwrap();
+        assert_eq!(restored.revision, 2);
+        assert_eq!(restored.state, legacy.state);
+
+        let disk_after = fs::read_to_string(&path).unwrap();
+        assert!(!disk_after.contains("legacy-cookie-secret"));
+        assert!(disk_after.contains("envelopeVersion"));
+    }
+
+    #[test]
+    fn tampered_encrypted_envelope_is_rejected_and_quarantined() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(IDENTITY_FILE_NAME);
+        let vault = test_vault::MemorySecretStore::new();
+        let stored = StoredIdentity {
+            schema_version: IDENTITY_SCHEMA_VERSION,
+            revision: 1,
+            state: state(Some("cookie-val"), None),
+            key_revisions: BTreeMap::new(),
+            recovery: None,
+        };
+        persist_store_to_path(&path, &stored, Some(&vault)).unwrap();
+
+        let mut env: EncryptedIdentityEnvelope =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        env.tag = BASE64_STD.encode([0u8; 32]);
+        fs::write(&path, serde_json::to_vec(&env).unwrap()).unwrap();
+
+        let recovered = load_store_from_path(&path, Some(&vault)).unwrap();
+        assert_eq!(recovered.revision, 0);
+        assert_eq!(recovered.recovery.as_deref(), Some("corrupt-current"));
+        assert!(temp
+            .path()
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().contains("quarantine-")));
     }
 }
