@@ -2697,6 +2697,23 @@ describe('ISS-005 team and employee CLI contracts (with 100% agent/session backw
     expect(buildRequestBody('employee', 'reset', ['emp-001'], empReset.flags)).toEqual({
       employeeId: 'emp-001',
     });
+
+    // employee remove & delete alias
+    const empRemove = parseArgs(['employee', 'remove', 'emp-001', '--json']);
+    expect(validateCliCommand(empRemove.positional)).toBeUndefined();
+    expect(validateInternalCliInvocation(empRemove.positional, empRemove.flags)).toBeUndefined();
+    expect(buildRoute('employee', 'remove', ['emp-001'])).toBe('employee/remove');
+    expect(buildRequestBody('employee', 'remove', ['emp-001'], empRemove.flags)).toEqual({
+      employeeId: 'emp-001',
+    });
+
+    const empDelete = parseArgs(['employee', 'delete', 'emp-001']);
+    expect(validateCliCommand(empDelete.positional)).toBeUndefined();
+    expect(validateInternalCliInvocation(empDelete.positional, empDelete.flags)).toBeUndefined();
+    expect(buildRoute('employee', 'delete', ['emp-001'])).toBe('employee/remove');
+    expect(buildRequestBody('employee', 'delete', ['emp-001'], empDelete.flags)).toEqual({
+      employeeId: 'emp-001',
+    });
   });
 
   it('preserves 100% backward compatibility for agent and session CLI commands while accepting heterogeneous overrides', () => {

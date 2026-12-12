@@ -14,6 +14,7 @@ import { cancellableFetch } from '../utils/cancellation';
 import { managementRequestHeaders } from '../utils/management-api-client';
 import { sanitizeInboxLabel } from './sanitize-label';
 import { deriveSessionLabel } from './derive-label';
+import { isSessionDeleted } from '../employees/employee-store';
 import { getSessionMetadata, getSessionData } from '../SessionStore';
 import type {
   PendingInboxMessage,
@@ -153,6 +154,18 @@ export async function handleAdminInbox(
       response: {
         delivered: false,
         error: { code: 'invalid_args', message: 'toSessionId is required' },
+      },
+    };
+  }
+  if (isSessionDeleted(body.toSessionId)) {
+    return {
+      status: 410,
+      response: {
+        delivered: false,
+        error: {
+          code: 'SESSION_DELETED',
+          message: `Target session '${body.toSessionId}' has been deleted and cannot receive messages.`,
+        },
       },
     };
   }

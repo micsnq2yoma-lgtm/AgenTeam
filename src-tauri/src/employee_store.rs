@@ -312,6 +312,16 @@ where
     Option::<EmployeeDefaultTarget>::deserialize(deserializer).map(Some)
 }
 
+fn push_unique_id(list: &mut Vec<String>, id: &str) {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !list.iter().any(|existing| existing == trimmed) {
+        list.push(trimmed.to_string());
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EmployeeStoreFile {
@@ -319,6 +329,10 @@ struct EmployeeStoreFile {
     version: u32,
     #[serde(default)]
     employees: Vec<EmployeeRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deleted_employee_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deleted_session_ids: Vec<String>,
 }
 
 impl Default for EmployeeStoreFile {
@@ -326,6 +340,8 @@ impl Default for EmployeeStoreFile {
         Self {
             version: STORE_VERSION,
             employees: Vec::new(),
+            deleted_employee_ids: Vec::new(),
+            deleted_session_ids: Vec::new(),
         }
     }
 }
@@ -392,6 +408,8 @@ fn read_store_file_unlocked(data_dir: &Path) -> EmployeeStoreFile {
         return EmployeeStoreFile {
             version: STORE_VERSION,
             employees,
+            deleted_employee_ids: Vec::new(),
+            deleted_session_ids: Vec::new(),
         };
     }
 
@@ -513,6 +531,16 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
         .write()
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let mut store = read_store_file_unlocked(data_dir);
+    let deleted_emp_set: HashSet<String> = store.deleted_employee_ids.iter().cloned().collect();
+    let deleted_sess_set: HashSet<String> = store.deleted_session_ids.iter().cloned().collect();
+    let before_prune = store.employees.len();
+    if !deleted_emp_set.is_empty() || !deleted_sess_set.is_empty() {
+        store.employees.retain(|emp| {
+            !deleted_emp_set.contains(&emp.id) && !deleted_sess_set.contains(&emp.active_session_id)
+        });
+    }
+    let pruned = before_prune.saturating_sub(store.employees.len());
+
     let sessions = read_sessions_array(data_dir);
 
     let mut healed = 0usize;
@@ -582,8 +610,8 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
             }
         }
 
-        let mut known_employee_ids: HashSet<String> = HashSet::new();
-        let mut known_session_ids: HashSet<String> = HashSet::new();
+        let mut known_employee_ids: HashSet<String> = deleted_emp_set;
+        let mut known_session_ids: HashSet<String> = deleted_sess_set;
         let mut team_used_names: HashMap<String, HashSet<String>> = HashMap::new();
         for emp in &store.employees {
             known_employee_ids.insert(emp.id.clone());
@@ -700,7 +728,7 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
     let deduplicated = dedup_renames.len();
     session_title_renames.extend(dedup_renames);
 
-    if promoted > 0 || healed > 0 || deduplicated > 0 {
+    if promoted > 0 || healed > 0 || deduplicated > 0 || pruned > 0 {
         write_store_file_unlocked(data_dir, &store)?;
         sync_renamed_session_titles_unlocked(data_dir, &session_title_renames);
         if promoted > 0 {
@@ -719,6 +747,12 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
             ulog_info!(
                 "[employee-store] Deduplicated {} legacy same-team EmployeeRecord name(s)",
                 deduplicated
+            );
+        }
+        if pruned > 0 {
+            ulog_info!(
+                "[employee-store] Pruned {} deleted ghost EmployeeRecord(s)",
+                pruned
             );
         }
     }
@@ -740,15 +774,29 @@ pub fn list_employees_in_dir(
         .read()
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let store = read_store_file_unlocked(data_dir);
+    let deleted_emp_set: HashSet<&str> = store
+        .deleted_employee_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let deleted_sess_set: HashSet<&str> = store
+        .deleted_session_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
     let filter = team_agent_id.map(str::trim).filter(|s| !s.is_empty());
-    Ok(match filter {
-        Some(target_team) => store
-            .employees
-            .into_iter()
-            .filter(|emp| emp.team_agent_id == target_team)
-            .collect(),
-        None => store.employees,
-    })
+    Ok(store
+        .employees
+        .into_iter()
+        .filter(|emp| {
+            !deleted_emp_set.contains(emp.id.as_str())
+                && !deleted_sess_set.contains(emp.active_session_id.as_str())
+        })
+        .filter(|emp| match filter {
+            Some(target_team) => emp.team_agent_id == target_team,
+            None => true,
+        })
+        .collect())
 }
 
 pub fn create_employee_in_dir(
@@ -878,7 +926,10 @@ pub fn update_employee_in_dir(
     Ok(updated)
 }
 
-pub fn delete_employee_in_dir(data_dir: &Path, employee_id: &str) -> Result<(), String> {
+pub fn delete_employee_with_sessions_in_dir(
+    data_dir: &Path,
+    employee_id: &str,
+) -> Result<Vec<String>, String> {
     let employee_id = employee_id.trim();
     if employee_id.is_empty() {
         return Err("employeeId 不能为空".to_string());
@@ -889,13 +940,113 @@ pub fn delete_employee_in_dir(data_dir: &Path, employee_id: &str) -> Result<(), 
         .write()
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let mut store = read_store_file_unlocked(data_dir);
-    let before = store.employees.len();
-    store.employees.retain(|e| e.id != employee_id);
-    if store.employees.len() == before {
+    let Some(pos) = store.employees.iter().position(|e| e.id == employee_id) else {
         return Err(format!("未找到智能体 '{employee_id}'"));
+    };
+    let removed = store.employees.remove(pos);
+    let mut removed_sessions: Vec<String> = Vec::new();
+    push_unique_id(&mut removed_sessions, &removed.active_session_id);
+    for sid in &removed.archived_session_ids {
+        push_unique_id(&mut removed_sessions, sid);
     }
 
-    write_store_file_unlocked(data_dir, &store)
+    push_unique_id(&mut store.deleted_employee_ids, &removed.id);
+    for sid in &removed_sessions {
+        push_unique_id(&mut store.deleted_session_ids, sid);
+    }
+
+    write_store_file_unlocked(data_dir, &store)?;
+    Ok(removed_sessions)
+}
+
+pub fn delete_employee_in_dir(data_dir: &Path, employee_id: &str) -> Result<(), String> {
+    delete_employee_with_sessions_in_dir(data_dir, employee_id).map(|_| ())
+}
+
+/// Record a session deletion tombstone in `employees.json`.
+/// If an employee's `activeSessionId` (or `id`) matches `session_id`, removes
+/// that employee and tombstones its `id`, `activeSessionId`, and all
+/// `archivedSessionIds` so it can never be resurrected by migration or inbox.
+pub fn tombstone_session_in_dir(data_dir: &Path, session_id: &str) -> Result<bool, String> {
+    let session_id = session_id.trim();
+    if session_id.is_empty() {
+        return Ok(false);
+    }
+
+    let _guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let mut store = read_store_file_unlocked(data_dir);
+    push_unique_id(&mut store.deleted_session_ids, session_id);
+
+    let mut removed_employee = false;
+    let mut kept = Vec::with_capacity(store.employees.len());
+    for mut emp in store.employees.drain(..) {
+        if emp.active_session_id == session_id || emp.id == session_id {
+            removed_employee = true;
+            push_unique_id(&mut store.deleted_employee_ids, &emp.id);
+            push_unique_id(&mut store.deleted_session_ids, &emp.active_session_id);
+            for sid in &emp.archived_session_ids {
+                push_unique_id(&mut store.deleted_session_ids, sid);
+            }
+        } else {
+            emp.archived_session_ids.retain(|sid| sid != session_id);
+            kept.push(emp);
+        }
+    }
+    store.employees = kept;
+
+    write_store_file_unlocked(data_dir, &store)?;
+    Ok(removed_employee)
+}
+
+pub fn tombstone_session(session_id: &str) -> Result<bool, String> {
+    let dir = default_data_dir()?;
+    tombstone_session_in_dir(&dir, session_id)
+}
+
+pub fn is_session_deleted_in_dir(data_dir: &Path, session_id: &str) -> bool {
+    let session_id = session_id.trim();
+    if session_id.is_empty() {
+        return false;
+    }
+    let Ok(_guard) = store_lock().read() else {
+        return false;
+    };
+    let store = read_store_file_unlocked(data_dir);
+    store
+        .deleted_session_ids
+        .iter()
+        .any(|id| id == session_id)
+}
+
+pub fn is_session_deleted(session_id: &str) -> bool {
+    let Ok(dir) = default_data_dir() else {
+        return false;
+    };
+    is_session_deleted_in_dir(&dir, session_id)
+}
+
+pub fn is_employee_deleted_in_dir(data_dir: &Path, employee_id: &str) -> bool {
+    let employee_id = employee_id.trim();
+    if employee_id.is_empty() {
+        return false;
+    }
+    let Ok(_guard) = store_lock().read() else {
+        return false;
+    };
+    let store = read_store_file_unlocked(data_dir);
+    store
+        .deleted_employee_ids
+        .iter()
+        .any(|id| id == employee_id)
+}
+
+pub fn is_employee_deleted(employee_id: &str) -> bool {
+    let Ok(dir) = default_data_dir() else {
+        return false;
+    };
+    is_employee_deleted_in_dir(&dir, employee_id)
 }
 
 /// Start a fresh conversation turn for an existing employee:
@@ -948,13 +1099,25 @@ pub fn resolve_employee_active_session_in_dir(data_dir: &Path, employee_id: &str
     let _ = ensure_migrated_in_dir(data_dir);
     let _guard = store_lock().read().ok()?;
     let store = read_store_file_unlocked(data_dir);
+    if store
+        .deleted_employee_ids
+        .iter()
+        .any(|id| id == employee_id)
+    {
+        return None;
+    }
+    let deleted_sessions: HashSet<&str> = store
+        .deleted_session_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
     store
         .employees
         .into_iter()
         .find(|emp| emp.id == employee_id)
         .map(|emp| emp.active_session_id)
         .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
+        .filter(|id| !id.is_empty() && !deleted_sessions.contains(id.as_str()))
 }
 
 pub fn resolve_employee_active_session_id(employee_id: &str) -> Option<String> {
@@ -984,9 +1147,21 @@ pub fn cmd_update_employee(
 }
 
 #[tauri::command]
-pub fn cmd_delete_employee(employee_id: String) -> Result<(), String> {
+pub async fn cmd_delete_employee(
+    state: tauri::State<'_, crate::sidecar::ManagedSidecarManager>,
+    employee_id: String,
+) -> Result<(), String> {
     let dir = default_data_dir()?;
-    delete_employee_in_dir(&dir, &employee_id)
+    let sidecars = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let removed_sessions = delete_employee_with_sessions_in_dir(&dir, &employee_id)?;
+        for sid in removed_sessions {
+            crate::sidecar::session_lifecycle::retire_session_writer_best_effort(&sidecars, &sid);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("Delete employee task failed: {error:?}"))?
 }
 
 #[tauri::command]
@@ -1383,6 +1558,8 @@ mod tests {
                     updated_at: "2026-12-08T12:00:00.000Z".to_string(),
                 },
             ],
+            deleted_employee_ids: Vec::new(),
+            deleted_session_ids: Vec::new(),
         };
         fs::write(
             dir.path().join(EMPLOYEES_FILENAME),
@@ -1666,6 +1843,8 @@ mod tests {
                     updated_at: "2026-12-08T09:00:00Z".to_string(),
                 },
             ],
+            deleted_employee_ids: Vec::new(),
+            deleted_session_ids: Vec::new(),
         };
         fs::write(
             dir.path().join(EMPLOYEES_FILENAME),
@@ -1706,5 +1885,105 @@ mod tests {
         assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
         let raw_after = fs::read_to_string(dir.path().join(EMPLOYEES_FILENAME)).unwrap();
         assert_eq!(raw_before, raw_after);
+    }
+
+    #[test]
+    fn tombstone_session_removes_bound_employee_and_blocks_migration_resurrection() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string(&json!([
+                {
+                    "id": "sess-ghost",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "旧 Claude 顾问",
+                    "titleSource": "user",
+                    "lastActiveAt": "2026-12-12T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-keep",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "新 Claude 顾问",
+                    "titleSource": "user",
+                    "lastActiveAt": "2026-12-12T10:05:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let before = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
+        assert_eq!(before.len(), 2);
+
+        let removed_emp = tombstone_session_in_dir(dir.path(), "sess-ghost").unwrap();
+        assert!(removed_emp);
+        assert!(is_session_deleted_in_dir(dir.path(), "sess-ghost"));
+        assert!(is_employee_deleted_in_dir(dir.path(), "sess-ghost"));
+        assert!(resolve_employee_active_session_in_dir(dir.path(), "sess-ghost").is_none());
+
+        // Even if sessions.json still contains the stale row, migration must never resurrect it.
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 0);
+        let after = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, "sess-keep");
+    }
+
+    #[test]
+    fn delete_employee_records_tombstones_for_active_and_archived_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-del".to_string()),
+                team_agent_id: "team-alpha".to_string(),
+                name: "临时顾问".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-1".to_string(),
+            },
+        )
+        .unwrap();
+        reset_employee_turn_in_dir(dir.path(), &created.id, "sess-2").unwrap();
+
+        let removed_sessions = delete_employee_with_sessions_in_dir(dir.path(), "emp-del").unwrap();
+        assert_eq!(removed_sessions, vec!["sess-2".to_string(), "sess-1".to_string()]);
+        assert!(is_employee_deleted_in_dir(dir.path(), "emp-del"));
+        assert!(is_session_deleted_in_dir(dir.path(), "sess-1"));
+        assert!(is_session_deleted_in_dir(dir.path(), "sess-2"));
+        assert!(list_employees_in_dir(dir.path(), Some("team-alpha")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn tombstone_archived_session_keeps_active_employee_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-keep".to_string()),
+                team_agent_id: "team-alpha".to_string(),
+                name: "常驻顾问".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-old".to_string(),
+            },
+        )
+        .unwrap();
+        reset_employee_turn_in_dir(dir.path(), "emp-keep", "sess-new").unwrap();
+
+        let removed_emp = tombstone_session_in_dir(dir.path(), "sess-old").unwrap();
+        assert!(!removed_emp);
+        assert!(is_session_deleted_in_dir(dir.path(), "sess-old"));
+        assert!(!is_employee_deleted_in_dir(dir.path(), "emp-keep"));
+        let remaining = list_employees_in_dir(dir.path(), Some("team-alpha")).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].active_session_id, "sess-new");
+        assert!(remaining[0].archived_session_ids.is_empty());
     }
 }

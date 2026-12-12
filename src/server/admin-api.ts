@@ -35,6 +35,7 @@ import {
   listLiveUnifiedPlugins,
   mutateLiveUnifiedPlugin,
 } from './plugins/unified-registry';
+import { isSessionDeleted } from './employees/employee-store';
 import { flushPendingSessionActivityReports } from './session-engine/activity-reporter';
 import { cp as fsCp } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -4664,6 +4665,7 @@ SUBCOMMANDS
   employee send <id> (-p <prompt> | --prompt-file <path>) [--no-reply] [--json]
   employee reset <id> [--json]
   employee rename <id> --name <name> [--json]
+  employee remove <id> [--json] (alias: delete)
 
 NOTE
   User-facing terminology is "Team" and "Agent" (智能体). The CLI retains the
@@ -4724,6 +4726,20 @@ OPTIONS
   <id>            Required Agent ID (employeeId)
   --name <name>   Required new unique display name within the owning Team
   --json          Machine-readable updated Agent record`,
+
+  'employee/remove': `agenteam employee remove <id> — Permanently delete a persistent Agent and tombstone its sessions
+
+ALIAS
+  agenteam employee delete <id>
+
+EFFECT
+  Removes the Agent from ~/.agenteam/employees.json, records deletion tombstones
+  for its ID and active/archived sessions so they cannot be resurrected or woken
+  by inbox delivery, and deletes the underlying session records.
+
+OPTIONS
+  <id>             Required Agent ID (employeeId)
+  --json           Machine-readable deletion receipt`,
 
   'agent/list': `agenteam agent list — Discover addressable Workspace Agents
 
@@ -8853,7 +8869,7 @@ export async function handleSessionList(payload: {
   }
 
   const sessions = getSessionsByAgentDir(identity.workspacePath)
-    .filter(isHistoryVisibleSession)
+    .filter((session) => isHistoryVisibleSession(session) && !isSessionDeleted(session.id))
     .slice(0, limit)
     .map((session) => ({
       sessionId: session.id,

@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   cancellableFetch: vi.fn(),
   getSessionMetadata: vi.fn(),
   getSessionData: vi.fn(),
+  isSessionDeleted: vi.fn(),
 }));
 
 vi.mock("../utils/cancellation", () => ({
@@ -13,6 +14,9 @@ vi.mock("../SessionStore", () => ({
   getSessionMetadata: mocks.getSessionMetadata,
   getSessionData: mocks.getSessionData,
 }));
+vi.mock("../employees/employee-store", () => ({
+  isSessionDeleted: mocks.isSessionDeleted,
+}));
 
 import { handleAdminInbox } from "./admin-handler";
 
@@ -21,6 +25,7 @@ describe("handleAdminInbox delivery acknowledgement", () => {
     vi.clearAllMocks();
     process.env.AGENTEAM_MANAGEMENT_PORT = "43123";
     mocks.getSessionMetadata.mockReturnValue({ agentDir: "/target/workspace" });
+    mocks.isSessionDeleted.mockReturnValue(false);
   });
 
   it("returns admission_unconfirmed with the request id on transport failure", async () => {
@@ -131,5 +136,24 @@ describe("handleAdminInbox delivery acknowledgement", () => {
       status: 409,
       response: { error: { code: "rejected", message: "runtime busy" } },
     });
+  });
+
+  it("hard-rejects delivery to a deleted session without calling management API", async () => {
+    mocks.isSessionDeleted.mockReturnValue(true);
+
+    const result = await handleAdminInbox(
+      "",
+      { toSessionId: "deleted-ghost-session", prompt: "Do the work", replyBack: false },
+      "external-cli",
+    );
+
+    expect(result).toMatchObject({
+      status: 410,
+      response: {
+        delivered: false,
+        error: { code: "SESSION_DELETED" },
+      },
+    });
+    expect(mocks.cancellableFetch).not.toHaveBeenCalled();
   });
 });
