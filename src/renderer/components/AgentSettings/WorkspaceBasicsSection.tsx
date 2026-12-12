@@ -38,7 +38,10 @@ import { PermissionModeIcon, PermissionModeMenuContent, type PermissionModeMenuI
 import { Popover } from '../ui/Popover';
 import type { RuntimeType, RuntimeConfig, RuntimeProxyPolicy } from '../../../shared/types/runtime';
 import { ANTIGRAVITY_FULL_ACCESS, normalizeRuntimeProxyPolicy, getRuntimePermissionModes, isAgentRuntimeSelectorAvailable, projectPermissionModeForRuntime, resolveAgentRuntimeSelection, resolveEffectiveRuntime } from '../../../shared/types/runtime';
-import { getDefaultNewSessionPermissionMode } from '../../../shared/runtimeBirthFields';
+import {
+  getDefaultNewSessionPermissionMode,
+  mapPermissionModeAcrossRuntimes,
+} from '../../../shared/runtimeBirthFields';
 import { agentUsesManagedCodexProvider, toProviderExecutionIntent } from '../../../shared/providerExecution';
 import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
 import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
@@ -252,12 +255,19 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
 
   const handlePermissionSelect = useCallback((mode: string) => {
     if (mode === ANTIGRAVITY_FULL_ACCESS) toast.warning(tChat('input.antigravityAutonomyWarning'), 5000);
+    const builtinEquivalent = mapPermissionModeAcrossRuntimes(mode, 'builtin') as AgentConfig['permissionMode'] | undefined;
     const patch = isAntigravity
-      ? { runtimeConfigPatch: { permissionMode: mode } }
-      : { permissionMode: mode as AgentConfig['permissionMode'] };
+      ? {
+          ...(builtinEquivalent ? { permissionMode: builtinEquivalent } : {}),
+          runtimeConfigPatch: { permissionMode: mode },
+        }
+      : {
+          permissionMode: mode as AgentConfig['permissionMode'],
+          ...(agent?.runtimeConfig?.permissionMode ? { runtimeConfigPatch: { permissionMode: null } } : {}),
+        };
     void saveAgentConfig(patch).catch(() => toast.warning(tChat('shell.toasts.configPartiallySaved')));
     setOpenPopup(null);
-  }, [isAntigravity, saveAgentConfig, toast, tChat]);
+  }, [agent?.runtimeConfig?.permissionMode, isAntigravity, saveAgentConfig, toast, tChat]);
 
   const handleAntigravityModelSelect = useCallback((model?: string) => {
     void saveAgentConfig({ runtimeConfigPatch: { model, reasoningEffort: 'default' } })

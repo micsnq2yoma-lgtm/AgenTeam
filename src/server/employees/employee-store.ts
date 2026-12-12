@@ -54,8 +54,6 @@ export interface EmployeeRecord {
 export interface EmployeesStoreFile {
   /** Rust `employee_store.rs` canonical schema version field. */
   version: 1;
-  /** Legacy TS schema version alias kept for backward compatibility. */
-  schemaVersion: 1;
   employees: EmployeeRecord[];
   deletedEmployeeIds?: string[];
   deletedSessionIds?: string[];
@@ -227,6 +225,61 @@ export function readEmployeesStore(options?: EmployeeStoreOptions): EmployeesSto
   }
 }
 
+function runtimeFromExecutor(executor: unknown): string | undefined {
+  switch (executor) {
+    case 'claude-sdk':
+      return 'builtin';
+    case 'agy-acp':
+      return 'antigravity';
+    case 'claude-code':
+      return 'claude-code';
+    case 'system-codex':
+    case 'managed-codex':
+      return 'codex';
+    default:
+      return undefined;
+  }
+}
+
+function normalizeDefaultTargetForStore(raw: unknown): ExecutionTarget | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const runtime = isNonEmptyString(obj.runtime)
+    ? obj.runtime.trim()
+    : runtimeFromExecutor(obj.executor);
+  const model = isNonEmptyString(obj.model)
+    ? obj.model.trim()
+    : (isNonEmptyString(obj.modelId) ? obj.modelId.trim() : undefined);
+  return {
+    ...obj,
+    ...(runtime ? { runtime } : {}),
+    ...(model ? { model } : {}),
+  } as unknown as ExecutionTarget;
+}
+
+function renameWithWindowsRetry(src: string, dest: string): void {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      renameSync(src, dest);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') {
+        lastErr = err;
+        // Brief synchronous backoff for transient Windows file lock contention
+        const until = Date.now() + 15 * (attempt + 1);
+        while (Date.now() < until) {
+          // spin briefly
+        }
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 export function writeEmployeesStore(
   store: EmployeesStoreState,
   options?: EmployeeStoreOptions,
@@ -236,16 +289,21 @@ export function writeEmployeesStore(
   mkdirSync(dir, { recursive: true });
   const deletedEmployeeIds = normalizeIdList(store.deletedEmployeeIds);
   const deletedSessionIds = normalizeIdList(store.deletedSessionIds);
+  const normalizedEmployees = store.employees.map((emp) => ({
+    ...emp,
+    ...(emp.defaultTarget ? { defaultTarget: normalizeDefaultTargetForStore(emp.defaultTarget) } : {}),
+  }));
+  // Write only canonical `version: 1` (never emit both `version` and `schemaVersion`,
+  // which triggers serde duplicate-field errors on older Rust readers).
   const payload: EmployeesStoreFile = {
     version: 1,
-    schemaVersion: 1,
-    employees: [...store.employees],
+    employees: normalizedEmployees,
     ...(deletedEmployeeIds.length > 0 ? { deletedEmployeeIds } : {}),
     ...(deletedSessionIds.length > 0 ? { deletedSessionIds } : {}),
   };
   const tmpPath = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
+  renameWithWindowsRetry(tmpPath, filePath);
 }
 
 export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] {

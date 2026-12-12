@@ -350,7 +350,7 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       }),
     };
 
-    // 1. Hire first employee and verify employees.json includes both version=1 and schemaVersion=1
+    // 1. Hire first employee and verify employees.json writes canonical version=1 without duplicate schemaVersion alias
     const first = await handleEmployeeHire(
       { teamId: 'team-alpha', name: 'Claude 顾问' },
       deps,
@@ -361,7 +361,7 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       schemaVersion?: number;
     };
     expect(rawFile.version).toBe(1);
-    expect(rawFile.schemaVersion).toBe(1);
+    expect(rawFile.schemaVersion).toBeUndefined();
 
     // 2. Duplicate hire in same team (whitespace + case insensitive) is rejected
     const dupHire = await handleEmployeeHire(
@@ -670,5 +670,75 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       mode: 'user',
     });
     expect(renamedTail?.name).toBe('历史顾问');
+  });
+
+  it('inherits fullAgency across all 4 runtimes despite stale runtimeConfig.permissionMode="auto" and writes Rust-compatible employees.json', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-dirty-perm-'));
+    const workspacePath = await mkdtemp(join(tmpdir(), 'agenteam-emp-dirty-perm-ws-'));
+    tempDirs.push(homeDir, workspacePath);
+
+    const dirtyTeamRegistry = makeRegistry(workspacePath, {
+      runtime: 'antigravity',
+      permissionMode: 'fullAgency',
+      runtimeConfig: {
+        model: 'gemini-4-neon-medium',
+        permissionMode: 'auto', // stale dirty value that must NOT override fullAgency
+      },
+    });
+
+    const savedMetas: Array<Record<string, unknown>> = [];
+    const deps = {
+      homeDir,
+      callerSessionId: 'caller-leader',
+      sourceKind: 'internal-session' as const,
+      resolveRegistry: vi.fn(async () => dirtyTeamRegistry),
+      saveMetadata: vi.fn(async (meta: Record<string, unknown>) => {
+        savedMetas.push(meta);
+      }),
+    };
+
+    const cases: Array<{
+      name: string;
+      runtime: 'builtin' | 'codex' | 'claude-code' | 'antigravity';
+      providerId?: string;
+      model?: string;
+      expectedPerm: string;
+    }> = [
+      { name: '音视频管家', runtime: 'builtin', providerId: 'deepseek', model: 'deepseek-flash', expectedPerm: 'fullAgency' },
+      { name: 'Codex 专家', runtime: 'codex', model: 'gpt-5.3-codex', expectedPerm: 'no-restrictions' },
+      { name: 'Claude 专家', runtime: 'claude-code', model: 'claude-sonnet-4-5', expectedPerm: 'bypassPermissions' },
+      { name: 'Agy 专家', runtime: 'antigravity', model: 'gemini-4-neon-medium', expectedPerm: 'dangerously-skip-permissions' },
+    ];
+
+    for (const item of cases) {
+      const res = await handleEmployeeHire(
+        {
+          teamId: 'team-alpha',
+          name: item.name,
+          runtime: item.runtime,
+          ...(item.providerId ? { providerId: item.providerId } : {}),
+          ...(item.model ? { model: item.model } : {}),
+        },
+        deps,
+      );
+      expect(res.success).toBe(true);
+      const emp = res.employee as { permissionMode?: string; defaultTarget?: Record<string, unknown> };
+      expect(emp.permissionMode).toBe(item.expectedPerm);
+    }
+
+    // Verify on-disk employees.json has canonical `version: 1` (no `schemaVersion` alias conflict)
+    // and normalized `defaultTarget` carrying both runtime/model and executor/modelId fields.
+    const rawDisk = JSON.parse(readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8')) as {
+      version?: number;
+      schemaVersion?: number;
+      employees: Array<{ name: string; permissionMode?: string; defaultTarget?: Record<string, unknown> }>;
+    };
+    expect(rawDisk.version).toBe(1);
+    expect('schemaVersion' in rawDisk).toBe(false);
+    const builtinEmp = rawDisk.employees.find((e) => e.name === '音视频管家');
+    expect(builtinEmp?.permissionMode).toBe('fullAgency');
+    expect(builtinEmp?.defaultTarget?.runtime).toBe('builtin');
+    expect(builtinEmp?.defaultTarget?.model).toBe('deepseek-flash');
+    expect(builtinEmp?.defaultTarget?.providerId).toBe('deepseek');
   });
 });

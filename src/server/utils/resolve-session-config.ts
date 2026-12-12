@@ -1,6 +1,7 @@
 import type { AgentConfig, ChannelConfig } from '../../shared/types/agent';
 import { resolveEffectiveConfig } from '../../shared/types/agent';
 import type { SessionMetadata } from '../types/session';
+import { resolveInheritedAgentPermissionMode } from '../../shared/runtimeBirthFields';
 import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import {
   coerceModelForRuntime,
@@ -192,12 +193,12 @@ export function resolveSessionConfig(
   const rawPermissionMode = usesIntegratedProvider
     ? (snapshotOwnsConfig
       ? meta?.permissionMode
-      : (meta?.permissionMode ?? employeeOverride?.permissionMode ?? agent?.permissionMode))
+      : (meta?.permissionMode ?? employeeOverride?.permissionMode ?? resolveInheritedAgentPermissionMode(agent, 'builtin')))
     : (meta
       ? (meta.permissionMode ?? (!snapshotOwnsConfig ? employeeOverride?.permissionMode : undefined))
       : (employeeOverride?.permissionMode ?? (managedCodexSession
         ? agent?.permissionMode
-        : agent?.runtimeConfig?.permissionMode)));
+        : resolveInheritedAgentPermissionMode(agent, runtime))));
   const projectedPermissionMode = managedCodexSession
     ? (projectManagedCodexPermissionToRuntime(rawPermissionMode) ?? 'auto-edit')
     : projectPermissionModeForRuntime(rawPermissionMode, runtime);

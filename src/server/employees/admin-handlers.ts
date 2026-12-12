@@ -7,6 +7,7 @@ import {
   type ExecutionTarget,
 } from '../../shared/executionTarget';
 import type { AgentConfig } from '../../shared/types/agent';
+import { resolveInheritedAgentPermissionMode } from '../../shared/runtimeBirthFields';
 import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import { handleAdminInbox } from '../inbox/admin-handler';
 import {
@@ -353,11 +354,18 @@ export async function handleEmployeeHire(
 
   const agent = identity.agent as unknown as AgentConfig;
   const baseRuntime: RuntimeType = (agent.runtime ?? 'builtin') as RuntimeType;
+  const targetRuntimeForInheritance: RuntimeType = parsedOverrides.overrides.runtime ?? baseRuntime;
+  const inheritedPermissionMode = resolveInheritedAgentPermissionMode(
+    agent,
+    targetRuntimeForInheritance,
+  );
   const resolvedOverrides = resolveRuntimeSessionOverrides({
     runtime: baseRuntime,
     currentModel: baseRuntime === 'builtin' ? agent.model : agent.runtimeConfig?.model,
-    currentReasoningEffort: agent.reasoningEffort,
-    currentPermissionMode: baseRuntime === 'builtin' ? agent.permissionMode : agent.runtimeConfig?.permissionMode,
+    currentReasoningEffort: baseRuntime === 'builtin'
+      ? agent.reasoningEffort
+      : (agent.runtimeConfig?.reasoningEffort ?? agent.reasoningEffort),
+    currentPermissionMode: inheritedPermissionMode,
     providerId: agent.providerId,
     runtimeOverride: parsedOverrides.overrides.runtime,
     providerIdOverride: parsedOverrides.overrides.providerId,
