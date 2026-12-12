@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { useTabStateOptional, type TabContextValue } from '@/context/TabContext';
+import { useTabCoreStateOptional, type TabContextValue } from '@/context/TabContext';
 import { useSubscriptionQuota } from '@/hooks/useSubscriptionQuota';
 import {
   quotaProvidersByPressure,
@@ -500,7 +500,7 @@ export default function ContextUsageIndicator({
   onCompact,
   onSwitchModel,
 }: ContextUsageIndicatorProps) {
-  const tabState = useTabStateOptional();
+  const tabState = useTabCoreStateOptional();
   return (
     <UnifiedUsageRingView
       contextUsage={tabState?.contextUsage ?? null}

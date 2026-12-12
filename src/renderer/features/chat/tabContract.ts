@@ -72,5 +72,12 @@ export interface ChatTab extends TabBase<'chat'> {
   /** Locator only: original input belongs to the Rust discussion artifact. */
   discussionId?: string;
   sidecarConfigDisposition: SidecarConfigDisposition;
+  /**
+   * True when a cold persisted history Session was opened directly via the warm
+   * Global Node Sidecar read-only fast path (ISS-016 P1-1 / A1) without yet
+   * spawning a dedicated Session Sidecar. Cleared as soon as the Session Sidecar
+   * is materialized (e.g., on first user send).
+   */
+  coldReadOnly?: boolean;
   pendingFilePreview?: FilePreviewIntent;
 }

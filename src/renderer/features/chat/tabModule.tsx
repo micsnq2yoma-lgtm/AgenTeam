@@ -78,6 +78,7 @@ export interface ChatRenderBinding {
   ) => Promise<boolean>;
   onUpdateSessionId: (tabId: string, newSessionId: string, options?: AdoptMigratedSessionOptions) => Promise<boolean>;
   claimSessionOpeningTransition: (sessionId: string, ownerId: string) => (() => void) | null;
+  onEnsureSessionSidecar?: (tabId: string, sessionId: string, agentDir: string) => Promise<boolean>;
   onClearInitialMessage: (tabId: string) => void;
   onSidecarConfigAdopted: (tabId: string) => void;
   onFilePreviewIntentConsumed: (tabId: string, intentId: string) => void;
@@ -115,7 +116,13 @@ const ChatTabRenderer = memo(function ChatTabRenderer({
       sessionId={tab.sessionId}
       sessionTitle={tab.title}
       sidecarConfigDisposition={tab.sidecarConfigDisposition}
+      coldReadOnly={tab.coldReadOnly}
       isActive={isActive}
+      onEnsureSessionSidecar={
+        tab.sessionId && binding.onEnsureSessionSidecar
+          ? () => binding.onEnsureSessionSidecar!(tab.id, tab.sessionId!, tab.agentDir)
+          : undefined
+      }
       onGeneratingChange={(isGenerating) => binding.onUpdateGenerating(tab.id, isGenerating)}
       onTitleChange={(title) => binding.onUpdateTitle(tab.id, title)}
       onUnreadChange={(hasUnread) => binding.onUpdateUnread(tab.id, hasUnread)}

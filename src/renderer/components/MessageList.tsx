@@ -37,6 +37,8 @@ import { ExitPlanModePrompt } from '@/components/ExitPlanModePrompt';
 import type { ExitPlanModeRequest } from '../../shared/types/planMode';
 import type { Message as MessageType } from '@/types/chat';
 import type { SessionState, SystemNotice } from '@/context/TabContext';
+import { useTabStreamingStore } from '@/context/TabContext';
+import type { TabStreamingStore } from '@/context/tabStreamingStore';
 import {
   ChatRowLayoutProvider,
   type RowLayoutChangeReason,
@@ -65,6 +67,10 @@ function formatElapsedTime(totalSeconds: number, t: TFunction<'chat'>): string {
 interface MessageListProps {
   messages: readonly MessageType[];
   streamingMessage: MessageType | null;
+  /** Low-frequency streaming tail id when streaming deltas come from TabStreamingStore (ISS-016 P1-2). */
+  streamingMessageId?: string | null;
+  /** Optional explicit streaming store override (defaults to TabStreamingStoreContext). */
+  streamingStore?: TabStreamingStore | null;
   isLoading: boolean;
   getQueryElapsedSeconds?: () => number;
   sessionId?: string | null;
@@ -348,6 +354,9 @@ type FooterProps = {
 interface MessageRowContext {
   /** Id rather than the object: the streaming message changes every reveal tick. */
   streamingMessageId: string | null;
+  /** External store subscribed only by the leaf streaming row so MessageList stays memoized. */
+  streamingStore: TabStreamingStore | null;
+  hasPendingExitPlanMode: boolean;
   isLoading: boolean;
   exitPlanModeAnchorId: string | null;
   exitPlanModeSlot: React.ReactNode;
@@ -355,6 +364,100 @@ interface MessageRowContext {
   imDeliveryReceiptsByMessageId: ReadonlyMap<string, readonly ImDeliveryReceipt[]>;
   onRetryImDelivery: (messageId: string, channelId: string) => Promise<void>;
 }
+
+const noopStreamingSubscribe = () => () => {};
+const getNullLiveStreamingMessage = (): MessageType | null => null;
+
+const StreamingMessageRow = memo(function StreamingMessageRow({
+  fallbackMessage,
+  streamingStore,
+  historyCitationSources,
+  isLoading,
+  canRewind,
+  canFork,
+  onRewind,
+  onRetry,
+  onFork,
+  onQuote,
+  onJumpToMessage,
+  imDeliveryReceipts,
+  onRetryImDelivery,
+  hasPendingExitPlanMode,
+  exitPlanModeAnchorId,
+  exitPlanModeSlot,
+  initialUserCollapsed,
+}: {
+  fallbackMessage: MessageType;
+  streamingStore: TabStreamingStore;
+  historyCitationSources: ReadonlyMap<string, CitationSources>;
+  isLoading: boolean;
+  canRewind: boolean;
+  canFork: boolean;
+  onRewind?: (messageId: string) => void;
+  onRetry?: (assistantMessageId: string) => void;
+  onFork?: (assistantMessageId: string) => void;
+  onQuote?: (message: MessageType) => void;
+  onJumpToMessage?: (messageId: string) => void;
+  imDeliveryReceipts?: readonly ImDeliveryReceipt[];
+  onRetryImDelivery?: (messageId: string, channelId: string) => Promise<void>;
+  hasPendingExitPlanMode: boolean;
+  exitPlanModeAnchorId: string | null;
+  exitPlanModeSlot: React.ReactNode;
+  initialUserCollapsed: boolean;
+}) {
+  const liveMessage = useSyncExternalStore(
+    streamingStore ? streamingStore.subscribe : noopStreamingSubscribe,
+    streamingStore ? streamingStore.getSnapshot : getNullLiveStreamingMessage,
+    streamingStore ? streamingStore.getSnapshot : getNullLiveStreamingMessage,
+  );
+  const resolvedMessage =
+    liveMessage && liveMessage.id === fallbackMessage.id
+      ? liveMessage
+      : fallbackMessage;
+
+  const indexRowCitations = useMemo(() => createWebSearchCitationIndex(), []);
+  const resolvedCitationSources = useMemo(() => {
+    const scope = citationScope(resolvedMessage);
+    const historyScope = historyCitationSources.get(scope);
+    const tailMap = indexRowCitations([resolvedMessage]);
+    const tailScope = tailMap.get(scope);
+    if (!tailScope || !tailScope.size) return historyScope;
+    if (!historyScope) return tailScope;
+    const merged = new Map(historyScope);
+    for (const [id, source] of tailScope) {
+      const prior = historyScope.get(id);
+      merged.set(
+        id,
+        !historyScope.has(id) ||
+          (prior && source && prior.url === source.url && prior.title === source.title)
+          ? source
+          : null,
+      );
+    }
+    return merged;
+  }, [historyCitationSources, indexRowCitations, resolvedMessage]);
+
+  const showExitPlanModeSlot =
+    resolvedMessage.id === exitPlanModeAnchorId ||
+    (hasPendingExitPlanMode && hasExitPlanModeTool(resolvedMessage));
+
+  return (
+    <Message
+      message={resolvedMessage}
+      citationSources={resolvedCitationSources}
+      isLoading={isLoading}
+      onRewind={canRewind ? onRewind : undefined}
+      onRetry={onRetry}
+      onFork={canFork ? onFork : undefined}
+      onQuote={onQuote}
+      onJumpToMessage={onJumpToMessage}
+      imDeliveryReceipts={imDeliveryReceipts}
+      onRetryImDelivery={imDeliveryReceipts ? onRetryImDelivery : undefined}
+      exitPlanModeSlot={showExitPlanModeSlot ? exitPlanModeSlot : undefined}
+      initialUserCollapsed={initialUserCollapsed}
+    />
+  );
+});
 
 interface MessageListContext extends MessageActionContext {
   rows: MessageRowContext;
@@ -454,6 +557,8 @@ const VIRTUOSO_COMPONENTS = { Header: MessageListHeader, Footer: MessageListFoot
 const MessageList = memo(function MessageList({
   messages,
   streamingMessage,
+  streamingMessageId: streamingMessageIdProp,
+  streamingStore: streamingStoreProp,
   isLoading,
   getQueryElapsedSeconds = noQueryElapsedSeconds,
   sessionId,
@@ -500,6 +605,8 @@ const MessageList = memo(function MessageList({
   headerSlot = null,
 }: MessageListProps) {
   const { t } = useTranslation('chat');
+  const contextStreamingStore = useTabStreamingStore();
+  const effectiveStreamingStore = streamingStoreProp ?? contextStreamingStore;
   const viewportRootRef = useRef<HTMLDivElement>(null);
   const [readyPresentationGeneration, setReadyPresentationGeneration] =
     useState<number | null>(
@@ -847,27 +954,52 @@ const MessageList = memo(function MessageList({
               messageId={message.id}
               onRowLayoutChanged={handleRowLayoutChanged}
             >
-              <Message
-                message={message}
-                citationSources={actionContext.citationSources.get(citationScope(message))}
-                isLoading={isStreamingMsg && row.isLoading}
-                onRewind={canRewind ? actionContext.onRewind : undefined}
-                onRetry={retryAvailable ? handleRetry : undefined}
-                onFork={canFork ? actionContext.onFork : undefined}
-                onQuote={actionContext.onQuote}
-                onJumpToMessage={actionContext.onJumpToMessage}
-                imDeliveryReceipts={imDeliveryReceipts}
-                onRetryImDelivery={imDeliveryReceipts ? row.onRetryImDelivery : undefined}
-                exitPlanModeSlot={
-                  message.id === row.exitPlanModeAnchorId
-                    ? row.exitPlanModeSlot
-                    : undefined
-                }
-                initialUserCollapsed={
-                  row.layoutByMessageId?.get(message.id)
-                    ?.likelyUserCollapsed === true
-                }
-              />
+              {isStreamingMsg && row.streamingStore ? (
+                <StreamingMessageRow
+                  fallbackMessage={message}
+                  streamingStore={row.streamingStore}
+                  historyCitationSources={actionContext.citationSources}
+                  isLoading={row.isLoading}
+                  canRewind={canRewind}
+                  canFork={canFork}
+                  onRewind={actionContext.onRewind}
+                  onRetry={retryAvailable ? handleRetry : undefined}
+                  onFork={actionContext.onFork}
+                  onQuote={actionContext.onQuote}
+                  onJumpToMessage={actionContext.onJumpToMessage}
+                  imDeliveryReceipts={imDeliveryReceipts}
+                  onRetryImDelivery={row.onRetryImDelivery}
+                  hasPendingExitPlanMode={row.hasPendingExitPlanMode}
+                  exitPlanModeAnchorId={row.exitPlanModeAnchorId}
+                  exitPlanModeSlot={row.exitPlanModeSlot}
+                  initialUserCollapsed={
+                    row.layoutByMessageId?.get(message.id)
+                      ?.likelyUserCollapsed === true
+                  }
+                />
+              ) : (
+                <Message
+                  message={message}
+                  citationSources={actionContext.citationSources.get(citationScope(message))}
+                  isLoading={isStreamingMsg && row.isLoading}
+                  onRewind={canRewind ? actionContext.onRewind : undefined}
+                  onRetry={retryAvailable ? handleRetry : undefined}
+                  onFork={canFork ? actionContext.onFork : undefined}
+                  onQuote={actionContext.onQuote}
+                  onJumpToMessage={actionContext.onJumpToMessage}
+                  imDeliveryReceipts={imDeliveryReceipts}
+                  onRetryImDelivery={imDeliveryReceipts ? row.onRetryImDelivery : undefined}
+                  exitPlanModeSlot={
+                    message.id === row.exitPlanModeAnchorId
+                      ? row.exitPlanModeSlot
+                      : undefined
+                  }
+                  initialUserCollapsed={
+                    row.layoutByMessageId?.get(message.id)
+                      ?.likelyUserCollapsed === true
+                  }
+                />
+              )}
             </ChatRowLayoutProvider>
           </div>
         );
@@ -886,10 +1018,13 @@ const MessageList = memo(function MessageList({
     retryDelivery: retryImDelivery,
   } = useImDeliveryReceipts(sessionId);
 
-  const streamingMessageId = streamingMessage?.id ?? null;
+  const streamingMessageId = streamingMessageIdProp ?? streamingMessage?.id ?? null;
+  const hasPendingExitPlanMode = Boolean(pendingExitPlanMode);
   const rowContext = useMemo<MessageRowContext>(
     () => ({
       streamingMessageId,
+      streamingStore: effectiveStreamingStore,
+      hasPendingExitPlanMode,
       isLoading,
       exitPlanModeAnchorId: exitPlanModeAnchorId ?? null,
       exitPlanModeSlot,
@@ -899,6 +1034,8 @@ const MessageList = memo(function MessageList({
     }),
     [
       streamingMessageId,
+      effectiveStreamingStore,
+      hasPendingExitPlanMode,
       isLoading,
       exitPlanModeAnchorId,
       exitPlanModeSlot,
@@ -982,9 +1119,17 @@ const MessageList = memo(function MessageList({
       ? liveSnapshot
       : { data: EMPTY_MESSAGES, firstItemIndex: undefined, heightEstimateSeed: undefined, context: listContext },
   );
-  if (canLayoutVirtualList && frozenSnapshot !== liveSnapshot) {
-    setFrozenSnapshot(liveSnapshot);
-  }
+  const lastCommittedActiveSnapshotRef = useRef<VirtuosoSnapshot>(frozenSnapshot);
+  useLayoutEffect(() => {
+    if (canLayoutVirtualList) {
+      // Only committed active renders update the fallback snapshot (no render-phase
+      // setState, eliminating double-renders on every liveSnapshot update).
+      lastCommittedActiveSnapshotRef.current = liveSnapshot;
+    } else {
+      const committed = lastCommittedActiveSnapshotRef.current;
+      setFrozenSnapshot((prev) => (prev === committed ? prev : committed));
+    }
+  }, [canLayoutVirtualList, liveSnapshot]);
   const virtuosoSnapshot = canLayoutVirtualList ? liveSnapshot : frozenSnapshot;
   const virtuosoData = virtuosoSnapshot.data;
   const virtuosoFirstItemIndex = virtuosoSnapshot.firstItemIndex;
