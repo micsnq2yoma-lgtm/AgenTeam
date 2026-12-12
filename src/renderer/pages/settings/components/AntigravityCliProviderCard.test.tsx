@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
@@ -102,5 +104,29 @@ describe('AntigravityCliProviderCard', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Antigravity CLI 设置' }));
     expect(onOpenSettings).toHaveBeenCalledOnce();
+  });
+
+  it('uses natural content height without justify-between and SettingsPage provider groups use adaptive grid', () => {
+    const { container } = render(
+      <AntigravityCliProviderCard
+        catalog={{ readiness: 'ready', version: '1.2.0', models: [] }}
+        onRefresh={vi.fn()}
+      />,
+    );
+    const card = container.querySelector('[data-provider-card="antigravity-cli"]') as HTMLElement;
+    expect(card).not.toBeNull();
+    expect(card.className).not.toContain('justify-between');
+
+    const settingsSource = readFileSync(
+      resolve(process.cwd(), 'src/renderer/pages/settings/SettingsPage.tsx'),
+      'utf8',
+    );
+    const adaptiveGridMatches = settingsSource.match(
+      /grid grid-cols-\[repeat\(auto-fill,minmax\(290px,1fr\)\)\] items-start gap-3/g,
+    );
+    expect(adaptiveGridMatches).toHaveLength(3);
+    expect(settingsSource).not.toContain(
+      'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3',
+    );
   });
 });

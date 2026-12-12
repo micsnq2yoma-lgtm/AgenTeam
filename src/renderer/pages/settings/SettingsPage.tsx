@@ -3646,7 +3646,7 @@ export default function Settings({
       <div
         key={provider.id}
         data-provider-card={provider.id}
-        className="group flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
+        className="group flex min-w-0 flex-col gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
       >
         {/* Top row: official OpenAI icon + status dot + settings */}
         <div className="flex items-start justify-between gap-2">
@@ -4428,7 +4428,7 @@ export default function Settings({
     return (
       <div className="flex items-start gap-1.5 pt-1.5 text-xs text-[var(--error)]">
         <AlertIcon className="mt-0.5 h-3 w-3 shrink-0" />
-        <span className="min-w-0 break-words">
+        <span className="min-w-0 line-clamp-2 break-words" title={errObj.error}>
           {errObj.error}
           {errObj.action === 'proxy-settings' && (
             <>
@@ -4614,7 +4614,7 @@ export default function Settings({
               <div
                 key={provider.id}
                 data-provider-card={provider.id}
-                className="group flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
+                className="group flex min-w-0 flex-col gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
               >
                 {/* Top row: official brand icon + status dot + manage gear */}
                 <div className="flex items-start justify-between gap-2">
@@ -4775,7 +4775,7 @@ export default function Settings({
                       {1 + subscriptionProviders.length}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3">
                     <AntigravityCliProviderCard
                       catalog={{
                         readiness: antigravityCliCatalog.readiness,
@@ -4806,7 +4806,7 @@ export default function Settings({
                         {orgProviders.length}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3">
                       {orgProviders.map((provider) => (
                         <OrgLlmProviderCard
                           key={provider.id}
@@ -4828,7 +4828,7 @@ export default function Settings({
                     </span>
                   </div>
                   {apiProviders.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3">
                       {apiProviders.map((provider) =>
                         renderStandardMicroCard(provider),
                       )}

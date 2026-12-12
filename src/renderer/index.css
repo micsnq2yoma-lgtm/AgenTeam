@@ -842,6 +842,14 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   color: var(--ink);
 }
 
+.global-sidebar-nav-card[aria-current='page']:hover:not(:disabled),
+.global-sidebar-nav-card[aria-current='page']:focus-visible:not(:disabled) {
+  background: var(--sidebar-footer-active-bg);
+  border-color: var(--sidebar-footer-active-border);
+  box-shadow: var(--sidebar-footer-active-shadow);
+  color: var(--ink);
+}
+
 /* A workspace just created from the New Agent panel flashes once, then
    settles back to its normal row surface. */
 .global-sidebar-resource-row[data-recently-created] {
@@ -1104,17 +1112,13 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   .global-sidebar-meeting-btn::after,
   .global-sidebar-meeting-badge,
   .global-sidebar-nav-card,
-  .global-sidebar-nav-card::after,
   .global-sidebar-nav-card-icon {
     transition: none;
   }
 
   .global-sidebar-meeting-btn:hover:not(:disabled),
   .global-sidebar-meeting-btn:active:not(:disabled),
-  .global-sidebar-meeting-btn:hover:not(:disabled) .global-sidebar-meeting-badge,
-  .global-sidebar-nav-card:hover:not(:disabled),
-  .global-sidebar-nav-card:active:not(:disabled),
-  .global-sidebar-nav-card:hover:not(:disabled) .global-sidebar-nav-card-icon {
+  .global-sidebar-meeting-btn:hover:not(:disabled) .global-sidebar-meeting-badge {
     transform: none;
   }
 
