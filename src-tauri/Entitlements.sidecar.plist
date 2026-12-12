@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!--
+  AgenTeam JS Sidecar / Runtime Hardened Runtime Entitlements (ISS-017 Phase 0A)
+
+  Applied strictly to bundled JavaScript runtimes:
+    - nodejs/bin/node (Sidecar, Plugin Bridge, MCP servers, AI Bash)
+    - claude-agent-sdk/claude (embedded Bun native binary)
+
+  Native non-JIT binaries (cuse, sharp, esbuild, document-worker, ORT, PDFium)
+  must NOT inherit these entitlements.
+-->
+<dict>
+    <!-- Allow JIT compilation (required by V8 / JSC under Hardened Runtime) -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+
+    <!-- Allow unsigned executable memory (required by Node.js / Bun JIT) -->
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+
+    <!-- Required for Node.js to dlopen third-party native .node addons (e.g. sharp) -->
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+
+    <!-- Allow Sidecar child processes (e.g. AI Bash calling osascript) to send Apple Events -->
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
+</dict>
+</plist>

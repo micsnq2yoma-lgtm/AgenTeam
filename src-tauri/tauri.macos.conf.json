@@ -1,8 +1,20 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "identifier": "com.agenteam.desktop",
   "bundle": {
     "resources": {
       "../src-tauri/resources/cliproxy": "cliproxy"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.5",
+      "entitlements": "Entitlements.plist"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://download.agenteamhub.com/releases/latest-macos.json"
+      ]
     }
   }
 }
