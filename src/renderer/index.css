@@ -2614,10 +2614,11 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   border: 1px solid var(--line-strong);
   color: var(--ink-secondary);
   border-radius: 999px;
-  padding: 1px 7px;
+  padding: 1px 8px;
   font-size: var(--text-xs);
+  line-height: 1.35;
   font-weight: 600;
-  max-width: 110px;
+  max-width: 124px;
 }
 
 .meeting-team-dot {

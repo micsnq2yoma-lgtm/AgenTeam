@@ -323,6 +323,7 @@ describe('MeetingView', () => {
         ]}
         employees={duplicateEmployees}
         teams={TEAMS}
+        runningSessionIds={new Set(['sd1', 'sd3'])}
         runtimeError="authentication_failed: API Key 无效"
         onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
       />,
@@ -336,9 +337,14 @@ describe('MeetingView', () => {
     expect(reply.querySelector('h3')).toHaveTextContent('进度汇总');
     expect(reply.querySelector('strong')).toHaveTextContent('核心结论');
 
-    // 3. Roster row without meta or running status omits empty 2nd line
+    // 3. Roster row without meta omits empty 2nd line even when running, and places 奏报中/思考中 inline on row 1
     expect(screen.queryByTestId('meeting-roster-meta-plain-no-meta')).toBeNull();
     expect(screen.getByTestId('meeting-roster-row-plain-no-meta')).toHaveClass('is-compact');
+    const leaderPrimary = screen.getByTestId('meeting-roster-primary-dup-1');
+    expect(within(leaderPrimary).getByTestId('meeting-roster-running-tag-dup-1')).toHaveTextContent('奏报中');
+    expect(within(leaderPrimary).getByTestId('meeting-roster-team-chip-dup-1')).toHaveClass('text-xs');
+    const memberPrimary = screen.getByTestId('meeting-roster-primary-plain-no-meta');
+    expect(within(memberPrimary).getByTestId('meeting-roster-running-tag-plain-no-meta')).toHaveTextContent('思考中');
 
     // 4. Clicking duplicate-name ministers disambiguates with teamName·name
     const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;

@@ -95,7 +95,7 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
     const activityStatus = emp.activeSessionId ? sessionActivity?.get(emp.activeSessionId) : undefined;
     const isCompleted = !isRunning && activityStatus === 'completed';
     const metaText = formatEmployeeRuntimeMeta(emp, teamFallbackMetaById?.get(emp.teamAgentId));
-    const hasSecondRow = Boolean(metaText) || isRunning;
+    const hasSecondRow = Boolean(metaText);
 
     const handlePick = () => {
       onSelectMention({
@@ -138,14 +138,27 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
           aria-hidden="true"
         />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <span
-              className={`min-w-0 truncate text-xs leading-snug text-[var(--ink)] ${
-                isLeader ? 'font-semibold' : 'font-medium'
-              }`}
-            >
-              {emp.name}
-            </span>
+          <div
+            className="flex items-center justify-between gap-2"
+            data-testid={`meeting-roster-primary-${emp.id}`}
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span
+                className={`min-w-0 truncate text-xs leading-snug text-[var(--ink)] ${
+                  isLeader ? 'font-semibold' : 'font-medium'
+                }`}
+              >
+                {emp.name}
+              </span>
+              {isRunning && (
+                <span
+                  className="shrink-0 text-xs font-semibold text-[var(--accent)]"
+                  data-testid={`meeting-roster-running-tag-${emp.id}`}
+                >
+                  {isLeader ? '奏报中' : '思考中'}
+                </span>
+              )}
+            </div>
             <div className="flex shrink-0 items-center gap-1">
               {emp.activeSessionId && onOpenSession && (
                 <button
@@ -163,7 +176,7 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
               )}
               {teamName && (
                 <span
-                  className="meeting-team-chip"
+                  className="meeting-team-chip text-xs"
                   title={teamName}
                   data-testid={`meeting-roster-team-chip-${emp.id}`}
                 >
@@ -185,11 +198,6 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
               <span className="min-w-0 truncate text-xs leading-tight text-[var(--ink-muted)]">
                 {metaText}
               </span>
-              {isRunning && (
-                <span className="shrink-0 text-xs font-semibold text-[var(--accent)]">
-                  {isLeader ? '奏报中' : '思考中'}
-                </span>
-              )}
             </div>
           )}
         </div>
