@@ -2087,3 +2087,408 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
     transform: none;
   }
 }
+
+/* ============================================================================
+   Agent Meeting: Court Stage, Right Roster Panel, Thinking Dots & Composer
+   ============================================================================ */
+
+.meeting-stage-shell {
+  flex-shrink: 0;
+  overflow: hidden;
+  max-height: 46vh;
+  opacity: 1;
+  transform-origin: top center;
+  transform: translateY(0) scaleY(1);
+  transition:
+    max-height 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease,
+    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    padding 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  padding: 10px 16px 14px;
+  background-color: var(--paper);
+}
+
+.meeting-stage-shell.is-collapsed {
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  opacity: 0;
+  transform: translateY(-28px) scaleY(0.92);
+  pointer-events: none;
+}
+
+.meeting-stage-frame {
+  position: relative;
+  width: 100%;
+  max-height: 42vh;
+  aspect-ratio: 330 / 113;
+  margin: 0 auto;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--theme-shadow-xs);
+  background-color: #5c1914;
+}
+
+.meeting-stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  cursor: pointer;
+}
+
+.meeting-stage-badge-tl,
+.meeting-stage-badge-bl {
+  position: absolute;
+  left: 12px;
+  z-index: 4;
+  background: rgba(40, 22, 14, 0.82);
+  color: #f8e2b0;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.meeting-stage-badge-tl {
+  top: 10px;
+  font-size: var(--text-xs);
+}
+
+.meeting-stage-badge-bl {
+  bottom: 10px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.meeting-stage-plaque-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Style D: Ancient amber-gold equal-width plaque with hover marquee */
+.meeting-court-plaque {
+  position: absolute;
+  transform: translateX(-50%);
+  width: 11.4%;
+  min-width: 78px;
+  max-width: 138px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fae298 0%, #f1c764 55%, #e2ae42 100%);
+  border: 2px solid #8c5012;
+  box-shadow: 0 3px 6px rgba(38, 18, 6, 0.48), inset 0 1px 0 rgba(255, 248, 215, 0.85);
+  color: #4a2608;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.meeting-court-plaque:hover {
+  transform: translateX(-50%) translateY(-1px);
+  filter: brightness(1.05);
+  z-index: 8;
+}
+
+.meeting-court-plaque-vp {
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.meeting-court-plaque.is-overflowing .meeting-court-plaque-vp {
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.meeting-court-plaque-track {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.meeting-court-plaque.is-overflowing:hover .meeting-court-plaque-vp {
+  text-overflow: clip;
+}
+
+.meeting-court-plaque.is-overflowing:hover .meeting-court-plaque-track {
+  animation: meeting-plaque-scroll var(--marquee-dur, 3s) linear infinite alternate;
+}
+
+@keyframes meeting-plaque-scroll {
+  0%, 15% {
+    transform: translateX(0);
+  }
+  85%, 100% {
+    transform: translateX(var(--marquee-shift, -30px));
+  }
+}
+
+.meeting-stage-divider {
+  position: relative;
+  flex-shrink: 0;
+  height: 1px;
+  background-color: var(--line);
+  z-index: 12;
+}
+
+.meeting-stage-fold-handle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background-color: var(--paper-elevated);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  box-shadow: var(--theme-shadow-xs);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.meeting-stage-fold-handle:hover {
+  background-color: var(--paper-inset);
+  color: var(--ink);
+  border-color: var(--accent-warm-muted);
+}
+
+.meeting-stage-fold-chevron {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-left: 1.8px solid var(--accent);
+  border-top: 1.8px solid var(--accent);
+  transform: rotate(45deg) translateY(1px);
+  transition: transform 0.28s ease;
+}
+
+.meeting-stage-fold-handle.is-collapsed .meeting-stage-fold-chevron {
+  transform: rotate(225deg) translateY(1px);
+}
+
+/* Blinking three-dot thinking bubble */
+.meeting-thinking-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--paper-elevated);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 10px 16px;
+  width: fit-content;
+}
+
+.meeting-thinking-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--accent);
+  animation: meeting-dot-blink 1.2s infinite ease-in-out;
+}
+
+.meeting-thinking-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.meeting-thinking-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes meeting-dot-blink {
+  0%, 80%, 100% {
+    opacity: 0.22;
+    transform: scale(0.82);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+/* Composer popovers & quick-@ pills */
+.meeting-at-picker {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 20px;
+  width: min(430px, calc(100% - 40px));
+  background-color: var(--paper-elevated);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--theme-shadow-md);
+  z-index: 40;
+  overflow: hidden;
+}
+
+.meeting-model-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 245px;
+  max-height: 260px;
+  overflow-y: auto;
+  background-color: var(--paper-elevated);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--theme-shadow-md);
+  padding: 6px;
+}
+
+.meeting-q-pill {
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+  color: var(--ink-secondary);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.meeting-q-pill:hover:not(:disabled) {
+  background-color: var(--paper-inset);
+  color: var(--ink);
+}
+
+.meeting-q-pill--primary {
+  background-color: var(--ink);
+  background-color: color-mix(in srgb, var(--ink) 92%, var(--paper));
+  border-color: transparent;
+  color: var(--paper);
+}
+
+.meeting-q-pill--primary:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--ink) 84%, var(--paper));
+  color: var(--paper);
+}
+
+:is(.dark, html[data-color-scheme='dark']) .meeting-q-pill--primary {
+  background-color: color-mix(in srgb, var(--paper-elevated) 84%, var(--ink));
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.meeting-q-pill.is-active {
+  background-color: var(--accent-warm-subtle);
+  border-color: var(--accent-warm-muted);
+  color: var(--accent);
+}
+
+.meeting-q-pill--ghost {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+/* Right-side full roster panel (Plan B + Palette 3 + Native Sidebar Status Dots) */
+.meeting-roster-panel {
+  width: 310px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--line);
+  background-color: var(--paper);
+  background-color: color-mix(in srgb, var(--paper-inset) 38%, var(--paper));
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.meeting-roster-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+  margin-bottom: 2px;
+}
+
+.meeting-roster-row:hover {
+  background-color: var(--paper-elevated);
+  border-color: var(--line);
+}
+
+.meeting-roster-row.is-speaking {
+  background-color: var(--paper-elevated);
+  border-color: var(--accent-warm-muted);
+}
+
+.meeting-native-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  margin-top: 5px;
+  background-color: color-mix(in srgb, var(--ink-subtle) 55%, transparent);
+}
+
+.meeting-native-dot.is-running {
+  background-color: var(--accent);
+  animation: meeting-pulse-dot 1.2s infinite;
+}
+
+.meeting-native-dot.is-done {
+  background-color: var(--success);
+}
+
+@keyframes meeting-pulse-dot {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.meeting-team-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  background-color: var(--paper-elevated);
+  border: 1px solid var(--line-strong);
+  color: var(--ink-secondary);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  max-width: 112px;
+}
+
+.meeting-team-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meeting-stage-shell,
+  .meeting-stage-fold-chevron,
+  .meeting-thinking-dot,
+  .meeting-native-dot.is-running,
+  .meeting-court-plaque.is-overflowing:hover .meeting-court-plaque-track {
+    animation: none;
+    transition: none;
+  }
+}

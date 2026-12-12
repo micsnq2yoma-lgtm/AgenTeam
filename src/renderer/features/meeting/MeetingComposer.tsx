@@ -1,23 +1,51 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { AtIcon, CloseIcon, HelperIcon, SendIcon, TeamIcon } from '@/components/icons';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { CheckIcon, ChevronDownIcon, CloseIcon, SendIcon } from '@/components/icons';
 
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
+import { isLeaderEmployee } from '../../../shared/leaderEmployee';
 import {
   expandMeetingMentions,
   extractTextShortcutMentions,
   MEETING_ALL_MENTION_TOKEN,
   MEETING_ASSISTANT_MENTION_TOKEN,
   MEETING_DISPATCH_CONFIRM_THRESHOLD,
-  type MeetingRosterEmployee,
+  MEETING_EUNUCH_MENTION_TOKEN,
   type MeetingTeamDirectoryEntry,
 } from '../../../shared/meetingMentions';
 import type { MeetingMentionTarget } from '../../../shared/types/meeting';
+import {
+  formatEmployeeRuntimeMeta,
+  getDeterministicTeamColor,
+  mentionTargetKey,
+  mentionTargetToken,
+  type MeetingEmployeeWithMeta,
+  type MeetingModelOption,
+} from './meetingHelpers';
+
+export interface MeetingComposerHandle {
+  addMention: (mention: MeetingMentionTarget) => void;
+  focus: () => void;
+}
 
 export interface MeetingComposerProps {
-  employees: readonly MeetingRosterEmployee[];
+  employees: readonly MeetingEmployeeWithMeta[];
   teams: readonly MeetingTeamDirectoryEntry[];
   sending?: boolean;
+  /** Optional key used to preserve draft text across tab switches. */
+  draftKey?: string;
+  /** Available models for the Eunuch (meeting assistant) selector; first item should be global default. */
+  modelOptions?: readonly MeetingModelOption[];
+  selectedModelId?: string;
+  onSelectModel?: (option: MeetingModelOption) => void;
   onSend: (payload: {
     clientRequestId: string;
     text: string;
@@ -25,311 +53,689 @@ export interface MeetingComposerProps {
   }) => Promise<void> | void;
 }
 
-function targetKey(target: MeetingMentionTarget): string {
-  switch (target.kind) {
-    case 'all_leaders':
-      return 'all_leaders';
-    case 'assistant':
-      return 'assistant';
-    case 'employee':
-      return `employee:${target.employeeId}`;
-    case 'session':
-      return `session:${target.sessionId}`;
-  }
+const DEFAULT_MODEL_OPTIONS: readonly MeetingModelOption[] = [
+  { id: 'global', label: '跟随全局', sub: '跟随全局默认模型', isGlobal: true },
+];
+
+// Lightweight in-memory draft cache so switching tabs never loses typed decree text.
+const draftCache = new Map<string, { text: string; mentions: MeetingMentionTarget[] }>();
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function targetLabel(target: MeetingMentionTarget): string {
-  switch (target.kind) {
-    case 'all_leaders':
-      return MEETING_ALL_MENTION_TOKEN;
-    case 'assistant':
-      return MEETING_ASSISTANT_MENTION_TOKEN;
-    case 'employee':
-    case 'session':
-      return `@${target.displayName}`;
+function getTokensForMention(mention: MeetingMentionTarget): string[] {
+  if (mention.kind === 'assistant') {
+    return [MEETING_EUNUCH_MENTION_TOKEN, MEETING_ASSISTANT_MENTION_TOKEN];
   }
+  return [mentionTargetToken(mention)];
 }
 
-export function MeetingComposer({
-  employees,
-  teams,
-  sending = false,
-  onSend,
-}: MeetingComposerProps) {
-  const [text, setText] = useState('');
-  const [selectedMentions, setSelectedMentions] = useState<MeetingMentionTarget[]>([]);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerQuery, setPickerQuery] = useState('');
-  const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
-  const [pendingConfirm, setPendingConfirm] = useState<{
-    clientRequestId: string;
-    text: string;
-    mentions: MeetingMentionTarget[];
-    targetCount: number;
-  } | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+function textContainsMention(text: string, mention: MeetingMentionTarget): boolean {
+  return getTokensForMention(mention).some((token) => text.includes(token));
+}
 
-  const visibleTeams = useMemo(
-    () => teams.filter((team) => !team.archived && team.visible !== false),
-    [teams],
-  );
+function stripMentionTokensFromText(text: string, mention: MeetingMentionTarget): string {
+  let next = text;
+  for (const token of getTokensForMention(mention)) {
+    const re = new RegExp(`${escapeRegExp(token)}\\s?`, 'g');
+    next = next.replace(re, '');
+  }
+  return next.replace(/[ \t]{2,}/g, ' ').replace(/^\s+/, '');
+}
 
-  const activeTeamId = selectedTeamId && visibleTeams.some((t) => t.agentId === selectedTeamId)
-    ? selectedTeamId
-    : (visibleTeams[0]?.agentId ?? null);
-
-  const employeesInActiveTeam = useMemo(() => {
-    const q = pickerQuery.trim().toLocaleLowerCase();
-    if (q) {
-      return employees.filter(
-        (emp) =>
-          emp.name.toLocaleLowerCase().includes(q)
-          || (emp.roleTitle?.toLocaleLowerCase().includes(q) ?? false),
-      );
+function syncMentionsWithText(
+  nextText: string,
+  prevMentions: readonly MeetingMentionTarget[],
+): MeetingMentionTarget[] {
+  const retained = prevMentions.filter((mention) => textContainsMention(nextText, mention));
+  const keys = new Set(retained.map(mentionTargetKey));
+  const shortcuts = extractTextShortcutMentions(nextText);
+  for (const shortcut of shortcuts) {
+    const key = mentionTargetKey(shortcut);
+    if (!keys.has(key)) {
+      retained.push(shortcut);
+      keys.add(key);
     }
-    if (!activeTeamId) return employees;
-    return employees.filter((emp) => emp.teamAgentId === activeTeamId);
-  }, [activeTeamId, employees, pickerQuery]);
+  }
+  return retained;
+}
 
-  const addMention = useCallback((mention: MeetingMentionTarget) => {
-    const key = targetKey(mention);
-    setSelectedMentions((prev) =>
-      prev.some((item) => targetKey(item) === key) ? prev : [...prev, mention],
-    );
-    const token = targetLabel(mention);
-    setText((prev) => {
-      const cleaned = prev.replace(/@[^\s@]*$/u, '');
-      const sep = cleaned.length > 0 && !cleaned.endsWith(' ') ? ' ' : '';
-      return `${cleaned}${sep}${token} `;
-    });
-    setPickerOpen(false);
-    setPickerQuery('');
-    textareaRef.current?.focus();
-  }, []);
-
-  const removeMention = useCallback((key: string) => {
-    setSelectedMentions((prev) => prev.filter((item) => targetKey(item) !== key));
-  }, []);
-
-  const commitSend = useCallback(
-    async (payload: { clientRequestId: string; text: string; mentions: MeetingMentionTarget[] }) => {
-      setText('');
-      setSelectedMentions([]);
-      setPickerOpen(false);
-      setPendingConfirm(null);
-      await onSend(payload);
+export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposerProps>(
+  function MeetingComposer(
+    {
+      employees,
+      teams,
+      sending = false,
+      draftKey,
+      modelOptions,
+      selectedModelId = 'global',
+      onSelectModel,
+      onSend,
     },
-    [onSend],
-  );
+    ref,
+  ) {
+    const initialDraft = draftKey ? draftCache.get(draftKey) : undefined;
+    const [text, setText] = useState(initialDraft?.text ?? '');
+    const [selectedMentions, setSelectedMentions] = useState<MeetingMentionTarget[]>(
+      initialDraft?.mentions ?? [],
+    );
+    const [pickerOpen, setPickerOpen] = useState(false);
+    const [pickerQuery, setPickerQuery] = useState('');
+    const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
+    const [pickerKbdIdx, setPickerKbdIdx] = useState(0);
+    const [modelMenuOpen, setModelMenuOpen] = useState(false);
+    const [pendingConfirm, setPendingConfirm] = useState<{
+      clientRequestId: string;
+      text: string;
+      mentions: MeetingMentionTarget[];
+      targetCount: number;
+    } | null>(null);
 
-  const handleSubmit = useCallback(() => {
-    const trimmed = text.trim();
-    if (!trimmed || sending) return;
-    const combinedMentions = [
-      ...selectedMentions,
-      ...extractTextShortcutMentions(trimmed),
-    ];
-    const expanded = expandMeetingMentions(combinedMentions, employees, visibleTeams);
-    const clientRequestId =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `meeting-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const wrapperRef = useRef<HTMLDivElement | null>(null);
 
-    if (expanded.targets.length >= MEETING_DISPATCH_CONFIRM_THRESHOLD) {
-      setPendingConfirm({
-        clientRequestId,
-        text: trimmed,
-        mentions: combinedMentions,
-        targetCount: expanded.targets.length,
+    const resolvedModelOptions = modelOptions && modelOptions.length > 0
+      ? modelOptions
+      : DEFAULT_MODEL_OPTIONS;
+    const currentModel = resolvedModelOptions.find((m) => m.id === selectedModelId)
+      ?? resolvedModelOptions[0]!;
+
+    // Persist draft in memory across tab switches
+    useEffect(() => {
+      if (!draftKey) return;
+      if (text || selectedMentions.length > 0) {
+        draftCache.set(draftKey, { text, mentions: selectedMentions });
+      } else {
+        draftCache.delete(draftKey);
+      }
+    }, [draftKey, selectedMentions, text]);
+
+    // Close popovers on outside click
+    useEffect(() => {
+      if (!pickerOpen && !modelMenuOpen) return;
+      const handleOutside = (event: MouseEvent) => {
+        if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
+          setPickerOpen(false);
+          setModelMenuOpen(false);
+        }
+      };
+      document.addEventListener('mousedown', handleOutside);
+      return () => document.removeEventListener('mousedown', handleOutside);
+    }, [modelMenuOpen, pickerOpen]);
+
+    const autoGrow = useCallback(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(120, Math.max(24, el.scrollHeight))}px`;
+    }, []);
+
+    useEffect(() => {
+      autoGrow();
+    }, [autoGrow, text]);
+
+    const visibleTeams = useMemo(
+      () => teams.filter((team) => !team.archived && team.visible !== false),
+      [teams],
+    );
+
+    const teamNameMap = useMemo(() => {
+      const map = new Map<string, string>();
+      for (const team of teams) map.set(team.agentId, team.name);
+      return map;
+    }, [teams]);
+
+    const activeTeamId = selectedTeamId && visibleTeams.some((t) => t.agentId === selectedTeamId)
+      ? selectedTeamId
+      : (visibleTeams[0]?.agentId ?? null);
+
+    const employeeCountByTeam = useMemo(() => {
+      const counts = new Map<string, number>();
+      for (const emp of employees) {
+        counts.set(emp.teamAgentId, (counts.get(emp.teamAgentId) ?? 0) + 1);
+      }
+      return counts;
+    }, [employees]);
+
+    const pickerRightEmployees = useMemo(() => {
+      const q = pickerQuery.trim().toLocaleLowerCase();
+      const visibleIds = new Set(visibleTeams.map((t) => t.agentId));
+      const pool = employees.filter((emp) => visibleTeams.length === 0 || visibleIds.has(emp.teamAgentId));
+      const list = q
+        ? pool.filter((emp) => {
+            const teamName = teamNameMap.get(emp.teamAgentId) ?? '';
+            return (
+              emp.name.toLocaleLowerCase().includes(q)
+              || (emp.roleTitle?.toLocaleLowerCase().includes(q) ?? false)
+              || teamName.toLocaleLowerCase().includes(q)
+            );
+          })
+        : activeTeamId
+          ? pool.filter((emp) => emp.teamAgentId === activeTeamId)
+          : pool;
+
+      // Sort leaders first, then regular members
+      return [...list].sort((a, b) => {
+        const aLead = isLeaderEmployee(a) ? 0 : 1;
+        const bLead = isLeaderEmployee(b) ? 0 : 1;
+        return aLead - bLead;
       });
-      return;
-    }
+    }, [activeTeamId, employees, pickerQuery, teamNameMap, visibleTeams]);
 
-    void commitSend({
-      clientRequestId,
-      text: trimmed,
-      mentions: combinedMentions,
-    });
-  }, [commitSend, employees, selectedMentions, sending, text, visibleTeams]);
-
-  const handleChange = useCallback((value: string) => {
-    setText(value);
-    const match = value.match(/(?:^|\s)@([^\s@]*)$/u);
-    if (match) {
-      setPickerOpen(true);
-      setPickerQuery(match[1] ?? '');
-    } else {
+    const addMention = useCallback((mention: MeetingMentionTarget) => {
+      const key = mentionTargetKey(mention);
+      const token = mentionTargetToken(mention);
+      setSelectedMentions((prev) =>
+        prev.some((item) => mentionTargetKey(item) === key) ? prev : [...prev, mention],
+      );
+      setText((prev) => {
+        const cleaned = prev.replace(/(?:^|\s)@[^\s@]*$/u, (match) => (match.startsWith(' ') ? ' ' : ''));
+        if (cleaned.includes(token)) return cleaned;
+        const sep = cleaned.length > 0 && !/\s$/.test(cleaned) ? ' ' : '';
+        return `${cleaned}${sep}${token} `;
+      });
       setPickerOpen(false);
       setPickerQuery('');
-    }
-  }, []);
+      setPickerKbdIdx(0);
+      textareaRef.current?.focus();
+    }, []);
 
-  const teamNameMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const team of teams) map.set(team.agentId, team.name);
-    return map;
-  }, [teams]);
+    const removeMention = useCallback((key: string) => {
+      setSelectedMentions((prev) => {
+        const target = prev.find((item) => mentionTargetKey(item) === key);
+        if (target) {
+          setText((cur) => stripMentionTokensFromText(cur, target));
+        }
+        return prev.filter((item) => mentionTargetKey(item) !== key);
+      });
+      textareaRef.current?.focus();
+    }, []);
 
-  return (
-    <div className="relative border-t border-[var(--line)] bg-[var(--paper)] px-4 py-3">
-      {pickerOpen && (
-        <div
-          className="absolute bottom-full left-4 right-4 mb-2 max-h-64 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-lg"
-          data-testid="meeting-mention-picker"
-        >
-          <div className="flex items-center gap-1 border-b border-[var(--line)] px-2 py-1.5">
-            <button
-              type="button"
-              onClick={() => addMention({ kind: 'all_leaders', displayName: '所有人' })}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-inset)]"
-              data-testid="mention-option-all"
-            >
-              <TeamIcon className="h-3.5 w-3.5" />
-              {MEETING_ALL_MENTION_TOKEN}
-            </button>
-            <button
-              type="button"
-              onClick={() => addMention({ kind: 'assistant', displayName: '会议助理' })}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-inset)]"
-              data-testid="mention-option-assistant"
-            >
-              <HelperIcon className="h-3.5 w-3.5" />
-              {MEETING_ASSISTANT_MENTION_TOKEN}
-            </button>
+    const clearAllMentions = useCallback(() => {
+      setSelectedMentions((prev) => {
+        setText((cur) => {
+          let next = cur;
+          for (const item of prev) {
+            next = stripMentionTokensFromText(next, item);
+          }
+          // Also strip any stray shortcut tokens
+          next = stripMentionTokensFromText(next, { kind: 'all_leaders', displayName: '所有人' });
+          next = stripMentionTokensFromText(next, { kind: 'assistant', displayName: '公公（会议助理）' });
+          return next;
+        });
+        return [];
+      });
+      textareaRef.current?.focus();
+    }, []);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        addMention,
+        focus: () => textareaRef.current?.focus(),
+      }),
+      [addMention],
+    );
+
+    const commitSend = useCallback(
+      async (payload: { clientRequestId: string; text: string; mentions: MeetingMentionTarget[] }) => {
+        setText('');
+        setSelectedMentions([]);
+        setPickerOpen(false);
+        setPickerQuery('');
+        setPendingConfirm(null);
+        if (draftKey) draftCache.delete(draftKey);
+        await onSend(payload);
+      },
+      [draftKey, onSend],
+    );
+
+    const handleSubmit = useCallback(() => {
+      const trimmed = text.trim();
+      if (!trimmed || sending) return;
+      const synced = syncMentionsWithText(trimmed, selectedMentions);
+      const expanded = expandMeetingMentions(synced, employees, visibleTeams);
+      const clientRequestId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `meeting-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+      if (expanded.targets.length >= MEETING_DISPATCH_CONFIRM_THRESHOLD) {
+        setPendingConfirm({
+          clientRequestId,
+          text: trimmed,
+          mentions: synced,
+          targetCount: expanded.targets.length,
+        });
+        return;
+      }
+
+      void commitSend({
+        clientRequestId,
+        text: trimmed,
+        mentions: synced,
+      });
+    }, [commitSend, employees, selectedMentions, sending, text, visibleTeams]);
+
+    const handleChange = useCallback((value: string) => {
+      setText(value);
+      setSelectedMentions((prev) => syncMentionsWithText(value, prev));
+      const match = value.match(/(?:^|\s)@([^\s@]*)$/u);
+      if (match) {
+        setPickerOpen(true);
+        setPickerQuery(match[1] ?? '');
+        setPickerKbdIdx(0);
+      } else {
+        setPickerOpen(false);
+        setPickerQuery('');
+      }
+    }, []);
+
+    const handleKeyDown = useCallback(
+      (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (isImeComposingEvent(e.nativeEvent)) return;
+
+        if (pickerOpen) {
+          if (e.key === 'ArrowDown' && pickerRightEmployees.length > 0) {
+            e.preventDefault();
+            setPickerKbdIdx((prev) => (prev + 1) % pickerRightEmployees.length);
+            return;
+          }
+          if (e.key === 'ArrowUp' && pickerRightEmployees.length > 0) {
+            e.preventDefault();
+            setPickerKbdIdx((prev) => (prev - 1 + pickerRightEmployees.length) % pickerRightEmployees.length);
+            return;
+          }
+          if ((e.key === 'Enter' || e.key === 'Tab') && pickerRightEmployees.length > 0) {
+            e.preventDefault();
+            const chosen = pickerRightEmployees[pickerKbdIdx] ?? pickerRightEmployees[0];
+            if (chosen) {
+              addMention({
+                kind: 'employee',
+                employeeId: chosen.id,
+                displayName: chosen.name,
+                teamAgentId: chosen.teamAgentId,
+                teamName: teamNameMap.get(chosen.teamAgentId),
+              });
+            }
+            return;
+          }
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            setPickerOpen(false);
+            return;
+          }
+        }
+
+        // Atomic Backspace deletion for @mention tokens
+        if (e.key === 'Backspace') {
+          const el = e.currentTarget;
+          const pos = el.selectionStart ?? text.length;
+          const end = el.selectionEnd ?? text.length;
+          if (pos === end && pos > 0) {
+            const before = text.slice(0, pos);
+            for (const mention of selectedMentions) {
+              const tokens = getTokensForMention(mention);
+              const matchedToken = tokens.find(
+                (tok) => before.endsWith(`${tok} `) || before.endsWith(tok),
+              );
+              if (matchedToken) {
+                e.preventDefault();
+                const stripLen = before.endsWith(`${matchedToken} `)
+                  ? matchedToken.length + 1
+                  : matchedToken.length;
+                const nextText = text.slice(0, pos - stripLen) + text.slice(pos);
+                setText(nextText);
+                setSelectedMentions((prev) => syncMentionsWithText(nextText, prev));
+                window.requestAnimationFrame(() => {
+                  textareaRef.current?.setSelectionRange(pos - stripLen, pos - stripLen);
+                });
+                return;
+              }
+            }
+          }
+        }
+
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          handleSubmit();
+        }
+      },
+      [
+        addMention,
+        handleSubmit,
+        pickerKbdIdx,
+        pickerOpen,
+        pickerRightEmployees,
+        selectedMentions,
+        teamNameMap,
+        text,
+      ],
+    );
+
+    const activeTeam = visibleTeams.find((t) => t.agentId === activeTeamId);
+
+    return (
+      <div
+        ref={wrapperRef}
+        className="relative shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-5 pb-3.5 pt-2.5"
+      >
+        {/* Two-column Model-Selector-Style @ Member Popover */}
+        {pickerOpen && (
+          <div
+            className="meeting-at-picker"
+            data-testid="meeting-mention-picker"
+          >
+            <div className="flex items-center gap-2 border-b border-[var(--line)] px-2.5 py-2">
+              <input
+                type="text"
+                value={pickerQuery}
+                onChange={(e) => {
+                  setPickerQuery(e.target.value);
+                  setPickerKbdIdx(0);
+                }}
+                placeholder="搜索团队或成员..."
+                aria-label="搜索团队或成员"
+                className="flex-1 rounded-md border border-[var(--line)] bg-[var(--paper)] px-2 py-1 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                data-testid="meeting-picker-search"
+              />
+            </div>
+            <div className="grid h-56 grid-cols-[152px_1fr]">
+              <div className="overflow-y-auto border-r border-[var(--line)] bg-[var(--paper-inset)]/40 p-1.5">
+                {visibleTeams.map((team) => {
+                  const isActive = team.agentId === activeTeamId && !pickerQuery.trim();
+                  const cnt = employeeCountByTeam.get(team.agentId) ?? 0;
+                  return (
+                    <button
+                      key={team.agentId}
+                      type="button"
+                      onMouseEnter={() => {
+                        if (!pickerQuery.trim() && activeTeamId !== team.agentId) {
+                          setSelectedTeamId(team.agentId);
+                          setPickerKbdIdx(0);
+                        }
+                      }}
+                      onClick={() => {
+                        setPickerQuery('');
+                        setSelectedTeamId(team.agentId);
+                        setPickerKbdIdx(0);
+                      }}
+                      className={`flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+                        isActive
+                          ? 'bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
+                          : 'text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className="meeting-team-dot"
+                          style={{ backgroundColor: getDeterministicTeamColor(team.agentId) }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{team.name}</span>
+                      </span>
+                      <span className="shrink-0 text-xs opacity-70">{cnt}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="overflow-y-auto p-1.5">
+                <div className="px-1.5 pb-1.5 pt-1 text-xs font-semibold text-[var(--ink-muted)]">
+                  {pickerQuery.trim() ? '搜索结果' : `${activeTeam?.name ?? ''} · 团队成员`}
+                </div>
+                {pickerRightEmployees.length > 0 ? (
+                  pickerRightEmployees.map((emp, idx) => {
+                    const key = `employee:${emp.id}`;
+                    const isSel = selectedMentions.some((item) => mentionTargetKey(item) === key);
+                    const isLeader = isLeaderEmployee(emp);
+                    const teamName = teamNameMap.get(emp.teamAgentId);
+                    const meta = formatEmployeeRuntimeMeta(emp);
+                    return (
+                      <button
+                        key={emp.id}
+                        type="button"
+                        onClick={() => {
+                          if (isSel) {
+                            removeMention(key);
+                          } else {
+                            addMention({
+                              kind: 'employee',
+                              employeeId: emp.id,
+                              displayName: emp.name,
+                              teamAgentId: emp.teamAgentId,
+                              teamName,
+                            });
+                          }
+                        }}
+                        className={`mb-0.5 flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                          isSel
+                            ? 'border-[var(--accent-warm-muted)] bg-[var(--paper)]'
+                            : idx === pickerKbdIdx
+                              ? 'border-transparent bg-[var(--paper-inset)]'
+                              : 'border-transparent hover:bg-[var(--paper-inset)]'
+                        }`}
+                        data-testid={`mention-option-employee-${emp.id}`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-semibold text-[var(--ink)]">{emp.name}</span>
+                            {isLeader ? (
+                              <span className="shrink-0 rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent)]">
+                                大臣 · 负责人
+                              </span>
+                            ) : emp.roleTitle ? (
+                              <span className="shrink-0 text-xs text-[var(--ink-muted)]">{emp.roleTitle}</span>
+                            ) : null}
+                          </div>
+                          {(meta || (pickerQuery.trim() && teamName)) && (
+                            <div className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
+                              {pickerQuery.trim() && teamName ? `${teamName}${meta ? ` · ${meta}` : ''}` : meta}
+                            </div>
+                          )}
+                        </div>
+                        {isSel && <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="px-2 py-3 text-xs text-[var(--ink-muted)]">无匹配成员</div>
+                )}
+              </div>
+            </div>
           </div>
-          <div className="grid max-h-48 grid-cols-12 divide-x divide-[var(--line)]">
-            {!pickerQuery.trim() && (
-              <div className="col-span-4 overflow-y-auto py-1">
-                {visibleTeams.map((team) => (
-                  <button
-                    key={team.agentId}
-                    type="button"
-                    onClick={() => setSelectedTeamId(team.agentId)}
-                    className={`flex w-full items-center px-3 py-1.5 text-left text-xs ${
-                      activeTeamId === team.agentId
-                        ? 'bg-[var(--paper-inset)] font-medium text-[var(--ink)]'
-                        : 'text-[var(--ink-muted)] hover:bg-[var(--paper-inset)]'
-                    }`}
-                  >
-                    <span className="truncate">{team.name}</span>
-                  </button>
-                ))}
+        )}
+
+        {/* ABOVE textarea: Eunuch Model Selector (default Global) + Synced Send-To Chips */}
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <div className="relative inline-flex items-center">
+            <button
+              type="button"
+              onClick={() => {
+                setModelMenuOpen((prev) => !prev);
+                setPickerOpen(false);
+              }}
+              aria-expanded={modelMenuOpen}
+              aria-haspopup="listbox"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)]"
+              data-testid="eunuch-model-button"
+            >
+              <span>公公模型</span>
+              {currentModel.isGlobal && (
+                <span
+                  className="rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
+                  data-testid="eunuch-model-global-badge"
+                >
+                  全局默认
+                </span>
+              )}
+              <span className="max-w-[160px] truncate">{currentModel.label}</span>
+              <ChevronDownIcon className="h-3 w-3 opacity-60" />
+            </button>
+
+            {modelMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="公公模型选择"
+                className="meeting-model-menu"
+                data-testid="eunuch-model-menu"
+              >
+                {resolvedModelOptions.map((opt) => {
+                  const selected = opt.id === currentModel.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => {
+                        setModelMenuOpen(false);
+                        onSelectModel?.(opt);
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                        selected
+                          ? 'bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
+                          : 'text-[var(--ink)] hover:bg-[var(--paper-inset)]'
+                      }`}
+                      data-testid={`eunuch-model-option-${opt.id}`}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                      <span className="shrink-0 text-xs font-normal text-[var(--ink-muted)]">{opt.sub}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
-            <div className={`${pickerQuery.trim() ? 'col-span-12' : 'col-span-8'} overflow-y-auto py-1`}>
-              {employeesInActiveTeam.map((emp) => (
-                <button
-                  key={emp.id}
-                  type="button"
-                  onClick={() =>
-                    addMention({
-                      kind: 'employee',
-                      employeeId: emp.id,
-                      displayName: emp.name,
-                      teamAgentId: emp.teamAgentId,
-                      teamName: teamNameMap.get(emp.teamAgentId),
-                    })
-                  }
-                  className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-[var(--paper-inset)]"
-                  data-testid={`mention-option-employee-${emp.id}`}
-                >
-                  <span className="truncate font-medium text-[var(--ink)]">{emp.name}</span>
-                  {emp.roleTitle && (
-                    <span className="shrink-0 text-xs text-[var(--ink-muted)]">{emp.roleTitle}</span>
-                  )}
-                </button>
-              ))}
-              {employeesInActiveTeam.length === 0 && (
-                <div className="px-3 py-2 text-xs text-[var(--ink-muted)]">无匹配智能体</div>
-              )}
+          </div>
+
+          <div className="h-4 w-px bg-[var(--line-strong)]" aria-hidden="true" />
+
+          <span className="text-xs text-[var(--ink-muted)]">本次发送给:</span>
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="meeting-selected-mentions">
+            {selectedMentions.length > 0 ? (
+              selectedMentions.map((mention) => {
+                const key = mentionTargetKey(mention);
+                const label = mentionTargetToken(mention);
+                return (
+                  <span
+                    key={key}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
+                  >
+                    <span>{label}</span>
+                    <button
+                      type="button"
+                      aria-label={`移除 ${label}`}
+                      onClick={() => removeMention(key)}
+                      className="opacity-75 hover:opacity-100"
+                    >
+                      <CloseIcon className="h-3 w-3" />
+                    </button>
+                  </span>
+                );
+              })
+            ) : (
+              <span className="text-xs italic text-[var(--ink-muted)]">
+                未指定成员（点击下方按钮、大殿人物或右侧成员 @）
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Unified Rounded Input Card */}
+        <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-3 pb-2 pt-2.5 transition-colors focus-within:border-[var(--accent)]">
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={text}
+            disabled={sending}
+            placeholder="输入旨意，或输入 @ 键盘选人..."
+            onChange={(e) => handleChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            className="max-h-[120px] min-h-[24px] w-full resize-none border-none bg-transparent text-sm leading-relaxed text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)]"
+            data-testid="meeting-input"
+          />
+
+          {/* BELOW textarea: ALL quick @ actions grouped in bottom-left micro-toolbar */}
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[var(--line)] pt-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => addMention({ kind: 'all_leaders', displayName: '所有人' })}
+                className="meeting-q-pill meeting-q-pill--primary"
+                data-testid="mention-option-all"
+              >
+                {MEETING_ALL_MENTION_TOKEN}
+              </button>
+              <button
+                type="button"
+                onClick={() => addMention({ kind: 'assistant', displayName: '公公（会议助理）' })}
+                className="meeting-q-pill"
+                data-testid="mention-option-assistant"
+              >
+                {MEETING_EUNUCH_MENTION_TOKEN}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPickerOpen((prev) => !prev);
+                  setModelMenuOpen(false);
+                }}
+                aria-expanded={pickerOpen}
+                aria-label="提及智能体"
+                className={`meeting-q-pill${pickerOpen ? ' is-active' : ''}`}
+                data-testid="meeting-mention-button"
+              >
+                @ 成员
+              </button>
+              <button
+                type="button"
+                onClick={clearAllMentions}
+                disabled={selectedMentions.length === 0}
+                className="meeting-q-pill meeting-q-pill--ghost disabled:opacity-45"
+                data-testid="meeting-clear-mentions"
+              >
+                清空 @
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <span className="hidden text-xs text-[var(--ink-muted)] sm:inline">
+                Enter 发送 · Shift+Enter 换行
+              </span>
+              <button
+                type="button"
+                disabled={!text.trim() || sending}
+                onClick={handleSubmit}
+                aria-label="发送"
+                title="发送"
+                className="flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                data-testid="meeting-send-button"
+              >
+                <SendIcon className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
         </div>
-      )}
 
-      {selectedMentions.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-1.5" data-testid="meeting-selected-mentions">
-          {selectedMentions.map((mention) => {
-            const key = targetKey(mention);
-            return (
-              <span
-                key={key}
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--paper-inset)] px-2.5 py-0.5 text-xs text-[var(--ink)]"
-              >
-                <span>{targetLabel(mention)}</span>
-                <button
-                  type="button"
-                  aria-label={`移除 ${targetLabel(mention)}`}
-                  onClick={() => removeMention(key)}
-                  className="text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                >
-                  <CloseIcon className="h-3 w-3" />
-                </button>
-              </span>
-            );
-          })}
-        </div>
-      )}
-
-      <div className="flex items-end gap-2">
-        <button
-          type="button"
-          onClick={() => setPickerOpen((prev) => !prev)}
-          aria-label="提及智能体"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-          data-testid="meeting-mention-button"
-        >
-          <AtIcon className="h-4 w-4" />
-        </button>
-        <textarea
-          ref={textareaRef}
-          rows={1}
-          value={text}
-          disabled={sending}
-          placeholder="@智能体 / @所有人 / @会议助理"
-          onChange={(e) => handleChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (isImeComposingEvent(e.nativeEvent)) return;
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              handleSubmit();
-            } else if (e.key === 'Escape' && pickerOpen) {
-              e.preventDefault();
-              setPickerOpen(false);
-            }
-          }}
-          className="max-h-36 min-h-[36px] flex-1 resize-none rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-          data-testid="meeting-input"
-        />
-        <button
-          type="button"
-          disabled={!text.trim() || sending}
-          onClick={handleSubmit}
-          aria-label="发送"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--on-accent)] disabled:opacity-40"
-          data-testid="meeting-send-button"
-        >
-          <SendIcon className="h-4 w-4" />
-        </button>
+        {pendingConfirm && (
+          <ConfirmDialog
+            title="发送确认"
+            message={`将向 ${pendingConfirm.targetCount} 位智能体发送消息`}
+            confirmText="发送"
+            cancelText="取消"
+            disableEnterShortcut
+            onConfirm={() => {
+              void commitSend({
+                clientRequestId: pendingConfirm.clientRequestId,
+                text: pendingConfirm.text,
+                mentions: pendingConfirm.mentions,
+              });
+            }}
+            onCancel={() => setPendingConfirm(null)}
+          />
+        )}
       </div>
-
-      {pendingConfirm && (
-        <ConfirmDialog
-          title="发送确认"
-          message={`将向 ${pendingConfirm.targetCount} 位智能体发送消息`}
-          confirmText="发送"
-          cancelText="取消"
-          disableEnterShortcut
-          onConfirm={() => {
-            void commitSend({
-              clientRequestId: pendingConfirm.clientRequestId,
-              text: pendingConfirm.text,
-              mentions: pendingConfirm.mentions,
-            });
-          }}
-          onCancel={() => setPendingConfirm(null)}
-        />
-      )}
-    </div>
-  );
-}
+    );
+  },
+);

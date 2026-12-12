@@ -2,6 +2,7 @@ import { isLeaderEmployee, type LeaderEmployeeCandidate } from './leaderEmployee
 import type { MeetingMentionTarget } from './types/meeting';
 
 export const MEETING_ALL_MENTION_TOKEN = '@所有人';
+export const MEETING_EUNUCH_MENTION_TOKEN = '@公公（会议助理）';
 export const MEETING_ASSISTANT_MENTION_TOKEN = '@会议助理';
 export const MAX_MEETING_MENTIONS_PER_MESSAGE = 20;
 export const MEETING_DISPATCH_CONFIRM_THRESHOLD = 5;
@@ -144,8 +145,11 @@ export function extractTextShortcutMentions(text: string): MeetingMentionTarget[
   if (/(?:^|[\s,，。；;、])@所有人(?=$|[\s,，。；;、:：!！?？])/u.test(text)) {
     result.push({ kind: 'all_leaders', displayName: '所有人' });
   }
-  if (/(?:^|[\s,，。；;、])@会议助理(?=$|[\s,，。；;、:：!！?？])/u.test(text)) {
-    result.push({ kind: 'assistant', displayName: '会议助理' });
+  if (
+    /(?:^|[\s,，。；;、])@公公（会议助理）(?=$|[\s,，。；;、:：!！?？])/u.test(text)
+    || /(?:^|[\s,，。；;、])@会议助理(?=$|[\s,，。；;、:：!！?？])/u.test(text)
+  ) {
+    result.push({ kind: 'assistant', displayName: '公公（会议助理）' });
   }
   return result;
 }

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { buildMeetingAssistantContextReminder } from '../../../shared/systemReminder';
 import { MeetingView } from './MeetingView';
+import type { MeetingModelOption } from './meetingHelpers';
 
 const TEAMS = [
   { agentId: 'team-1', name: '核心研发' },
@@ -18,8 +19,13 @@ const EMPLOYEES = [
   { id: 'e6', teamAgentId: 'team-2', name: '安全负责人', roleTitle: '项目负责人', activeSessionId: 's6' },
 ];
 
+const MODEL_OPTIONS: MeetingModelOption[] = [
+  { id: 'global', label: 'Gemini 2.5 Pro', sub: '跟随全局默认模型', isGlobal: true },
+  { id: 'anthropic::claude-sonnet-4', label: 'Claude Sonnet 4', sub: 'Anthropic', isGlobal: false, providerId: 'anthropic', model: 'claude-sonnet-4' },
+];
+
 describe('MeetingView', () => {
-  it('hides pure MEETING_CONTEXT triggers, renders dispatch states, and jumps to speaker session', () => {
+  it('hides pure MEETING_CONTEXT triggers, hides thinking blocks, renders dispatch states and blinking thinking bubbles, and jumps to speaker session', () => {
     const onOpenSession = vi.fn();
     const hiddenReminder = buildMeetingAssistantContextReminder({
       entries: [],
@@ -57,9 +63,15 @@ describe('MeetingView', () => {
             timestamp: '2026-12-09T10:00:01Z',
           },
           {
+            id: 'a-thinking-only',
+            role: 'assistant',
+            content: '<thinking>内部推理过程不应显示</thinking>',
+            timestamp: '2026-12-09T10:00:30Z',
+          },
+          {
             id: 'a1',
             role: 'assistant',
-            content: '日志正常，无异常报错。',
+            content: '<thinking>隐藏推理</thinking>日志正常，无异常报错。',
             timestamp: '2026-12-09T10:01:00Z',
             meetingMeta: {
               kind: 'agent-reply',
@@ -76,6 +88,7 @@ describe('MeetingView', () => {
         employees={EMPLOYEES}
         teams={TEAMS}
         runningSessionIds={new Set(['s1'])}
+        eunuchThinking={true}
         onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
         onOpenSession={onOpenSession}
       />,
@@ -83,6 +96,13 @@ describe('MeetingView', () => {
 
     // Pure hidden reminder is NOT rendered as a second user bubble.
     expect(screen.getAllByTestId('meeting-user-message')).toHaveLength(1);
+    // Thinking-only assistant message is hidden; raw <thinking> tags are stripped from prose.
+    expect(screen.queryByText(/内部推理过程不应显示/)).toBeNull();
+    expect(screen.queryByText(/隐藏推理/)).toBeNull();
+    expect(screen.getByText('日志正常，无异常报错。')).toBeTruthy();
+    // Blinking "..." thinking bubbles render for both eunuch and running dispatched minister.
+    const thinkingBubbles = screen.getAllByTestId('meeting-thinking-bubble');
+    expect(thinkingBubbles).toHaveLength(2);
     // Running session derives "处理中" badge.
     expect(screen.getByText(/处理中/)).toBeTruthy();
     // Agent reply renders speaker attribution and jump action.
@@ -91,7 +111,7 @@ describe('MeetingView', () => {
     expect(onOpenSession).toHaveBeenCalledWith('s1');
   });
 
-  it('shows @所有人 and @会议助理 in mention picker and confirms when targets >= 5', () => {
+  it('shows @所有人 and @公公（会议助理） quick actions and confirms when targets >= 5', () => {
     const onSendRequest = vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }));
 
     render(
@@ -103,9 +123,8 @@ describe('MeetingView', () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId('meeting-mention-button'));
     expect(screen.getByTestId('mention-option-all')).toBeTruthy();
-    expect(screen.getByTestId('mention-option-assistant')).toBeTruthy();
+    expect(screen.getByTestId('mention-option-assistant')).toHaveTextContent('@公公（会议助理）');
 
     // Select @所有人 (5 leaders in EMPLOYEES -> triggers confirmation dialog).
     fireEvent.click(screen.getByTestId('mention-option-all'));
@@ -117,5 +136,129 @@ describe('MeetingView', () => {
     const sendButtons = screen.getAllByRole('button', { name: '发送' });
     fireEvent.click(sendButtons[sendButtons.length - 1]!);
     expect(onSendRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps @mentions bidirectionally synced with textarea edits, chip removal, clear button, and atomic Backspace', () => {
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    const chipsBox = screen.getByTestId('meeting-selected-mentions');
+
+    // 1. Add @公公（会议助理） -> chip + text both appear
+    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    expect(input.value).toBe('@公公（会议助理） ');
+    expect(within(chipsBox).getByText('@公公（会议助理）')).toBeTruthy();
+
+    // 2. Clicking chip × removes both chip AND token from textarea
+    fireEvent.click(within(chipsBox).getByRole('button', { name: '移除 @公公（会议助理）' }));
+    expect(input.value).toBe('');
+    expect(within(chipsBox).queryByText('@公公（会议助理）')).toBeNull();
+
+    // 3. Typing legacy @会议助理 syncs chip, and manually deleting text removes chip
+    fireEvent.change(input, { target: { value: '@会议助理 总结一下' } });
+    expect(within(chipsBox).getByText('@公公（会议助理）')).toBeTruthy();
+    fireEvent.change(input, { target: { value: '总结一下' } });
+    expect(within(chipsBox).queryByText('@公公（会议助理）')).toBeNull();
+
+    // 4. Atomic Backspace removes the entire @token + trailing space and syncs chip
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('court-plaque-team-1'));
+    expect(input.value).toBe('@研发负责人 ');
+    expect(within(chipsBox).getByText('@研发负责人')).toBeTruthy();
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.keyDown(input, { key: 'Backspace' });
+    expect(input.value).toBe('');
+    expect(within(chipsBox).queryByText('@研发负责人')).toBeNull();
+
+    // 5. "清空 @" removes all mentions and tokens
+    fireEvent.click(screen.getByTestId('mention-option-all'));
+    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    expect(input.value).toContain('@所有人');
+    expect(input.value).toContain('@公公（会议助理）');
+    fireEvent.click(screen.getByTestId('meeting-clear-mentions'));
+    expect(input.value).toBe('');
+    expect(within(chipsBox).queryByText('@所有人')).toBeNull();
+    expect(within(chipsBox).queryByText('@公公（会议助理）')).toBeNull();
+  });
+
+  it('renders court stage plaques dynamically, supports fold/expand toggle, and wires roster search + click-to-mention', () => {
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={[
+          ...TEAMS,
+          { agentId: 'team-archived', name: '已归档团队', archived: true },
+        ]}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+
+    // 1. Attendee badge & dynamic plaques exclude archived teams
+    expect(screen.getByTestId('meeting-attendee-badge')).toHaveTextContent('1 皇上 · 1 公公 · 2 位大臣');
+    expect(screen.getByTestId('court-plaque-team-1')).toBeTruthy();
+    expect(screen.getByTestId('court-plaque-team-2')).toBeTruthy();
+    expect(screen.queryByTestId('court-plaque-team-archived')).toBeNull();
+
+    // 2. Fold/expand court stage handle
+    const stage = screen.getByTestId('court-meeting-stage');
+    const foldBtn = screen.getByTestId('court-stage-fold-handle');
+    expect(stage).toHaveAttribute('data-collapsed', 'false');
+    expect(foldBtn).toHaveTextContent('收起');
+    fireEvent.click(foldBtn);
+    expect(stage).toHaveAttribute('data-collapsed', 'true');
+    expect(foldBtn).toHaveTextContent('展开');
+    fireEvent.click(foldBtn);
+    expect(stage).toHaveAttribute('data-collapsed', 'false');
+
+    // 3. Right roster panel: leaders vs members + team chip + search filter + click to @
+    const roster = screen.getByTestId('meeting-roster-panel');
+    expect(within(roster).getByTestId('meeting-roster-row-e1')).toHaveAttribute('data-roster-section', 'leader');
+    expect(within(roster).getByTestId('meeting-roster-row-e2')).toHaveAttribute('data-roster-section', 'member');
+    expect(within(roster).getByTestId('meeting-roster-team-chip-e2')).toHaveTextContent('核心研发');
+
+    fireEvent.change(screen.getByTestId('meeting-roster-search'), { target: { value: '智能体一号' } });
+    expect(within(roster).queryByTestId('meeting-roster-row-e1')).toBeNull();
+    expect(within(roster).getByTestId('meeting-roster-row-e2')).toBeTruthy();
+
+    fireEvent.click(within(roster).getByTestId('meeting-roster-row-e2'));
+    expect((screen.getByTestId('meeting-input') as HTMLTextAreaElement).value).toContain('@智能体一号');
+
+    // 4. Close & reopen roster panel
+    fireEvent.click(screen.getByTestId('meeting-roster-close'));
+    expect(screen.queryByTestId('meeting-roster-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('meeting-toggle-roster'));
+    expect(screen.getByTestId('meeting-roster-panel')).toBeTruthy();
+  });
+
+  it('defaults Eunuch model selector to global default and invokes onSelectModel when switching', () => {
+    const onSelectModel = vi.fn();
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        modelOptions={MODEL_OPTIONS}
+        selectedModelId="global"
+        onSelectModel={onSelectModel}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+
+    const modelBtn = screen.getByTestId('eunuch-model-button');
+    expect(within(modelBtn).getByTestId('eunuch-model-global-badge')).toHaveTextContent('全局默认');
+    expect(modelBtn).toHaveTextContent('Gemini 2.5 Pro');
+
+    fireEvent.click(modelBtn);
+    const menu = screen.getByTestId('eunuch-model-menu');
+    fireEvent.click(within(menu).getByTestId('eunuch-model-option-anthropic::claude-sonnet-4'));
+    expect(onSelectModel).toHaveBeenCalledWith(MODEL_OPTIONS[1]);
   });
 });

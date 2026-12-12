@@ -1,0 +1,236 @@
+import { memo, useMemo, useState } from 'react';
+import { CloseIcon, ExternalIcon } from '@/components/icons';
+import type { SessionActivity } from '@/hooks/useSessionActivity';
+
+import { isLeaderEmployee } from '../../../shared/leaderEmployee';
+import type { MeetingTeamDirectoryEntry } from '../../../shared/meetingMentions';
+import type { MeetingMentionTarget } from '../../../shared/types/meeting';
+import {
+  formatEmployeeRuntimeMeta,
+  getDeterministicTeamColor,
+  type MeetingEmployeeWithMeta,
+} from './meetingHelpers';
+
+export interface MeetingRosterPanelProps {
+  open: boolean;
+  employees: readonly MeetingEmployeeWithMeta[];
+  teams: readonly MeetingTeamDirectoryEntry[];
+  runningSessionIds?: ReadonlySet<string>;
+  sessionActivity?: ReadonlyMap<string, SessionActivity>;
+  onClose: () => void;
+  onSelectMention: (target: MeetingMentionTarget) => void;
+  onOpenSession?: (sessionId: string) => void;
+}
+
+export const MeetingRosterPanel = memo(function MeetingRosterPanel({
+  open,
+  employees,
+  teams,
+  runningSessionIds,
+  sessionActivity,
+  onClose,
+  onSelectMention,
+  onOpenSession,
+}: MeetingRosterPanelProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const visibleTeamsById = useMemo(() => {
+    const map = new Map<string, MeetingTeamDirectoryEntry>();
+    for (const team of teams) {
+      if (!team.archived && team.visible !== false && team.agentId) {
+        map.set(team.agentId, team);
+      }
+    }
+    return map;
+  }, [teams]);
+
+  const { leaders, members } = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase();
+    const visibleEmployees = employees.filter((emp) => {
+      const team = visibleTeamsById.get(emp.teamAgentId);
+      if (teams.length > 0 && !team) return false;
+      if (!q) return true;
+      const teamName = team?.name ?? '';
+      return (
+        emp.name.toLocaleLowerCase().includes(q)
+        || (emp.roleTitle?.toLocaleLowerCase().includes(q) ?? false)
+        || teamName.toLocaleLowerCase().includes(q)
+      );
+    });
+
+    const nextLeaders: MeetingEmployeeWithMeta[] = [];
+    const nextMembers: MeetingEmployeeWithMeta[] = [];
+    for (const emp of visibleEmployees) {
+      if (isLeaderEmployee(emp)) {
+        nextLeaders.push(emp);
+      } else {
+        nextMembers.push(emp);
+      }
+    }
+    return { leaders: nextLeaders, members: nextMembers };
+  }, [employees, searchQuery, teams.length, visibleTeamsById]);
+
+  if (!open) return null;
+
+  const renderRow = (emp: MeetingEmployeeWithMeta, isLeader: boolean) => {
+    const team = visibleTeamsById.get(emp.teamAgentId);
+    const teamName = team?.name ?? '';
+    const dotColor = getDeterministicTeamColor(emp.teamAgentId);
+    const isRunning = Boolean(emp.activeSessionId && runningSessionIds?.has(emp.activeSessionId));
+    const activityStatus = emp.activeSessionId ? sessionActivity?.get(emp.activeSessionId) : undefined;
+    const isCompleted = !isRunning && activityStatus === 'completed';
+    const metaText = formatEmployeeRuntimeMeta(emp);
+
+    const handlePick = () => {
+      onSelectMention({
+        kind: 'employee',
+        employeeId: emp.id,
+        displayName: emp.name,
+        teamAgentId: emp.teamAgentId,
+        teamName: teamName || undefined,
+      });
+    };
+
+    return (
+      <div
+        key={emp.id}
+        role="button"
+        tabIndex={0}
+        onClick={handlePick}
+        onDoubleClick={() => {
+          if (emp.activeSessionId && onOpenSession) {
+            onOpenSession(emp.activeSessionId);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handlePick();
+          }
+        }}
+        className={`meeting-roster-row group${isRunning ? ' is-speaking' : ''}`}
+        data-testid={`meeting-roster-row-${emp.id}`}
+        data-roster-section={isLeader ? 'leader' : 'member'}
+      >
+        <span
+          className={`meeting-native-dot${
+            isRunning ? ' is-running' : isCompleted ? ' is-done' : ''
+          }`}
+          data-roster-status={isRunning ? 'running' : isCompleted ? 'completed' : 'idle'}
+          aria-hidden="true"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`min-w-0 truncate text-xs text-[var(--ink)] ${
+                isLeader ? 'font-semibold' : 'font-medium'
+              }`}
+            >
+              {emp.name}
+            </span>
+            {teamName && (
+              <span
+                className="meeting-team-chip"
+                title={teamName}
+                data-testid={`meeting-roster-team-chip-${emp.id}`}
+              >
+                <span
+                  className="meeting-team-dot"
+                  style={{ backgroundColor: dotColor }}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{teamName}</span>
+              </span>
+            )}
+          </div>
+          <div className="mt-0.5 flex items-center justify-between gap-1.5">
+            <span className="min-w-0 truncate text-xs text-[var(--ink-muted)]">
+              {metaText || '\u00A0'}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              {isRunning && (
+                <span className="text-xs font-semibold text-[var(--accent)]">
+                  {isLeader ? '奏报中' : '思考中'}
+                </span>
+              )}
+              {emp.activeSessionId && onOpenSession && (
+                <button
+                  type="button"
+                  title="查看会话"
+                  aria-label={`查看 ${emp.name} 会话`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenSession(emp.activeSessionId);
+                  }}
+                  className="rounded p-0.5 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] focus-visible:opacity-100 group-hover:opacity-100"
+                >
+                  <ExternalIcon className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <aside
+      className="meeting-roster-panel"
+      aria-label="会议成员"
+      data-testid="meeting-roster-panel"
+    >
+      <div className="flex items-start justify-between border-b border-[var(--line)] px-3.5 py-3">
+        <div>
+          <div className="text-sm font-semibold text-[var(--ink)]">会议成员</div>
+          <div className="mt-0.5 text-xs text-[var(--ink-muted)]">智能体会议 · 全员预览</div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          title="收起成员栏"
+          aria-label="收起成员栏"
+          className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+          data-testid="meeting-roster-close"
+        >
+          <CloseIcon className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="px-3 pb-1.5 pt-2.5">
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="搜索成员 / 团队..."
+          aria-label="搜索会议成员"
+          className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+          data-testid="meeting-roster-search"
+        />
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4 pt-1.5">
+        <div className="flex items-center justify-between px-1.5 py-1.5 text-xs font-semibold text-[var(--ink-secondary)]">
+          <span>在朝负责人（大臣） {leaders.length}</span>
+          <span className="font-medium text-[var(--accent)]">点一下 @ 它</span>
+        </div>
+        {leaders.length > 0 ? (
+          leaders.map((emp) => renderRow(emp, true))
+        ) : (
+          <div className="px-2 py-2 text-xs text-[var(--ink-muted)]">暂无匹配的负责人</div>
+        )}
+
+        <div className="mx-1.5 my-2.5 h-px bg-[var(--line)]" aria-hidden="true" />
+
+        <div className="flex items-center justify-between px-1.5 py-1 text-xs font-semibold text-[var(--ink-secondary)]">
+          <span>团队成员（助手） {members.length}</span>
+        </div>
+        {members.length > 0 ? (
+          members.map((emp) => renderRow(emp, false))
+        ) : (
+          <div className="px-2 py-2 text-xs text-[var(--ink-muted)]">暂无匹配的团队成员</div>
+        )}
+      </div>
+    </aside>
+  );
+});

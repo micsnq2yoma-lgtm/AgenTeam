@@ -103,9 +103,15 @@ describe('meetingMentions & shared leaderEmployee', () => {
     ]);
   });
 
-  it('detects @所有人 and @会议助理 shortcuts in plain text', () => {
-    const shortcuts = extractTextShortcutMentions('@所有人 同步下进度，@会议助理 请记录');
-    expect(shortcuts.map((s) => s.kind)).toEqual(['all_leaders', 'assistant']);
+  it('detects @所有人, @公公（会议助理）, and legacy @会议助理 shortcuts in plain text', () => {
+    const legacyShortcuts = extractTextShortcutMentions('@所有人 同步下进度，@会议助理 请记录');
+    expect(legacyShortcuts.map((s) => s.kind)).toEqual(['all_leaders', 'assistant']);
+
+    const eunuchShortcuts = extractTextShortcutMentions('@公公（会议助理） 汇总各部奏报');
+    expect(eunuchShortcuts.map((s) => s.kind)).toEqual(['assistant']);
+
+    const bothShortcuts = extractTextShortcutMentions('@公公（会议助理） 和 @会议助理 不要重复');
+    expect(bothShortcuts.filter((s) => s.kind === 'assistant')).toHaveLength(1);
   });
 
   it('enforces maxTargets cap and flags truncation', () => {

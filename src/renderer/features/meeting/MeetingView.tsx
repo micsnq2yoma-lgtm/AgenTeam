@@ -1,27 +1,36 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { MessageCircleIcon } from '@/components/icons';
+import type { SessionActivity } from '@/hooks/useSessionActivity';
 
-import type {
-  MeetingRosterEmployee,
-  MeetingTeamDirectoryEntry,
-} from '../../../shared/meetingMentions';
+import { isLeaderEmployee } from '../../../shared/leaderEmployee';
+import type { MeetingTeamDirectoryEntry } from '../../../shared/meetingMentions';
 import type {
   MeetingMentionTarget,
   MeetingSendRequest,
   MeetingSendResponse,
 } from '../../../shared/types/meeting';
-import { MeetingComposer } from './MeetingComposer';
+import { CourtMeetingStage } from './CourtMeetingStage';
+import { MeetingComposer, type MeetingComposerHandle } from './MeetingComposer';
 import {
   MeetingMessageList,
+  type MeetingThinkingSpeaker,
   type MeetingTimelineMessage,
 } from './MeetingMessageList';
+import { MeetingRosterPanel } from './MeetingRosterPanel';
+import type { MeetingEmployeeWithMeta, MeetingModelOption } from './meetingHelpers';
 
 export interface MeetingViewProps {
   title?: string;
   messages: readonly MeetingTimelineMessage[];
-  employees: readonly MeetingRosterEmployee[];
+  employees: readonly MeetingEmployeeWithMeta[];
   teams: readonly MeetingTeamDirectoryEntry[];
   runningSessionIds?: ReadonlySet<string>;
+  sessionActivity?: ReadonlyMap<string, SessionActivity>;
+  eunuchThinking?: boolean;
+  draftKey?: string;
+  modelOptions?: readonly MeetingModelOption[];
+  selectedModelId?: string;
+  onSelectModel?: (option: MeetingModelOption) => void;
   onSendRequest: (request: MeetingSendRequest) => Promise<MeetingSendResponse>;
   onOpenSession?: (sessionId: string) => void;
 }
@@ -32,11 +41,114 @@ export function MeetingView({
   employees,
   teams,
   runningSessionIds,
+  sessionActivity,
+  eunuchThinking = false,
+  draftKey,
+  modelOptions,
+  selectedModelId,
+  onSelectModel,
   onSendRequest,
   onOpenSession,
 }: MeetingViewProps) {
   const [sending, setSending] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [stageCollapsed, setStageCollapsed] = useState(false);
+  const [rosterOpen, setRosterOpen] = useState(true);
+  const [eunuchBoostTick, setEunuchBoostTick] = useState(0);
+  const composerRef = useRef<MeetingComposerHandle | null>(null);
+
+  const visibleTeams = useMemo(
+    () => teams.filter((team) => !team.archived && team.visible !== false),
+    [teams],
+  );
+
+  const visibleTeamIds = useMemo(
+    () => new Set(visibleTeams.map((t) => t.agentId)),
+    [visibleTeams],
+  );
+
+  const visibleEmployees = useMemo(
+    () => employees.filter((emp) => visibleTeams.length === 0 || visibleTeamIds.has(emp.teamAgentId)),
+    [employees, visibleTeamIds, visibleTeams.length],
+  );
+
+  // Derive which teams currently have a running leader (or running member) for stage animation
+  const speakingTeamIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!runningSessionIds || runningSessionIds.size === 0) return set;
+    for (const emp of visibleEmployees) {
+      if (emp.activeSessionId && runningSessionIds.has(emp.activeSessionId)) {
+        set.add(emp.teamAgentId);
+      }
+    }
+    return set;
+  }, [runningSessionIds, visibleEmployees]);
+
+  // Derive dispatched speakers that are currently running and haven't replied yet for "..." thinking bubbles
+  const thinkingSpeakers = useMemo<MeetingThinkingSpeaker[]>(() => {
+    if (!runningSessionIds || runningSessionIds.size === 0) return [];
+    const seen = new Set<string>();
+    const list: MeetingThinkingSpeaker[] = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg?.role !== 'user' || msg.meetingMeta?.kind !== 'user-message') continue;
+      for (const dispatch of msg.meetingMeta.dispatches) {
+        if (
+          dispatch.status !== 'replied'
+          && dispatch.status !== 'failed'
+          && dispatch.targetSessionId
+          && runningSessionIds.has(dispatch.targetSessionId)
+          && !seen.has(dispatch.targetSessionId)
+        ) {
+          seen.add(dispatch.targetSessionId);
+          list.push({
+            id: dispatch.targetSessionId,
+            name: dispatch.displayName,
+            teamName: dispatch.teamName,
+          });
+        }
+      }
+      // Only inspect the most recent user dispatch wave
+      break;
+    }
+    return list;
+  }, [messages, runningSessionIds]);
+
+  const handleSelectMention = useCallback((target: MeetingMentionTarget) => {
+    composerRef.current?.addMention(target);
+  }, []);
+
+  const handleSelectMinister = useCallback(
+    (team: MeetingTeamDirectoryEntry) => {
+      const teamEmployees = visibleEmployees.filter((emp) => emp.teamAgentId === team.agentId);
+      const leader = teamEmployees.find((emp) => isLeaderEmployee(emp)) ?? teamEmployees[0];
+      if (leader) {
+        composerRef.current?.addMention({
+          kind: 'employee',
+          employeeId: leader.id,
+          displayName: leader.name,
+          teamAgentId: team.agentId,
+          teamName: team.name,
+        });
+      } else {
+        composerRef.current?.addMention({
+          kind: 'session',
+          sessionId: team.agentId,
+          displayName: team.name,
+          teamAgentId: team.agentId,
+          teamName: team.name,
+        });
+      }
+    },
+    [visibleEmployees],
+  );
+
+  const handleSelectEunuch = useCallback(() => {
+    composerRef.current?.addMention({
+      kind: 'assistant',
+      displayName: '公公（会议助理）',
+    });
+  }, []);
 
   const handleSend = useCallback(
     async (payload: {
@@ -46,6 +158,7 @@ export function MeetingView({
     }) => {
       setSending(true);
       setErrorMessage(null);
+      setEunuchBoostTick((prev) => prev + 1);
       try {
         const result = await onSendRequest(payload);
         if (!result.ok) {
@@ -64,34 +177,89 @@ export function MeetingView({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--paper)]" data-testid="meeting-view">
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--line)] px-5">
-        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-          <MessageCircleIcon className="h-4 w-4 text-[var(--accent)]" />
-          <span>{title}</span>
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--line)] bg-[var(--paper)] px-5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+            <MessageCircleIcon className="h-4 w-4 text-[var(--accent)]" />
+            <span>{title}</span>
+          </div>
+          <span
+            className="rounded-full bg-[var(--accent-warm-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
+            data-testid="meeting-attendee-badge"
+          >
+            1 皇上 · 1 公公 · {visibleTeams.length} 位大臣
+          </span>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setRosterOpen((prev) => !prev)}
+          aria-pressed={rosterOpen}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+            rosterOpen
+              ? 'border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
+              : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]'
+          }`}
+          data-testid="meeting-toggle-roster"
+        >
+          会议成员 ({visibleEmployees.length})
+        </button>
       </header>
+
+      <CourtMeetingStage
+        visibleTeams={visibleTeams}
+        speakingTeamIds={speakingTeamIds}
+        eunuchThinking={eunuchThinking}
+        eunuchBoostTick={eunuchBoostTick}
+        collapsed={stageCollapsed}
+        onToggleCollapsed={() => setStageCollapsed((prev) => !prev)}
+        onSelectMinister={handleSelectMinister}
+        onSelectEunuch={handleSelectEunuch}
+      />
 
       {errorMessage && (
         <div
           role="alert"
-          className="border-b border-red-500/20 bg-red-500/10 px-5 py-1.5 text-xs text-red-600 dark:text-red-400"
+          className="shrink-0 border-b border-red-500/20 bg-red-500/10 px-5 py-1.5 text-xs text-red-600 dark:text-red-400"
         >
           {errorMessage}
         </div>
       )}
 
-      <MeetingMessageList
-        messages={messages}
-        runningSessionIds={runningSessionIds}
-        onOpenSession={onOpenSession}
-      />
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <MeetingMessageList
+            messages={messages}
+            runningSessionIds={runningSessionIds}
+            eunuchThinking={eunuchThinking}
+            thinkingSpeakers={thinkingSpeakers}
+            onOpenSession={onOpenSession}
+          />
 
-      <MeetingComposer
-        employees={employees}
-        teams={teams}
-        sending={sending}
-        onSend={handleSend}
-      />
+          <MeetingComposer
+            ref={composerRef}
+            employees={visibleEmployees}
+            teams={visibleTeams}
+            sending={sending}
+            draftKey={draftKey}
+            modelOptions={modelOptions}
+            selectedModelId={selectedModelId}
+            onSelectModel={onSelectModel}
+            onSend={handleSend}
+          />
+        </div>
+
+        <MeetingRosterPanel
+          open={rosterOpen}
+          employees={visibleEmployees}
+          teams={visibleTeams}
+          runningSessionIds={runningSessionIds}
+          sessionActivity={sessionActivity}
+          onClose={() => setRosterOpen(false)}
+          onSelectMention={handleSelectMention}
+          onOpenSession={onOpenSession}
+        />
+      </div>
     </div>
   );
 }
