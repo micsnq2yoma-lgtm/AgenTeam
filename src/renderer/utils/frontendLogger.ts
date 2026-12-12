@@ -15,6 +15,7 @@
  *  - Persistence batch buffer: 50 entries (existing)
  */
 
+import { invoke } from '@tauri-apps/api/core';
 import type { LogEntry, LogLevel } from '@/types/log';
 import { localTimestamp } from '../../shared/logTime';
 import { isTauriEnvironment } from './browserMock';
@@ -32,6 +33,9 @@ const originalConsole = {
 let initialized = false;
 let rendererLogLabel: string | null = null;
 let rustLogAbort: AbortController | null = null;
+let rustLogSubscribed = false;
+let rustLogSubGeneration = 0;
+let beforeUnloadHandler: (() => void) | null = null;
 let healthTimer: ReturnType<typeof setInterval> | null = null;
 const HEALTH_INTERVAL_MS = 5 * 60_000;
 
@@ -177,6 +181,47 @@ export function appendFrontendLog(entry: LogEntry): void {
  * `tabId` matches (or entries with no tabId, which are global) — that's
  * entry callbacks remain available for diagnostics; panels use the same store.
  */
+function rustLogDedupKey(entry: LogEntry): string {
+    return `${entry.timestamp}\0${entry.level}\0${entry.message}`;
+}
+
+function syncRustLogSubscription(): void {
+    const wantsStream = store.listeners.size > 0;
+    if (wantsStream && !rustLogSubscribed) {
+        if (!isTauriEnvironment()) return;
+        rustLogSubscribed = true;
+        const generation = ++rustLogSubGeneration;
+        void invoke<LogEntry[]>('cmd_subscribe_rust_logs')
+            .then((backfill) => {
+                if (generation !== rustLogSubGeneration || !Array.isArray(backfill) || backfill.length === 0) {
+                    return;
+                }
+                const existing = new Set<string>();
+                for (const { entry } of store.entries) {
+                    if (entry.source === 'rust') {
+                        existing.add(rustLogDedupKey(entry));
+                    }
+                }
+                for (const entry of backfill) {
+                    const key = rustLogDedupKey(entry);
+                    if (!existing.has(key)) {
+                        existing.add(key);
+                        appendFrontendLog(entry);
+                    }
+                }
+            })
+            .catch(() => {
+                // Best-effort: older hosts or test mocks without the command stay silent.
+            });
+    } else if (!wantsStream && rustLogSubscribed) {
+        rustLogSubscribed = false;
+        rustLogSubGeneration++;
+        if (isTauriEnvironment()) {
+            void invoke('cmd_unsubscribe_rust_logs').catch(() => {});
+        }
+    }
+}
+
 export function subscribeFrontendLogs(
     listener: LogStoreListener,
     tabFilter?: string,
@@ -185,7 +230,11 @@ export function subscribeFrontendLogs(
         ? (e) => { if (!e.tabId || e.tabId === tabFilter) listener(e); }
         : listener;
     store.listeners.add(wrapped);
-    return () => { store.listeners.delete(wrapped); };
+    syncRustLogSubscription();
+    return () => {
+        store.listeners.delete(wrapped);
+        syncRustLogSubscription();
+    };
 }
 
 /**
@@ -460,8 +509,18 @@ export function initFrontendLogger(): void {
   if (isTauriEnvironment()) {
     rustLogAbort = new AbortController();
     // One listener per renderer window, independent of mounted Chat/Settings
-    // tabs. Never enqueue these entries for HTTP persistence (log loop).
+    // tabs. Rust only emits `log:rust` while at least one log panel is
+    // subscribed (`cmd_subscribe_rust_logs`), keeping idle IPC at zero.
+    // Never enqueue these entries for HTTP persistence (log loop).
     void listenWithCleanup<LogEntry>('log:rust', event => appendFrontendLog(event.payload), rustLogAbort.signal);
+    beforeUnloadHandler = () => {
+      if (rustLogSubscribed) {
+        rustLogSubscribed = false;
+        rustLogSubGeneration++;
+        void invoke('cmd_unsubscribe_rust_logs').catch(() => {});
+      }
+    };
+    window.addEventListener('beforeunload', beforeUnloadHandler);
   }
   originalConsole.log('[FrontendLogger] React console logging initialized');
 }
@@ -478,6 +537,17 @@ export function restoreFrontendLogger(): void {
 
   if (healthTimer !== null) clearInterval(healthTimer);
   healthTimer = null;
+  if (beforeUnloadHandler) {
+    window.removeEventListener('beforeunload', beforeUnloadHandler);
+    beforeUnloadHandler = null;
+  }
+  if (rustLogSubscribed) {
+    rustLogSubscribed = false;
+    rustLogSubGeneration++;
+    if (isTauriEnvironment()) {
+      void invoke('cmd_unsubscribe_rust_logs').catch(() => {});
+    }
+  }
   rustLogAbort?.abort();
   rustLogAbort = null;
 
