@@ -54,10 +54,45 @@ import { serve as honoServe } from '@hono/node-server';
 import { readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { registerHooks, createRequire, stripTypeScriptTypes } from 'node:module';
+import { registerHooks, createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join as pathJoin } from 'node:path';
 import { parseArgs } from 'util';
+import { startPluginBridgeHostServer } from './host-mode';
+import {
+  resolvePluginTypeScriptSpecifier,
+  transpilePluginTypeScript,
+} from './ts-loader-hooks';
+
+// C1 shared plugin host mode: runs one OS Node process per OpenClaw pluginId,
+// spawning isolated worker_threads for each bot belonging to that plugin.
+if (process.argv.includes('--host-mode')) {
+  const { values: hostArgs } = parseArgs({
+    args: process.argv.slice(2),
+    strict: false,
+    options: {
+      'host-mode': { type: 'boolean' },
+      'host-port': { type: 'string' },
+      'plugin-dir': { type: 'string' },
+    },
+  });
+  const hostPort = parseInt((hostArgs['host-port'] as string) || '0', 10);
+  const hostPluginDir = (hostArgs['plugin-dir'] as string) || '';
+  if (!hostPort || !hostPluginDir) {
+    console.error('[plugin-bridge-host] Missing required args: --host-port, --plugin-dir');
+    process.exit(1);
+  }
+  const server = await startPluginBridgeHostServer({
+    hostPort,
+    pluginDir: hostPluginDir,
+    workerScriptUrl: import.meta.url,
+    onShutdown: () => process.exit(0),
+  });
+  console.log(`[plugin-bridge-host] Listening on port ${server.port} for plugin-dir=${hostPluginDir}`);
+  await new Promise<never>(() => {
+    // Keep host process alive until explicitly shut down or terminated by Rust.
+  });
+}
 
 // =============================================================================
 // Plugin compat loader — runtime patch for broken community plugins
@@ -112,6 +147,19 @@ const LARK_CHAT_QUEUE_PATH_RE = /[/\\]node_modules[/\\]@larksuite[/\\]openclaw-l
 installLarkAdmissionRuntimeGlobals();
 
 registerHooks({
+  resolve(specifier, context, next) {
+    try {
+      return next(specifier, context);
+    } catch (err) {
+      if (context.parentURL && PLUGIN_PATH_RE.test(context.parentURL)) {
+        const resolved = resolvePluginTypeScriptSpecifier(specifier, context.parentURL);
+        if (resolved) {
+          return { url: resolved, shortCircuit: true };
+        }
+      }
+      throw err;
+    }
+  },
   load(url, context, next) {
     if (!url.startsWith('file://') || !(/\.[cm]?[jt]s$/.test(url)) || !PLUGIN_PATH_RE.test(url)) {
       return next(url, context);
@@ -141,7 +189,7 @@ registerHooks({
     }
     if (channelCombined) {
       const original = next(url, context);
-      return { ...original, source: url.endsWith('.ts') ? stripTypeScriptTypes(channelCombined, { mode: 'transform', sourceUrl: url }) : channelCombined, shortCircuit: true };
+      return { ...original, source: url.endsWith('.ts') ? transpilePluginTypeScript(channelCombined, url) : channelCombined, shortCircuit: true };
     }
     const wecomCliKind = url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/cli/argv.js') ? 'argv'
       : url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/cli/tool.js') ? 'tool' : null;
@@ -179,7 +227,7 @@ registerHooks({
         else console.warn('[plugin-bridge] qq inbound-media-pending patch target not found; coalescer relies on base window');
       }
       if (combined) {
-        return { ...next(url, context), source: url.endsWith('.ts') ? stripTypeScriptTypes(combined, { mode: 'transform', sourceUrl: url }) : combined, shortCircuit: true };
+        return { ...next(url, context), source: url.endsWith('.ts') ? transpilePluginTypeScript(combined, url) : combined, shortCircuit: true };
       }
     }
     const isLarkEnrich = url.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/enrich.js');
@@ -202,6 +250,13 @@ registerHooks({
       console.warn('[plugin-bridge] Lark admission patch target not found; retaining upstream queue');
     }
     if (!needsCjsImportMetaPatch && !needsLarkBufferPatch && !larkChatQueuePatched && !larkEnrichPatched) {
+      if (/\.[cm]?ts$/.test(url)) {
+        return {
+          format: 'module',
+          source: transpilePluginTypeScript(src, url),
+          shortCircuit: true,
+        };
+      }
       return next(url, context);
     }
     let patched = larkChatQueuePatched ?? larkEnrichPatched ?? src;
