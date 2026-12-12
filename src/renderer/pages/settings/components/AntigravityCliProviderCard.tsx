@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { RefreshIcon } from '@/components/icons';
+import { RefreshIcon, SlidersIcon } from '@/components/icons';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { openExternal } from '@/utils/openExternal';
 import {
@@ -10,6 +10,7 @@ import {
 interface AntigravityCliProviderCardProps {
   catalog: AntigravityCatalogView;
   onRefresh: () => void;
+  onOpenSettings?: () => void;
   onAction?: (action: 'install' | 'update' | 'login') => void;
 }
 
@@ -22,6 +23,7 @@ interface AntigravityCliProviderCardProps {
 export function AntigravityCliProviderCard({
   catalog,
   onRefresh,
+  onOpenSettings,
   onAction,
 }: AntigravityCliProviderCardProps) {
   const { t } = useTranslation('settings');
@@ -90,6 +92,17 @@ export function AntigravityCliProviderCard({
           >
             <RefreshIcon className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label={t('providers.manage')}
+              title={t('providers.manage')}
+              className="rounded-md p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+            >
+              <SlidersIcon className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
