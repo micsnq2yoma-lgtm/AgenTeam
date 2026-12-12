@@ -33,10 +33,11 @@
 //     synchronous flush so we don't lose lines on crash.
 
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -275,11 +276,69 @@ fn get_log_file_path() -> PathBuf {
 
 const WRITER_CHANNEL_CAPACITY: usize = 1024;
 const WRITER_FLUSH_INTERVAL_MS: u64 = 200;
+/// Bounded in-memory ring buffer of recent Rust log entries so the debug log
+/// panel can backfill recent history on open while keeping `log:rust` IPC at
+/// zero emissions whenever no panel is subscribed (`RUST_LOG_SUBSCRIBERS == 0`).
+const RUST_LOG_RING_CAPACITY: usize = 500;
 
 static WRITER_SENDER: OnceLock<tokio::sync::mpsc::Sender<String>> = OnceLock::new();
 static SYNC_WRITE_FALLBACK: Mutex<()> = Mutex::new(());
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static LAST_DROP_WARN_MS: AtomicU64 = AtomicU64::new(0);
+static RUST_LOG_SUBSCRIBERS: AtomicUsize = AtomicUsize::new(0);
+static RUST_LOG_RING: OnceLock<Mutex<VecDeque<LogEntry>>> = OnceLock::new();
+
+fn rust_log_ring() -> &'static Mutex<VecDeque<LogEntry>> {
+    RUST_LOG_RING.get_or_init(|| Mutex::new(VecDeque::with_capacity(RUST_LOG_RING_CAPACITY)))
+}
+
+fn push_recent_rust_log(entry: &LogEntry) {
+    let mut ring = rust_log_ring()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if ring.len() >= RUST_LOG_RING_CAPACITY {
+        ring.pop_front();
+    }
+    ring.push_back(entry.clone());
+}
+
+/// Snapshot the bounded in-memory ring buffer of recent Rust logs (oldest first).
+pub fn recent_rust_logs_snapshot() -> Vec<LogEntry> {
+    let ring = rust_log_ring()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ring.iter().cloned().collect()
+}
+
+/// Whether at least one renderer log panel is currently subscribed to `log:rust`.
+pub fn has_rust_log_subscribers() -> bool {
+    RUST_LOG_SUBSCRIBERS.load(Ordering::Acquire) > 0
+}
+
+/// Register a renderer log subscriber and return the recent ring-buffer snapshot
+/// for immediate panel backfill.
+pub fn subscribe_rust_log_stream() -> Vec<LogEntry> {
+    RUST_LOG_SUBSCRIBERS.fetch_add(1, Ordering::AcqRel);
+    recent_rust_logs_snapshot()
+}
+
+/// Unregister a renderer log subscriber (saturating at 0 so mismatched calls
+/// can never underflow).
+pub fn unsubscribe_rust_log_stream() {
+    let _ = RUST_LOG_SUBSCRIBERS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+        Some(count.saturating_sub(1))
+    });
+}
+
+#[tauri::command]
+pub fn cmd_subscribe_rust_logs() -> Vec<LogEntry> {
+    subscribe_rust_log_stream()
+}
+
+#[tauri::command]
+pub fn cmd_unsubscribe_rust_logs() {
+    unsubscribe_rust_log_stream();
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -513,9 +572,12 @@ pub fn emit_log<R: Runtime>(app: &AppHandle<R>, level: LogLevel, message: String
     // 2. Persist to unified log file (buffered)
     persist_log(&entry);
 
-    // 3. Send to frontend for UI display
-    if let Err(e) = app.emit("log:rust", &entry) {
-        log::error!("Failed to emit log to frontend: {}", e);
+    // 3. Buffer in memory for panel backfill and only emit IPC when subscribed.
+    push_recent_rust_log(&entry);
+    if has_rust_log_subscribers() {
+        if let Err(e) = app.emit("log:rust", &entry) {
+            log::error!("Failed to emit log to frontend: {}", e);
+        }
     }
 }
 
@@ -581,10 +643,13 @@ pub fn unified_log_entry(entry: LogEntry) {
     }
     // 2. persist (buffered)
     persist_log(&entry);
-    // 3. frontend emit
-    if let Some(app) = GLOBAL_APP_HANDLE.get() {
-        if let Err(e) = app.emit("log:rust", &entry) {
-            log::error!("Failed to emit log to frontend: {}", e);
+    // 3. ring buffer backfill + subscriber-gated frontend IPC emit
+    push_recent_rust_log(&entry);
+    if has_rust_log_subscribers() {
+        if let Some(app) = GLOBAL_APP_HANDLE.get() {
+            if let Err(e) = app.emit("log:rust", &entry) {
+                log::error!("Failed to emit log to frontend: {}", e);
+            }
         }
     }
 }
@@ -759,5 +824,47 @@ mod renderer_boot_tests {
                 .0,
             LogLevel::Error
         );
+    }
+
+    #[test]
+    fn rust_log_gate_buffers_while_unsubscribed_and_backfills_on_subscribe() {
+        use super::{
+            create_log_entry, has_rust_log_subscribers, push_recent_rust_log,
+            subscribe_rust_log_stream, unsubscribe_rust_log_stream, RUST_LOG_RING_CAPACITY,
+            RUST_LOG_SUBSCRIBERS,
+        };
+        use std::sync::atomic::Ordering;
+
+        // Reset gate count for deterministic test execution.
+        RUST_LOG_SUBSCRIBERS.store(0, Ordering::SeqCst);
+        assert!(!has_rust_log_subscribers());
+
+        // Saturating unsubscribe at 0 must never underflow.
+        unsubscribe_rust_log_stream();
+        assert!(!has_rust_log_subscribers());
+
+        // Push more than capacity while unsubscribed; ring keeps the latest entries.
+        for i in 0..(RUST_LOG_RING_CAPACITY + 25) {
+            let entry = create_log_entry(LogLevel::Info, format!("gate-test-entry-{i}"));
+            push_recent_rust_log(&entry);
+        }
+
+        let backfill = subscribe_rust_log_stream();
+        assert!(has_rust_log_subscribers());
+        assert_eq!(backfill.len(), RUST_LOG_RING_CAPACITY);
+        assert_eq!(backfill.first().unwrap().message, "gate-test-entry-25");
+        assert_eq!(
+            backfill.last().unwrap().message,
+            format!("gate-test-entry-{}", RUST_LOG_RING_CAPACITY + 24)
+        );
+
+        // Second subscriber increments refcount; one unsubscribe keeps gate open.
+        let _ = subscribe_rust_log_stream();
+        unsubscribe_rust_log_stream();
+        assert!(has_rust_log_subscribers());
+
+        // Final unsubscribe closes gate back to zero.
+        unsubscribe_rust_log_stream();
+        assert!(!has_rust_log_subscribers());
     }
 }

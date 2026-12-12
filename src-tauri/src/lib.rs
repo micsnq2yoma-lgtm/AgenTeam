@@ -529,6 +529,8 @@ pub fn run() {
             commands::cmd_get_device_id,
             commands::cmd_get_device_identity,
             logger::cmd_record_renderer_boot_event,
+            logger::cmd_subscribe_rust_logs,
+            logger::cmd_unsubscribe_rust_logs,
             i18n::cmd_get_ui_language_state,
             i18n::cmd_sync_ui_language_from_config,
             external_cli::cmd_get_external_cli_access,

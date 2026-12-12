@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -70,11 +71,74 @@ pub fn is_valid_session_id(id: &str) -> bool {
     !id.is_empty() && id.len() < 100 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum TextField {
+    Text,
+    Thinking,
+    InputJson,
+    Result,
+}
+
+impl TextField {
+    fn parse(value: &str) -> Result<Self> {
+        match value {
+            "text" => Ok(Self::Text),
+            "thinking" => Ok(Self::Thinking),
+            "inputJson" => Ok(Self::InputJson),
+            "result" => Ok(Self::Result),
+            _ => Err("Invalid text field".into()),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Thinking => "thinking",
+            Self::InputJson => "inputJson",
+            Self::Result => "result",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct TextSlotKey {
+    block_id: Option<String>,
+    subagent_tool_id: Option<String>,
+    field: TextField,
+}
+
 #[derive(Default, Debug)]
 pub struct Projection {
     pub messages: HashMap<String, Arc<Value>>,
     pub order: Vec<String>,
     pub turns: HashMap<String, Arc<Value>>,
+    /// Cached UTF-16 code-unit lengths per (message_id -> text slot) so
+    /// streaming `text-append` validation is O(|delta|) instead of O(|text|).
+    utf16_lengths: HashMap<String, HashMap<TextSlotKey, u64>>,
+}
+
+impl Projection {
+    fn invalidate_utf16_cache(&mut self, message_id: &str) {
+        self.utf16_lengths.remove(message_id);
+    }
+}
+
+/// Persisted multi-anchor fingerprint for a committed V2 transcript prefix.
+/// Never relies on filesystem `mtime`; verifies file length + header hash +
+/// last committed line offset/hash before skipping a cold fold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptSignature {
+    pub generation: String,
+    pub revision: u64,
+    pub valid_bytes: u64,
+    pub header_hash: String,
+    pub last_line_start: u64,
+    pub last_line_hash: String,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -277,23 +341,24 @@ fn blocks(message: &mut Value) -> Result<&mut Vec<Value>> {
         .and_then(Value::as_array_mut)
         .ok_or_else(|| "Message has no blocks".into())
 }
-fn block<'a>(message: &'a mut Value, op: &Value) -> Result<&'a mut Value> {
-    let id = string(op, "blockId")?;
+fn block_by_id<'a>(message: &'a mut Value, id: &str) -> Result<&'a mut Value> {
     blocks(message)?
         .iter_mut()
         .find(|b| b.get("id").and_then(Value::as_str) == Some(id))
         .ok_or_else(|| "Unknown transcript block".into())
 }
-fn tool<'a>(block: &'a mut Value, op: &Value) -> Result<&'a mut Map<String, Value>> {
+fn block<'a>(message: &'a mut Value, op: &Value) -> Result<&'a mut Value> {
+    block_by_id(message, string(op, "blockId")?)
+}
+fn tool_by_id<'a>(
+    block: &'a mut Value,
+    subagent_tool_id: Option<&str>,
+) -> Result<&'a mut Map<String, Value>> {
     let tool = block
         .get_mut("tool")
         .and_then(Value::as_object_mut)
         .ok_or("Block has no tool")?;
-    if let Some(id) = op
-        .get("subagentToolId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(id) = subagent_tool_id.filter(|s| !s.is_empty()) {
         tool.get_mut("subagentCalls")
             .and_then(Value::as_array_mut)
             .ok_or("No nested calls")?
@@ -305,6 +370,165 @@ fn tool<'a>(block: &'a mut Value, op: &Value) -> Result<&'a mut Map<String, Valu
         Ok(tool)
     }
 }
+fn tool<'a>(block: &'a mut Value, op: &Value) -> Result<&'a mut Map<String, Value>> {
+    let subagent_id = op
+        .get("subagentToolId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    tool_by_id(block, subagent_id)
+}
+
+struct TextAppendUndo {
+    message_id: String,
+    slot_key: TextSlotKey,
+    is_message_content: bool,
+    prev_byte_len: usize,
+    prev_utf16_len: Option<u64>,
+    created_field: bool,
+}
+
+fn apply_text_append(projection: &mut Projection, op: &Value) -> Result<TextAppendUndo> {
+    let message_id = string(op, "messageId")?;
+    let field = TextField::parse(string(op, "field")?)?;
+    let expected_offset = integer(op, "offset")?;
+    let delta = string(op, "text")?;
+    let block_id_opt = op
+        .get("blockId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let subagent_id_opt = op
+        .get("subagentToolId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+
+    let Projection {
+        messages,
+        utf16_lengths,
+        ..
+    } = projection;
+    let message = messages
+        .get_mut(message_id)
+        .map(Arc::make_mut)
+        .ok_or_else(|| "Unknown transcript message".to_string())?;
+
+    let is_message_content =
+        block_id_opt.is_none() && field == TextField::Text && message["content"].is_string();
+    let slot_key = TextSlotKey {
+        block_id: if is_message_content {
+            None
+        } else {
+            block_id_opt.map(str::to_owned)
+        },
+        subagent_tool_id: if is_message_content || matches!(field, TextField::Text | TextField::Thinking) {
+            None
+        } else {
+            subagent_id_opt.map(str::to_owned)
+        },
+        field,
+    };
+
+    let cached_utf16 = utf16_lengths
+        .get(message_id)
+        .and_then(|slots| slots.get(&slot_key))
+        .copied();
+
+    let (value, created_field) = if is_message_content {
+        (message.get_mut("content").ok_or("No content")?, false)
+    } else {
+        let blk = block_by_id(message, string(op, "blockId")?)?;
+        let container = if matches!(field, TextField::Text | TextField::Thinking) {
+            blk.as_object_mut().ok_or("Invalid block")?
+        } else {
+            tool_by_id(blk, subagent_id_opt)?
+        };
+        let key_str = field.as_str();
+        let existed = container.contains_key(key_str);
+        let val = container
+            .entry(key_str)
+            .or_insert_with(|| Value::String(String::new()));
+        (val, !existed)
+    };
+
+    let Value::String(text) = value else {
+        return Err("Append target is not text".into());
+    };
+    let current_utf16 = cached_utf16.unwrap_or_else(|| text.encode_utf16().count() as u64);
+    if current_utf16 != expected_offset {
+        if created_field && !is_message_content {
+            if let Ok(blk) = block_by_id(message, string(op, "blockId")?) {
+                let container = if matches!(field, TextField::Text | TextField::Thinking) {
+                    blk.as_object_mut()
+                } else {
+                    tool_by_id(blk, subagent_id_opt).ok()
+                };
+                if let Some(container) = container {
+                    container.remove(field.as_str());
+                }
+            }
+        }
+        return Err("Non-contiguous transcript text".into());
+    }
+
+    let prev_byte_len = text.len();
+    text.push_str(delta);
+    let new_utf16 = current_utf16 + delta.encode_utf16().count() as u64;
+    utf16_lengths
+        .entry(message_id.to_owned())
+        .or_default()
+        .insert(slot_key.clone(), new_utf16);
+
+    Ok(TextAppendUndo {
+        message_id: message_id.to_owned(),
+        slot_key,
+        is_message_content,
+        prev_byte_len,
+        prev_utf16_len: cached_utf16,
+        created_field,
+    })
+}
+
+fn rollback_text_append(projection: &mut Projection, undo: TextAppendUndo) {
+    let Projection {
+        messages,
+        utf16_lengths,
+        ..
+    } = projection;
+    if let Some(message_arc) = messages.get_mut(&undo.message_id) {
+        let message = Arc::make_mut(message_arc);
+        if undo.is_message_content {
+            if let Some(Value::String(text)) = message.get_mut("content") {
+                text.truncate(undo.prev_byte_len);
+            }
+        } else if let Some(ref blk_id) = undo.slot_key.block_id {
+            if let Ok(blk) = block_by_id(message, blk_id) {
+                let container = if matches!(undo.slot_key.field, TextField::Text | TextField::Thinking) {
+                    blk.as_object_mut()
+                } else {
+                    tool_by_id(blk, undo.slot_key.subagent_tool_id.as_deref()).ok()
+                };
+                if let Some(container) = container {
+                    if undo.created_field {
+                        container.remove(undo.slot_key.field.as_str());
+                    } else if let Some(Value::String(text)) =
+                        container.get_mut(undo.slot_key.field.as_str())
+                    {
+                        text.truncate(undo.prev_byte_len);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(slots) = utf16_lengths.get_mut(&undo.message_id) {
+        match undo.prev_utf16_len {
+            Some(prev) => {
+                slots.insert(undo.slot_key, prev);
+            }
+            None => {
+                slots.remove(&undo.slot_key);
+            }
+        }
+    }
+}
 
 fn apply_operation(projection: &mut Projection, op: &Value) -> Result<()> {
     match string(op, "kind")? {
@@ -314,6 +538,7 @@ fn apply_operation(projection: &mut Projection, op: &Value) -> Result<()> {
             if projection.messages.contains_key(id) {
                 return Err("Duplicate transcript message".into());
             }
+            projection.invalidate_utf16_cache(id);
             projection.order.push(id.to_owned());
             projection
                 .messages
@@ -331,9 +556,13 @@ fn apply_operation(projection: &mut Projection, op: &Value) -> Result<()> {
             }
         }
         "content-confirm" => {
+            let id = string(op, "messageId")?;
+            projection.invalidate_utf16_cache(id);
             require_message(projection, op)?["content"] = op["content"].clone();
         }
         "block-upsert" => {
+            let id = string(op, "messageId")?;
+            projection.invalidate_utf16_cache(id);
             let message = require_message(projection, op)?;
             if message["content"].as_str() == Some("") {
                 message["content"] = Value::Array(Vec::new());
@@ -347,11 +576,15 @@ fn apply_operation(projection: &mut Projection, op: &Value) -> Result<()> {
             }
         }
         "blocks-remove" => {
+            let id = string(op, "messageId")?;
+            projection.invalidate_utf16_cache(id);
             let removed = strings(op, "blockIds")?;
             blocks(require_message(projection, op)?)?
                 .retain(|b| !removed.iter().any(|id| b["id"] == *id));
         }
         "block-update" => {
+            let id = string(op, "messageId")?;
+            projection.invalidate_utf16_cache(id);
             let block = block(require_message(projection, op)?, op)?;
             let target = if string(op, "target")? == "block" {
                 block.as_object_mut().ok_or("Invalid block")?
@@ -361,6 +594,8 @@ fn apply_operation(projection: &mut Projection, op: &Value) -> Result<()> {
             target.extend(object(op, "details")?.clone());
         }
         "subagents-remove" => {
+            let id = string(op, "messageId")?;
+            projection.invalidate_utf16_cache(id);
             let removed = strings(op, "toolIds")?;
             let parent = tool(block(require_message(projection, op)?, op)?, op)?;
             parent
@@ -370,6 +605,8 @@ fn apply_operation(projection: &mut Projection, op: &Value) -> Result<()> {
                 .retain(|call| !removed.iter().any(|id| call["id"] == *id));
         }
         "subagent-upsert" => {
+            let id = string(op, "messageId")?;
+            projection.invalidate_utf16_cache(id);
             let block = block(require_message(projection, op)?, op)?;
             let tool = block
                 .get_mut("tool")
@@ -390,38 +627,13 @@ fn apply_operation(projection: &mut Projection, op: &Value) -> Result<()> {
             }
         }
         "text-append" => {
-            let field = string(op, "field")?;
-            let message = require_message(projection, op)?;
-            let value = if op
-                .get("blockId")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .is_empty()
-                && field == "text"
-                && message["content"].is_string()
-            {
-                message.get_mut("content").ok_or("No content")?
-            } else {
-                let block = block(message, op)?;
-                let container = if matches!(field, "text" | "thinking") {
-                    block.as_object_mut().ok_or("Invalid block")?
-                } else {
-                    tool(block, op)?
-                };
-                container
-                    .entry(field)
-                    .or_insert_with(|| Value::String(String::new()))
-            };
-            let Value::String(text) = value else {
-                return Err("Append target is not text".into());
-            };
-            if text.encode_utf16().count() as u64 != integer(op, "offset")? {
-                return Err("Non-contiguous transcript text".into());
-            }
-            text.push_str(string(op, "text")?);
+            apply_text_append(projection, op)?;
         }
         "messages-remove" => {
             let ids: HashSet<String> = strings(op, "messageIds")?.into_iter().collect();
+            for id in &ids {
+                projection.invalidate_utf16_cache(id);
+            }
             projection.messages.retain(|id, _| !ids.contains(id));
             projection.order.retain(|id| !ids.contains(id));
             projection.turns.retain(|_, turn| {
@@ -442,15 +654,21 @@ fn apply_operation(projection: &mut Projection, op: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Undo only touched rows; a bad batch never leaks half its operations. Arc
-/// snapshots avoid copying unrelated history or cloning a row per operation.
+/// Undo only touched rows; a bad batch never leaks half its operations.
+/// Pure `text-append` batches mutate in place (Arc refcount stays 1, avoiding
+/// O(N^2) deep clones of multi-MB messages) and roll back by truncating bytes.
 fn apply_batch(projection: &mut Projection, operations: &[Value]) -> Result<HashSet<String>> {
     let mut touched = HashSet::new();
     let mut turn_ids = HashSet::new();
     let mut removes = false;
+    let mut all_text_appends = !operations.is_empty();
     for op in operations {
         validate_operation(op)?;
-        match string(op, "kind")? {
+        let kind = string(op, "kind")?;
+        if kind != "text-append" {
+            all_text_appends = false;
+        }
+        match kind {
             "message-create" => {
                 touched.insert(string(&op["message"], "id")?.to_owned());
             }
@@ -476,6 +694,21 @@ fn apply_batch(projection: &mut Projection, operations: &[Value]) -> Result<Hash
             }
         }
     }
+    if all_text_appends {
+        let mut undo_log = Vec::with_capacity(operations.len());
+        for op in operations {
+            match apply_text_append(projection, op) {
+                Ok(undo) => undo_log.push(undo),
+                Err(error) => {
+                    for undo in undo_log.into_iter().rev() {
+                        rollback_text_append(projection, undo);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        return Ok(touched);
+    }
     let before: Vec<_> = touched
         .iter()
         .map(|id| (id.clone(), projection.messages.get(id).cloned()))
@@ -489,6 +722,7 @@ fn apply_batch(projection: &mut Projection, operations: &[Value]) -> Result<Hash
     for op in operations {
         if let Err(error) = apply_operation(projection, op) {
             for (id, message) in before {
+                projection.invalidate_utf16_cache(&id);
                 match message {
                     Some(m) => {
                         projection.messages.insert(id, m);
@@ -634,6 +868,78 @@ impl Transcript {
             .map_err(|e| e.to_string())?;
         self.read_tail(&mut reader).map(Some)
     }
+
+    /// Produce a persisted multi-anchor fingerprint for this committed prefix.
+    pub fn signature(&self) -> TranscriptSignature {
+        TranscriptSignature {
+            generation: self.generation.clone(),
+            revision: self.revision,
+            valid_bytes: self.valid_bytes,
+            header_hash: sha256_hex(self.header_line.as_bytes()),
+            last_line_start: self.last_line_start,
+            last_line_hash: sha256_hex(self.last_line.as_bytes()),
+        }
+    }
+
+    /// Estimate the in-memory footprint of the folded projection instead of
+    /// using the raw JSONL byte size (`valid_bytes`), which can be 10x larger
+    /// than the folded messages because of streaming `text-append` envelopes.
+    pub fn estimated_memory_bytes(&self) -> u64 {
+        let mut total = (self.header_line.len() + self.last_line.len()) as u64;
+        for (id, msg) in &self.projection.messages {
+            total = total.saturating_add(id.len() as u64 + estimate_json_bytes(msg));
+        }
+        total
+    }
+}
+
+fn estimate_json_bytes(value: &Value) -> u64 {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => 16,
+        Value::String(s) => 24 + s.len() as u64,
+        Value::Array(items) => {
+            24 + items
+                .iter()
+                .fold(0u64, |acc, item| acc.saturating_add(estimate_json_bytes(item)))
+        }
+        Value::Object(map) => {
+            48 + map.iter().fold(0u64, |acc, (k, v)| {
+                acc.saturating_add(24 + k.len() as u64 + estimate_json_bytes(v))
+            })
+        }
+    }
+}
+
+/// Fast O(1)-IO verification that an on-disk V2 file still matches a persisted
+/// `TranscriptSignature`: exact file size, header line SHA-256, and last
+/// committed line offset + SHA-256. Never trusts filesystem `mtime`.
+pub fn verify_file_signature(file: &mut File, signature: &TranscriptSignature) -> Result<bool> {
+    let file_len = file.metadata().map_err(|e| e.to_string())?.len();
+    if file_len != signature.valid_bytes || signature.last_line_start >= signature.valid_bytes {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(&mut *file);
+    let Line::Complete(header_line) = read_line(&mut reader)? else {
+        return Ok(false);
+    };
+    if sha256_hex(header_line.as_bytes()) != signature.header_hash {
+        return Ok(false);
+    }
+    reader
+        .seek(SeekFrom::Start(signature.last_line_start))
+        .map_err(|e| e.to_string())?;
+    let Line::Complete(last_line) = read_line(&mut reader)? else {
+        return Ok(false);
+    };
+    let expected_end = signature
+        .last_line_start
+        .saturating_add(last_line.len() as u64)
+        .saturating_add(1);
+    if expected_end != signature.valid_bytes {
+        return Ok(false);
+    }
+    Ok(sha256_hex(last_line.as_bytes()) == signature.last_line_hash)
 }
 
 fn json_truthy(value: &Value) -> bool {
@@ -804,5 +1110,133 @@ mod tests {
             .extend_file(&mut File::open(&path).unwrap())
             .unwrap()
             .is_none());
+    }
+
+    fn make_batch_line(revision: u64, operations: Value) -> String {
+        let body = json!({
+            "id": format!("b-{revision}"),
+            "mode": "delta",
+            "fromRevision": revision,
+            "revision": revision,
+            "operations": operations,
+        })
+        .to_string();
+        format!(
+            "{{\"batch\":{body},\"checksum\":\"{:x}\"}}\n",
+            Sha256::digest(body.as_bytes())
+        )
+    }
+
+    #[test]
+    fn streaming_text_appends_preserve_utf16_cache_and_rollback_atomically() {
+        let header = json!({
+            "kind": "session-transcript",
+            "version": 2,
+            "sessionId": "stream-session",
+            "generation": "g1",
+            "baseRevision": 0,
+            "baseline": false
+        });
+        let mut wire = format!("{header}\n");
+        wire.push_str(&make_batch_line(
+            1,
+            json!([{
+                "kind": "message-create",
+                "message": {
+                    "id": "m1",
+                    "role": "assistant",
+                    "timestamp": "2026-12-12T00:00:00Z",
+                    "content": [{"id": "b1", "type": "text", "text": ""}]
+                }
+            }]),
+        ));
+        let mut expected = String::new();
+        let mut utf16_offset: u64 = 0;
+        let chunks = ["你好", "🚀", "world!", "流畅度100x"];
+        for i in 0..200u64 {
+            let chunk = chunks[(i as usize) % chunks.len()];
+            wire.push_str(&make_batch_line(
+                i + 2,
+                json!([{
+                    "kind": "text-append",
+                    "messageId": "m1",
+                    "blockId": "b1",
+                    "field": "text",
+                    "offset": utf16_offset,
+                    "text": chunk
+                }]),
+            ));
+            expected.push_str(chunk);
+            utf16_offset += chunk.encode_utf16().count() as u64;
+        }
+        // Append a malformed multi-op text-append batch: first op succeeds,
+        // second op has a wrong offset -> entire batch must roll back cleanly.
+        wire.push_str(&make_batch_line(
+            202,
+            json!([
+                {
+                    "kind": "text-append",
+                    "messageId": "m1",
+                    "blockId": "b1",
+                    "field": "text",
+                    "offset": utf16_offset,
+                    "text": "SHOULD_ROLL_BACK"
+                },
+                {
+                    "kind": "text-append",
+                    "messageId": "m1",
+                    "blockId": "b1",
+                    "field": "text",
+                    "offset": 999_999,
+                    "text": "BAD"
+                }
+            ]),
+        ));
+
+        let transcript = read_transcript(wire.as_bytes(), "stream-session").unwrap();
+        assert_eq!(transcript.tail, Tail::Invalid);
+        assert_eq!(transcript.revision, 201);
+        assert_eq!(
+            transcript.projection.messages["m1"]["content"][0]["text"].as_str(),
+            Some(expected.as_str())
+        );
+        // Folded memory estimate should be much smaller than the raw streaming wire size.
+        assert!(transcript.estimated_memory_bytes() < transcript.valid_bytes);
+    }
+
+    #[test]
+    fn verify_file_signature_rejects_same_size_replacement_and_appends() {
+        let cases = fixtures();
+        let wire = cases["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "utf16-offset")
+            .unwrap()["wire"]
+            .as_str()
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sig-session.jsonl");
+        std::fs::write(&path, wire).unwrap();
+
+        let transcript = read_file(&path, "fixture-session").unwrap();
+        let sig = transcript.signature();
+        assert!(verify_file_signature(&mut File::open(&path).unwrap(), &sig).unwrap());
+
+        // Same-size header replacement must fail.
+        std::fs::write(&path, wire.replace("\"g1\"", "\"g2\"")).unwrap();
+        assert!(!verify_file_signature(&mut File::open(&path).unwrap(), &sig).unwrap());
+
+        // Same-size last-line replacement must fail.
+        std::fs::write(&path, wire.replace("\"b2\"", "\"xx\"")).unwrap();
+        assert!(!verify_file_signature(&mut File::open(&path).unwrap(), &sig).unwrap());
+
+        // Trailing bytes (append) must fail.
+        std::fs::write(&path, format!("{wire}\n")).unwrap();
+        assert!(!verify_file_signature(&mut File::open(&path).unwrap(), &sig).unwrap());
+
+        // Truncated file must fail.
+        std::fs::write(&path, &wire[..wire.len() - 5]).unwrap();
+        assert!(!verify_file_signature(&mut File::open(&path).unwrap(), &sig).unwrap());
     }
 }

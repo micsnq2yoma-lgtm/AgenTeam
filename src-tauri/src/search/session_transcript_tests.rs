@@ -257,3 +257,79 @@ fn v2_startup_reconciles_offline_changes_and_invalid_files_never_use_legacy() {
     assert_eq!(index.search("legacyunique", 10).unwrap().total_count, 0);
     assert_eq!(index.search("versionedunique", 10).unwrap().total_count, 0);
 }
+
+#[test]
+fn v2_clean_restart_skips_unchanged_sessions_via_persisted_signature() {
+    let (dir, index, _) = setup();
+    let sessions = dir.path().join("sessions");
+    let sig_path = dir.path().join("index/v2_sigs/first.json");
+    assert!(sig_path.exists(), "V2 persisted signature must be written after commit");
+    drop(index);
+
+    // Clean restart: warm in-memory transcript cache is empty, but persisted
+    // signatures match the unchanged files so no commit or cold fold occurs.
+    let reopened = SessionIndex::new(dir.path().join("index"), dir.path().to_path_buf()).unwrap();
+    let ids = ["first".to_string(), "second".to_string()];
+    let outcome = reopened.apply_session_batch(&[], &ids, &sessions).unwrap();
+    assert!(
+        !outcome.committed,
+        "unchanged V2 sessions must skip rebuild/commit on clean restart"
+    );
+    assert!(outcome.errors.is_empty());
+    assert_eq!(reopened.search("originalunique", 10).unwrap().total_count, 2);
+}
+
+#[test]
+fn v2_clean_restart_rebuilds_on_title_change_and_keeps_conjunction_search_exact() {
+    let (dir, index, mut metadata) = setup();
+    drop(index);
+
+    // Change title offline before restart; persisted title_hash mismatches.
+    metadata[0]["title"] = json!("brandnewtitle");
+    fs::write(
+        dir.path().join("sessions.json"),
+        serde_json::to_vec(&metadata).unwrap(),
+    )
+    .unwrap();
+
+    let reopened = SessionIndex::new(dir.path().join("index"), dir.path().to_path_buf()).unwrap();
+    reopened.index_all_sessions(dir.path()).unwrap();
+
+    // Old title must not ghost-match, and title+body AND query must match the
+    // message document (proving all message docs were rewritten with new title).
+    assert_eq!(reopened.search("firsttitle", 10).unwrap().total_count, 0);
+    let combined = reopened
+        .search("brandnewtitle originalunique", 10)
+        .unwrap();
+    assert_eq!(combined.total_count, 1);
+    assert_eq!(combined.hits[0].session_id, "first");
+}
+
+#[test]
+fn v2_clean_restart_recovers_from_corrupt_signature_and_same_size_replacement() {
+    let (dir, index, _) = setup();
+    let sessions = dir.path().join("sessions");
+    let second_path = dir.path().join("sessions-v2/second.jsonl");
+    let original_second = fs::read_to_string(&second_path).unwrap();
+    drop(index);
+
+    // Corrupt first's signature file and do a same-size replacement on second.
+    fs::write(dir.path().join("index/v2_sigs/first.json"), "{corrupt").unwrap();
+    let replaced_second = initial("second", "g2", "replacedsecond");
+    assert_eq!(replaced_second.len(), original_second.len());
+    fs::write(&second_path, replaced_second).unwrap();
+
+    let reopened = SessionIndex::new(dir.path().join("index"), dir.path().to_path_buf()).unwrap();
+    let outcome = reopened
+        .apply_session_batch(&[], &["first".to_string(), "second".to_string()], &sessions)
+        .unwrap();
+    assert!(outcome.committed);
+    assert!(outcome.errors.is_empty());
+
+    let orig_hits = reopened.search("originalunique", 10).unwrap();
+    assert_eq!(orig_hits.total_count, 1);
+    assert_eq!(orig_hits.hits[0].session_id, "first");
+    let replaced_hits = reopened.search("replacedsecond", 10).unwrap();
+    assert_eq!(replaced_hits.total_count, 1);
+    assert_eq!(replaced_hits.hits[0].session_id, "second");
+}

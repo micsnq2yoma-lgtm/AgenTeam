@@ -1,5 +1,7 @@
 //! Session index — reads sessions.json + JSONL files, builds/queries Tantivy index.
 
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -40,15 +42,30 @@ struct ReindexTarget<'a> {
     sessions_dir: &'a Path,
 }
 
+/// Persisted V2 index signature stored at `<index_dir>/v2_sigs/<sessionId>.json`.
+/// Survives host restarts so unchanged V2 transcripts skip cold folding in O(1) IO.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct V2IndexedSignature {
+    schema_version: u32,
+    transcript: session_transcript::TranscriptSignature,
+    title_hash: String,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 /// Work produced by a batch that only becomes visible after the single
-/// end-of-batch commit succeeds. Staging both the fold cursors and the legacy
-/// byte offsets here is what makes "one commit per watcher batch" safe: a
-/// failed commit drops them, so the next pass re-reads from authoritative
-/// files instead of trusting state the index never accepted.
+/// end-of-batch commit succeeds. Staging both the fold cursors, V2 persisted
+/// signatures, and the legacy byte offsets here is what makes "one commit per
+/// watcher batch" safe: a failed commit drops them, so the next pass re-reads
+/// from authoritative files instead of trusting state the index never accepted.
 #[derive(Default)]
 struct BatchStaging {
     transcripts: Vec<(String, Transcript)>,
     offsets: Vec<(String, u64)>,
+    v2_signatures: Vec<(String, V2IndexedSignature)>,
 }
 
 /// Result counters for one reindex/delete batch.
@@ -85,8 +102,9 @@ struct SessionIndexState {
     index_dir: PathBuf,
     /// Disposable fold cursors, never persisted without their projection. Keep
     /// a bounded working set of recently indexed sessions (see
-    /// `TRANSCRIPT_CACHE_MAX_SESSIONS`) under an aggregate byte budget.
-    transcripts: StdMutex<VecDeque<(String, Transcript)>>,
+    /// `TRANSCRIPT_CACHE_MAX_SESSIONS`) under an aggregate estimated-memory
+    /// budget `(session_id, transcript, estimated_memory_bytes)`.
+    transcripts: StdMutex<VecDeque<(String, Transcript, u64)>>,
 }
 
 impl SessionIndex {
@@ -363,6 +381,33 @@ impl SessionIndexState {
         let _ = fs::remove_file(&path);
     }
 
+    fn v2_signature_path(&self, session_id: &str) -> PathBuf {
+        self.index_dir
+            .join("v2_sigs")
+            .join(format!("{}.json", session_id))
+    }
+
+    fn read_v2_signature(&self, session_id: &str) -> Option<V2IndexedSignature> {
+        let path = self.v2_signature_path(session_id);
+        let text = fs::read_to_string(&path).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    fn write_v2_signature(&self, session_id: &str, signature: &V2IndexedSignature) {
+        let dir = self.index_dir.join("v2_sigs");
+        if fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let path = dir.join(format!("{}.json", session_id));
+        if let Ok(bytes) = serde_json::to_vec(signature) {
+            let _ = fs::write(&path, bytes);
+        }
+    }
+
+    fn drop_v2_signature(&self, session_id: &str) {
+        let _ = fs::remove_file(self.v2_signature_path(session_id));
+    }
+
     /// Index all sessions from disk. Returns the number of sessions indexed.
     pub fn index_all_sessions(&self, data_dir: &Path) -> Result<usize, String> {
         let sessions_file = data_dir.join("sessions.json");
@@ -579,9 +624,12 @@ impl SessionIndexState {
                 .reload()
                 .map_err(|e| tantivy_error("reload session index batch", e))?;
             commit_ms = elapsed_ms(commit_started);
-            // Only a committed index owns the staged offsets and cursors.
+            // Only a committed index owns the staged offsets, V2 signatures, and cursors.
             for (session_id, offset) in staging.offsets.drain(..) {
                 self.write_session_offset(&session_id, offset);
+            }
+            for (session_id, signature) in staging.v2_signatures.drain(..) {
+                self.write_v2_signature(&session_id, &signature);
             }
             outcome.committed = true;
         }
@@ -616,7 +664,7 @@ impl SessionIndexState {
     fn reindex_into(
         &self,
         writer: &mut IndexWriter,
-        cursors: &mut VecDeque<(String, Transcript)>,
+        cursors: &mut VecDeque<(String, Transcript, u64)>,
         staging: &mut BatchStaging,
         session_id: &str,
         target: ReindexTarget<'_>,
@@ -711,55 +759,92 @@ impl SessionIndexState {
     fn delete_into(
         &self,
         writer: &mut IndexWriter,
-        cursors: &mut VecDeque<(String, Transcript)>,
+        cursors: &mut VecDeque<(String, Transcript, u64)>,
         session_id: &str,
     ) -> Result<bool, String> {
-        cursors.retain(|(id, _)| id != session_id);
+        cursors.retain(|(id, _, _)| id != session_id);
         writer.delete_term(Term::from_field_text(self.fields.session_id, session_id));
         self.drop_session_offset(session_id);
+        self.drop_v2_signature(session_id);
         Ok(true)
     }
 
     /// V2 projection fold inside the batch transaction.
     ///
-    /// The dual-anchor `extend_file` cursor is preserved exactly: it refuses a
-    /// cached prefix whenever the header or last applied line changed, which
-    /// is what keeps truncation, compaction and generation replacement from
-    /// ever leaking stale search results. The only change here is that
-    /// commits/reloads are deferred to the batch boundary.
+    /// Uses two safe fast paths before cold-folding the transcript:
+    /// 1. Warm in-memory dual-anchor cursor (`extend_file`) for live appends.
+    /// 2. Persisted multi-anchor signature (`header_hash + last_line_hash +
+    ///    valid_bytes + title_hash`) so clean host restarts skip unchanged
+    ///    sessions in O(1) IO without trusting filesystem `mtime`.
     fn reindex_v2_into(
         &self,
         writer: &mut IndexWriter,
-        cursors: &mut VecDeque<(String, Transcript)>,
+        cursors: &mut VecDeque<(String, Transcript, u64)>,
         staging: &mut BatchStaging,
         session_id: &str,
         target: ReindexTarget<'_>,
         meta: &serde_json::Value,
     ) -> Result<bool, String> {
         let started = trace_start();
+        let title = meta["title"].as_str().unwrap_or("New Chat");
+        let title_hash = sha256_hex(title.as_bytes());
         let cached = take_cached_transcript(cursors, session_id);
         let path = target
             .data_dir
             .join("sessions-v2")
             .join(format!("{session_id}.jsonl"));
-        let read = (|| {
+
+        let mut cold_reason: Option<&'static str> = None;
+        let read = (|| -> Result<Option<(Transcript, Option<HashSet<String>>)>, String> {
             let mut file = File::open(&path).map_err(|e| format!("Open V2 transcript: {e}"))?;
             if let Some((_, mut transcript)) = cached {
                 if let Some(touched) = transcript.extend_file(&mut file)? {
-                    return Ok((transcript, Some(touched)));
+                    return Ok(Some((transcript, Some(touched))));
                 }
+                cold_reason = Some("replacement");
+            } else if let Some(persisted) = self
+                .read_v2_signature(session_id)
+                .filter(|sig| sig.schema_version == SCHEMA_VERSION)
+            {
+                let indexed_title_matches =
+                    self.indexed_title_for_session(session_id).as_deref() == Some(title);
+                if persisted.title_hash == title_hash
+                    && indexed_title_matches
+                    && session_transcript::verify_file_signature(&mut file, &persisted.transcript)
+                        .unwrap_or(false)
+                {
+                    emit_perf_trace(
+                        PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_v2")
+                            .duration_ms(elapsed_ms(started))
+                            .session_id(Some(session_id))
+                            .size_bytes(persisted.transcript.valid_bytes)
+                            .status("skipped")
+                            .detail("reason", "persisted_signature_match")
+                            .detail("revision", persisted.transcript.revision),
+                    );
+                    return Ok(None);
+                }
+                cold_reason = Some(if persisted.title_hash != title_hash {
+                    "title_change"
+                } else {
+                    "signature_mismatch"
+                });
+            } else {
+                cold_reason = Some("startup_or_cold");
             }
             file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
             session_transcript::read_transcript(file, session_id)
-                .map(|transcript| (transcript, None))
+                .map(|transcript| Some((transcript, None)))
         })();
         let (transcript, mut changed) = match read {
-            Ok(value) => value,
+            Ok(Some(value)) => value,
+            Ok(None) => return Ok(false),
             Err(error) => {
                 // A different/invalid current file has no authority to retain
                 // the previous generation's search results. Never repair it;
                 // the queued delete is committed by the batch boundary.
                 writer.delete_term(Term::from_field_text(self.fields.session_id, session_id));
+                self.drop_v2_signature(session_id);
                 emit_perf_trace(
                     PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_v2")
                         .duration_ms(elapsed_ms(started))
@@ -770,12 +855,14 @@ impl SessionIndexState {
                 return Err(error);
             }
         };
-        let title = meta["title"].as_str().unwrap_or("New Chat");
         let title_changed = self.indexed_title_for_session(session_id).as_deref() != Some(title);
         if title_changed {
-            // Title is an indexed field on message documents too. Reuse the
-            // existing projection for this uncommon metadata-only change.
+            // Title is an indexed field on message documents too (boost 3.0 +
+            // AND query semantics). Reuse the existing projection for this
+            // metadata change and rewrite all session docs so old titles never
+            // ghost-match and title+body queries keep working.
             changed = None;
+            cold_reason = Some("title_change");
         }
         // No appended/updated messages and no title drift: skip the title
         // upsert and, critically, the expensive `commit()` + `reload()`.
@@ -793,6 +880,11 @@ impl SessionIndexState {
             return Ok(false);
         }
         let full = changed.is_none();
+        let full_reason = if full {
+            cold_reason.unwrap_or("startup_or_cold")
+        } else {
+            "none"
+        };
         if full {
             writer.delete_term(Term::from_field_text(self.fields.session_id, session_id));
         }
@@ -812,7 +904,15 @@ impl SessionIndexState {
         let bytes = transcript.valid_bytes;
         let revision = transcript.revision;
         let tail = format!("{:?}", transcript.tail);
-        // Staged, not installed: only a committed index owns the new cursor.
+        let signature = V2IndexedSignature {
+            schema_version: SCHEMA_VERSION,
+            transcript: transcript.signature(),
+            title_hash,
+        };
+        // Staged, not installed: only a committed index owns the new cursor & signature.
+        staging
+            .v2_signatures
+            .push((session_id.to_owned(), signature));
         staging
             .transcripts
             .push((session_id.to_owned(), transcript));
@@ -824,6 +924,7 @@ impl SessionIndexState {
                 .size_bytes(bytes)
                 .status("ok")
                 .detail("full", full)
+                .detail("full_reason", full_reason)
                 .detail("revision", revision)
                 .detail("tail", tail),
         );
@@ -1091,7 +1192,7 @@ impl SessionIndexState {
         self.transcripts
             .lock()
             .map_err(|e| e.to_string())?
-            .retain(|(id, _)| id != session_id);
+            .retain(|(id, _, _)| id != session_id);
         writer.delete_term(term);
         writer
             .commit()
@@ -1100,9 +1201,10 @@ impl SessionIndexState {
         self.reader
             .reload()
             .map_err(|e| tantivy_error("reload failed", e))?;
-        // Pattern 3 §D.4 — drop the offset sidecar so a re-created session
-        // with the same id starts indexing from byte 0.
+        // Pattern 3 §D.4 — drop the offset & V2 signature sidecars so a
+        // re-created session with the same id starts indexing from byte 0.
         self.drop_session_offset(session_id);
+        self.drop_v2_signature(session_id);
         Ok(())
     }
 
@@ -1151,35 +1253,34 @@ impl SessionIndexState {
 /// Move a session's warm fold cursor out of the cache so the caller owns it
 /// for the duration of one reindex pass.
 fn take_cached_transcript(
-    cursors: &mut VecDeque<(String, Transcript)>,
+    cursors: &mut VecDeque<(String, Transcript, u64)>,
     session_id: &str,
 ) -> Option<(String, Transcript)> {
     cursors
         .iter()
-        .position(|(id, _)| id == session_id)
+        .position(|(id, _, _)| id == session_id)
         .and_then(|index| cursors.remove(index))
+        .map(|(id, transcript, _)| (id, transcript))
 }
 
-/// Install a cursor that the batch just committed. Eviction is always safe:
-/// a missing cursor only forces a cold fold from the authoritative file.
+/// Install a cursor that the batch just committed. Uses the folded projection's
+/// estimated memory footprint (not raw JSONL `valid_bytes`) so large streaming
+/// sessions do not thrash the 128 MiB cache, and always retains at least the
+/// hottest active session even if it exceeds the aggregate budget on its own.
 fn cache_transcript(
-    cursors: &mut VecDeque<(String, Transcript)>,
+    cursors: &mut VecDeque<(String, Transcript, u64)>,
     session_id: &str,
     transcript: Transcript,
 ) {
-    let bytes = transcript.valid_bytes;
-    if bytes > TRANSCRIPT_CACHE_BYTES {
-        return;
-    }
-    while cursors.len() >= TRANSCRIPT_CACHE_MAX_SESSIONS
-        || cursors.iter().map(|(_, t)| t.valid_bytes).sum::<u64>() + bytes
-            > TRANSCRIPT_CACHE_BYTES
+    let mem_bytes = transcript.estimated_memory_bytes();
+    while !cursors.is_empty()
+        && (cursors.len() >= TRANSCRIPT_CACHE_MAX_SESSIONS
+            || cursors.iter().map(|(_, _, b)| *b).sum::<u64>().saturating_add(mem_bytes)
+                > TRANSCRIPT_CACHE_BYTES)
     {
-        if cursors.pop_front().is_none() {
-            return;
-        }
+        cursors.pop_front();
     }
-    cursors.push_back((session_id.to_owned(), transcript));
+    cursors.push_back((session_id.to_owned(), transcript, mem_bytes));
 }
 
 fn delete_message(
