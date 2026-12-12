@@ -149,36 +149,53 @@ test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphol
 
   // release.yml: isolated macos_arm64 -> publish_macos_r2 channel, never blocks Windows publish_r2
   const buildMacosScript = await readFile(join(repoRoot, 'build_macos.sh'), 'utf8');
+  const extractWorkflowStep = (workflowText, stepName) => {
+    const marker = `      - name: ${stepName}`;
+    const start = workflowText.indexOf(marker);
+    assert.notEqual(start, -1, `missing workflow step: ${stepName}`);
+    const rest = workflowText.slice(start + marker.length);
+    const nextStep = rest.search(/\r?\n {6}- (?:name:|uses:)|\r?\n {2}[a-z0-9_-]+:/i);
+    return nextStep === -1 ? workflowText.slice(start) : workflowText.slice(start, start + marker.length + nextStep);
+  };
+
   assert.doesNotMatch(releaseWorkflow, /self-hosted/i);
+  assert.match(
+    releaseWorkflow,
+    /publish_macos_r2:\r?\n(?:\s+[^\r\n]+\r?\n){0,4}\s+type:\s*boolean\r?\n(?:\s+[^\r\n]+\r?\n){0,3}\s+default:\s*false/,
+  );
   assert.match(
     releaseWorkflow,
     /macos_arm64:\s*\r?\n\s*if:\s*github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && \(github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_macos_r2 == true\)\)\s*\r?\n\s*runs-on:\s*macos-26\s*\r?\n\s*environment:\s*agenteam-signing/,
   );
-  assert.match(releaseWorkflow, /signing_ready=false/);
-  assert.match(
-    releaseWorkflow,
-    /Check Apple Developer ID and Notary secrets[\s\S]*TAURI_SIGNING_PRIVATE_KEY:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY\s*\}\}/,
-  );
+  const signingGateStep = extractWorkflowStep(releaseWorkflow, 'Check Apple Developer ID and Notary secrets');
+  assert.match(signingGateStep, /id:\s*signing_gate/);
+  assert.match(signingGateStep, /signing_ready=false/);
+  assert.match(signingGateStep, /TAURI_SIGNING_PRIVATE_KEY:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY\s*\}\}/);
+  assert.match(signingGateStep, /\[ -n "\$\{TAURI_SIGNING_PRIVATE_KEY:-\}" \]/);
+
   // macOS runners use BSD base64 (-D), never GNU --decode
   const managedCodexWorkflow = await readFile(join(repoRoot, '.github/workflows/publish-managed-codex.yml'), 'utf8');
   assert.doesNotMatch(releaseWorkflow, /base64\s+--decode/);
   assert.doesNotMatch(managedCodexWorkflow, /base64\s+--decode/);
-  assert.match(releaseWorkflow, /APPLE_CERTIFICATE_BASE64[\s\S]*base64\s+-D\s*>\s*"\$CERT_PATH"/);
-  assert.match(releaseWorkflow, /APPLE_API_KEY_BASE64[\s\S]*base64\s+-D\s*>\s*"\$API_KEY_PATH"/);
-  assert.match(managedCodexWorkflow, /APPLE_CERTIFICATE_BASE64[\s\S]*base64\s+-D\s*>\s*"\$CERT_PATH"/);
+  const keychainStep = extractWorkflowStep(releaseWorkflow, 'Import Apple Developer ID certificate and API key into ephemeral keychain');
+  assert.match(keychainStep, /printf '%s' "\$APPLE_CERTIFICATE_BASE64" \| base64 -D > "\$CERT_PATH"/);
+  assert.match(keychainStep, /printf '%s' "\$APPLE_API_KEY_BASE64" \| base64 -D > "\$API_KEY_PATH"/);
+  assert.match(managedCodexWorkflow, /printf '%s' "\$APPLE_CERTIFICATE_BASE64" \| base64 -D > "\$CERT_PATH"/);
+
   // Signed macOS Tauri build step must supply TAURI_SIGNING_PRIVATE_KEY(+PASSWORD) for createUpdaterArtifacts: true
-  assert.match(
-    releaseWorkflow,
-    /Build, sign, and notarize AgenTeam\.app \(aarch64\)[\s\S]*TAURI_SIGNING_PRIVATE_KEY:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY\s*\}\}[\s\S]*TAURI_SIGNING_PRIVATE_KEY_PASSWORD:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY_PASSWORD\s*\}\}[\s\S]*\.\/build_macos\.sh --ci --target aarch64-apple-darwin(?!\s+--allow-missing-updater-key)/,
-  );
+  const signedBuildStep = extractWorkflowStep(releaseWorkflow, 'Build, sign, and notarize AgenTeam.app (aarch64)');
+  assert.match(signedBuildStep, /TAURI_SIGNING_PRIVATE_KEY:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY\s*\}\}/);
+  assert.match(signedBuildStep, /TAURI_SIGNING_PRIVATE_KEY_PASSWORD:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY_PASSWORD\s*\}\}/);
+  assert.match(signedBuildStep, /\.\/build_macos\.sh --ci --target aarch64-apple-darwin(?:\r?\n|$)/);
+  assert.doesNotMatch(signedBuildStep, /--allow-missing-updater-key/);
+
   // Unsigned and --allow-missing-updater-key paths must disable createUpdaterArtifacts so Tauri CLI 2.11+ never hard-fails without a key
+  const unsignedFnMatch = buildMacosScript.match(/build_unsigned_target\(\)\s*\{[\s\S]{0,400}?\r?\n\}/);
+  assert.ok(unsignedFnMatch, 'build_unsigned_target() function must exist in build_macos.sh');
+  assert.match(unsignedFnMatch[0], /"createUpdaterArtifacts":false/);
   assert.match(
     buildMacosScript,
-    /build_unsigned_target\(\)\s*\{[\s\S]*"createUpdaterArtifacts":false/,
-  );
-  assert.match(
-    buildMacosScript,
-    /ALLOW_MISSING_UPDATER_KEY[\s\S]*TAURI_SIGNING_PRIVATE_KEY[\s\S]*"createUpdaterArtifacts":false/,
+    /if \[ "\$ALLOW_MISSING_UPDATER_KEY" = true \] && \[ -z "\$\{TAURI_SIGNING_PRIVATE_KEY:-\}" \]; then\r?\n\s+BUILD_ASSETS_CONFIG='[^']*"createUpdaterArtifacts":false[^']*'\r?\nelse\r?\n\s+BUILD_ASSETS_CONFIG='[^']*'\r?\nfi/,
   );
   assert.match(releaseWorkflow, /security set-key-partition-list -S apple-tool:,apple:,codesign:/);
   assert.match(releaseWorkflow, /COPYFILE_DISABLE=1 tar -C "\$\{BUNDLE_DIR\}\/macos" -czf "\$TAR_PATH" "AgenTeam\.app"/);
