@@ -32,23 +32,21 @@ export interface FloatingAssistantProps {
   onNavigateToProviders?: () => void;
 }
 
-/**
- * Global right-edge floating AI Assistant (Z4 card geometry + official AgenTeam logo).
- *
- * Uses the repository's canonical `agenteam-mark.svg` inside a 48x48 rounded card
- * with a subtle 6px warm-accent indicator dot. Clicking opens a floating composer
- * popover on the right edge that reuses the full helper capabilities (session
- * history, image attachments, keyboard shortcuts, and HelperModelPicker including
- * Antigravity CLI models).
- */
-export function FloatingAssistant({ onNavigateToProviders }: FloatingAssistantProps) {
+interface FloatingAssistantPanelProps {
+  onClose: () => void;
+  onNavigateToProviders?: () => void;
+}
+
+function FloatingAssistantPanel({
+  onClose,
+  onNavigateToProviders,
+}: FloatingAssistantPanelProps) {
   const { t } = useTranslation('settings');
   const { providers, apiKeys, providerVerifyStatus, projects } = useConfigData();
   const { addProject, patchProject } = useConfigActions();
   const helperDefaults = useHelperAgentModelDefaults();
   const { openPreview } = useImagePreview();
 
-  const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -63,6 +61,10 @@ export function FloatingAssistant({ onNavigateToProviders }: FloatingAssistantPr
   const sendingRef = useRef(false);
   const mountedRef = useRef(true);
   const sendingTimerRef = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => () => {
     mountedRef.current = false;
@@ -73,7 +75,7 @@ export function FloatingAssistant({ onNavigateToProviders }: FloatingAssistantPr
   }, []);
 
   useEffect(() => {
-    if (!open || appVersion) return;
+    textareaRef.current?.focus();
     if (!isTauriEnvironment()) {
       setAppVersion('dev');
       return;
@@ -85,32 +87,23 @@ export function FloatingAssistant({ onNavigateToProviders }: FloatingAssistantPr
       .catch(() => {
         if (mountedRef.current) setAppVersion('unknown');
       });
-  }, [open, appVersion]);
+  }, []);
 
   useEffect(() => {
-    if (open) {
-      textareaRef.current?.focus();
-    } else {
-      setShowHistory(false);
-    }
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
       if (isImeComposingEvent(e)) return;
       if (e.key === 'Escape' && !pickerOpenRef.current && !showHistory) {
-        setOpen(false);
+        onCloseRef.current();
       }
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
-  }, [open, showHistory]);
+  }, [showHistory]);
 
   const runtimeDetection = useRuntimeDetections();
   const antigravityCatalog = useAntigravityCatalog({
     detection: runtimeDetection.detections.antigravity,
-    enabled: open && runtimeDetection.detections.antigravity.installed,
+    enabled: runtimeDetection.detections.antigravity.installed,
     onRedetect: runtimeDetection.retry,
   });
 
@@ -184,7 +177,7 @@ export function FloatingAssistant({ onNavigateToProviders }: FloatingAssistantPr
   const handleSelectHistorySession = useCallback(
     (sessionId: string) => {
       setShowHistory(false);
-      setOpen(false);
+      onCloseRef.current();
       dispatchHelperRequest({
         description: '',
         appVersion: appVersion || 'dev',
@@ -215,7 +208,7 @@ export function FloatingAssistant({ onNavigateToProviders }: FloatingAssistantPr
     });
     setText('');
     clearImages();
-    setOpen(false);
+    onCloseRef.current();
     if (sendingTimerRef.current !== null) window.clearTimeout(sendingTimerRef.current);
     sendingTimerRef.current = window.setTimeout(() => {
       sendingTimerRef.current = null;
@@ -238,203 +231,219 @@ export function FloatingAssistant({ onNavigateToProviders }: FloatingAssistantPr
   }, [hasContent, hasValidModel, isMac, sendShortcut, t]);
 
   return (
-    <>
-      {!open && (
-        <button
-          type="button"
-          data-floating-assistant-trigger
-          aria-label={t('helper.title')}
-          title={t('helper.title')}
-          onClick={() => setOpen(true)}
-          className="fixed bottom-24 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-[14px] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-[var(--line-strong)] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-border)]"
-        >
-          <span
-            aria-hidden="true"
-            className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--paper-elevated)]"
-          />
+    <section
+      role="dialog"
+      aria-label={t('helper.title')}
+      data-floating-assistant-panel
+      className="fixed bottom-20 right-4 z-40 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--radius-xl)] border border-[var(--line-strong)] bg-[var(--paper-elevated)] shadow-xl"
+    >
+      {/* Minimal header */}
+      <div className="flex items-center justify-between border-b border-[var(--line)] px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
           <img
             src={agenteamMark}
             alt=""
             aria-hidden="true"
             draggable={false}
-            className="h-6 w-6 object-contain"
+            className="h-5 w-5 object-contain"
           />
-        </button>
-      )}
-
-      {open && (
-        <section
-          role="dialog"
-          aria-label={t('helper.title')}
-          data-floating-assistant-panel
-          className="fixed bottom-20 right-4 z-40 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[var(--radius-xl)] border border-[var(--line-strong)] bg-[var(--paper-elevated)] shadow-xl"
-        >
-          {/* Minimal header */}
-          <div className="flex items-center justify-between border-b border-[var(--line)] px-3.5 py-2.5">
-            <div className="flex items-center gap-2">
-              <img
-                src={agenteamMark}
-                alt=""
-                aria-hidden="true"
-                draggable={false}
-                className="h-5 w-5 object-contain"
-              />
-              <span className="text-sm font-semibold text-[var(--ink)]">
-                {t('helper.title')}
-              </span>
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                ref={historyBtnRef}
-                type="button"
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={handleHistoryClick}
-                aria-label={t('helper.history')}
-                title={t('helper.history')}
-                className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors ${
-                  showHistory
-                    ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                    : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
-                }`}
-              >
-                <HistoryIcon className="h-3.5 w-3.5 shrink-0" />
-                <span>{t('helper.history')}</span>
-              </button>
-              {helperAgentDir && (
-                <SessionHistoryDropdown
-                  agentDir={helperAgentDir}
-                  currentSessionId={null}
-                  onSelectSession={handleSelectHistorySession}
-                  isOpen={showHistory}
-                  onClose={() => setShowHistory(false)}
-                  triggerRef={historyBtnRef}
-                />
-              )}
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                aria-label={t('common.close', { defaultValue: 'Close' })}
-                className="rounded-lg p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
-              >
-                <CloseIcon className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Composer body */}
-          <div
-            className={`relative flex flex-col ${
-              isDragging ? 'ring-2 ring-inset ring-[var(--accent-warm)]/40' : ''
-            } ${isSending ? 'pointer-events-none opacity-70' : ''}`}
-            {...dragHandlers}
+          <span className="text-sm font-semibold text-[var(--ink)]">
+            {t('helper.title')}
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            ref={historyBtnRef}
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={handleHistoryClick}
+            aria-label={t('helper.history')}
+            title={t('helper.history')}
+            className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors ${
+              showHistory
+                ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+            }`}
           >
-            <div className="px-3.5 pb-2 pt-3">
-              <textarea
-                ref={textareaRef}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={handleKeyDown}
-                onCompositionStart={onCompositionStart}
-                onCompositionEnd={onCompositionEnd}
-                onPaste={pasteHandler}
-                placeholder={t('helper.placeholder')}
-                rows={4}
-                disabled={isSending}
-                className="w-full resize-none bg-transparent text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none"
-              />
+            <HistoryIcon className="h-3.5 w-3.5 shrink-0" />
+            <span>{t('helper.history')}</span>
+          </button>
+          {helperAgentDir && (
+            <SessionHistoryDropdown
+              agentDir={helperAgentDir}
+              currentSessionId={null}
+              onSelectSession={handleSelectHistorySession}
+              isOpen={showHistory}
+              onClose={() => setShowHistory(false)}
+              triggerRef={historyBtnRef}
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => onCloseRef.current()}
+            aria-label={t('common.close', { defaultValue: 'Close' })}
+            className="rounded-lg p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+          >
+            <CloseIcon className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
 
-              {images.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {images.map((img) => (
-                    <div
-                      key={img.id}
-                      className="group relative h-12 w-12 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--paper-inset)]"
-                    >
-                      <img
-                        src={img.preview}
-                        alt={img.name ?? ''}
-                        className="h-full w-full cursor-pointer object-cover"
-                        onClick={() => openPreview(img.preview, img.name ?? '')}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => removeAt(img.id)}
-                        className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--ink)]/70 text-[var(--paper)] opacity-0 transition-opacity group-hover:opacity-100"
-                      >
-                        <CloseIcon className="h-2.5 w-2.5" />
-                      </button>
-                    </div>
-                  ))}
+      {/* Composer body */}
+      <div
+        className={`relative flex flex-col ${
+          isDragging ? 'ring-2 ring-inset ring-[var(--accent-warm)]/40' : ''
+        } ${isSending ? 'pointer-events-none opacity-70' : ''}`}
+        {...dragHandlers}
+      >
+        <div className="px-3.5 pb-2 pt-3">
+          <textarea
+            ref={textareaRef}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onCompositionStart={onCompositionStart}
+            onCompositionEnd={onCompositionEnd}
+            onPaste={pasteHandler}
+            placeholder={t('helper.placeholder')}
+            rows={4}
+            disabled={isSending}
+            className="w-full resize-none bg-transparent text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none"
+          />
+
+          {images.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {images.map((img) => (
+                <div
+                  key={img.id}
+                  className="group relative h-12 w-12 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--paper-inset)]"
+                >
+                  <img
+                    src={img.preview}
+                    alt={img.name ?? ''}
+                    className="h-full w-full cursor-pointer object-cover"
+                    onClick={() => openPreview(img.preview, img.name ?? '')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeAt(img.id)}
+                    className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--ink)]/70 text-[var(--paper)] opacity-0 transition-opacity group-hover:opacity-100"
+                  >
+                    <CloseIcon className="h-2.5 w-2.5" />
+                  </button>
                 </div>
-              )}
+              ))}
             </div>
+          )}
+        </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-[var(--line-subtle)] px-2.5 py-2">
-              <div className="flex min-w-0 items-center gap-1">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? []);
-                    for (const f of files) {
-                      void addFile(f);
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--line-subtle)] px-2.5 py-2">
+          <div className="flex min-w-0 items-center gap-1">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? []);
+                for (const f of files) {
+                  void addFile(f);
+                }
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title={t('helper.attachImage', { defaultValue: 'Attach image' })}
+              className="rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+            >
+              <AttachIcon className="h-4 w-4" />
+            </button>
+            <HelperModelPicker
+              providers={providers}
+              apiKeys={apiKeys}
+              verifyStatus={providerVerifyStatus}
+              antigravityModels={antigravityCatalog.models}
+              value={picked}
+              onChange={handleModelChange}
+              onNavigateToProviders={
+                onNavigateToProviders
+                  ? () => {
+                      onCloseRef.current();
+                      onNavigateToProviders();
                     }
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  title={t('helper.attachImage', { defaultValue: 'Attach image' })}
-                  className="rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-                >
-                  <AttachIcon className="h-4 w-4" />
-                </button>
-                <HelperModelPicker
-                  providers={providers}
-                  apiKeys={apiKeys}
-                  verifyStatus={providerVerifyStatus}
-                  antigravityModels={antigravityCatalog.models}
-                  value={picked}
-                  onChange={handleModelChange}
-                  onNavigateToProviders={
-                    onNavigateToProviders
-                      ? () => {
-                          setOpen(false);
-                          onNavigateToProviders();
-                        }
-                      : undefined
-                  }
-                  onOpenChange={(isOpen) => {
-                    pickerOpenRef.current = isOpen;
-                  }}
-                  placement="top-start"
-                />
-              </div>
-
-              <Tip label={submitTip.label} shortcut={submitTip.shortcut}>
-                <button
-                  type="button"
-                  onClick={handleSend}
-                  disabled={!canSend}
-                  aria-label={t('helper.send')}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {isSending ? (
-                    <LoaderIcon className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <SendIcon className="h-4 w-4" />
-                  )}
-                </button>
-              </Tip>
-            </div>
+                  : undefined
+              }
+              onOpenChange={(isOpen) => {
+                pickerOpenRef.current = isOpen;
+              }}
+              placement="top-start"
+            />
           </div>
-        </section>
-      )}
-    </>
+
+          <Tip label={submitTip.label} shortcut={submitTip.shortcut}>
+            <button
+              type="button"
+              onClick={handleSend}
+              disabled={!canSend}
+              aria-label={t('helper.send')}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {isSending ? (
+                <LoaderIcon className="h-4 w-4 animate-spin" />
+              ) : (
+                <SendIcon className="h-4 w-4" />
+              )}
+            </button>
+          </Tip>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Global right-edge floating AI Assistant (Z4 card geometry + official AgenTeam logo).
+ *
+ * Keeps the collapsed trigger lightweight (zero ConfigProvider / runtime-detection
+ * subscriptions while closed) and lazily mounts the full composer panel on click.
+ */
+export function FloatingAssistant({ onNavigateToProviders }: FloatingAssistantProps) {
+  const { t } = useTranslation('settings');
+  const [open, setOpen] = useState(false);
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        data-floating-assistant-trigger
+        aria-label={t('helper.title')}
+        title={t('helper.title')}
+        onClick={() => setOpen(true)}
+        className="fixed bottom-24 right-4 z-30 flex h-12 w-12 items-center justify-center rounded-[14px] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-[var(--line-strong)] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-border)]"
+      >
+        <span
+          aria-hidden="true"
+          className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--paper-elevated)]"
+        />
+        <img
+          src={agenteamMark}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="h-6 w-6 object-contain"
+        />
+      </button>
+    );
+  }
+
+  return (
+    <FloatingAssistantPanel
+      onClose={() => setOpen(false)}
+      onNavigateToProviders={onNavigateToProviders}
+    />
   );
 }
 
