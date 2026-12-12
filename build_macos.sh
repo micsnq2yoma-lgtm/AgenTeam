@@ -588,12 +588,12 @@ done
 
 # 产物已在各自 target 构建时复制完毕。本地模式下恢复主机架构的
 # Node 和业务 bundle，避免本地启动混用最后一个 target 的资源；CI 临时机跳过。
-if [ "$CI_MODE" = false ]; then
-    if [[ "$(uname -m)" == "arm64" ]]; then
-        HOST_NODE_TARGET_ARCH="arm64"
-    else
-        HOST_NODE_TARGET_ARCH="x64"
-    fi
+if [[ "$(uname -m)" == "arm64" ]]; then
+    HOST_NODE_TARGET_ARCH="arm64"
+else
+    HOST_NODE_TARGET_ARCH="x64"
+fi
+if [ "${CI_MODE:-false}" != true ]; then
     echo ""
     echo -e "${CYAN}恢复本地运行资源到当前主机架构 (${HOST_NODE_TARGET_ARCH})...${NC}"
     "${PROJECT_DIR}/scripts/download_nodejs.sh" --target "$HOST_NODE_TARGET_ARCH"
