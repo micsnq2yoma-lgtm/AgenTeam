@@ -192,17 +192,17 @@ export function validateSessionPermissionModeForPatch(args: {
   const targetDerivedRuntime: RuntimeType | undefined =
     targetExecutor === 'agy-acp'
       ? 'antigravity'
-      : targetExecutor === 'cc-cli'
+      : targetExecutor === 'claude-code'
         ? 'claude-code'
-        : targetExecutor === 'codex-cli' || targetExecutor === 'codex-managed'
+        : targetExecutor === 'system-codex' || targetExecutor === 'managed-codex'
           ? 'codex'
-          : targetExecutor === 'builtin-sdk'
+          : targetExecutor === 'claude-sdk'
             ? 'builtin'
             : undefined;
   const targetDerivedRuntimeSource: RuntimeSource | undefined =
-    targetExecutor === 'codex-managed'
+    targetExecutor === 'managed-codex'
       ? 'managed-provider'
-      : targetExecutor === 'agy-acp' || targetExecutor === 'cc-cli' || targetExecutor === 'codex-cli'
+      : targetExecutor === 'agy-acp' || targetExecutor === 'claude-code' || targetExecutor === 'system-codex'
         ? 'system-cli'
         : undefined;
 
