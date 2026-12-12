@@ -314,11 +314,6 @@
       }
     }
   },
-  "modeSwitch": {
-    "label": "启动页模式",
-    "chat": "对话",
-    "knowledge": "知识库"
-  },
   "knowledge": {
     "title": "知识库",
     "create": "新建知识库",

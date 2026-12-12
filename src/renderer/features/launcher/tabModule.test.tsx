@@ -82,6 +82,7 @@ describe('launcherTabModule (B1-B3)', () => {
       view: 'launcher',
       title: 'New Tab',
       launcherWorkspacePath: '/work/AgenTeam',
+      launcherMode: 'chat',
       navigationIntent: { generation: 1, mode: 'chat' },
     });
   });
