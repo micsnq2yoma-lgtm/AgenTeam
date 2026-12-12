@@ -298,7 +298,13 @@ describe('Launcher runtime display', () => {
     });
     setup(
       { runtime: 'builtin', model: undefined, providerId: undefined },
-      { defaultModelSelection: { providerId: 'antigravity-cli', model: 'gemini-4-neon-medium' } },
+      {
+        defaultModelSelection: {
+          providerId: 'antigravity-cli',
+          model: 'gemini-4-neon-medium',
+          reasoningEffort: 'high',
+        },
+      },
     );
 
     renderWithTheme(
@@ -316,6 +322,89 @@ describe('Launcher runtime display', () => {
     const initialMessage = onLaunchProject.mock.calls[0]?.[1];
     expect(initialMessage?.systemCliRuntime).toBe('antigravity');
     expect(initialMessage?.runtimeModel).toBe('gemini-4-neon-medium');
+    expect(initialMessage?.reasoningEffort).toBe('high');
+  });
+
+  it('a global default model owns the executor when the Agent declares no Runtime, even if the default environment is an external CLI', async () => {
+    const onLaunchProject = vi.fn();
+    setup(
+      { runtime: undefined, runtimePreference: undefined, runtimeConfig: undefined, model: undefined, providerId: undefined },
+      {
+        defaultIntegratedRuntime: 'codex',
+        defaultProviderId: 'anthropic',
+        defaultModelSelection: {
+          providerId: 'deepseek',
+          model: 'deepseek-v4-pro',
+          reasoningEffort: 'high',
+        },
+      },
+    );
+
+    renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+
+    // The saved preference says Codex, but the inherited default selection is
+    // a builtin Provider, so the selector must show the real executor.
+    expect(await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
+    const modelTrigger = await screen.findByTitle('Switch model');
+    expect(modelTrigger).toHaveTextContent('DeepSeek V4 Pro');
+    expect(modelTrigger).toHaveTextContent('High');
+
+    const textarea = await screen.findByRole('textbox');
+    fireEvent.change(textarea, { target: { value: 'use the new global default' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+
+    await vi.waitFor(() => expect(onLaunchProject).toHaveBeenCalledTimes(1));
+    const initialMessage = onLaunchProject.mock.calls[0]?.[1];
+    expect(initialMessage?.systemCliRuntime).toBeUndefined();
+    expect(initialMessage?.builtinSelection).toMatchObject({
+      providerId: 'deepseek',
+      model: 'deepseek-v4-pro',
+    });
+    expect(initialMessage?.reasoningEffort).toBe('high');
+  });
+
+  it('a global Antigravity default model owns the executor even when the default environment is an external CLI', async () => {
+    const onLaunchProject = vi.fn();
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'cmd_detect_runtimes') {
+        return { ...detections, antigravity: { installed: true, version: '1.0.0' } };
+      }
+      if (command === 'cmd_kb_list') return [];
+      return undefined;
+    });
+    setup(
+      { runtime: undefined, runtimePreference: undefined, runtimeConfig: undefined, model: undefined, providerId: undefined },
+      {
+        defaultIntegratedRuntime: 'codex',
+        defaultProviderId: 'anthropic',
+        defaultModelSelection: {
+          providerId: 'antigravity-cli',
+          model: 'gemini-4-neon-medium',
+          reasoningEffort: 'high',
+        },
+      },
+    );
+
+    renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+
+    expect(await findRuntimeTriggerInPicker(/Runtime: .*Antigravity/)).toBeInTheDocument();
+    const textarea = await screen.findByRole('textbox');
+    fireEvent.change(textarea, { target: { value: 'run with the antigravity default' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+
+    await vi.waitFor(() => expect(onLaunchProject).toHaveBeenCalledTimes(1));
+    const initialMessage = onLaunchProject.mock.calls[0]?.[1];
+    expect(initialMessage?.systemCliRuntime).toBe('antigravity');
+    expect(initialMessage?.runtimeModel).toBe('gemini-4-neon-medium');
+    expect(initialMessage?.reasoningEffort).toBe('high');
   });
 
   it('preserves manually selected Antigravity model and high reasoning effort across isActive toggles and unmount/remount, then clears after send commit', async () => {

@@ -369,14 +369,24 @@ export default function Launcher({
   //    Agent write, so the saved Runtime can never disagree with the picker.
   const selectedRuntime = resolveAgentRuntimeSelection(selectedAgent, config.defaultIntegratedRuntime);
   const selectedRuntimeIsExternal = selectedRuntime !== 'builtin';
-  const inheritedAntigravityModel = !selectedRuntimeIsExternal
+  // An Agent that never chose a Runtime follows Settings. In that case the
+  // global default *model* owns the executor: otherwise changing the default
+  // model from DeepSeek to Antigravity/Codex while the Default Agent
+  // Environment is an external CLI left the launcher on the previous model.
+  const agentDeclaresRuntime = Boolean(
+    selectedAgent?.runtimePreference
+    || (typeof selectedAgent?.runtime === 'string' && selectedAgent.runtime.trim().length > 0),
+  );
+  const inheritedDefaultOwnsRuntime = !agentDeclaresRuntime && Boolean(inheritedDefaultSelection);
+  const inheritedRuntimeAllowed = !selectedRuntimeIsExternal || inheritedDefaultOwnsRuntime;
+  const inheritedAntigravityModel = inheritedRuntimeAllowed
     && inheritedDefaultSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
     && runtimeDetections.antigravity.installed
     && runtimeDetections.antigravity.reason !== 'protocol-mismatch'
     ? inheritedDefaultSelection.model
     : undefined;
   // The inherited default model only counts when the preferred runtime can take it.
-  const builtinDefaultModel = !selectedRuntimeIsExternal && availableDefault
+  const builtinDefaultModel = inheritedRuntimeAllowed && availableDefault
     && isProviderModelCompatibleWithRuntime(selectedRuntime, availableDefault.provider, availableDefault.model)
     ? availableDefault.model
     : undefined;
@@ -384,6 +394,10 @@ export default function Launcher({
   const defaultModelProviderId = inheritedAntigravityModel
     ? ANTIGRAVITY_CLI_PROVIDER_ID
     : (builtinDefaultModel ? availableDefault?.provider.id : undefined);
+  // The global default's thinking tier is part of the same selection.
+  const defaultModelReasoningEffort = defaultModel
+    ? inheritedDefaultSelection?.reasoningEffort
+    : undefined;
   const workspaceProviderId = selectedAgent?.providerId ?? selectedWorkspace?.providerId ?? config.defaultProviderId;
   const providerId = launcherProviderId ?? defaultModelProviderId ?? workspaceProviderId;
   const launcherProviders = useMemo(
@@ -407,7 +421,16 @@ export default function Launcher({
     : undefined;
   const launcherInheritedIdentity = (() => {
     const identity = resolveModelPickerRuntimeIdentity(providerId, launcherProvider);
-    return identity?.source !== undefined ? identity : undefined;
+    if (!identity) return undefined;
+    if (identity.source !== undefined) return identity;
+    // A product Provider normally seeds only the model, not the executor. It
+    // owns the executor when it *is* the global default selection and the
+    // Agent declares no Runtime of its own.
+    const isInheritedDefaultProvider =
+      inheritedDefaultOwnsRuntime
+      && defaultModelProviderId !== undefined
+      && providerId === defaultModelProviderId;
+    return isInheritedDefaultProvider ? identity : undefined;
   })();
   const launcherSelectionIdentity = launcherExplicitIdentity ?? launcherInheritedIdentity;
   const launcherAntigravityPicked = providerId === ANTIGRAVITY_CLI_PROVIDER_ID;
@@ -773,7 +796,9 @@ export default function Launcher({
       if (selectionDraft?.hasReasoningEffort && selectionDraft.reasoningEffort) {
         setLauncherReasoningEffort(selectionDraft.reasoningEffort);
       } else {
-        setLauncherReasoningEffort(agentRuntimeReasoningEffort ?? 'default');
+        setLauncherReasoningEffort(
+          defaultModelReasoningEffort ?? agentRuntimeReasoningEffort ?? 'default',
+        );
       }
     } else {
       if (selectionDraft?.hasPermissionMode && selectionDraft.permissionMode) {
@@ -817,7 +842,8 @@ export default function Launcher({
           defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? config.defaultProviderId,
         );
         setLauncherReasoningEffort(
-          (isRuntimeBackedProviderId(defaultModelProviderId ?? workspaceProviderId) ? agentRuntimeReasoningEffort : selectedAgent?.reasoningEffort)
+          defaultModelReasoningEffort
+            ?? (isRuntimeBackedProviderId(defaultModelProviderId ?? workspaceProviderId) ? agentRuntimeReasoningEffort : selectedAgent?.reasoningEffort)
             ?? providerDefaultEffort
             ?? 'default',
         );
@@ -866,6 +892,8 @@ export default function Launcher({
     config.defaultPermissionMode,
     defaultModel,
     defaultModelProviderId,
+    defaultModelReasoningEffort,
+    inheritedDefaultOwnsRuntime,
     config.defaultIntegratedRuntime,
     config.defaultProviderId,
     config.providerDefaultReasoningEfforts,

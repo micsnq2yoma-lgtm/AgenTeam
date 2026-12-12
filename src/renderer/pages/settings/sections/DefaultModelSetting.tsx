@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ChatModelPickerPopover,
+  formatReasoningEffortLabel,
   type ModelPickerGroup,
 } from '@/components/chat-input/ChatModelPickerPopover';
 import { ChevronDownIcon, LoaderIcon, ZapIcon } from '@/components/icons';
@@ -16,32 +17,60 @@ import {
   normalizeAntigravityRuntimeModels,
 } from '@/utils/antigravityCatalog';
 import {
+  reconcileReasoningEffortForChoices,
+  resolveProviderModelEffortConfig,
+  resolveRuntimeModelEffortConfig,
+  resolveSelectedModelEffortConfig,
+} from '@/utils/modelPickerEffort';
+import {
   resolveAntigravityModelDisplayName,
   resolveProviderModelDisplayName,
 } from '@/utils/modelDisplayName';
 import { openExternal } from '@/utils/openExternal';
-import { isProviderModelCompatibleWithRuntime } from '@/utils/runtimeProviderProjection';
+import {
+  isProviderModelCompatibleWithRuntime,
+  resolveModelPickerRuntimeIdentity,
+} from '@/utils/runtimeProviderProjection';
 import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../../../shared/executionTarget';
+import { REASONING_EFFORT_DEFAULT } from '../../../../shared/reasoningEffort';
 import type { RuntimeDetection, RuntimeType } from '../../../../shared/types/runtime';
 
 const ANTIGRAVITY_INSTALL_DOCS_URL = 'https://antigravity.google/docs/cli/tutorial';
 
+type DefaultModelSelection = AppConfig['defaultModelSelection'];
+
 interface DefaultModelSettingProps {
-  selection: AppConfig['defaultModelSelection'];
+  selection: DefaultModelSelection;
   runtime: RuntimeType;
   antigravityDetection?: RuntimeDetection;
   onRedetectAntigravity?: () => void;
   updateConfig: (patch: Partial<AppConfig>) => Promise<void>;
 }
 
-function isSameSelection(
-  a: AppConfig['defaultModelSelection'],
-  b: AppConfig['defaultModelSelection'],
-): boolean {
+function normalizeEffort(effort: string | undefined): string | undefined {
+  const trimmed = effort?.trim();
+  return trimmed && trimmed !== REASONING_EFFORT_DEFAULT ? trimmed : undefined;
+}
+
+function buildSelection(
+  providerId: string,
+  model: string,
+  effort: string | undefined,
+): { providerId: string; model: string; reasoningEffort?: string } {
+  const reasoningEffort = normalizeEffort(effort);
+  return {
+    providerId,
+    model,
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+  };
+}
+
+function isSameSelection(a: DefaultModelSelection, b: DefaultModelSelection): boolean {
   if (!a && !b) return true;
   if (!a || !b) return false;
   return a.providerId === b.providerId
-    && (a.model === b.model || a.model.toLowerCase() === b.model.toLowerCase());
+    && (a.model === b.model || a.model.toLowerCase() === b.model.toLowerCase())
+    && normalizeEffort(a.reasoningEffort) === normalizeEffort(b.reasoningEffort);
 }
 
 export function DefaultModelSetting({
@@ -75,17 +104,60 @@ export function DefaultModelSetting({
     [providers],
   );
 
-  const save = useCallback(async (next: AppConfig['defaultModelSelection']) => {
+  // A model row with reasoning-effort tiers is committed by the popover only
+  // after the person clicks a tier: it calls `select()` and then
+  // `onReasoningEffortChange(level)`. Remember the pending model here so both
+  // values are written in one config update instead of racing two saves.
+  const pendingSelectionRef = useRef<{ providerId: string; model: string } | null>(null);
+
+  const save = useCallback(async (next: DefaultModelSelection) => {
     if (isSameSelection(next, selection)) return;
     setSaving(true);
     try {
-      await updateConfig({ defaultModelSelection: next });
+      const patch: Partial<AppConfig> = { defaultModelSelection: next };
+      // Keep the legacy provider default in lockstep. Every fallback path
+      // (launcher, server-side session birth, helper models) still reads
+      // `defaultProviderId`; leaving it behind is what made the first open
+      // after a Settings change resurrect the previous model.
+      if (next?.providerId && providers.some(provider => provider.id === next.providerId)) {
+        patch.defaultProviderId = next.providerId;
+      }
+      await updateConfig(patch);
     } catch {
       toast.error(t('general.saveFailedRetry'));
     } finally {
       setSaving(false);
     }
-  }, [selection, t, toast, updateConfig]);
+  }, [providers, selection, t, toast, updateConfig]);
+
+  const selectModel = useCallback((
+    providerId: string,
+    model: string,
+    effortConfig: ReturnType<typeof resolveProviderModelEffortConfig>,
+  ) => {
+    if (effortConfig.effortChoices && effortConfig.effortChoices.length > 0) {
+      // Wait for the tier click; closing here would strand the picker.
+      pendingSelectionRef.current = { providerId, model };
+      return;
+    }
+    pendingSelectionRef.current = null;
+    // The new model has no tiers, so any saved tier is no longer valid.
+    // Reconcile anyway for models whose tiers merely load later.
+    const effort = reconcileReasoningEffortForChoices(
+      selection?.reasoningEffort,
+      effortConfig.effortChoices ?? [],
+      { defaultReasoningEffort: effortConfig.defaultReasoningEffort },
+    );
+    setOpen(false);
+    void save(buildSelection(providerId, model, effort));
+  }, [save, selection?.reasoningEffort]);
+
+  const handleEffortChange = useCallback((level: string) => {
+    const base = pendingSelectionRef.current ?? selection;
+    pendingSelectionRef.current = null;
+    if (!base) return;
+    void save(buildSelection(base.providerId, base.model, level));
+  }, [save, selection]);
 
   const groups = useMemo<ModelPickerGroup[]>(() => {
     const result: ModelPickerGroup[] = [];
@@ -101,17 +173,20 @@ export function DefaultModelSetting({
         name: provider.name,
         iconVendorHint: vendorHint,
         iconVendorName: provider.vendor || provider.name,
-        models: compatibleModels.map(model => ({
-          id: model.model,
-          name: model.modelName || model.model,
-          groupId: provider.id,
-          groupName: provider.name,
-          modalities: model.inputModalities,
-          select: () => {
-            setOpen(false);
-            void save({ providerId: provider.id, model: model.model });
-          },
-        })),
+        models: compatibleModels.map(model => {
+          const effortConfig = resolveProviderModelEffortConfig(provider, model);
+          return {
+            id: model.model,
+            name: model.modelName || model.model,
+            groupId: provider.id,
+            groupName: provider.name,
+            modalities: model.inputModalities,
+            effortChoices: effortConfig.effortChoices,
+            defaultReasoningEffort: effortConfig.defaultReasoningEffort,
+            effortDescriptions: effortConfig.effortDescriptions,
+            select: () => selectModel(provider.id, model.model, effortConfig),
+          };
+        }),
       });
     }
 
@@ -234,16 +309,23 @@ export function DefaultModelSetting({
               {tChat('input.modelCatalogLoading')}
             </div>
           ) : undefined,
-          models: antigravityModels.map(model => ({
-            id: model.value,
-            name: model.displayName,
-            groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
-            groupName: 'Antigravity',
-            select: () => {
-              setOpen(false);
-              void save({ providerId: ANTIGRAVITY_CLI_PROVIDER_ID, model: model.value });
-            },
-          })),
+          models: antigravityModels.map(model => {
+            const effortConfig = resolveRuntimeModelEffortConfig(
+              'antigravity',
+              model,
+              antigravityModels,
+            );
+            return {
+              id: model.value,
+              name: model.displayName,
+              groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+              groupName: 'Antigravity',
+              effortChoices: effortConfig.effortChoices,
+              defaultReasoningEffort: effortConfig.defaultReasoningEffort,
+              effortDescriptions: effortConfig.effortDescriptions,
+              select: () => selectModel(ANTIGRAVITY_CLI_PROVIDER_ID, model.value, effortConfig),
+            };
+          }),
         });
       }
     }
@@ -253,7 +335,7 @@ export function DefaultModelSetting({
     antigravityCatalog,
     antigravityModels,
     runtime,
-    save,
+    selectModel,
     selection?.providerId,
     tChat,
     visibleProviders,
@@ -337,6 +419,35 @@ export function DefaultModelSetting({
     visibleProviders,
   ]);
 
+  // Capability of the model the global default currently points at. Resolved
+  // from the provider itself (builtin API vs. managed Codex) or the
+  // Antigravity catalogue, so every Runtime reports its real tier list.
+  const selectedEffortConfig = useMemo(() => {
+    const selectedProvider = providers.find(provider => provider.id === selection?.providerId);
+    const identity = resolveModelPickerRuntimeIdentity(selection?.providerId, selectedProvider);
+    return resolveSelectedModelEffortConfig({
+      runtime: identity?.runtime,
+      providerId: selection?.providerId,
+      model: selection?.model,
+      availableProviders: providers,
+      normalizedAgyModels: antigravityModels,
+    });
+  }, [antigravityModels, providers, selection?.model, selection?.providerId]);
+
+  const displayedEffort = useMemo(() => {
+    const configured = normalizeEffort(selection?.reasoningEffort) ?? REASONING_EFFORT_DEFAULT;
+    if (configured === REASONING_EFFORT_DEFAULT || selectedEffortConfig.effortChoices === null) {
+      return configured;
+    }
+    // A tier saved before the model/catalogue changed may no longer exist;
+    // show the same fallback the picker would persist.
+    return reconcileReasoningEffortForChoices(
+      configured,
+      selectedEffortConfig.effortChoices,
+      { defaultReasoningEffort: selectedEffortConfig.defaultReasoningEffort },
+    );
+  }, [selectedEffortConfig, selection?.reasoningEffort]);
+
   const title = t('general.defaultModelTitle');
   const hasSelectableChoices = groups.some(g => g.models.length > 0) || antigravityCatalog.loading;
 
@@ -383,6 +494,14 @@ export function DefaultModelSetting({
           >
             {resolvedSelection.displayLabel}
           </span>
+          {displayedEffort !== REASONING_EFFORT_DEFAULT && (
+            <span
+              data-default-effort={displayedEffort}
+              className="shrink-0 rounded-md bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]"
+            >
+              {formatReasoningEffortLabel(displayedEffort, tChat)}
+            </span>
+          )}
         </span>
         <ChevronDownIcon
           aria-hidden="true"
@@ -394,18 +513,27 @@ export function DefaultModelSetting({
 
       <ChatModelPickerPopover
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          pendingSelectionRef.current = null;
+          setOpen(false);
+        }}
         anchorRef={triggerRef}
         placement="bottom-end"
         groups={groups}
         selectedGroupId={resolvedSelection.groupId}
         selectedModelId={resolvedSelection.modelId}
-        reasoningEffort="default"
+        reasoningEffort={displayedEffort}
+        onReasoningEffortChange={handleEffortChange}
+        activeEffortChoices={selectedEffortConfig.effortChoices}
+        activeDefaultReasoningEffort={selectedEffortConfig.defaultReasoningEffort}
+        activeEffortDescriptions={selectedEffortConfig.effortDescriptions}
+        activeModelDisplayName={resolvedSelection.displayLabel}
         topAction={{
           label: t('general.defaultModelAutomatic'),
           icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
           selected: resolvedSelection.isAuto,
           onSelect: () => {
+            pendingSelectionRef.current = null;
             void save(undefined);
           },
         }}

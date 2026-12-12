@@ -1089,12 +1089,24 @@ export interface EmbeddingModelConfig {
   dimensions?: number;
 }
 
+/**
+ * The global "default model" chosen in Settings. New agents, new teams and
+ * new chats inherit it when they don't declare their own provider/model.
+ * `reasoningEffort` is the matching default thinking tier; omitted (or
+ * `'default'`) means "follow the model's own default".
+ */
+export interface DefaultModelSelection {
+  providerId: string;
+  model: string;
+  reasoningEffort?: string;
+}
+
 export interface AppConfig {
   /** Explicit, revocable permission to upload audio to the team Hub. */
   cloudSpeechUploadConsent?: boolean;
   // Default settings for new projects
   defaultProviderId?: string;
-  defaultModelSelection?: { providerId: string; model: string };
+  defaultModelSelection?: DefaultModelSelection;
   embeddingModel?: EmbeddingModelConfig;
   defaultPermissionMode: PermissionMode;
   // Background-agent permission policy (issue #264). Controls what a

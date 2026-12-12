@@ -161,12 +161,13 @@ describe('Agent function settings', () => {
     expect(trigger).toHaveTextContent('自动选择');
     expect(trigger.querySelector('.app-icon-zap')).toBeInTheDocument();
 
-    // Opens the unified ChatModelPickerPopover in compact 2-column mode (no reasoning effort column)
+    // Opens the unified ChatModelPickerPopover with the reasoning-effort column
+    // (these models expose tiers, so the column is part of the same picker).
     await user.click(trigger);
     const panel = document.querySelector('[data-model-picker-panel]') as HTMLElement;
     expect(panel).toBeInTheDocument();
-    expect(panel).toHaveAttribute('data-right-column', 'collapsed');
-    expect(panel.className).toContain('w-[342px]');
+    expect(panel).toHaveAttribute('data-right-column', 'open');
+    expect(panel.className).toContain('w-[536px]');
 
     // Left rail groups by provider + Antigravity instead of flattening all models into one list
     const rail = within(panel).getByRole('toolbar', { name: '模型供应商' });
@@ -181,14 +182,25 @@ describe('Agent function settings', () => {
     expect(screen.queryByRole('button', { name: 'GPT-5.4' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Gemini 4 Neon' })).not.toBeInTheDocument();
 
-    // Selecting DeepSeek model saves provider + model and renders vendor icon + truncated label on trigger
+    // A model row with effort tiers stages; the tier click commits model +
+    // tier + the legacy defaultProviderId in one config write.
     await user.click(deepseekOption);
+    expect(updateConfig).not.toHaveBeenCalled();
+    const highTier = panel.querySelector<HTMLButtonElement>('button[data-effort="high"]');
+    expect(highTier).not.toBeNull();
+    await user.click(highTier!);
     expect(updateConfig).toHaveBeenLastCalledWith({
-      defaultModelSelection: { providerId: 'deepseek', model: 'deepseek-chat' },
+      defaultModelSelection: {
+        providerId: 'deepseek',
+        model: 'deepseek-chat',
+        reasoningEffort: 'high',
+      },
+      defaultProviderId: 'deepseek',
     });
     expect(trigger).toHaveTextContent(deepseekModelName);
     expect(trigger).toHaveAttribute('title', `${deepseekName} · ${deepseekModelName}`);
     expect(trigger.querySelector('[data-vendor="deepseek"]')).toBeInTheDocument();
+    expect(trigger.querySelector('[data-default-effort="high"]')).toHaveTextContent('高');
 
     // Switch to Antigravity tab in left rail and choose an Antigravity model
     await user.click(trigger);
@@ -198,8 +210,23 @@ describe('Agent function settings', () => {
     expect(agyModelBtn.querySelector('[data-vendor="gemini"]')).toBeInTheDocument();
     await user.click(agyModelBtn);
 
+    // The Antigravity family exposes its exact tier list from the catalogue;
+    // the picker stages the model and commits on the tier click.
+    expect(updateConfig).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        defaultModelSelection: expect.objectContaining({ providerId: ANTIGRAVITY_CLI_PROVIDER_ID }),
+      }),
+    );
+    const mediumTier = reopenedPanel.querySelector<HTMLButtonElement>('button[data-effort="medium"]');
+    expect(mediumTier).not.toBeNull();
+    await user.click(mediumTier!);
+
     expect(updateConfig).toHaveBeenLastCalledWith({
-      defaultModelSelection: { providerId: ANTIGRAVITY_CLI_PROVIDER_ID, model: 'gemini-4-neon' },
+      defaultModelSelection: {
+        providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+        model: 'gemini-4-neon',
+        reasoningEffort: 'medium',
+      },
     });
     expect(trigger).toHaveTextContent('Gemini 4 Neon');
     expect(trigger).toHaveAttribute('title', 'Antigravity · Gemini 4 Neon');
@@ -213,5 +240,146 @@ describe('Agent function settings', () => {
     expect(updateConfig).toHaveBeenLastCalledWith({ defaultModelSelection: undefined });
     expect(trigger).toHaveTextContent('自动选择');
     expect(trigger.querySelector('.app-icon-zap')).toBeInTheDocument();
+  });
+
+  it('saves the Antigravity model tier chosen in the default-model picker', async () => {
+    vi.mocked(useAvailableProviders).mockReturnValue([
+      {
+        id: 'deepseek',
+        name: 'DeepSeek',
+        vendor: 'DeepSeek',
+        models: [{ model: 'deepseek-chat', modelName: 'DeepSeek Chat' }],
+      } as Provider,
+    ]);
+    vi.mocked(useAntigravityCatalog).mockReturnValue({
+      readiness: 'ready',
+      models: [
+        {
+          value: 'gemini-4-neon',
+          displayName: 'Gemini 4 Neon',
+          isDefault: true,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'high' },
+          ],
+          defaultReasoningEffort: 'high',
+        },
+      ],
+      loading: false,
+      error: false,
+      refresh: vi.fn(),
+    });
+
+    const user = userEvent.setup();
+    const updateConfig = vi.fn();
+    function Subject() {
+      const [config, setConfig] = useState<Partial<AppConfig>>({
+        defaultModelSelection: {
+          providerId: 'deepseek',
+          model: 'deepseek-chat',
+          reasoningEffort: 'high',
+        },
+      });
+      return <AgentFunctionSettings config={config} updateConfig={async patch => {
+        updateConfig(patch);
+        setConfig(current => ({ ...current, ...patch }));
+      }} />;
+    }
+    render(<Subject />, { wrapper: ToastProvider });
+
+    const trigger = screen.getByRole('button', { name: '默认模型' });
+    await user.click(trigger);
+    const panel = document.querySelector('[data-model-picker-panel]') as HTMLElement;
+    await user.click(within(panel).getByRole('button', { name: 'Antigravity' }));
+    await user.click(await screen.findByRole('button', { name: 'Gemini 4 Neon' }));
+
+    // Antigravity tiers come from the runtime catalogue; pick Low.
+    const lowTier = panel.querySelector<HTMLButtonElement>('button[data-effort="low"]');
+    expect(lowTier).not.toBeNull();
+    await user.click(lowTier!);
+    expect(updateConfig).toHaveBeenLastCalledWith({
+      defaultModelSelection: {
+        providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+        model: 'gemini-4-neon',
+        reasoningEffort: 'low',
+      },
+    });
+    expect(trigger).toHaveTextContent('Gemini 4 Neon');
+    expect(trigger.querySelector('[data-default-effort="low"]')).toHaveTextContent('低');
+  });
+
+  it('keeps a managed Codex tier valid and drops it when the next model has none', async () => {
+    vi.mocked(useAvailableProviders).mockReturnValue([
+      {
+        id: 'deepseek',
+        name: 'DeepSeek',
+        vendor: 'DeepSeek',
+        models: [{ model: 'deepseek-chat', modelName: 'DeepSeek Chat' }],
+      } as Provider,
+      {
+        id: 'codex-sub',
+        name: 'Codex',
+        vendor: 'OpenAI',
+        type: 'subscription',
+        runtimeReady: true,
+        primaryModel: 'gpt-6',
+        models: [
+          {
+            model: 'gpt-6',
+            modelName: 'GPT-6',
+            supportedReasoningEfforts: [
+              { reasoningEffort: 'medium' },
+              { reasoningEffort: 'high' },
+            ],
+            defaultReasoningEffort: 'medium',
+          },
+          { model: 'gpt-mini', modelName: 'GPT Mini', supportedReasoningEfforts: [] },
+        ],
+      } as unknown as Provider,
+    ]);
+
+    const user = userEvent.setup();
+    const updateConfig = vi.fn();
+    function Subject() {
+      const [config, setConfig] = useState<Partial<AppConfig>>({
+        defaultModelSelection: {
+          providerId: 'deepseek',
+          model: 'deepseek-chat',
+          reasoningEffort: 'high',
+        },
+      });
+      return <AgentFunctionSettings config={config} updateConfig={async patch => {
+        updateConfig(patch);
+        setConfig(current => ({ ...current, ...patch }));
+      }} />;
+    }
+    render(<Subject />, { wrapper: ToastProvider });
+
+    const trigger = screen.getByRole('button', { name: '默认模型' });
+    await user.click(trigger);
+    let panel = document.querySelector('[data-model-picker-panel]') as HTMLElement;
+    await user.click(within(panel).getByRole('button', { name: 'Codex' }));
+    await user.click(await screen.findByRole('button', { name: 'GPT-6' }));
+    const mediumTier = panel.querySelector<HTMLButtonElement>('button[data-effort="medium"]');
+    expect(mediumTier).not.toBeNull();
+    await user.click(mediumTier!);
+    expect(updateConfig).toHaveBeenLastCalledWith({
+      defaultModelSelection: {
+        providerId: 'codex-sub',
+        model: 'gpt-6',
+        reasoningEffort: 'medium',
+      },
+      defaultProviderId: 'codex-sub',
+    });
+
+    // A model without tiers commits on click and clears the now-invalid tier.
+    await user.click(trigger);
+    panel = document.querySelector('[data-model-picker-panel]') as HTMLElement;
+    await user.click(within(panel).getByRole('button', { name: 'GPT Mini' }));
+    expect(updateConfig).toHaveBeenLastCalledWith({
+      defaultModelSelection: { providerId: 'codex-sub', model: 'gpt-mini' },
+      defaultProviderId: 'codex-sub',
+    });
+    expect(trigger.querySelector('[data-default-effort]')).toBeNull();
   });
 });

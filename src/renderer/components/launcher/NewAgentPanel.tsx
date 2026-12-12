@@ -274,14 +274,24 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
   const defaultModelSelection = useMemo<DefaultModelSelection>(() => {
     const agyReady = antigravityCatalog.readiness === 'ready' && Boolean(antigravityDefaultModel);
     const configuredSelection = config?.defaultModelSelection;
-    if (configuredSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID && configuredSelection.model?.trim()) {
-      if (antigravityCatalog.readiness === 'ready') {
-        return {
-          runtime: 'antigravity',
-          providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
-          model: configuredSelection.model.trim(),
-        };
-      }
+    const rawConfiguredEffort = configuredSelection?.reasoningEffort?.trim();
+    const configuredEffort = rawConfiguredEffort && rawConfiguredEffort !== 'default'
+      ? rawConfiguredEffort
+      : undefined;
+    if (
+      configuredSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+      && configuredSelection.model?.trim()
+    ) {
+      // The Antigravity catalogue is loaded lazily (only once Step 2 opens),
+      // so gating this on `readiness === 'ready'` made the *first* open fall
+      // through to the previous default. The model id is a config value, not
+      // catalogue data — honour it immediately.
+      return {
+        runtime: 'antigravity',
+        providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+        model: configuredSelection.model.trim(),
+        ...(configuredEffort ? { reasoningEffort: configuredEffort } : {}),
+      };
     } else if (configuredSelection?.providerId && configuredSelection.model?.trim()) {
       const configuredProvider = visibleProviders.find(
         (item) =>
@@ -294,6 +304,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
           runtime: isRuntimeBackedProvider(configuredProvider) ? 'codex' : 'builtin',
           providerId: configuredProvider.id,
           model: configuredSelection.model.trim(),
+          ...(configuredEffort ? { reasoningEffort: configuredEffort } : {}),
         };
       }
     }
@@ -420,6 +431,9 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
           runtime: defaultModelSelection.runtime ?? member.runtime,
           providerId: defaultModelSelection.providerId ?? member.providerId,
           model: defaultModelSelection.model ?? member.model,
+          ...(defaultModelSelection.reasoningEffort
+            ? { reasoningEffort: defaultModelSelection.reasoningEffort }
+            : {}),
         };
       });
       if (preferAntigravity) {

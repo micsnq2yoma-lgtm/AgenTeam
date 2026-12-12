@@ -3926,7 +3926,26 @@ export default function Settings({
                   defaultModel={config.providerPrimaryModels?.[managedCodexProvider.id] ?? managedCodexProvider.primaryModel}
                   defaultEffort={config.providerDefaultReasoningEfforts?.[managedCodexProvider.id]}
                   onDefaultProviderChange={(isDefault) => {
-                    void updateConfig({ defaultProviderId: isDefault ? managedCodexProvider.id : undefined })
+                    // Keep the global default model in lockstep with the
+                    // provider toggle; two independent sources of truth is
+                    // what made a new agent open with the previous model.
+                    const codexDefaultModel =
+                      config.providerPrimaryModels?.[managedCodexProvider.id] ?? managedCodexProvider.primaryModel;
+                    const codexDefaultEffort = config.providerDefaultReasoningEfforts?.[managedCodexProvider.id];
+                    void updateConfig({
+                      defaultProviderId: isDefault ? managedCodexProvider.id : undefined,
+                      ...(isDefault && codexDefaultModel
+                        ? {
+                            defaultModelSelection: {
+                              providerId: managedCodexProvider.id,
+                              model: codexDefaultModel,
+                              ...(codexDefaultEffort && codexDefaultEffort !== 'default'
+                                ? { reasoningEffort: codexDefaultEffort }
+                                : {}),
+                            },
+                          }
+                        : {}),
+                    })
                       .then(() => toast.success(tSettings('providers.defaults.saved')))
                       .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
                   }}
@@ -8505,7 +8524,24 @@ export default function Settings({
                     defaultModel={config.providerPrimaryModels?.[providerId] ?? liveProvider.primaryModel}
                     defaultEffort={config.providerDefaultReasoningEfforts?.[providerId]}
                     onDefaultProviderChange={(isDefault) => {
-                      void updateConfig({ defaultProviderId: isDefault ? providerId : undefined })
+                      const providerDefaultModel =
+                        config.providerPrimaryModels?.[providerId] ?? liveProvider.primaryModel;
+                      const providerDefaultEffort =
+                        config.providerDefaultReasoningEfforts?.[providerId];
+                      void updateConfig({
+                        defaultProviderId: isDefault ? providerId : undefined,
+                        ...(isDefault && providerDefaultModel
+                          ? {
+                              defaultModelSelection: {
+                                providerId,
+                                model: providerDefaultModel,
+                                ...(providerDefaultEffort && providerDefaultEffort !== 'default'
+                                  ? { reasoningEffort: providerDefaultEffort }
+                                  : {}),
+                              },
+                            }
+                          : {}),
+                      })
                         .then(() => toast.success(tSettings('providers.defaults.saved')))
                         .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
                     }}
