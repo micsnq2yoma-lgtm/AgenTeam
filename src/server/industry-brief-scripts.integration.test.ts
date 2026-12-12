@@ -49,6 +49,7 @@ describe('industry brief scripts end to end', () => {
     const { dataRoot, topicFile } = setup();
     const created = brief(['create', '--file', topicFile, '--data-root', dataRoot]);
     expect(created.status).toBe(0);
+    expect(created.json.topic.maxItems).toBe(15);
     const spec = JSON.parse(readFileSync(created.json.triggerFile, 'utf8'));
     expect(spec.detector.command.executable).toBe('node');
     expect(spec.detector.command.args).toEqual([join(SCRIPTS, 'collect.mjs'), '--topic', created.json.topic.id, '--data-root', resolve(dataRoot)]);
