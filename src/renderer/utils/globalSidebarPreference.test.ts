@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
+  GLOBAL_SIDEBAR_BUTTON_TRANSITION_MS,
+  GLOBAL_SIDEBAR_COLLAPSE_THRESHOLD,
+  GLOBAL_SIDEBAR_DRAG_TRANSITION_MS,
+  GLOBAL_SIDEBAR_MIN_WIDTH,
   getShowAutomationSessions,
   GLOBAL_SIDEBAR_PREFERENCE_KEY,
   LEGACY_AUTOMATION_HISTORY_KEY,
@@ -155,5 +159,11 @@ describe('globalSidebarPreference', () => {
     expect(pruneRemovedWorkspaceKeys(preference, ['/work/b']).collapsedWorkspaceKeys).toEqual(['/work/b']);
     expect(resolveGlobalSidebarMode(preference.preferredMode, true)).toBe('rail');
     expect(resolveGlobalSidebarMode(preference.preferredMode, false)).toBe('expanded');
+  });
+
+  it('defines half-minWidth collapse threshold and dual-speed motion timings', () => {
+    expect(GLOBAL_SIDEBAR_COLLAPSE_THRESHOLD).toBe(GLOBAL_SIDEBAR_MIN_WIDTH / 2);
+    expect(GLOBAL_SIDEBAR_DRAG_TRANSITION_MS).toBe(220);
+    expect(GLOBAL_SIDEBAR_BUTTON_TRANSITION_MS).toBe(260);
   });
 });

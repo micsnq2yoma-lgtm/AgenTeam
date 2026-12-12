@@ -419,6 +419,37 @@ html[data-color-scheme='dark'] {
   outline-offset: 1px;
 }
 
+.global-sidebar-edge-expand-handle {
+  position: fixed;
+  top: 44px;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  z-index: 65;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.global-sidebar-edge-expand-handle::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  content: '';
+  background: transparent;
+  transition: background-color var(--duration-fast) var(--ease-default);
+}
+
+.global-sidebar-edge-expand-handle:hover::after {
+  background: var(--accent);
+}
+
+[data-sidebar-resizing] .global-sidebar::before,
+[data-sidebar-resizing] .global-sidebar-copy,
+[data-sidebar-resizing] .global-sidebar-brand,
 [data-sidebar-resizing] .global-sidebar-search-slot,
 [data-sidebar-resizing] .global-sidebar-notification-slot,
 [data-sidebar-resizing] [data-chat-workspace-motion] {
@@ -530,6 +561,12 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
    retracts the Theme surface at the same boundary the user perceives. */
 .global-sidebar {
   isolation: isolate;
+  --global-sidebar-motion-duration: 260ms;
+  --global-sidebar-motion-ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.global-sidebar[data-global-sidebar-motion-source='drag'] {
+  --global-sidebar-motion-duration: 220ms;
 }
 
 .global-sidebar::before {
@@ -543,7 +580,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   clip-path: inset(0 0 0 0);
   content: '';
   pointer-events: none;
-  transition: clip-path var(--duration-normal) var(--ease-in-out);
+  transition: clip-path var(--global-sidebar-motion-duration) var(--global-sidebar-motion-ease);
 }
 
 .global-sidebar[data-global-sidebar-mode='rail']::before {
@@ -653,99 +690,145 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   color: var(--accent);
 }
 
-/* Primary top navigation tray (Plan 1 charcoal hero + micro-badges + Plan 3 nested tray). */
+/* Primary top navigation (C3 Warm Oat Stone + R3 compact rounded rect + R5 spring micro-motion). */
 .global-sidebar-nav-tray {
-  background-color: var(--paper-inset);
-  background-color: color-mix(in srgb, var(--paper-inset) 75%, var(--global-sidebar-surface));
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-xl);
-  padding: 0.375rem;
+  padding: 0;
 }
 
 .global-sidebar-meeting-btn {
-  --sidebar-meeting-bg: var(--ink);
-  --sidebar-meeting-bg: color-mix(in srgb, var(--ink) 92%, var(--paper));
-  --sidebar-meeting-bg-hover: color-mix(in srgb, var(--ink) 84%, var(--paper));
-  --sidebar-meeting-ink: var(--paper);
-  --sidebar-meeting-badge-bg: color-mix(in srgb, var(--accent) 22%, var(--sidebar-meeting-bg));
-  --sidebar-meeting-badge-ink: color-mix(in srgb, var(--accent) 82%, var(--paper));
+  --sidebar-meeting-bg-start: color-mix(in srgb, var(--paper-inset) 58%, var(--paper-elevated));
+  --sidebar-meeting-bg-end: color-mix(in srgb, var(--paper-inset) 92%, var(--paper-elevated));
+  --sidebar-meeting-ink: var(--ink);
+  --sidebar-meeting-border: color-mix(in srgb, var(--ink-muted) 26%, var(--line));
+  --sidebar-meeting-border-hover: color-mix(in srgb, var(--accent) 48%, var(--line));
+  --sidebar-meeting-badge-bg: color-mix(in srgb, var(--accent) 16%, transparent);
+  --sidebar-meeting-badge-ink: var(--accent);
 
-  background-color: var(--sidebar-meeting-bg);
+  position: relative;
+  overflow: hidden;
+  height: 2.375rem;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--sidebar-meeting-bg-start) 0%, var(--sidebar-meeting-bg-end) 100%);
   color: var(--sidebar-meeting-ink);
-  border: 1px solid transparent;
-  box-shadow: var(--theme-shadow-xs);
+  border: 1px solid var(--sidebar-meeting-border);
+  box-shadow: var(--theme-shadow-xs), inset 0 1px 0 color-mix(in srgb, var(--paper-elevated) 70%, transparent);
   transition:
-    background-color var(--duration-fast) var(--ease-default),
+    transform 230ms cubic-bezier(0.34, 1.56, 0.64, 1),
     border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+    box-shadow var(--duration-normal) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default);
+}
+
+.global-sidebar-meeting-btn::after,
+.global-sidebar-nav-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle at center, color-mix(in srgb, var(--accent) 16%, transparent) 0%, transparent 70%);
+  opacity: 0;
+  transform: scale(0.5);
+  pointer-events: none;
+  transition: opacity 220ms ease, transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.global-sidebar-meeting-btn:active:not(:disabled)::after,
+.global-sidebar-nav-card:active:not(:disabled)::after {
+  opacity: 1;
+  transform: scale(1.35);
+  transition: opacity 80ms ease, transform 180ms ease-out;
 }
 
 .global-sidebar-meeting-btn:hover:not(:disabled) {
-  background-color: var(--sidebar-meeting-bg-hover);
+  transform: translateY(-1.5px);
+  border-color: var(--sidebar-meeting-border-hover);
+  box-shadow: var(--theme-shadow-sm), inset 0 1px 0 color-mix(in srgb, var(--paper-elevated) 84%, transparent);
+}
+
+.global-sidebar-meeting-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .global-sidebar-meeting-btn[aria-current='page'] {
-  border-color: color-mix(in srgb, var(--accent) 72%, var(--paper));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent), var(--theme-shadow-xs);
 }
 
 .global-sidebar-meeting-badge {
   background-color: var(--sidebar-meeting-badge-bg);
   color: var(--sidebar-meeting-badge-ink);
+  transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.global-sidebar-meeting-btn:hover:not(:disabled) .global-sidebar-meeting-badge {
+  transform: rotate(-7deg) scale(1.08);
 }
 
 :is(.dark, html[data-color-scheme='dark']) .global-sidebar-meeting-btn {
-  --sidebar-meeting-bg: var(--paper-elevated);
-  --sidebar-meeting-bg: color-mix(in srgb, var(--paper-elevated) 84%, var(--ink));
-  --sidebar-meeting-bg-hover: color-mix(in srgb, var(--paper-elevated) 76%, var(--ink));
+  --sidebar-meeting-bg-start: color-mix(in srgb, var(--ink-muted) 22%, var(--paper-elevated));
+  --sidebar-meeting-bg-end: color-mix(in srgb, var(--ink-muted) 14%, var(--paper-elevated));
   --sidebar-meeting-ink: var(--ink);
-  --sidebar-meeting-badge-bg: color-mix(in srgb, var(--accent) 24%, transparent);
-  --sidebar-meeting-badge-ink: color-mix(in srgb, var(--accent) 82%, var(--ink));
-  border-color: var(--line-strong);
+  --sidebar-meeting-border: color-mix(in srgb, var(--ink-muted) 30%, var(--line-strong));
+  --sidebar-meeting-border-hover: color-mix(in srgb, var(--accent) 54%, var(--line-strong));
+  --sidebar-meeting-badge-bg: color-mix(in srgb, var(--accent) 22%, transparent);
+  --sidebar-meeting-badge-ink: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  box-shadow: var(--theme-shadow-xs), inset 0 1px 0 color-mix(in srgb, var(--ink) 10%, transparent);
 }
 
 :is(.dark, html[data-color-scheme='dark']) .global-sidebar-meeting-btn[aria-current='page'] {
-  border-color: color-mix(in srgb, var(--accent) 75%, var(--line-strong));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--line-strong));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
 }
 
 .global-sidebar-nav-card {
+  position: relative;
+  overflow: hidden;
+  height: 2.125rem;
+  border-radius: 10px;
   background-color: var(--paper-elevated);
-  background-color: color-mix(in srgb, var(--paper-elevated) 72%, var(--global-sidebar-surface));
   border: 1px solid var(--line-subtle);
-  color: var(--ink);
+  color: var(--ink-secondary);
+  box-shadow: var(--theme-shadow-xs);
   transition:
+    transform 230ms cubic-bezier(0.34, 1.56, 0.64, 1),
     background-color var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-normal) var(--ease-default);
+}
+
+.global-sidebar-nav-card-icon {
+  color: var(--ink-muted);
+  transition:
+    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
     color var(--duration-fast) var(--ease-default);
 }
 
 .global-sidebar-nav-card:hover:not(:disabled) {
+  transform: translateY(-1px);
   background-color: var(--paper-elevated);
-  border-color: var(--line-strong);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line-strong));
+  color: var(--ink);
+  box-shadow: var(--theme-shadow-sm);
+}
+
+.global-sidebar-nav-card:hover:not(:disabled) .global-sidebar-nav-card-icon,
+.global-sidebar-nav-card[aria-current='page'] .global-sidebar-nav-card-icon {
+  color: var(--accent);
+}
+
+.global-sidebar-nav-card:hover:not(:disabled) .global-sidebar-nav-card-icon {
+  transform: rotate(-6deg) scale(1.08);
+}
+
+.global-sidebar-nav-card:active:not(:disabled) {
+  transform: scale(0.975);
 }
 
 .global-sidebar-nav-card[aria-current='page'] {
-  background-color: var(--accent-warm-subtle);
   background-color: color-mix(in srgb, var(--accent) 8%, var(--paper-elevated));
-  border: 1.5px solid var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
-}
-
-.global-sidebar-nav-card-badge {
-  background-color: var(--paper-inset);
-  background-color: color-mix(in srgb, var(--paper-inset) 80%, var(--paper-elevated));
-  color: var(--ink-muted);
-}
-
-.global-sidebar-nav-card[aria-current='page'] .global-sidebar-nav-card-badge {
-  background-color: var(--accent-warm-subtle);
-  color: var(--accent);
-}
-
-.global-sidebar-nav-card-badge--accent {
-  background-color: var(--accent-warm-subtle);
-  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 56%, var(--line-strong));
+  color: var(--ink);
 }
 
 /* A workspace just created from the New Agent panel flashes once, then
@@ -812,7 +895,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 [data-global-sidebar-workspace-region] {
-  animation: global-sidebar-expanded-content-in var(--duration-normal) var(--ease-in-out) both;
+  animation: global-sidebar-expanded-content-in var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) both;
 }
 
 .global-sidebar[data-global-sidebar-mode='rail'] [data-global-sidebar-workspace-region] {
@@ -821,7 +904,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 [data-global-sidebar-workspace-rail] {
-  animation: global-sidebar-rail-content-in var(--duration-normal) var(--ease-out) both;
+  animation: global-sidebar-rail-content-in var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) both;
 }
 
 /* Expanded navigation places each 16px glyph at x=24px (12px section inset
@@ -858,13 +941,13 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 [data-global-sidebar-motion='collapse'] ~ [data-tab-workspace]
   > .custom-titlebar {
   --app-shell-follow-offset: var(--global-sidebar-tab-content-shift);
-  animation: app-shell-sidebar-follow var(--duration-normal) var(--ease-in-out) backwards;
+  animation: app-shell-sidebar-follow var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
 }
 
 [data-global-sidebar-motion='expand'] ~ [data-tab-workspace]
   > .custom-titlebar {
   --app-shell-follow-offset: var(--global-sidebar-tab-content-shift-negative);
-  animation: app-shell-sidebar-follow-expand var(--duration-normal) var(--ease-in-out) backwards;
+  animation: app-shell-sidebar-follow-expand var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
 }
 
 /* Windows keeps the toggle inside the rail, so its Tab row travels the full
@@ -888,13 +971,18 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 [data-global-sidebar-motion='collapse'] ~ [data-tab-workspace]
   > [data-tab-content-workspace] {
   --app-shell-follow-offset: var(--global-sidebar-content-center-shift);
-  animation: app-shell-sidebar-follow var(--duration-normal) var(--ease-in-out) backwards;
+  animation: app-shell-sidebar-follow var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
 }
 
 [data-global-sidebar-motion='expand'] ~ [data-tab-workspace]
   > [data-tab-content-workspace] {
   --app-shell-follow-offset: var(--global-sidebar-content-center-shift-negative);
-  animation: app-shell-sidebar-follow-expand var(--duration-normal) var(--ease-in-out) backwards;
+  animation: app-shell-sidebar-follow-expand var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+}
+
+[data-global-sidebar-motion-source='drag'] ~ [data-tab-workspace] > .custom-titlebar,
+[data-global-sidebar-motion-source='drag'] ~ [data-tab-workspace] > [data-tab-content-workspace] {
+  --global-sidebar-motion-duration: 220ms;
 }
 
 @keyframes global-sidebar-flyout-in {
@@ -921,12 +1009,15 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 @keyframes global-sidebar-expanded-content-out {
-  from {
+  0% {
     opacity: 1;
     clip-path: inset(0 0 0 0);
     transform: translateX(0);
   }
-  to {
+  45% {
+    opacity: 0;
+  }
+  100% {
     opacity: 0;
     clip-path: inset(
       0
@@ -997,8 +1088,23 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   .global-sidebar-copy,
   .global-sidebar-brand,
   .global-sidebar-search-slot,
-  .global-sidebar-notification-slot {
+  .global-sidebar-notification-slot,
+  .global-sidebar-meeting-btn,
+  .global-sidebar-meeting-btn::after,
+  .global-sidebar-meeting-badge,
+  .global-sidebar-nav-card,
+  .global-sidebar-nav-card::after,
+  .global-sidebar-nav-card-icon {
     transition: none;
+  }
+
+  .global-sidebar-meeting-btn:hover:not(:disabled),
+  .global-sidebar-meeting-btn:active:not(:disabled),
+  .global-sidebar-meeting-btn:hover:not(:disabled) .global-sidebar-meeting-badge,
+  .global-sidebar-nav-card:hover:not(:disabled),
+  .global-sidebar-nav-card:active:not(:disabled),
+  .global-sidebar-nav-card:hover:not(:disabled) .global-sidebar-nav-card-icon {
+    transform: none;
   }
 
   [data-global-sidebar-workspace-region],
