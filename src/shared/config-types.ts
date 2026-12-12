@@ -699,6 +699,8 @@ export interface Project {
   systemPresetId?: SystemPresetWorkspaceId;
   /** Soft-delete flag. Hidden projects remain persisted but are excluded from user-facing lists. */
   hidden?: boolean;
+  /** Independent automation task agent workspace: isolated from teams, sidebar, and meeting rosters. */
+  automationTaskAgent?: boolean;
   /** ISO timestamp for soft deletion. Diagnostic/future restore metadata only. */
   hiddenAt?: string;
   /** ISO timestamp for user-facing archive. Archived workspaces stay restorable. */
@@ -776,10 +778,16 @@ export function isSystemPresetProject(
   return project?.workspaceType === 'system-preset' && !!project.systemPresetId;
 }
 
-export function isProjectVisibleToUser(
-  project: Pick<Project, 'internal' | 'hidden'> | null | undefined,
+export function isAutomationTaskAgentProject(
+  project: Pick<Project, 'automationTaskAgent'> | null | undefined,
 ): boolean {
-  return !!project && project.internal !== true && project.hidden !== true;
+  return project?.automationTaskAgent === true;
+}
+
+export function isProjectVisibleToUser(
+  project: Pick<Project, 'internal' | 'hidden' | 'automationTaskAgent'> | null | undefined,
+): boolean {
+  return !!project && project.internal !== true && project.hidden !== true && project.automationTaskAgent !== true;
 }
 
 /** Archive invalidates exposure at the durable Project owner, including offline intervals. */

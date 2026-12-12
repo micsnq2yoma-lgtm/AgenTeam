@@ -4035,12 +4035,19 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         return;
       if (!['sidebar', 'task-center', 'thought'].includes(request.source))
         return;
+      if (request.source === 'sidebar' || request.source === 'task-center') {
+        handleOpenTaskCenter({ clearSearchIntent: true });
+        requestAnimationFrame(() => {
+          window.dispatchEvent(new CustomEvent('agenteam:open-automation-task-create'));
+        });
+        return;
+      }
       handleOpenTaskCreate(request);
     };
     window.addEventListener(CUSTOM_EVENTS.OPEN_TASK_CREATE, handler);
     return () =>
       window.removeEventListener(CUSTOM_EVENTS.OPEN_TASK_CREATE, handler);
-  }, [handleOpenTaskCreate]);
+  }, [handleOpenTaskCenter, handleOpenTaskCreate]);
 
   const lastNativeAppRouteGenerationRef = useRef(0);
   const handleOpenAppRoute = useCallback(
