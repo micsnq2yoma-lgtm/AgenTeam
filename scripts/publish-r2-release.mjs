@@ -356,6 +356,7 @@ async function verifyPublicLatestManifest({
   expectedVersion,
   expectedInstallerUrl,
   expectedSignature,
+  platformKey = 'windows-x86_64',
   fetchImpl,
   sleep,
   attempts = 5,
@@ -369,15 +370,15 @@ async function verifyPublicLatestManifest({
       });
       if (res.status === 200) {
         const json = await res.json();
-        const win = json?.platforms?.['windows-x86_64'];
+        const entry = json?.platforms?.[platformKey];
         if (
           json?.version === expectedVersion
-          && win?.url === expectedInstallerUrl
-          && win?.signature === expectedSignature
+          && entry?.url === expectedInstallerUrl
+          && entry?.signature === expectedSignature
         ) {
           return json;
         }
-        lastDetail = `Manifest mismatch: version=${json?.version} (expected ${expectedVersion}), url=${win?.url}`;
+        lastDetail = `Manifest mismatch (${platformKey}): version=${json?.version} (expected ${expectedVersion}), url=${entry?.url}`;
       } else {
         lastDetail = `HTTP ${res.status}`;
       }
@@ -386,7 +387,7 @@ async function verifyPublicLatestManifest({
     }
     if (i < attempts) await sleep(1500 * i);
   }
-  throw new Error(`Public latest.json verification failed for ${url}: ${lastDetail}`);
+  throw new Error(`Public manifest verification failed for ${url}: ${lastDetail}`);
 }
 
 /**
@@ -516,10 +517,156 @@ export async function publishReleaseToR2(directory, options = {}) {
   };
 }
 
+/**
+ * Publish a signed & notarized macOS candidate directory directly to Cloudflare R2
+ * on the isolated `releases/latest-macos.json` feed (never touches Windows `releases/latest.json`):
+ * 1. Upload releases/v<ver>/{dmg, app.tar.gz, app.tar.gz.sig, SHA256SUMS.macos, latest-macos.json}
+ * 2. HEAD verify both .dmg and .app.tar.gz (HTTP 200 + exact byte lengths)
+ * 3. Overwrite releases/latest-macos.json (no-cache, max-age=0)
+ * 4. GET verify https://download.agenteamhub.com/releases/latest-macos.json
+ */
+export async function publishMacosReleaseToR2(directory, options = {}) {
+  const dir = resolve(directory);
+  const env = options.env ?? process.env;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+
+  const publicBaseUrl = String(
+    options.publicBaseUrl ?? env.RELEASE_PUBLIC_BASE_URL ?? DEFAULT_RELEASE_BASE_URL,
+  ).trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[^\s]+$/.test(publicBaseUrl)) {
+    throw new Error(`Invalid publicBaseUrl: ${publicBaseUrl}`);
+  }
+
+  const manifestPath = join(dir, 'latest-macos.json');
+  const manifestRaw = await readFile(manifestPath, 'utf8');
+  const manifest = JSON.parse(manifestRaw);
+  const version = String(manifest?.version || '').trim();
+  const macEntry = manifest?.platforms?.['darwin-aarch64'];
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !macEntry?.url || !macEntry?.signature) {
+    throw new Error(`Invalid latest-macos.json in ${dir}: expected version and darwin-aarch64 url/signature`);
+  }
+
+  const dmgName = `AgenTeam_${version}_aarch64.dmg`;
+  const tarName = `AgenTeam_${version}_aarch64.app.tar.gz`;
+  const sigName = `${tarName}.sig`;
+  const dmgPath = join(dir, dmgName);
+  const tarPath = join(dir, tarName);
+  const sigPath = join(dir, sigName);
+  const sumsPath = join(dir, 'SHA256SUMS.macos');
+
+  const expectedDmgUrl = `${publicBaseUrl}/v${version}/${dmgName}`;
+  const expectedTarUrl = `${publicBaseUrl}/v${version}/${tarName}`;
+  if (macEntry.url !== expectedTarUrl) {
+    throw new Error(
+      `latest-macos.json URL mismatch: got ${macEntry.url}, expected ${expectedTarUrl}`,
+    );
+  }
+
+  const dmgStat = await stat(dmgPath);
+  const tarStat = await stat(tarPath);
+  await stat(sigPath);
+  await stat(sumsPath);
+
+  const client = options.client ?? new R2S3Client({
+    accountId: options.accountId ?? env.R2_ACCOUNT_ID,
+    accessKeyId: options.accessKeyId ?? env.R2_ACCESS_KEY_ID,
+    secretAccessKey: options.secretAccessKey ?? env.R2_SECRET_ACCESS_KEY,
+    bucket: options.bucket ?? env.R2_BUCKET ?? DEFAULT_R2_BUCKET,
+    endpointUrl: options.endpointUrl ?? env.R2_ENDPOINT_URL,
+    fetchImpl,
+    sleep,
+    multipartThresholdBytes: options.multipartThresholdBytes,
+    partSizeBytes: options.partSizeBytes,
+    partConcurrency: options.partConcurrency,
+  });
+
+  const versionPrefix = `releases/v${version}`;
+  const uploaded = [];
+
+  uploaded.push(
+    await client.uploadFile(`${versionPrefix}/${dmgName}`, dmgPath, {
+      contentType: 'application/octet-stream',
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
+    }),
+  );
+  uploaded.push(
+    await client.uploadFile(`${versionPrefix}/${tarName}`, tarPath, {
+      contentType: 'application/gzip',
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
+    }),
+  );
+  uploaded.push(
+    await client.uploadFile(`${versionPrefix}/${sigName}`, sigPath, {
+      contentType: 'text/plain; charset=utf-8',
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
+    }),
+  );
+  uploaded.push(
+    await client.uploadFile(`${versionPrefix}/SHA256SUMS.macos`, sumsPath, {
+      contentType: 'text/plain; charset=utf-8',
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
+    }),
+  );
+  uploaded.push(
+    await client.uploadFile(`${versionPrefix}/latest-macos.json`, manifestPath, {
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
+    }),
+  );
+
+  const dmgHeadCheck = await verifyPublicHead({
+    url: expectedDmgUrl,
+    expectedBytes: dmgStat.size,
+    fetchImpl,
+    sleep,
+    attempts: options.verifyAttempts ?? 5,
+  });
+  const tarHeadCheck = await verifyPublicHead({
+    url: expectedTarUrl,
+    expectedBytes: tarStat.size,
+    fetchImpl,
+    sleep,
+    attempts: options.verifyAttempts ?? 5,
+  });
+
+  const latestUpload = await client.uploadFile('releases/latest-macos.json', manifestPath, {
+    contentType: 'application/json; charset=utf-8',
+    cacheControl: LATEST_CACHE_CONTROL,
+  });
+  uploaded.push(latestUpload);
+
+  const latestPublicUrl = `${publicBaseUrl}/latest-macos.json`;
+  const verifiedManifest = await verifyPublicLatestManifest({
+    url: latestPublicUrl,
+    expectedVersion: version,
+    expectedInstallerUrl: expectedTarUrl,
+    expectedSignature: macEntry.signature,
+    platformKey: 'darwin-aarch64',
+    fetchImpl,
+    sleep,
+    attempts: options.verifyAttempts ?? 5,
+  });
+
+  return {
+    version,
+    dmgUrl: expectedDmgUrl,
+    updaterUrl: expectedTarUrl,
+    latestUrl: latestPublicUrl,
+    dmgBytes: dmgStat.size,
+    updaterBytes: tarStat.size,
+    dmgHeadCheck,
+    tarHeadCheck,
+    verifiedVersion: verifiedManifest.version,
+    uploaded,
+  };
+}
+
 function parseCliArgs(argv) {
   let directory = null;
   let publicBaseUrl;
   let bucket;
+  let platform = 'windows-x86_64';
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--public-base-url') {
@@ -528,25 +675,31 @@ function parseCliArgs(argv) {
     } else if (arg === '--bucket') {
       bucket = argv[++i];
       if (!bucket) throw new Error('Missing value for --bucket');
+    } else if (arg === '--platform') {
+      platform = argv[++i];
+      if (!platform || !['windows-x86_64', 'darwin-aarch64'].includes(platform)) {
+        throw new Error(`Unsupported --platform value: ${platform}`);
+      }
     } else if (!arg.startsWith('--') && !directory) {
       directory = arg;
     } else {
       throw new Error(
-        'Usage: node scripts/publish-r2-release.mjs <signed-directory> [--bucket <name>] [--public-base-url <url>]',
+        'Usage: node scripts/publish-r2-release.mjs <signed-directory> [--platform <windows-x86_64|darwin-aarch64>] [--bucket <name>] [--public-base-url <url>]',
       );
     }
   }
   if (!directory) {
     throw new Error(
-      'Usage: node scripts/publish-r2-release.mjs <signed-directory> [--bucket <name>] [--public-base-url <url>]',
+      'Usage: node scripts/publish-r2-release.mjs <signed-directory> [--platform <windows-x86_64|darwin-aarch64>] [--bucket <name>] [--public-base-url <url>]',
     );
   }
-  return { directory, publicBaseUrl, bucket };
+  return { directory, publicBaseUrl, bucket, platform };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { directory, publicBaseUrl, bucket } = parseCliArgs(process.argv.slice(2));
-  const summary = await publishReleaseToR2(directory, {
+  const { directory, publicBaseUrl, bucket, platform } = parseCliArgs(process.argv.slice(2));
+  const publishFn = platform === 'darwin-aarch64' ? publishMacosReleaseToR2 : publishReleaseToR2;
+  const summary = await publishFn(directory, {
     ...(publicBaseUrl ? { publicBaseUrl } : {}),
     ...(bucket ? { bucket } : {}),
   });

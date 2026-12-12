@@ -18,11 +18,17 @@ if [[ "${CI:-}" == "true" || "${CI:-}" == "1" ]]; then
 fi
 CLI_TARGET="${MACOS_BUILD_TARGET:-}"
 ALLOW_MISSING_UPDATER_KEY=false
+UNSIGNED_MODE=false
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --ci)
             CI_MODE=true
+            shift
+            ;;
+        --unsigned)
+            UNSIGNED_MODE=true
+            ALLOW_MISSING_UPDATER_KEY=true
             shift
             ;;
         --target)
@@ -42,7 +48,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         -h|--help)
-            echo "用法: ./build_macos.sh [--ci] [--target <aarch64-apple-darwin|x86_64-apple-darwin|both>] [--allow-missing-updater-key]"
+            echo "用法: ./build_macos.sh [--ci] [--unsigned] [--target <aarch64-apple-darwin|x86_64-apple-darwin|both>] [--allow-missing-updater-key]"
             exit 0
             ;;
         *)
@@ -97,7 +103,9 @@ fi
 # 加载环境变量 (签名配置)
 # ========================================
 echo -e "${BLUE}[1/7] 加载签名配置...${NC}"
-if [ -f "$ENV_FILE" ]; then
+if [ "$UNSIGNED_MODE" = true ]; then
+    echo -e "${YELLOW}✓ 未签名模式 (--unsigned)：跳过 Apple Developer ID 签名与公证${NC}"
+elif [ -f "$ENV_FILE" ]; then
     set -a
     source "$ENV_FILE"
     set +a
@@ -116,41 +124,43 @@ elif [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
 fi
 
 # 验证签名环境变量
-if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
-    echo -e "${RED}错误: APPLE_SIGNING_IDENTITY 未设置!${NC}"
-    exit 1
-fi
+if [ "$UNSIGNED_MODE" != true ]; then
+    if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+        echo -e "${RED}错误: APPLE_SIGNING_IDENTITY 未设置!${NC}"
+        exit 1
+    fi
 
-if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-    echo -e "${YELLOW}╔═══════════════════════════════════════════════════════════╗${NC}"
-    echo -e "${YELLOW}║ 警告: TAURI_SIGNING_PRIVATE_KEY 未设置                     ║${NC}"
-    echo -e "${YELLOW}║ 自动更新功能将不可用!                                      ║${NC}"
-    echo -e "${YELLOW}║                                                           ║${NC}"
-    echo -e "${YELLOW}║ 如需启用自动更新，请在 .env 中添加:                         ║${NC}"
-    echo -e "${YELLOW}║   TAURI_SIGNING_PRIVATE_KEY=<私钥内容>                     ║${NC}"
-    echo -e "${YELLOW}║   TAURI_SIGNING_PRIVATE_KEY_PASSWORD=<密码>                ║${NC}"
-    echo -e "${YELLOW}╚═══════════════════════════════════════════════════════════╝${NC}"
-    echo ""
-    if [ "$CI_MODE" = true ]; then
-        if [ "$ALLOW_MISSING_UPDATER_KEY" = true ]; then
-            echo -e "${YELLOW}⚠ CI 模式已指定 --allow-missing-updater-key，继续构建（无 .app.tar.gz.sig）${NC}"
+    if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+        echo -e "${YELLOW}╔═══════════════════════════════════════════════════════════╗${NC}"
+        echo -e "${YELLOW}║ 警告: TAURI_SIGNING_PRIVATE_KEY 未设置                     ║${NC}"
+        echo -e "${YELLOW}║ 自动更新功能将不可用!                                      ║${NC}"
+        echo -e "${YELLOW}║                                                           ║${NC}"
+        echo -e "${YELLOW}║ 如需启用自动更新，请在 .env 中添加:                         ║${NC}"
+        echo -e "${YELLOW}║   TAURI_SIGNING_PRIVATE_KEY=<私钥内容>                     ║${NC}"
+        echo -e "${YELLOW}║   TAURI_SIGNING_PRIVATE_KEY_PASSWORD=<密码>                ║${NC}"
+        echo -e "${YELLOW}╚═══════════════════════════════════════════════════════════╝${NC}"
+        echo ""
+        if [ "$CI_MODE" = true ]; then
+            if [ "$ALLOW_MISSING_UPDATER_KEY" = true ]; then
+                echo -e "${YELLOW}⚠ CI 模式已指定 --allow-missing-updater-key，继续构建（无 .app.tar.gz.sig）${NC}"
+            else
+                echo -e "${RED}✗ CI 模式下必须设置 TAURI_SIGNING_PRIVATE_KEY（或显式传 --allow-missing-updater-key）${NC}"
+                exit 1
+            fi
         else
-            echo -e "${RED}✗ CI 模式下必须设置 TAURI_SIGNING_PRIVATE_KEY（或显式传 --allow-missing-updater-key）${NC}"
-            exit 1
+            read -p "是否继续构建? (Y/n) " -n 1 -r
+            echo ""
+            if [[ $REPLY =~ ^[Nn]$ ]]; then
+                echo -e "${RED}构建已取消${NC}"
+                exit 1
+            fi
         fi
     else
-        read -p "是否继续构建? (Y/n) " -n 1 -r
-        echo ""
-        if [[ $REPLY =~ ^[Nn]$ ]]; then
-            echo -e "${RED}构建已取消${NC}"
-            exit 1
-        fi
+        echo -e "  ${GREEN}✓ Tauri 签名私钥已配置${NC}"
     fi
-else
-    echo -e "  ${GREEN}✓ Tauri 签名私钥已配置${NC}"
-fi
 
-echo -e "  签名身份: ${CYAN}${APPLE_SIGNING_IDENTITY}${NC}"
+    echo -e "  签名身份: ${CYAN}${APPLE_SIGNING_IDENTITY}${NC}"
+fi
 echo ""
 
 # ========================================
@@ -433,6 +443,11 @@ prepare_sharp_runtime() {
         exit 1
     fi
 
+    if [ "$UNSIGNED_MODE" = true ]; then
+        echo -e "  ${GREEN}✓ sharp-runtime 就绪 (darwin-${ARCH}, ${SHARP_NATIVE_COUNT} 个原生文件, 未签名模式)${NC}"
+        return
+    fi
+
     while IFS= read -r binary; do
         echo -e "    ${CYAN}签名: ${binary#${SHARP_DIR}/node_modules/}${NC}"
         xattr -d com.apple.quarantine "$binary" 2>/dev/null || true
@@ -499,34 +514,40 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
     # node_modules/.bin/esbuild 是 symlink，notarizer 跟随符号链接验证，所以签源
     # 文件就够了，不必单独处理。
     TSX_RUNTIME_DIR="${PROJECT_DIR}/src-tauri/resources/tsx-runtime"
-    TSX_SIGNED_COUNT=0
-    TSX_FAILED_COUNT=0
-    while IFS= read -r binary; do
-        echo -e "    ${CYAN}签名: $(echo "$binary" | sed "s|.*/tsx-runtime/||")${NC}"
-        xattr -d com.apple.quarantine "$binary" 2>/dev/null || true
-        if codesign --force --options runtime --timestamp \
-            --sign "$APPLE_SIGNING_IDENTITY" "$binary" 2>/dev/null; then
-            ((TSX_SIGNED_COUNT++))
-        else
-            echo -e "    ${RED}✗ 签名失败 - $binary${NC}"
-            ((TSX_FAILED_COUNT++))
+    if [ "$UNSIGNED_MODE" = true ]; then
+        echo -e "    ${GREEN}✓ tsx-runtime 就绪 (未签名模式)${NC}"
+    else
+        TSX_SIGNED_COUNT=0
+        TSX_FAILED_COUNT=0
+        while IFS= read -r binary; do
+            echo -e "    ${CYAN}签名: $(echo "$binary" | sed "s|.*/tsx-runtime/||")${NC}"
+            xattr -d com.apple.quarantine "$binary" 2>/dev/null || true
+            if codesign --force --options runtime --timestamp \
+                --sign "$APPLE_SIGNING_IDENTITY" "$binary" 2>/dev/null; then
+                ((TSX_SIGNED_COUNT++))
+            else
+                echo -e "    ${RED}✗ 签名失败 - $binary${NC}"
+                ((TSX_FAILED_COUNT++))
+            fi
+        done < <(find "${TSX_RUNTIME_DIR}/node_modules" -type f -path "*/bin/esbuild" 2>/dev/null)
+        if [ $TSX_FAILED_COUNT -gt 0 ]; then
+            echo -e "${RED}✗ tsx-runtime esbuild 签名失败 (${TSX_FAILED_COUNT} 个)，公证必定失败${NC}"
+            exit 1
         fi
-    done < <(find "${TSX_RUNTIME_DIR}/node_modules" -type f -path "*/bin/esbuild" 2>/dev/null)
-    if [ $TSX_FAILED_COUNT -gt 0 ]; then
-        echo -e "${RED}✗ tsx-runtime esbuild 签名失败 (${TSX_FAILED_COUNT} 个)，公证必定失败${NC}"
-        exit 1
+        if [ $TSX_SIGNED_COUNT -eq 0 ]; then
+            echo -e "${RED}✗ 未签名任何 esbuild 二进制，setup-tsx-runtime 可能没装上 native dep${NC}"
+            exit 1
+        fi
+        echo -e "    ${GREEN}✓ tsx-runtime esbuild 签名完成 (${TSX_SIGNED_COUNT} 个)${NC}"
     fi
-    if [ $TSX_SIGNED_COUNT -eq 0 ]; then
-        echo -e "${RED}✗ 未签名任何 esbuild 二进制，setup-tsx-runtime 可能没装上 native dep${NC}"
-        exit 1
-    fi
-    echo -e "    ${GREEN}✓ tsx-runtime esbuild 签名完成 (${TSX_SIGNED_COUNT} 个)${NC}"
 
     # 签名 Node.js 二进制 (TCC / notarization 需要统一签名；使用 JS Sidecar 专属 entitlements)
     NODE_BINARY="${NODEJS_DIR}/bin/node"
     if [ -f "$NODE_BINARY" ]; then
         xattr -d com.apple.quarantine "$NODE_BINARY" 2>/dev/null || true
-        if codesign --force --options runtime --timestamp \
+        if [ "$UNSIGNED_MODE" = true ]; then
+            echo -e "    ${GREEN}✓ node (${NODE_TARGET_ARCH}) 就绪 (未签名模式)${NC}"
+        elif codesign --force --options runtime --timestamp \
             --entitlements "$SIDECAR_ENTITLEMENTS" \
             --sign "$APPLE_SIGNING_IDENTITY" "$NODE_BINARY"; then
             echo -e "    ${GREEN}✓ node (${NODE_TARGET_ARCH}) 签名成功${NC}"
@@ -559,7 +580,9 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
         echo -e "    ${RED}✗ staged claude 已损坏: $CLAUDE_DEST${NC}"
         exit 1
     fi
-    if codesign --force --options runtime --timestamp \
+    if [ "$UNSIGNED_MODE" = true ]; then
+        echo -e "    ${GREEN}✓ claude (${SDK_TRIPLE}) 就绪 (未签名模式)${NC}"
+    elif codesign --force --options runtime --timestamp \
         --entitlements "$SIDECAR_ENTITLEMENTS" \
         --sign "$APPLE_SIGNING_IDENTITY" "$CLAUDE_DEST"; then
         echo -e "    ${GREEN}✓ claude (${SDK_TRIPLE}) 签名成功${NC}"
@@ -571,17 +594,25 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
     echo -e "  ${CYAN}准备离线文档处理资源 (${TARGET})...${NC}"
     node "${PROJECT_DIR}/scripts/prepare-native-inference.mjs" "$TARGET"
     node "${PROJECT_DIR}/scripts/prepare-cuse-bundle.mjs" "$TARGET" --locked
-    codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "${PROJECT_DIR}/bundled-skills/cuse/scripts/cuse"
+    if [ "$UNSIGNED_MODE" != true ]; then
+        codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "${PROJECT_DIR}/bundled-skills/cuse/scripts/cuse"
+    fi
 
-    echo -e "  ${CYAN}Apple 公证上传：关闭 S3 加速${NC}"
-    PATH="${PROJECT_DIR}/scripts/macos-notary-tools:$PATH" npm run tauri:build:prepared -- --target "$TARGET" --config "$BUILD_ASSETS_CONFIG"
+    if [ "$UNSIGNED_MODE" = true ]; then
+        echo -e "  ${CYAN}构建未签名 macOS App + DMG (${TARGET})...${NC}"
+        npm run tauri:build:prepared -- --target "$TARGET" --no-sign --bundles dmg,app \
+            --config '{"build":{"beforeBuildCommand":null},"bundle":{"createUpdaterArtifacts":false}}'
+    else
+        echo -e "  ${CYAN}Apple 公证上传：关闭 S3 加速${NC}"
+        PATH="${PROJECT_DIR}/scripts/macos-notary-tools:$PATH" npm run tauri:build:prepared -- --target "$TARGET" --config "$BUILD_ASSETS_CONFIG"
 
-    # Tauri 2.11.4 does not check stapler's exit status. Confirm the actual ticket
-    # before reporting this target as complete (also catches skipped notarization).
-    TARGET_APP="${PROJECT_DIR}/src-tauri/target/${TARGET}/release/bundle/macos/AgenTeam.app"
-    codesign --verify --deep --strict "$TARGET_APP"
-    xcrun stapler validate "$TARGET_APP"
-    spctl --assess --type exec "$TARGET_APP"
+        # Tauri 2.11.4 does not check stapler's exit status. Confirm the actual ticket
+        # before reporting this target as complete (also catches skipped notarization).
+        TARGET_APP="${PROJECT_DIR}/src-tauri/target/${TARGET}/release/bundle/macos/AgenTeam.app"
+        codesign --verify --deep --strict "$TARGET_APP"
+        xcrun stapler validate "$TARGET_APP"
+        spctl --assess --type exec "$TARGET_APP"
+    fi
 
     echo -e "${GREEN}✓ $TARGET 构建完成${NC}"
 done
@@ -675,8 +706,8 @@ if [ "$DMG_READY" != true ]; then
     exit 1
 fi
 
-# 自动更新产物检查：缺失 .app.tar.gz 在 CI 模式下必须硬失败（防止静默产出残缺发布包）
-if [ "$UPDATER_TAR_READY" != true ]; then
+# 自动更新产物检查：缺失 .app.tar.gz 在 CI 签名模式下必须硬失败（防止静默产出残缺发布包）
+if [ "$UNSIGNED_MODE" != true ] && [ "$UPDATER_TAR_READY" != true ]; then
     if [ "$CI_MODE" = true ]; then
         echo -e "${RED}✗ 错误: CI 模式下缺少 .app.tar.gz 自动更新包产物${NC}"
         exit 1
@@ -685,7 +716,7 @@ if [ "$UPDATER_TAR_READY" != true ]; then
     fi
 fi
 
-if [ "$UPDATER_SIG_READY" != true ]; then
+if [ "$UNSIGNED_MODE" != true ] && [ "$UPDATER_SIG_READY" != true ]; then
     if [ "$CI_MODE" = true ] && [ "$ALLOW_MISSING_UPDATER_KEY" != true ]; then
         echo -e "${RED}✗ 错误: CI 模式下缺少 .app.tar.gz.sig 签名产物${NC}"
         exit 1
