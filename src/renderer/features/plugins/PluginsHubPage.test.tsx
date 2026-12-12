@@ -1270,6 +1270,79 @@ describe('PluginsHubPage (Scheme B)', () => {
 
     expect(onInstallBrowserResource).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('dialog')).toHaveAttribute('data-plugin-detail-drawer', 'browser');
+    // The install click must not persist an unusable enabled plugin: toggling
+    // it would make the server defer an active-session restart mid-download.
+    expect(mocks.toggleUnifiedPlugin).not.toHaveBeenCalled();
+  });
+
+  it('shows progress immediately while the kernel install is in flight, before any Rust status event', async () => {
+    const user = userEvent.setup();
+    const notReady: BrowserResourceStatus = {
+      requiredRevision: 'chromium-1200',
+      installAuthorized: false,
+      state: 'never_installed',
+      retryable: true,
+      automaticRetryCount: 0,
+      statusRevision: 1,
+      updatedAt: '2026-12-08T00:00:00.000Z',
+    };
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        browserResourceStatus={notReady}
+        browserResourceInstalling
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+        onInstallBrowserResource={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="browser"]')).toBeInTheDocument();
+    });
+    await user.click(document.querySelector('[data-plugin-card="browser"]') as HTMLElement);
+
+    const drawer = screen.getByRole('dialog');
+    expect(within(drawer).getByText(/正在下载浏览器/)).toBeInTheDocument();
+    expect(within(drawer).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    expect(within(drawer).getByRole('button', { name: /一键安装/ })).toBeDisabled();
+  });
+
+  it('renders the live download percentage and keeps the install action disabled', async () => {
+    const user = userEvent.setup();
+    const downloading: BrowserResourceStatus = {
+      requiredRevision: 'chromium-1200',
+      installAuthorized: false,
+      state: 'downloading',
+      downloadedBytes: 42,
+      totalBytes: 100,
+      progressPercent: 42,
+      retryable: true,
+      automaticRetryCount: 0,
+      statusRevision: 2,
+      updatedAt: '2026-12-08T00:00:00.000Z',
+    };
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        browserResourceStatus={downloading}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+        onInstallBrowserResource={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="browser"]')).toBeInTheDocument();
+    });
+    await user.click(document.querySelector('[data-plugin-card="browser"]') as HTMLElement);
+
+    const drawer = screen.getByRole('dialog');
+    expect(within(drawer).getByText('42%')).toBeInTheDocument();
+    expect(within(drawer).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '42');
+    expect(within(drawer).getByRole('button', { name: /一键安装/ })).toBeDisabled();
   });
 
   it('toggles the managed browser directly once its Chromium resource is ready', async () => {
