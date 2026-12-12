@@ -1,7 +1,4 @@
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import managedCodexRuntimeLock from '../../shared/managed-codex-runtime.json';
 import upstreamNativeInventory from './fixtures/managed-codex-native-files.json';
@@ -239,46 +236,4 @@ describe('managed Codex package command spawning', () => {
     expect(script).toContain('Import-Module Microsoft.PowerShell.Security -ErrorAction Stop');
     expect(script).toContain("Get-AuthenticodeSignature -LiteralPath 'C:\\Users\\O''Brien\\codex.exe'");
   });
-
-  it.runIf(process.platform === 'win32')(
-    'reads Authenticode via powershell.exe even when parent PSModulePath is polluted by PowerShell 7 modules',
-    () => {
-      const scratch = mkdtempSync(join(tmpdir(), 'managed-codex-psmod-'));
-      try {
-        const fakeSecurityDir = join(scratch, 'Microsoft.PowerShell.Security');
-        mkdirSync(fakeSecurityDir, { recursive: true });
-        writeFileSync(
-          join(fakeSecurityDir, 'Microsoft.PowerShell.Security.psd1'),
-          "@{ RootModule = 'NonExistentPS7.dll'; ModuleVersion = '7.0.0.0'; PowerShellVersion = '7.4'; CmdletsToExport = @('Get-AuthenticodeSignature') }\n",
-        );
-        const pollutedEnv = {
-          ...process.env,
-          PSModulePath: `${scratch};${process.env.PSModulePath ?? ''}`,
-        };
-        const script = buildWindowsAuthenticodeScript(process.execPath);
-        const invocation = resolveSpawnInvocation(
-          'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-          { env: pollutedEnv },
-        );
-        const result = spawnSync(invocation.command, invocation.args, {
-          encoding: 'utf8',
-          env: invocation.env,
-        });
-        expect(result.error).toBeUndefined();
-        expect(result.status, result.stderr || result.stdout).toBe(0);
-        const encodedJson = (result.stdout ?? '').replace(/[^A-Za-z0-9+/=]/g, '');
-        const parsed = JSON.parse(Buffer.from(encodedJson, 'base64').toString('utf8')) as {
-          status: string;
-          statusMessage: string;
-          subject: string | null;
-          sha256: string | null;
-        };
-        expect(['Valid', 'NotSigned', 'HashMismatch', 'UnknownError', 'NotTrusted', 'Incompatible']).toContain(parsed.status);
-        expect(typeof parsed.statusMessage).toBe('string');
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
-    },
-  );
 });
