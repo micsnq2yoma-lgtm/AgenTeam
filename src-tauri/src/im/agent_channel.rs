@@ -1356,6 +1356,19 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
             let mut bridge_adapter = BridgeAdapter::new(channel_id.clone(), bp.port);
             bridge_adapter.set_channel_id(bot_id.clone());
+            let app_for_bridge_health = app_handle.clone();
+            let is_agent_channel_for_bridge = agent_id.is_some();
+            bridge_adapter.set_health_sync(
+                Arc::clone(&health),
+                Arc::new(move |status| {
+                    let event_name = if is_agent_channel_for_bridge {
+                        "agent:status-changed"
+                    } else {
+                        "im:status-changed"
+                    };
+                    let _ = app_for_bridge_health.emit(event_name, json!({ "event": status }));
+                }),
+            );
             bridge_adapter.sync_capabilities().await;
             // Override with user-configured tool groups (if set in channel config).
             // Auto-merge: any new groups from the plugin that aren't in the user's
@@ -1553,6 +1566,8 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
     // If listen_loop ends but shutdown was not signalled, mark bot as error.
     {
         let health_for_watcher = health.clone();
+        let app_for_watcher = app_handle.clone();
+        let is_agent_channel_for_watcher = agent_id.is_some();
         let mut watcher_shutdown_rx = shutdown_rx.clone();
         // `abort_handle` lives on the inner `tokio::task::JoinHandle`; the
         // tauri wrapper exposes `inner()` for cases like this.
@@ -1571,6 +1586,13 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         ulog_error!("[im] Listen loop for bot {} exited unexpectedly, marking as error", bot_id_for_watcher);
                         health_for_watcher.set_status(ImStatus::Error).await;
                         health_for_watcher.set_error(Some("Platform connection lost (listen loop exited)".to_string())).await;
+                        let _ = health_for_watcher.persist().await;
+                        let event_name = if is_agent_channel_for_watcher {
+                            "agent:status-changed"
+                        } else {
+                            "im:status-changed"
+                        };
+                        let _ = app_for_watcher.emit(event_name, json!({ "event": ImStatus::Error }));
                         // Signal shutdown so the processing loop also stops cleanly
                         let _ = shutdown_tx_for_watcher.send(true);
                         return;

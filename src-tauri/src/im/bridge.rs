@@ -66,8 +66,11 @@ struct BridgeSenderEntry {
 static BRIDGE_SENDERS: OnceLock<Mutex<HashMap<String, BridgeSenderEntry>>> = OnceLock::new();
 
 const MAX_BRIDGE_LIVENESS_FAILURES: u32 = 3;
+const BRIDGE_INITIAL_HEALTH_CHECK_DELAY: Duration = Duration::from_secs(3);
+const BRIDGE_HEALTH_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const BRIDGE_HEALTH_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const BRIDGE_STOP_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
+const BRIDGE_HOST_STOP_BOT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BridgeLivenessObservation {
@@ -196,6 +199,43 @@ pub async fn get_bot_ids_using_plugin(plugin_id: &str) -> Vec<String> {
         .collect()
 }
 
+fn format_functional_health_error(
+    status: reqwest::StatusCode,
+    body: Option<&serde_json::Value>,
+) -> String {
+    if let Some(payload) = body {
+        let reason = payload
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(err) = payload
+            .get("error")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return match reason {
+                Some("gateway-error") => format!("Gateway error: {err}"),
+                Some("gateway-stopped") => format!("Gateway stopped: {err}"),
+                _ => err.to_string(),
+            };
+        }
+        if let Some(message) = payload
+            .get("message")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return message.to_string();
+        }
+        if let Some(reason) = reason {
+            return format!("Gateway degraded ({reason})");
+        }
+    }
+    format!("Functional health degraded (HTTP {})", status.as_u16())
+}
+
 // ===== BridgeAdapter =====
 
 pub struct BridgeAdapter {
@@ -219,6 +259,11 @@ pub struct BridgeAdapter {
     all_tool_groups: Vec<String>,
     /// Plugin-registered slash commands (name → description)
     commands: Vec<(String, String)>,
+    /// Optional health manager & UI status emitter so gateway crashes and
+    /// functional 503 degradations surface immediately instead of leaving a
+    /// false green "Online" badge in the desktop UI.
+    health: Option<StdArc<super::health::HealthManager>>,
+    status_notifier: Option<StdArc<dyn Fn(super::types::ImStatus) + Send + Sync>>,
 }
 
 enum ReplyOperationAck {
@@ -264,11 +309,45 @@ impl BridgeAdapter {
             enabled_tool_groups: Vec::new(),
             all_tool_groups: Vec::new(),
             commands: Vec::new(),
+            health: None,
+            status_notifier: None,
         }
     }
 
     pub(crate) fn set_channel_id(&mut self, channel_id: String) {
         self.channel_id = Some(channel_id);
+    }
+
+    pub(crate) fn set_health_sync(
+        &mut self,
+        health: StdArc<super::health::HealthManager>,
+        notifier: StdArc<dyn Fn(super::types::ImStatus) + Send + Sync>,
+    ) {
+        self.health = Some(health);
+        self.status_notifier = Some(notifier);
+    }
+
+    async fn report_functional_degraded(&self, detail: String) {
+        if let Some(ref health) = self.health {
+            health.set_status(super::types::ImStatus::Error).await;
+            health.set_error(Some(detail)).await;
+            let _ = health.persist().await;
+        }
+        if let Some(ref notifier) = self.status_notifier {
+            notifier(super::types::ImStatus::Error);
+        }
+    }
+
+    async fn report_functional_recovered(&self) {
+        let recovered = self.startup_status();
+        if let Some(ref health) = self.health {
+            health.set_status(recovered.clone()).await;
+            health.set_error(None).await;
+            let _ = health.persist().await;
+        }
+        if let Some(ref notifier) = self.status_notifier {
+            notifier(recovered);
+        }
     }
 
     pub(crate) fn is_weixin(&self) -> bool {
@@ -705,6 +784,8 @@ impl ImAdapter for BridgeAdapter {
             self.plugin_id
         );
         let mut watchdog = BridgeHealthWatchdog::default();
+        let mut next_poll_delay = BRIDGE_INITIAL_HEALTH_CHECK_DELAY;
+        let mut last_functional_error: Option<String> = None;
 
         loop {
             tokio::select! {
@@ -713,7 +794,8 @@ impl ImAdapter for BridgeAdapter {
                         break;
                     }
                 }
-                _ = tokio::time::sleep(Duration::from_secs(30)) => {
+                _ = tokio::time::sleep(next_poll_delay) => {
+                    next_poll_delay = BRIDGE_HEALTH_POLL_INTERVAL;
                     // `/health/live` is the process watchdog. Older bridge
                     // bundles may only expose the legacy `/health` alias.
                     let (live_endpoint, live_result) = match self.client
@@ -773,8 +855,10 @@ impl ImAdapter for BridgeAdapter {
                         }
                     }
 
-                    // Functional health is diagnostic only. An upstream outage
-                    // must not reset a live plugin process and its backoff state.
+                    // Functional health does not kill the live Bridge process
+                    // (preserving plugin backoff state), but it MUST project
+                    // gateway failures and 503 degradation to HealthManager/UI
+                    // so a crashed inbound monitor never shows a false green dot.
                     match self.client
                         .get(self.url("/health/functional"))
                         .timeout(BRIDGE_HEALTH_REQUEST_TIMEOUT)
@@ -783,31 +867,45 @@ impl ImAdapter for BridgeAdapter {
                     {
                         Ok(response) if response.status() == reqwest::StatusCode::NOT_FOUND => {
                             if watchdog.observe_functional(true) == BridgeFunctionalObservation::Recovered {
+                                last_functional_error = None;
                                 ulog_info!("[bridge:{}] Functional health probe recovered", self.plugin_id);
+                                self.report_functional_recovered().await;
                             }
                         }
                         Ok(response) if response.status().is_success() => {
                             if watchdog.observe_functional(true) == BridgeFunctionalObservation::Recovered {
+                                last_functional_error = None;
                                 ulog_info!("[bridge:{}] Functional health recovered", self.plugin_id);
+                                self.report_functional_recovered().await;
                             }
                         }
                         Ok(response) => {
                             let status = response.status();
-                            if watchdog.observe_functional(false) == BridgeFunctionalObservation::Degraded {
+                            let body = response.json::<serde_json::Value>().await.ok();
+                            let detail = format_functional_health_error(status, body.as_ref());
+                            let transitioned = watchdog.observe_functional(false) == BridgeFunctionalObservation::Degraded;
+                            if transitioned || last_functional_error.as_deref() != Some(detail.as_str()) {
                                 ulog_warn!(
-                                    "[bridge:{}] Functional health degraded: status={}",
+                                    "[bridge:{}] Functional health degraded: status={} detail={}",
                                     self.plugin_id,
                                     status,
+                                    detail,
                                 );
+                                last_functional_error = Some(detail.clone());
+                                self.report_functional_degraded(detail).await;
                             }
                         }
                         Err(error) => {
-                            if watchdog.observe_functional(false) == BridgeFunctionalObservation::Degraded {
+                            let detail = format!("Functional health probe failed: {}", error);
+                            let transitioned = watchdog.observe_functional(false) == BridgeFunctionalObservation::Degraded;
+                            if transitioned || last_functional_error.as_deref() != Some(detail.as_str()) {
                                 ulog_warn!(
                                     "[bridge:{}] Functional health degraded: {}",
                                     self.plugin_id,
                                     error,
                                 );
+                                last_functional_error = Some(detail.clone());
+                                self.report_functional_degraded(detail).await;
                             }
                         }
                     }
@@ -1593,7 +1691,7 @@ impl BridgeProcess {
                         host.host_port,
                         encode_url_component(bot_id)
                     );
-                    let _ = client.delete(&url).timeout(BRIDGE_STOP_REQUEST_TIMEOUT).send();
+                    let _ = client.delete(&url).timeout(BRIDGE_HOST_STOP_BOT_TIMEOUT).send();
                 }
                 if let Some(mut child) = host.remove_bot_and_take_child_if_empty(bot_id) {
                     {
@@ -1853,6 +1951,86 @@ mod tests {
         assert_eq!(
             watchdog.observe_functional(true),
             BridgeFunctionalObservation::Recovered,
+        );
+    }
+
+    #[test]
+    fn functional_health_error_formats_gateway_error_and_fallback_details() {
+        let gw_err = serde_json::json!({
+            "state": "unready",
+            "reason": "gateway-error",
+            "error": "monitor failed to load"
+        });
+        assert_eq!(
+            format_functional_health_error(reqwest::StatusCode::SERVICE_UNAVAILABLE, Some(&gw_err)),
+            "Gateway error: monitor failed to load",
+        );
+
+        let gw_stopped = serde_json::json!({
+            "state": "unfunctional",
+            "reason": "gateway-stopped",
+            "error": "socket closed"
+        });
+        assert_eq!(
+            format_functional_health_error(reqwest::StatusCode::SERVICE_UNAVAILABLE, Some(&gw_stopped)),
+            "Gateway stopped: socket closed",
+        );
+
+        let stale = serde_json::json!({
+            "state": "unfunctional",
+            "reason": "gateway-poll-stale",
+            "message": "no successful gateway poll in the last 90000ms"
+        });
+        assert_eq!(
+            format_functional_health_error(reqwest::StatusCode::SERVICE_UNAVAILABLE, Some(&stale)),
+            "no successful gateway poll in the last 90000ms",
+        );
+
+        assert_eq!(
+            format_functional_health_error(reqwest::StatusCode::SERVICE_UNAVAILABLE, None),
+            "Functional health degraded (HTTP 503)",
+        );
+    }
+
+    #[tokio::test]
+    async fn bridge_adapter_functional_degradation_updates_health_to_error_and_recovers() {
+        let temp = tempfile::tempdir().unwrap();
+        let health = StdArc::new(super::super::health::HealthManager::new(
+            temp.path().join("state.json"),
+        ));
+        health.set_status(super::super::types::ImStatus::Online).await;
+
+        let notified = StdArc::new(StdMutex::new(Vec::<super::super::types::ImStatus>::new()));
+        let notified_clone = StdArc::clone(&notified);
+        let mut adapter = BridgeAdapter::new("openclaw-weixin".into(), 1);
+        let _ = adapter.startup_status.set(super::super::types::ImStatus::Online);
+        adapter.set_health_sync(
+            StdArc::clone(&health),
+            StdArc::new(move |status| {
+                notified_clone.lock().unwrap().push(status);
+            }),
+        );
+
+        adapter
+            .report_functional_degraded("Gateway error: monitor crashed".to_string())
+            .await;
+        let degraded = health.get_state().await;
+        assert_eq!(degraded.status, super::super::types::ImStatus::Error);
+        assert_eq!(
+            degraded.error_message.as_deref(),
+            Some("Gateway error: monitor crashed")
+        );
+
+        adapter.report_functional_recovered().await;
+        let recovered = health.get_state().await;
+        assert_eq!(recovered.status, super::super::types::ImStatus::Online);
+        assert_eq!(recovered.error_message, None);
+        assert_eq!(
+            *notified.lock().unwrap(),
+            vec![
+                super::super::types::ImStatus::Error,
+                super::super::types::ImStatus::Online
+            ]
         );
     }
 

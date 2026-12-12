@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { pathToFileURL } from 'node:url';
 import { resolve as pathResolve } from 'node:path';
 import {
+  buildPluginLoadHookResult,
+  isTypeScriptModuleUrl,
   resolvePluginTypeScriptSpecifier,
+  stripUrlSearchAndHash,
   transpilePluginTypeScript,
 } from './ts-loader-hooks';
 
@@ -25,7 +28,7 @@ describe('plugin-bridge native TS loader hooks (tsx-free production)', () => {
     expect(resolvePluginTypeScriptSpecifier('./missing', parentUrl, exists)).toBeNull();
   });
 
-  it('maps TypeScript ESM .js specifiers to sibling .ts files', () => {
+  it('maps TypeScript ESM .js specifiers to sibling .ts files (including query suffixes)', () => {
     const root = pathResolve('/tmp/openclaw-plugins/qqbot/src');
     const parentUrl = pathToFileURL(pathResolve(root, 'gateway.ts')).href;
     const target = pathResolve(root, 'protocol.ts');
@@ -33,6 +36,9 @@ describe('plugin-bridge native TS loader hooks (tsx-free production)', () => {
 
     expect(resolvePluginTypeScriptSpecifier('./protocol.js', parentUrl, exists)).toBe(
       pathToFileURL(target).href,
+    );
+    expect(resolvePluginTypeScriptSpecifier('./protocol.js?v=1', parentUrl, exists)).toBe(
+      `${pathToFileURL(target).href}?v=1`,
     );
   });
 
@@ -46,5 +52,52 @@ describe('plugin-bridge native TS loader hooks (tsx-free production)', () => {
     );
     expect(js).not.toContain('interface Foo');
     expect(js).toContain('export const greet');
+  });
+
+  it('short-circuits node_modules TypeScript files without calling next() so Node 24 never throws ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING', () => {
+    const next = vi.fn(() => {
+      throw new Error('Stripping types is currently unsupported for files under node_modules');
+    });
+    const tsSource = 'export interface Cfg { token: string }\nexport const start = (c: Cfg): string => c.token;\n';
+
+    for (const url of [
+      'file:///C:/Users/demo/.agenteam/openclaw-plugins/openclaw-weixin/node_modules/@tencent-weixin/openclaw-weixin/src/monitor/monitor.ts',
+      'file:///C:/Users/demo/.agenteam/openclaw-plugins/openclaw-weixin/node_modules/@tencent-weixin/openclaw-weixin/src/messaging/process-message.ts?t=1',
+      'file:///C:/Users/demo/.agenteam/openclaw-plugins/qqbot/node_modules/@sliverp/qqbot/src/gateway.ts',
+      'file:///tmp/openclaw-plugins/demo/node_modules/pkg/src/helper.mts',
+    ]) {
+      expect(isTypeScriptModuleUrl(url)).toBe(true);
+      const result = buildPluginLoadHookResult(url, tsSource, {}, next);
+      expect(result.shortCircuit).toBe(true);
+      expect(result.format).toBe('module');
+      expect(String(result.source)).toContain('export const start');
+      expect(String(result.source)).not.toContain('interface Cfg');
+    }
+
+    const ctsResult = buildPluginLoadHookResult(
+      'file:///tmp/openclaw-plugins/demo/node_modules/pkg/src/legacy.cts',
+      'const value: number = 42;\nmodule.exports = { value };\n',
+      {},
+      next,
+    );
+    expect(ctsResult.format).toBe('commonjs');
+    expect(ctsResult.shortCircuit).toBe(true);
+    expect(String(ctsResult.source)).toMatch(/module\.exports\s*=\s*\{\s*value\s*\}/);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('delegates patched .js files to next() to preserve original format while overriding source', () => {
+    const next = vi.fn(() => ({ format: 'commonjs', source: 'old' }));
+    const jsUrl = 'file:///tmp/openclaw-plugins/wecom/node_modules/@wecom/wecom-openclaw-plugin/dist/src/chat-queue.js?x=1';
+    expect(stripUrlSearchAndHash(jsUrl)).toMatch(/chat-queue\.js$/);
+    expect(isTypeScriptModuleUrl(jsUrl)).toBe(false);
+
+    const result = buildPluginLoadHookResult(jsUrl, 'module.exports = 123;', { format: 'commonjs' }, next);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      format: 'commonjs',
+      source: 'module.exports = 123;',
+      shortCircuit: true,
+    });
   });
 });
