@@ -1,14 +1,119 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::mcp_credentials::SecretStore;
 
 use super::types::{GrokAccountSummary, GrokAuthError, GrokAuthErrorCode};
 
 pub const STORE_SCHEMA_VERSION: u32 = 1;
+const GROK_KEYCHAIN_SERVICE: &str = "AgenTeam.GrokAuth.v1";
+const KEYCHAIN_TOKEN_SENTINEL: &str = "__keychain__";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GrokGrantSecrets {
+    access_token: String,
+    refresh_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id_token: Option<String>,
+}
+
+#[cfg(not(test))]
+fn secret_store() -> Option<&'static dyn SecretStore> {
+    static STORE: OnceLock<Option<Box<dyn SecretStore>>> = OnceLock::new();
+    STORE
+        .get_or_init(|| {
+            crate::mcp_credentials::select_store(
+                GROK_KEYCHAIN_SERVICE,
+                "grok_vault.json",
+                "grok-auth",
+            )
+        })
+        .as_deref()
+}
+
+#[cfg(test)]
+mod test_vault {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use zeroize::Zeroizing;
+
+    use crate::mcp_credentials::{SecretStore, VaultUnavailable};
+
+    pub struct MemorySecretStore {
+        entries: Mutex<HashMap<String, Vec<u8>>>,
+    }
+
+    impl MemorySecretStore {
+        pub fn new() -> Self {
+            Self {
+                entries: Mutex::new(HashMap::new()),
+            }
+        }
+    }
+
+    impl SecretStore for MemorySecretStore {
+        fn load(&self, key: &str) -> Result<Option<Zeroizing<Vec<u8>>>, VaultUnavailable> {
+            let guard = self
+                .entries
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Ok(guard.get(key).cloned().map(Zeroizing::new))
+        }
+
+        fn save(&self, key: &str, bytes: &[u8]) -> Result<(), VaultUnavailable> {
+            let mut guard = self
+                .entries
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.insert(key.to_string(), bytes.to_vec());
+            Ok(())
+        }
+
+        fn delete(&self, key: &str) -> Result<(), VaultUnavailable> {
+            let mut guard = self
+                .entries
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.remove(key);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+fn secret_store() -> Option<&'static dyn SecretStore> {
+    static STORE: OnceLock<Box<dyn SecretStore>> = OnceLock::new();
+    Some(STORE.get_or_init(|| Box::new(test_vault::MemorySecretStore::new())).as_ref())
+}
+
+fn secret_key_for_path(path: &Path) -> String {
+    let normalized = path
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok())
+        .and_then(|parent| path.file_name().map(|name| parent.join(name)))
+        .unwrap_or_else(|| path.to_path_buf());
+    let digest = Sha256::digest(normalized.to_string_lossy().as_bytes());
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    format!("grok-grant:{hex}")
+}
+
+fn is_sentinel_grant(grant: &GrokGrant) -> bool {
+    grant.access_token == KEYCHAIN_TOKEN_SENTINEL || grant.refresh_token == KEYCHAIN_TOKEN_SENTINEL
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,7 +197,7 @@ pub fn auth_lock_path(store_path: &Path) -> PathBuf {
 pub fn read_store(path: &Path) -> Result<GrokCredentialStore, GrokAuthError> {
     match fs::read_to_string(path) {
         Ok(raw) => {
-            let state: GrokCredentialStore = serde_json::from_str(&raw).map_err(|_| {
+            let mut state: GrokCredentialStore = serde_json::from_str(&raw).map_err(|_| {
                 GrokAuthError::new(
                     GrokAuthErrorCode::StoreCorrupt,
                     "Grok 登录凭据已损坏，请重新登录",
@@ -104,13 +209,51 @@ pub fn read_store(path: &Path) -> Result<GrokCredentialStore, GrokAuthError> {
                     "Grok 登录凭据版本不受支持，请重新登录",
                 ));
             }
-            if state.grant.as_ref().is_some_and(|grant| {
-                grant.access_token.trim().is_empty() || grant.refresh_token.trim().is_empty()
-            }) {
-                return Err(GrokAuthError::new(
-                    GrokAuthErrorCode::StoreCorrupt,
-                    "Grok 登录凭据不完整，请重新登录",
-                ));
+            let mut needs_plaintext_migration = false;
+            if let Some(grant) = state.grant.as_mut() {
+                if is_sentinel_grant(grant) {
+                    let key = secret_key_for_path(path);
+                    let secret_bytes = secret_store()
+                        .and_then(|store| store.load(&key).ok().flatten())
+                        .ok_or_else(|| {
+                            GrokAuthError::new(
+                                GrokAuthErrorCode::StoreCorrupt,
+                                "Grok 登录凭据不完整，请重新登录",
+                            )
+                        })?;
+                    let secrets: GrokGrantSecrets =
+                        serde_json::from_slice(&secret_bytes).map_err(|_| {
+                            GrokAuthError::new(
+                                GrokAuthErrorCode::StoreCorrupt,
+                                "Grok 登录凭据已损坏，请重新登录",
+                            )
+                        })?;
+                    if secrets.access_token.trim().is_empty()
+                        || secrets.refresh_token.trim().is_empty()
+                    {
+                        return Err(GrokAuthError::new(
+                            GrokAuthErrorCode::StoreCorrupt,
+                            "Grok 登录凭据不完整，请重新登录",
+                        ));
+                    }
+                    grant.access_token = secrets.access_token;
+                    grant.refresh_token = secrets.refresh_token;
+                    grant.id_token = secrets.id_token;
+                } else {
+                    if grant.access_token.trim().is_empty()
+                        || grant.refresh_token.trim().is_empty()
+                    {
+                        return Err(GrokAuthError::new(
+                            GrokAuthErrorCode::StoreCorrupt,
+                            "Grok 登录凭据不完整，请重新登录",
+                        ));
+                    }
+                    needs_plaintext_migration = true;
+                }
+            }
+            if needs_plaintext_migration && secret_store().is_some() {
+                // Best-effort silent migration from legacy plaintext file to OS keychain.
+                let _ = write_store_atomic(path, &state);
             }
             Ok(state)
         }
@@ -131,12 +274,44 @@ pub fn write_store_atomic(path: &Path, state: &GrokCredentialStore) -> Result<()
     fs::create_dir_all(parent)
         .map_err(|_| GrokAuthError::new(GrokAuthErrorCode::Internal, "无法创建 Grok 凭据目录"))?;
 
+    let key = secret_key_for_path(path);
+    let mut persisted = state.clone();
+    if let Some(grant) = persisted.grant.as_mut() {
+        let secrets = GrokGrantSecrets {
+            access_token: grant.access_token.clone(),
+            refresh_token: grant.refresh_token.clone(),
+            id_token: grant.id_token.clone(),
+        };
+        if let Some(store) = secret_store() {
+            match serde_json::to_vec(&secrets)
+                .map(Zeroizing::new)
+                .ok()
+                .and_then(|encoded| store.save(&key, &encoded).ok())
+            {
+                Some(()) => {
+                    grant.access_token = KEYCHAIN_TOKEN_SENTINEL.to_string();
+                    grant.refresh_token = KEYCHAIN_TOKEN_SENTINEL.to_string();
+                    if grant.id_token.is_some() {
+                        grant.id_token = Some(KEYCHAIN_TOKEN_SENTINEL.to_string());
+                    }
+                }
+                None => {
+                    crate::ulog_warn!(
+                        "[grok-auth] secret store unavailable; falling back to 0600 file persistence"
+                    );
+                }
+            }
+        }
+    } else if let Some(store) = secret_store() {
+        let _ = store.delete(&key);
+    }
+
     let tmp = parent.join(format!(
         ".grok-oauth.{}.{}.tmp",
         std::process::id(),
         Uuid::new_v4()
     ));
-    let bytes = serde_json::to_vec_pretty(state)
+    let bytes = serde_json::to_vec_pretty(&persisted)
         .map_err(|_| GrokAuthError::new(GrokAuthErrorCode::Internal, "无法序列化 Grok 登录凭据"))?;
 
     let mut options = OpenOptions::new();
@@ -316,5 +491,74 @@ mod tests {
             read_store(&path).unwrap_err().code,
             GrokAuthErrorCode::StoreCorrupt
         );
+    }
+
+    fn sample_grant() -> GrokGrant {
+        GrokGrant {
+            lineage: "login-secret-1".to_string(),
+            access_token: "sk-grok-access-secret-value".to_string(),
+            refresh_token: "sk-grok-refresh-secret-value".to_string(),
+            id_token: Some("eyJ.id-token-secret".to_string()),
+            token_type: "Bearer".to_string(),
+            issued_at: 1_700_000_000,
+            expires_at: Some(1_700_003_600),
+            expires_in: Some(3600),
+            credential_version: 2,
+            last_refresh_at: None,
+            endpoints: ValidatedOauthEndpoints {
+                authorization_endpoint: "https://auth.x.ai/oauth2/authorize".to_string(),
+                token_endpoint: "https://auth.x.ai/oauth2/token".to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn write_store_atomic_keeps_tokens_out_of_disk_json_and_round_trips() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("credentials").join("grok-oauth.json");
+        let mut state = GrokCredentialStore::default();
+        state.grant = Some(sample_grant());
+
+        write_store_atomic(&path, &state).unwrap();
+
+        let disk_raw = fs::read_to_string(&path).unwrap();
+        assert!(!disk_raw.contains("sk-grok-access-secret-value"));
+        assert!(!disk_raw.contains("sk-grok-refresh-secret-value"));
+        assert!(!disk_raw.contains("eyJ.id-token-secret"));
+        assert!(disk_raw.contains(KEYCHAIN_TOKEN_SENTINEL));
+
+        let restored = read_store(&path).unwrap();
+        let grant = restored.grant.expect("grant restored from secret store");
+        assert_eq!(grant.access_token, "sk-grok-access-secret-value");
+        assert_eq!(grant.refresh_token, "sk-grok-refresh-secret-value");
+        assert_eq!(grant.id_token.as_deref(), Some("eyJ.id-token-secret"));
+
+        // Clearing grant removes secret store entry as well.
+        let mut cleared = restored;
+        cleared.grant = None;
+        write_store_atomic(&path, &cleared).unwrap();
+        let key = secret_key_for_path(&path);
+        assert!(secret_store().unwrap().load(&key).unwrap().is_none());
+    }
+
+    #[test]
+    fn read_store_migrates_legacy_plaintext_tokens_into_secret_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("credentials").join("grok-oauth.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut legacy = GrokCredentialStore::default();
+        legacy.grant = Some(sample_grant());
+        fs::write(&path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+        let restored = read_store(&path).unwrap();
+        let grant = restored.grant.expect("legacy grant loaded");
+        assert_eq!(grant.access_token, "sk-grok-access-secret-value");
+        assert_eq!(grant.refresh_token, "sk-grok-refresh-secret-value");
+
+        // After reading, on-disk file is migrated to keychain sentinel without plaintext tokens.
+        let disk_after = fs::read_to_string(&path).unwrap();
+        assert!(!disk_after.contains("sk-grok-access-secret-value"));
+        assert!(!disk_after.contains("sk-grok-refresh-secret-value"));
+        assert!(disk_after.contains(KEYCHAIN_TOKEN_SENTINEL));
     }
 }

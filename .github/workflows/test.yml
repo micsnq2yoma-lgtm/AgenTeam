@@ -404,20 +404,57 @@ jobs:
           path: src-tauri/target/debug/deps/app_lib-*.exe
           retention-days: 1
 
-  # CLIProxy native lifecycle fixtures require a supported Unix platform.
-  # Keep Linux's broad Rust gate; apple-metal requires the Xcode 26 SDK.
-  # Temporarily disabled at the owner's request: CI validates on Linux and
-  # Windows only for now. Delete the `if:` line to re-enable.
+  # Fast path filter so pure frontend/docs PRs skip the macOS gate while any
+  # Rust, vendor, macOS build/prepare script, or CI workflow change runs it in
+  # parallel with the existing Linux/Windows jobs on GitHub-hosted `macos-26`.
+  macos-path-filter:
+    name: macOS path filter
+    runs-on: ubuntu-latest
+    outputs:
+      run_macos: ${{ steps.filter.outputs.run_macos }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Detect macOS-relevant changes
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "run_macos=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          changed=$(git diff --name-only "$base...$head")
+          if printf '%s\n' "$changed" | grep -Eq '^(src-tauri/|vendor/|scripts/build_macos|scripts/prepare-|scripts/macos-|\.github/workflows/(test|release)\.yml$|rust-toolchain\.toml$)'; then
+            echo "run_macos=true" >> "$GITHUB_OUTPUT"
+            echo "Matched macOS-relevant paths."
+          else
+            echo "run_macos=false" >> "$GITHUB_OUTPUT"
+            echo "No macOS-relevant paths changed; skipping macOS gate."
+          fi
+
+  # Lightweight macOS PR gate on GitHub-hosted `macos-26` (Apple Silicon,
+  # Xcode 26): verifies macOS compilation, project Clippy redlines, tao
+  # file-drop pasteboard compatibility, and key macOS native test suites
+  # without building a full DMG.
   macos-cliproxy:
-    name: macOS CLIProxy lifecycle
-    if: ${{ false }}
+    name: macOS check · clippy & native tests
+    needs: [macos-path-filter]
+    if: ${{ needs.macos-path-filter.outputs.run_macos == 'true' }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
       - uses: dtolnay/rust-toolchain@1.92.0
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -433,9 +470,14 @@ jobs:
             touch "src-tauri/resources/$directory/.ci-placeholder"
           done
           touch src-tauri/resources/server-dist.js src-tauri/resources/plugin-bridge-dist.mjs
+      - name: Check macOS Rust compilation & Clippy redlines
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D clippy::disallowed_methods -D clippy::disallowed_macros
       - name: Test native file-drop pasteboard compatibility
         run: cargo test --manifest-path vendor/tao/Cargo.toml --locked --lib file_drop_tests --target-dir src-tauri/target
-      - name: Test native component lifecycle without provider credentials
+      - name: Test macOS native suites (CLIProxy, credential stores, updater)
         run: |
           host=$(rustc -vV | sed -n 's/^host: //p')
           cargo test --manifest-path src-tauri/Cargo.toml --locked --lib 'cliproxy::' --config "target.$host.runner = ['env', 'DYLD_FALLBACK_LIBRARY_PATH=/usr/lib/swift']"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib 'browser_identity_store::' --config "target.$host.runner = ['env', 'DYLD_FALLBACK_LIBRARY_PATH=/usr/lib/swift']"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib 'grok_auth::' --config "target.$host.runner = ['env', 'DYLD_FALLBACK_LIBRARY_PATH=/usr/lib/swift']"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib 'updater::' --config "target.$host.runner = ['env', 'DYLD_FALLBACK_LIBRARY_PATH=/usr/lib/swift']"
