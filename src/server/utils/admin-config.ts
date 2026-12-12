@@ -61,11 +61,14 @@ import {
   MAIL_TOOL_ID,
   SPEECH_RECOGNITION_TOOL_ID,
   getExplicitImageInputSupport,
+  imageUnderstandingRuntimeProviderId,
+  isImageUnderstandingRuntimeType,
   isImageUnderstandingToolConfigured,
   normalizeOfficialToolIds,
   type ImageUnderstandingCapabilityConfidence,
   type ImageUnderstandingCapabilitySource,
   type ImageUnderstandingModelOption,
+  type ImageUnderstandingRuntimeType,
   type OfficialToolId,
   type OfficialToolSettings,
 } from '../../shared/official-tools';
@@ -81,6 +84,7 @@ import {
   isRuntimePermissionMode,
   normalizeRuntime,
   projectPermissionModeForRuntime,
+  type RuntimeSource,
   type RuntimeType,
 } from '../../shared/types/runtime';
 import type { SessionMetadata } from '../types/session';
@@ -610,6 +614,7 @@ export type ImageUnderstandingToolUnavailableReason =
   | 'not-configured'
   | 'provider-unavailable'
   | 'runtime-backed-provider'
+  | 'runtime-unsupported'
   | 'model-not-image-capable'
   | 'missing-credential'
   | 'subscription-not-verified';
@@ -617,6 +622,7 @@ export type ImageUnderstandingToolUnavailableReason =
 export type ImageUnderstandingToolAvailability =
   | {
       ok: true;
+      kind: 'provider';
       providerId: string;
       model: string;
       provider: ProviderRecord;
@@ -626,6 +632,14 @@ export type ImageUnderstandingToolAvailability =
         capabilityConfidence: ImageUnderstandingCapabilityConfidence;
         capabilitySource?: ImageUnderstandingCapabilitySource;
       };
+    }
+  | {
+      ok: true;
+      kind: 'runtime';
+      providerId: string;
+      model: string;
+      runtimeType: ImageUnderstandingRuntimeType;
+      runtimeSource?: RuntimeSource;
     }
   | {
       ok: false;
@@ -760,7 +774,42 @@ export function resolveImageUnderstandingToolAvailability(
   const settings = c.officialToolSettings?.imageUnderstanding;
   const providerId = settings?.providerId?.trim();
   const model = settings?.model?.trim();
-  if (!providerId || !model) {
+  if (!model) {
+    return unavailableImageUnderstandingTool(
+      'not-configured',
+      'Image understanding model is not configured.',
+      'Open Settings -> Toolbox -> Image Understanding and select an image-capable model.',
+    );
+  }
+
+  if (settings?.runtimeType !== undefined) {
+    if (!isImageUnderstandingRuntimeType(settings.runtimeType)) {
+      return unavailableImageUnderstandingTool(
+        'runtime-unsupported',
+        `Runtime '${String(settings.runtimeType)}' cannot carry image understanding.`,
+        'Choose Antigravity, Codex, or Claude Code in the Image Understanding settings.',
+      );
+    }
+    // Codex is the only runtime with two homes; its managed login is a
+    // different execution target from the user's system CLI.
+    const runtimeSource = settings.runtimeType === 'codex'
+      ? settings.runtimeSource === 'managed-provider'
+        ? 'managed-provider' as const
+        : 'system-cli' as const
+      : undefined;
+    return {
+      ok: true,
+      kind: 'runtime',
+      // With no provider in play, this id names the runtime group so callers
+      // can still report which executor produced the result.
+      providerId: imageUnderstandingRuntimeProviderId(settings.runtimeType, runtimeSource),
+      model,
+      runtimeType: settings.runtimeType,
+      runtimeSource,
+    };
+  }
+
+  if (!providerId) {
     return unavailableImageUnderstandingTool(
       'not-configured',
       'Image understanding model is not configured.',
@@ -810,7 +859,7 @@ export function resolveImageUnderstandingToolAvailability(
     );
   }
 
-  return { ok: true, providerId, model, provider, modelEntry };
+  return { ok: true, kind: 'provider', providerId, model, provider, modelEntry };
 }
 
 export function isImageUnderstandingToolCallable(

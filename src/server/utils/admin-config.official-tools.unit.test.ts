@@ -66,6 +66,66 @@ describe('official image understanding availability', () => {
     )).toEqual(ENABLED_OFFICIAL_TOOLS);
   });
 
+  it('accepts Antigravity and Codex runtime selections without any provider credentials', () => {
+    const antigravity: AdminAppConfig = {
+      enabledOfficialToolIds: ENABLED_OFFICIAL_TOOLS,
+      officialToolSettings: {
+        imageUnderstanding: {
+          runtimeType: 'antigravity',
+          model: 'gemini-4-neon',
+        },
+      },
+    };
+    expect(resolveImageUnderstandingToolAvailability(antigravity)).toMatchObject({
+      ok: true,
+      kind: 'runtime',
+      providerId: 'runtime:antigravity',
+      runtimeType: 'antigravity',
+      runtimeSource: undefined,
+      model: 'gemini-4-neon',
+    });
+    expect(isImageUnderstandingToolCallable(antigravity)).toBe(true);
+    expect(getEffectiveOfficialToolIdsForSession(
+      '/workspace',
+      null,
+      ENABLED_OFFICIAL_TOOLS,
+      antigravity,
+    )).toEqual(ENABLED_OFFICIAL_TOOLS);
+
+    const codex: AdminAppConfig = {
+      enabledOfficialToolIds: ENABLED_OFFICIAL_TOOLS,
+      officialToolSettings: {
+        imageUnderstanding: {
+          runtimeType: 'codex',
+          runtimeSource: 'managed-provider',
+          model: 'gpt-6-sol',
+        },
+      },
+    };
+    expect(resolveImageUnderstandingToolAvailability(codex)).toMatchObject({
+      ok: true,
+      kind: 'runtime',
+      providerId: 'runtime:codex:managed-provider',
+      runtimeType: 'codex',
+      runtimeSource: 'managed-provider',
+    });
+  });
+
+  it('defaults a Codex runtime selection to its system CLI home', () => {
+    const config: AdminAppConfig = {
+      officialToolSettings: {
+        imageUnderstanding: { runtimeType: 'codex', model: 'gpt-6-sol' },
+      },
+    };
+
+    expect(resolveImageUnderstandingToolAvailability(config)).toMatchObject({
+      ok: true,
+      kind: 'runtime',
+      runtimeSource: 'system-cli',
+      providerId: 'runtime:codex:system-cli',
+    });
+  });
+
   it('filters image understanding out when an API-backed provider has no key', () => {
     const config = apiVisionConfig({ providerApiKeys: {} });
 

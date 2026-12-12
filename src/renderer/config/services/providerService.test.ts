@@ -228,4 +228,34 @@ describe('image-understanding selection availability', () => {
             { imageUnderstanding: { providerId: 'custom-vision', model: 'custom-vision-model' } },
         )).toBe(false);
     });
+
+    it('accepts runtime-backed selections without provider rows or credentials', () => {
+        expect(isImageUnderstandingSelectionAvailable(
+            [],
+            {},
+            {},
+            { imageUnderstanding: { runtimeType: 'antigravity', model: 'gemini-4-neon' } },
+        )).toBe(true);
+        expect(isImageUnderstandingSelectionAvailable(
+            [],
+            {},
+            {},
+            {
+                imageUnderstanding: {
+                    runtimeType: 'codex',
+                    runtimeSource: 'managed-provider',
+                    model: 'gpt-6-sol',
+                },
+            },
+        )).toBe(true);
+    });
+
+    it('still requires a model for a runtime-backed selection', () => {
+        expect(isImageUnderstandingSelectionAvailable(
+            [],
+            {},
+            {},
+            { imageUnderstanding: { runtimeType: 'antigravity' } },
+        )).toBe(false);
+    });
 });

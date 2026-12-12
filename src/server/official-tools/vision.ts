@@ -26,6 +26,7 @@ import {
   type AdminAppConfig,
 } from '../utils/admin-config';
 import { processImage } from '../utils/imageResize';
+import { runVisionThroughRuntime } from './vision-runtime';
 import { applyContextWindowSuffixForContextLength } from '../utils/model-capabilities';
 import { createGuardedSdkQuery } from '../utils/sdk-child-launch-guard';
 import { getPreparedModelPolicy, getPreparedSdkSystemPrompt, prepareProviderBinding, type PreparedProvider } from '../utils/managed-proxy-binding';
@@ -144,18 +145,41 @@ export async function analyzeImages(input: VisionAnalyzeInput): Promise<VisionAn
     promptFile: input.promptFile,
     workspaceReal,
   });
-  const providerEnv = materializeVisionProviderEnv(availability.providerId, availability.model, config);
   const deadlineMs = Date.now() + TIMEOUT_MS;
+  const payloads = images.map(img => img.payload);
 
-  const text = await runVisionQuery({
-    workspacePath,
-    providerId: availability.providerId,
-    providerEnv,
-    model: availability.model,
-    images: images.map(img => img.payload),
-    prompt,
-    deadlineMs,
-  });
+  let text: string;
+  if (availability.kind === 'runtime') {
+    try {
+      text = await runVisionThroughRuntime({
+        runtimeType: availability.runtimeType,
+        runtimeSource: availability.runtimeSource,
+        model: availability.model,
+        workspacePath,
+        systemPrompt: SYSTEM_PROMPT,
+        prompt,
+        images: payloads,
+        deadlineMs,
+      });
+    } catch (error) {
+      throw new VisionToolError(
+        error instanceof Error ? error.message : String(error),
+        502,
+        { message: 'Check that the selected runtime is installed, signed in, and can accept images.' },
+      );
+    }
+  } else {
+    const providerEnv = materializeVisionProviderEnv(availability.providerId, availability.model, config);
+    text = await runVisionQuery({
+      workspacePath,
+      providerId: availability.providerId,
+      providerEnv,
+      model: availability.model,
+      images: payloads,
+      prompt,
+      deadlineMs,
+    });
+  }
 
   return {
     toolId: IMAGE_UNDERSTANDING_TOOL_ID,
