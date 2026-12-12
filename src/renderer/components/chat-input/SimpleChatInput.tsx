@@ -1273,6 +1273,31 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // Send message - defined before handleKeyDown to avoid circular dependency
   // Note: isLoading guard removed to allow queuing messages while AI is responding
   const bypassRepetitionRef = useRef(false);
+  const [sendWaveGeneration, setSendWaveGeneration] = useState(0);
+  const [sendWaveActive, setSendWaveActive] = useState(false);
+  const sendWaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (sendWaveTimerRef.current !== null) {
+        clearTimeout(sendWaveTimerRef.current);
+        sendWaveTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const triggerSendWave = useCallback(() => {
+    setSendWaveGeneration(current => current + 1);
+    setSendWaveActive(true);
+    if (sendWaveTimerRef.current !== null) {
+      clearTimeout(sendWaveTimerRef.current);
+    }
+    sendWaveTimerRef.current = setTimeout(() => {
+      sendWaveTimerRef.current = null;
+      setSendWaveActive(false);
+    }, 760);
+  }, []);
+
   const handleSend = useCallback(async () => {
     // IME composition can lag behind React's KeyboardEvent flags on macOS
     // WebView. Do not let button-click or stale-keydown paths submit while
@@ -1346,6 +1371,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       const clearSubmittedDraft = () => {
         if (submitted) return;
         submitted = true;
+        triggerSendWave();
         if (inputValueRef.current === inputValue) {
           inputValueRef.current = '';
           setInputValue('');
@@ -1376,7 +1402,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     } finally {
       sendingRef.current = false;
     }
-  }, [onSend, images, inputValue, agentMentions, primaryContext, requiredSystemSkill, provider, currentModelId, isExternalRuntime, setImages, onSlashAction, enabledClientActionCommands, showConfigLockedReason, notifyUnsupportedImageFallback, runtimeSupportsImageInput, t]);
+  }, [onSend, images, inputValue, agentMentions, primaryContext, requiredSystemSkill, provider, currentModelId, isExternalRuntime, setImages, onSlashAction, enabledClientActionCommands, showConfigLockedReason, notifyUnsupportedImageFallback, runtimeSupportsImageInput, t, triggerSendWave]);
 
   // Handle keyboard navigation in file search and slash menu
   // Handler for selecting a slash command — shared by the click path
@@ -1839,11 +1865,25 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
           />
         )}
 
-        <div className={`relative border border-[var(--line)] bg-[var(--paper-elevated)] shadow-md ${
+        <div className={`composer-send-wave-card relative border border-[var(--line)] bg-[var(--paper-elevated)] shadow-md ${
           hasStatusBar
             ? 'rounded-b-2xl rounded-t-none border-t-0'  // StatusBar visible: no top rounded, no top border
             : 'rounded-2xl'  // Normal: fully rounded
-        }`}>
+        } ${sendWaveActive ? 'composer-send-wave-firing' : ''}`}>
+          {sendWaveActive && (
+            <div
+              key={sendWaveGeneration}
+              data-testid="composer-send-wave"
+              data-wave-generation={sendWaveGeneration}
+              aria-hidden="true"
+              className="composer-send-wave-layer"
+            >
+              <span className="composer-send-wave-border" />
+              <span className="composer-send-wave-top-halo" />
+              <span className="composer-send-wave-arc composer-send-wave-arc-1" />
+              <span className="composer-send-wave-arc composer-send-wave-arc-2" />
+            </div>
+          )}
           {/* Context header (Launcher: project + runtime). Outside the
               click-to-focus area so clicking its labels never steals focus
               from the picker that opens. */}
