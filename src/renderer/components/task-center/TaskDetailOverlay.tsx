@@ -735,8 +735,8 @@ export function TaskDetailOverlay({
 
             {showMobileProperties && (
               <aside className="absolute inset-y-0 right-0 z-20 w-[min(380px,88vw)] overflow-y-auto border-l border-[var(--line)] bg-[var(--paper-elevated)] px-5 py-5 shadow-xl xl:hidden">
-                <div className="mb-5 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-[var(--ink)]">
+                <div className="mb-5 flex items-center justify-between gap-2">
+                  <h3 className="shrink-0 whitespace-nowrap text-sm font-semibold text-[var(--ink)]">
                     {t("detail.properties")}
                   </h3>
                   <button
@@ -950,15 +950,28 @@ export function TriggerRuntimeSection({
       className="mt-5 border-t border-[var(--line-subtle)] pt-5"
       data-testid="trigger-runtime-section"
     >
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-          <RadioIcon className="h-4 w-4" />
-          {t("trigger.runtimeTitle")}
-          <span className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+      <div className="flex flex-col gap-2.5">
+        <div
+          className="flex items-center justify-between gap-2"
+          data-testid="trigger-runtime-header"
+        >
+          <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
+            <RadioIcon className="h-4 w-4 shrink-0" />
+            <span className="shrink-0 whitespace-nowrap">
+              {t("trigger.runtimeTitle")}
+            </span>
+          </div>
+          <span
+            className="shrink-0 whitespace-nowrap rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]"
+            data-testid="trigger-runtime-health"
+          >
             {t(`trigger.health.${health}`)}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-1">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          data-testid="trigger-runtime-actions"
+        >
           <ActionBtn
             icon={
               <ActivityIcon
@@ -1038,7 +1051,7 @@ export function TriggerRuntimeSection({
         </div>
       )}
 
-      <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-xs md:grid-cols-4">
+      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
         <TriggerMetric
           label={t("trigger.lastChecked")}
           value={formatTime(state?.lastCheckedAt)}
@@ -1194,7 +1207,7 @@ function ActionBtn({
   // 态视觉" feedback; without the override the hover background still
   // flashed on mouse-over).
   const base =
-    "flex items-center gap-1.5 rounded-[var(--radius-md)] px-2.5 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:text-[var(--ink-subtle)] disabled:hover:bg-transparent";
+    "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-md)] px-2.5 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:text-[var(--ink-subtle)] disabled:hover:bg-transparent";
   const variantCls =
     variant === "danger"
       ? "text-[var(--ink-muted)] hover:bg-[var(--error-bg)] hover:text-[var(--error)] disabled:hover:text-[var(--ink-subtle)]"

@@ -6209,6 +6209,8 @@ export async function handleTaskCreateDirect(
 
 export async function handleTaskRun(payload: {
   id: string;
+  actor?: string;
+  source?: string;
 }): Promise<AdminResponse> {
   const resp = await managementApi('/api/task/run', 'POST', payload);
   const wrapped = withTaskAgentReceipt(wrapMgmtResponse(resp), 'run', {
@@ -6232,6 +6234,8 @@ export async function handleTaskRun(payload: {
 
 export async function handleTaskRerun(payload: {
   id: string;
+  actor?: string;
+  source?: string;
 }): Promise<AdminResponse> {
   const resp = await managementApi('/api/task/rerun', 'POST', payload);
   const wrapped = withTaskAgentReceipt(wrapMgmtResponse(resp), 'rerun', {

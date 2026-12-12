@@ -32,6 +32,7 @@ export interface MeetingViewProps {
   sessionActivity?: ReadonlyMap<string, SessionActivity>;
   eunuchThinking?: boolean;
   runtimeError?: string | null;
+  onClearRuntimeError?: () => void;
   draftKey?: string;
   modelOptions?: readonly MeetingModelOption[];
   selectedModelId?: string;
@@ -50,6 +51,7 @@ export function MeetingView({
   sessionActivity,
   eunuchThinking = false,
   runtimeError = null,
+  onClearRuntimeError,
   draftKey,
   modelOptions,
   selectedModelId,
@@ -79,6 +81,14 @@ export function MeetingView({
     () => employees.filter((emp) => visibleTeams.length === 0 || visibleTeamIds.has(emp.teamAgentId)),
     [employees, visibleTeamIds, visibleTeams.length],
   );
+
+  const mentionableTeamIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const emp of visibleEmployees) {
+      if (emp.teamAgentId) set.add(emp.teamAgentId);
+    }
+    return set;
+  }, [visibleEmployees]);
 
   // Derive which teams currently have a running leader (or running member) for stage animation
   const speakingTeamIds = useMemo(() => {
@@ -130,23 +140,18 @@ export function MeetingView({
     (team: MeetingTeamDirectoryEntry) => {
       const teamEmployees = visibleEmployees.filter((emp) => emp.teamAgentId === team.agentId);
       const leader = teamEmployees.find((emp) => isLeaderEmployee(emp)) ?? teamEmployees[0];
-      if (leader) {
-        composerRef.current?.addMention({
-          kind: 'employee',
-          employeeId: leader.id,
-          displayName: resolveEmployeeMentionDisplayName(leader, team.name, visibleEmployees),
-          teamAgentId: team.agentId,
-          teamName: team.name,
-        });
-      } else {
-        composerRef.current?.addMention({
-          kind: 'session',
-          sessionId: team.agentId,
-          displayName: team.name,
-          teamAgentId: team.agentId,
-          teamName: team.name,
-        });
+      if (!leader) {
+        setErrorMessage('该团队暂无可 @ 的成员');
+        return;
       }
+      setErrorMessage(null);
+      composerRef.current?.addMention({
+        kind: 'employee',
+        employeeId: leader.id,
+        displayName: resolveEmployeeMentionDisplayName(leader, team.name, visibleEmployees),
+        teamAgentId: team.agentId,
+        teamName: team.name,
+      });
     },
     [visibleEmployees],
   );
@@ -158,6 +163,15 @@ export function MeetingView({
     });
   }, []);
 
+  const handleModelSelect = useCallback(
+    (option: MeetingModelOption) => {
+      setErrorMessage(null);
+      onClearRuntimeError?.();
+      onSelectModel?.(option);
+    },
+    [onClearRuntimeError, onSelectModel],
+  );
+
   const handleSend = useCallback(
     async (payload: {
       clientRequestId: string;
@@ -166,6 +180,7 @@ export function MeetingView({
     }) => {
       setSending(true);
       setErrorMessage(null);
+      onClearRuntimeError?.();
       setEunuchBoostTick((prev) => prev + 1);
       try {
         const result = await onSendRequest(payload);
@@ -180,7 +195,7 @@ export function MeetingView({
         setSending(false);
       }
     },
-    [onSendRequest],
+    [onClearRuntimeError, onSendRequest],
   );
 
   return (
@@ -217,6 +232,7 @@ export function MeetingView({
       <CourtMeetingStage
         visibleTeams={visibleTeams}
         speakingTeamIds={speakingTeamIds}
+        mentionableTeamIds={mentionableTeamIds}
         eunuchThinking={eunuchThinking}
         eunuchBoostTick={eunuchBoostTick}
         collapsed={stageCollapsed}
@@ -254,7 +270,7 @@ export function MeetingView({
             draftKey={draftKey}
             modelOptions={modelOptions}
             selectedModelId={selectedModelId}
-            onSelectModel={onSelectModel}
+            onSelectModel={onSelectModel ? handleModelSelect : undefined}
             onSend={handleSend}
           />
         </div>

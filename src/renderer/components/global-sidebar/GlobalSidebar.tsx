@@ -271,7 +271,6 @@ interface GlobalSidebarProps {
   onOpenMeeting?: () => void;
   /** 知识库: Launcher knowledge manager surface. */
   onOpenKnowledge?: () => void;
-  onCreateTask?: () => void;
   onOpenCapabilities: (section?: CapabilitySection) => void;
   onOpenSettings: () => void;
   /** 聊天机器人: its own page, not a Settings section. */
@@ -2846,7 +2845,7 @@ function SessionRow({
       aria-current={active ? 'page' : undefined}
       className={
         isLeader
-          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-[33px] select-none items-center gap-1.5 pl-2.5 pr-1 text-[var(--ink)]'
+          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-[33px] select-none items-center gap-1.5 pl-[7px] pr-1 text-[var(--ink)]'
           : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center pl-3 pr-1 transition-colors ${
               active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
             }`
@@ -2870,7 +2869,8 @@ function SessionRow({
       {/* C1: Branch container has ml-6 (24px) + border-l (1px) + pl-1.5 (6px) = 31px.
           Positioning this 16px slot at -left-[15px] aligns it to 16-32px (center 24px),
           matching WorkspaceRow's pl-4 (16px) + w-4 (16px) icon column without shifting titles.
-          Promoted leader cards sit outside the branch tree and keep the same indicator inline. */}
+          Promoted leader cards sit in ml-2 (8px) with 1px border + pl-[7px] (6.5px when
+          selected with 1.5px border) so the inline 16px slot also spans 16-32px (center 24px). */}
       <span
         className={
           isLeader

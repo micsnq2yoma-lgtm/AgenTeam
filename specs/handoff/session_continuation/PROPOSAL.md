@@ -95,7 +95,7 @@ Tab 打开带 `continuationOf` 的 Session 时：
 
 ### 4.5 侧栏、搜索与再切换
 
-- 侧栏只显示链尾；被某个 Session 的 `continuationOf` 指向的会话折叠不显示（派生）。链尾标题沿用前一段标题；
+- 侧栏只显示链尾；被某个 Session 的 `continuationOf` 指向的会话折叠不显示（派生）。链尾标题沿用前一段标题；链尾出生必须重绑既有 `EmployeeRecord`（`activeSessionId` ← 链尾，前段 → `archivedSessionIds`），employee 层不得把 continuation 提升为新员工；
 - 搜索仍能命中前序 Session 的内容，点开时打开**链尾**并滚动定位到对应段；
 - 再切换（包括切回原来的 Runtime）一律在链尾追加新的一段，不复活旧 Session：旧 Session 的原生上下文缺少中间几段，复活它反而会丢上下文；
 - 删除链尾时提示是否一并删除整条链；单独删除前序段时，链尾分隔线显示"前一段已删除"。

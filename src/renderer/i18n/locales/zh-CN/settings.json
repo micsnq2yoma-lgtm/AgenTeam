@@ -96,7 +96,7 @@
     },
     "agentFeaturesTitle": "Agent 功能设置",
     "defaultRuntimeTitle": "默认 Agent 运行环境",
-    "defaultRuntimeDescription": "修改后默认以此运行环境运行，可在 Agent 设置中单独修改",
+    "defaultRuntimeDescription": "修改后默认以此运行环境运行，可在团队设置中单独修改",
     "defaultSessionModeTitle": "默认会话模式",
     "defaultSessionModeDescription": "用于未单独设置权限的新会话。",
     "defaultModelTitle": "默认模型",
@@ -926,6 +926,29 @@
         "team": "TEAM.md",
         "soul": "SOUL.md",
         "memory": "MEMORY.md"
+      },
+      "syncDefaultPromptsButton": "更新默认提示词",
+      "syncDefaultPromptsSuccess": "默认提示词已更新",
+      "syncDialog": {
+        "title": "更新默认提示词",
+        "templateLabel": "团队类型",
+        "autoDetected": "已自动识别",
+        "selectTemplateRequired": "请选择模板类型",
+        "templates": {
+          "projectExecution": "项目执行团队",
+          "advisoryTeam": "顾问团队"
+        },
+        "modeLabel": "工作模式",
+        "modes": {
+          "general": "通用模式",
+          "coding": "研发模式"
+        },
+        "scopeLabel": "更新范围",
+        "scopeTeamMd": "团队规则 TEAM.md",
+        "preserveWorkDir": "保留工作目录",
+        "scopeIdentities": "各智能体默认 IDENTITY.md",
+        "safetyNote": "不会修改 SOUL.md、MEMORY.md、memory/ 与 USER.md",
+        "confirm": "确认更新"
       },
       "ownerProfileButton": "用户画像 USER.md",
       "backToSoul": "返回团队灵魂",
@@ -2304,7 +2327,7 @@
     "marketplace": {
       "title": "插件市场",
       "count": "内置 {{count}} 个",
-      "description": "一键连接常用的第三方服务。安装后在浏览器里完成授权，凭据只保存在本机；之后在 Agent 设置或对话输入框的工具菜单里为需要的工作区开启。",
+      "description": "一键连接常用的第三方服务。安装后在浏览器里完成授权，凭据只保存在本机；之后在团队设置或对话输入框的工具菜单里为需要的工作区开启。",
       "actions": {
         "install": "安装",
         "connect": "连接",
@@ -2345,7 +2368,7 @@
         "auth": "授权方式",
         "oauth": "OAuth（在浏览器中登录授权）",
         "installHint": "安装后会打开浏览器完成授权。目前只对内置 Runtime 生效。",
-        "enableHint": "已安装。在 Agent 设置或对话输入框的工具菜单里为工作区开启后，Agent 才能使用它。目前只对内置 Runtime 生效。",
+        "enableHint": "已安装。在团队设置或对话输入框的工具菜单里为工作区开启后，Agent 才能使用它。目前只对内置 Runtime 生效。",
         "unavailableHint": "这个连接器还在验证中，暂时不能安装。"
       },
       "categories": {

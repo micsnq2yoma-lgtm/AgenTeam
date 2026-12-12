@@ -80,6 +80,7 @@ Session 的 Runtime identity 出生后不变，所以切到另一 Runtime（内�
 | 列表折叠 | Renderer `getSessions()` | 被接续的 Session 不出现在任何历史列表（Tauri 与 HTTP 两条读取路径同一处过滤），`includeContinued` 可取全集；按 id 读取（`session get`、交接摘录、只读前段）不受影响 |
 | 搜索命中 | GlobalSidebar 搜索打开 | 命中前段时打开链尾 |
 | 删除 | App `handleDeleteSession` | 删除链尾后依次删除其前段（逐个走既有 Rust 删除裁决）；前段已折叠，不删会成为孤儿 |
+| 智能体重绑 | App `handleContinueSessionInTab` + Rust `employee_store::ensure_migrated_in_dir` | 链尾出生必须重绑既有 `EmployeeRecord`（`activeSessionId` ← 链尾，前段 → `archivedSessionIds`），保持原 `employee.id`/名称/人设/IM 绑定不变；employee 层不得把 continuation 提升为新员工 |
 | 交接上下文 | SessionEngine facade `attachContinuationHandoff` | 见下 |
 
 交接随用户下一条真实消息发送，不再自动发合成首轮：接续 Session 在拥有第一条 assistant 回复之前，桌面消息若没有其它 product primary context，就附加 `provider-handoff` typed context（旧 Session id、原 provider/model、前驱最近可见轮次摘录约 2.4 万字，工具调用不计入）。该 context 与 query 一起存入 `desktopQuery`，Retry 原样重组；前驱不可读时退化为提示模型用 `agenteam session get` 读取。

@@ -49,9 +49,9 @@ export function TaskNotificationSummary({
   const deliveries = [...(task.notificationDeliveries ?? [])].reverse();
   return (
     <div className="space-y-2 min-w-0">
-      <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
-        <BellIcon className="h-3.5 w-3.5" />
-        {t("detail.notification")}
+      <div className="flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-[var(--ink)]">
+        <BellIcon className="h-3.5 w-3.5 shrink-0" />
+        <span className="shrink-0 whitespace-nowrap">{t("detail.notification")}</span>
       </div>
       <p className="text-xs text-[var(--ink-secondary)]">
         {t(

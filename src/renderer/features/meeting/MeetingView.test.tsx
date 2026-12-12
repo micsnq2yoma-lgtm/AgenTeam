@@ -353,4 +353,77 @@ describe('MeetingView', () => {
     fireEvent.click(screen.getByTestId('court-plaque-team-2'));
     expect(input.value).toBe('@核心研发·项目负责人 @产品设计·项目负责人 ');
   });
+
+  it('clears runtimeError on resend or model switch, blocks mentioning empty teams without bogus sessionId, and strips unclosed <thinking> tags', async () => {
+    const onClearRuntimeError = vi.fn();
+    const onSelectModel = vi.fn();
+    const onSendRequest = vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }));
+
+    const { rerender } = render(
+      <MeetingView
+        messages={[
+          {
+            id: 'a-unclosed',
+            role: 'assistant',
+            content: '正式结论。<thinking>流式截断未闭合思考不应泄漏',
+            timestamp: '2026-12-12T10:00:00Z',
+          },
+          {
+            id: 'a-unclosed-only',
+            role: 'assistant',
+            content: '<thinking>纯未闭合思考气泡不应渲染',
+            timestamp: '2026-12-12T10:00:01Z',
+          },
+        ]}
+        employees={EMPLOYEES.filter((e) => e.teamAgentId === 'team-1')}
+        teams={[
+          { agentId: 'team-1', name: '核心研发' },
+          { agentId: 'team-empty', name: '空团队' },
+        ]}
+        runtimeError="authentication_failed: 旧错误"
+        onClearRuntimeError={onClearRuntimeError}
+        modelOptions={MODEL_OPTIONS}
+        selectedModelId="global"
+        onSelectModel={onSelectModel}
+        onSendRequest={onSendRequest}
+      />,
+    );
+
+    // P2-8: Unclosed <thinking> tags are stripped cleanly
+    expect(screen.getByText('正式结论。')).toBeTruthy();
+    expect(screen.queryByText(/流式截断未闭合思考不应泄漏/)).toBeNull();
+    expect(screen.queryByText(/纯未闭合思考气泡不应渲染/)).toBeNull();
+
+    // P1-2: Empty team plaque tooltip & click does NOT insert team.agentId as mention
+    const emptyPlaque = screen.getByTestId('court-plaque-team-empty');
+    expect(emptyPlaque).toHaveAttribute('title', '空团队（暂无可 @ 成员）');
+    fireEvent.click(emptyPlaque);
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    expect(input.value).toBe('');
+    expect(screen.getByTestId('meeting-error-banner')).toHaveTextContent('该团队暂无可 @ 的成员');
+
+    // P1-1: Switching Eunuch model clears runtimeError
+    fireEvent.click(screen.getByTestId('eunuch-model-button'));
+    fireEvent.click(screen.getByTestId('eunuch-model-option-anthropic::claude-sonnet-4'));
+    expect(onClearRuntimeError).toHaveBeenCalledTimes(1);
+    expect(onSelectModel).toHaveBeenCalledWith(MODEL_OPTIONS[1]);
+
+    // P1-1: Resending a message calls onClearRuntimeError and removes banner when parent clears runtimeError
+    fireEvent.change(input, { target: { value: '@公公（会议助理） 重试发送' } });
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+    expect(onClearRuntimeError).toHaveBeenCalledTimes(2);
+    expect(onSendRequest).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES.filter((e) => e.teamAgentId === 'team-1')}
+        teams={[{ agentId: 'team-1', name: '核心研发' }]}
+        runtimeError={null}
+        onClearRuntimeError={onClearRuntimeError}
+        onSendRequest={onSendRequest}
+      />,
+    );
+    expect(screen.queryByTestId('meeting-error-banner')).toBeNull();
+  });
 });

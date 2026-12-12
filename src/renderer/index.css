@@ -706,7 +706,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   --global-sidebar-row-bg: color-mix(in srgb, var(--accent) 7%, var(--paper-elevated));
   border: 1.5px solid var(--accent);
   border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
-  padding-left: calc(0.625rem - 0.5px);
+  padding-left: 6.5px;
   padding-right: calc(0.25rem - 0.5px);
 }
 
@@ -2647,11 +2647,8 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
  *   into the message stream above (no outward side/bottom bleed).
  * Strictly GPU-composited (transform + opacity) with zero reflow.
  * ===================================================================== */
-.composer-send-wave-card {
-  will-change: transform;
-}
-
 .composer-send-wave-card.composer-send-wave-firing {
+  will-change: transform;
   animation: composer-send-card-recoil 440ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 

@@ -5,6 +5,7 @@ import type {
 import { isPluginSupportedOnPlatform } from '../../shared/unifiedPlugin';
 import type { SlashCommand } from '../../shared/slashCommands';
 import { isReservedSlashCommandName } from '../../shared/slashCommands';
+import { workspacePathsEqual } from '../../shared/workspacePath';
 
 export interface RejectedSdkSkillName {
   name: string;
@@ -122,4 +123,22 @@ export function buildBuiltinSkillAllowlist(
       .filter(name => !unavailable.has(name)),
     ...pluginQualifiedSkillNames,
   ])].sort();
+}
+
+/**
+ * Combine workspace-level additional directories with the private Claude
+ * projection directory (`<projectionDir>/claude-project/`) so Claude Agent SDK
+ * and Claude Code CLI discover projected global Skills/Commands under their
+ * exact canonical names without polluting user workspaces or prompt context.
+ */
+export function buildClaudeAdditionalDirectories(
+  additionalReadWriteDirs: readonly string[],
+  projectionClaudeProjectDir?: string,
+): string[] {
+  const result = [...additionalReadWriteDirs];
+  const candidate = projectionClaudeProjectDir?.trim();
+  if (candidate && !result.some(dir => workspacePathsEqual(dir, candidate))) {
+    result.push(candidate);
+  }
+  return result;
 }

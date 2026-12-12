@@ -5,6 +5,7 @@ import type {
 } from '../../shared/projectCapabilities';
 import {
   buildBuiltinSkillAllowlist,
+  buildClaudeAdditionalDirectories,
   filterSlashCommandsForCapabilities,
   findDisabledCapabilityForSlashInput,
   sanitizeSdkSkillAllowlist,
@@ -153,5 +154,24 @@ describe('builtin project capability admission', () => {
       { name: 'review', description: '', source: 'sdk' },
     ], capabilities).map(command => command.name)).toEqual(['review']);
     expect(findDisabledCapabilityForSlashInput('/review now', capabilities)).toBeNull();
+  });
+
+  it('appends the private claudeProjectDir to SDK additionalDirectories without mutating input or duplicating entries', () => {
+    const baseDirs = ['/workspace/team-home', '/workspace/mounted-repo'];
+    const projectionDir = '/home/user/.agenteam/run/runtime-projections/ws-abc123/claude-project';
+
+    const combined = buildClaudeAdditionalDirectories(baseDirs, projectionDir);
+    expect(combined).toEqual([
+      '/workspace/team-home',
+      '/workspace/mounted-repo',
+      projectionDir,
+    ]);
+    // Input array passed to prompt/permission helpers stays unmutated.
+    expect(baseDirs).toEqual(['/workspace/team-home', '/workspace/mounted-repo']);
+
+    // Deduplicates if already present and ignores empty/undefined values.
+    expect(buildClaudeAdditionalDirectories(combined, projectionDir)).toEqual(combined);
+    expect(buildClaudeAdditionalDirectories(baseDirs, undefined)).toEqual(baseDirs);
+    expect(buildClaudeAdditionalDirectories(baseDirs, '   ')).toEqual(baseDirs);
   });
 });

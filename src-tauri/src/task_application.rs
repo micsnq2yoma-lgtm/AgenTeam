@@ -729,7 +729,7 @@ impl<'a> TaskApplication<'a> {
         actor: crate::task::TransitionActor,
         source: Option<crate::task::TransitionSource>,
     ) -> Result<TaskRunResult, TaskApplicationError> {
-        let task = self.any_task(task_id).await?;
+        let mut task = self.any_task(task_id).await?;
         if task.status == TaskStatus::Running {
             return Ok(TaskRunResult {
                 task,
@@ -737,7 +737,42 @@ impl<'a> TaskApplication<'a> {
                 changed: false,
             });
         }
+        if task.status == TaskStatus::Stopped
+            && source == Some(crate::task::TransitionSource::Ui)
+        {
+            if let Some(execution) = crate::task_scheduler::get_task_scheduler()
+                .execution_projection(task_id)
+                .await
+            {
+                return Err(TaskApplicationError::unresolved(
+                    task_id,
+                    execution.state.as_str(),
+                    true,
+                ));
+            }
+            task = self
+                .tasks
+                .update_status_with_task_control_held(
+                    TaskUpdateStatusInput {
+                        id: task.id.clone(),
+                        status: TaskStatus::Todo,
+                        message: Some("restarted from UI".to_string()),
+                        actor,
+                        source,
+                    },
+                    control,
+                )
+                .await
+                .map_err(TaskApplicationError::mutation)?
+                .0;
+        }
         if task.status != TaskStatus::Todo {
+            if source == Some(crate::task::TransitionSource::Ui) {
+                return Err(TaskApplicationError::invalid_state(format!(
+                    "task is in state '{}' and cannot be started directly",
+                    task.status.as_str()
+                )));
+            }
             return Err(TaskApplicationError::invalid_state(format!(
                 "task is in state '{}'; inspect it before choosing 'agenteam task start {}' or 'agenteam task rerun {}'",
                 task.status.as_str(), task.id, task.id
@@ -903,6 +938,12 @@ impl<'a> TaskApplication<'a> {
             return Ok(task);
         }
         if !matches!(task.status, TaskStatus::Todo | TaskStatus::Stopped) {
+            if source == Some(crate::task::TransitionSource::Ui) {
+                return Err(TaskApplicationError::invalid_state(format!(
+                    "task is in state '{}' and cannot be started directly",
+                    task.status.as_str()
+                )));
+            }
             return Err(TaskApplicationError::invalid_state(format!(
                 "task is in state '{}'; use 'agenteam task rerun {}' to re-dispatch it",
                 task.status.as_str(),
@@ -910,6 +951,16 @@ impl<'a> TaskApplication<'a> {
             )));
         }
         if task.status == TaskStatus::Stopped {
+            if let Some(execution) = crate::task_scheduler::get_task_scheduler()
+                .execution_projection(task_id)
+                .await
+            {
+                return Err(TaskApplicationError::unresolved(
+                    task_id,
+                    execution.state.as_str(),
+                    true,
+                ));
+            }
             task = self
                 .tasks
                 .update_status_with_task_control_held(
@@ -1232,5 +1283,102 @@ mod tests {
 
         assert_eq!(error.code(), TaskApplicationErrorCode::NotFound);
         assert_eq!(error.to_string(), "task not found: missing-task");
+    }
+
+    #[tokio::test]
+    async fn ui_run_restarts_stopped_task_while_cli_run_still_rejects_stopped() {
+        let temp = tempdir().unwrap();
+        let tasks = TaskStore::new(temp.path().join("task-store"));
+        let application = TaskApplication::new(&tasks, None);
+        let task = application
+            .create_direct(direct_input(temp.path()))
+            .await
+            .unwrap();
+        for status in [TaskStatus::Running, TaskStatus::Stopped] {
+            tasks
+                .update_status(crate::task::TaskUpdateStatusInput {
+                    id: task.id.clone(),
+                    status,
+                    message: None,
+                    actor: TransitionActor::User,
+                    source: Some(TransitionSource::Ui),
+                })
+                .await
+                .unwrap();
+        }
+
+        // CLI run must keep rejecting stopped tasks so agents inspect before choosing start/rerun.
+        let cli_err = application
+            .run_ordinary_with_origin(
+                &task.id,
+                TransitionActor::Agent,
+                Some(TransitionSource::Cli),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(cli_err.code(), TaskApplicationErrorCode::InvalidState);
+        assert!(cli_err.to_string().contains("agenteam task start"));
+        assert!(cli_err.to_string().contains("agenteam task rerun"));
+        assert_eq!(tasks.get(&task.id).await.unwrap().status, TaskStatus::Stopped);
+
+        // UI run restarts stopped -> todo -> running before handing off to the scheduler.
+        // Because this private TaskStore is not registered with the global scheduler,
+        // scheduler start rolls back to Blocked after committing the restart transitions.
+        let ui_result = application
+            .run_ordinary_with_origin(
+                &task.id,
+                TransitionActor::User,
+                Some(TransitionSource::Ui),
+            )
+            .await;
+        if let Err(err) = ui_result {
+            assert_eq!(err.code(), TaskApplicationErrorCode::MutationFailed);
+        }
+        let after = tasks.get(&task.id).await.unwrap();
+        assert!(after.status_history.iter().any(|entry| {
+            entry.to == TaskStatus::Todo
+                && entry.message.as_deref() == Some("restarted from UI")
+                && entry.source == Some(TransitionSource::Ui)
+        }));
+        assert!(after.status_history.iter().any(|entry| {
+            entry.to == TaskStatus::Running
+                && entry.message.as_deref() == Some("dispatched")
+                && entry.source == Some(TransitionSource::Ui)
+        }));
+    }
+
+    #[tokio::test]
+    async fn ui_run_rejects_done_task_without_cli_command_hint() {
+        let temp = tempdir().unwrap();
+        let tasks = TaskStore::new(temp.path().join("task-store"));
+        let application = TaskApplication::new(&tasks, None);
+        let task = application
+            .create_direct(direct_input(temp.path()))
+            .await
+            .unwrap();
+        for status in [TaskStatus::Running, TaskStatus::Verifying, TaskStatus::Done] {
+            tasks
+                .update_status(crate::task::TaskUpdateStatusInput {
+                    id: task.id.clone(),
+                    status,
+                    message: None,
+                    actor: TransitionActor::System,
+                    source: Some(TransitionSource::Scheduler),
+                })
+                .await
+                .unwrap();
+        }
+
+        let error = application
+            .run_ordinary_with_origin(
+                &task.id,
+                TransitionActor::User,
+                Some(TransitionSource::Ui),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), TaskApplicationErrorCode::InvalidState);
+        assert!(error.to_string().contains("done"));
+        assert!(!error.to_string().contains("agenteam task"));
     }
 }

@@ -1114,29 +1114,30 @@
       "currentProviderFallback": "current provider",
       "targetProviderFallback": "target provider",
       "targetModelFallback": "target model",
-      "newSessionTitle": "New session required",
+      "newSessionTitle": "Switch Runtime",
       "createNewSession": "Create new session",
-      "defaultMessage": "This chat history cannot be reliably reused with the target model. The current chat will stay open and a new chat will be created in a new tab.",
+      "defaultMessage": "The target model requires a new session environment. Confirm to start a new chat with the target model.",
       "codexTarget": {
-        "title": "New Codex session required",
-        "message": "Codex subscription chats must be created by the Codex Runtime and cannot reuse the current chat history. The current chat will stay open and a Codex chat will be created in a new tab.",
+        "title": "Switch to Codex session",
+        "message": "Codex subscription runs on the Codex Runtime. Confirm to start a new Codex chat.",
         "confirm": "Create Codex session"
       },
       "codexCurrent": {
-        "message": "This chat was created by the Codex Runtime and cannot switch directly to a built-in model provider. The current Codex chat will stay open and the target model will open in a new tab."
+        "message": "This chat runs on the Codex Runtime. Confirm to start a new chat with the target built-in model."
       },
       "runtimeBacked": {
-        "message": "The target provider uses a different Runtime, so the current chat history cannot be reused. The current chat will stay open and a new chat will be created in a new tab."
+        "message": "The target provider runs on a different Runtime. Confirm to start a new chat with the target provider."
       },
       "sameProvider": {
-        "message": "\"{{targetModel}}\" requires an independent session and cannot reuse this model history. The current chat will stay open and a new chat will be created in a new tab."
+        "message": "\"{{targetModel}}\" requires an independent session environment. Confirm to start a new chat with this model."
       },
       "crossProvider": {
-        "message": "This chat was created under \"{{currentProviderName}}\". After switching to \"{{targetProviderName}}\", the history context cannot be reliably reused. The current chat will stay open and the target model will open in a new tab."
+        "message": "This chat uses \"{{currentProviderName}}\" and the target is \"{{targetProviderName}}\". Confirm to start a new chat with the target model."
       },
       "keepContext": "Keep context",
       "startBlank": "Start blank",
-      "keepContextHint": "With “Keep context”, the conversation continues here and earlier messages stay above."
+      "keepContextHint": "With “Keep context”, the conversation continues here and earlier messages stay above.",
+      "keepContextMessage": "The conversation continues here; earlier messages stay above and the target model takes over."
     },
     "dialogs": {
       "crossRuntime": {
@@ -1186,6 +1187,7 @@
       "providerSwitchTargetUnavailable": "Failed to create new chat: the target Provider is unavailable.",
       "providerSwitchDefaultSaveFailed": "New chat created, but the Agent default model could not be saved.",
       "providerSwitchChannelTransferFailed": "The new chat opened, but the Channel binding was not migrated.",
+      "providerSwitchKeepContextFailed": "Could not continue in this chat. Your original conversation and history are untouched—retry or start a blank session.",
       "createNewSessionFailed": "Failed to create new chat.",
       "imagesNotTransferred": "Image attachments cannot be carried into the new chat. Add them again.",
       "newConversationFailed": "Could not create a new task.",

@@ -49,9 +49,12 @@ function formatShortTime(iso: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-/** Strip any raw <thinking>...</thinking> blocks defensively so meeting chat only shows final prose. */
+/** Strip both paired and unclosed <thinking> blocks defensively so meeting chat only shows final prose. */
 function stripThinkingTags(raw: string): string {
-  return raw.replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').trim();
+  return raw
+    .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
+    .replace(/<thinking>[\s\S]*$/i, '')
+    .trim();
 }
 
 function resolveDispatchBadge(
@@ -139,12 +142,14 @@ export const MeetingMessageList = memo(function MeetingMessageList({
     }
   }
 
+  const lastMessageLength = visibleMessages.at(-1)?.content.length ?? 0;
+
   useEffect(() => {
     const el = scrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [visibleMessages.length, activeThinkingList.length]);
+  }, [visibleMessages.length, activeThinkingList.length, lastMessageLength]);
 
   if (visibleMessages.length === 0 && activeThinkingList.length === 0) {
     return (

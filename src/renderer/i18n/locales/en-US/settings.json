@@ -96,7 +96,7 @@
     },
     "agentFeaturesTitle": "Agent Features",
     "defaultRuntimeTitle": "Default Agent Environment",
-    "defaultRuntimeDescription": "Agents use this environment by default. You can change it for individual Agents in Agent settings.",
+    "defaultRuntimeDescription": "Agents use this environment by default. You can change it for individual Agents in Team settings.",
     "defaultSessionModeTitle": "Default session mode",
     "defaultSessionModeDescription": "Applies to new conversations without a separate permission setting.",
     "defaultModelTitle": "Default model",
@@ -926,6 +926,29 @@
         "team": "TEAM.md",
         "soul": "SOUL.md",
         "memory": "MEMORY.md"
+      },
+      "syncDefaultPromptsButton": "Sync default prompts",
+      "syncDefaultPromptsSuccess": "Default prompts synced",
+      "syncDialog": {
+        "title": "Sync default prompts",
+        "templateLabel": "Team type",
+        "autoDetected": "Auto-detected",
+        "selectTemplateRequired": "Select a template",
+        "templates": {
+          "projectExecution": "Project Execution Team",
+          "advisoryTeam": "Advisory Team"
+        },
+        "modeLabel": "Mode",
+        "modes": {
+          "general": "General",
+          "coding": "Coding"
+        },
+        "scopeLabel": "Sync scope",
+        "scopeTeamMd": "Team rules (TEAM.md)",
+        "preserveWorkDir": "Keep working dir",
+        "scopeIdentities": "Default agent IDENTITY.md",
+        "safetyNote": "SOUL.md, MEMORY.md, memory/, and USER.md will not be modified",
+        "confirm": "Sync now"
       },
       "ownerProfileButton": "User Profile (USER.md)",
       "backToSoul": "Back to Team Soul",
@@ -2209,7 +2232,7 @@
     },
     "toasts": {
       "hidden": "Hidden {{name}}. It is no longer selectable in teams.",
-      "shown": "Shown {{name}}. Enable it from Agent Settings or the Chat tool menu.",
+      "shown": "Shown {{name}}. Enable it from Team Settings or the Chat tool menu.",
       "uninstalled": "Uninstalled {{name}}",
       "uninstalledWithWarning": "Uninstalled {{name}} (⚠ {{warning}})",
       "installedHubSkill": "Installed {{name}}",
@@ -2304,7 +2327,7 @@
     "marketplace": {
       "title": "Plugin marketplace",
       "count": "{{count}} built in",
-      "description": "Connect common third-party services in one click. Authorize in your browser after installing; credentials stay on this device. Then turn the connection on for the workspaces that need it in Agent settings or the chat input tools menu.",
+      "description": "Connect common third-party services in one click. Authorize in your browser after installing; credentials stay on this device. Then turn the connection on for the workspaces that need it in Team settings or the chat input tools menu.",
       "actions": {
         "install": "Install",
         "connect": "Connect",
@@ -2345,7 +2368,7 @@
         "auth": "Authorization",
         "oauth": "OAuth (sign in through your browser)",
         "installHint": "Installing opens your browser to authorize. Works with the built-in runtime only for now.",
-        "enableHint": "Installed. Turn it on for a workspace in Agent settings or the chat input tools menu before an agent can use it. Works with the built-in runtime only for now.",
+        "enableHint": "Installed. Turn it on for a workspace in Team settings or the chat input tools menu before an agent can use it. Works with the built-in runtime only for now.",
         "unavailableHint": "This connector is still being verified and can't be installed yet."
       },
       "categories": {
