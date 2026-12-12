@@ -1279,7 +1279,8 @@ export default memo(function GlobalSidebar({
   }, [closeFlyout, historyTagIntent]);
 
   const activeView = activeTab?.view;
-  const isKnowledgeActive = activeTab?.view === 'launcher' && activeTab.navigationIntent?.mode === 'knowledge';
+  const isKnowledgeActive = activeTab?.view === 'launcher'
+    && (activeTab.launcherMode === 'knowledge' || activeTab.navigationIntent?.mode === 'knowledge');
   const searchAvailable = isTauriEnvironment();
   const isWindows = typeof navigator !== 'undefined'
     && navigator.platform.toLowerCase().includes('win');

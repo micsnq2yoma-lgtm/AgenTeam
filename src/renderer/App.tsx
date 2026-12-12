@@ -500,7 +500,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     (tabId: string, generation: number) => {
       tabWorkspaceController.update(tabId, 'launcher', (tab) =>
         tab.navigationIntent?.generation === generation
-          ? { ...tab, navigationIntent: undefined }
+          ? { ...tab, launcherMode: tab.navigationIntent.mode, navigationIntent: undefined }
           : tab,
       );
     },
@@ -3621,6 +3621,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     if (existingLauncher) {
       tabWorkspaceController.update(existingLauncher.id, 'launcher', (tab) => ({
         ...tab,
+        launcherMode: 'knowledge',
         navigationIntent,
       }));
       tabWorkspaceController.focus(existingLauncher.id);
