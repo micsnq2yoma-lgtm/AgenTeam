@@ -19,7 +19,14 @@ export interface ChatScrollModel {
 
 export interface UseChatScrollModelOptions {
   historyMessages: readonly MessageType[];
-  streamingMessage: MessageType | null;
+  streamingMessage?: MessageType | null;
+  /**
+   * Low-frequency streaming tail identity (ISS-016 P1-2).
+   * When passed instead of a volatile `streamingMessage` object, `data` keeps
+   * a referentially-stable placeholder tail across 33ms deltas while the leaf
+   * streaming row subscribes directly to TabStreamingStore.
+   */
+  streamingMessageId?: string | null;
   firstItemIndex?: number;
   sessionId?: string | null;
 }
@@ -30,6 +37,8 @@ interface HeightEstimateSeedCache {
   estimatesById: ReadonlyMap<string, number>;
   seed: number[];
 }
+
+const STREAMING_PLACEHOLDER_TIMESTAMP = new Date(0);
 
 function getViewportHeight(): number {
   if (typeof window === 'undefined') return 800;
@@ -46,9 +55,40 @@ function lastValueForKey<T>() {
   };
 }
 
+function createHeightEstimateSeedSelector() {
+  let previous: HeightEstimateSeedCache | null = null;
+  return (
+    sessionId: string | null | undefined,
+    orderedIdsKey: string,
+    data: readonly MessageType[],
+    viewportHeight: number,
+  ): number[] => {
+    if (
+      previous &&
+      previous.sessionId === sessionId &&
+      previous.orderedIdsKey === orderedIdsKey
+    ) {
+      return previous.seed;
+    }
+    const prior =
+      previous && previous.sessionId === sessionId ? previous.estimatesById : undefined;
+    const estimatesById = new Map<string, number>();
+    const seed = data.map((message) => {
+      const estimate =
+        prior?.get(message.id) ??
+        estimateMessageRowHeight(message, viewportHeight).estimatedHeight;
+      estimatesById.set(message.id, estimate);
+      return estimate;
+    });
+    previous = { sessionId, orderedIdsKey, estimatesById, seed };
+    return seed;
+  };
+}
+
 export function useChatScrollModel({
   historyMessages,
-  streamingMessage,
+  streamingMessage = null,
+  streamingMessageId = null,
   firstItemIndex,
   sessionId,
 }: UseChatScrollModelOptions): ChatScrollModel {
@@ -65,7 +105,21 @@ export function useChatScrollModel({
   }, []);
 
   const visibleHistory = useMemo(() => projectVisibleChatTimelineRows(historyMessages), [historyMessages]);
-  const tail = streamingMessage && isVisibleChatTimelineRow(streamingMessage) ? streamingMessage : null;
+  const placeholderTail = useMemo<MessageType | null>(
+    () =>
+      !streamingMessage && streamingMessageId
+        ? {
+            id: streamingMessageId,
+            role: 'assistant',
+            content: '',
+            timestamp: STREAMING_PLACEHOLDER_TIMESTAMP,
+          }
+        : null,
+    [streamingMessage, streamingMessageId],
+  );
+  const tail = streamingMessage
+    ? (isVisibleChatTimelineRow(streamingMessage) ? streamingMessage : null)
+    : placeholderTail;
   const data = useMemo(() => tail ? [...visibleHistory, tail] : visibleHistory, [visibleHistory, tail]);
   const historyKeys = useMemo(() => JSON.stringify(visibleHistory.map(row => row.id)), [visibleHistory]);
   const tailId = tail?.id;
@@ -98,27 +152,19 @@ export function useChatScrollModel({
   }, [historyLayouts, tailLayout]);
 
   // A seed is the first committed estimate for an ID in this Session.
-  // React discards speculative renders, including their seed, on interruption.
-  const [previousSeed, setSeed] = useState<HeightEstimateSeedCache | null>(null);
-  let heightEstimateSeedCache = previousSeed;
-  if (!previousSeed || previousSeed.sessionId !== sessionId || previousSeed.orderedIdsKey !== orderedIdsKey) {
-    const prior = previousSeed?.sessionId === sessionId ? previousSeed?.estimatesById : undefined;
-    const estimatesById = new Map<string, number>();
-    const seed = data.map(message => {
-      const estimate = prior?.get(message.id) ?? estimateMessageRowHeight(message, viewportHeight).estimatedHeight;
-      estimatesById.set(message.id, estimate);
-      return estimate;
-    });
-    heightEstimateSeedCache = { sessionId, orderedIdsKey, estimatesById, seed };
-    setSeed(heightEstimateSeedCache);
-  }
+  // Derived via memoized selector without render-phase setState to avoid double renders.
+  const selectHeightEstimateSeed = useMemo(() => createHeightEstimateSeedSelector(), []);
+  const heightEstimateSeed = useMemo(
+    () => selectHeightEstimateSeed(sessionId, orderedIdsKey, data, viewportHeight),
+    [selectHeightEstimateSeed, sessionId, orderedIdsKey, data, viewportHeight],
+  );
 
   return {
     data,
     visibleHistory,
     messageIndices,
     firstItemIndex,
-    heightEstimateSeed: heightEstimateSeedCache!.seed,
+    heightEstimateSeed,
     layoutByMessageId,
   };
 }

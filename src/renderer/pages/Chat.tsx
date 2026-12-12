@@ -144,7 +144,7 @@ import CronTaskSettingsModal, {
   type CronSettingsResult,
 } from '@/components/cron/CronTaskSettingsModal';
 import ContinuationSegments, { continuationSegmentLabel } from '@/features/chat/ContinuationSegments';
-import { useTabState, useTabActive } from '@/context/TabContext';
+import { useTabCoreState, useTabActive } from '@/context/TabContext';
 import { useChatScrollController } from '@/hooks/useChatScrollController';
 import { useChatScrollModel } from '@/hooks/useChatScrollModel';
 import { useAgentStatuses } from '@/hooks/useAgentStatuses';
@@ -778,14 +778,17 @@ export default function Chat({
   onOpenHistoryTag,
   hideHeader = false,
 }: ChatProps) {
-  // Get state from TabContext (required - Chat must be inside TabProvider)
+  // Get low-frequency state from TabContext without subscribing to ~30Hz
+  // streamingMessage deltas (ISS-016 P1-2) so Chat stays at 0 commits/s during streaming.
   const {
     tabId,
     agentDir,
     sessionId,
-    messages,
     historyMessages,
     streamingMessage,
+    streamingMessageId: tabStreamingMessageId,
+    streamingStore,
+    getMessages,
     firstItemIndex,
     hasMoreBefore,
     olderPageFailed,
@@ -835,7 +838,8 @@ export default function Chat({
     cancelQueuedMessage,
     forceExecuteQueuedMessage,
     isConnected,
-  } = useTabState();
+  } = useTabCoreState();
+  const effectiveStreamingMessageId = tabStreamingMessageId ?? streamingMessage?.id ?? null;
   const sessionMetaRef = useRef(sessionMeta);
   useLayoutEffect(() => { sessionMetaRef.current = sessionMeta; }, [sessionMeta]);
   // Earlier segments of a cross-Runtime continuation render above the first
@@ -1708,8 +1712,8 @@ export default function Chat({
   const conversationOperationPendingRef = useRef(false);
   const forkRequestRef = useRef<{ sourceId: string | null; messageId: string; targetSessionId: string } | null>(null);
 
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
+  const messagesRef = useRef(historyMessages);
+  messagesRef.current = getMessages ? getMessages() : historyMessages;
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
 
@@ -3172,7 +3176,7 @@ export default function Chat({
 
   // A running Task is restored from Rust's scheduler snapshot for this Session.
   const pendingCronLoadingRef = useRef(false);
-  const prevMessagesRef = useRef(messages);
+  const prevMessagesRef = useRef(historyMessages);
   const restoreSessionCronProjection = useCallback((task: CronTask, executing: boolean) => {
     restoreCronTask(task);
     setStoppedCronRecovery(null);
@@ -3194,16 +3198,16 @@ export default function Chat({
   // This effect watches for messages reference changes, which indicates loadSession has completed
   // Using reference comparison (not length) to handle edge case where message count stays the same
   useEffect(() => {
-    // Only proceed if we have pending cron loading and messages array has changed
-    if (pendingCronLoadingRef.current && messages !== prevMessagesRef.current) {
+    // Only proceed if we have pending cron loading and historyMessages array has changed
+    if (pendingCronLoadingRef.current && historyMessages !== prevMessagesRef.current) {
       console.log(
         '[Chat] loadSession completed, setting loading state for cron execution',
       );
       setIsLoading(true);
       pendingCronLoadingRef.current = false;
     }
-    prevMessagesRef.current = messages;
-  }, [messages, setIsLoading]);
+    prevMessagesRef.current = historyMessages;
+  }, [historyMessages, setIsLoading]);
 
   // Load MCP config on mount and sync to backend
   useEffect(() => {
@@ -4483,7 +4487,8 @@ export default function Chat({
 
   const chatScrollModel = useChatScrollModel({
     historyMessages,
-    streamingMessage,
+    streamingMessage: streamingStore ? null : streamingMessage,
+    streamingMessageId: effectiveStreamingMessageId,
     firstItemIndex,
     sessionId,
   });
@@ -5532,7 +5537,9 @@ export default function Chat({
 
   // Only a materialized Session with history has a transcript worth handing off.
   const canKeepProviderContext =
-    !!sessionId && !isPendingSessionId(sessionId) && messages.length > 0;
+    !!sessionId &&
+    !isPendingSessionId(sessionId) &&
+    (historyMessages.length > 0 || effectiveStreamingMessageId !== null);
 
   const providerSwitchDialogCopy = useMemo(() => {
     if (!pendingProviderSwitch) return null;
@@ -6846,7 +6853,7 @@ export default function Chat({
   const showIntroductionOverlay = shouldShowIntroductionOverlay({
     content: introductionContent,
     historyMessageCount: historyMessages.length,
-    hasStreamingMessage: !!streamingMessage,
+    hasStreamingMessage: effectiveStreamingMessageId !== null,
     isSessionLoading,
     isLoading,
     sessionState,
@@ -7418,7 +7425,9 @@ export default function Chat({
                 <MessageList
                   headerSlot={continuationHeader}
                   messages={chatScrollModel.data}
-                  streamingMessage={streamingMessage}
+                  streamingMessage={streamingStore ? null : streamingMessage}
+                  streamingMessageId={effectiveStreamingMessageId}
+                  streamingStore={streamingStore}
                   firstItemIndex={chatScrollModel.firstItemIndex}
                   visibleHistory={chatScrollModel.visibleHistory}
                   heightEstimateSeed={chatScrollModel.heightEstimateSeed}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { useTabStateOptional } from '@/context/TabContext';
+import { useTabCoreStateOptional } from '@/context/TabContext';
 import {
   BACKGROUND_TASK_STATUS_EVENT,
   getBackgroundTaskStatus,
@@ -19,7 +19,7 @@ import {
 export function useBackgroundTaskTerminalStatus(
   toolUseId: string | null,
 ): BackgroundTaskTerminalStatus | null {
-  const tabState = useTabStateOptional();
+  const tabState = useTabCoreStateOptional();
   const sessionId = tabState?.sessionId ?? null;
   const [status, setStatus] = useState<BackgroundTaskTerminalStatus | null>(null);
 

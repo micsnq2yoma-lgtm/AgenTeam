@@ -47,6 +47,7 @@ import {
   sessionHasPersistentOwners,
   setAppActiveCorrelation,
 } from '@/api/tauriClient';
+import { probeColdHistoryFastPathEligible } from '@/context/coldHistoryFastPath';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { DispatchTaskDialog } from '@/components/task-center/DispatchTaskDialog';
 import CustomTitleBar from '@/components/CustomTitleBar';
@@ -2849,6 +2850,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           tab.sessionId === sessionId
             ? {
                 ...tab,
+                coldReadOnly: undefined,
                 sidecarConfigDisposition: result.isNew
                   ? 'push'
                   : tab.sidecarConfigDisposition === 'pending'
@@ -2886,6 +2888,9 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       title: string,
       opts?: { pendingFilePreview?: FilePreviewIntent },
     ): Promise<boolean> => {
+      const canOpenColdReadOnly =
+        !opts?.pendingFilePreview &&
+        (await probeColdHistoryFastPathEligible(sessionId));
       const newTab: ChatTab = {
         id: generateTabId(),
         agentDir: sessionAgentDir,
@@ -2898,6 +2903,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         // Existing session pre-mounted before ensure → 'pending'; the post-ensure
         // step below resolves push|adopt from result.isNew (no stomp on a join).
         sidecarConfigDisposition: 'pending',
+        ...(canOpenColdReadOnly ? { coldReadOnly: true } : {}),
       };
       const previousActiveTabId =
         tabWorkspaceController.getSnapshot().activeTabId;
@@ -2910,6 +2916,12 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       flushSync(() => {
         tabWorkspaceController.append(newTab, { mount: 'immediate' });
       });
+      if (canOpenColdReadOnly) {
+        // ISS-016 P1-1 (A1): Cold persisted history renders immediately via the
+        // already-warm Global Node Sidecar; defer dedicated Session Sidecar spawn
+        // until the user sends a message or triggers a live operation.
+        return true;
+      }
       const materialized = await materializeExistingSessionTab(
         newTab.id,
         sessionId,
@@ -5038,6 +5050,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       onContinueSessionInTab: handleContinueSessionInTab,
       onUpdateSessionId: updateTabSessionId,
       claimSessionOpeningTransition,
+      onEnsureSessionSidecar: materializeExistingSessionTab,
       onClearInitialMessage: clearInitialMessage,
       onSidecarConfigAdopted: markSidecarConfigAdopted,
       onFilePreviewIntentConsumed: handleFilePreviewIntentConsumed,
@@ -5048,6 +5061,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       retryDiscussionStartup,
       tabErrors,
       claimSessionOpeningTransition,
+      materializeExistingSessionTab,
       clearInitialMessage,
       handleFilePreviewIntentConsumed,
       handleContinueSessionInTab,
