@@ -182,13 +182,13 @@ import {
   getSessionPort,
   resetTabServerUrlCache,
   setActiveCorrelation,
-  ensureSessionSidecar,
-  getIdleTabHibernateMs,
-  hibernateIdleTabSession,
 } from '@/api/tauriClient';
 import {
   DEFAULT_IDLE_TAB_HIBERNATE_MS,
   createIdleTabHibernateController,
+  getIdleTabHibernateMs,
+  hibernateIdleTabSession,
+  wakeHibernatedTabSession,
   type IdleTabHibernateController,
   type IdleTabHibernationSnapshot,
 } from './idleTabHibernation';
@@ -7878,12 +7878,7 @@ export default function TabProvider({
       hibernateBackend: (targetSessionId) =>
         hibernateIdleTabSession(targetSessionId, tabId),
       wakeBackend: async (targetSessionId, targetAgentDir) => {
-        await ensureSessionSidecar(
-          targetSessionId,
-          targetAgentDir,
-          'tab',
-          tabId,
-        );
+        await wakeHibernatedTabSession(targetSessionId, targetAgentDir, tabId);
       },
       onHibernatedChange: (next) => {
         isSidecarHibernatedRef.current = next;
