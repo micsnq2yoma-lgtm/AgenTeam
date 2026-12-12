@@ -3504,7 +3504,7 @@ pub async fn cmd_fetch_provider_models(
 // ============= Agent Runtime Detection (v0.1.59) =============
 
 /// Runtime detection result for a single CLI
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeDetectionResult {
     pub installed: bool,
     pub version: Option<String>,
@@ -3513,6 +3513,148 @@ pub struct RuntimeDetectionResult {
     pub readiness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+const CLI_FINGERPRINT_CACHE_VERSION: u32 = 1;
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+struct CliBinaryFingerprint {
+    path: Option<String>,
+    mtime_secs: Option<u64>,
+    mtime_nanos: Option<u32>,
+    size: Option<u64>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+struct CliFingerprintCacheEntry {
+    fingerprint: CliBinaryFingerprint,
+    result: RuntimeDetectionResult,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct CliFingerprintDiskPayload {
+    version: u32,
+    entries: HashMap<String, CliFingerprintCacheEntry>,
+}
+
+struct CliFingerprintStore {
+    entries: HashMap<String, CliFingerprintCacheEntry>,
+    disk_path: Option<PathBuf>,
+}
+
+impl CliFingerprintStore {
+    fn load(disk_path: Option<PathBuf>) -> Self {
+        let entries = disk_path
+            .as_deref()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|raw| serde_json::from_str::<CliFingerprintDiskPayload>(&raw).ok())
+            .filter(|payload| payload.version == CLI_FINGERPRINT_CACHE_VERSION)
+            .map(|payload| payload.entries)
+            .unwrap_or_default();
+        Self { entries, disk_path }
+    }
+
+    fn persist(&self) {
+        let Some(path) = self.disk_path.as_deref() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let payload = CliFingerprintDiskPayload {
+            version: CLI_FINGERPRINT_CACHE_VERSION,
+            entries: self.entries.clone(),
+        };
+        let Ok(json) = serde_json::to_string(&payload) else {
+            return;
+        };
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+static CLI_FINGERPRINT_CACHE: OnceLock<Mutex<CliFingerprintStore>> = OnceLock::new();
+
+fn cli_fingerprint_cache() -> &'static Mutex<CliFingerprintStore> {
+    CLI_FINGERPRINT_CACHE.get_or_init(|| {
+        let disk_path = dirs::home_dir().map(|home| {
+            home.join(".agenteam")
+                .join("cache")
+                .join("runtime-detection-v1.json")
+        });
+        Mutex::new(CliFingerprintStore::load(disk_path))
+    })
+}
+
+fn compute_cli_binary_fingerprint(path: Option<&Path>) -> CliBinaryFingerprint {
+    let Some(path) = path else {
+        return CliBinaryFingerprint {
+            path: None,
+            mtime_secs: None,
+            mtime_nanos: None,
+            size: None,
+        };
+    };
+    let metadata = std::fs::metadata(path).ok();
+    let (mtime_secs, mtime_nanos) = metadata
+        .as_ref()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| (Some(duration.as_secs()), Some(duration.subsec_nanos())))
+        .unwrap_or((None, None));
+    let size = metadata.map(|meta| meta.len());
+    CliBinaryFingerprint {
+        path: Some(path.to_string_lossy().to_string()),
+        mtime_secs,
+        mtime_nanos,
+        size,
+    }
+}
+
+fn detect_cli_with_cache<F>(
+    store: &Mutex<CliFingerprintStore>,
+    binary_name: &str,
+    resolved_path: Option<&Path>,
+    probe: F,
+) -> (RuntimeDetectionResult, bool)
+where
+    F: FnOnce(&Path) -> RuntimeDetectionResult,
+{
+    let fingerprint = compute_cli_binary_fingerprint(resolved_path);
+    {
+        let guard = store.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = guard
+            .entries
+            .get(binary_name)
+            .filter(|entry| entry.fingerprint == fingerprint)
+        {
+            return (entry.result.clone(), true);
+        }
+    }
+
+    let result = match resolved_path {
+        Some(path) => probe(path),
+        None => RuntimeDetectionResult {
+            installed: false,
+            version: None,
+            path: None,
+            readiness: Some("unavailable".to_string()),
+            reason: Some("artifact-missing".to_string()),
+        },
+    };
+
+    let mut guard = store.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.entries.insert(
+        binary_name.to_string(),
+        CliFingerprintCacheEntry {
+            fingerprint,
+            result: result.clone(),
+        },
+    );
+    guard.persist();
+    (result, false)
 }
 
 #[derive(Clone)]
@@ -3749,11 +3891,13 @@ fn detect_runtimes_blocking() -> HashMap<String, RuntimeDetectionResult> {
 }
 
 fn detect_cli(binary_name: &str) -> RuntimeDetectionResult {
-    match crate::system_binary::find(binary_name) {
-        Some(path) => {
-            let version = detect_cli_output(&path, &["--version"]);
-            let compatible = binary_name != "agy" || detect_cli_output(&path, &["acp", "--help"])
-                .is_some_and(|help| help.contains("--process-per-session"));
+    let resolved = crate::system_binary::find(binary_name);
+    let (result, _cache_hit) =
+        detect_cli_with_cache(cli_fingerprint_cache(), binary_name, resolved.as_deref(), |path| {
+            let version = detect_cli_output(path, &["--version"]);
+            let compatible = binary_name != "agy"
+                || detect_cli_output(path, &["acp", "--help"])
+                    .is_some_and(|help| help.contains("--process-per-session"));
             RuntimeDetectionResult {
                 installed: true,
                 version,
@@ -3761,15 +3905,8 @@ fn detect_cli(binary_name: &str) -> RuntimeDetectionResult {
                 readiness: Some(if compatible { "ready" } else { "unavailable" }.to_string()),
                 reason: (!compatible).then(|| "protocol-mismatch".to_string()),
             }
-        }
-        None => RuntimeDetectionResult {
-            installed: false,
-            version: None,
-            path: None,
-            readiness: Some("unavailable".to_string()),
-            reason: Some("artifact-missing".to_string()),
-        },
-    }
+        });
+    result
 }
 
 
@@ -3955,6 +4092,79 @@ mod runtime_detection_cache_tests {
             }
             _ => panic!("expected cache hit"),
         }
+    }
+
+    #[test]
+    fn cli_fingerprint_cache_skips_reprobe_until_binary_changes_and_persists() {
+        let dir = std::env::temp_dir().join(format!(
+            "agenteam-cli-fp-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let bin_path = dir.join("fake-agy.cmd");
+        let cache_path = dir.join("runtime-detection-v1.json");
+        std::fs::write(&bin_path, b"v1").expect("write v1");
+
+        let store = Mutex::new(CliFingerprintStore::load(Some(cache_path.clone())));
+        let mut probes = 0usize;
+
+        let (first, hit1) = detect_cli_with_cache(&store, "agy", Some(&bin_path), |p| {
+            probes += 1;
+            RuntimeDetectionResult {
+                installed: true,
+                version: Some("1.0.0".to_string()),
+                path: Some(p.to_string_lossy().to_string()),
+                readiness: Some("ready".to_string()),
+                reason: None,
+            }
+        });
+        assert!(!hit1);
+        assert_eq!(probes, 1);
+        assert_eq!(first.version.as_deref(), Some("1.0.0"));
+
+        // Same path + same mtime + same size => cache hit, zero extra spawn.
+        let (second, hit2) = detect_cli_with_cache(&store, "agy", Some(&bin_path), |_| {
+            probes += 1;
+            unreachable!("must not reprobe unchanged binary");
+        });
+        assert!(hit2);
+        assert_eq!(probes, 1);
+        assert_eq!(second, first);
+
+        // Reloading from disk into a fresh store still hits without probing.
+        let reloaded = Mutex::new(CliFingerprintStore::load(Some(cache_path.clone())));
+        let (third, hit3) = detect_cli_with_cache(&reloaded, "agy", Some(&bin_path), |_| {
+            probes += 1;
+            unreachable!("persisted fingerprint cache should hit");
+        });
+        assert!(hit3);
+        assert_eq!(third, first);
+
+        // Modifying binary size/content invalidates fingerprint and triggers a fresh probe.
+        std::fs::write(&bin_path, b"v2-upgraded-binary").expect("write v2");
+        let (fourth, hit4) = detect_cli_with_cache(&reloaded, "agy", Some(&bin_path), |p| {
+            probes += 1;
+            RuntimeDetectionResult {
+                installed: true,
+                version: Some("2.0.0".to_string()),
+                path: Some(p.to_string_lossy().to_string()),
+                readiness: Some("ready".to_string()),
+                reason: None,
+            }
+        });
+        assert!(!hit4);
+        assert_eq!(probes, 2);
+        assert_eq!(fourth.version.as_deref(), Some("2.0.0"));
+
+        // Uninstalling (None) invalidates the installed cache entry immediately.
+        let (fifth, hit5) = detect_cli_with_cache(&reloaded, "agy", None, |_| {
+            unreachable!("missing binary does not invoke probe");
+        });
+        assert!(!hit5);
+        assert!(!fifth.installed);
+        assert_eq!(fifth.reason.as_deref(), Some("artifact-missing"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

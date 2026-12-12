@@ -8,6 +8,7 @@ import { dispatchHelperRequest } from '@/utils/dispatchHelperRequest';
 import type { Provider } from '@/config/types';
 import { describe, expect, it, vi } from 'vitest';
 import { MANAGED_CODEX_PROVIDER } from '@/config/types';
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../shared/executionTarget';
 import { resolveInitialHelperModel } from './HelperModelPicker';
 
 describe('helper managed model selection', () => {
@@ -20,6 +21,27 @@ describe('helper managed model selection', () => {
 
     it('does not create a new selection without a concrete model', () => {
         expect(resolveInitialHelperModel([provider], {}, {})).toEqual({ providerId: '', model: '' });
+    });
+
+    it('restores saved Antigravity model and falls back to Antigravity when no builtin provider is available', () => {
+        const agyModels = [
+            { value: 'gemini-4-neon', displayName: 'Gemini 4 Neon', isDefault: true },
+            { value: 'gemini-4-carbon', displayName: 'Gemini 4 Carbon' },
+        ];
+        expect(
+            resolveInitialHelperModel(
+                [],
+                {},
+                {},
+                { providerId: ANTIGRAVITY_CLI_PROVIDER_ID, model: 'gemini-4-carbon' },
+                agyModels,
+            ),
+        ).toEqual({ providerId: ANTIGRAVITY_CLI_PROVIDER_ID, model: 'gemini-4-carbon' });
+
+        expect(resolveInitialHelperModel([], {}, {}, undefined, agyModels)).toEqual({
+            providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+            model: 'gemini-4-neon',
+        });
     });
 });
 

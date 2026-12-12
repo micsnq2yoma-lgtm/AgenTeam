@@ -11,7 +11,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { REQUIRED_SYSTEM_SKILLS } from '../shared/systemSkills';
-import { createGlobalSkillInventorySnapshot } from './global-skill-inventory';
+import {
+  createGlobalSkillInventorySnapshot,
+  invalidateGlobalSkillInventoryCache,
+} from './global-skill-inventory';
 
 const roots: string[] = [];
 
@@ -191,5 +194,65 @@ describe('global Skill inventory', () => {
       folderName: 'alias',
       reason: 'untrusted_global_source',
     }));
+  });
+
+  it('reuses cached snapshot across turns when unchanged and invalidates on skill or option changes', () => {
+    const root = makeSkillsRoot();
+    write(join(root, 'demo-skill', 'SKILL.md'), skill('demo-skill'));
+
+    const first = createGlobalSkillInventorySnapshot({
+      rootPath: root,
+      cliToolRegistryEnabled: true,
+      disabledSkillNames: new Set(),
+    });
+    const second = createGlobalSkillInventorySnapshot({
+      rootPath: root,
+      cliToolRegistryEnabled: true,
+      disabledSkillNames: new Set(),
+    });
+    // Exact same frozen snapshot object returned without rescanning/reparsing.
+    expect(second).toBe(first);
+
+    // Changing disabledSkillNames invalidates immediately.
+    const disabledView = createGlobalSkillInventorySnapshot({
+      rootPath: root,
+      cliToolRegistryEnabled: true,
+      disabledSkillNames: new Set(['demo-skill']),
+    });
+    expect(disabledView).not.toBe(first);
+    expect(disabledView.projectableEntries.map(entry => entry.folderName)).not.toContain('demo-skill');
+
+    // Editing SKILL.md content invalidates the fingerprint and picks up new description.
+    write(
+      join(root, 'demo-skill', 'SKILL.md'),
+      '---\nname: demo-skill\ndescription: updated description v2\n---\nRun v2.\n',
+    );
+    const updated = createGlobalSkillInventorySnapshot({
+      rootPath: root,
+      cliToolRegistryEnabled: true,
+      disabledSkillNames: new Set(),
+    });
+    expect(updated).not.toBe(first);
+    expect(updated.entries.find(entry => entry.folderName === 'demo-skill')?.description)
+      .toBe('updated description v2');
+
+    // Adding a new skill directory invalidates immediately.
+    write(join(root, 'brand-new', 'SKILL.md'), skill('brand-new'));
+    const withNewSkill = createGlobalSkillInventorySnapshot({
+      rootPath: root,
+      cliToolRegistryEnabled: true,
+      disabledSkillNames: new Set(),
+    });
+    expect(withNewSkill.entries.map(entry => entry.folderName)).toContain('brand-new');
+
+    // Explicit invalidation forces a fresh snapshot object.
+    invalidateGlobalSkillInventoryCache(root);
+    const afterExplicitInvalidate = createGlobalSkillInventorySnapshot({
+      rootPath: root,
+      cliToolRegistryEnabled: true,
+      disabledSkillNames: new Set(),
+    });
+    expect(afterExplicitInvalidate).not.toBe(withNewSkill);
+    expect(afterExplicitInvalidate.integrityRevision).toBe(withNewSkill.integrityRevision);
   });
 });

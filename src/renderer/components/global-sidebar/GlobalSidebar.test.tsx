@@ -716,6 +716,17 @@ describe('GlobalSidebar rail flyout', () => {
     expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) }))
       .toHaveAttribute('aria-current', 'page');
 
+    // Active state on launcher knowledge mode highlights the knowledge card even after navigationIntent is consumed.
+    rerender(sidebar({
+      activeTab: { id: 'kb-tab', view: 'launcher', title: 'New Tab', launcherMode: 'knowledge' } as Tab,
+      onOpenMeeting,
+      onOpenTaskCenter,
+      onOpenKnowledge,
+      onCreateTask,
+    }));
+    expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) }))
+      .toHaveAttribute('aria-current', 'page');
+
     // Collapsed rail mode cancels the tray and renders 3 compact icon buttons.
     fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     expect(primaryNav.querySelector('[data-global-sidebar-nav-tray]')).toBeNull();

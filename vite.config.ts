@@ -21,6 +21,7 @@ function getBuildVersions() {
   const tauriVersion = tauriMatch ? tauriMatch[1] : 'unknown';
 
   return {
+    app: packageJson.version || 'unknown',
     claudeAgentSdk: claudeAgentSdkVersion,
     node: nodeVersion,
     tauri: tauriVersion,

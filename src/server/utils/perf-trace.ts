@@ -39,9 +39,12 @@ function safeValue(value: string | number | boolean | null | undefined): string 
 }
 
 export function emitPerfTrace(event: PerfTraceEvent): void {
+  const appVersion = process.env.AGENTEAM_APP_VERSION?.trim() || undefined;
   const fields: Array<[string, string | number | boolean | null | undefined]> = [
     ['trace', event.trace],
     ['phase', event.phase],
+    ['appVersion', appVersion],
+    ['pid', process.pid],
     ['durationMs', event.durationMs],
     ['status', event.status],
     ['runtime', event.runtime],

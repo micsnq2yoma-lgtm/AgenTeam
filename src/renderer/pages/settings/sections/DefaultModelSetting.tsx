@@ -45,6 +45,8 @@ interface DefaultModelSettingProps {
   antigravityDetection?: RuntimeDetection;
   onRedetectAntigravity?: () => void;
   updateConfig: (patch: Partial<AppConfig>) => Promise<void>;
+  /** Compact inline bar presentation for the top of the Models settings page. */
+  compact?: boolean;
 }
 
 function normalizeEffort(effort: string | undefined): string | undefined {
@@ -79,6 +81,7 @@ export function DefaultModelSetting({
   antigravityDetection,
   onRedetectAntigravity,
   updateConfig,
+  compact = false,
 }: DefaultModelSettingProps) {
   const { t } = useTranslation('settings');
   const { t: tChat } = useTranslation('chat');
@@ -452,10 +455,18 @@ export function DefaultModelSetting({
   const hasSelectableChoices = groups.some(g => g.models.length > 0) || antigravityCatalog.loading;
 
   return (
-    <div className="mt-4 flex items-center justify-between gap-4 border-t border-[var(--line)] pt-4">
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-[var(--ink)]">{title}</p>
-        {!hasSelectableChoices && groups.length === 0 && (
+    <div
+      className={
+        compact
+          ? 'flex min-w-0 flex-1 items-center gap-3'
+          : 'mt-4 flex items-center justify-between gap-4 border-t border-[var(--line)] pt-4'
+      }
+    >
+      <div className={compact ? 'shrink-0' : 'min-w-0 flex-1'}>
+        <p className={compact ? 'text-xs font-medium text-[var(--ink-muted)]' : 'text-sm font-medium text-[var(--ink)]'}>
+          {title}
+        </p>
+        {!compact && !hasSelectableChoices && groups.length === 0 && (
           <p className="text-xs text-[var(--ink-muted)]">
             {t('general.defaultModelNoProviders')}
           </p>
@@ -471,7 +482,9 @@ export function DefaultModelSetting({
         title={resolvedSelection.fullTitle}
         disabled={saving || (!selection && groups.length === 0)}
         onClick={() => setOpen(v => !v)}
-        className={`flex h-9 w-72 max-w-[45%] shrink-0 items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 ${
+          compact ? 'h-8 min-w-0 max-w-xs flex-1' : 'h-9 w-72 max-w-[45%] shrink-0'
+        } ${
           open
             ? 'bg-[var(--hover-bg)] text-[var(--ink)]'
             : 'bg-transparent text-[var(--ink)] hover:bg-[var(--hover-bg)]'

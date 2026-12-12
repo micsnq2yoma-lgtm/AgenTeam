@@ -23,6 +23,7 @@ declare const __DEBUG_MODE__: boolean;
 
 // Build-time version info for developer mode
 declare const __BUILD_VERSIONS__: {
+    app?: string;
     claudeAgentSdk: string;
     node: string;
     tauri: string;

@@ -2675,3 +2675,75 @@ describe('Mention popup auto-dismiss and compact sizing', () => {
     }
   });
 });
+
+describe('SimpleChatInput send wave animation', () => {
+  it('mounts the top-focused send wave on accepted send, increments generation on rapid re-sends, and cleans up automatically', async () => {
+    vi.useFakeTimers();
+    try {
+      const onSend = renderInput({
+        mode: 'chat',
+        runtime: 'codex',
+        usesExternalRuntimeControls: false,
+        provider: { ...MANAGED_CODEX_PROVIDER, runtimeReady: true },
+        selectedModel: 'saved-codex-model',
+      });
+      const textbox = screen.getByRole('textbox');
+
+      // Empty input must not trigger the wave.
+      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
+      expect(onSend).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('composer-send-wave')).not.toBeInTheDocument();
+
+      // First valid send mounts generation 1.
+      fireEvent.change(textbox, { target: { value: 'hello wave 1' } });
+      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(onSend).toHaveBeenCalledTimes(1);
+      const firstWave = screen.getByTestId('composer-send-wave');
+      expect(firstWave).toHaveAttribute('data-wave-generation', '1');
+      expect(firstWave).toHaveAttribute('aria-hidden', 'true');
+
+      // Rapid second send before cleanup increments generation without stacking DOM nodes.
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      fireEvent.change(textbox, { target: { value: 'hello wave 2' } });
+      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(onSend).toHaveBeenCalledTimes(2);
+      const allWaves = screen.getAllByTestId('composer-send-wave');
+      expect(allWaves).toHaveLength(1);
+      expect(allWaves[0]).toHaveAttribute('data-wave-generation', '2');
+
+      // Auto-unmounts after the animation duration elapses.
+      act(() => {
+        vi.advanceTimersByTime(800);
+      });
+      expect(screen.queryByTestId('composer-send-wave')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not trigger the send wave when onSend explicitly rejects submission', async () => {
+    const onSend = vi.fn().mockResolvedValue(false);
+    renderInput({
+      mode: 'chat',
+      runtime: 'codex',
+      usesExternalRuntimeControls: false,
+      provider: { ...MANAGED_CODEX_PROVIDER, runtimeReady: true },
+      selectedModel: 'saved-codex-model',
+      onSend,
+    });
+    const textbox = screen.getByRole('textbox');
+
+    fireEvent.change(textbox, { target: { value: 'rejected send' } });
+    fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('composer-send-wave')).not.toBeInTheDocument();
+  });
+});

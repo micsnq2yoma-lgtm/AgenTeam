@@ -124,6 +124,27 @@ pub fn shared_sse_client() -> Option<&'static reqwest::Client> {
         .as_ref()
 }
 
+/// Process-wide loopback proxy client for Sidecar HTTP forwarding.
+///
+/// Mirrors the SSE-compat transport tuning (`no_proxy`, `tcp_nodelay`,
+/// `http1_only`) while reusing one keep-alive connection pool across requests.
+/// Intentionally carries no client-wide timeout; callers attach a per-request
+/// `.timeout(...)` matching `proxy_timeout_for(url_path)`.
+pub fn shared_loopback_proxy_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            builder()
+                .tcp_nodelay(true)
+                .http1_only()
+                .pool_idle_timeout(Duration::from_secs(30))
+                .pool_max_idle_per_host(8)
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
 /// Process-wide blocking client for localhost Sidecar probes.
 ///
 /// `reqwest::blocking::Client` owns a private Tokio runtime, so constructing
@@ -150,6 +171,10 @@ mod tests {
         let second = shared_sse_client().expect("shared SSE client");
         assert!(std::ptr::eq(first, second));
 
+        let first = shared_loopback_proxy_client().expect("shared loopback proxy client");
+        let second = shared_loopback_proxy_client().expect("shared loopback proxy client");
+        assert!(std::ptr::eq(first, second));
+
         let first = shared_blocking_client().expect("shared blocking client");
         let second = shared_blocking_client().expect("shared blocking client");
         assert!(std::ptr::eq(first, second));
@@ -166,5 +191,12 @@ mod tests {
             .timeout(Duration::from_millis(50))
             .build();
         assert!(request.is_ok());
+
+        let proxy_request = shared_loopback_proxy_client()
+            .expect("shared loopback proxy client")
+            .post("http://127.0.0.1:9/chat/send")
+            .timeout(Duration::from_secs(60))
+            .build();
+        assert!(proxy_request.is_ok());
     }
 }

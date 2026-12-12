@@ -1097,28 +1097,16 @@ async fn execute_http_request(
         || url_path.ends_with("/sessions");
     let start = std::time::Instant::now();
 
-    // Build client with configurable timeout
-    // Enable tcp_nodelay to disable Nagle's algorithm for faster response times
-    // Force HTTP/1.1 for compatibility with Bun server (HTTP/2 may cause connection issues on Windows)
-    // Use short-lived connection pool to balance performance and stability
     let timeout_secs = proxy_timeout_for(url_path);
-    // Shared tuning for both the loopback and external client. tcp_nodelay +
-    // http1_only mirror the SSE-compat settings; the short-lived pool balances
-    // perf and stability.
-    let tune = |b: reqwest::ClientBuilder| {
-        b.timeout(std::time::Duration::from_secs(timeout_secs))
-            .tcp_nodelay(true)
-            .http1_only() // Force HTTP/1.1 for SSE compatibility
-            .pool_idle_timeout(std::time::Duration::from_secs(5))
-            .pool_max_idle_per_host(2)
-    };
     // Control-plane commands select loopback explicitly and MUST bypass the
-    // system proxy. The dedicated analytics command selects the external path
-    // so user-configured/system proxies keep working without exposing a generic
-    // renderer URL proxy for Sidecar control traffic.
-    let client = if target_is_loopback {
-        tune(crate::local_http::builder()).build().map_err(|e| {
-            let err = format!("[proxy] Failed to create client: {}", e);
+    // system proxy. Reuse the process-wide loopback connection pool and apply
+    // the path-specific total budget per request. External requests keep the
+    // proxy-aware builder so user/system proxy changes take effect immediately.
+    let owned_external_client: Option<reqwest::Client>;
+    let client: &reqwest::Client = if target_is_loopback {
+        owned_external_client = None;
+        crate::local_http::shared_loopback_proxy_client().ok_or_else(|| {
+            let err = "[proxy] Failed to initialize shared loopback client".to_string();
             logger::error(&app, &err);
             err
         })?
@@ -1127,9 +1115,19 @@ async fn execute_http_request(
         // The bare builder needs an explicit clippy allow per call site so the
         // localhost no_proxy trap stays banned everywhere else.
         #[allow(clippy::disallowed_methods)]
-        let external_builder = tune(reqwest::Client::builder());
-        crate::proxy_config::build_client_with_proxy(external_builder)
-            .inspect_err(|e| logger::error(&app, e))?
+        let external_builder = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(timeout_secs))
+            .tcp_nodelay(true)
+            .http1_only()
+            .pool_idle_timeout(std::time::Duration::from_secs(5))
+            .pool_max_idle_per_host(2);
+        owned_external_client = Some(
+            crate::proxy_config::build_client_with_proxy(external_builder)
+                .inspect_err(|e| logger::error(&app, e))?,
+        );
+        owned_external_client
+            .as_ref()
+            .expect("external proxy client just constructed")
     };
 
     let mut req_builder = match request.method.to_uppercase().as_str() {
@@ -1143,7 +1141,8 @@ async fn execute_http_request(
             logger::error(&app, &err);
             return Err(err);
         }
-    };
+    }
+    .timeout(std::time::Duration::from_secs(timeout_secs));
 
     // Add headers
     if let Some(headers) = request.headers {

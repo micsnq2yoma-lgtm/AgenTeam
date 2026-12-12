@@ -35,4 +35,14 @@ describe('formatPerfLine — unified-log perf line', () => {
             detail: { zeta: 1, alpha: 'hit', skip: undefined, gone: null },
         })).toBe('[perf] trace=renderer phase=new_tab_reveal alpha=hit zeta=1');
     });
+
+    it('includes appVersion and pid immediately after phase when provided', () => {
+        expect(formatPerfLine({
+            trace: 'renderer',
+            phase: 'history_rows_visible',
+            appVersion: '0.8.11',
+            pid: 4242,
+            durationMs: 12,
+        })).toBe('[perf] trace=renderer phase=history_rows_visible appVersion=0.8.11 pid=4242 durationMs=12');
+    });
 });

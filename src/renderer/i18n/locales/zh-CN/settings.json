@@ -228,6 +228,12 @@
     }
   },
   "providers": {
+    "groups": {
+      "subscriptionCli": "订阅与 CLI",
+      "orgModels": "组织模型",
+      "apiProviders": "API 供应商"
+    },
+    "modelCount": "{{count}} 模型",
     "orgQuota": "组织配额",
     "orgTodayUsage": "今日已用 {{percent}}%",
     "orgQuotaExhausted": "今日额度已用完",

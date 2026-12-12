@@ -1854,12 +1854,26 @@ pub async fn monitor_session_sidecars(
             break;
         }
         let update_quiesced = is_update_shutdown_in_progress();
-        let session_ids = match manager.lock() {
+        let (session_ids, expired_lingering) = match manager.lock() {
             Ok(mut guard) => {
-                recovery_dispatch_candidates(&mut guard, std::time::Instant::now(), update_quiesced)
+                let now = std::time::Instant::now();
+                let expired = if update_quiesced {
+                    guard.take_all_lingering_sidecars()
+                } else {
+                    guard.take_expired_lingering_sidecars(now)
+                };
+                let recoveries = recovery_dispatch_candidates(&mut guard, now, update_quiesced);
+                (recoveries, expired)
             }
             Err(_) => continue,
         };
+        if !expired_lingering.is_empty() {
+            let mgr = manager.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                super::session_lifecycle::retire_detached_session_sidecars(&mgr, expired_lingering);
+            })
+            .await;
+        }
         for session_id in session_ids {
             if shutdown.load(Relaxed) {
                 break;

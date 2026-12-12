@@ -2598,3 +2598,161 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
     transition: none;
   }
 }
+
+/* =====================================================================
+ * Composer Send Wave — W2 Warm Iridescent Upward Launch (top-focused)
+ * Stage 1 (0-160ms): rim lights up in low-saturation warm iridescent
+ *   spectrum and converges along both sides to the top center edge.
+ * Stage 2 (100-660ms): dual staggered upward translucent arcs launch
+ *   into the message stream above (no outward side/bottom bleed).
+ * Strictly GPU-composited (transform + opacity) with zero reflow.
+ * ===================================================================== */
+.composer-send-wave-card {
+  will-change: transform;
+}
+
+.composer-send-wave-card.composer-send-wave-firing {
+  animation: composer-send-card-recoil 440ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.composer-send-wave-layer {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 20;
+  overflow: visible;
+}
+
+.composer-send-wave-border {
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 2px;
+  opacity: 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 95%, #f3c784) 0%,
+    rgba(147, 182, 232, 0.88) 22%,
+    rgba(243, 199, 132, 0.72) 44%,
+    color-mix(in srgb, var(--accent) 26%, transparent) 74%,
+    transparent 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: composer-send-border-converge 580ms cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+  will-change: opacity;
+}
+
+.composer-send-wave-top-halo {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: -12px;
+  height: 28px;
+  border-radius: 999px;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse 62% 85% at 50% 65%,
+    rgba(243, 199, 132, 0.46) 0%,
+    rgba(147, 182, 232, 0.34) 42%,
+    color-mix(in srgb, var(--accent) 26%, transparent) 68%,
+    transparent 100%
+  );
+  filter: blur(12px);
+  transform-origin: 50% 100%;
+  animation: composer-send-top-halo 560ms cubic-bezier(0.18, 0.88, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.composer-send-wave-arc {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: -3px;
+  height: 40px;
+  border-radius: 999px 999px 0 0;
+  opacity: 0;
+  transform-origin: 50% 100%;
+  will-change: transform, opacity;
+}
+
+.composer-send-wave-arc-1 {
+  background: radial-gradient(
+    ellipse 58% 100% at 50% 100%,
+    rgba(243, 199, 132, 0.38) 0%,
+    rgba(147, 182, 232, 0.26) 44%,
+    color-mix(in srgb, var(--accent) 18%, transparent) 68%,
+    transparent 100%
+  );
+  border-top: 2px solid color-mix(in srgb, var(--accent) 78%, #93b6e8);
+  filter: blur(0.6px) drop-shadow(0 -5px 12px rgba(147, 182, 232, 0.32));
+  animation: composer-send-arc-primary 520ms 60ms cubic-bezier(0.16, 0.9, 0.28, 1) forwards;
+}
+
+.composer-send-wave-arc-2 {
+  left: 12%;
+  right: 12%;
+  height: 36px;
+  background: radial-gradient(
+    ellipse 54% 100% at 50% 100%,
+    rgba(147, 182, 232, 0.30) 0%,
+    rgba(199, 164, 224, 0.22) 48%,
+    transparent 100%
+  );
+  border-top: 1.5px solid rgba(147, 182, 232, 0.62);
+  filter: blur(1px);
+  animation: composer-send-arc-tail 570ms 140ms cubic-bezier(0.14, 0.86, 0.28, 1) forwards;
+}
+
+@keyframes composer-send-card-recoil {
+  0% { transform: translateY(0) scale(1); }
+  26% { transform: translateY(-1px) scale(1.004); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+@keyframes composer-send-border-converge {
+  0% { opacity: 0; }
+  22% { opacity: 0.96; }
+  62% { opacity: 0.68; }
+  100% { opacity: 0; }
+}
+
+@keyframes composer-send-top-halo {
+  0% { opacity: 0; transform: translateY(4px) scaleX(0.76) scaleY(0.6); }
+  24% { opacity: 0.92; transform: translateY(-3px) scaleX(0.98) scaleY(1); }
+  100% { opacity: 0; transform: translateY(-22px) scaleX(1.04) scaleY(1.15); }
+}
+
+@keyframes composer-send-arc-primary {
+  0% { opacity: 0; transform: translateY(4px) scaleX(0.74) scaleY(0.35); }
+  22% { opacity: 0.92; transform: translateY(-10px) scaleX(0.95) scaleY(0.92); }
+  100% { opacity: 0; transform: translateY(-56px) scaleX(1.06) scaleY(1.25); }
+}
+
+@keyframes composer-send-arc-tail {
+  0% { opacity: 0; transform: translateY(2px) scaleX(0.78) scaleY(0.4); }
+  24% { opacity: 0.68; transform: translateY(-14px) scaleX(0.98) scaleY(0.96); }
+  100% { opacity: 0; transform: translateY(-72px) scaleX(1.1) scaleY(1.38); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-send-wave-card.composer-send-wave-firing,
+  .composer-send-wave-top-halo,
+  .composer-send-wave-arc-1,
+  .composer-send-wave-arc-2 {
+    animation: none;
+  }
+
+  .composer-send-wave-border {
+    animation: composer-send-reduced-fade 180ms ease-out forwards;
+  }
+}
+
+@keyframes composer-send-reduced-fade {
+  0% { opacity: 0; }
+  40% { opacity: 0.55; }
+  100% { opacity: 0; }
+}

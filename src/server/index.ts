@@ -497,6 +497,7 @@ process.on('SIGINT', () => {
 import {
   getLogLines,
   initializeAgent,
+  scheduleBackgroundInitialTranscriptLoad,
   getMcpServers,
   setGroupToolsDeny,
   setSidecarPort,
@@ -607,6 +608,7 @@ import {
   queryRuntimeModels,
   getRuntimePermissionModes,
   getActiveRuntimeType,
+  scheduleBackgroundExternalTranscriptLoad,
 } from './runtimes/external-session';
 import {
   getAskUserQuestionResponseEngine,
@@ -675,15 +677,17 @@ import { readProactiveHeartbeatNotice } from './utils/proactive-heartbeat';
 
 // Node v24 V8 compile cache. `server-dist.js` is a multi-megabyte bundle, so
 // caching compiled modules removes repeat parse/compile work from Sidecar
-// cold start. Enable it at the earliest executable point in the entry module;
-// best-effort, and never allowed to block boot.
+// cold start. Production Rust spawns inject `NODE_COMPILE_CACHE` before Node
+// parses the entry bundle; keep this fallback for direct/dev invocations.
 try {
-  const compileCacheDir = join(homedir(), '.agenteam', 'cache', 'node-compile-cache');
-  mkdirSync(compileCacheDir, { recursive: true });
-  const enableCompileCache = (nodeModule as typeof nodeModule & {
-    enableCompileCache?: (cacheDir?: string) => unknown;
-  }).enableCompileCache;
-  enableCompileCache?.(compileCacheDir);
+  if (!process.env.NODE_COMPILE_CACHE && process.env.NODE_DISABLE_COMPILE_CACHE !== '1') {
+    const compileCacheDir = join(homedir(), '.agenteam', 'cache', 'node-compile-cache');
+    mkdirSync(compileCacheDir, { recursive: true });
+    const enableCompileCache = (nodeModule as typeof nodeModule & {
+      enableCompileCache?: (cacheDir?: string) => unknown;
+    }).enableCompileCache;
+    enableCompileCache?.(compileCacheDir);
+  }
 } catch {
   // Compile cache is an optimization; a broken cache dir must not fail boot.
 }
@@ -12233,15 +12237,14 @@ description: >
           },
         },
         {
-          capability: 'common',
+          capability: 'global',
           run: () => {
             currentInitPhase = 'skill-seed';
             setDeferredInitPhase(currentInitPhase);
             initPhaseStarted = nowMs();
-            // Keep seed/dir setup common: a Session may be the first process
-            // after an app update and must see required bundled skills before
-            // accepting a turn. These operations are idempotent initialization,
-            // not recurring singleton maintenance.
+            // Seed bundled skills and plugin dirs once on the singleton Global
+            // Sidecar so Session Sidecars skip redundant filesystem walks on
+            // every cold boot.
             seedBundledSkills();
             console.log('[startup] seedBundledSkills done');
             ensurePluginsDirs();
@@ -12282,39 +12285,25 @@ description: >
               currentAgentDir,
               initialPrompt,
               initialSessionId,
-              { preWarmDisabled: noPreWarm },
+              { preWarmDisabled: noPreWarm, deferTranscriptLoad: true },
             );
             console.log('[startup] initializeAgent done');
             emitDeferredPhaseDone('sdk-init');
 
             if (initialSessionId) {
+              currentInitPhase = 'external-runtime-restore';
+              setDeferredInitPhase(currentInitPhase);
+              initPhaseStarted = nowMs();
               if (
                 await restoreInitialExternalSessionAtSelector(
                   initialSessionId,
                   currentAgentDir,
+                  { deferTranscriptLoad: true },
                 )
               ) {
-                currentInitPhase = 'external-runtime-restore';
-                setDeferredInitPhase(currentInitPhase);
-                initPhaseStarted = nowMs();
                 emitDeferredPhaseDone('external-runtime-restore');
               }
             }
-
-            // ── Sidecar Boot Banner: single-line for AI grep ──
-            const model = getSessionModel() || '?';
-            const mcpList = getMcpServers();
-            const mcpNames = mcpList
-              ? Object.keys(mcpList).join(',') || 'none'
-              : 'none';
-            const bridge = hasActiveBridge() ? 'yes' : 'no';
-            const { listBuiltinMcpIds } = await import(
-              './tools/builtin-mcp-registry'
-            );
-            const builtinMcpMeta = listBuiltinMcpIds().join(',') || 'none';
-            console.log(
-              `[boot] pid=${process.pid} port=${port} node=${process.versions.node} workspace=${currentAgentDir} session=${initialSessionId ?? 'new'} resume=${!!initialSessionId} model=${model} bridge=${bridge} mcp=${mcpNames} builtin-mcp-meta=${builtinMcpMeta}`,
-            );
           },
         },
       ]);
@@ -12326,6 +12315,30 @@ description: >
         status: 'ok',
         detail: { port, sessionId: initialSessionId ?? 'new' },
       });
+
+      // ISS-016 P1-4: Post-ready non-blocking tasks — run AFTER /health/ready
+      // flips to 200 so boot banner dynamic imports and large transcript
+      // preloads never delay sidecar readiness.
+      if (sidecarComposition.capabilities.has('session')) {
+        scheduleBackgroundInitialTranscriptLoad();
+        scheduleBackgroundExternalTranscriptLoad();
+        void import('./tools/builtin-mcp-registry')
+          .then(({ listBuiltinMcpIds }) => {
+            const model = getSessionModel() || '?';
+            const mcpList = getMcpServers();
+            const mcpNames = mcpList
+              ? Object.keys(mcpList).join(',') || 'none'
+              : 'none';
+            const bridge = hasActiveBridge() ? 'yes' : 'no';
+            const builtinMcpMeta = listBuiltinMcpIds().join(',') || 'none';
+            console.log(
+              `[boot] pid=${process.pid} port=${port} node=${process.versions.node} workspace=${currentAgentDir} session=${initialSessionId ?? 'new'} resume=${!!initialSessionId} model=${model} bridge=${bridge} mcp=${mcpNames} builtin-mcp-meta=${builtinMcpMeta}`,
+            );
+          })
+          .catch(() => {
+            // Non-fatal diagnostic banner
+          });
+      }
     },
     () => currentInitPhase,
     (err) => {

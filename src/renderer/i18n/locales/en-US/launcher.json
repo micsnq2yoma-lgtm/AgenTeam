@@ -314,11 +314,6 @@
       }
     }
   },
-  "modeSwitch": {
-    "label": "Launcher mode",
-    "chat": "Chat",
-    "knowledge": "Knowledge"
-  },
   "knowledge": {
     "title": "Knowledge",
     "create": "New knowledge base",

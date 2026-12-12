@@ -501,6 +501,18 @@ impl SessionActivityRegistry {
             .collect()
     }
 
+    /// True while the session is actively running a turn or waiting on a user
+    /// interaction (permission / question / plan approval).
+    pub(crate) fn is_live_busy(&self, session_id: &str) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.entries.get(session_id).is_some_and(|entry| {
+            matches!(
+                entry.activity,
+                SessionActivity::Running | SessionActivity::WaitingForUser
+            )
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn flush_persistence(&self) {
         if let Some(worker) = self.persist_worker.get() {

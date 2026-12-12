@@ -264,6 +264,51 @@ const SESSION_DELETE_AUTHORITY_HEADER: &str = "X-AgenTeam-Session-Delete-Authori
 /// Signals that a SessionSidecar process supports in-place multi-runtime Turn routing
 /// (ISS-002 Phase 2A) rather than being locked to a single `AGENTEAM_RUNTIME`.
 pub(super) const MULTI_RUNTIME_ENABLED_ENV: &str = "AGENTEAM_MULTI_RUNTIME_ENABLED";
+const NODE_COMPILE_CACHE_ENV: &str = "NODE_COMPILE_CACHE";
+const NODE_DISABLE_COMPILE_CACHE_ENV: &str = "NODE_DISABLE_COMPILE_CACHE";
+
+fn resolve_node_compile_cache_dir() -> Option<PathBuf> {
+    static CACHE_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    CACHE_DIR
+        .get_or_init(|| {
+            let dir = dirs::home_dir()?
+                .join(".agenteam")
+                .join("cache")
+                .join("node-compile-cache");
+            let _ = std::fs::create_dir_all(&dir);
+            Some(dir)
+        })
+        .clone()
+}
+
+fn apply_node_compile_cache_env_with_inputs(
+    cmd: &mut std::process::Command,
+    cache_dir: Option<&std::path::Path>,
+    existing_cache_env: Option<&str>,
+    disable_cache_env: Option<&str>,
+) {
+    if disable_cache_env.is_some_and(|v| v.trim() == "1") {
+        return;
+    }
+    if existing_cache_env.is_some_and(|v| !v.trim().is_empty()) {
+        return;
+    }
+    if let Some(dir) = cache_dir {
+        cmd.env(NODE_COMPILE_CACHE_ENV, dir);
+    }
+}
+
+fn apply_node_compile_cache_env(cmd: &mut std::process::Command) {
+    let existing = std::env::var(NODE_COMPILE_CACHE_ENV).ok();
+    let disabled = std::env::var(NODE_DISABLE_COMPILE_CACHE_ENV).ok();
+    let cache_dir = resolve_node_compile_cache_dir();
+    apply_node_compile_cache_env_with_inputs(
+        cmd,
+        cache_dir.as_deref(),
+        existing.as_deref(),
+        disabled.as_deref(),
+    );
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SidecarProcessRole {
@@ -306,6 +351,7 @@ fn append_sidecar_entrypoint_args(
     role: SidecarProcessRole,
 ) {
     crate::process_cleanup::mark_startup_owned_process(cmd);
+    apply_node_compile_cache_env(cmd);
     cmd.env("AGENTEAM_APP_VERSION", env!("CARGO_PKG_VERSION"));
     cmd.env(
         "AGENTEAM_APP_BUILD_MODE",
@@ -379,8 +425,9 @@ fn maybe_mark_crashed_node(status: &std::process::ExitStatus, node_path: &std::p
 mod sidecar_process_role_tests {
     use super::{
         append_sidecar_entrypoint_args, append_sidecar_role_arg,
-        configure_session_delete_authority, next_sidecar_port_candidate, SidecarProcessRole,
-        BASE_PORT, MULTI_RUNTIME_ENABLED_ENV, PORT_RANGE, SESSION_DELETE_AUTHORITY_ENV,
+        apply_node_compile_cache_env_with_inputs, configure_session_delete_authority,
+        next_sidecar_port_candidate, SidecarProcessRole, BASE_PORT, MULTI_RUNTIME_ENABLED_ENV,
+        NODE_COMPILE_CACHE_ENV, PORT_RANGE, SESSION_DELETE_AUTHORITY_ENV,
     };
     use std::path::Path;
 
@@ -500,5 +547,35 @@ mod sidecar_process_role_tests {
         assert!(!session
             .get_envs()
             .any(|(key, _)| key == SESSION_DELETE_AUTHORITY_ENV));
+    }
+
+    #[test]
+    fn sidecar_spawn_injects_node_compile_cache_unless_overridden_or_disabled() {
+        let dir = Path::new("/tmp/agenteam-node-compile-cache");
+
+        let mut injected = crate::process_cmd::new("node");
+        apply_node_compile_cache_env_with_inputs(&mut injected, Some(dir), None, None);
+        let envs: std::collections::HashMap<_, _> = injected.get_envs().collect();
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new(NODE_COMPILE_CACHE_ENV)),
+            Some(&Some(dir.as_os_str())),
+        );
+
+        let mut overridden = crate::process_cmd::new("node");
+        apply_node_compile_cache_env_with_inputs(
+            &mut overridden,
+            Some(dir),
+            Some("/custom/cache"),
+            None,
+        );
+        assert!(!overridden
+            .get_envs()
+            .any(|(key, _)| key == NODE_COMPILE_CACHE_ENV));
+
+        let mut disabled = crate::process_cmd::new("node");
+        apply_node_compile_cache_env_with_inputs(&mut disabled, Some(dir), None, Some("1"));
+        assert!(!disabled
+            .get_envs()
+            .any(|(key, _)| key == NODE_COMPILE_CACHE_ENV));
     }
 }

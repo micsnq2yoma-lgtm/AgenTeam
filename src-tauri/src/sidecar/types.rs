@@ -259,6 +259,7 @@ pub(super) enum ExistingSidecarReuse {
         generation: u64,
         runtime: String,
         runtime_source: Option<String>,
+        from_linger: bool,
     },
     /// `owner_added` = whether THIS ensure call newly inserted its owner when it
     /// joined the still-starting Sidecar. Only true means a readiness-timeout

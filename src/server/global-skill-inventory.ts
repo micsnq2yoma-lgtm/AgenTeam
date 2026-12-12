@@ -25,6 +25,82 @@ import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
 import { getCrossPlatformEnv } from './utils/platform';
 
 const MAX_SKILL_FILE_BYTES = 1024 * 1024;
+const MAX_CACHED_INVENTORY_ROOTS = 16;
+
+interface CachedSlotFingerprint {
+  folderName: string;
+  folderStatId: string;
+  skillStatId: string;
+}
+
+interface CachedGlobalSkillInventory {
+  snapshot: GlobalSkillInventorySnapshot;
+  rootStatId: string;
+  rootEntryNamesKey: string;
+  skillsConfigStatId: string | null;
+  disabledKey: string;
+  cliToolRegistryEnabled: boolean;
+  slotFingerprints: readonly CachedSlotFingerprint[];
+}
+
+const cachedInventorySnapshots = new Map<string, CachedGlobalSkillInventory>();
+
+export function invalidateGlobalSkillInventoryCache(rootPath?: string): void {
+  if (!rootPath) {
+    cachedInventorySnapshots.clear();
+    return;
+  }
+  cachedInventorySnapshots.delete(pathKey(resolve(rootPath)));
+}
+
+function formatDisabledSkillKey(names: ReadonlySet<string>): string {
+  if (names.size === 0) return '';
+  return [...names].sort((a, b) => a.localeCompare(b)).join('\u0000');
+}
+
+function tryReuseCachedInventory(params: {
+  rootPath: string;
+  rootStatId: string;
+  rootEntryNamesKey: string;
+  skillsConfigStatId: string | null;
+  disabledKey: string;
+  cliToolRegistryEnabled: boolean;
+}): GlobalSkillInventorySnapshot | null {
+  const cacheKey = pathKey(params.rootPath);
+  const cached = cachedInventorySnapshots.get(cacheKey);
+  if (!cached) return null;
+  if (
+    cached.rootStatId !== params.rootStatId
+    || cached.rootEntryNamesKey !== params.rootEntryNamesKey
+    || cached.skillsConfigStatId !== params.skillsConfigStatId
+    || cached.disabledKey !== params.disabledKey
+    || cached.cliToolRegistryEnabled !== params.cliToolRegistryEnabled
+  ) {
+    return null;
+  }
+  for (const slot of cached.slotFingerprints) {
+    const folderPath = join(params.rootPath, slot.folderName);
+    const skillPath = join(folderPath, 'SKILL.md');
+    if (
+      statIdentity(lstatIfPresent(folderPath)) !== slot.folderStatId
+      || statIdentity(lstatIfPresent(skillPath)) !== slot.skillStatId
+    ) {
+      return null;
+    }
+  }
+  return cached.snapshot;
+}
+
+function storeCachedInventory(rootPath: string, entry: CachedGlobalSkillInventory): void {
+  const cacheKey = pathKey(rootPath);
+  cachedInventorySnapshots.delete(cacheKey);
+  cachedInventorySnapshots.set(cacheKey, entry);
+  while (cachedInventorySnapshots.size > MAX_CACHED_INVENTORY_ROOTS) {
+    const oldest = cachedInventorySnapshots.keys().next().value;
+    if (oldest === undefined) break;
+    cachedInventorySnapshots.delete(oldest);
+  }
+}
 
 export interface GlobalSkillInventoryEntry {
   folderName: string;
@@ -132,19 +208,26 @@ function makeIssue(input: {
 /**
  * Build one complete, immutable view of the global Skill root. Callers pass
  * this same snapshot to capability resolution and workspace projection inside
- * a single admission boundary; there is intentionally no process-wide cache.
+ * a single admission boundary. Across turns, a bounded fingerprint-validated
+ * snapshot avoids re-reading and re-parsing unchanged `SKILL.md` files; any
+ * directory, `SKILL.md`, `skills-config.json`, or option change invalidates it.
  */
 export function createGlobalSkillInventorySnapshot(
   options: GlobalSkillInventoryOptions = {},
 ): GlobalSkillInventorySnapshot {
   const scanStart = nowMs();
   const rootPath = resolve(options.rootPath ?? defaultSkillsRoot());
-  const disabledSkillNames = options.disabledSkillNames ?? readDisabledGlobalSkillNames(rootPath);
+  const useCache = !options.testHooks;
+  const skillsConfigPath = join(rootPath, '..', 'skills-config.json');
+  const skillsConfigStatId = options.disabledSkillNames === undefined
+    ? statIdentity(lstatIfPresent(skillsConfigPath))
+    : null;
   const cliToolRegistryEnabled = options.cliToolRegistryEnabled
     ?? isCliToolRegistryEnabled(loadConfig());
 
   let rootEntries: Dirent[] = [];
   const rootBefore = lstatIfPresent(rootPath);
+  const rootStatId = statIdentity(rootBefore);
   if (rootBefore) {
     if (!rootBefore.isDirectory() || rootBefore.isSymbolicLink()) {
       console.warn(`[skill-integrity] Ignoring unreadable global Skill root: ${rootPath}`);
@@ -164,7 +247,43 @@ export function createGlobalSkillInventorySnapshot(
   const sortedEntries = rootEntries
     .filter(entry => !entry.name.startsWith('.'))
     .sort((left, right) => left.name.localeCompare(right.name));
+  const rootEntryNamesKey = sortedEntries.map(entry => entry.name).join('\u0000');
+
+  // If caller passed explicit disabledSkillNames, key directly on them;
+  // otherwise validate against skills-config.json stat before parsing JSON.
+  if (useCache) {
+    const explicitDisabledKey = options.disabledSkillNames
+      ? formatDisabledSkillKey(options.disabledSkillNames)
+      : cachedInventorySnapshots.get(pathKey(rootPath))?.disabledKey ?? '';
+    const reusable = tryReuseCachedInventory({
+      rootPath,
+      rootStatId,
+      rootEntryNamesKey,
+      skillsConfigStatId,
+      disabledKey: explicitDisabledKey,
+      cliToolRegistryEnabled,
+    });
+    if (reusable) {
+      emitPerfTrace({
+        trace: 'turn',
+        phase: 'global_skill_inventory_scan',
+        durationMs: elapsedMs(scanStart),
+        count: reusable.entries.length,
+        status: 'ok',
+        detail: {
+          issues: reusable.integrityIssues.length,
+          projectable: reusable.projectableEntries.length,
+          cacheHit: true,
+        },
+      });
+      return reusable;
+    }
+  }
+
+  const disabledSkillNames = options.disabledSkillNames ?? readDisabledGlobalSkillNames(rootPath);
+  const disabledKey = formatDisabledSkillKey(disabledSkillNames);
   const slotMetadata = new Map<string, Stats>();
+  const slotFingerprints: CachedSlotFingerprint[] = [];
   const observedNames = new Set<string>();
   for (const rootEntry of sortedEntries) {
     const metadata = lstatIfPresent(join(rootPath, rootEntry.name));
@@ -183,6 +302,11 @@ export function createGlobalSkillInventorySnapshot(
 
     const skillPath = join(folderPath, 'SKILL.md');
     const canonicalBefore = lstatIfPresent(skillPath);
+    slotFingerprints.push({
+      folderName,
+      folderStatId: statIdentity(folderBefore),
+      skillStatId: statIdentity(canonicalBefore),
+    });
     const canonicalPresent = !!canonicalBefore?.isFile();
     let canonicalReadable = false;
     let content = '';
@@ -307,7 +431,8 @@ export function createGlobalSkillInventorySnapshot(
   ));
   entries.sort((left, right) => left.folderName.localeCompare(right.folderName));
   const rootAfter = lstatIfPresent(rootPath);
-  if (statIdentity(rootBefore) !== statIdentity(rootAfter)) {
+  const rootStable = statIdentity(rootBefore) === statIdentity(rootAfter);
+  if (!rootStable) {
     console.warn('[skill-integrity] Global Skill root changed during inventory scan; next admission will rescan');
   }
   const projectableEntries = entries.filter(entry => entry.enabledForProjection);
@@ -325,6 +450,25 @@ export function createGlobalSkillInventorySnapshot(
     if (issue.severity === 'blocked') console.warn(summary);
     else console.info(summary);
   }
+  const snapshot: GlobalSkillInventorySnapshot = Object.freeze({
+    rootPath,
+    complete: true as const,
+    entries: Object.freeze(entries),
+    projectableEntries: Object.freeze(projectableEntries),
+    integrityIssues: Object.freeze(integrityIssues),
+    integrityRevision,
+  });
+  if (useCache && rootStable) {
+    storeCachedInventory(rootPath, {
+      snapshot,
+      rootStatId,
+      rootEntryNamesKey,
+      skillsConfigStatId,
+      disabledKey,
+      cliToolRegistryEnabled,
+      slotFingerprints,
+    });
+  }
   emitPerfTrace({
     trace: 'turn',
     phase: 'global_skill_inventory_scan',
@@ -334,14 +478,8 @@ export function createGlobalSkillInventorySnapshot(
     detail: {
       issues: integrityIssues.length,
       projectable: projectableEntries.length,
+      cacheHit: false,
     },
   });
-  return Object.freeze({
-    rootPath,
-    complete: true as const,
-    entries: Object.freeze(entries),
-    projectableEntries: Object.freeze(projectableEntries),
-    integrityIssues: Object.freeze(integrityIssues),
-    integrityRevision,
-  });
+  return snapshot;
 }

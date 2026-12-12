@@ -99,7 +99,12 @@ export const launcherTabModule = {
       view: 'launcher',
       title: 'New Tab',
       ...(intent.workspacePath !== undefined ? { launcherWorkspacePath: intent.workspacePath } : {}),
-      ...(intent.navigationIntent !== undefined ? { navigationIntent: intent.navigationIntent } : {}),
+      ...(intent.navigationIntent !== undefined
+        ? {
+            launcherMode: intent.navigationIntent.mode,
+            navigationIntent: intent.navigationIntent,
+          }
+        : {}),
     }),
     reopen: (tab, intent) => {
       const hasWorkspaceUpdate =
@@ -112,7 +117,12 @@ export const launcherTabModule = {
       return {
         ...tab,
         ...(intent.workspacePath !== undefined ? { launcherWorkspacePath: intent.workspacePath } : {}),
-        ...(intent.navigationIntent !== undefined ? { navigationIntent: intent.navigationIntent } : {}),
+        ...(intent.navigationIntent !== undefined
+          ? {
+              launcherMode: intent.navigationIntent.mode,
+              navigationIntent: intent.navigationIntent,
+            }
+          : {}),
       };
     },
   },

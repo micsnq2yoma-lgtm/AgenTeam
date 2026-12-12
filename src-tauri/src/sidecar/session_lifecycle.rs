@@ -1,4 +1,4 @@
-use super::manager::SessionOwnerRelease;
+use super::manager::{IdleTabHibernateAttempt, LingeringClaimOutcome, SessionOwnerRelease};
 use super::runtime_identity::{admit_runtime_identity, distribution_default_runtime_identity};
 use super::*;
 
@@ -961,6 +961,7 @@ fn ensure_session_sidecar_attempt<R: Runtime>(
 
     let mut replace_existing = false;
     let mut clear_generation_after_replace = false;
+    let mut rejected_linger: Option<SessionSidecar> = None;
     let existing_sidecar_info: Option<ExistingSidecarReuse> = {
         let generation = manager_guard.current_generation(session_id);
         if let Some(sidecar) = manager_guard.sidecars.get_mut(session_id) {
@@ -996,6 +997,7 @@ fn ensure_session_sidecar_attempt<R: Runtime>(
                         generation,
                         runtime: normalize_runtime_name(sidecar.runtime.as_deref()).to_string(),
                         runtime_source: sidecar.runtime_source.clone(),
+                        from_linger: false,
                     })
                 }
             } else if sidecar.is_starting() {
@@ -1039,9 +1041,45 @@ fn ensure_session_sidecar_attempt<R: Runtime>(
                 )))
             }
         } else {
-            None
+            match manager_guard.try_claim_lingering_sidecar(
+                session_id,
+                workspace_path,
+                &expected_runtime_identity,
+                std::time::Instant::now(),
+            ) {
+                LingeringClaimOutcome::Claimed {
+                    port,
+                    generation,
+                    runtime,
+                    runtime_source,
+                } => {
+                    ulog_info!(
+                        "[sidecar] Reclaimed lingering Sidecar for session {} on port {} (generation {})",
+                        session_id,
+                        port,
+                        generation
+                    );
+                    Some(ExistingSidecarReuse::Healthy {
+                        port,
+                        generation,
+                        runtime,
+                        runtime_source,
+                        from_linger: true,
+                    })
+                }
+                LingeringClaimOutcome::Rejected(sidecar) => {
+                    rejected_linger = Some(sidecar);
+                    None
+                }
+                LingeringClaimOutcome::Miss => None,
+            }
         }
     };
+    if let Some(sidecar) = rejected_linger {
+        drop(manager_guard);
+        retire_detached_session_sidecars(manager, vec![sidecar]);
+        manager_guard = manager.lock().map_err(|e| e.to_string())?;
+    }
     if replace_existing {
         manager_guard = replace_session_sidecar_after_drain(manager, manager_guard, session_id)?;
         if clear_generation_after_replace {
@@ -1061,20 +1099,22 @@ fn ensure_session_sidecar_attempt<R: Runtime>(
             runtime_source_for_trace,
             wait_for_starting,
             joined_owner_added,
+            from_linger,
         ) = match existing {
             ExistingSidecarReuse::Healthy {
                 port,
                 generation,
                 runtime,
                 runtime_source,
-            } => (port, generation, runtime, runtime_source, false, false),
+                from_linger,
+            } => (port, generation, runtime, runtime_source, false, false, from_linger),
             ExistingSidecarReuse::Starting {
                 port,
                 generation,
                 runtime,
                 runtime_source,
                 owner_added,
-            } => (port, generation, runtime, runtime_source, true, owner_added),
+            } => (port, generation, runtime, runtime_source, true, owner_added, false),
             ExistingSidecarReuse::Draining(drain) => {
                 drop(manager_guard);
                 finish_unowned_session_after_drain(manager, session_id, drain)?;
@@ -1211,7 +1251,9 @@ fn ensure_session_sidecar_attempt<R: Runtime>(
                                 .detail("is_new", false)
                                 .detail(
                                     "reuse",
-                                    if wait_for_starting {
+                                    if from_linger {
+                                        "linger"
+                                    } else if wait_for_starting {
                                         "starting-ready"
                                     } else {
                                         "healthy"
@@ -1758,13 +1800,79 @@ fn create_new_session_sidecar<'a, R: Runtime>(
     }
 }
 
+/// Notify Browser Host for truly-retiring sessions and drop their process
+/// trees outside the manager lock.
+pub(super) fn retire_detached_session_sidecars(
+    manager: &ManagedSidecarManager,
+    retired: Vec<SessionSidecar>,
+) {
+    if retired.is_empty() {
+        return;
+    }
+    let browser_host = {
+        let mut manager_guard = manager
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        manager_guard.global_process_binding()
+    };
+    if let (Some((port, generation)), Some(client)) = (
+        browser_host,
+        crate::local_http::shared_blocking_client(),
+    ) {
+        for sidecar in &retired {
+            let retirement = client
+                .post(format!(
+                    "http://127.0.0.1:{port}/api/browser/session/retire"
+                ))
+                .timeout(std::time::Duration::from_millis(5_500))
+                .header("x-agenteam-sidecar-generation", generation.to_string())
+                .json(&serde_json::json!({
+                    "productSessionId": &sidecar.session_id,
+                }))
+                .send();
+            match retirement {
+                Ok(response) if response.status().is_success() => {}
+                Ok(response) => ulog_warn!(
+                    "[browser-profile] action=session-retire status=rejected session={} http_status={}",
+                    sidecar.session_id,
+                    response.status()
+                ),
+                Err(error) => ulog_warn!(
+                    "[browser-profile] action=session-retire status=unavailable session={} error={}",
+                    sidecar.session_id,
+                    error
+                ),
+            }
+        }
+    }
+    // SessionSidecar::drop terminates the already-drained process trees outside
+    // the manager mutex.
+    drop(retired);
+}
+
 /// Release an owner from a Session's Sidecar.
-/// If this was the last owner, the Sidecar is stopped.
+/// If this was the last owner, the Sidecar is stopped (or parked in the
+/// bounded same-identity linger pool when eligible).
 ///
-/// Returns true if the Sidecar was stopped (no more owners).
+/// Returns true if the Sidecar was released from active ownership (no more owners).
 pub(crate) fn finish_session_owner_release(
     manager: &ManagedSidecarManager,
     release: SessionOwnerRelease,
+) -> Result<(bool, bool), String> {
+    finish_session_owner_release_with_policy(manager, release, !is_update_shutdown_in_progress())
+}
+
+fn finish_session_owner_release_no_linger(
+    manager: &ManagedSidecarManager,
+    release: SessionOwnerRelease,
+) -> Result<(bool, bool), String> {
+    finish_session_owner_release_with_policy(manager, release, false)
+}
+
+fn finish_session_owner_release_with_policy(
+    manager: &ManagedSidecarManager,
+    release: SessionOwnerRelease,
+    allow_linger: bool,
 ) -> Result<(bool, bool), String> {
     let SessionOwnerRelease {
         removed,
@@ -1775,41 +1883,6 @@ pub(crate) fn finish_session_owner_release(
         // The exact generation remains manager-authoritative with admission
         // closed while this waits. No global manager mutex is held here.
         drain.wait();
-        let browser_host = {
-            let mut manager_guard = manager
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            manager_guard.global_process_binding()
-        };
-        if let Some((port, generation)) = browser_host {
-            let retirement = crate::local_http::blocking_builder()
-                .timeout(std::time::Duration::from_millis(5_500))
-                .build()
-                .and_then(|client| {
-                    client
-                        .post(format!(
-                            "http://127.0.0.1:{port}/api/browser/session/retire"
-                        ))
-                        .header("x-agenteam-sidecar-generation", generation.to_string())
-                        .json(&serde_json::json!({
-                            "productSessionId": &drain.session_id,
-                        }))
-                        .send()
-                });
-            match retirement {
-                Ok(response) if response.status().is_success() => {}
-                Ok(response) => ulog_warn!(
-                    "[browser-profile] action=session-retire status=rejected session={} http_status={}",
-                    drain.session_id,
-                    response.status()
-                ),
-                Err(error) => ulog_warn!(
-                    "[browser-profile] action=session-retire status=unavailable session={} error={}",
-                    drain.session_id,
-                    error
-                ),
-            }
-        }
         let retired = {
             // Owner removal already committed before the drain. Recovering a
             // poisoned lock here is required to finish that same transition;
@@ -1818,11 +1891,13 @@ pub(crate) fn finish_session_owner_release(
             let mut manager_guard = manager
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            manager_guard.finish_unowned_session_retirement(&drain)
+            manager_guard.finish_unowned_session_retirement_with_linger(
+                &drain,
+                allow_linger,
+                std::time::Instant::now(),
+            )
         };
-        // SessionSidecar::drop terminates the already-drained process. Keep it
-        // outside the manager guard even though the second wait is immediate.
-        drop(retired);
+        retire_detached_session_sidecars(manager, retired);
     }
     Ok((removed, stopped))
 }
@@ -2189,6 +2264,13 @@ pub async fn cmd_session_deletion_blocker(
 /// identity transition. Existing owner tokens stay in ordinary generation
 /// recovery, so mounted owners can resume the unchanged source identity.
 fn retire_session_writer(sidecars: &ManagedSidecarManager, session_id: &str) -> Result<(), String> {
+    let lingering = {
+        let mut manager = sidecars.lock().map_err(|error| error.to_string())?;
+        manager.evict_lingering_sidecar(session_id)
+    };
+    if let Some(lingering) = lingering {
+        retire_detached_session_sidecars(sidecars, vec![lingering]);
+    }
     let drain = {
         let mut manager = sidecars.lock().map_err(|error| error.to_string())?;
         manager.prepare_session_sidecar_replacement(session_id)
@@ -2410,7 +2492,7 @@ pub async fn cmd_delete_session_if_unowned(
                 .collect::<Vec<_>>()
         };
         for release in releases {
-            finish_session_owner_release(&sidecars, release)?;
+            finish_session_owner_release_no_linger(&sidecars, release)?;
         }
         Ok(result)
     })
@@ -2441,6 +2523,119 @@ pub async fn cmd_release_tab_session(
     })
     .await
     .map_err(|error| format!("Tab Session release task failed: {error:?}"))?
+}
+
+/// Default idle timeout before a background Tab hibernates its backend Session
+/// Sidecar (12 minutes; within ISS-016 B2's 10–15 minute range).
+pub(crate) const DEFAULT_IDLE_TAB_HIBERNATE_MS: u64 = 12 * 60 * 1000;
+const IDLE_TAB_HIBERNATE_ENV_VAR: &str = "AGENTEAM_IDLE_TAB_HIBERNATE_MS";
+
+pub(crate) fn parse_idle_tab_hibernate_ms(raw: Option<&str>) -> u64 {
+    let Some(trimmed) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return DEFAULT_IDLE_TAB_HIBERNATE_MS;
+    };
+    match trimmed.parse::<u64>() {
+        Ok(value) => value,
+        Err(_) => {
+            ulog_warn!(
+                "[sidecar] Ignoring invalid {}={:?}; using default {}ms",
+                IDLE_TAB_HIBERNATE_ENV_VAR,
+                trimmed,
+                DEFAULT_IDLE_TAB_HIBERNATE_MS
+            );
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        }
+    }
+}
+
+/// Return the effective idle-tab hibernation timeout in milliseconds.
+/// `0` disables automatic background-tab hibernation.
+#[tauri::command]
+pub fn cmd_get_idle_tab_hibernate_ms() -> u64 {
+    let raw = std::env::var(IDLE_TAB_HIBERNATE_ENV_VAR).ok();
+    parse_idle_tab_hibernate_ms(raw.as_deref())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdleTabHibernateResult {
+    pub hibernated: bool,
+    pub reason: &'static str,
+}
+
+/// Atomically verify that a background Tab's Session Sidecar has no other live
+/// or persisted owners and no active turn, then gracefully retire its backend
+/// Sidecar (and attached external CLI children) while preserving the frontend
+/// Tab DOM, messages, and composer draft.
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn cmd_hibernate_idle_tab_session(
+    state: tauri::State<'_, ManagedSidecarManager>,
+    sessionId: String,
+    tabId: String,
+) -> Result<IdleTabHibernateResult, String> {
+    let _lifecycle = acquire_session_lifecycle(&[&sessionId]).await;
+    if has_persisted_session_owner(&sessionId).await? {
+        ulog_debug!(
+            "[sidecar] Skipped idle hibernation for session {} (tab {}): persisted non-tab owner active",
+            sessionId,
+            tabId
+        );
+        return Ok(IdleTabHibernateResult {
+            hibernated: false,
+            reason: "persisted-owner",
+        });
+    }
+
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let attempt = {
+            let mut manager_guard = manager.lock().map_err(|error| error.to_string())?;
+            manager_guard.prepare_idle_tab_hibernation(&sessionId, &tabId)
+        };
+        match attempt {
+            IdleTabHibernateAttempt::AlreadyStopped => Ok(IdleTabHibernateResult {
+                hibernated: true,
+                reason: "already-stopped",
+            }),
+            IdleTabHibernateAttempt::Refused(reason) => {
+                ulog_debug!(
+                    "[sidecar] Refused idle hibernation for session {} (tab {}): {}",
+                    sessionId,
+                    tabId,
+                    reason
+                );
+                Ok(IdleTabHibernateResult {
+                    hibernated: false,
+                    reason,
+                })
+            }
+            IdleTabHibernateAttempt::Hibernate(release) => {
+                // Bypass the P0-4 linger pool so idle hibernation immediately
+                // reclaims backend Sidecar + external CLI memory.
+                let (removed, stopped) =
+                    finish_session_owner_release_no_linger(&manager, release)?;
+                if removed && stopped {
+                    ulog_info!(
+                        "[sidecar] Hibernated idle background tab session={} tab={}",
+                        sessionId,
+                        tabId
+                    );
+                    Ok(IdleTabHibernateResult {
+                        hibernated: true,
+                        reason: "hibernated",
+                    })
+                } else {
+                    Ok(IdleTabHibernateResult {
+                        hibernated: false,
+                        reason: "not-stopped",
+                    })
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|error| format!("Idle tab hibernation task failed: {error:?}"))?
 }
 
 #[cfg(test)]
@@ -2525,10 +2720,11 @@ mod session_birth_runtime_ipc_tests {
 #[cfg(test)]
 mod session_lifecycle_tests {
     use super::{
-        acquire_session_lifecycle, is_canonical_session_id, resolve_runtime_identity_for_owner,
-        retained_session_runtime_identity, retire_session_writer,
-        validate_sidecar_runtime_invariant, EnsureSidecarResult, RuntimeIdentity,
-        SessionDeleteCommandResult, SidecarManager, SidecarOwner,
+        acquire_session_lifecycle, is_canonical_session_id, parse_idle_tab_hibernate_ms,
+        resolve_runtime_identity_for_owner, retained_session_runtime_identity,
+        retire_session_writer, validate_sidecar_runtime_invariant, EnsureSidecarResult,
+        IdleTabHibernateResult, RuntimeIdentity, SessionDeleteCommandResult, SidecarManager,
+        SidecarOwner, DEFAULT_IDLE_TAB_HIBERNATE_MS,
     };
     use std::time::Duration;
 
@@ -3459,5 +3655,52 @@ mod session_lifecycle_tests {
             .expect("same-session waiter must proceed after release")
             .expect("same-session task must complete");
         other_task.await.expect("other-session task must complete");
+    }
+
+    #[test]
+    fn parse_idle_tab_hibernate_ms_supports_default_override_disable_and_invalid_fallback() {
+        assert_eq!(
+            parse_idle_tab_hibernate_ms(None),
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        );
+        assert_eq!(
+            parse_idle_tab_hibernate_ms(Some("")),
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        );
+        assert_eq!(
+            parse_idle_tab_hibernate_ms(Some("   ")),
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        );
+        assert_eq!(parse_idle_tab_hibernate_ms(Some("0")), 0);
+        assert_eq!(parse_idle_tab_hibernate_ms(Some("600000")), 600_000);
+        assert_eq!(parse_idle_tab_hibernate_ms(Some(" 900000 ")), 900_000);
+        assert_eq!(
+            parse_idle_tab_hibernate_ms(Some("-1")),
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        );
+        assert_eq!(
+            parse_idle_tab_hibernate_ms(Some("abc")),
+            DEFAULT_IDLE_TAB_HIBERNATE_MS
+        );
+    }
+
+    #[test]
+    fn idle_tab_hibernate_result_serializes_camel_case() {
+        assert_eq!(
+            serde_json::to_value(IdleTabHibernateResult {
+                hibernated: true,
+                reason: "hibernated",
+            })
+            .unwrap(),
+            serde_json::json!({ "hibernated": true, "reason": "hibernated" })
+        );
+        assert_eq!(
+            serde_json::to_value(IdleTabHibernateResult {
+                hibernated: false,
+                reason: "session-busy",
+            })
+            .unwrap(),
+            serde_json::json!({ "hibernated": false, "reason": "session-busy" })
+        );
     }
 }
