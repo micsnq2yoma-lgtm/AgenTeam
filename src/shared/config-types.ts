@@ -1150,9 +1150,15 @@ export interface AppConfig {
   showDevTools: boolean; // 显示开发者工具 (Logs/System Info)
   /** 开发者开关：在 AI 对话页顶栏显示旧的工作区历史入口。默认关闭。 */
   showChatHistoryEntry?: boolean;
-  /** Agent 未明确选择运行环境时，新 Session 使用的 Integrated Runtime。
+  /** Agent 未明确选择运行环境时，新 Session 使用的默认 Runtime。
+   *  历史字段名沿用 `defaultIntegratedRuntime`，现在也保存设置页选择的
+   *  External Runtime（`claude-code` / `codex` / `antigravity`）；
+   *  `claude-agent-sdk` / `dsh` 为历史 Integrated 值（后者已退役，仅读取）。
    *  已有 Session 保持冻结 identity；Provider 固定运行要求仍优先。 */
-  defaultIntegratedRuntime?: 'claude-agent-sdk' | 'dsh';
+  defaultIntegratedRuntime?:
+    | import('./types/runtime').RuntimeType
+    | 'claude-agent-sdk'
+    | 'dsh';
   experimentalSplitView?: boolean; // 实验性：文件预览在右侧分屏而非弹窗
   /** 实验室：用户注册 CLI 工具注册表（PRD 0.2.36）。默认关。
    *  只控制工具箱里的 CLI 工具注册/管理/AI 自动发现；不影响 agenteam CLI

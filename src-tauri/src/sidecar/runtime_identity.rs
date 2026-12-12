@@ -330,14 +330,24 @@ fn resolve_agent_runtime_identity_by_id_with_policy(
     };
 
     // An explicitly selected External Runtime wins over dormant integrated or
-    // managed Provider template fields.
-    if let Some(preference) = preference.as_ref().filter(|identity| {
-        matches!(
-            identity.runtime.as_str(),
-            "claude-code" | "codex" | "antigravity"
-        )
-    }) {
-        return Some(admit_runtime_identity_for(preference.clone(), policy));
+    // managed Provider template fields. A configured Default Agent Environment
+    // is not explicit: provider-fixed execution owners below still constrain it.
+    let has_explicit_runtime = agent
+        .get("runtimePreference")
+        .is_some_and(|value| !value.is_null())
+        || agent
+            .get("runtime")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| !value.is_empty());
+    if has_explicit_runtime {
+        if let Some(preference) = preference.as_ref().filter(|identity| {
+            matches!(
+                identity.runtime.as_str(),
+                "claude-code" | "codex" | "antigravity"
+            )
+        }) {
+            return Some(admit_runtime_identity_for(preference.clone(), policy));
+        }
     }
 
     let provider_id = agent.get("providerId").and_then(|value| value.as_str());
@@ -1024,6 +1034,45 @@ mod tests {
             .expect("configured default identity");
         assert_eq!(identity.runtime, "builtin");
         assert_eq!(identity.runtime_source, None);
+    }
+
+    #[test]
+    fn unset_agent_uses_configured_external_default() {
+        let config = serde_json::json!({
+            "defaultIntegratedRuntime": "antigravity",
+            "agents": [{ "id": "ordinary", "providerId": "deepseek" }]
+        });
+        let identity = resolve_agent_runtime_identity_by_id_from_value(&config, "ordinary")
+            .expect("configured External default identity");
+        assert_eq!(identity.runtime, "antigravity");
+        assert_eq!(identity.runtime_source.as_deref(), Some("system-cli"));
+
+        let config = serde_json::json!({
+            "defaultIntegratedRuntime": "codex",
+            "agents": [
+                { "id": "explicit-sdk", "runtime": "builtin", "providerId": "deepseek" },
+                { "id": "fixed-provider", "providerId": "anthropic-api" },
+                { "id": "explicit-external", "runtimePreference": { "family": "external", "id": "claude-code" } }
+            ]
+        });
+        assert_eq!(
+            resolve_agent_runtime_identity_by_id_from_value(&config, "explicit-sdk")
+                .unwrap()
+                .runtime,
+            "builtin"
+        );
+        assert_eq!(
+            resolve_agent_runtime_identity_by_id_from_value(&config, "fixed-provider")
+                .unwrap()
+                .runtime,
+            "builtin"
+        );
+        assert_eq!(
+            resolve_agent_runtime_identity_by_id_from_value(&config, "explicit-external")
+                .unwrap()
+                .runtime,
+            "claude-code"
+        );
     }
 
     #[test]
