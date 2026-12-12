@@ -96,6 +96,7 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "employee/hire": ["team","teamId","teamAgentId","name","role","roleTitle","runtime","provider","providerId","model","reasoningEffort","effort","permissionMode","persona","personaFile","prompt","promptFile","noReply","employeeId"],
   "employee/send": ["employeeId","id","prompt","promptFile","noReply"],
   "employee/reset": ["employeeId","id"],
+  "employee/rename": ["employeeId","id","name"],
   "session/start": ["agent","agentId","prompt","promptFile","noReply","title","runtime","provider","providerId","model","reasoningEffort","effort","permissionMode","employeeId"],
   "session/update": ["sessionId","title","runtime","provider","providerId","model","reasoningEffort","effort","permissionMode"],
   "session/state": ["sessionId"],

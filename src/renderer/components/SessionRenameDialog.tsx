@@ -10,12 +10,14 @@ interface SessionRenameDialogProps {
   currentTitle: string;
   onConfirm: (title: string) => Promise<void>;
   onCancel: () => void;
+  validateTitle?: (title: string) => string | null;
 }
 
 export default function SessionRenameDialog({
   currentTitle,
   onConfirm,
   onCancel,
+  validateTitle,
 }: SessionRenameDialogProps) {
   const { t } = useTranslation('launcher');
   const { t: tCommon } = useTranslation('common');
@@ -25,7 +27,9 @@ export default function SessionRenameDialog({
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const normalizedTitle = title.trim();
-  const canSave = normalizedTitle.length > 0 && !saving;
+  const validationError = normalizedTitle.length > 0 ? (validateTitle?.(normalizedTitle) ?? null) : null;
+  const displayError = error ?? validationError;
+  const canSave = normalizedTitle.length > 0 && !validationError && !saving;
 
   useCloseLayer(() => {
     if (saving) return true;
@@ -46,7 +50,15 @@ export default function SessionRenameDialog({
       await onConfirm(normalizedTitle);
     } catch (cause) {
       console.error('[SessionRenameDialog] Failed to rename Session:', cause);
-      setError(t('rightRail.renameFailedRetry'));
+      const causeObj = cause as { code?: unknown; status?: unknown; message?: unknown } | null;
+      const isBusinessError =
+        causeObj?.code === 'EMPLOYEE_NAME_DUPLICATE'
+        || causeObj?.status === 409
+        || (typeof causeObj?.message === 'string' && causeObj.message.includes('同名智能体'));
+      const message = isBusinessError && typeof causeObj?.message === 'string' && causeObj.message.trim()
+        ? causeObj.message.trim()
+        : t('rightRail.renameFailedRetry');
+      setError(message);
       setSaving(false);
     }
   };
@@ -123,13 +135,13 @@ export default function SessionRenameDialog({
             }
           }}
           className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20 disabled:opacity-60"
-          aria-invalid={Boolean(error)}
-          aria-describedby={error ? 'session-rename-error' : undefined}
+          aria-invalid={Boolean(displayError)}
+          aria-describedby={displayError ? 'session-rename-error' : undefined}
         />
-        {error && (
+        {displayError && (
           <p id="session-rename-error" role="alert" className="mt-2 flex items-center gap-1.5 text-xs text-[var(--danger)]">
             <AlertIcon className="h-3.5 w-3.5 shrink-0" />
-            {error}
+            {displayError}
           </p>
         )}
 

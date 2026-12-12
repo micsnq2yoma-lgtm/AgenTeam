@@ -4663,6 +4663,7 @@ SUBCOMMANDS
                 [-p <prompt> | --prompt-file <path>] [--no-reply] [--json]
   employee send <id> (-p <prompt> | --prompt-file <path>) [--no-reply] [--json]
   employee reset <id> [--json]
+  employee rename <id> --name <name> [--json]
 
 NOTE
   User-facing terminology is "Team" and "Agent" (智能体). The CLI retains the
@@ -4716,6 +4717,13 @@ EFFECT
   Moves the Agent's current activeSessionId into archivedSessionIds and binds a
   fresh activeSessionId while keeping its ID, name, role, default
   runtime/model/permission overrides, IM bindings, and IDENTITY.md intact.`,
+
+  'employee/rename': `agenteam employee rename <id> --name <name> — Rename a persistent Agent (unique within Team)
+
+OPTIONS
+  <id>            Required Agent ID (employeeId)
+  --name <name>   Required new unique display name within the owning Team
+  --json          Machine-readable updated Agent record`,
 
   'agent/list': `agenteam agent list — Discover addressable Workspace Agents
 

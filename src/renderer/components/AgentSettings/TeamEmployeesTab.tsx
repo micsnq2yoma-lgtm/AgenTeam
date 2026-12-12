@@ -22,6 +22,10 @@ import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { isProviderAvailable } from '@/config/configService';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
 import {
+  findDuplicateEmployeeInTeam,
+  formatDuplicateEmployeeNameError,
+} from '../../../shared/employeeName';
+import {
   createEmployee,
   deleteEmployee,
   listEmployees,
@@ -279,9 +283,25 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     });
   }, [i18n.language]);
 
+  const duplicateNameError = useMemo(() => {
+    const trimmedName = form.name.trim();
+    if (!trimmedName || !teamAgentId) return null;
+    const duplicate = findDuplicateEmployeeInTeam(
+      employees,
+      teamAgentId,
+      trimmedName,
+      form.id || undefined,
+    );
+    return duplicate ? formatDuplicateEmployeeNameError(trimmedName) : null;
+  }, [employees, form.id, form.name, teamAgentId]);
+
   const handleSubmit = useCallback(async () => {
     const trimmedName = form.name.trim();
     if (!trimmedName || !teamAgentId || saving) return;
+    if (duplicateNameError) {
+      toastRef.current.error(duplicateNameError);
+      return;
+    }
     setSaving(true);
     try {
       const defaultTarget = buildDefaultTarget(form);
@@ -378,7 +398,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setSaving(false);
     }
-  }, [agentDir, employees, form, i18n.language, saving, teamAgentId]);
+  }, [agentDir, duplicateNameError, employees, form, i18n.language, saving, teamAgentId]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
@@ -831,8 +851,18 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                   onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
                   placeholder={t('agentSettings.employees.namePlaceholder')}
                   disabled={saving}
-                  className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  aria-invalid={Boolean(duplicateNameError)}
+                  className={`h-9 w-full rounded-lg border bg-[var(--paper)] px-3 text-sm text-[var(--ink)] outline-none ${
+                    duplicateNameError
+                      ? 'border-[var(--danger)] focus:border-[var(--danger)]'
+                      : 'border-[var(--line-strong)] focus:border-[var(--accent)]'
+                  }`}
                 />
+                {duplicateNameError && (
+                  <p role="alert" className="mt-1 text-xs text-[var(--danger)]">
+                    {duplicateNameError}
+                  </p>
+                )}
               </label>
 
               <div className="block">
@@ -980,7 +1010,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
               <button
                 type="button"
                 onClick={() => void handleSubmit()}
-                disabled={saving || !form.name.trim()}
+                disabled={saving || !form.name.trim() || Boolean(duplicateNameError)}
                 className="flex items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
               >
                 {saving ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <SaveIcon className="h-3.5 w-3.5" />}

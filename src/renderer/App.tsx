@@ -2600,11 +2600,15 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         updateTabTitle(tabId, newTitle);
         return;
       }
-      void renamePersistedSession(tab.sessionId, newTitle).catch((err) =>
-        console.error('[App] Failed to persist renamed title:', err),
-      );
+      void renamePersistedSession(tab.sessionId, newTitle).catch((err) => {
+        console.error('[App] Failed to persist renamed title:', err);
+        const msg = err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : t('launcher:rightRail.renameFailedRetry');
+        toastRef.current?.error(msg);
+      });
     },
-    [renamePersistedSession, tabWorkspaceController, updateTabTitle],
+    [renamePersistedSession, t, tabWorkspaceController, updateTabTitle],
   );
 
   /**

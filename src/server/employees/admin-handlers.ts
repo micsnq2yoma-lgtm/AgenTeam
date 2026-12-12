@@ -16,7 +16,7 @@ import {
 } from '../inbox/session-overrides';
 import { handleAdminSessionStart } from '../inbox/start-admin-handler';
 import { resolveEmployeePersona } from '../runtimes/workspace-instructions';
-import { saveSessionMetadata } from '../SessionStore';
+import { saveSessionMetadata, updateSessionMetadata } from '../SessionStore';
 import {
   agentWorkspaceIdentityFailure,
   resolvePersistedAgentWorkspaceRegistry,
@@ -25,10 +25,14 @@ import { loadConfig, resolveSessionBirthPermissionPolicy } from '../utils/admin-
 import { isManagedCodexProviderReady } from '../utils/managed-codex-readiness';
 import { createMaterializedSessionMetadata } from '../utils/session-materialization';
 import {
+  assertUniqueEmployeeNameInTeam,
   createEmployeeId,
+  DuplicateEmployeeNameError,
   getEmployeeById,
   isSafeEmployeeIdentifier,
   listEmployees,
+  removeEmployeeById,
+  renameEmployee,
   resetEmployeeActiveSession,
   upsertEmployee,
   writeEmployeeIdentityFile,
@@ -295,6 +299,18 @@ export async function handleEmployeeHire(
       error: `Employee '${employeeId}' already exists.`,
     };
   }
+  try {
+    assertUniqueEmployeeNameInTeam(teamId, name, undefined, { homeDir: deps.homeDir });
+  } catch (error) {
+    if (error instanceof DuplicateEmployeeNameError) {
+      return {
+        success: false,
+        code: error.code,
+        error: error.message,
+      };
+    }
+    throw error;
+  }
 
   let registry: Awaited<ReturnType<typeof resolvePersistedAgentWorkspaceRegistry>>;
   try {
@@ -371,7 +387,24 @@ export async function handleEmployeeHire(
     reasoningEffort: resolvedOverrides.resolved.reasoningEffort,
   });
 
+  const nowIso = new Date().toISOString();
+  const buildEmployeeRecord = (sessionId: string): EmployeeRecord => ({
+    id: employeeId,
+    teamAgentId: teamId,
+    name,
+    ...(roleTitle ? { roleTitle } : {}),
+    defaultTarget,
+    ...(resolvedOverrides.resolved.permissionMode
+      ? { permissionMode: resolvedOverrides.resolved.permissionMode }
+      : {}),
+    activeSessionId: sessionId,
+    archivedSessionIds: [],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+
   let activeSessionId: string;
+  let employee: EmployeeRecord;
   let startReceipt: Record<string, unknown> | undefined;
 
   if (promptText) {
@@ -406,6 +439,19 @@ export async function handleEmployeeHire(
     }
     activeSessionId = started.response.sessionId;
     startReceipt = started.response;
+    employee = buildEmployeeRecord(activeSessionId);
+    try {
+      upsertEmployee(employee, { homeDir: deps.homeDir });
+    } catch (error) {
+      if (error instanceof DuplicateEmployeeNameError) {
+        return {
+          success: false,
+          code: error.code,
+          error: error.message,
+        };
+      }
+      throw error;
+    }
   } else {
     activeSessionId = randomUUID();
     const config = registry.config ?? loadConfig();
@@ -447,25 +493,26 @@ export async function handleEmployeeHire(
     if (resolvedOverrides.resolved.providerExecutionIdentity !== undefined) {
       metadata.providerExecutionIdentity = resolvedOverrides.resolved.providerExecutionIdentity;
     }
-    await (deps.saveMetadata ?? saveSessionMetadata)(metadata);
+    employee = buildEmployeeRecord(activeSessionId);
+    try {
+      upsertEmployee(employee, { homeDir: deps.homeDir });
+    } catch (error) {
+      if (error instanceof DuplicateEmployeeNameError) {
+        return {
+          success: false,
+          code: error.code,
+          error: error.message,
+        };
+      }
+      throw error;
+    }
+    try {
+      await (deps.saveMetadata ?? saveSessionMetadata)(metadata);
+    } catch (error) {
+      removeEmployeeById(employeeId, { homeDir: deps.homeDir });
+      throw error;
+    }
   }
-
-  const nowIso = new Date().toISOString();
-  const employee: EmployeeRecord = {
-    id: employeeId,
-    teamAgentId: teamId,
-    name,
-    ...(roleTitle ? { roleTitle } : {}),
-    defaultTarget,
-    ...(resolvedOverrides.resolved.permissionMode
-      ? { permissionMode: resolvedOverrides.resolved.permissionMode }
-      : {}),
-    activeSessionId,
-    archivedSessionIds: [],
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-  upsertEmployee(employee, { homeDir: deps.homeDir });
 
   return {
     success: true,
@@ -671,8 +718,10 @@ export async function handleEmployeeReset(
   if (employee.permissionMode) {
     metadata.permissionMode = employee.permissionMode;
   }
-  await (deps.saveMetadata ?? saveSessionMetadata)(metadata);
-
+  // Persist the rotated active/archived session IDs into employees.json BEFORE
+  // writing the new session into sessions.json so concurrent Rust migration
+  // (`ensure_migrated_in_dir`) can never promote the new session as a split
+  // duplicate employee. Roll back employees.json if metadata persistence fails.
   const resetResult = resetEmployeeActiveSession(employee.id, nextSessionId, {
     homeDir: deps.homeDir,
   });
@@ -684,11 +733,86 @@ export async function handleEmployeeReset(
     };
   }
 
+  try {
+    await (deps.saveMetadata ?? saveSessionMetadata)(metadata);
+  } catch (error) {
+    try {
+      upsertEmployee(employee, { homeDir: deps.homeDir });
+    } catch {
+      // Best-effort rollback.
+    }
+    throw error;
+  }
+
   return {
     success: true,
     employee: resetResult.employee,
     data: resetResult.employee,
     previousSessionId: resetResult.previousSessionId,
     activeSessionId: nextSessionId,
+  };
+}
+
+export async function handleEmployeeRename(
+  payload: { employeeId?: string; id?: string; name?: string },
+  deps?: EmployeeStoreOptions & {
+    updateMetadata?: typeof updateSessionMetadata;
+  },
+): Promise<EmployeeAdminResult> {
+  const employeeId = (payload.employeeId ?? payload.id ?? '').trim();
+  const nextName = typeof payload.name === 'string' ? payload.name.trim() : '';
+  if (!employeeId) {
+    return {
+      success: false,
+      code: 'ARGUMENT_REQUIRED',
+      error: 'employee rename requires <employeeId>.',
+    };
+  }
+  if (!nextName) {
+    return {
+      success: false,
+      code: 'NAME_REQUIRED',
+      error: 'employee rename requires --name <name>.',
+    };
+  }
+
+  let updated: EmployeeRecord | null;
+  try {
+    updated = renameEmployee(employeeId, nextName, { homeDir: deps?.homeDir });
+  } catch (error) {
+    if (error instanceof DuplicateEmployeeNameError) {
+      return {
+        success: false,
+        code: error.code,
+        error: error.message,
+      };
+    }
+    throw error;
+  }
+
+  if (!updated) {
+    return {
+      success: false,
+      code: 'employee_not_found',
+      error: `Employee '${employeeId}' not found.`,
+    };
+  }
+
+  if (updated.activeSessionId) {
+    try {
+      await (deps?.updateMetadata ?? updateSessionMetadata)(updated.activeSessionId, {
+        title: updated.name,
+        titleSource: 'user',
+      });
+    } catch {
+      // Best-effort session title sync; employee roster is already persisted.
+    }
+  }
+
+  return {
+    success: true,
+    employee: updated,
+    data: updated,
+    sessionId: updated.activeSessionId,
   };
 }
