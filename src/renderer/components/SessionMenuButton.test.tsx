@@ -69,7 +69,7 @@ describe('SessionMenuButton', () => {
   it('shows the frozen Runtime above the copyable SessionID without a switch action', () => {
     renderMenu();
 
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
 
     const runtimeName = screen.getByText('Claude Code CLI');
     const sessionIdLabel = screen.getByText('SessionID:');
@@ -77,12 +77,12 @@ describe('SessionMenuButton', () => {
     expect(screen.queryByRole('button', { name: 'Claude Code CLI' })).not.toBeInTheDocument();
     expect(screen.getByText('SessionID:')).toBeInTheDocument();
     expect(screen.getByText(SESSION_ID)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '复制 SessionID' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '复制智能体 ID' })).toBeInTheDocument();
   });
 
   it('distinguishes a managed Codex Session from the external Codex CLI', () => {
     const view = renderMenu({ runtime: 'codex', runtimeSource: 'managed-provider' });
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
     expect(screen.getByText('Managed Codex')).toBeInTheDocument();
 
     view.rerender(
@@ -109,7 +109,7 @@ describe('SessionMenuButton', () => {
 
   it('waits for the Session identity before naming its Runtime', () => {
     renderMenu({ runtime: null });
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
 
     expect(screen.getByText('运行环境加载中…')).toBeInTheDocument();
     expect(screen.queryByText('Claude Code CLI')).not.toBeInTheDocument();
@@ -118,21 +118,21 @@ describe('SessionMenuButton', () => {
   it('hides the trigger tooltip while the session menu is open', () => {
     renderMenu();
 
-    const trigger = screen.getByRole('button', { name: '任务操作' });
+    const trigger = screen.getByRole('button', { name: '智能体操作' });
     fireEvent.mouseEnter(trigger.parentElement!);
-    expect(screen.getByRole('tooltip', { name: '任务操作' })).toBeInTheDocument();
+    expect(screen.getByRole('tooltip', { name: '智能体操作' })).toBeInTheDocument();
 
     fireEvent.click(trigger);
 
-    expect(screen.queryByRole('tooltip', { name: '任务操作' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tooltip', { name: '智能体操作' })).not.toBeInTheDocument();
     expect(screen.getByText('SessionID:')).toBeInTheDocument();
   });
 
   it('copies the AI-ready SessionID text', async () => {
     renderMenu();
 
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
-    fireEvent.click(screen.getByRole('button', { name: '复制 SessionID' }));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '复制智能体 ID' }));
 
     await waitFor(() => {
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith(`SessionID: ${SESSION_ID}`);
@@ -142,7 +142,7 @@ describe('SessionMenuButton', () => {
   it('copies an @Session-id reference that any composer can use', async () => {
     renderMenu();
 
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
     fireEvent.click(screen.getByRole('button', { name: '复制引用' }));
 
     await waitFor(() => {
@@ -153,12 +153,12 @@ describe('SessionMenuButton', () => {
   it('offers to continue in a new conversation only when the caller supports it', () => {
     const onContinueInNewConversation = vi.fn();
     const { unmount } = renderMenu();
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
     expect(screen.queryByRole('button', { name: '在新对话中继续' })).not.toBeInTheDocument();
     unmount();
 
     renderMenu({ onContinueInNewConversation });
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
     fireEvent.click(screen.getByRole('button', { name: '在新对话中继续' }));
     expect(onContinueInNewConversation).toHaveBeenCalledOnce();
   });
@@ -191,8 +191,8 @@ describe('SessionMenuButton', () => {
     });
     renderMenu({ availableChannels: [privateTarget, groupTarget] });
 
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
-    const continueInBot = screen.getByRole('button', { name: '在聊天机器人继续此任务' });
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
+    const continueInBot = screen.getByRole('button', { name: '在聊天机器人继续此智能体' });
     expect(continueInBot.querySelector('[data-session-menu-submenu-chevron]')).toHaveClass('h-4', 'w-4');
     fireEvent.click(continueInBot);
     fireEvent.click(screen.getByText('群聊 · Product Crew'));
@@ -226,8 +226,8 @@ describe('SessionMenuButton', () => {
       },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
-    fireEvent.click(screen.getByRole('button', { name: '在聊天机器人继续此任务' }));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '在聊天机器人继续此智能体' }));
     fireEvent.click(screen.getByRole('button', { name: '解除机器人绑定' }));
 
     await waitFor(() => {
@@ -258,7 +258,7 @@ describe('SessionMenuButton', () => {
 
     renderMenu({ availableChannels: [groupTarget] });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Task actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Agent actions' }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue in chat bot' }));
 
     expect(screen.getByText('Group · Product Crew')).toBeInTheDocument();
@@ -270,8 +270,8 @@ describe('SessionMenuButton', () => {
     mocks.deleteSession.mockResolvedValue({ deleted: true });
     renderMenu();
 
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
-    fireEvent.click(screen.getByText('删除任务'));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
+    fireEvent.click(screen.getByText('删除智能体'));
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
 
     await waitFor(() => {
@@ -283,23 +283,23 @@ describe('SessionMenuButton', () => {
     mocks.deleteSession.mockResolvedValue({ deleted: false, reason: 'in-use' });
     renderMenu({ deleteProtected: true });
 
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
-    fireEvent.click(screen.getByText('删除任务'));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
+    fireEvent.click(screen.getByText('删除智能体'));
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
 
     await waitFor(() => expect(mocks.deleteSession).toHaveBeenCalledWith(SESSION_ID));
-    expect(await screen.findByText(/该任务仍在使用中/)).toBeInTheDocument();
+    expect(await screen.findByText(/该智能体仍在使用中/)).toBeInTheDocument();
   });
 
   it('explains that an uncertain activity check kept the chat', async () => {
     mocks.deleteSession.mockResolvedValue({ deleted: false, reason: 'activity-unavailable' });
     renderMenu();
 
-    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
-    fireEvent.click(screen.getByText('删除任务'));
+    fireEvent.click(screen.getByRole('button', { name: '智能体操作' }));
+    fireEvent.click(screen.getByText('删除智能体'));
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
 
     await waitFor(() => expect(mocks.deleteSession).toHaveBeenCalledWith(SESSION_ID));
-    expect(await screen.findByText(/暂时无法确认该任务是否仍在运行/)).toBeInTheDocument();
+    expect(await screen.findByText(/暂时无法确认该智能体是否仍在运行/)).toBeInTheDocument();
   });
 });
