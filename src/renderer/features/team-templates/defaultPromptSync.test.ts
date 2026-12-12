@@ -88,12 +88,27 @@ describe('defaultPromptSync', () => {
     expect(withoutWorkDir).not.toContain('Linked Working Directory');
   });
 
-  it('clamps IDENTITY.md strictly within the 4 KB UTF-8 ceiling', () => {
+  it('clamps IDENTITY.md strictly below the 4 KB UTF-8 ceiling including the exact 4096-byte boundary', () => {
     const hugeCjk = '中'.repeat(2000); // 6000 UTF-8 bytes
-    const clamped = clampIdentityPromptToMaxBytes(hugeCjk, EMPLOYEE_IDENTITY_MAX_BYTES);
-    const encoded = new TextEncoder().encode(clamped);
-    expect(encoded.byteLength).toBeLessThanOrEqual(EMPLOYEE_IDENTITY_MAX_BYTES);
-    expect(clamped.endsWith('\n')).toBe(true);
+    const clampedCjk = clampIdentityPromptToMaxBytes(hugeCjk, EMPLOYEE_IDENTITY_MAX_BYTES);
+    expect(new TextEncoder().encode(clampedCjk).byteLength).toBeLessThan(
+      EMPLOYEE_IDENTITY_MAX_BYTES,
+    );
+    expect(clampedCjk.endsWith('\n')).toBe(true);
+
+    // Exact 4096-byte payload (4095 ASCII bytes + '\n') must trigger truncation to <= 4095 bytes (< 4096).
+    const exactBoundary = 'a'.repeat(EMPLOYEE_IDENTITY_MAX_BYTES - 1);
+    const clampedBoundary = clampIdentityPromptToMaxBytes(
+      exactBoundary,
+      EMPLOYEE_IDENTITY_MAX_BYTES,
+    );
+    expect(new TextEncoder().encode(clampedBoundary).byteLength).toBeLessThan(
+      EMPLOYEE_IDENTITY_MAX_BYTES,
+    );
+    expect(new TextEncoder().encode(clampedBoundary).byteLength).toBe(
+      EMPLOYEE_IDENTITY_MAX_BYTES - 1,
+    );
+    expect(clampedBoundary.endsWith('\n')).toBe(true);
   });
 
   it('writes only TEAM.md, CLAUDE.md, and role-matched IDENTITY.md while never touching SOUL.md, MEMORY.md, memory/, or USER.md', async () => {
@@ -133,8 +148,10 @@ describe('defaultPromptSync', () => {
     expect(result.updatedEmployeeCount).toBe(2);
     expect(result.recordedTemplateId).toBe(true);
 
-    // Never touch SOUL.md / MEMORY.md / memory/ / USER.md
-    for (const file of result.writtenFiles) {
+    // Never touch SOUL.md / MEMORY.md / memory/ / USER.md (verify both return value and actual write calls)
+    const actualWrittenPaths = writes.map((w) => w.relativePath);
+    expect(actualWrittenPaths).toEqual(result.writtenFiles);
+    for (const file of actualWrittenPaths) {
       expect(file).not.toMatch(/SOUL\.md|MEMORY\.md|^memory\/|USER\.md/i);
     }
 
@@ -144,7 +161,7 @@ describe('defaultPromptSync', () => {
     expect(teamWrite?.content).toBe(claudeWrite?.content);
     expect(teamWrite?.content).toContain('/repos/core');
 
-    // Lead vs member receive distinct role-matched IDENTITY.md prompts within 4 KB
+    // Lead vs member receive distinct role-matched IDENTITY.md prompts strictly < 4 KB
     const advisoryTpl = getBuiltinTeamTemplate('advisory-team');
     const leadPresetId = resolveMemberPresetId(advisoryTpl, 'lead')!;
     const memberPresetId = resolveMemberPresetId(advisoryTpl, 'member')!;
@@ -155,10 +172,10 @@ describe('defaultPromptSync', () => {
     expect(leadWrite?.content.trim()).toBe(expectedLead);
     expect(memberWrite?.content.trim()).toBe(expectedMember);
     expect(leadWrite?.content).not.toBe(memberWrite?.content);
-    expect(new TextEncoder().encode(leadWrite!.content).byteLength).toBeLessThanOrEqual(
+    expect(new TextEncoder().encode(leadWrite!.content).byteLength).toBeLessThan(
       EMPLOYEE_IDENTITY_MAX_BYTES,
     );
-    expect(new TextEncoder().encode(memberWrite!.content).byteLength).toBeLessThanOrEqual(
+    expect(new TextEncoder().encode(memberWrite!.content).byteLength).toBeLessThan(
       EMPLOYEE_IDENTITY_MAX_BYTES,
     );
 
@@ -208,5 +225,51 @@ describe('defaultPromptSync', () => {
     expect(enLead.length).toBeGreaterThan(0);
     expect(enMember.length).toBeGreaterThan(0);
     expect(enLead).not.toBe(enMember);
+  });
+
+  it('persists templateId when switching between built-in templates and tolerates patchProject failure after disk writes', async () => {
+    const writeFile = vi.fn(async () => {});
+    const patchProject = vi.fn(async () => null);
+    const project = makeProject({ templateId: 'project-execution' });
+
+    const switched = await syncTeamDefaultPrompts({
+      workspacePath: project.path,
+      project,
+      templateId: 'advisory-team',
+      domainMode: 'general',
+      language: 'zh-CN',
+      syncTeamMd: true,
+      syncIdentities: false,
+      writeFile,
+      patchProject,
+    });
+    expect(switched.recordedTemplateId).toBe(true);
+    expect(patchProject).toHaveBeenCalledWith('proj-1', {
+      templateId: 'advisory-team',
+      templateSource: 'builtin',
+    });
+
+    const failingPatch = vi.fn(async () => {
+      throw new Error('disk metadata busy');
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const recovered = await syncTeamDefaultPrompts({
+        workspacePath: project.path,
+        project,
+        templateId: 'advisory-team',
+        domainMode: 'general',
+        language: 'zh-CN',
+        syncTeamMd: true,
+        syncIdentities: false,
+        writeFile,
+        patchProject: failingPatch,
+      });
+      expect(recovered.teamMd).not.toBeNull();
+      expect(recovered.writtenFiles).toEqual(['TEAM.md', 'CLAUDE.md']);
+      expect(recovered.recordedTemplateId).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

@@ -231,4 +231,37 @@ describe('TeamSoulPanel', () => {
       templateSource: 'builtin',
     });
   });
+
+  it('refreshes TEAM.md and exits the USER.md view when syncing while viewing the global user profile', async () => {
+    mocks.loadProjects.mockResolvedValue([
+      {
+        id: 'proj-exec',
+        name: 'exec',
+        path: '/Users/demo/.agenteam/projects/alpha',
+        providerId: null,
+        permissionMode: null,
+        agentId: 'agent-exec',
+        templateId: 'project-execution',
+      },
+    ]);
+    mocks.listEmployees.mockResolvedValue([]);
+
+    render(<TeamSoulPanel agentDir="/Users/demo/.agenteam/projects/alpha" />);
+    await screen.findByText('# Legacy Team Guide');
+
+    // Open USER.md profile viewer first.
+    fireEvent.click(screen.getByRole('button', { name: '用户画像 USER.md' }));
+    expect(await screen.findByText('# Global User Profile')).toBeInTheDocument();
+
+    // Trigger default prompt sync from the top bar while USER.md view is open.
+    fireEvent.click(screen.getByRole('button', { name: '更新默认提示词' }));
+    expect(await screen.findByRole('dialog', { name: '更新默认提示词' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '确认更新' }));
+
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith('默认提示词已更新'));
+    // Returns from USER.md view and displays the freshly synced TEAM.md content (not stale '# Legacy Team Guide').
+    expect(document.querySelector('[data-team-soul-path]')?.textContent).toBe('TEAM.md');
+    expect(screen.getByTestId('markdown-preview').textContent).toContain('TEAM.md');
+    expect(screen.getByTestId('markdown-preview').textContent).not.toContain('# Legacy Team Guide');
+  });
 });

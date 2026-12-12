@@ -330,7 +330,10 @@ const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
           setSyncDialogState(null);
           if (result.teamMd !== null) {
             setResolvedPaths((prev) => ({ ...prev, team: 'TEAM.md' }));
-            if (!ownerProfileOpen && activeDoc === 'team') {
+            if (ownerProfileOpen) {
+              setOwnerProfileOpen(false);
+            }
+            if (activeDoc === 'team') {
               setIsEditing(false);
               setContent(result.teamMd);
               setEditContent(result.teamMd);

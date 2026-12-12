@@ -71,8 +71,8 @@ export function resolveDefaultPromptSyncDefaults(
 }
 
 /**
- * Enforce the 4 KB UTF-8 ceiling on an `IDENTITY.md` payload without splitting
- * multi-byte UTF-8 code points.
+ * Enforce a strict `< 4096` UTF-8 byte ceiling on an `IDENTITY.md` payload
+ * without splitting multi-byte UTF-8 code points (body <= 4094 B + `\n` <= 4095 B).
  */
 export function clampIdentityPromptToMaxBytes(
   content: string,
@@ -81,14 +81,14 @@ export function clampIdentityPromptToMaxBytes(
   const trimmed = content.trim();
   if (!trimmed) return '';
   const withNewline = `${trimmed}\n`;
-  if (utf8Encoder.encode(withNewline).byteLength <= maxBytes) {
+  if (utf8Encoder.encode(withNewline).byteLength < maxBytes) {
     return withNewline;
   }
 
   let acc = '';
   let byteLen = 0;
-  // Reserve 1 byte for trailing newline.
-  const budget = Math.max(0, maxBytes - 1);
+  // Reserve 2 bytes so body + trailing '\n' stays strictly < maxBytes (<= 4095 B).
+  const budget = Math.max(0, maxBytes - 2);
   for (const ch of trimmed) {
     const chBytes = utf8Encoder.encode(ch).byteLength;
     if (byteLen + chBytes > budget) break;
@@ -221,12 +221,18 @@ export async function syncTeamDefaultPrompts(
   }
 
   let recordedTemplateId = false;
-  if (project?.id && !isBuiltinTeamTemplateId(project.templateId)) {
-    await patchProject(project.id, {
-      templateId,
-      templateSource: 'builtin',
-    });
-    recordedTemplateId = true;
+  if (project?.id && project.templateId !== templateId) {
+    try {
+      await patchProject(project.id, {
+        templateId,
+        templateSource: 'builtin',
+      });
+      recordedTemplateId = true;
+    } catch (err) {
+      // Prompt files are already written on disk; keep metadata update non-fatal
+      // so callers always refresh the rendered TEAM.md view instead of throwing.
+      console.warn('[defaultPromptSync] Failed to persist templateId on project:', err);
+    }
   }
 
   return {
