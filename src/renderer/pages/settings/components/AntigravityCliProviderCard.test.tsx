@@ -100,7 +100,7 @@ describe('AntigravityCliProviderCard', () => {
         onOpenSettings={onOpenSettings}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: '管理' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity CLI 设置' }));
     expect(onOpenSettings).toHaveBeenCalledOnce();
   });
 });

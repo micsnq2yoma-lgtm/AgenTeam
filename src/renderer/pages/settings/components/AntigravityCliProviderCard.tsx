@@ -96,8 +96,8 @@ export function AntigravityCliProviderCard({
             <button
               type="button"
               onClick={onOpenSettings}
-              aria-label={t('providers.manage')}
-              title={t('providers.manage')}
+              aria-label={t('providers.antigravityCli.settingsTitle')}
+              title={t('providers.antigravityCli.settingsTitle')}
               className="rounded-md p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
             >
               <SlidersIcon className="h-3.5 w-3.5" />
