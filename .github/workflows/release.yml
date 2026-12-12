@@ -245,7 +245,7 @@ jobs:
   #     off to `publish_macos_r2` to flip `releases/latest-macos.json` only.
   # ---------------------------------------------------------------------------
   macos_arm64:
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_macos_r2 == true))
     runs-on: macos-26
     environment: agenteam-signing
     outputs:
@@ -268,6 +268,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           if [ -n "${APPLE_SIGNING_IDENTITY:-}" ] \
@@ -275,12 +276,13 @@ jobs:
             && [ -n "${APPLE_CERTIFICATE_PASSWORD:-}" ] \
             && [ -n "${APPLE_API_ISSUER:-}" ] \
             && [ -n "${APPLE_API_KEY:-}" ] \
-            && [ -n "${APPLE_API_KEY_BASE64:-}" ]; then
+            && [ -n "${APPLE_API_KEY_BASE64:-}" ] \
+            && [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
             echo "signing_ready=true" >> "$GITHUB_OUTPUT"
-            echo "Apple signing & notary secrets detected; running macOS arm64 release build."
+            echo "Apple signing, notary, and Tauri updater secrets detected; running macOS arm64 release build."
           else
             echo "signing_ready=false" >> "$GITHUB_OUTPUT"
-            echo "Apple signing/notary secrets not yet configured; skipping macOS arm64 release channel cleanly."
+            echo "Apple signing/notary or Tauri updater secrets not yet configured; skipping macOS arm64 release channel cleanly."
           fi
       - uses: actions/checkout@v4
         if: steps.signing_gate.outputs.signing_ready == 'true'
@@ -341,8 +343,8 @@ jobs:
           API_KEY_PATH="${RUNNER_TEMP}/AuthKey_Notary.p8"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
 
-          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
-          echo "$APPLE_API_KEY_BASE64" | base64 --decode > "$API_KEY_PATH"
+          printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 -D > "$CERT_PATH"
+          printf '%s' "$APPLE_API_KEY_BASE64" | base64 -D > "$API_KEY_PATH"
           chmod 600 "$API_KEY_PATH"
 
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
@@ -366,9 +368,16 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          ./build_macos.sh --ci --target aarch64-apple-darwin --allow-missing-updater-key
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD#"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%%[!$'\r\n']*}"}"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD##*[!$'\r\n']}"}"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          ./build_macos.sh --ci --target aarch64-apple-darwin
       - name: Package stapled updater archive, notarize DMG, and run full Mach-O signature audit
         if: steps.signing_gate.outputs.signing_ready == 'true'
         shell: bash
@@ -447,7 +456,7 @@ jobs:
           retention-days: 14
 
   publish_macos_r2:
-    if: needs.macos_arm64.outputs.artifact_ready == 'true' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && (inputs.publish_r2 == true || inputs.publish_macos_r2 == true)))
+    if: needs.macos_arm64.outputs.artifact_ready == 'true' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_macos_r2 == true))
     needs: [macos_arm64]
     runs-on: ubuntu-latest
     environment: agenteam-signing
