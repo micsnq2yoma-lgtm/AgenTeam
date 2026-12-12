@@ -30,7 +30,7 @@ export function DispatchOriginBadge({ origin, compact }: Props) {
     // Plain meta text — no bg, no pill, no accent. Inherits color from
     // the surrounding meta row so it reads as one continuous line.
     return (
-      <span className="text-xs text-[var(--ink-muted)]" title={title}>
+      <span className="shrink-0 whitespace-nowrap text-xs text-[var(--ink-muted)]" title={title}>
         {label}
       </span>
     );
@@ -42,7 +42,7 @@ export function DispatchOriginBadge({ origin, compact }: Props) {
       : 'bg-[var(--accent-warm-subtle)] text-[var(--accent-warm)]';
   return (
     <span
-      className={`inline-flex items-center rounded-[var(--radius-sm)] px-2 py-0.5 text-xs font-medium ${bgCls}`}
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-[var(--radius-sm)] px-2 py-0.5 text-xs font-medium ${bgCls}`}
       title={title}
     >
       {label}

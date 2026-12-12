@@ -262,7 +262,7 @@ export function TriggerEditor({
                 type="button"
                 onClick={() => void handleTest()}
                 disabled={disabled || testing || !!validationError || !workspacePath}
-                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--paper-elevated)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--paper-elevated)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {testing ? <ActivityIcon className="h-3.5 w-3.5 animate-pulse" /> : <PlayIcon className="h-3.5 w-3.5" />}
                 {testing ? t('trigger.testing') : t('trigger.test')}

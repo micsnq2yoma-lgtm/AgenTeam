@@ -40,9 +40,13 @@ describe('Task Center layout contract', () => {
   it('keeps both task-card badges intact in narrow cards', () => {
     const category = source('src/renderer/components/task-center/TaskCategoryBadge.tsx');
     const status = source('src/renderer/components/task-center/TaskStatusBadge.tsx');
+    const trigger = source('src/renderer/components/task-center/TaskTriggerBadge.tsx');
+    const origin = source('src/renderer/components/task-center/DispatchOriginBadge.tsx');
 
     expect(category).toContain('inline-flex shrink-0 items-center gap-1 whitespace-nowrap');
     expect(status).toContain('inline-flex shrink-0 items-center gap-1 whitespace-nowrap');
+    expect(trigger).toContain('inline-flex shrink-0 items-center gap-1 whitespace-nowrap');
+    expect(origin).toContain('inline-flex shrink-0 items-center whitespace-nowrap');
   });
 
   it('uses one task-card column until the task panel has enough room for two', () => {

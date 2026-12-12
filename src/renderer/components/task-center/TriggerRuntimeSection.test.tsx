@@ -382,4 +382,50 @@ describe('TriggerRuntimeSection', () => {
     expect(onChanged).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('stacks the detector header above action buttons and prevents CJK vertical wrapping in the narrow rail', () => {
+    render(
+      <TriggerRuntimeSection
+        task={{
+          ...commandTask(),
+          triggerState: {
+            ...commandTask().triggerState!,
+            pendingActivation: undefined,
+            lastError: undefined,
+          },
+        }}
+        action={null}
+        testResult={null}
+        onTest={vi.fn()}
+        onCheck={vi.fn()}
+        onRun={vi.fn()}
+        onReset={vi.fn()}
+      />,
+    );
+
+    const header = screen.getByTestId('trigger-runtime-header');
+    const actions = screen.getByTestId('trigger-runtime-actions');
+    const title = within(header).getByText('感知器运行状态');
+    const health = screen.getByTestId('trigger-runtime-health');
+
+    expect(header.parentElement?.className).toContain('flex-col');
+    expect(header.parentElement?.className).not.toContain('md:flex-row');
+    expect(header.className).toContain('flex');
+    expect(header.className).toContain('items-center');
+    expect(header.className).toContain('justify-between');
+    expect(title.className).toContain('whitespace-nowrap');
+    expect(title.className).toContain('shrink-0');
+    expect(health).toHaveTextContent('等待中');
+    expect(health.className).toContain('whitespace-nowrap');
+    expect(health.className).toContain('shrink-0');
+    expect(actions.className).toContain('flex-wrap');
+    for (const button of within(actions).getAllByRole('button')) {
+      expect(button.className).toContain('whitespace-nowrap');
+      expect(button.className).toContain('shrink-0');
+    }
+    const section = screen.getByTestId('trigger-runtime-section');
+    const metricsList = section.querySelector('dl');
+    expect(metricsList?.className).toContain('grid-cols-2');
+    expect(metricsList?.className).not.toContain('md:grid-cols-4');
+  });
 });

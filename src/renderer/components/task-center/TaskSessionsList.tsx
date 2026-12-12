@@ -122,8 +122,8 @@ export function TaskSessionsList({ task, onBeforeOpen }: Props) {
       {/* Keep section titles at one consistent weight so the property rail
           reads as a short hierarchy instead of a stack of unrelated cards. */}
       <div className="mb-2 flex items-baseline gap-2">
-        <h3 className="text-sm font-semibold text-[var(--ink)]">{t('sessions.title')}</h3>
-        <span className="text-xs tabular-nums text-[var(--ink-muted)]">
+        <h3 className="shrink-0 whitespace-nowrap text-sm font-semibold text-[var(--ink)]">{t('sessions.title')}</h3>
+        <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-[var(--ink-muted)]">
           {task.sessionIds.length}
         </span>
       </div>
