@@ -138,7 +138,9 @@ describe('TeamEmployeesTab', () => {
           status: 200,
           json: async () => ({
             models: [
+              { value: 'gemini-4-neon-low', displayName: 'Gemini 4 Neon (Low)' },
               { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon (Medium)', isDefault: true },
+              { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
               { value: 'gemini-pro-orchestrator', displayName: 'Antigravity Orchestrator' },
             ],
           }),
@@ -373,5 +375,79 @@ describe('TeamEmployeesTab', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('当前团队已存在同名智能体');
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
     expect(mocks.createEmployee).not.toHaveBeenCalled();
+  });
+
+  it('allows per-employee inline model and reasoning effort override and syncs to activeSessionId, plus resetting to inherit team default', async () => {
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+    expect(await screen.findByText('员工一号')).toBeInTheDocument();
+
+    // 1. Click row model trigger directly on the employee card
+    const rowTrigger = screen.getByRole('button', { name: '模型 员工一号' });
+    fireEvent.click(rowTrigger);
+
+    // Change reasoning effort directly in the popover
+    const highBtn = await screen.findByRole('button', { name: '高' });
+    fireEvent.click(highBtn);
+
+    await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', {
+      defaultTarget: expect.objectContaining({
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      }),
+    }));
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-1', expect.objectContaining({
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+      activeTarget: expect.objectContaining({
+        executor: 'agy-acp',
+        modelId: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      }),
+    })));
+
+    // 2. Reset employee back to inherit team default
+    mocks.updateEmployee.mockClear();
+    mocks.updateSession.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '模型 员工一号' }));
+    const inheritBtn = await screen.findByRole('button', { name: '跟随团队默认' });
+    fireEvent.click(inheritBtn);
+
+    await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', {
+      defaultTarget: null,
+    }));
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-1', {
+      activeTarget: null,
+      providerId: null,
+      model: null,
+      reasoningEffort: null,
+      providerExecutionIdentity: null,
+    }));
+
+    // 3. Pick a new model + reasoning effort atomically from "inherit team default" state
+    mocks.updateEmployee.mockClear();
+    mocks.updateSession.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '模型 员工一号' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Gemini 4 Neon' }));
+    const lowBtn = await waitFor(() => {
+      const btn = document.querySelector<HTMLButtonElement>('button[data-effort="low"]');
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    fireEvent.click(lowBtn);
+
+    await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledTimes(1));
+    expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', {
+      defaultTarget: expect.objectContaining({
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'low',
+      }),
+    });
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-1', expect.objectContaining({
+      model: 'gemini-4-neon',
+      reasoningEffort: 'low',
+    })));
   });
 });
