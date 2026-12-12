@@ -26,6 +26,200 @@ const STORE_VERSION: u32 = 1;
 const EMPLOYEES_FILENAME: &str = "employees.json";
 const DEFAULT_EMPLOYEE_NAME: &str = "未命名智能体";
 
+fn default_store_version() -> u32 {
+    STORE_VERSION
+}
+
+/// Normalize an employee display name for per-team uniqueness comparison:
+/// trim outer whitespace, collapse internal whitespace runs to a single space,
+/// and fold ASCII/Unicode case to lowercase.
+pub fn normalize_employee_name_key(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn duplicate_name_error(name: &str) -> String {
+    format!("当前团队已存在同名智能体「{}」", name.trim())
+}
+
+fn has_duplicate_name_in_team(
+    employees: &[EmployeeRecord],
+    team_agent_id: &str,
+    candidate_name: &str,
+    exclude_employee_id: Option<&str>,
+) -> bool {
+    let target_key = normalize_employee_name_key(candidate_name);
+    if target_key.is_empty() {
+        return false;
+    }
+    employees.iter().any(|emp| {
+        emp.team_agent_id == team_agent_id
+            && exclude_employee_id != Some(emp.id.as_str())
+            && normalize_employee_name_key(&emp.name) == target_key
+    })
+}
+
+fn allocate_unique_employee_name(base_name: &str, used_keys: &mut HashSet<String>) -> String {
+    let trimmed = base_name.trim();
+    let base = if trimmed.is_empty() {
+        DEFAULT_EMPLOYEE_NAME
+    } else {
+        trimmed
+    };
+    let base_key = normalize_employee_name_key(base);
+    if !used_keys.contains(&base_key) {
+        used_keys.insert(base_key);
+        return base.to_string();
+    }
+    let mut suffix: usize = 2;
+    loop {
+        let candidate = format!("{base} ({suffix})");
+        let candidate_key = normalize_employee_name_key(&candidate);
+        if !used_keys.contains(&candidate_key) {
+            used_keys.insert(candidate_key);
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+fn parse_timestamp_millis(raw: &str) -> i64 {
+    DateTime::parse_from_rfc3339(raw.trim())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(i64::MIN)
+}
+
+/// Idempotently deduplicate duplicate employee names within each team.
+/// Keeps the most recently active record (`updated_at` DESC, tie-broken by
+/// `created_at` DESC, then original order) with the original name, and
+/// renames older duplicates to `原名 (2)`, `原名 (3)`, ...
+/// Returns `(active_session_id, new_name)` pairs for renamed records.
+fn deduplicate_team_employee_names(employees: &mut [EmployeeRecord]) -> Vec<(String, String)> {
+    let mut team_indices: HashMap<String, Vec<usize>> = HashMap::new();
+    for (idx, emp) in employees.iter().enumerate() {
+        team_indices
+            .entry(emp.team_agent_id.clone())
+            .or_default()
+            .push(idx);
+    }
+
+    let mut renames: Vec<(String, String)> = Vec::new();
+    for indices in team_indices.values() {
+        let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+        for &idx in indices {
+            let key = normalize_employee_name_key(&employees[idx].name);
+            by_key.entry(key).or_default().push(idx);
+        }
+        if by_key.values().all(|group| group.len() <= 1) {
+            continue;
+        }
+
+        let mut used_keys: HashSet<String> = by_key.keys().cloned().collect();
+        let mut duplicate_groups: Vec<Vec<usize>> = by_key
+            .into_values()
+            .filter(|group| group.len() > 1)
+            .collect();
+        // Deterministic processing order across duplicate groups.
+        duplicate_groups.sort_by_key(|group| group[0]);
+
+        for mut group in duplicate_groups {
+            group.sort_by(|&a, &b| {
+                let updated_cmp = parse_timestamp_millis(&employees[b].updated_at)
+                    .cmp(&parse_timestamp_millis(&employees[a].updated_at));
+                if updated_cmp != std::cmp::Ordering::Equal {
+                    return updated_cmp;
+                }
+                let created_cmp = parse_timestamp_millis(&employees[b].created_at)
+                    .cmp(&parse_timestamp_millis(&employees[a].created_at));
+                if created_cmp != std::cmp::Ordering::Equal {
+                    return created_cmp;
+                }
+                a.cmp(&b)
+            });
+
+            // Keep group[0] (most recently active) with its original name.
+            for &idx in group.iter().skip(1) {
+                let base_name = employees[idx].name.clone();
+                let next_name = allocate_unique_employee_name(&base_name, &mut used_keys);
+                employees[idx].name = next_name.clone();
+                let active_sid = employees[idx].active_session_id.trim().to_string();
+                if !active_sid.is_empty() {
+                    renames.push((active_sid, next_name));
+                }
+            }
+        }
+    }
+
+    renames
+}
+
+fn sync_renamed_session_titles_unlocked(data_dir: &Path, renames: &[(String, String)]) {
+    if renames.is_empty() {
+        return;
+    }
+    let sessions_path = data_dir.join("sessions.json");
+    let Ok(content) = fs::read_to_string(&sessions_path) else {
+        return;
+    };
+    let Ok(mut root) = serde_json::from_str::<Value>(strip_bom(&content)) else {
+        return;
+    };
+    let Some(items) = root.as_array_mut() else {
+        return;
+    };
+
+    let rename_map: HashMap<&str, &str> = renames
+        .iter()
+        .map(|(sid, title)| (sid.as_str(), title.as_str()))
+        .collect();
+    let mut changed = false;
+    for item in items.iter_mut() {
+        let Some(obj) = item.as_object_mut() else {
+            continue;
+        };
+        let Some(sid) = obj.get("id").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        let Some(&next_title) = rename_map.get(sid) else {
+            continue;
+        };
+        let current_title = obj.get("title").and_then(Value::as_str).unwrap_or("");
+        if current_title != next_title {
+            obj.insert("title".to_string(), Value::String(next_title.to_string()));
+            changed = true;
+        }
+    }
+    if !changed {
+        return;
+    }
+
+    let Ok(serialized) = serde_json::to_string_pretty(&root) else {
+        return;
+    };
+    let tmp_path = data_dir.join(format!("sessions.json.tmp.{}", uuid::Uuid::new_v4()));
+    let write_ok = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&tmp_path)
+        .and_then(|mut file| {
+            file.write_all(serialized.as_bytes())?;
+            file.sync_all()
+        })
+        .is_ok();
+    if !write_ok {
+        let _ = fs::remove_file(&tmp_path);
+        return;
+    }
+    if fs::rename(&tmp_path, &sessions_path).is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    } else {
+        let _ = sync_directory(data_dir);
+    }
+}
+
 static STORE_LOCK: OnceLock<RwLock<()>> = OnceLock::new();
 
 fn store_lock() -> &'static RwLock<()> {
@@ -121,6 +315,7 @@ where
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EmployeeStoreFile {
+    #[serde(default = "default_store_version", alias = "schemaVersion")]
     version: u32,
     #[serde(default)]
     employees: Vec<EmployeeRecord>,
@@ -310,7 +505,8 @@ fn is_hidden_or_unmigratable_session(session: &Value) -> bool {
 }
 
 /// Idempotently promote eligible active sessions in `sessions.json` into
-/// `EmployeeRecord`s (1:1, inheriting `session.id` as `employee.id`).
+/// `EmployeeRecord`s (1:1, inheriting `session.id` as `employee.id`), and
+/// deduplicate any existing same-team name collisions without losing data.
 /// Never overwrites existing employee records or re-promotes archived turns.
 pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
     let _guard = store_lock()
@@ -318,157 +514,195 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let mut store = read_store_file_unlocked(data_dir);
     let sessions = read_sessions_array(data_dir);
-    if sessions.is_empty() {
-        return Ok(0);
-    }
 
-    let workspace_to_agent = read_workspace_to_agent_map(data_dir);
-    let mut sessions_by_id: HashMap<&str, &Value> = HashMap::new();
-    for session in &sessions {
-        if let Some(session_id) = session
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            sessions_by_id.insert(session_id, session);
-        }
-    }
-
-    // Heal legacy drift (v0.8.0–v0.8.3) where renaming a session updated
-    // `sessions.json` (`titleSource: "user"`) without syncing the bound
-    // EmployeeRecord's `name`. Only heals when the employee record has not
-    // been edited more recently than the session's `lastActiveAt`, so a newer
-    // roster edit via `cmd_update_employee` is never rolled back.
     let mut healed = 0usize;
-    for emp in &mut store.employees {
-        let Some(session) = sessions_by_id.get(emp.active_session_id.as_str()) else {
-            continue;
-        };
-        if session.get("titleSource").and_then(Value::as_str) != Some("user") {
-            continue;
-        }
-        let Some(session_title) = session
-            .get("title")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        if emp.name == session_title {
-            continue;
-        }
-        let Ok(emp_updated) = DateTime::parse_from_rfc3339(emp.updated_at.trim()) else {
-            continue;
-        };
-        let Some(session_active) = session
-            .get("lastActiveAt")
-            .and_then(Value::as_str)
-            .and_then(|raw| DateTime::parse_from_rfc3339(raw.trim()).ok())
-        else {
-            continue;
-        };
-        if emp_updated <= session_active {
-            emp.name = session_title.to_string();
-            emp.updated_at = now_rfc3339();
-            healed += 1;
-        }
-    }
-
-    let mut known_employee_ids: HashSet<String> = HashSet::new();
-    let mut known_session_ids: HashSet<String> = HashSet::new();
-    for emp in &store.employees {
-        known_employee_ids.insert(emp.id.clone());
-        known_session_ids.insert(emp.active_session_id.clone());
-        for archived in &emp.archived_session_ids {
-            known_session_ids.insert(archived.clone());
-        }
-    }
-
     let mut promoted = 0usize;
-    let fallback_now = now_rfc3339();
+    let mut session_title_renames: Vec<(String, String)> = Vec::new();
 
-    for session in &sessions {
-        let Some(session_id) = session
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-
-        if is_hidden_or_unmigratable_session(session) {
-            continue;
+    if !sessions.is_empty() {
+        let workspace_to_agent = read_workspace_to_agent_map(data_dir);
+        let mut sessions_by_id: HashMap<&str, &Value> = HashMap::new();
+        for session in &sessions {
+            if let Some(session_id) = session
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                sessions_by_id.insert(session_id, session);
+            }
         }
 
-        if known_employee_ids.contains(session_id) || known_session_ids.contains(session_id) {
-            continue;
+        // Heal legacy drift (v0.8.0–v0.8.3) where renaming a session updated
+        // `sessions.json` (`titleSource: "user"`) without syncing the bound
+        // EmployeeRecord's `name`. Only heals when the employee record has not
+        // been edited more recently than the session's `lastActiveAt`, and
+        // never introduces a duplicate name within the same team.
+        let mut pending_heals: Vec<(usize, String)> = Vec::new();
+        for (idx, emp) in store.employees.iter().enumerate() {
+            let Some(session) = sessions_by_id.get(emp.active_session_id.as_str()) else {
+                continue;
+            };
+            if session.get("titleSource").and_then(Value::as_str) != Some("user") {
+                continue;
+            }
+            let Some(session_title) = session
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            if emp.name == session_title {
+                continue;
+            }
+            let Ok(emp_updated) = DateTime::parse_from_rfc3339(emp.updated_at.trim()) else {
+                continue;
+            };
+            let Some(session_active) = session
+                .get("lastActiveAt")
+                .and_then(Value::as_str)
+                .and_then(|raw| DateTime::parse_from_rfc3339(raw.trim()).ok())
+            else {
+                continue;
+            };
+            if emp_updated <= session_active {
+                pending_heals.push((idx, session_title.to_string()));
+            }
+        }
+        for (idx, session_title) in pending_heals {
+            let team_id = store.employees[idx].team_agent_id.clone();
+            let emp_id = store.employees[idx].id.clone();
+            if !has_duplicate_name_in_team(&store.employees, &team_id, &session_title, Some(&emp_id))
+            {
+                store.employees[idx].name = session_title;
+                store.employees[idx].updated_at = now_rfc3339();
+                healed += 1;
+            }
         }
 
-        let team_agent_id = session
-            .get("agentId")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                session
-                    .get("agentDir")
-                    .and_then(Value::as_str)
-                    .map(crate::cron_task::normalize_path)
-                    .and_then(|norm| workspace_to_agent.get(&norm).cloned())
+        let mut known_employee_ids: HashSet<String> = HashSet::new();
+        let mut known_session_ids: HashSet<String> = HashSet::new();
+        let mut team_used_names: HashMap<String, HashSet<String>> = HashMap::new();
+        for emp in &store.employees {
+            known_employee_ids.insert(emp.id.clone());
+            known_session_ids.insert(emp.active_session_id.clone());
+            for archived in &emp.archived_session_ids {
+                known_session_ids.insert(archived.clone());
+            }
+            team_used_names
+                .entry(emp.team_agent_id.clone())
+                .or_default()
+                .insert(normalize_employee_name_key(&emp.name));
+        }
+
+        let fallback_now = now_rfc3339();
+
+        for session in &sessions {
+            let Some(session_id) = session
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+
+            if is_hidden_or_unmigratable_session(session) {
+                continue;
+            }
+
+            if known_employee_ids.contains(session_id) || known_session_ids.contains(session_id) {
+                continue;
+            }
+
+            // Never split a session that already belongs to an existing employee
+            // (e.g. created concurrently by `employee reset` or `employee hire`).
+            if let Some(bound_emp_id) = session
+                .get("employeeId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if known_employee_ids.contains(bound_emp_id) {
+                    continue;
+                }
+            }
+
+            let team_agent_id = session
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    session
+                        .get("agentDir")
+                        .and_then(Value::as_str)
+                        .map(crate::cron_task::normalize_path)
+                        .and_then(|norm| workspace_to_agent.get(&norm).cloned())
+                });
+
+            let Some(team_agent_id) = team_agent_id else {
+                continue;
+            };
+
+            let raw_name = session
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(DEFAULT_EMPLOYEE_NAME)
+                .to_string();
+            let used_keys = team_used_names.entry(team_agent_id.clone()).or_default();
+            let name = allocate_unique_employee_name(&raw_name, used_keys);
+            if name != raw_name {
+                session_title_renames.push((session_id.to_string(), name.clone()));
+            }
+
+            let created_at = session
+                .get("createdAt")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| fallback_now.clone());
+
+            let updated_at = session
+                .get("lastActiveAt")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| created_at.clone());
+
+            store.employees.push(EmployeeRecord {
+                id: session_id.to_string(),
+                team_agent_id,
+                name,
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: session_id.to_string(),
+                archived_session_ids: Vec::new(),
+                created_at,
+                updated_at,
             });
-
-        let Some(team_agent_id) = team_agent_id else {
-            continue;
-        };
-
-        let name = session
-            .get("title")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(DEFAULT_EMPLOYEE_NAME)
-            .to_string();
-
-        let created_at = session
-            .get("createdAt")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| fallback_now.clone());
-
-        let updated_at = session
-            .get("lastActiveAt")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| created_at.clone());
-
-        store.employees.push(EmployeeRecord {
-            id: session_id.to_string(),
-            team_agent_id,
-            name,
-            role_title: None,
-            default_target: None,
-            permission_mode: None,
-            workdir_id: None,
-            active_session_id: session_id.to_string(),
-            archived_session_ids: Vec::new(),
-            created_at,
-            updated_at,
-        });
-        known_employee_ids.insert(session_id.to_string());
-        known_session_ids.insert(session_id.to_string());
-        promoted += 1;
+            known_employee_ids.insert(session_id.to_string());
+            known_session_ids.insert(session_id.to_string());
+            promoted += 1;
+        }
     }
 
-    if promoted > 0 || healed > 0 {
+    let dedup_renames = deduplicate_team_employee_names(&mut store.employees);
+    let deduplicated = dedup_renames.len();
+    session_title_renames.extend(dedup_renames);
+
+    if promoted > 0 || healed > 0 || deduplicated > 0 {
         write_store_file_unlocked(data_dir, &store)?;
+        sync_renamed_session_titles_unlocked(data_dir, &session_title_renames);
         if promoted > 0 {
             ulog_info!(
                 "[employee-store] Promoted {} existing session(s) into EmployeeRecord(s)",
@@ -479,6 +713,12 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
             ulog_info!(
                 "[employee-store] Synced {} existing EmployeeRecord name(s) from user-renamed session titles",
                 healed
+            );
+        }
+        if deduplicated > 0 {
+            ulog_info!(
+                "[employee-store] Deduplicated {} legacy same-team EmployeeRecord name(s)",
+                deduplicated
             );
         }
     }
@@ -533,12 +773,16 @@ pub fn create_employee_in_dir(
     };
     let id = normalize_opt_string(input.id).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
+    ensure_migrated_in_dir(data_dir)?;
     let _guard = store_lock()
         .write()
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let mut store = read_store_file_unlocked(data_dir);
     if store.employees.iter().any(|emp| emp.id == id) {
         return Err(format!("智能体 ID '{id}' 已存在"));
+    }
+    if has_duplicate_name_in_team(&store.employees, &team_agent_id, &name, None) {
+        return Err(duplicate_name_error(&name));
     }
 
     let now = now_rfc3339();
@@ -576,15 +820,36 @@ pub fn update_employee_in_dir(
         .write()
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let mut store = read_store_file_unlocked(data_dir);
+    let Some(target_team_id) = store
+        .employees
+        .iter()
+        .find(|e| e.id == employee_id)
+        .map(|e| e.team_agent_id.clone())
+    else {
+        return Err(format!("未找到智能体 '{employee_id}'"));
+    };
+
+    if let Some(ref name) = patch.name {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("智能体名称不能为空".to_string());
+        }
+        if has_duplicate_name_in_team(
+            &store.employees,
+            &target_team_id,
+            trimmed,
+            Some(employee_id),
+        ) {
+            return Err(duplicate_name_error(trimmed));
+        }
+    }
+
     let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
         return Err(format!("未找到智能体 '{employee_id}'"));
     };
 
     if let Some(name) = patch.name {
         let trimmed = name.trim();
-        if trimmed.is_empty() {
-            return Err("智能体名称不能为空".to_string());
-        }
         emp.name = trimmed.to_string();
     }
     if let Some(role_title) = patch.role_title {
@@ -1152,5 +1417,294 @@ mod tests {
         let roster = list.iter().find(|e| e.id == "sess-roster").unwrap();
         assert_eq!(butler.name, "邮箱管家");
         assert_eq!(roster.name, "名册最新命名");
+    }
+
+    #[test]
+    fn create_and_update_reject_duplicate_name_within_same_team_but_allow_cross_team() {
+        let dir = tempfile::tempdir().unwrap();
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-a".to_string()),
+                team_agent_id: "team-1".to_string(),
+                name: "Claude 顾问".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-a".to_string(),
+            },
+        )
+        .unwrap();
+
+        // Same team, normalized duplicate (extra spaces + lowercase) must fail.
+        let dup_err = create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-b".to_string()),
+                team_agent_id: "team-1".to_string(),
+                name: "  claude   顾问 ".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-b".to_string(),
+            },
+        )
+        .unwrap_err();
+        assert!(dup_err.contains("当前团队已存在同名智能体"));
+
+        // Different team with identical name is allowed.
+        let cross_team = create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-other-team".to_string()),
+                team_agent_id: "team-2".to_string(),
+                name: "Claude 顾问".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-other".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(cross_team.name, "Claude 顾问");
+
+        // Second distinct employee in team-1 cannot be renamed to collide with emp-a.
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-c".to_string()),
+                team_agent_id: "team-1".to_string(),
+                name: "GPT 顾问".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-c".to_string(),
+            },
+        )
+        .unwrap();
+        let rename_err = update_employee_in_dir(
+            dir.path(),
+            "emp-c",
+            UpdateEmployeePatch {
+                name: Some("CLAUDE 顾问".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(rename_err.contains("当前团队已存在同名智能体"));
+
+        // Renaming self (case/spacing tweak) succeeds.
+        let self_rename = update_employee_in_dir(
+            dir.path(),
+            "emp-a",
+            UpdateEmployeePatch {
+                name: Some("claude 顾问".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(self_rename.name, "claude 顾问");
+    }
+
+    #[test]
+    fn read_store_accepts_ts_schema_version_format_without_corrupt_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        // Simulate file written by legacy TS employee-store (`schemaVersion: 1`, no `version`).
+        fs::write(
+            dir.path().join(EMPLOYEES_FILENAME),
+            serde_json::to_string_pretty(&json!({
+                "schemaVersion": 1,
+                "employees": [
+                    {
+                        "id": "emp-gemini-2",
+                        "teamAgentId": "team-1",
+                        "name": "Gemini 员工二号",
+                        "activeSessionId": "sess-new",
+                        "archivedSessionIds": ["sess-old"],
+                        "createdAt": "2026-12-10T00:00:00Z",
+                        "updatedAt": "2026-12-12T00:00:00Z"
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-old",
+                    "agentId": "team-1",
+                    "title": "Gemini 员工二号",
+                    "employeeId": "emp-gemini-2"
+                },
+                {
+                    "id": "sess-new",
+                    "agentId": "team-1",
+                    "title": "Gemini 员工二号",
+                    "employeeId": "emp-gemini-2"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let listed = list_employees_in_dir(dir.path(), Some("team-1")).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "emp-gemini-2");
+        assert_eq!(listed[0].active_session_id, "sess-new");
+        assert_eq!(listed[0].archived_session_ids, vec!["sess-old"]);
+        assert!(!dir.path().join("employees.json.corrupt").exists());
+    }
+
+    #[test]
+    fn ensure_migrated_disambiguates_duplicate_promoted_session_titles_and_skips_bound_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-1".to_string()),
+                team_agent_id: "team-1".to_string(),
+                name: "新对话".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-1".to_string(),
+            },
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-1",
+                    "agentId": "team-1",
+                    "title": "新对话",
+                    "employeeId": "emp-1"
+                },
+                {
+                    "id": "sess-1-rotated-untracked",
+                    "agentId": "team-1",
+                    "title": "新对话",
+                    "employeeId": "emp-1"
+                },
+                {
+                    "id": "sess-2",
+                    "agentId": "team-1",
+                    "title": "新对话"
+                },
+                {
+                    "id": "sess-3",
+                    "agentId": "team-1",
+                    "title": "新对话"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 2);
+
+        let listed = list_employees_in_dir(dir.path(), Some("team-1")).unwrap();
+        assert_eq!(listed.len(), 3);
+        let names: Vec<&str> = listed.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["新对话", "新对话 (2)", "新对话 (3)"]);
+        assert!(!listed.iter().any(|e| e.id == "sess-1-rotated-untracked"));
+    }
+
+    #[test]
+    fn ensure_migrated_deduplicates_legacy_duplicate_names_idempotently_keeping_most_recent() {
+        let dir = tempfile::tempdir().unwrap();
+        let seeded = EmployeeStoreFile {
+            version: STORE_VERSION,
+            employees: vec![
+                EmployeeRecord {
+                    id: "emp-older".to_string(),
+                    team_agent_id: "team-1".to_string(),
+                    name: "Claude 顾问".to_string(),
+                    role_title: None,
+                    default_target: None,
+                    permission_mode: None,
+                    workdir_id: None,
+                    active_session_id: "sess-older".to_string(),
+                    archived_session_ids: Vec::new(),
+                    created_at: "2026-12-08T08:00:00Z".to_string(),
+                    updated_at: "2026-12-08T09:00:00Z".to_string(),
+                },
+                EmployeeRecord {
+                    id: "emp-newest".to_string(),
+                    team_agent_id: "team-1".to_string(),
+                    name: "Claude 顾问".to_string(),
+                    role_title: None,
+                    default_target: None,
+                    permission_mode: None,
+                    workdir_id: None,
+                    active_session_id: "sess-newest".to_string(),
+                    archived_session_ids: Vec::new(),
+                    created_at: "2026-12-09T08:00:00Z".to_string(),
+                    updated_at: "2026-12-12T10:00:00Z".to_string(),
+                },
+                EmployeeRecord {
+                    id: "emp-oldest".to_string(),
+                    team_agent_id: "team-1".to_string(),
+                    name: "claude   顾问".to_string(),
+                    role_title: None,
+                    default_target: None,
+                    permission_mode: None,
+                    workdir_id: None,
+                    active_session_id: "sess-oldest".to_string(),
+                    archived_session_ids: Vec::new(),
+                    created_at: "2026-12-07T08:00:00Z".to_string(),
+                    updated_at: "2026-12-08T09:00:00Z".to_string(),
+                },
+            ],
+        };
+        fs::write(
+            dir.path().join(EMPLOYEES_FILENAME),
+            serde_json::to_string_pretty(&seeded).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                { "id": "sess-older", "agentId": "team-1", "title": "Claude 顾问" },
+                { "id": "sess-newest", "agentId": "team-1", "title": "Claude 顾问" },
+                { "id": "sess-oldest", "agentId": "team-1", "title": "claude   顾问" }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let listed = list_employees_in_dir(dir.path(), Some("team-1")).unwrap();
+        assert_eq!(listed.len(), 3);
+        let by_id: HashMap<&str, &str> = listed
+            .iter()
+            .map(|e| (e.id.as_str(), e.name.as_str()))
+            .collect();
+        assert_eq!(by_id.get("emp-newest"), Some(&"Claude 顾问"));
+        assert_eq!(by_id.get("emp-older"), Some(&"Claude 顾问 (2)"));
+        assert_eq!(by_id.get("emp-oldest"), Some(&"claude   顾问 (3)"));
+
+        // Verify sessions.json titles were synced too.
+        let sessions_after = read_sessions_array(dir.path());
+        let sess_older_title = sessions_after
+            .iter()
+            .find(|s| s.get("id").and_then(Value::as_str) == Some("sess-older"))
+            .and_then(|s| s.get("title").and_then(Value::as_str));
+        assert_eq!(sess_older_title, Some("Claude 顾问 (2)"));
+
+        // Second pass must be strictly idempotent (zero extra writes).
+        let raw_before = fs::read_to_string(dir.path().join(EMPLOYEES_FILENAME)).unwrap();
+        assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
+        let raw_after = fs::read_to_string(dir.path().join(EMPLOYEES_FILENAME)).unwrap();
+        assert_eq!(raw_before, raw_after);
     }
 }

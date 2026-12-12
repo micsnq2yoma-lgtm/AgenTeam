@@ -94,4 +94,44 @@ describe('SessionContextMenu agent terminology', () => {
     expect(screen.getByText('取消收藏智能体')).toBeInTheDocument();
     anchor.remove();
   });
+
+  it('shows duplicate agent name error returned by rename handler without swallowing it', async () => {
+    const anchor = document.createElement('button');
+    document.body.appendChild(anchor);
+    const anchorRef = createRef<HTMLButtonElement>();
+    anchorRef.current = anchor;
+
+    const onRenameSession = vi.fn(async () => {
+      const err = new Error('当前团队已存在同名智能体「Claude 顾问」') as Error & { status?: number; code?: string };
+      err.status = 409;
+      err.code = 'EMPLOYEE_NAME_DUPLICATE';
+      throw err;
+    });
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <SessionContextMenu
+          open
+          onClose={vi.fn()}
+          anchorRef={anchorRef}
+          session={makeSession({ favorite: false })}
+          deleteProtected={false}
+          onCopySessionId={vi.fn()}
+          onToggleFavorite={vi.fn()}
+          onRenameSession={onRenameSession}
+          onShowStats={vi.fn()}
+          onDelete={vi.fn()}
+          onSessionMutationStart={vi.fn(() => 1)}
+        />
+      </I18nextProvider>,
+    );
+
+    fireEvent.click(screen.getByText('重命名'));
+    const input = await screen.findByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Claude 顾问' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('当前团队已存在同名智能体「Claude 顾问」');
+    anchor.remove();
+  });
 });

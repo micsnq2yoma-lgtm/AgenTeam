@@ -1942,6 +1942,29 @@ async function routeAdminApi(
     }
     return result;
   }
+  if (route === 'employee/rename') {
+    const { handleEmployeeRename } = await import('./employees/admin-handlers');
+    const result = await handleEmployeeRename(
+      payload as { employeeId?: string; id?: string; name?: string },
+    );
+    if (result.success) {
+      const activeSessionId = typeof result.sessionId === 'string'
+        ? result.sessionId
+        : undefined;
+      const employee = result.employee as { name?: unknown } | undefined;
+      if (activeSessionId) {
+        const meta = getSessionMetadata(activeSessionId);
+        const title = meta?.title
+          ?? (typeof employee?.name === 'string' ? employee.name : undefined);
+        await notifySessionMetadataChanged({
+          sessionId: activeSessionId,
+          ...(meta?.agentDir ? { agentDir: meta.agentDir } : {}),
+          ...(title ? { title } : {}),
+        });
+      }
+    }
+    return result;
+  }
 
   // Session Inbox (PRD 0.2.18) — `agenteam session send`
   if (route === 'session/list') {
@@ -4470,6 +4493,31 @@ async function main() {
             updates.title = payload.title.slice(0, 100);
           if (payload.titleSource !== undefined)
             updates.titleSource = payload.titleSource;
+
+          if (
+            typeof updates.title === 'string'
+            && (payload.titleSource === 'user' || (payload.titleSource === undefined && existingMeta.titleSource === 'user'))
+          ) {
+            const {
+              assertUniqueEmployeeNameForSessionRename,
+              DuplicateEmployeeNameError,
+            } = await import('./employees/employee-store');
+            try {
+              assertUniqueEmployeeNameForSessionRename(sessionId, updates.title);
+            } catch (dupError) {
+              if (dupError instanceof DuplicateEmployeeNameError) {
+                return jsonResponse(
+                  {
+                    success: false,
+                    code: dupError.code,
+                    error: dupError.message,
+                  },
+                  409,
+                );
+              }
+              throw dupError;
+            }
+          }
           if (payload.favorite !== undefined) {
             // Convert false → undefined so the on-disk shape stays minimal
             // (the JSON serializer drops undefined keys).
@@ -4591,7 +4639,7 @@ async function main() {
         if (payload.title !== undefined && updated.titleSource === 'user') {
           try {
             const { syncEmployeeNameForSession } = await import('./employees/employee-store');
-            syncEmployeeNameForSession(sessionId, updated.title);
+            syncEmployeeNameForSession(sessionId, updated.title, { mode: 'user' });
           } catch (syncError) {
             console.warn('[PATCH /sessions] Failed to sync employee name for renamed session:', syncError);
           }

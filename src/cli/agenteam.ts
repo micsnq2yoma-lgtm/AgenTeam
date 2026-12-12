@@ -3615,7 +3615,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'model/list', 'model/add', 'model/remove', 'model/set-key', 'model/set-default', 'model/verify',
   'agent/list', 'agent/create', 'agent/current', 'agent/show', 'agent/enable', 'agent/disable', 'agent/archive', 'agent/unarchive',
   'team/list', 'team/show',
-  'employee/list', 'employee/show', 'employee/hire', 'employee/send', 'employee/reset',
+  'employee/list', 'employee/show', 'employee/hire', 'employee/send', 'employee/reset', 'employee/rename',
   'agent/set', 'agent/channel/list', 'agent/channel/add', 'agent/channel/remove', 'agent/runtime-status',
   'runtime/list', 'runtime/describe', 'runtime/diagnose', 'diagnose/runtime',
   'cron/list', 'cron/add', 'cron/start', 'cron/run-now', 'cron/stop', 'cron/remove', 'cron/update', 'cron/runs',
@@ -5162,6 +5162,31 @@ export function buildRequestBody(
         'employeeId',
       );
       return { employeeId };
+    }
+    if (action === 'rename') {
+      const employeeId = requirePositional(
+        rest[0] ?? (flags.employeeId as string | undefined) ?? (flags.id as string | undefined),
+        'employeeId',
+        'employee rename',
+        'employeeId',
+      );
+      const name = typeof flags.name === 'string'
+        ? flags.name.trim()
+        : typeof rest[1] === 'string'
+          ? rest[1].trim()
+          : '';
+      if (!name) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'NAME_REQUIRED',
+            error: 'employee rename requires --name <name>.',
+            suggestedCommand: 'agenteam employee rename --help',
+          },
+          3,
+        );
+      }
+      return { employeeId, name };
     }
     return {};
   }

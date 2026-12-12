@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   updateSessionMetadata: vi.fn(),
   cancellableFetch: vi.fn(),
   syncEmployeeNameForSession: vi.fn(),
+  assertUniqueEmployeeNameForSessionRename: vi.fn(),
 }));
 
 vi.mock('../SessionStore', () => ({
@@ -18,9 +19,14 @@ vi.mock('../utils/cancellation', () => ({
   cancellableFetch: mocks.cancellableFetch,
 }));
 
-vi.mock('../employees/employee-store', () => ({
-  syncEmployeeNameForSession: mocks.syncEmployeeNameForSession,
-}));
+vi.mock('../employees/employee-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../employees/employee-store')>();
+  return {
+    ...actual,
+    syncEmployeeNameForSession: mocks.syncEmployeeNameForSession,
+    assertUniqueEmployeeNameForSessionRename: mocks.assertUniqueEmployeeNameForSessionRename,
+  };
+});
 
 import { handleAdminSessionUpdate, type AdminSessionUpdateDeps } from './update-admin-handler';
 

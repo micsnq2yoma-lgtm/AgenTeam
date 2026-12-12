@@ -1,7 +1,11 @@
 import type { AgentConfig } from '../../shared/types/agent';
 import type { RuntimeType } from '../../shared/types/runtime';
 import { getSessionMetadata, updateSessionMetadata } from '../SessionStore';
-import { syncEmployeeNameForSession } from '../employees/employee-store';
+import {
+  assertUniqueEmployeeNameForSessionRename,
+  DuplicateEmployeeNameError,
+  syncEmployeeNameForSession,
+} from '../employees/employee-store';
 import type { SessionMetadata } from '../types/session';
 import { cancellableFetch } from '../utils/cancellation';
 import { managementRequestHeaders } from '../utils/management-api-client';
@@ -302,6 +306,23 @@ export async function handleAdminSessionUpdate(
     }
 
     const expectedConfigSnapshotAt = existingMeta.configSnapshotAt;
+    if (title !== undefined) {
+      try {
+        assertUniqueEmployeeNameForSessionRename(sessionId, title);
+      } catch (dupError) {
+        if (dupError instanceof DuplicateEmployeeNameError) {
+          return {
+            status: 409,
+            response: {
+              success: false,
+              code: dupError.code,
+              error: dupError.message,
+            },
+          };
+        }
+        throw dupError;
+      }
+    }
     updated = await updateSessionMetadata(
       sessionId,
       updates,
