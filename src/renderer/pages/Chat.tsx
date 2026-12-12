@@ -8525,27 +8525,42 @@ export default function Chat({
           task={cronDetailTask}
           onClose={() => setCronDetailTask(null)}
           onDelete={async (taskId) => {
-                  const { deleteCronTask } = await import(
-                    '@/api/cronTaskClient'
-                  );
-            await deleteCronTask(taskId);
-            setCronDetailTask(null);
-            toastRef.current?.success(t('shell.toasts.taskDeleted'));
+            try {
+              const { deleteCronTask } = await import(
+                '@/api/cronTaskClient'
+              );
+              await deleteCronTask(taskId);
+              setCronDetailTask(null);
+              toastRef.current?.success(t('shell.toasts.taskDeleted'));
+            } catch (err) {
+              const { extractErrorMessage } = await import('@/components/task-center/errors');
+              toastRef.current?.error(extractErrorMessage(err));
+            }
           }}
           onResume={async (taskId) => {
-            await startCronTaskIpc(taskId);
-            const { getCronTask } = await import('@/api/cronTaskClient');
-            const updated = await getCronTask(taskId);
-            setCronDetailTask(updated);
-            toastRef.current?.success(t('shell.toasts.taskResumed'));
+            try {
+              await startCronTaskIpc(taskId);
+              const { getCronTask } = await import('@/api/cronTaskClient');
+              const updated = await getCronTask(taskId);
+              setCronDetailTask(updated);
+              toastRef.current?.success(t('shell.toasts.taskResumed'));
+            } catch (err) {
+              const { extractErrorMessage } = await import('@/components/task-center/errors');
+              toastRef.current?.error(extractErrorMessage(err));
+            }
           }}
           onStop={async (taskId) => {
-            const { stopCronTask } = await import('@/api/cronTaskClient');
-            await stopCronTask(taskId);
-            const { getCronTask } = await import('@/api/cronTaskClient');
-            const updated = await getCronTask(taskId);
-            setCronDetailTask(updated);
-            toastRef.current?.success(t('shell.toasts.taskStopped'));
+            try {
+              const { stopCronTask } = await import('@/api/cronTaskClient');
+              await stopCronTask(taskId);
+              const { getCronTask } = await import('@/api/cronTaskClient');
+              const updated = await getCronTask(taskId);
+              setCronDetailTask(updated);
+              toastRef.current?.success(t('shell.toasts.taskStopped'));
+            } catch (err) {
+              const { extractErrorMessage } = await import('@/components/task-center/errors');
+              toastRef.current?.error(extractErrorMessage(err));
+            }
           }}
           onOpenSession={(id) =>
             handleSelectSession(id, '', 'task_run_history')

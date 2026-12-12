@@ -276,7 +276,7 @@ export function TaskListPanel({
         await fn();
         // SSE will trigger a reload and refresh the list in-place.
       } catch (e) {
-        toastRef.current.error(t('tasks.actionFailed', { action: label, message: String(e) }));
+        toastRef.current.error(t('tasks.actionFailed', { action: label, message: extractErrorMessage(e) }));
       } finally {
         setPendingIds((prev) => {
           const next = new Set(prev);

@@ -85,7 +85,13 @@ pub async fn cmd_start_cron_task(
 ) -> Result<CronTask, String> {
     let manager = get_cron_task_manager();
     get_ordinary_cron_task(manager, &task_id).await?;
-    let task = manager.start_task(&task_id).await?;
+    let task = manager
+        .start_task_with_origin(
+            &task_id,
+            crate::task::TransitionActor::User,
+            Some(crate::task::TransitionSource::Ui),
+        )
+        .await?;
 
     ulog_info!(
         "[CronTask] Started cron task {} for workspace {}",
