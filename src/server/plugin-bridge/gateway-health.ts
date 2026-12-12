@@ -132,11 +132,15 @@ export function buildFunctionalHealth(input: GatewayHealthInput): GatewayHealthR
 
   const status = input.gatewayStatus;
   if (status?.running === false) {
+    const lastError = typeof status.lastError === 'string' && status.lastError.trim().length > 0
+      ? status.lastError.trim()
+      : undefined;
     return {
       status: 503,
       body: {
         state: 'unfunctional',
         reason: 'gateway-stopped',
+        ...(lastError ? { error: lastError } : {}),
       },
     };
   }

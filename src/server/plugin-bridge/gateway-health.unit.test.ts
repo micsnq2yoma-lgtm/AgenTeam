@@ -85,7 +85,7 @@ describe('plugin bridge gateway health', () => {
     });
   });
 
-  it('reports stopped plugin gateway status as unfunctional', () => {
+  it('reports stopped plugin gateway status as unfunctional and forwards lastError when present', () => {
     expect(buildFunctionalHealth({
       ...baseInput,
       gatewayStatus: { running: false },
@@ -94,6 +94,18 @@ describe('plugin bridge gateway health', () => {
       body: {
         state: 'unfunctional',
         reason: 'gateway-stopped',
+      },
+    });
+
+    expect(buildFunctionalHealth({
+      ...baseInput,
+      gatewayStatus: { running: false, lastError: 'socket closed' },
+    })).toMatchObject({
+      status: 503,
+      body: {
+        state: 'unfunctional',
+        reason: 'gateway-stopped',
+        error: 'socket closed',
       },
     });
   });
