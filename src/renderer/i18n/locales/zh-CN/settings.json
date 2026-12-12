@@ -337,7 +337,8 @@
       "login": "登录",
       "ready": "已就绪",
       "unavailable": "模型列表不可用",
-      "refresh": "刷新状态"
+      "refresh": "刷新状态",
+      "settingsTitle": "Antigravity CLI 设置"
     },
     "verifyPending": "待验证",
     "reverify": "重新验证",

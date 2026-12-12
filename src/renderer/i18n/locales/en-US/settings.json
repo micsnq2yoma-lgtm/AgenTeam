@@ -337,7 +337,8 @@
       "login": "Sign in",
       "ready": "Ready",
       "unavailable": "Model list unavailable",
-      "refresh": "Refresh status"
+      "refresh": "Refresh status",
+      "settingsTitle": "Antigravity CLI Settings"
     },
     "verifyPending": "Pending verification",
     "reverify": "Verify again",

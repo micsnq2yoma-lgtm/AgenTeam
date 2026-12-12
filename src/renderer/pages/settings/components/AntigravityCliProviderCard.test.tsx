@@ -86,4 +86,21 @@ describe('AntigravityCliProviderCard', () => {
     fireEvent.click(screen.getByRole('button', { name: '刷新状态' }));
     expect(onRefresh).toHaveBeenCalledOnce();
   });
+
+  it('renders settings gear button when onOpenSettings is provided', () => {
+    const onOpenSettings = vi.fn();
+    render(
+      <AntigravityCliProviderCard
+        catalog={{
+          readiness: 'ready',
+          version: '1.2.0',
+          models: [{ value: 'gemini-4-neon', displayName: 'Gemini 4 Neon' }],
+        }}
+        onRefresh={vi.fn()}
+        onOpenSettings={onOpenSettings}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity CLI 设置' }));
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+  });
 });

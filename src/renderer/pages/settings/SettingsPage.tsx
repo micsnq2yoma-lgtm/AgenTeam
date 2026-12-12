@@ -107,6 +107,7 @@ import {
 import { useConfig } from '@/hooks/useConfig';
 import { SubscriptionProviderInfo } from './components/SubscriptionProviderInfo';
 import { AntigravityCliProviderCard } from './components/AntigravityCliProviderCard';
+import { AntigravityCliSettingsDialog } from './components/AntigravityCliSettingsDialog';
 import { OrgLlmProviderCard } from './components/OrgLlmProviderCard';
 import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
 import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
@@ -438,6 +439,7 @@ export default function Settings({
   const managedCodexBusyRef = useRef<typeof managedCodexBusy>(null);
   managedCodexBusyRef.current = managedCodexBusy;
   const [managedCodexDetailsOpen, setManagedCodexDetailsOpen] = useState(false);
+  const [antigravitySettingsOpen, setAntigravitySettingsOpen] = useState(false);
   const [managedCodexLoginDialogOpen, setManagedCodexLoginDialogOpen] =
     useState(false);
   const [managedCodexLoginState, setManagedCodexLoginState] =
@@ -1134,6 +1136,10 @@ export default function Settings({
       setManagedCodexDetailsOpen(false);
       return true;
     }
+    if (antigravitySettingsOpen) {
+      setAntigravitySettingsOpen(false);
+      return true;
+    }
     if (editingProvider) {
       setEditingProvider(null);
       return true;
@@ -1187,6 +1193,7 @@ export default function Settings({
         subscriptionLoginDialogOpen ||
         managedCodexLoginDialogOpen ||
         managedCodexDetailsOpen ||
+        antigravitySettingsOpen ||
         editingProvider ||
         showProviderOrderDialog ||
         showProxyScopeDialog ||
@@ -4778,6 +4785,7 @@ export default function Settings({
                         error: antigravityCliCatalog.error,
                       }}
                       onRefresh={antigravityCliCatalog.refresh}
+                      onOpenSettings={() => setAntigravitySettingsOpen(true)}
                     />
                     {subscriptionProviders.map((provider) =>
                       provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
@@ -8594,6 +8602,21 @@ export default function Settings({
       )}
 
       {renderManagedCodexDetailsDialog()}
+      {antigravitySettingsOpen && (
+        <AntigravityCliSettingsDialog
+          catalog={{
+            readiness: antigravityCliCatalog.readiness,
+            models: antigravityCliCatalog.models,
+            version: antigravityCliCatalog.version,
+            loading: antigravityCliCatalog.loading,
+            error: antigravityCliCatalog.error,
+          }}
+          config={config}
+          updateConfig={updateConfig}
+          onRefresh={antigravityCliCatalog.refresh}
+          onClose={() => setAntigravitySettingsOpen(false)}
+        />
+      )}
       {renderManagedCodexLoginDialog()}
       {renderSubscriptionLoginDialog()}
 
