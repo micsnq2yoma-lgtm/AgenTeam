@@ -19,6 +19,8 @@ vi.mock('@/context/ImagePreviewContext', () => ({
 
 vi.mock('@/context/TabContext', () => ({
   useTabStateOptional: () => null,
+  useTabCoreStateOptional: () => null,
+  useTabStreamingStore: () => null,
   useTabApiOptional: () => null,
 }));
 
