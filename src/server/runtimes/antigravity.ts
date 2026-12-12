@@ -110,6 +110,74 @@ export class AntigravityModelQueryError extends Error {
   }
 }
 
+const ANTIGRAVITY_RETIRED_PLACEHOLDERS = new Set(["model_placeholder_m533"]);
+const ANTIGRAVITY_PLACEHOLDER_RE = /^model_placeholder_/i;
+const ANTIGRAVITY_PREFERRED_FALLBACK_FAMILY = "gemini-4-neon";
+
+/**
+ * Pick the effective model ID to apply when an Antigravity ACP session opens.
+ *
+ * Prevents an empty `(default)` model or a retired placeholder (such as
+ * `MODEL_PLACEHOLDER_M533`) from staying active on a newly opened or resumed
+ * ACP session when valid models exist in the live session catalog.
+ */
+export function resolveAntigravityStartModel(
+  requestedModel: string | undefined,
+  catalog: {
+    defaultModel?: string;
+    availableModels?: readonly string[];
+    configFamilies?: readonly string[];
+  },
+): string | undefined {
+  const families = (catalog.configFamilies ?? []).filter((m) => m.trim().length > 0);
+  const available = (catalog.availableModels ?? []).filter((m) => m.trim().length > 0);
+  const pool = families.length > 0 ? families : available;
+  const knownLower = new Set(
+    [...families, ...available].map((id) => splitAntigravityModelSlug(id).familyId.toLowerCase()),
+  );
+  const exactLower = new Set([...families, ...available].map((id) => id.toLowerCase()));
+
+  const isRetiredOrStalePlaceholder = (id: string | undefined): boolean => {
+    const trimmed = id?.trim();
+    if (!trimmed) return false;
+    const lower = trimmed.toLowerCase();
+    if (ANTIGRAVITY_RETIRED_PLACEHOLDERS.has(lower)) return true;
+    if (!ANTIGRAVITY_PLACEHOLDER_RE.test(trimmed)) return false;
+    if (pool.length === 0) return false;
+    const familyLower = splitAntigravityModelSlug(trimmed).familyId.toLowerCase();
+    return !exactLower.has(lower) && !knownLower.has(familyLower);
+  };
+
+  const pickPreferredFromPool = (): string | undefined => {
+    if (pool.length === 0) return undefined;
+    const usable = pool.filter((id) => !ANTIGRAVITY_RETIRED_PLACEHOLDERS.has(id.toLowerCase()));
+    if (usable.length === 0) return undefined;
+    const preferred = usable.find(
+      (id) =>
+        splitAntigravityModelSlug(id).familyId.toLowerCase() ===
+        ANTIGRAVITY_PREFERRED_FALLBACK_FAMILY,
+    );
+    if (preferred) return splitAntigravityModelSlug(preferred).familyId;
+    const firstNonPlaceholder = usable.find((id) => !ANTIGRAVITY_PLACEHOLDER_RE.test(id));
+    if (firstNonPlaceholder) return splitAntigravityModelSlug(firstNonPlaceholder).familyId;
+    return splitAntigravityModelSlug(usable[0]!).familyId;
+  };
+
+  const trimmedRequested = requestedModel?.trim();
+  if (trimmedRequested && !isRetiredOrStalePlaceholder(trimmedRequested)) {
+    return trimmedRequested;
+  }
+
+  // Requested model was omitted or retired. If the opened session's current
+  // default model is itself missing or a retired/stale placeholder, force-switch
+  // to a valid model from the live ACP catalog.
+  if (!catalog.defaultModel || isRetiredOrStalePlaceholder(catalog.defaultModel)) {
+    return pickPreferredFromPool();
+  }
+
+  return undefined;
+}
+
 async function executable(policy?: RuntimeEnvPolicy) {
   await ensureShellPath();
   const env = augmentedProcessEnv('antigravity', policy);
@@ -1603,8 +1671,13 @@ export class AntigravityRuntime implements AgentRuntime {
       s.defaultModel = s.getCurrentModel();
     s.captureDefaultThoughtLevel();
       phase = "session/config";
-      if (options.model) {
-        await this.applySessionModel(s, options.model, {
+      const effectiveStartModel = resolveAntigravityStartModel(options.model, {
+        defaultModel: s.defaultModel,
+        availableModels: (s.models?.availableModels ?? []).map((m) => m.modelId),
+        configFamilies: s.modelFamilies().map((o) => o.value),
+      });
+      if (effectiveStartModel) {
+        await this.applySessionModel(s, effectiveStartModel, {
           isResume: Boolean(options.resumeSessionId),
           explicitEffort: options.reasoningEffort,
         });
@@ -1615,7 +1688,7 @@ export class AntigravityRuntime implements AgentRuntime {
       emit({
         kind: "session_init",
         sessionId: s.sessionId,
-        model: s.selectedModel ?? s.getCurrentModel() ?? options.model ?? s.defaultModel ?? "",
+        model: s.selectedModel ?? s.getCurrentModel() ?? effectiveStartModel ?? options.model ?? s.defaultModel ?? "",
         tools: [],
         supportsImageInput: s.image,
       });
