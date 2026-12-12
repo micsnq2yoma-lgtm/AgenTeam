@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve as pathResolve } from 'node:path';
 import {
   buildPluginLoadHookResult,
+  inferTypeScriptModuleFormat,
   isTypeScriptModuleUrl,
   resolvePluginTypeScriptSpecifier,
   stripUrlSearchAndHash,
@@ -99,5 +101,59 @@ describe('plugin-bridge native TS loader hooks (tsx-free production)', () => {
       source: 'module.exports = 123;',
       shortCircuit: true,
     });
+  });
+
+  it('infers commonjs format for CJS .ts files when package is not type=module and keeps ESM .ts as module', () => {
+    const tsUrl = pathToFileURL(pathResolve('/tmp/non-existent-pkg/index.ts')).href;
+    const mtsUrl = pathToFileURL(pathResolve('/tmp/non-existent-pkg/index.mts')).href;
+    const ctsUrl = pathToFileURL(pathResolve('/tmp/non-existent-pkg/index.cts')).href;
+    expect(
+      inferTypeScriptModuleFormat(
+        tsUrl,
+        'const x: number = 1;\nmodule.exports = { x };\n',
+      ),
+    ).toBe('commonjs');
+    expect(
+      inferTypeScriptModuleFormat(
+        tsUrl,
+        'export const x: number = 1;\n',
+      ),
+    ).toBe('module');
+    expect(
+      inferTypeScriptModuleFormat(
+        mtsUrl,
+        'module.exports = { x: 1 };\n',
+      ),
+    ).toBe('module');
+    expect(
+      inferTypeScriptModuleFormat(
+        ctsUrl,
+        'export const x = 1;\n',
+      ),
+    ).toBe('commonjs');
+  });
+
+  it('wires every compat patch branch in plugin-bridge/index.ts through buildPluginLoadHookResult without calling next() first', () => {
+    const indexSrc = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    const hookStart = indexSrc.indexOf('registerHooks({');
+    const hookEnd = indexSrc.indexOf('\n});', hookStart);
+    expect(hookStart).toBeGreaterThan(-1);
+    expect(hookEnd).toBeGreaterThan(hookStart);
+    const hookBody = indexSrc.slice(hookStart, hookEnd);
+
+    // Every compat patch return in load() must route through buildPluginLoadHookResult.
+    const buildCalls = hookBody.match(/buildPluginLoadHookResult\(/g) ?? [];
+    expect(buildCalls.length).toBeGreaterThanOrEqual(5);
+
+    // load() must never assign `const original = next(url, context)` before patching,
+    // which previously threw ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING on .ts files.
+    const loadStart = hookBody.indexOf('load(url, context, next)');
+    expect(loadStart).toBeGreaterThan(-1);
+    const loadBody = hookBody.slice(loadStart);
+    expect(loadBody).not.toMatch(/const\s+original\s*=\s*next\(/);
+    // Only direct passthrough returns (`return next(url, context);`) may call next() in load().
+    const rawNextCalls = loadBody.match(/\bnext\(/g) ?? [];
+    const passthroughNextCalls = loadBody.match(/return\s+next\(url,\s*context\);/g) ?? [];
+    expect(rawNextCalls.length).toBe(passthroughNextCalls.length);
   });
 });

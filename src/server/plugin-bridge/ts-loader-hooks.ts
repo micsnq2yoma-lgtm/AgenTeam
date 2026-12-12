@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { dirname, resolve as pathResolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, parse as pathParse, resolve as pathResolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripTypeScriptTypes, type LoadFnOutput } from 'node:module';
 
@@ -7,6 +7,9 @@ const TS_EXTENSION_CANDIDATES = ['.ts', '.mts', '.cts'] as const;
 const TS_INDEX_CANDIDATES = ['index.ts', 'index.mts', 'index.cts'] as const;
 const TS_URL_RE = /\.[cm]?ts$/i;
 const CTS_URL_RE = /\.cts$/i;
+const MTS_URL_RE = /\.mts$/i;
+const ESM_SYNTAX_RE = /(?:^|\n)\s*(?:import\s+[\s\S]*?\s+from\s|import\s+['"]|export\s+(?:default|const|let|var|function|async\s+function|class|type|interface|\{|\*))/;
+const CJS_SYNTAX_RE = /\b(?:module\.exports\s*=|exports\.[\w$]+\s*=|require\s*\()/;
 
 /** Strip `?query` and `#hash` suffixes from a module URL or specifier. */
 export function stripUrlSearchAndHash(urlOrSpecifier: string): string {
@@ -78,6 +81,61 @@ export function transpilePluginTypeScript(source: string, url: string): string {
 }
 
 /**
+ * Walk up from a `.ts` file path to the nearest `package.json` and read its
+ * `"type"` field (`"module"` | `"commonjs"` | null).
+ */
+function readNearestPackageType(filePath: string): 'module' | 'commonjs' | null {
+  let current = dirname(filePath);
+  const { root } = pathParse(current);
+  while (true) {
+    const pkgPath = pathResolve(current, 'package.json');
+    if (existsSync(pkgPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { type?: unknown };
+        if (parsed.type === 'module' || parsed.type === 'commonjs') {
+          return parsed.type;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    }
+    if (current === root) return null;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+/**
+ * Infer Node's module format for a plugin `.ts`/`.mts`/`.cts` module.
+ *
+ * - `.cts` -> `'commonjs'`
+ * - `.mts` -> `'module'`
+ * - `.ts` -> `'module'` by default (standard OpenClaw TS plugin convention),
+ *   unless the nearest `package.json` is not `"type": "module"` and the file
+ *   uses CommonJS syntax without ESM `import`/`export` syntax.
+ */
+export function inferTypeScriptModuleFormat(
+  cleanUrl: string,
+  source: string,
+): 'module' | 'commonjs' {
+  if (CTS_URL_RE.test(cleanUrl)) return 'commonjs';
+  if (MTS_URL_RE.test(cleanUrl)) return 'module';
+  if (cleanUrl.startsWith('file://')) {
+    try {
+      const pkgType = readNearestPackageType(fileURLToPath(cleanUrl));
+      if (pkgType !== 'module' && CJS_SYNTAX_RE.test(source) && !ESM_SYNTAX_RE.test(source)) {
+        return 'commonjs';
+      }
+    } catch {
+      // Fall back to 'module' when URL cannot be mapped to a local path.
+    }
+  }
+  return 'module';
+}
+
+/**
  * Build a `module.registerHooks` `load` result for a plugin source file.
  *
  * CRITICAL (Node v24): Never delegate `.ts`/`.mts`/`.cts` files under
@@ -95,7 +153,7 @@ export function buildPluginLoadHookResult<TContext>(
   const cleanUrl = stripUrlSearchAndHash(url);
   if (TS_URL_RE.test(cleanUrl)) {
     return {
-      format: CTS_URL_RE.test(cleanUrl) ? 'commonjs' : 'module',
+      format: inferTypeScriptModuleFormat(cleanUrl, source),
       source: transpilePluginTypeScript(source, cleanUrl),
       shortCircuit: true,
     };

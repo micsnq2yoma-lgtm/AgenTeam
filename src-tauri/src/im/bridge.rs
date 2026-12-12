@@ -66,6 +66,7 @@ struct BridgeSenderEntry {
 static BRIDGE_SENDERS: OnceLock<Mutex<HashMap<String, BridgeSenderEntry>>> = OnceLock::new();
 
 const MAX_BRIDGE_LIVENESS_FAILURES: u32 = 3;
+const MAX_BRIDGE_FUNCTIONAL_FAILURES: u32 = 3;
 const BRIDGE_INITIAL_HEALTH_CHECK_DELAY: Duration = Duration::from_secs(3);
 const BRIDGE_HEALTH_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const BRIDGE_HEALTH_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -82,19 +83,24 @@ enum BridgeLivenessObservation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BridgeFunctionalObservation {
     Stable,
-    Degraded,
+    Pending { failures: u32 },
+    Degraded { failures: u32 },
+    StillDegraded { failures: u32 },
     Recovered,
 }
 
 #[derive(Default)]
 struct BridgeHealthWatchdog {
     consecutive_liveness_failures: u32,
+    liveness_confirmed: bool,
+    consecutive_functional_failures: u32,
     functional_degraded: bool,
 }
 
 impl BridgeHealthWatchdog {
     fn observe_liveness(&mut self, healthy: bool) -> BridgeLivenessObservation {
         if healthy {
+            self.liveness_confirmed = true;
             let prior_failures = std::mem::take(&mut self.consecutive_liveness_failures);
             return if prior_failures > 0 {
                 BridgeLivenessObservation::Recovered { prior_failures }
@@ -111,16 +117,37 @@ impl BridgeHealthWatchdog {
     }
 
     fn observe_functional(&mut self, healthy: bool) -> BridgeFunctionalObservation {
-        match (self.functional_degraded, healthy) {
-            (false, false) => {
-                self.functional_degraded = true;
-                BridgeFunctionalObservation::Degraded
-            }
-            (true, true) => {
+        if healthy {
+            self.consecutive_functional_failures = 0;
+            return if self.functional_degraded {
                 self.functional_degraded = false;
                 BridgeFunctionalObservation::Recovered
-            }
-            _ => BridgeFunctionalObservation::Stable,
+            } else {
+                BridgeFunctionalObservation::Stable
+            };
+        }
+
+        // Ignore functional failures before the first liveness confirmation so
+        // cold-start races never trip a premature error.
+        if !self.liveness_confirmed {
+            return BridgeFunctionalObservation::Stable;
+        }
+
+        self.consecutive_functional_failures =
+            self.consecutive_functional_failures.saturating_add(1);
+        if self.functional_degraded {
+            return BridgeFunctionalObservation::StillDegraded {
+                failures: self.consecutive_functional_failures,
+            };
+        }
+        if self.consecutive_functional_failures >= MAX_BRIDGE_FUNCTIONAL_FAILURES {
+            self.functional_degraded = true;
+            return BridgeFunctionalObservation::Degraded {
+                failures: self.consecutive_functional_failures,
+            };
+        }
+        BridgeFunctionalObservation::Pending {
+            failures: self.consecutive_functional_failures,
         }
     }
 }
@@ -328,10 +355,11 @@ impl BridgeAdapter {
     }
 
     async fn report_functional_degraded(&self, detail: String) {
+        // Record functional degradation in memory and notify the UI so a
+        // crashed/stalled gateway never stays green, without persisting it as
+        // a terminal startup error or killing the live bridge process.
         if let Some(ref health) = self.health {
-            health.set_status(super::types::ImStatus::Error).await;
-            health.set_error(Some(detail)).await;
-            let _ = health.persist().await;
+            health.set_functional_degraded(detail).await;
         }
         if let Some(ref notifier) = self.status_notifier {
             notifier(super::types::ImStatus::Error);
@@ -340,10 +368,13 @@ impl BridgeAdapter {
 
     async fn report_functional_recovered(&self) {
         let recovered = self.startup_status();
-        if let Some(ref health) = self.health {
-            health.set_status(recovered.clone()).await;
-            health.set_error(None).await;
-            let _ = health.persist().await;
+        let should_notify = if let Some(ref health) = self.health {
+            health.clear_functional_degraded(recovered.clone()).await
+        } else {
+            true
+        };
+        if !should_notify {
+            return;
         }
         if let Some(ref notifier) = self.status_notifier {
             notifier(recovered);
@@ -883,29 +914,79 @@ impl ImAdapter for BridgeAdapter {
                             let status = response.status();
                             let body = response.json::<serde_json::Value>().await.ok();
                             let detail = format_functional_health_error(status, body.as_ref());
-                            let transitioned = watchdog.observe_functional(false) == BridgeFunctionalObservation::Degraded;
-                            if transitioned || last_functional_error.as_deref() != Some(detail.as_str()) {
-                                ulog_warn!(
-                                    "[bridge:{}] Functional health degraded: status={} detail={}",
-                                    self.plugin_id,
-                                    status,
-                                    detail,
-                                );
-                                last_functional_error = Some(detail.clone());
-                                self.report_functional_degraded(detail).await;
+                            match watchdog.observe_functional(false) {
+                                BridgeFunctionalObservation::Pending { failures } => {
+                                    ulog_warn!(
+                                        "[bridge:{}] Functional health check failed ({}/{}, debouncing): status={} detail={}",
+                                        self.plugin_id,
+                                        failures,
+                                        MAX_BRIDGE_FUNCTIONAL_FAILURES,
+                                        status,
+                                        detail,
+                                    );
+                                }
+                                BridgeFunctionalObservation::Degraded { failures } => {
+                                    ulog_warn!(
+                                        "[bridge:{}] Functional health degraded after {} consecutive failures: status={} detail={}",
+                                        self.plugin_id,
+                                        failures,
+                                        status,
+                                        detail,
+                                    );
+                                    last_functional_error = Some(detail.clone());
+                                    self.report_functional_degraded(detail).await;
+                                }
+                                BridgeFunctionalObservation::StillDegraded { .. } => {
+                                    if last_functional_error.as_deref() != Some(detail.as_str()) {
+                                        ulog_warn!(
+                                            "[bridge:{}] Functional health detail updated: status={} detail={}",
+                                            self.plugin_id,
+                                            status,
+                                            detail,
+                                        );
+                                        last_functional_error = Some(detail.clone());
+                                        self.report_functional_degraded(detail).await;
+                                    }
+                                }
+                                BridgeFunctionalObservation::Stable
+                                | BridgeFunctionalObservation::Recovered => {}
                             }
                         }
                         Err(error) => {
                             let detail = format!("Functional health probe failed: {}", error);
-                            let transitioned = watchdog.observe_functional(false) == BridgeFunctionalObservation::Degraded;
-                            if transitioned || last_functional_error.as_deref() != Some(detail.as_str()) {
-                                ulog_warn!(
-                                    "[bridge:{}] Functional health degraded: {}",
-                                    self.plugin_id,
-                                    error,
-                                );
-                                last_functional_error = Some(detail.clone());
-                                self.report_functional_degraded(detail).await;
+                            match watchdog.observe_functional(false) {
+                                BridgeFunctionalObservation::Pending { failures } => {
+                                    ulog_warn!(
+                                        "[bridge:{}] Functional health probe failed ({}/{}, debouncing): {}",
+                                        self.plugin_id,
+                                        failures,
+                                        MAX_BRIDGE_FUNCTIONAL_FAILURES,
+                                        error,
+                                    );
+                                }
+                                BridgeFunctionalObservation::Degraded { failures } => {
+                                    ulog_warn!(
+                                        "[bridge:{}] Functional health degraded after {} consecutive failures: {}",
+                                        self.plugin_id,
+                                        failures,
+                                        error,
+                                    );
+                                    last_functional_error = Some(detail.clone());
+                                    self.report_functional_degraded(detail).await;
+                                }
+                                BridgeFunctionalObservation::StillDegraded { .. } => {
+                                    if last_functional_error.as_deref() != Some(detail.as_str()) {
+                                        ulog_warn!(
+                                            "[bridge:{}] Functional health error updated: {}",
+                                            self.plugin_id,
+                                            error,
+                                        );
+                                        last_functional_error = Some(detail.clone());
+                                        self.report_functional_degraded(detail).await;
+                                    }
+                                }
+                                BridgeFunctionalObservation::Stable
+                                | BridgeFunctionalObservation::Recovered => {}
                             }
                         }
                     }
@@ -1676,6 +1757,20 @@ fn encode_url_component(input: &str) -> String {
     out
 }
 
+fn stop_hosted_bot_blocking(host_port: u16, bot_id: &str) {
+    if let Some(client) = crate::local_http::shared_blocking_client() {
+        let url = format!(
+            "http://127.0.0.1:{}/host/bots/{}",
+            host_port,
+            encode_url_component(bot_id)
+        );
+        let _ = client
+            .delete(&url)
+            .timeout(BRIDGE_HOST_STOP_BOT_TIMEOUT)
+            .send();
+    }
+}
+
 impl BridgeProcess {
     pub fn kill_sync(&mut self) -> Result<(), String> {
         match &mut self.kind {
@@ -1685,14 +1780,7 @@ impl BridgeProcess {
                 host,
                 bot_id,
             } => {
-                if let Some(client) = crate::local_http::shared_blocking_client() {
-                    let url = format!(
-                        "http://127.0.0.1:{}/host/bots/{}",
-                        host.host_port,
-                        encode_url_component(bot_id)
-                    );
-                    let _ = client.delete(&url).timeout(BRIDGE_HOST_STOP_BOT_TIMEOUT).send();
-                }
+                stop_hosted_bot_blocking(host.host_port, bot_id);
                 if let Some(mut child) = host.remove_bot_and_take_child_if_empty(bot_id) {
                     {
                         let mut hosts = shared_plugin_hosts()
@@ -1713,10 +1801,38 @@ impl BridgeProcess {
     }
 
     pub async fn kill(&mut self) -> Result<(), String> {
-        // Use spawn_blocking to avoid blocking the tokio runtime
-        // We take ownership issues here, so just do sync kill inline
-        // since kill + wait are fast operations on an already-killed process.
-        self.kill_sync()
+        match &mut self.kind {
+            BridgeProcessKind::Standalone(child) => kill_child_tree(child),
+            BridgeProcessKind::Hosted {
+                host_key,
+                host,
+                bot_id,
+            } => {
+                let host_port = host.host_port;
+                let bot_id_owned = bot_id.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    stop_hosted_bot_blocking(host_port, &bot_id_owned);
+                })
+                .await;
+                if let Some(mut child) = host.remove_bot_and_take_child_if_empty(bot_id) {
+                    {
+                        let mut hosts = shared_plugin_hosts()
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if hosts
+                            .get(host_key)
+                            .is_some_and(|entry| StdArc::ptr_eq(entry, host))
+                        {
+                            hosts.remove(host_key);
+                        }
+                    }
+                    return tokio::task::spawn_blocking(move || kill_child_tree(&mut child))
+                        .await
+                        .map_err(|err| format!("bridge shutdown task panicked: {err}"))?;
+                }
+                Ok(())
+            }
+        }
     }
 }
 
@@ -1934,14 +2050,26 @@ mod tests {
     #[test]
     fn functional_degradation_never_advances_the_process_watchdog() {
         let mut watchdog = BridgeHealthWatchdog::default();
+        assert_eq!(
+            watchdog.observe_liveness(true),
+            BridgeLivenessObservation::Healthy,
+        );
 
         assert_eq!(
             watchdog.observe_functional(false),
-            BridgeFunctionalObservation::Degraded,
+            BridgeFunctionalObservation::Pending { failures: 1 },
         );
         assert_eq!(
             watchdog.observe_functional(false),
-            BridgeFunctionalObservation::Stable,
+            BridgeFunctionalObservation::Pending { failures: 2 },
+        );
+        assert_eq!(
+            watchdog.observe_functional(false),
+            BridgeFunctionalObservation::Degraded { failures: 3 },
+        );
+        assert_eq!(
+            watchdog.observe_functional(false),
+            BridgeFunctionalObservation::StillDegraded { failures: 4 },
         );
         assert_eq!(watchdog.consecutive_liveness_failures, 0);
         assert_eq!(
@@ -1951,6 +2079,42 @@ mod tests {
         assert_eq!(
             watchdog.observe_functional(true),
             BridgeFunctionalObservation::Recovered,
+        );
+    }
+
+    #[test]
+    fn single_functional_failure_is_debounced_and_resets_on_healthy_probe() {
+        let mut watchdog = BridgeHealthWatchdog::default();
+
+        // Before liveness is confirmed, functional failures are ignored.
+        assert_eq!(
+            watchdog.observe_functional(false),
+            BridgeFunctionalObservation::Stable,
+        );
+
+        assert_eq!(
+            watchdog.observe_liveness(true),
+            BridgeLivenessObservation::Healthy,
+        );
+
+        // 1st and 2nd consecutive 503 samples must stay Pending (no Error yet).
+        assert_eq!(
+            watchdog.observe_functional(false),
+            BridgeFunctionalObservation::Pending { failures: 1 },
+        );
+        assert_eq!(
+            watchdog.observe_functional(false),
+            BridgeFunctionalObservation::Pending { failures: 2 },
+        );
+
+        // A single healthy sample clears the counter without emitting Recovered.
+        assert_eq!(
+            watchdog.observe_functional(true),
+            BridgeFunctionalObservation::Stable,
+        );
+        assert_eq!(
+            watchdog.observe_functional(false),
+            BridgeFunctionalObservation::Pending { failures: 1 },
         );
     }
 
@@ -1995,10 +2159,12 @@ mod tests {
     #[tokio::test]
     async fn bridge_adapter_functional_degradation_updates_health_to_error_and_recovers() {
         let temp = tempfile::tempdir().unwrap();
+        let state_path = temp.path().join("state.json");
         let health = StdArc::new(super::super::health::HealthManager::new(
-            temp.path().join("state.json"),
+            state_path.clone(),
         ));
         health.set_status(super::super::types::ImStatus::Online).await;
+        health.persist().await.unwrap();
 
         let notified = StdArc::new(StdMutex::new(Vec::<super::super::types::ImStatus>::new()));
         let notified_clone = StdArc::clone(&notified);
@@ -2011,20 +2177,55 @@ mod tests {
             }),
         );
 
+        // Single failure below debounce threshold leaves health untouched.
+        let mut watchdog = BridgeHealthWatchdog::default();
+        watchdog.observe_liveness(true);
+        assert_eq!(
+            watchdog.observe_functional(false),
+            BridgeFunctionalObservation::Pending { failures: 1 },
+        );
+        assert_eq!(
+            health.get_state().await.status,
+            super::super::types::ImStatus::Online
+        );
+
+        // Reaching threshold marks functional degradation in memory without
+        // persisting a terminal error to disk.
+        assert_eq!(
+            watchdog.observe_functional(false),
+            BridgeFunctionalObservation::Pending { failures: 2 },
+        );
+        assert_eq!(
+            watchdog.observe_functional(false),
+            BridgeFunctionalObservation::Degraded { failures: 3 },
+        );
         adapter
             .report_functional_degraded("Gateway error: monitor crashed".to_string())
             .await;
         let degraded = health.get_state().await;
         assert_eq!(degraded.status, super::super::types::ImStatus::Error);
         assert_eq!(
+            degraded.error_kind,
+            Some(super::super::types::ImErrorKind::FunctionalDegradation)
+        );
+        assert_eq!(
             degraded.error_message.as_deref(),
             Some("Gateway error: monitor crashed")
         );
+        let persisted: super::super::types::ImHealthState =
+            serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+        assert_eq!(persisted.status, super::super::types::ImStatus::Online);
 
+        // Immediate recovery clears degradation and restores Online.
+        assert_eq!(
+            watchdog.observe_functional(true),
+            BridgeFunctionalObservation::Recovered,
+        );
         adapter.report_functional_recovered().await;
         let recovered = health.get_state().await;
         assert_eq!(recovered.status, super::super::types::ImStatus::Online);
         assert_eq!(recovered.error_message, None);
+        assert_eq!(recovered.error_kind, None);
         assert_eq!(
             *notified.lock().unwrap(),
             vec![
@@ -2400,7 +2601,7 @@ pub async fn spawn_plugin_bridge<R: tauri::Runtime>(
                 },
                 port,
             };
-            let _ = failed_handle.kill_sync();
+            let _ = failed_handle.kill().await;
             return Err("Bridge worker did not become healthy within 15s".to_string());
         }
 

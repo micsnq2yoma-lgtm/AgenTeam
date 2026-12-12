@@ -120,3 +120,176 @@ test('plugin-bridge native TS hooks load static and dynamic .ts imports under no
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('shared plugin-bridge host stop -> start cleanly terminates real worker_threads and reuses the same port', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'agenteam-host-restart-'));
+  try {
+    const workerScriptPath = join(scratch, 'bridge-worker.mjs');
+    writeFileSync(
+      workerScriptPath,
+      [
+        "import { createServer } from 'node:http';",
+        'const args = process.argv.slice(2);',
+        "const portIdx = args.indexOf('--port');",
+        'const port = Number(args[portIdx + 1]);',
+        "const botIdIdx = args.indexOf('--bot-id');",
+        'const botId = args[botIdIdx + 1];',
+        "const cfg = JSON.parse(process.env.BRIDGE_PLUGIN_CONFIG || '{}');",
+        'const server = createServer((req, res) => {',
+        "  if (req.method === 'GET' && req.url === '/health') {",
+        "    res.writeHead(200, { 'Content-Type': 'application/json' });",
+        '    res.end(JSON.stringify({ ok: true, botId, generation: cfg.generation }));',
+        '    return;',
+        '  }',
+        "  if (req.method === 'POST' && req.url === '/stop') {",
+        "    res.writeHead(200, { 'Content-Type': 'application/json' });",
+        "    res.end(JSON.stringify({ ok: true }));",
+        '    server.close(() => process.exit(0));',
+        '    return;',
+        '  }',
+        '  res.writeHead(404);',
+        '  res.end();',
+        '});',
+        "server.listen(port, '127.0.0.1');",
+      ].join('\n'),
+    );
+
+    const hostModeUrl = pathToFileURL(join(repoRoot, 'src', 'server', 'plugin-bridge', 'host-mode.ts')).href;
+    const hooksUrl = pathToFileURL(join(repoRoot, 'src', 'server', 'plugin-bridge', 'ts-loader-hooks.ts')).href;
+    const workerScriptUrl = pathToFileURL(workerScriptPath).href;
+
+    const harnessScript = `
+      import assert from 'node:assert/strict';
+      import { readFileSync } from 'node:fs';
+      import { createServer as createNetServer } from 'node:net';
+      import { registerHooks } from 'node:module';
+      import { fileURLToPath } from 'node:url';
+      import { resolvePluginTypeScriptSpecifier } from ${JSON.stringify(hooksUrl)};
+
+      registerHooks({
+        resolve(specifier, context, next) {
+          try {
+            return next(specifier, context);
+          } catch (err) {
+            const resolved = resolvePluginTypeScriptSpecifier(specifier, context.parentURL);
+            if (resolved) return { url: resolved, shortCircuit: true };
+            throw err;
+          }
+        },
+        load(url, context, next) {
+          if (url.startsWith('file://') && url.endsWith('.json')) {
+            return {
+              format: 'json',
+              source: readFileSync(fileURLToPath(url), 'utf8'),
+              shortCircuit: true,
+            };
+          }
+          return next(url, context);
+        },
+      });
+
+      const { startPluginBridgeHostServer } = await import(${JSON.stringify(hostModeUrl)});
+
+      async function reserveFreePort() {
+        return await new Promise((resolvePort, reject) => {
+          const srv = createNetServer();
+          srv.once('error', reject);
+          srv.listen(0, '127.0.0.1', () => {
+            const addr = srv.address();
+            const port = typeof addr === 'object' && addr ? addr.port : 0;
+            srv.close(() => resolvePort(port));
+          });
+        });
+      }
+
+      async function waitForHealth(port, expectedGeneration) {
+        const deadline = Date.now() + 8000;
+        let lastErr = '';
+        while (Date.now() < deadline) {
+          try {
+            const res = await fetch('http://127.0.0.1:' + port + '/health');
+            if (res.ok) {
+              const body = await res.json();
+              if (body.generation === expectedGeneration) return body;
+              lastErr = 'unexpected generation ' + body.generation;
+            }
+          } catch (err) {
+            lastErr = err instanceof Error ? err.message : String(err);
+          }
+          await new Promise((r) => setTimeout(r, 80));
+        }
+        throw new Error('worker did not become healthy: ' + lastErr);
+      }
+
+      const botPort = await reserveFreePort();
+      const host = await startPluginBridgeHostServer({
+        hostPort: 0,
+        pluginDir: ${JSON.stringify(scratch)},
+        workerScriptUrl: ${JSON.stringify(workerScriptUrl)},
+      });
+      try {
+        const baseUrl = 'http://127.0.0.1:' + host.port;
+        const start1 = await fetch(baseUrl + '/host/bots', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            botId: 'wx-restart-1',
+            port: botPort,
+            rustPort: 31000,
+            pluginDir: ${JSON.stringify(scratch)},
+            configJson: JSON.stringify({ generation: 1 }),
+            stateDir: ${JSON.stringify(scratch)},
+            configPath: ${JSON.stringify(join(scratch, 'openclaw.json'))},
+            oauthDir: ${JSON.stringify(scratch)},
+          }),
+        });
+        assert.equal(start1.status, 200);
+        const h1 = await waitForHealth(botPort, 1);
+        assert.equal(h1.botId, 'wx-restart-1');
+
+        // Stop bot via DELETE and verify worker exits + port is released.
+        const stopRes = await fetch(baseUrl + '/host/bots/wx-restart-1', { method: 'DELETE' });
+        assert.equal(stopRes.status, 200);
+        const stopBody = await stopRes.json();
+        assert.equal(stopBody.removed, true);
+        assert.equal(stopBody.remainingBots, 0);
+        assert.deepEqual(host.activeBotIds(), []);
+
+        // Immediately restart on the EXACT same port to prove no lingering worker holds it.
+        const start2 = await fetch(baseUrl + '/host/bots', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            botId: 'wx-restart-1',
+            port: botPort,
+            rustPort: 31000,
+            pluginDir: ${JSON.stringify(scratch)},
+            configJson: JSON.stringify({ generation: 2 }),
+            stateDir: ${JSON.stringify(scratch)},
+            configPath: ${JSON.stringify(join(scratch, 'openclaw.json'))},
+            oauthDir: ${JSON.stringify(scratch)},
+          }),
+        });
+        assert.equal(start2.status, 200);
+        const h2 = await waitForHealth(botPort, 2);
+        assert.equal(h2.generation, 2);
+        assert.deepEqual(host.activeBotIds(), ['wx-restart-1']);
+        console.log('HOST_RESTART_OK');
+      } finally {
+        await host.close();
+      }
+    `;
+
+    const harnessPath = join(scratch, 'harness.mjs');
+    writeFileSync(harnessPath, harnessScript);
+    const res = spawnSync(
+      process.execPath,
+      [harnessPath],
+      { encoding: 'utf8', timeout: 20000 },
+    );
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.match(res.stdout, /HOST_RESTART_OK/);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});

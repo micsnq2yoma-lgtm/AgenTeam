@@ -1472,7 +1472,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
             ulog_error!("[im] {}", err_msg);
             // Clean up bridge process if it was spawned (OpenClaw only)
             if let Some(mut bp) = bridge_process_handle.take() {
-                match bp.kill_sync() {
+                match bp.kill().await {
                     Ok(()) => bridge::unregister_bridge_sender(&bot_id).await,
                     Err(kill_error) => {
                         ulog_error!(
@@ -1490,8 +1490,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
             // ONLY when verify_connection succeeds; on any failure it MUST be
             // None so the renderer falls back to platform label.
             health.set_bot_username(None).await;
-            health.set_status(ImStatus::Error).await;
-            health.set_error(Some(err_msg.clone())).await;
+            health.set_process_error(err_msg.clone()).await;
             let _ = health.persist().await;
             return Err(err_msg);
         }
@@ -1584,8 +1583,9 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     _ = async { while !poll_handle_watcher.is_finished() { tokio::time::sleep(Duration::from_secs(2)).await; } } => {
                         // poll_handle finished without shutdown signal — bridge/adapter died
                         ulog_error!("[im] Listen loop for bot {} exited unexpectedly, marking as error", bot_id_for_watcher);
-                        health_for_watcher.set_status(ImStatus::Error).await;
-                        health_for_watcher.set_error(Some("Platform connection lost (listen loop exited)".to_string())).await;
+                        health_for_watcher
+                            .set_process_error("Platform connection lost (listen loop exited)".to_string())
+                            .await;
                         let _ = health_for_watcher.persist().await;
                         let event_name = if is_agent_channel_for_watcher {
                             "agent:status-changed"
