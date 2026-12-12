@@ -45,7 +45,7 @@ export function isBindableChannelSession(
   if (!session.id?.trim()) return false;
   if (session.materializationState === 'prepared') return false;
   if (session.systemMaintenanceKind) return false;
-  if (session.sessionKind === 'meeting') return false;
+  if (session.sessionKind === 'meeting' || session.sessionKind === 'assistant') return false;
 
   const originKind = session.origin?.kind?.trim();
   const originSurface = session.origin?.surface?.trim();

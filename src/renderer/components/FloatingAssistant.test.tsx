@@ -1,14 +1,38 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
 
-import FloatingAssistant from './FloatingAssistant';
+import FloatingAssistant, {
+  FLOATING_ASSISTANT_POS_STORAGE_KEY,
+  FLOATING_ASSISTANT_SESSION_STORAGE_KEY,
+  clampFloatingTriggerPosition,
+  computeFloatingPanelPosition,
+} from './FloatingAssistant';
 import { ImagePreviewProvider } from '@/context/ImagePreviewContext';
-import { dispatchHelperRequest } from '@/utils/dispatchHelperRequest';
+import { SessionDeletionContext } from '@/context/SessionDeletionContext';
+import { i18n } from '@/i18n';
 import type { Provider } from '@/config/types';
+import type { Message } from '@/types/chat';
 import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../shared/executionTarget';
 
 const mockOnModelChange = vi.fn();
+const mockUpdateConfig = vi.fn(async () => undefined);
+const mockToastInfo = vi.fn();
+const mockToastError = vi.fn();
+const mockSendMessage = vi.fn(async () => true);
+const mockStopResponse = vi.fn(async () => ({ success: true, alreadyStopped: false }));
+const mockCreateSession = vi.fn<(...args: unknown[]) => Promise<{ id: string }>>(async () => ({ id: 'atm-sess-1' }));
+const mockGetSessions = vi.fn<(...args: unknown[]) => Promise<unknown[]>>(async () => []);
+const mockDispatchEventSpy = vi.spyOn(window, 'dispatchEvent');
+
+let mockConfig: Record<string, unknown> = {
+  showFloatingAssistant: true,
+  defaultPermissionMode: 'fullAgency',
+};
+
+let mockTabMessages: Message[] = [];
+let mockTabIsLoading = false;
 
 const mockProviders: Provider[] = [
   {
@@ -29,8 +53,15 @@ vi.mock('@/config/useConfigData', () => ({
     providers: mockProviders,
     apiKeys: { deepseek: 'sk-test' },
     providerVerifyStatus: {},
-    projects: [],
-    config: {},
+    projects: [
+      {
+        id: 'proj-internal',
+        name: 'AgenTeam',
+        path: '/home/user/.agenteam',
+        internal: true,
+      },
+    ],
+    config: mockConfig,
   }),
 }));
 
@@ -38,6 +69,20 @@ vi.mock('@/config/useConfigActions', () => ({
   useConfigActions: () => ({
     addProject: vi.fn(),
     patchProject: vi.fn(),
+    updateConfig: mockUpdateConfig,
+  }),
+}));
+
+vi.mock('@/components/Toast', () => ({
+  useToast: () => ({
+    info: mockToastInfo,
+    error: mockToastError,
+    success: vi.fn(),
+  }),
+  useToastOptional: () => ({
+    info: mockToastInfo,
+    error: mockToastError,
+    success: vi.fn(),
   }),
 }));
 
@@ -74,60 +119,194 @@ vi.mock('@/hooks/useAntigravityCatalog', () => ({
   }),
 }));
 
-vi.mock('@/utils/dispatchHelperRequest', () => ({
-  dispatchHelperRequest: vi.fn(),
+vi.mock('@/api/sessionClient', () => ({
+  createSession: (...args: unknown[]) => mockCreateSession(...args),
+  getSessions: (...args: unknown[]) => mockGetSessions(...args),
 }));
 
-describe('FloatingAssistant', () => {
-  beforeEach(() => {
+vi.mock('@/api/tauriClient', () => ({
+  ensureSessionSidecar: vi.fn(async () => ({ port: 3000, isNew: true })),
+  releaseSessionSidecar: vi.fn(async () => true),
+}));
+
+vi.mock('@/context/TabProvider', () => ({
+  default: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
+vi.mock('@/context/TabContext', () => ({
+  useTabState: () => ({
+    messages: mockTabMessages,
+    isLoading: mockTabIsLoading,
+    isSessionLoading: false,
+    agentError: null,
+    sendMessage: mockSendMessage,
+    stopResponse: mockStopResponse,
+  }),
+}));
+
+vi.mock('@/components/Markdown', () => ({
+  default: ({ children }: { children: string }) => <div data-testid="assistant-markdown">{children}</div>,
+}));
+
+function renderAssistant(ui: ReactNode) {
+  return render(
+    <SessionDeletionContext.Provider value={vi.fn(async () => ({ deleted: true })) as never}>
+      <ImagePreviewProvider>{ui}</ImagePreviewProvider>
+    </SessionDeletionContext.Provider>,
+  );
+}
+
+describe('FloatingAssistant (ATM Assistant)', () => {
+  beforeEach(async () => {
     vi.clearAllMocks();
+    window.localStorage.clear();
+    mockConfig = { showFloatingAssistant: true, defaultPermissionMode: 'fullAgency' };
+    mockTabMessages = [];
+    mockTabIsLoading = false;
+    mockGetSessions.mockResolvedValue([]);
+    mockCreateSession.mockResolvedValue({ id: 'atm-sess-1' });
+    await i18n.changeLanguage('zh-CN');
   });
 
-  it('opens on trigger click, supports Antigravity model selection, and dispatches helper request', async () => {
-    const user = userEvent.setup();
-    const { container } = render(
-      <ImagePreviewProvider>
-        <FloatingAssistant onNavigateToProviders={vi.fn()} />
-      </ImagePreviewProvider>,
-    );
+  it('uses enlarged trigger & logo dimensions and ATM Assistant naming in zh-CN and en-US', async () => {
+    const { container } = renderAssistant(<FloatingAssistant />);
 
     const trigger = container.querySelector('[data-floating-assistant-trigger]') as HTMLButtonElement;
     expect(trigger).not.toBeNull();
-    expect(trigger.querySelector('img')).not.toBeNull();
+    expect(trigger).toHaveAttribute('aria-label', 'ATM 助理');
+    expect(trigger.className).toContain('h-14');
+    expect(trigger.className).toContain('w-14');
+    const logo = trigger.querySelector('img') as HTMLImageElement;
+    expect(logo).not.toBeNull();
+    expect(logo.className).toContain('h-9');
+    expect(logo.className).toContain('w-9');
 
-    await user.click(trigger);
+    await i18n.changeLanguage('en-US');
+    expect(trigger).toHaveAttribute('aria-label', 'ATM Assistant');
+  });
+
+  it('supports free dragging with threshold, persists position, and clamps within viewport', () => {
+    expect(clampFloatingTriggerPosition({ x: -100, y: 9999 }, { width: 1000, height: 700 })).toEqual({
+      x: 12,
+      y: 700 - 56 - 12,
+    });
+
+    const panelNearRightBottom = computeFloatingPanelPosition(
+      { x: 932, y: 600 },
+      { width: 1000, height: 700 },
+    );
+    expect(panelNearRightBottom.left).toBeGreaterThanOrEqual(12);
+    expect(panelNearRightBottom.left + panelNearRightBottom.width).toBeLessThanOrEqual(1000 - 12);
+    expect(panelNearRightBottom.top).toBeGreaterThanOrEqual(12);
+    expect(panelNearRightBottom.top + panelNearRightBottom.height).toBeLessThanOrEqual(700 - 12);
+
+    const { container } = renderAssistant(<FloatingAssistant />);
+    const trigger = container.querySelector('[data-floating-assistant-trigger]') as HTMLButtonElement;
+
+    // Drag beyond 5px threshold -> moves & persists without opening panel on click
+    fireEvent.pointerDown(trigger, { pointerId: 1, button: 0, clientX: 500, clientY: 500 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 420, clientY: 380 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 420, clientY: 380 });
+    fireEvent.click(trigger);
+
+    expect(container.querySelector('[data-floating-assistant-panel]')).toBeNull();
+    const saved = JSON.parse(window.localStorage.getItem(FLOATING_ASSISTANT_POS_STORAGE_KEY) || '{}');
+    expect(typeof saved.x).toBe('number');
+    expect(typeof saved.y).toBe('number');
+  });
+
+  it('hides ATM Assistant via right-click context menu and invokes onHide + toast', async () => {
+    const user = userEvent.setup();
+    const onHide = vi.fn(async () => undefined);
+    const { container } = renderAssistant(<FloatingAssistant onHide={onHide} />);
+
+    const trigger = container.querySelector('[data-floating-assistant-trigger]') as HTMLButtonElement;
+    fireEvent.contextMenu(trigger, { clientX: 300, clientY: 300 });
+
+    const menuItem = screen.getByRole('menuitem', { name: '隐藏 ATM 助理' });
+    expect(menuItem).toBeVisible();
+    await user.click(menuItem);
+
+    expect(onHide).toHaveBeenCalledOnce();
+    await waitFor(() => {
+      expect(mockToastInfo).toHaveBeenCalledWith(
+        '已隐藏 ATM 助理，可在「设置 → 通用设置」重新开启',
+      );
+    });
+  });
+
+  it('does not render when visible is false', () => {
+    const { container } = renderAssistant(<FloatingAssistant visible={false} />);
+    expect(container.querySelector('[data-floating-assistant-trigger]')).toBeNull();
+  });
+
+  it('sends messages inside the ATM Assistant panel with Antigravity support without opening a main tab', async () => {
+    const user = userEvent.setup();
+    mockTabMessages = [
+      {
+        id: 'm1',
+        role: 'user',
+        content: '之前的提问',
+        timestamp: new Date('2026-12-12T10:00:00Z'),
+      },
+      {
+        id: 'm2',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'ATM 助理的历史回复' }],
+        timestamp: new Date('2026-12-12T10:00:02Z'),
+      },
+    ];
+
+    const { container } = renderAssistant(<FloatingAssistant onNavigateToProviders={vi.fn()} />);
+
+    await user.click(container.querySelector('[data-floating-assistant-trigger]') as HTMLButtonElement);
     expect(container.querySelector('[data-floating-assistant-panel]')).not.toBeNull();
+    expect(screen.getByText('之前的提问')).toBeVisible();
+    expect(screen.getByText('ATM 助理的历史回复')).toBeVisible();
 
-    // Open model picker and select Antigravity -> Gemini 4 Neon
-    const pickerTrigger = screen.getByRole('button', { name: 'DeepSeek Chat' });
-    await user.click(pickerTrigger);
+    // Select Antigravity -> Gemini 4 Neon
+    await user.click(screen.getByRole('button', { name: 'DeepSeek Chat' }));
     await user.click(screen.getByRole('button', { name: 'Antigravity' }));
     await user.click(screen.getByTitle('Gemini 4 Neon'));
-
     expect(mockOnModelChange).toHaveBeenCalledWith(ANTIGRAVITY_CLI_PROVIDER_ID, 'gemini-4-neon');
 
+    mockDispatchEventSpy.mockClear();
     const textbox = screen.getByRole('textbox');
-    await user.type(textbox, 'Check provider routing');
+    await user.type(textbox, '帮我查一下配置');
     await user.keyboard('{Enter}');
 
-    expect(dispatchHelperRequest).toHaveBeenCalledWith(
-      expect.objectContaining({
-        description: 'Check provider routing',
-        providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
-        model: 'gemini-4-neon',
-      }),
+    await waitFor(() => {
+      expect(mockCreateSession).toHaveBeenCalledWith(
+        '/home/user/.agenteam',
+        'antigravity',
+        expect.objectContaining({ model: 'gemini-4-neon' }),
+      );
+    });
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith(
+        '帮我查一下配置',
+        undefined,
+        'fullAgency',
+        'gemini-4-neon',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      );
+    });
+
+    // Panel stays open showing conversation; never dispatches LAUNCH_BUG_REPORT to open a new main tab
+    expect(container.querySelector('[data-floating-assistant-panel]')).not.toBeNull();
+    expect(window.localStorage.getItem(FLOATING_ASSISTANT_SESSION_STORAGE_KEY)).toBe('atm-sess-1');
+    const launchedBugReport = mockDispatchEventSpy.mock.calls.some(
+      ([ev]) => ev instanceof CustomEvent && ev.type === 'agenteam:launch-bug-report',
     );
-    // Panel collapses after dispatch
-    expect(container.querySelector('[data-floating-assistant-panel]')).toBeNull();
+    expect(launchedBugReport).toBe(false);
   });
 
   it('closes panel on Escape key', async () => {
     const user = userEvent.setup();
-    const { container } = render(
-      <ImagePreviewProvider>
-        <FloatingAssistant />
-      </ImagePreviewProvider>,
-    );
+    const { container } = renderAssistant(<FloatingAssistant />);
 
     await user.click(container.querySelector('[data-floating-assistant-trigger]') as HTMLButtonElement);
     expect(container.querySelector('[data-floating-assistant-panel]')).not.toBeNull();

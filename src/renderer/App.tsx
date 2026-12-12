@@ -420,6 +420,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     projects: configProjects,
     addProject: configAddProject,
     patchProject: configPatchProject,
+    updateConfig: configUpdateConfig,
   } = useConfig();
   const [windowPresentation, setWindowPresentation] = useState(() =>
     createInitialMainWindowPresentation(
@@ -5414,6 +5415,8 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           )}
 
           <FloatingAssistant
+            visible={config.showFloatingAssistant !== false}
+            onHide={() => configUpdateConfig?.({ showFloatingAssistant: false })}
             onNavigateToProviders={() => handleOpenSettings('providers')}
           />
 
