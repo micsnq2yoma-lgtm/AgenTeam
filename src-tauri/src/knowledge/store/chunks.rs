@@ -147,6 +147,58 @@ impl KnowledgeStore {
         result.map_err(|failure| failure.code)
     }
 
+    /// Resolve the verified local original file path for a source without
+    /// ever falling back to `content.md`.
+    ///
+    /// - Managed `file`: verifies `original.<ext>` inside the source directory
+    ///   without following symlinks.
+    /// - `linked-file`: verifies `facts.current_path` inside its linked folder
+    ///   root without following symlinks.
+    /// - `note` / `wiki` / missing original: returns `KbNotFound`.
+    pub fn source_original_path(&self, kb_id: &str, source_id: &str) -> StoreResult<PathBuf> {
+        let (record, source_dir) = self.locked_kb(kb_id, Some(source_id), |files, _| {
+            let record: SourceRecord = files
+                .read_json(&source_path(kb_id, source_id))?
+                .ok_or(KbNotFound)?;
+            if record.source.id != source_id {
+                return Err(KbStoreCorrupt);
+            }
+            let dir = files.root.join(kb_id).join("sources").join(source_id);
+            if !StoreFiles::is_plain_directory(&dir)? {
+                return Err(KbStoreCorrupt);
+            }
+            Ok((record, dir))
+        })?;
+
+        match record.source.facts.kind {
+            SourceKind::File => {
+                let valid_ext = record
+                    .ingest
+                    .as_ref()
+                    .map(|item| item.extension.as_str())
+                    .filter(|ext| !ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
+                    .ok_or(KbNotFound)?;
+                regular_child_no_follow(&source_dir, &format!("original.{valid_ext}"))
+                    .ok_or(KbNotFound)
+            }
+            SourceKind::LinkedFile => {
+                let folder_root = record
+                    .linked
+                    .as_ref()
+                    .map(|item| item.folder_root.as_path())
+                    .ok_or(KbNotFound)?;
+                let current_path = record
+                    .source
+                    .facts
+                    .current_path
+                    .as_deref()
+                    .ok_or(KbNotFound)?;
+                resolve_linked_original_no_follow(folder_root, current_path).ok_or(KbNotFound)
+            }
+            SourceKind::Note | SourceKind::Wiki => Err(KbNotFound),
+        }
+    }
+
     pub(super) fn resolve_citation_details(
         &self,
         reference: &KnowledgeRef,

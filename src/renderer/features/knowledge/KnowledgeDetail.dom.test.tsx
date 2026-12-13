@@ -128,6 +128,9 @@ describe('KnowledgeDetail', () => {
         case 'cmd_kb_remove_source':
           state.sources = state.sources.filter((s) => s.id !== args?.sourceId);
           return undefined;
+        case 'cmd_kb_open_source_original':
+        case 'cmd_kb_reveal_source_original':
+          return undefined;
         case 'cmd_kb_set_metadata': {
           const fields = args?.fields as Record<string, unknown>;
           state.sources = state.sources.map((s) => {
@@ -387,5 +390,107 @@ describe('KnowledgeDetail', () => {
       expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_delete', { kbId: state.kb.id }),
     );
     expect(onDeleted).toHaveBeenCalled();
+  });
+
+  it('opens and reveals original file from source row without opening the drawer', async () => {
+    renderDetail();
+    await screen.findByText('architecture.pdf');
+
+    fireEvent.click(screen.getByTestId('source-open-original-src_ready'));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_open_source_original', {
+        kbId: state.kb.id,
+        sourceId: 'src_ready',
+      }),
+    );
+    expect(screen.queryByTestId('source-detail-drawer')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('source-reveal-original-src_ready'));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_reveal_source_original', {
+        kbId: state.kb.id,
+        sourceId: 'src_ready',
+      }),
+    );
+    expect(screen.queryByTestId('source-detail-drawer')).not.toBeInTheDocument();
+  });
+
+  it('opens and reveals original file from drawer, shows error on failure, and clears it on retry', async () => {
+    let failNextOpen = true;
+    const baseImpl = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'cmd_kb_open_source_original' && failNextOpen) {
+        failNextOpen = false;
+        throw 'KB_NOT_FOUND';
+      }
+      return baseImpl(command, args);
+    });
+
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'architecture.pdf' }));
+    const drawer = await screen.findByTestId('source-detail-drawer');
+
+    // First attempt fails -> error alert & toast shown
+    fireEvent.click(within(drawer).getByTestId('drawer-open-original'));
+    expect(await within(drawer).findByTestId('drawer-original-error')).toHaveTextContent(
+      tl('knowledge.sources.originalNotFound'),
+    );
+
+    // Retry succeeds -> previous error alert cleared
+    fireEvent.click(within(drawer).getByTestId('drawer-open-original'));
+    await waitFor(() =>
+      expect(within(drawer).queryByTestId('drawer-original-error')).not.toBeInTheDocument(),
+    );
+
+    // Reveal calls cmd_kb_reveal_source_original
+    fireEvent.click(within(drawer).getByTestId('drawer-reveal-original'));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_reveal_source_original', {
+        kbId: state.kb.id,
+        sourceId: 'src_ready',
+      }),
+    );
+  });
+
+  it('disables original actions for sources without local originals and keeps failed files enabled', async () => {
+    state.sources.push(
+      makeSource('src_note', {
+        displayName: 'quick-note',
+        kind: 'note',
+      }),
+      makeSource('src_linked_missing', {
+        displayName: 'external.pdf',
+        kind: 'linked-file',
+        currentPath: undefined,
+      }),
+    );
+
+    renderDetail();
+    await screen.findByText('quick-note');
+
+    // Note source disabled with clear title in row and drawer
+    const noteOpenRow = screen.getByTestId('source-open-original-src_note');
+    const noteRevealRow = screen.getByTestId('source-reveal-original-src_note');
+    expect(noteOpenRow).toBeDisabled();
+    expect(noteRevealRow).toBeDisabled();
+    expect(noteOpenRow).toHaveAttribute('title', tl('knowledge.sources.originalUnavailable'));
+
+    // Linked-file without currentPath disabled with linkedPathMissing title
+    const linkedOpenRow = screen.getByTestId('source-open-original-src_linked_missing');
+    expect(linkedOpenRow).toBeDisabled();
+    expect(linkedOpenRow).toHaveAttribute('title', tl('knowledge.sources.linkedPathMissing'));
+
+    // Failed managed file remains enabled because original copy is retained
+    expect(screen.getByTestId('source-open-original-src_fail')).not.toBeDisabled();
+
+    // Open drawer for note source -> drawer buttons are also disabled
+    fireEvent.click(screen.getByRole('button', { name: 'quick-note' }));
+    const drawer = await screen.findByTestId('source-detail-drawer');
+    expect(within(drawer).getByTestId('drawer-open-original')).toBeDisabled();
+    expect(within(drawer).getByTestId('drawer-reveal-original')).toBeDisabled();
+    expect(within(drawer).getByTestId('drawer-open-original')).toHaveAttribute(
+      'title',
+      tl('knowledge.sources.originalUnavailable'),
+    );
   });
 });

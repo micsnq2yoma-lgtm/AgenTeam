@@ -192,7 +192,7 @@ fn home_dir() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn spawn_reveal(target: &Path) -> Result<(), String> {
+pub(crate) fn spawn_reveal(target: &Path) -> Result<(), String> {
     process_cmd::new("open")
         .arg("-R")
         .arg(target)
@@ -202,17 +202,18 @@ fn spawn_reveal(target: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-fn spawn_reveal(target: &Path) -> Result<(), String> {
+pub(crate) fn spawn_reveal(target: &Path) -> Result<(), String> {
+    let normalized = crate::sidecar::normalize_external_path(target.to_path_buf());
     process_cmd::new("explorer")
         .arg("/select,")
-        .arg(target)
+        .arg(&normalized)
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("explorer /select failed: {}", e))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn spawn_reveal(target: &Path) -> Result<(), String> {
+pub(crate) fn spawn_reveal(target: &Path) -> Result<(), String> {
     let parent = target.parent().unwrap_or(target);
     process_cmd::new("xdg-open")
         .arg(parent)
@@ -222,7 +223,7 @@ fn spawn_reveal(target: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn spawn_default_open(target: &Path) -> Result<(), String> {
+pub(crate) fn spawn_default_open(target: &Path) -> Result<(), String> {
     process_cmd::new("open")
         .arg(target)
         .spawn()
@@ -231,11 +232,12 @@ fn spawn_default_open(target: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-fn spawn_default_open(target: &Path) -> Result<(), String> {
+pub(crate) fn spawn_default_open(target: &Path) -> Result<(), String> {
     // PowerShell `Start-Process` avoids `cmd /c` interpreting & | > as
     // command operators when filenames contain them. Single-quote-escape
     // single quotes in the path before interpolation.
-    let escaped = target.to_string_lossy().replace('\'', "''");
+    let normalized = crate::sidecar::normalize_external_path(target.to_path_buf());
+    let escaped = normalized.to_string_lossy().replace('\'', "''");
     process_cmd::new("powershell")
         .arg("-NoProfile")
         .arg("-Command")
@@ -246,7 +248,7 @@ fn spawn_default_open(target: &Path) -> Result<(), String> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn spawn_default_open(target: &Path) -> Result<(), String> {
+pub(crate) fn spawn_default_open(target: &Path) -> Result<(), String> {
     process_cmd::new("xdg-open")
         .arg(target)
         .spawn()

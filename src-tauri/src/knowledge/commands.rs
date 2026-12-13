@@ -185,6 +185,38 @@ pub async fn cmd_kb_get_source(
 }
 
 #[tauri::command]
+pub async fn cmd_kb_open_source_original(
+    state: State<'_, Arc<KnowledgeStore>>,
+    kb_id: String,
+    source_id: String,
+) -> StoreResult<()> {
+    let target = run_store(state, move |store| {
+        store.source_original_path(&kb_id, &source_id)
+    })
+    .await?;
+    crate::workspace_files::system_open::spawn_default_open(&target).map_err(|error| {
+        log::warn!("cmd_kb_open_source_original failed: {error}");
+        KnowledgeErrorCode::KbStoreUnavailable
+    })
+}
+
+#[tauri::command]
+pub async fn cmd_kb_reveal_source_original(
+    state: State<'_, Arc<KnowledgeStore>>,
+    kb_id: String,
+    source_id: String,
+) -> StoreResult<()> {
+    let target = run_store(state, move |store| {
+        store.source_original_path(&kb_id, &source_id)
+    })
+    .await?;
+    crate::workspace_files::system_open::spawn_reveal(&target).map_err(|error| {
+        log::warn!("cmd_kb_reveal_source_original failed: {error}");
+        KnowledgeErrorCode::KbStoreUnavailable
+    })
+}
+
+#[tauri::command]
 pub async fn cmd_kb_remove_source(
     state: State<'_, Arc<KnowledgeStore>>,
     ingest: State<'_, Arc<KnowledgeIngestManager>>,

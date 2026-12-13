@@ -47,6 +47,10 @@ export const knowledgeClient = {
     call<KnowledgeSourceView[]>('cmd_kb_list_source_views', { kbId }),
   removeSource: (kbId: string, sourceId: string) =>
     call<void>('cmd_kb_remove_source', { kbId, sourceId }),
+  openSourceOriginal: (kbId: string, sourceId: string) =>
+    call<void>('cmd_kb_open_source_original', { kbId, sourceId }),
+  revealSourceOriginal: (kbId: string, sourceId: string) =>
+    call<void>('cmd_kb_reveal_source_original', { kbId, sourceId }),
   setMetadata: (
     kbId: string,
     sourceId: string,
@@ -136,6 +140,13 @@ export const knowledgeClient = {
   retryEmbedding: (kbId: string, sourceId?: string) =>
     call<void>('cmd_kb_retry_embedding', { kbId, sourceId: sourceId ?? null }),
 };
+
+/** Whether this source kind can have a local original file opened or revealed. */
+export function canOpenSourceOriginal(source: Pick<KnowledgeSourceView, 'kind' | 'currentPath'>): boolean {
+  if (source.kind === 'file') return true;
+  if (source.kind === 'linked-file') return Boolean(source.currentPath?.trim());
+  return false;
+}
 
 /** The Store rejects with a bounded `{ code, message }` or bare string error code. */
 export function knowledgeErrorCode(error: unknown): string {

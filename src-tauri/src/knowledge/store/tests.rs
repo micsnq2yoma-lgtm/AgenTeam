@@ -1527,3 +1527,176 @@ fn resolve_ref_returns_preview_target_excerpt_and_falls_back_when_original_missi
     assert!(fb_preview.utf16_range.is_some());
     assert_eq!(fb_preview.line_number, Some(7));
 }
+
+#[test]
+fn source_original_path_resolves_managed_and_linked_files_and_rejects_missing_or_unsafe() {
+    let data = tempdir().unwrap();
+    let store = KnowledgeStore::new(data.path().into());
+    let kb = store.create(settings("Originals")).unwrap();
+
+    // 1. Managed file with original.pdf present
+    let managed = store
+        .create_source(
+            &kb.id,
+            SourceFacts {
+                kind: SourceKind::File,
+                current_path: None,
+                file_fingerprint: Some(SourceFingerprint {
+                    size: 16,
+                    mtime_ms: 1,
+                }),
+                content_hash: None,
+                status: SourceStatus::Ready,
+            },
+        )
+        .unwrap();
+    let managed_dir = data
+        .path()
+        .join("knowledge")
+        .join(&kb.id)
+        .join("sources")
+        .join(&managed.id);
+    fs::write(managed_dir.join("content.md"), "# converted").unwrap();
+    fs::write(managed_dir.join("original.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let managed_json_path = managed_dir.join("source.json");
+    let mut managed_json: Value =
+        serde_json::from_str(&fs::read_to_string(&managed_json_path).unwrap()).unwrap();
+    managed_json["ingest"] = json!({
+        "id": "job_20261213_0123456789ab",
+        "extension": "pdf",
+        "originalSha256": "0".repeat(64),
+        "documentJobId": null,
+        "error": null,
+        "suggestion": null
+    });
+    fs::write(
+        &managed_json_path,
+        serde_json::to_vec_pretty(&managed_json).unwrap(),
+    )
+    .unwrap();
+
+    let resolved = store.source_original_path(&kb.id, &managed.id).unwrap();
+    assert_eq!(
+        resolved,
+        fs::canonicalize(managed_dir.join("original.pdf")).unwrap()
+    );
+
+    // 2. Missing original.pdf must return KbNotFound (never fall back to content.md)
+    fs::remove_file(managed_dir.join("original.pdf")).unwrap();
+    assert_eq!(
+        store.source_original_path(&kb.id, &managed.id),
+        Err(KnowledgeErrorCode::KbNotFound)
+    );
+
+    // 3. Non-regular entry (directory or symlink) masquerading as original.pdf must be rejected
+    fs::create_dir(managed_dir.join("original.pdf")).unwrap();
+    assert_eq!(
+        store.source_original_path(&kb.id, &managed.id),
+        Err(KnowledgeErrorCode::KbNotFound)
+    );
+    fs::remove_dir(managed_dir.join("original.pdf")).unwrap();
+
+    let outside_dir = tempdir().unwrap();
+    let outside_file = outside_dir.path().join("secret.pdf");
+    fs::write(&outside_file, b"secret").unwrap();
+    #[cfg(unix)]
+    let symlink_created =
+        std::os::unix::fs::symlink(&outside_file, managed_dir.join("original.pdf")).is_ok();
+    #[cfg(windows)]
+    let symlink_created =
+        std::os::windows::fs::symlink_file(&outside_file, managed_dir.join("original.pdf")).is_ok();
+    if symlink_created {
+        assert_eq!(
+            store.source_original_path(&kb.id, &managed.id),
+            Err(KnowledgeErrorCode::KbNotFound)
+        );
+        let _ = fs::remove_file(managed_dir.join("original.pdf"));
+    }
+
+    // 4. Traversal extension in source.json must be rejected
+    managed_json["ingest"]["extension"] = json!("../content.md");
+    fs::write(
+        &managed_json_path,
+        serde_json::to_vec_pretty(&managed_json).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        store.source_original_path(&kb.id, &managed.id),
+        Err(KnowledgeErrorCode::KbNotFound)
+    );
+
+    // 5. Note source has no original file even if content.md exists
+    let note_src = store.create_source(&kb.id, note()).unwrap();
+    let note_dir = data
+        .path()
+        .join("knowledge")
+        .join(&kb.id)
+        .join("sources")
+        .join(&note_src.id);
+    fs::write(note_dir.join("content.md"), "plain note").unwrap();
+    assert_eq!(
+        store.source_original_path(&kb.id, &note_src.id),
+        Err(KnowledgeErrorCode::KbNotFound)
+    );
+
+    // 6. Linked-file resolves within folder_root and rejects missing or outside paths
+    let linked_root_dir = tempdir().unwrap();
+    let linked_root = fs::canonicalize(linked_root_dir.path()).unwrap();
+    let linked_file = linked_root.join("report 报告.pdf");
+    fs::write(&linked_file, b"%PDF-1.4\n").unwrap();
+    let linked_src = store
+        .create_source(
+            &kb.id,
+            SourceFacts {
+                kind: SourceKind::LinkedFile,
+                current_path: Some(linked_file.clone()),
+                file_fingerprint: Some(SourceFingerprint {
+                    size: 9,
+                    mtime_ms: 1,
+                }),
+                content_hash: None,
+                status: SourceStatus::Ready,
+            },
+        )
+        .unwrap();
+    let linked_json_path = data
+        .path()
+        .join("knowledge")
+        .join(&kb.id)
+        .join("sources")
+        .join(&linked_src.id)
+        .join("source.json");
+    let mut linked_json: Value =
+        serde_json::from_str(&fs::read_to_string(&linked_json_path).unwrap()).unwrap();
+    linked_json["linked"] = json!({
+        "folderRoot": linked_root,
+        "relativePath": "report 报告.pdf",
+        "extension": "pdf"
+    });
+    fs::write(
+        &linked_json_path,
+        serde_json::to_vec_pretty(&linked_json).unwrap(),
+    )
+    .unwrap();
+
+    let resolved_linked = store.source_original_path(&kb.id, &linked_src.id).unwrap();
+    assert_eq!(resolved_linked, fs::canonicalize(&linked_file).unwrap());
+
+    // Outside folder_root must be rejected
+    linked_json["source"]["facts"]["currentPath"] = json!(outside_file);
+    fs::write(
+        &linked_json_path,
+        serde_json::to_vec_pretty(&linked_json).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        store.source_original_path(&kb.id, &linked_src.id),
+        Err(KnowledgeErrorCode::KbNotFound)
+    );
+
+    // Invalid IDs return KbInvalidInput
+    assert_eq!(
+        store.source_original_path("bad_kb", &managed.id),
+        Err(KnowledgeErrorCode::KbInvalidInput)
+    );
+}

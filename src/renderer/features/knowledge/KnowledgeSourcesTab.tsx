@@ -7,6 +7,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
+  ExternalIcon,
   FileCheckIcon,
   FileWarningIcon,
   FolderIcon,
@@ -29,7 +30,7 @@ import {
   type FolderSelection,
   type VirtualFolderNode,
 } from './folderTree';
-import { knowledgeClient, knowledgeErrorCode } from './knowledgeClient';
+import { canOpenSourceOriginal, knowledgeClient, knowledgeErrorCode } from './knowledgeClient';
 import type { KnowledgeSourceStatus, KnowledgeSourceView } from './types';
 
 const SOURCE_DRAG_MIME = 'application/x-agenteam-kb-source-id';
@@ -218,6 +219,33 @@ export default function KnowledgeSourcesTab({
           defaultValue: t('knowledge.errors.unknown'),
         }),
       );
+    } finally {
+      if (mounted.current) setBusySourceId(null);
+    }
+  };
+
+  const handleSourceOriginalAction = async (
+    source: KnowledgeSourceView,
+    mode: 'open' | 'reveal',
+  ) => {
+    if (!canOpenSourceOriginal(source) || busySourceId) return;
+    setBusySourceId(source.id);
+    try {
+      if (mode === 'open') {
+        await knowledgeClient.openSourceOriginal(kbId, source.id);
+      } else {
+        await knowledgeClient.revealSourceOriginal(kbId, source.id);
+      }
+    } catch (error) {
+      if (!mounted.current) return;
+      const code = knowledgeErrorCode(error);
+      const fallbackKey =
+        mode === 'open' ? 'knowledge.sources.openOriginalFailed' : 'knowledge.sources.revealFileFailed';
+      const message =
+        code === 'KB_NOT_FOUND'
+          ? t('knowledge.sources.originalNotFound')
+          : t(`knowledge.errors.${code}`, { defaultValue: t(fallbackKey) });
+      toastRef.current.error(message);
     } finally {
       if (mounted.current) setBusySourceId(null);
     }
@@ -436,6 +464,12 @@ export default function KnowledgeSourcesTab({
                     source.status === 'interrupted');
                 const categoryLocked = source.metadata.category?.origin === 'user';
                 const isBusy = busySourceId === source.id;
+                const hasOriginal = canOpenSourceOriginal(source);
+                const originalDisabledReason = hasOriginal
+                  ? undefined
+                  : source.kind === 'linked-file'
+                    ? t('knowledge.sources.linkedPathMissing')
+                    : t('knowledge.sources.originalUnavailable');
 
                 return (
                   <li
@@ -541,12 +575,16 @@ export default function KnowledgeSourcesTab({
                       )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-1.5 self-center">
                       {inProgress && source.jobId && (
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => void handleCancelJob(source)}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void handleCancelJob(source);
+                          }}
                           className="inline-flex items-center gap-1 rounded-md bg-[var(--button-secondary-bg)] px-2 py-1 text-xs text-[var(--button-secondary-text)] hover:bg-[var(--button-secondary-bg-hover)] disabled:opacity-50"
                         >
                           <CloseIcon className="h-3 w-3" />
@@ -557,19 +595,68 @@ export default function KnowledgeSourcesTab({
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => void handleRetrySource(source)}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void handleRetrySource(source);
+                          }}
                           className="inline-flex items-center gap-1 rounded-md bg-[var(--button-secondary-bg)] px-2 py-1 text-xs text-[var(--button-secondary-text)] hover:bg-[var(--button-secondary-bg-hover)] disabled:opacity-50"
                         >
                           <RefreshIcon className="h-3 w-3" />
                           {t('knowledge.sources.retryJob')}
                         </button>
                       )}
+                      <div
+                        className={`flex shrink-0 items-center gap-1.5 transition-opacity ${
+                          isBusy
+                            ? 'opacity-100'
+                            : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          draggable={false}
+                          data-testid={`source-open-original-${source.id}`}
+                          disabled={!hasOriginal || isBusy}
+                          title={originalDisabledReason ?? t('knowledge.sources.openOriginal')}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void handleSourceOriginalAction(source, 'open');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <ExternalIcon className="h-3.5 w-3.5" />
+                          {t('knowledge.sources.openOriginal')}
+                        </button>
+                        <button
+                          type="button"
+                          draggable={false}
+                          data-testid={`source-reveal-original-${source.id}`}
+                          disabled={!hasOriginal || isBusy}
+                          aria-label={t('knowledge.sources.revealFile')}
+                          title={originalDisabledReason ?? t('knowledge.sources.revealFile')}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void handleSourceOriginalAction(source, 'reveal');
+                          }}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <FolderIcon className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                       <button
                         type="button"
+                        draggable={false}
                         disabled={isBusy}
                         aria-label={t('knowledge.sources.remove')}
                         title={t('knowledge.sources.remove')}
-                        onClick={() => setPendingRemove(source)}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setPendingRemove(source);
+                        }}
                         className="rounded-md p-1.5 text-[var(--ink-muted)] opacity-60 transition hover:bg-[var(--paper-inset)] hover:text-[var(--error)] focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
                       >
                         <TrashIcon className="h-4 w-4" />

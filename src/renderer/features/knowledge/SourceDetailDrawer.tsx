@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 
 import {
   CloseIcon,
+  ExternalIcon,
+  FolderIcon,
   LayersIcon,
   LockIcon,
   LockOpenIcon,
@@ -13,7 +15,7 @@ import {
 import { useToast } from '@/components/Toast';
 
 import { sourceDisplayTitle } from './folderTree';
-import { knowledgeClient, knowledgeErrorCode } from './knowledgeClient';
+import { canOpenSourceOriginal, knowledgeClient, knowledgeErrorCode } from './knowledgeClient';
 import type {
   KnowledgeChunk,
   KnowledgeMetadataKey,
@@ -97,6 +99,8 @@ export default function SourceDetailDrawer({
   const [chunksError, setChunksError] = useState(false);
   const [embeddingProgress, setEmbeddingProgress] = useState<SourceEmbeddingProgress | null>(null);
   const [retryingEmbed, setRetryingEmbed] = useState(false);
+  const [originalAction, setOriginalAction] = useState<'open' | 'reveal' | null>(null);
+  const [originalError, setOriginalError] = useState<string | null>(null);
 
   const mounted = useRef(false);
   const chunkSeq = useRef(0);
@@ -114,7 +118,41 @@ export default function SourceDetailDrawer({
   if (syncedKey !== sourceKey) {
     setSyncedKey(sourceKey);
     setForm(initialValues);
+    setOriginalError(null);
   }
+
+  const hasOriginal = canOpenSourceOriginal(source);
+  const originalDisabledReason = hasOriginal
+    ? undefined
+    : source.kind === 'linked-file'
+      ? t('knowledge.sources.linkedPathMissing')
+      : t('knowledge.sources.originalUnavailable');
+
+  const handleOriginalAction = async (mode: 'open' | 'reveal') => {
+    if (!hasOriginal || originalAction !== null) return;
+    setOriginalAction(mode);
+    setOriginalError(null);
+    try {
+      if (mode === 'open') {
+        await knowledgeClient.openSourceOriginal(kbId, source.id);
+      } else {
+        await knowledgeClient.revealSourceOriginal(kbId, source.id);
+      }
+    } catch (error) {
+      if (!mounted.current) return;
+      const code = knowledgeErrorCode(error);
+      const fallbackKey =
+        mode === 'open' ? 'knowledge.sources.openOriginalFailed' : 'knowledge.sources.revealFileFailed';
+      const message =
+        code === 'KB_NOT_FOUND'
+          ? t('knowledge.sources.originalNotFound')
+          : t(`knowledge.errors.${code}`, { defaultValue: t(fallbackKey) });
+      setOriginalError(message);
+      toastRef.current.error(message);
+    } finally {
+      if (mounted.current) setOriginalAction(null);
+    }
+  };
 
   const loadChunks = useCallback(async () => {
     const seq = ++chunkSeq.current;
@@ -312,36 +350,85 @@ export default function SourceDetailDrawer({
           </div>
         )}
 
-        <div className="flex shrink-0 items-center gap-1 border-b border-[var(--line)] px-5 py-2" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'metadata'}
-            onClick={() => setTab('metadata')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-              tab === 'metadata'
-                ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-            }`}
-          >
-            <TagIcon className="h-3.5 w-3.5" />
-            {t('knowledge.drawer.metadataTab')}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'chunks'}
-            onClick={() => setTab('chunks')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-              tab === 'chunks'
-                ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-            }`}
-          >
-            <LayersIcon className="h-3.5 w-3.5" />
-            {t('knowledge.drawer.chunksTab')}
-          </button>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-2">
+          <div className="flex items-center gap-1" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'metadata'}
+              onClick={() => setTab('metadata')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                tab === 'metadata'
+                  ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <TagIcon className="h-3.5 w-3.5" />
+              {t('knowledge.drawer.metadataTab')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'chunks'}
+              onClick={() => setTab('chunks')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                tab === 'chunks'
+                  ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <LayersIcon className="h-3.5 w-3.5" />
+              {t('knowledge.drawer.chunksTab')}
+            </button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              data-testid="drawer-open-original"
+              disabled={!hasOriginal || originalAction !== null}
+              title={originalDisabledReason ?? t('knowledge.sources.openOriginal')}
+              onClick={() => void handleOriginalAction('open')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ExternalIcon className="h-3.5 w-3.5" />
+              {originalAction === 'open'
+                ? t('knowledge.sources.openingOriginal')
+                : t('knowledge.sources.openOriginal')}
+            </button>
+            <button
+              type="button"
+              data-testid="drawer-reveal-original"
+              disabled={!hasOriginal || originalAction !== null}
+              title={originalDisabledReason ?? t('knowledge.sources.revealFile')}
+              onClick={() => void handleOriginalAction('reveal')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <FolderIcon className="h-3.5 w-3.5" />
+              {originalAction === 'reveal'
+                ? t('knowledge.sources.revealingFile')
+                : t('knowledge.sources.revealFile')}
+            </button>
+          </div>
         </div>
+
+        {originalError && (
+          <div
+            role="alert"
+            data-testid="drawer-original-error"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--error-bg)] px-5 py-2 text-xs text-[var(--error)]"
+          >
+            <span>{originalError}</span>
+            <button
+              type="button"
+              onClick={() => setOriginalError(null)}
+              aria-label={t('knowledge.drawer.close')}
+              className="shrink-0 rounded p-0.5 text-[var(--error)] hover:bg-[var(--hover-bg)]"
+            >
+              <CloseIcon className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {tab === 'metadata' ? (

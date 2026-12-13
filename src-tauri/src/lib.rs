@@ -822,6 +822,8 @@ pub fn run() {
             knowledge::commands::cmd_kb_delete,
             knowledge::commands::cmd_kb_list_sources,
             knowledge::commands::cmd_kb_get_source,
+            knowledge::commands::cmd_kb_open_source_original,
+            knowledge::commands::cmd_kb_reveal_source_original,
             knowledge::commands::cmd_kb_remove_source,
             knowledge::commands::cmd_kb_set_metadata,
             knowledge::commands::cmd_kb_resolve_ref,
