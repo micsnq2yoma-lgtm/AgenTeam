@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "employees": [
+    {
+      "id": "emp-c40eb81f",
+      "teamAgentId": "e78afa18-03a5-460b-9925-792f011d2b06",
+      "name": "音视频管家",
+      "roleTitle": "音视频下载与语音转写",
+      "defaultTarget": {
+        "executor": "claude-sdk",
+        "providerId": "deepseek",
+        "modelId": "deepseek-flash",
+        "reasoningEffort": "medium",
+        "runtime": "builtin",
+        "model": "deepseek-flash"
+      },
+      "permissionMode": "smartAuto",
+      "activeSessionId": "5a44deef-1c81-4075-b096-74131fc67199",
+      "archivedSessionIds": [],
+      "createdAt": "2026-12-12T16:53:05.130Z",
+      "updatedAt": "2026-12-12T16:53:05.130Z"
+    },
+    {
+      "id": "emp-a91fd302",
+      "teamAgentId": "e78afa18-03a5-460b-9925-792f011d2b06",
+      "name": "全自动研发",
+      "roleTitle": "后端工程师",
+      "defaultTarget": {
+        "executor": "agy-acp",
+        "modelId": "gemini-3-pro",
+        "reasoningEffort": "high",
+        "runtime": "antigravity",
+        "model": "gemini-3-pro"
+      },
+      "permissionMode": "dangerously-skip-permissions",
+      "activeSessionId": "8f22c9a1-7a4b-4e11-8d2e-1a991bc41201",
+      "archivedSessionIds": [
+        "1b33a100-0000-4000-8000-000000000001"
+      ],
+      "createdAt": "2026-12-12T16:54:00.000Z",
+      "updatedAt": "2026-12-12T16:54:00.000Z"
+    }
+  ]
+}

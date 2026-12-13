@@ -26,10 +26,6 @@ const STORE_VERSION: u32 = 1;
 const EMPLOYEES_FILENAME: &str = "employees.json";
 const DEFAULT_EMPLOYEE_NAME: &str = "未命名智能体";
 
-fn default_store_version() -> u32 {
-    STORE_VERSION
-}
-
 /// Normalize an employee display name for per-team uniqueness comparison:
 /// trim outer whitespace, collapse internal whitespace runs to a single space,
 /// and fold ASCII/Unicode case to lowercase.
@@ -232,9 +228,13 @@ pub struct EmployeeDefaultTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
 }
@@ -325,8 +325,14 @@ fn push_unique_id(list: &mut Vec<String>, id: &str) {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EmployeeStoreFile {
-    #[serde(default = "default_store_version", alias = "schemaVersion")]
-    version: u32,
+    // Keep `version` and legacy `schemaVersion` as separate optional fields instead of
+    // `#[serde(alias = "schemaVersion")]`: serde rejects JSON containing BOTH keys
+    // with `duplicate field 'version'`, which previously caused cross-process Node writes
+    // to be misclassified as corrupt and wipe the entire roster.
+    #[serde(default = "default_store_version_opt")]
+    version: Option<u32>,
+    #[serde(default, skip_serializing)]
+    schema_version: Option<u32>,
     #[serde(default)]
     employees: Vec<EmployeeRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -335,10 +341,15 @@ struct EmployeeStoreFile {
     deleted_session_ids: Vec<String>,
 }
 
+fn default_store_version_opt() -> Option<u32> {
+    Some(STORE_VERSION)
+}
+
 impl Default for EmployeeStoreFile {
     fn default() -> Self {
         Self {
-            version: STORE_VERSION,
+            version: Some(STORE_VERSION),
+            schema_version: None,
             employees: Vec::new(),
             deleted_employee_ids: Vec::new(),
             deleted_session_ids: Vec::new(),
@@ -360,17 +371,36 @@ fn normalize_opt_string(value: Option<String>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+fn runtime_from_executor(executor: &str) -> Option<&'static str> {
+    match executor {
+        "claude-sdk" => Some("builtin"),
+        "agy-acp" => Some("antigravity"),
+        "claude-code" => Some("claude-code"),
+        "system-codex" | "managed-codex" => Some("codex"),
+        _ => None,
+    }
+}
+
 fn normalize_target(target: Option<EmployeeDefaultTarget>) -> Option<EmployeeDefaultTarget> {
     let target = target?;
+    let executor = normalize_opt_string(target.executor);
+    let runtime = normalize_opt_string(target.runtime)
+        .or_else(|| executor.as_deref().and_then(runtime_from_executor).map(str::to_string));
+    let model_id = normalize_opt_string(target.model_id);
+    let model = normalize_opt_string(target.model).or_else(|| model_id.clone());
     let normalized = EmployeeDefaultTarget {
-        runtime: normalize_opt_string(target.runtime),
+        runtime,
+        executor,
         provider_id: normalize_opt_string(target.provider_id),
-        model: normalize_opt_string(target.model),
+        model,
+        model_id,
         reasoning_effort: normalize_opt_string(target.reasoning_effort),
     };
     if normalized.runtime.is_none()
+        && normalized.executor.is_none()
         && normalized.provider_id.is_none()
         && normalized.model.is_none()
+        && normalized.model_id.is_none()
         && normalized.reasoning_effort.is_none()
     {
         None
@@ -379,9 +409,126 @@ fn normalize_target(target: Option<EmployeeDefaultTarget>) -> Option<EmployeeDef
     }
 }
 
+fn read_file_with_retry(path: &Path) -> Result<String, std::io::Error> {
+    let mut last_err = None;
+    for delay_ms in [0u64, 15, 30, 60] {
+        if delay_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        }
+        match fs::read_to_string(path) {
+            Ok(content) => return Ok(content),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(err),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::PermissionDenied
+                        | std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                last_err = Some(err);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("read retry exhausted")))
+}
+
+fn parse_store_file_lenient(trimmed: &str) -> Option<EmployeeStoreFile> {
+    if let Ok(mut file) = serde_json::from_str::<EmployeeStoreFile>(trimmed) {
+        if file.version.is_none() {
+            file.version = file.schema_version.or(Some(STORE_VERSION));
+        }
+        for emp in &mut file.employees {
+            emp.default_target = normalize_target(emp.default_target.take());
+        }
+        return Some(file);
+    }
+    if let Ok(mut employees) = serde_json::from_str::<Vec<EmployeeRecord>>(trimmed) {
+        for emp in &mut employees {
+            emp.default_target = normalize_target(emp.default_target.take());
+        }
+        return Some(EmployeeStoreFile {
+            version: Some(STORE_VERSION),
+            schema_version: None,
+            employees,
+            deleted_employee_ids: Vec::new(),
+            deleted_session_ids: Vec::new(),
+        });
+    }
+
+    // Fallback: valid JSON document with one or more malformed entries. Recover
+    // every valid EmployeeRecord instead of wiping the entire roster.
+    let value: Value = serde_json::from_str(trimmed).ok()?;
+    let (raw_employees, deleted_employee_ids, deleted_session_ids, version) = match value {
+        Value::Array(items) => (items, Vec::new(), Vec::new(), STORE_VERSION),
+        Value::Object(ref map) => {
+            let items = map
+                .get("employees")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let extract_ids = |key: &str| -> Vec<String> {
+                map.get(key)
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let ver = map
+                .get("version")
+                .or_else(|| map.get("schemaVersion"))
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(STORE_VERSION);
+            (
+                items,
+                extract_ids("deletedEmployeeIds"),
+                extract_ids("deletedSessionIds"),
+                ver,
+            )
+        }
+        _ => return None,
+    };
+
+    let mut employees = Vec::new();
+    let mut skipped = 0usize;
+    for item in raw_employees {
+        match serde_json::from_value::<EmployeeRecord>(item) {
+            Ok(mut record) => {
+                record.default_target = normalize_target(record.default_target.take());
+                employees.push(record);
+            }
+            Err(_) => {
+                skipped += 1;
+            }
+        }
+    }
+    if skipped > 0 {
+        ulog_warn!(
+            "[employee-store] Recovered {} valid EmployeeRecord(s) and skipped {} malformed record(s)",
+            employees.len(),
+            skipped
+        );
+    }
+    Some(EmployeeStoreFile {
+        version: Some(version),
+        schema_version: None,
+        employees,
+        deleted_employee_ids,
+        deleted_session_ids,
+    })
+}
+
 fn read_store_file_unlocked(data_dir: &Path) -> EmployeeStoreFile {
     let path = data_dir.join(EMPLOYEES_FILENAME);
-    let content = match fs::read_to_string(&path) {
+    let content = match read_file_with_retry(&path) {
         Ok(content) => content,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return EmployeeStoreFile::default();
@@ -401,16 +548,20 @@ fn read_store_file_unlocked(data_dir: &Path) -> EmployeeStoreFile {
         return EmployeeStoreFile::default();
     }
 
-    if let Ok(file) = serde_json::from_str::<EmployeeStoreFile>(trimmed) {
-        return file;
+    if let Some(parsed) = parse_store_file_lenient(trimmed) {
+        return parsed;
     }
-    if let Ok(employees) = serde_json::from_str::<Vec<EmployeeRecord>>(trimmed) {
-        return EmployeeStoreFile {
-            version: STORE_VERSION,
-            employees,
-            deleted_employee_ids: Vec::new(),
-            deleted_session_ids: Vec::new(),
-        };
+
+    // Retry once after a brief pause in case a cross-process writer was mid-replace.
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    if let Ok(retry_content) = read_file_with_retry(&path) {
+        let retry_trimmed = strip_bom(&retry_content).trim();
+        if let Some(parsed) = (!retry_trimmed.is_empty())
+            .then(|| parse_store_file_lenient(retry_trimmed))
+            .flatten()
+        {
+            return parsed;
+        }
     }
 
     // Corrupt file recovery: preserve a backup copy and fall back cleanly.
@@ -1468,6 +1619,7 @@ mod tests {
                     provider_id: Some("antigravity-cli".to_string()),
                     model: Some("gemini-4-neon".to_string()),
                     reasoning_effort: Some("medium".to_string()),
+                    ..Default::default()
                 }),
                 permission_mode: Some("auto".to_string()),
                 workdir_id: Some("repo-main".to_string()),
@@ -1804,7 +1956,8 @@ mod tests {
         // Seed an employee whose name drifted behind a user-renamed session (v0.8.3 bug),
         // and another employee whose name was explicitly updated in the roster more recently.
         let seeded = EmployeeStoreFile {
-            version: STORE_VERSION,
+            version: Some(STORE_VERSION),
+            schema_version: None,
             employees: vec![
                 EmployeeRecord {
                     id: "sess-butler".to_string(),
@@ -2076,7 +2229,8 @@ mod tests {
     fn ensure_migrated_deduplicates_legacy_duplicate_names_idempotently_keeping_most_recent() {
         let dir = tempfile::tempdir().unwrap();
         let seeded = EmployeeStoreFile {
-            version: STORE_VERSION,
+            version: Some(STORE_VERSION),
+            schema_version: None,
             employees: vec![
                 EmployeeRecord {
                     id: "emp-older".to_string(),
@@ -2331,7 +2485,8 @@ mod tests {
     fn repairs_already_promoted_continuation_duplicate() {
         let dir = tempfile::tempdir().unwrap();
         let corrupt_store = EmployeeStoreFile {
-            version: STORE_VERSION,
+            version: Some(STORE_VERSION),
+            schema_version: None,
             employees: vec![
                 EmployeeRecord {
                     id: "emp-1".to_string(),
@@ -2575,7 +2730,8 @@ mod tests {
     fn user_renamed_tail_name_is_not_overwritten() {
         let dir = tempfile::tempdir().unwrap();
         let corrupt_store = EmployeeStoreFile {
-            version: STORE_VERSION,
+            version: Some(STORE_VERSION),
+            schema_version: None,
             employees: vec![
                 EmployeeRecord {
                     id: "emp-1".to_string(),
@@ -2716,5 +2872,129 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].id, "sess-normal");
         assert_eq!(all[0].team_agent_id, "team-visible");
+    }
+
+    #[test]
+    fn deserializes_shared_node_written_employees_fixture_without_corrupting() {
+        let dir = tempfile::tempdir().unwrap();
+        // Shared golden fixture asserted byte-for-byte against Node `writeEmployeesStore`
+        // in `src/server/employees/employees.unit.test.ts`.
+        let fixture = include_str!("../../src/server/employees/__fixtures__/node_written_employees.json");
+        fs::write(dir.path().join(EMPLOYEES_FILENAME), fixture).unwrap();
+
+        let listed =
+            list_employees_in_dir(dir.path(), Some("e78afa18-03a5-460b-9925-792f011d2b06")).unwrap();
+        assert!(!dir.path().join("employees.json.corrupt").exists());
+        assert_eq!(listed.len(), 2);
+
+        assert_eq!(listed[0].id, "emp-c40eb81f");
+        assert_eq!(listed[0].name, "音视频管家");
+        assert_eq!(listed[0].role_title.as_deref(), Some("音视频下载与语音转写"));
+        assert_eq!(listed[0].permission_mode.as_deref(), Some("smartAuto"));
+        let t0 = listed[0].default_target.as_ref().expect("default_target must be preserved");
+        assert_eq!(t0.runtime.as_deref(), Some("builtin"));
+        assert_eq!(t0.executor.as_deref(), Some("claude-sdk"));
+        assert_eq!(t0.provider_id.as_deref(), Some("deepseek"));
+        assert_eq!(t0.model.as_deref(), Some("deepseek-flash"));
+        assert_eq!(t0.model_id.as_deref(), Some("deepseek-flash"));
+        assert_eq!(t0.reasoning_effort.as_deref(), Some("medium"));
+
+        assert_eq!(listed[1].id, "emp-a91fd302");
+        assert_eq!(listed[1].permission_mode.as_deref(), Some("dangerously-skip-permissions"));
+        assert_eq!(
+            listed[1].archived_session_ids,
+            vec!["1b33a100-0000-4000-8000-000000000001".to_string()]
+        );
+        let t1 = listed[1].default_target.as_ref().expect("antigravity default_target must be preserved");
+        assert_eq!(t1.runtime.as_deref(), Some("antigravity"));
+        assert_eq!(t1.executor.as_deref(), Some("agy-acp"));
+        assert_eq!(t1.model.as_deref(), Some("gemini-3-pro"));
+        assert_eq!(t1.reasoning_effort.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn deserializes_node_written_employees_json_with_both_version_and_schema_version_and_execution_target() {
+        let dir = tempfile::tempdir().unwrap();
+        // Exact JSON shape emitted by Node `employee/hire` that previously caused serde
+        // `duplicate field 'version'` and wiped the entire roster to `.corrupt`.
+        let node_payload = serde_json::json!({
+            "version": 1,
+            "schemaVersion": 1,
+            "employees": [
+                {
+                    "id": "emp-c40eb81f",
+                    "teamAgentId": "e78afa18-03a5-460b-9925-792f011d2b06",
+                    "name": "音视频管家",
+                    "roleTitle": "音视频下载与语音转写",
+                    "defaultTarget": {
+                        "executor": "claude-sdk",
+                        "providerId": "deepseek",
+                        "modelId": "deepseek-flash",
+                        "reasoningEffort": "medium"
+                    },
+                    "permissionMode": "fullAgency",
+                    "activeSessionId": "5a44deef-1c81-4075-b096-74131fc67199",
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-12T16:53:05.130Z",
+                    "updatedAt": "2026-12-12T16:53:05.130Z"
+                }
+            ]
+        });
+        fs::write(
+            dir.path().join(EMPLOYEES_FILENAME),
+            serde_json::to_string_pretty(&node_payload).unwrap(),
+        )
+        .unwrap();
+
+        let listed =
+            list_employees_in_dir(dir.path(), Some("e78afa18-03a5-460b-9925-792f011d2b06")).unwrap();
+        assert!(!dir.path().join("employees.json.corrupt").exists());
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "emp-c40eb81f");
+        assert_eq!(listed[0].name, "音视频管家");
+        assert_eq!(listed[0].role_title.as_deref(), Some("音视频下载与语音转写"));
+        assert_eq!(listed[0].permission_mode.as_deref(), Some("fullAgency"));
+        let target = listed[0].default_target.as_ref().expect("default_target must be preserved");
+        assert_eq!(target.runtime.as_deref(), Some("builtin"));
+        assert_eq!(target.executor.as_deref(), Some("claude-sdk"));
+        assert_eq!(target.provider_id.as_deref(), Some("deepseek"));
+        assert_eq!(target.model.as_deref(), Some("deepseek-flash"));
+        assert_eq!(target.model_id.as_deref(), Some("deepseek-flash"));
+        assert_eq!(target.reasoning_effort.as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn recovers_valid_employees_when_one_record_is_malformed_without_wiping_roster() {
+        let dir = tempfile::tempdir().unwrap();
+        let mixed_payload = serde_json::json!({
+            "version": 1,
+            "employees": [
+                {
+                    "id": "emp-valid",
+                    "teamAgentId": "team-safe",
+                    "name": "正常智能体",
+                    "roleTitle": "核心研发",
+                    "activeSessionId": "sess-valid",
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-12T10:00:00Z",
+                    "updatedAt": "2026-12-12T10:00:00Z"
+                },
+                {
+                    "id": 12345,
+                    "broken": true
+                }
+            ]
+        });
+        fs::write(
+            dir.path().join(EMPLOYEES_FILENAME),
+            serde_json::to_string_pretty(&mixed_payload).unwrap(),
+        )
+        .unwrap();
+
+        let listed = list_employees_in_dir(dir.path(), Some("team-safe")).unwrap();
+        assert!(!dir.path().join("employees.json.corrupt").exists());
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "emp-valid");
+        assert_eq!(listed[0].role_title.as_deref(), Some("核心研发"));
     }
 }

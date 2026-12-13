@@ -356,7 +356,12 @@ import {
   managedProviderSnapshotProviderId,
   shouldSessionSnapshotUseProviderPicker,
 } from '@/utils/sessionSnapshotProviderProjection';
-import { coerceRuntimeBirthPermissionMode, getDefaultNewSessionPermissionMode } from '../../shared/runtimeBirthFields';
+import {
+  coerceRuntimeBirthPermissionMode,
+  getDefaultNewSessionPermissionMode,
+  isLegacyDirtyRuntimeAutoUnderFullAgency,
+  resolveInheritedAgentPermissionMode,
+} from '../../shared/runtimeBirthFields';
 import { resolveAvailableDefaultModel } from '@/config/services/providerService';
 // CronTaskConfig type is used via useCronTask hook
 
@@ -2097,10 +2102,12 @@ export default function Chat({
     ? getDefaultNewSessionPermissionMode(currentRuntime, config.defaultPermissionMode)
     : getDefaultRuntimePermissionMode(currentRuntime);
   const [runtimePermissionMode, setRuntimePermissionMode] = useState<string>(
-    coerceExternalRuntimePermissionForUi(
-      currentAgent?.runtimeConfig?.permissionMode,
-      currentRuntime,
-    ) ||
+    (isLegacyDirtyRuntimeAutoUnderFullAgency(currentAgent)
+      ? resolveInheritedAgentPermissionMode(currentAgent, currentRuntime)
+      : coerceExternalRuntimePermissionForUi(
+          currentAgent?.runtimeConfig?.permissionMode,
+          currentRuntime,
+        )) ||
       defaultRuntimePermissionMode ||
       'default',
   );
@@ -2129,7 +2136,9 @@ export default function Chat({
       : cfg?.permissionMode;
     const effective = managedProviderRuntimeActive
       ? (projectManagedCodexPermissionToRuntime(saved) ?? 'auto-edit')
-      : (coerceExternalRuntimePermissionForUi(saved, currentRuntime) ??
+      : ((isLegacyDirtyRuntimeAutoUnderFullAgency(currentAgent)
+          ? resolveInheritedAgentPermissionMode(currentAgent, currentRuntime)
+          : coerceExternalRuntimePermissionForUi(saved, currentRuntime)) ??
         (defaultRuntimePermissionMode || 'default'));
     setRuntimePermissionMode(effective);
     setRuntimeModel(coerceExternalRuntimeModelForUi(initialMessage?.runtimeModel ?? cfg?.model, currentRuntime));

@@ -9,7 +9,11 @@ import {
   type RuntimeType,
 } from '../../shared/types/runtime';
 import { coerceReasoningEffortSettingForRuntime } from '../../shared/reasoningEffort';
-import { getDefaultNewSessionPermissionMode } from '../../shared/runtimeBirthFields';
+import {
+  getDefaultNewSessionPermissionMode,
+  isLegacyDirtyRuntimeAutoUnderFullAgency,
+  resolveInheritedAgentPermissionMode,
+} from '../../shared/runtimeBirthFields';
 import type { SessionMetadata } from '../types/session';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../../shared/config-types';
 import { createConcreteProviderRoute, type ProviderRoute } from '../../shared/providerRoute';
@@ -313,11 +317,13 @@ export function snapshotForOwnedSession(
       ? coerceReasoningEffortSettingForRuntime(snapshotAgent.runtimeConfig?.reasoningEffort, runtime)
       : snapshotAgent.reasoningEffort,
     permissionMode: isExternal
-      ? (projectPermissionModeForRuntime(snapshotAgent.runtimeConfig?.permissionMode, runtime)
-        ?? (options?.permissionPolicy
-          ? getDefaultNewSessionPermissionMode(runtime, options.permissionPolicy.defaultPermissionMode)
-          : undefined))
-      : (snapshotAgent.permissionMode
+      ? (isLegacyDirtyRuntimeAutoUnderFullAgency(agent)
+          ? resolveInheritedAgentPermissionMode(agent, runtime)
+          : (projectPermissionModeForRuntime(snapshotAgent.runtimeConfig?.permissionMode, runtime)
+            ?? (options?.permissionPolicy
+              ? getDefaultNewSessionPermissionMode(runtime, options.permissionPolicy.defaultPermissionMode)
+              : undefined)))
+      : (resolveInheritedAgentPermissionMode(snapshotAgent, 'builtin')
         ?? (options?.permissionPolicy
           ? (projectPermissionModeForRuntime(options.permissionPolicy.projectPermissionMode, 'builtin')
             ?? getDefaultNewSessionPermissionMode('builtin', options.permissionPolicy.defaultPermissionMode))

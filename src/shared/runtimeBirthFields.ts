@@ -4,12 +4,18 @@ import {
   coercePermissionModeForRuntime,
   getDefaultRuntimePermissionMode,
   getRuntimePermissionModes,
+  isRuntimePermissionMode,
   type RuntimeType,
 } from './types/runtime';
 import {
   REASONING_EFFORT_DEFAULT,
   coerceReasoningEffortSettingForRuntime,
 } from './reasoningEffort';
+import {
+  canonicalToRuntimePermissionMode,
+  executorForPermissionRuntime,
+  tryNativeToCanonicalPermissionMode,
+} from './canonicalPermission';
 
 /** App-wide preferences use the Claude Agent SDK labels and storage keys. */
 export function normalizeDefaultSessionPermissionMode(
@@ -133,4 +139,120 @@ export function coerceRuntimeBirthReasoningEffort(
   if (value === undefined || value === null) return undefined;
   return coerceReasoningEffortSettingForRuntime(value, runtime)
     ?? REASONING_EFFORT_DEFAULT;
+}
+
+/**
+ * Detect the known legacy dirty configuration where `agent.runtimeConfig.permissionMode`
+ * still holds a stale `'auto'` while the team's canonical `agent.permissionMode` is
+ * `'fullAgency'`.
+ */
+export function isLegacyDirtyRuntimeAutoUnderFullAgency(
+  agent: {
+    permissionMode?: string;
+    runtimeConfig?: { permissionMode?: string };
+  } | null | undefined,
+): boolean {
+  if (!agent) return false;
+  const rawAgentPerm = typeof agent.permissionMode === 'string' ? agent.permissionMode.trim() : '';
+  const rawRuntimePerm =
+    typeof agent.runtimeConfig?.permissionMode === 'string'
+      ? agent.runtimeConfig.permissionMode.trim()
+      : '';
+  return rawRuntimePerm === 'auto' && rawAgentPerm === 'fullAgency';
+}
+
+/**
+ * Translate a permission mode from `sourceRuntime`'s vocabulary into `targetRuntime`'s
+ * vocabulary via the canonical 4-level permission layer (`plan` / `ask` / `auto` / `full_access`),
+ * avoiding collisions like builtin `'auto'` (= ask) vs external `'auto'` (= smart auto-approve).
+ */
+export function translatePermissionModeBetweenRuntimes(
+  mode: string | null | undefined,
+  sourceRuntime: RuntimeType,
+  targetRuntime: RuntimeType,
+): string | undefined {
+  const trimmed = typeof mode === 'string' ? mode.trim() : '';
+  if (!trimmed) return undefined;
+  const canonical = tryNativeToCanonicalPermissionMode(
+    executorForPermissionRuntime(sourceRuntime),
+    trimmed,
+  );
+  if (canonical) {
+    return canonicalToRuntimePermissionMode(targetRuntime, canonical);
+  }
+  return mapPermissionModeAcrossRuntimes(trimmed, targetRuntime);
+}
+
+/**
+ * Resolve an Agent's inherited permission mode for `targetRuntime`, guarding
+ * against stale cross-runtime values lingering in `agent.runtimeConfig.permissionMode`
+ * (e.g. legacy `'auto'` left inside an Antigravity `runtimeConfig` while the
+ * team's canonical `agent.permissionMode` is `'fullAgency'`).
+ */
+export function resolveInheritedAgentPermissionMode(
+  agent: {
+    runtime?: RuntimeType;
+    permissionMode?: string;
+    runtimeConfig?: { permissionMode?: string };
+  } | null | undefined,
+  targetRuntime: RuntimeType,
+): string | undefined {
+  if (!agent) return undefined;
+  const agentRuntime: RuntimeType = (agent.runtime ?? 'builtin') as RuntimeType;
+  const rawAgentPerm = typeof agent.permissionMode === 'string' ? agent.permissionMode.trim() : '';
+  const rawRuntimePerm =
+    typeof agent.runtimeConfig?.permissionMode === 'string'
+      ? agent.runtimeConfig.permissionMode.trim()
+      : '';
+
+  if (targetRuntime === 'builtin') {
+    if (rawAgentPerm && isRuntimePermissionMode(rawAgentPerm, 'builtin')) {
+      return rawAgentPerm;
+    }
+    if (rawRuntimePerm && isRuntimePermissionMode(rawRuntimePerm, agentRuntime)) {
+      return translatePermissionModeBetweenRuntimes(rawRuntimePerm, agentRuntime, 'builtin');
+    }
+    return rawAgentPerm
+      ? translatePermissionModeBetweenRuntimes(rawAgentPerm, 'builtin', 'builtin')
+      : undefined;
+  }
+
+  // External target runtime:
+  // 1) Guard against legacy dirty `'auto'` left in `runtimeConfig.permissionMode`
+  //    when the team's canonical `agent.permissionMode` is `'fullAgency'`.
+  const isLegacyDirtyAutoUnderFullAgency = isLegacyDirtyRuntimeAutoUnderFullAgency(agent);
+
+  if (
+    rawRuntimePerm &&
+    !isLegacyDirtyAutoUnderFullAgency &&
+    targetRuntime === agentRuntime &&
+    isRuntimePermissionMode(rawRuntimePerm, targetRuntime)
+  ) {
+    return rawRuntimePerm;
+  }
+
+  if (rawAgentPerm) {
+    const mappedFromAgent = translatePermissionModeBetweenRuntimes(
+      rawAgentPerm,
+      'builtin',
+      targetRuntime,
+    );
+    if (mappedFromAgent) return mappedFromAgent;
+  }
+
+  if (
+    rawRuntimePerm &&
+    !isLegacyDirtyAutoUnderFullAgency &&
+    isRuntimePermissionMode(rawRuntimePerm, targetRuntime)
+  ) {
+    return rawRuntimePerm;
+  }
+  if (
+    rawRuntimePerm &&
+    !isLegacyDirtyAutoUnderFullAgency &&
+    isRuntimePermissionMode(rawRuntimePerm, agentRuntime)
+  ) {
+    return translatePermissionModeBetweenRuntimes(rawRuntimePerm, agentRuntime, targetRuntime);
+  }
+  return undefined;
 }

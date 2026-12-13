@@ -54,8 +54,6 @@ export interface EmployeeRecord {
 export interface EmployeesStoreFile {
   /** Rust `employee_store.rs` canonical schema version field. */
   version: 1;
-  /** Legacy TS schema version alias kept for backward compatibility. */
-  schemaVersion: 1;
   employees: EmployeeRecord[];
   deletedEmployeeIds?: string[];
   deletedSessionIds?: string[];
@@ -173,58 +171,152 @@ function pushUniqueId(list: string[], id: string): void {
   }
 }
 
-export function readEmployeesStore(options?: EmployeeStoreOptions): EmployeesStoreState {
+export class EmployeesStoreReadError extends Error {
+  readonly filePath: string;
+  readonly causeError: unknown;
+
+  constructor(filePath: string, causeError: unknown) {
+    const detail = causeError instanceof Error ? causeError.message : String(causeError);
+    super(`Failed to read employees store at ${filePath}: ${detail}`);
+    this.name = 'EmployeesStoreReadError';
+    this.filePath = filePath;
+    this.causeError = causeError;
+  }
+}
+
+function emptyEmployeesStoreState(): EmployeesStoreState {
+  return {
+    version: 1,
+    employees: [],
+    deletedEmployeeIds: [],
+    deletedSessionIds: [],
+  };
+}
+
+function spinWaitMs(ms: number): void {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    // brief synchronous backoff for transient cross-process file contention
+  }
+}
+
+/**
+ * Strict reader for `employees.json`: retries transient read/parse failures with
+ * short backoff and throws `EmployeesStoreReadError` if an existing store file
+ * still cannot be read or parsed, preventing read-modify-write callers from
+ * wiping the roster with an empty store.
+ */
+export function readEmployeesStoreStrict(options?: EmployeeStoreOptions): EmployeesStoreState {
   const filePath = resolveEmployeesFilePath(options);
   if (!existsSync(filePath)) {
-    return {
-      version: 1,
-      employees: [],
-      deletedEmployeeIds: [],
-      deletedSessionIds: [],
-    };
+    return emptyEmployeesStoreState();
   }
-  try {
-    const stat = lstatSync(filePath);
-    if (stat.isSymbolicLink() || !stat.isFile()) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const stat = lstatSync(filePath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new Error('employees store path is not a regular file');
+      }
+      const raw = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+      const parsed = JSON.parse(raw) as unknown;
+      const obj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+      if (!Array.isArray(parsed) && !obj) {
+        throw new Error('employees store root must be an object or array');
+      }
+      const entries = Array.isArray(parsed)
+        ? parsed
+        : obj && Array.isArray(obj.employees)
+          ? obj.employees
+          : [];
+      const employees: EmployeeRecord[] = [];
+      for (const item of entries) {
+        const normalized = normalizeEmployeeRecord(item);
+        if (normalized) employees.push(normalized);
+      }
+      const version = typeof obj?.version === 'number' && Number.isFinite(obj.version)
+        ? obj.version
+        : 1;
       return {
-        version: 1,
-        employees: [],
-        deletedEmployeeIds: [],
-        deletedSessionIds: [],
+        version,
+        employees,
+        deletedEmployeeIds: normalizeIdList(obj?.deletedEmployeeIds),
+        deletedSessionIds: normalizeIdList(obj?.deletedSessionIds),
       };
+    } catch (err) {
+      lastError = err;
+      if (attempt < 2) {
+        spinWaitMs(25 * (attempt + 1));
+      }
     }
-    const raw = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
-    const parsed = JSON.parse(raw) as unknown;
-    const obj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-    const entries = Array.isArray(parsed)
-      ? parsed
-      : obj && Array.isArray(obj.employees)
-        ? obj.employees
-        : [];
-    const employees: EmployeeRecord[] = [];
-    for (const item of entries) {
-      const normalized = normalizeEmployeeRecord(item);
-      if (normalized) employees.push(normalized);
-    }
-    const version = typeof obj?.version === 'number' && Number.isFinite(obj.version)
-      ? obj.version
-      : 1;
-    return {
-      version,
-      employees,
-      deletedEmployeeIds: normalizeIdList(obj?.deletedEmployeeIds),
-      deletedSessionIds: normalizeIdList(obj?.deletedSessionIds),
-    };
-  } catch {
-    return {
-      version: 1,
-      employees: [],
-      deletedEmployeeIds: [],
-      deletedSessionIds: [],
-    };
   }
+  throw new EmployeesStoreReadError(filePath, lastError);
+}
+
+export function readEmployeesStore(options?: EmployeeStoreOptions): EmployeesStoreState {
+  try {
+    return readEmployeesStoreStrict(options);
+  } catch (err) {
+    console.error('[employee-store] readEmployeesStore failed after retries:', err);
+    return emptyEmployeesStoreState();
+  }
+}
+
+function runtimeFromExecutor(executor: unknown): string | undefined {
+  switch (executor) {
+    case 'claude-sdk':
+      return 'builtin';
+    case 'agy-acp':
+      return 'antigravity';
+    case 'claude-code':
+      return 'claude-code';
+    case 'system-codex':
+    case 'managed-codex':
+      return 'codex';
+    default:
+      return undefined;
+  }
+}
+
+function normalizeDefaultTargetForStore(raw: unknown): ExecutionTarget | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const runtime = isNonEmptyString(obj.runtime)
+    ? obj.runtime.trim()
+    : runtimeFromExecutor(obj.executor);
+  const model = isNonEmptyString(obj.model)
+    ? obj.model.trim()
+    : (isNonEmptyString(obj.modelId) ? obj.modelId.trim() : undefined);
+  return {
+    ...obj,
+    ...(runtime ? { runtime } : {}),
+    ...(model ? { model } : {}),
+  } as unknown as ExecutionTarget;
+}
+
+function renameWithWindowsRetry(src: string, dest: string): void {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      renameSync(src, dest);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') {
+        lastErr = err;
+        // Brief synchronous backoff for transient Windows file lock contention
+        const until = Date.now() + 15 * (attempt + 1);
+        while (Date.now() < until) {
+          // spin briefly
+        }
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
 }
 
 export function writeEmployeesStore(
@@ -236,20 +328,27 @@ export function writeEmployeesStore(
   mkdirSync(dir, { recursive: true });
   const deletedEmployeeIds = normalizeIdList(store.deletedEmployeeIds);
   const deletedSessionIds = normalizeIdList(store.deletedSessionIds);
+  const normalizedEmployees = store.employees.map((emp) => ({
+    ...emp,
+    ...(emp.defaultTarget ? { defaultTarget: normalizeDefaultTargetForStore(emp.defaultTarget) } : {}),
+  }));
+  // Write only canonical `version: 1` (never emit both `version` and `schemaVersion`,
+  // which triggers serde duplicate-field errors on older Rust readers).
   const payload: EmployeesStoreFile = {
     version: 1,
-    schemaVersion: 1,
-    employees: [...store.employees],
+    employees: normalizedEmployees,
     ...(deletedEmployeeIds.length > 0 ? { deletedEmployeeIds } : {}),
     ...(deletedSessionIds.length > 0 ? { deletedSessionIds } : {}),
   };
   const tmpPath = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
+  renameWithWindowsRetry(tmpPath, filePath);
 }
 
-export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] {
-  const store = readEmployeesStore(options);
+function readVisibleEmployeesFromStore(
+  store: EmployeesStoreState,
+  options?: EmployeeStoreOptions,
+): EmployeeRecord[] {
   let visible = store.employees;
   if (store.deletedEmployeeIds.length > 0 || store.deletedSessionIds.length > 0) {
     const deletedEmpSet = new Set(store.deletedEmployeeIds);
@@ -269,11 +368,19 @@ export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] 
   return deduplicated;
 }
 
+function readEmployeesStrict(options?: EmployeeStoreOptions): EmployeeRecord[] {
+  return readVisibleEmployeesFromStore(readEmployeesStoreStrict(options), options);
+}
+
+export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] {
+  return readVisibleEmployeesFromStore(readEmployeesStore(options), options);
+}
+
 export function writeEmployees(
   employees: readonly EmployeeRecord[],
   options?: EmployeeStoreOptions,
 ): void {
-  const existing = readEmployeesStore(options);
+  const existing = readEmployeesStoreStrict(options);
   writeEmployeesStore(
     {
       version: existing.version,
@@ -309,7 +416,7 @@ export function removeEmployee(
 ): { removed: EmployeeRecord; sessionIds: string[] } | null {
   const id = employeeId.trim();
   if (!id) return null;
-  const store = readEmployeesStore(options);
+  const store = readEmployeesStoreStrict(options);
   const idx = store.employees.findIndex((item) => item.id === id);
   if (idx < 0) return null;
   const removed = store.employees[idx]!;
@@ -343,7 +450,7 @@ export function tombstoneDeletedSession(
 ): { removedEmployee: EmployeeRecord | null } {
   const sid = sessionId.trim();
   if (!sid) return { removedEmployee: null };
-  const store = readEmployeesStore(options);
+  const store = readEmployeesStoreStrict(options);
   const deletedEmployeeIds = [...store.deletedEmployeeIds];
   const deletedSessionIds = [...store.deletedSessionIds];
   pushUniqueId(deletedSessionIds, sid);
@@ -514,7 +621,7 @@ export function upsertEmployee(
   record: EmployeeRecord,
   options?: EmployeeStoreOptions,
 ): EmployeeRecord {
-  const employees = readEmployees(options);
+  const employees = readEmployeesStrict(options);
   const duplicate = findDuplicateEmployeeInTeam(
     employees,
     record.teamAgentId,
@@ -541,7 +648,7 @@ export function removeEmployeeById(
 ): boolean {
   const id = employeeId.trim();
   if (!id) return false;
-  const employees = readEmployees(options);
+  const employees = readEmployeesStrict(options);
   const next = employees.filter((item) => item.id !== id);
   if (next.length === employees.length) return false;
   writeEmployees(next, options);
@@ -557,7 +664,7 @@ export function renameEmployee(
   const trimmedName = nextName.trim();
   if (!id || !trimmedName) return null;
 
-  const employees = readEmployees(options);
+  const employees = readEmployeesStrict(options);
   const idx = employees.findIndex((item) => item.id === id);
   if (idx < 0) return null;
 
@@ -612,7 +719,7 @@ export function syncEmployeeNameForSession(
   const trimmedName = nextName.trim();
   if (!sid || !trimmedName) return null;
 
-  const employees = readEmployees(options);
+  const employees = readEmployeesStrict(options);
   const idx = employees.findIndex((item) => item.activeSessionId === sid);
   if (idx < 0) return null;
 
@@ -671,7 +778,7 @@ export function resetEmployeeActiveSession(
   nextActiveSessionId: string,
   options?: EmployeeStoreOptions,
 ): { employee: EmployeeRecord; previousSessionId: string } | null {
-  const employees = readEmployees(options);
+  const employees = readEmployeesStrict(options);
   const idx = employees.findIndex((item) => item.id === employeeId);
   if (idx < 0) return null;
   const current = employees[idx]!;

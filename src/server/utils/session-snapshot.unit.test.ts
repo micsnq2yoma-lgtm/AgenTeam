@@ -360,6 +360,33 @@ describe('snapshotForOwnedSession — reasoning effort capture (#324)', () => {
       permissionPolicy: { defaultPermissionMode: 'fullAgency' },
     }).permissionMode).toBe('auto');
   });
+
+  it('ignores legacy dirty runtimeConfig.permissionMode="auto" when agent.permissionMode="fullAgency" on external snapshot while preserving foreign-permission drop contract', () => {
+    const dirtyAgyAgent = makeAgent({
+      runtime: 'antigravity',
+      permissionMode: 'fullAgency',
+      runtimeConfig: { model: 'gemini-4-neon-medium', permissionMode: 'auto' },
+    });
+    expect(snapshotForOwnedSession(dirtyAgyAgent, {
+      runtimeOverride: 'antigravity',
+    }).permissionMode).toBe('dangerously-skip-permissions');
+    expect(snapshotForOwnedSession(dirtyAgyAgent, {
+      runtimeOverride: 'codex',
+    }).permissionMode).toBe('no-restrictions');
+    expect(snapshotForOwnedSession(dirtyAgyAgent, {
+      runtimeOverride: 'claude-code',
+    }).permissionMode).toBe('bypassPermissions');
+
+    // Foreign permission without the dirty-auto-under-fullAgency signature still drops to undefined.
+    const foreignAgent = makeAgent({
+      runtime: 'claude-code',
+      permissionMode: 'fullAgency',
+      runtimeConfig: { permissionMode: 'no-restrictions' },
+    });
+    expect(snapshotForOwnedSession(foreignAgent, {
+      runtimeOverride: 'claude-code',
+    }).permissionMode).toBeUndefined();
+  });
 });
 
 describe('snapshotForForkedSession', () => {
