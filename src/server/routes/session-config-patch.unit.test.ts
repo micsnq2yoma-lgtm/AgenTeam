@@ -28,7 +28,13 @@ describe('session-config-patch broadcast predicate (P1-1)', () => {
       resolve(import.meta.dirname, '../index.ts'),
       'utf8',
     );
-    expect(serverSource).toContain('shouldBroadcastSessionConfigChanged(payload');
-    expect(serverSource).toContain("broadcast('chat:session-config-changed', { sessionId: updated.id })");
+    const routeSource = readFileSync(
+      resolve(import.meta.dirname, './session-patch.ts'),
+      'utf8',
+    );
+    expect(serverSource).toContain('handlePatchSessionRoute(sessionId, request,');
+    expect(serverSource).toContain('broadcast,');
+    expect(routeSource).toContain('shouldBroadcastSessionConfigChanged(payload');
+    expect(routeSource).toContain("broadcast?.('chat:session-config-changed', { sessionId: updated.id })");
   });
 });

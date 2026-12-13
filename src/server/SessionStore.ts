@@ -1170,6 +1170,18 @@ export function getSessionMetadata(sessionId: string): SessionMetadata | null {
     return all.find(s => s.id === sessionId) ?? null;
 }
 
+/**
+ * Read the latest on-disk SessionMetadata from `sessions.json`, bypassing any
+ * in-memory active transcript cache. Used by cross-process CAS writers (such as
+ * a Session Sidecar receiving an owner PATCH right after Global Sidecar wrote a
+ * newer `configSnapshotAt` to disk) so CAS preconditions compare against disk
+ * authority instead of deadlocking on a stale in-memory clone.
+ */
+export function getPersistedSessionMetadata(sessionId: string): SessionMetadata | null {
+    const all = getAllSessionMetadata();
+    return all.find(s => s.id === sessionId) ?? null;
+}
+
 export function getPersistedSessionOrigin(sessionId: string): SessionOrigin | undefined {
     return normalizeSessionOrigin(getSessionMetadata(sessionId)?.origin);
 }

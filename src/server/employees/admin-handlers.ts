@@ -356,7 +356,7 @@ export async function handleEmployeeHire(
   const resolvedOverrides = resolveRuntimeSessionOverrides({
     runtime: baseRuntime,
     currentModel: baseRuntime === 'builtin' ? agent.model : agent.runtimeConfig?.model,
-    currentReasoningEffort: agent.reasoningEffort,
+    currentReasoningEffort: baseRuntime === 'builtin' ? agent.reasoningEffort : agent.runtimeConfig?.reasoningEffort,
     currentPermissionMode: baseRuntime === 'builtin' ? agent.permissionMode : agent.runtimeConfig?.permissionMode,
     providerId: agent.providerId,
     runtimeOverride: parsedOverrides.overrides.runtime,

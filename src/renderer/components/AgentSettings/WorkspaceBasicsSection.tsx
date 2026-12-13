@@ -1,10 +1,15 @@
 import {
   ChatModelPickerPopover,
+  formatReasoningEffortLabel,
   type ModelPickerGroup,
 } from '@/components/chat-input/ChatModelPickerPopover';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
-import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../../shared/executionTarget';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from '../../../shared/executionTarget';
 import type { AgentConfigMutation } from '../../../shared/agentConfigMutation';
 // WorkspaceBasicsSection — workspace name, icon, model, permission, MCP tools
 // AI config (model/provider/permission/mcp) reads from AgentConfig (source of truth).
@@ -29,7 +34,13 @@ import { CUSTOM_EVENTS } from '@/../shared/constants';
 import { applyBuiltinBrowserExecutionToolToggle } from '@/../shared/browserTools';
 import { PERMISSION_MODES, type Project, type McpServerDefinition } from '@/config/types';
 import type { AgentConfig } from '../../../shared/types/agent';
-import { reasoningEffortChoices, reasoningEffortAfterModelChange, REASONING_EFFORT_DESCRIPTIONS } from '@/../shared/reasoningEffort';
+import { reasoningEffortChoices, REASONING_EFFORT_DESCRIPTIONS } from '@/../shared/reasoningEffort';
+import {
+  reconcileReasoningEffortForChoices,
+  resolveProviderModelEffortConfig,
+  resolveRuntimeModelEffortConfig,
+  toEffortDescriptionMap,
+} from '@/utils/modelPickerEffort';
 import { DEFAULT_WORKSPACE_ICON } from '@/assets/workspace-icons';
 import WorkspaceIconGrid, { WORKSPACE_ICON_GRID_PANEL_CLASS } from '../launcher/WorkspaceIconGrid';
 import WorkspaceIcon from '../launcher/WorkspaceIcon';
@@ -37,7 +48,7 @@ import RuntimeSelector from '../RuntimeSelector';
 import { PermissionModeIcon, PermissionModeMenuContent, type PermissionModeMenuItem } from '../PermissionModeMenu';
 import { Popover } from '../ui/Popover';
 import type { RuntimeType, RuntimeConfig, RuntimeProxyPolicy } from '../../../shared/types/runtime';
-import { ANTIGRAVITY_FULL_ACCESS, normalizeRuntimeProxyPolicy, getRuntimePermissionModes, isAgentRuntimeSelectorAvailable, projectPermissionModeForRuntime, resolveAgentRuntimeSelection, resolveEffectiveRuntime } from '../../../shared/types/runtime';
+import { ANTIGRAVITY_FULL_ACCESS, CC_MODELS, normalizeRuntimeProxyPolicy, getRuntimePermissionModes, isAgentRuntimeSelectorAvailable, projectPermissionModeForRuntime, resolveAgentRuntimeSelection, resolveEffectiveRuntime } from '../../../shared/types/runtime';
 import { getDefaultNewSessionPermissionMode } from '../../../shared/runtimeBirthFields';
 import { agentUsesManagedCodexProvider, toProviderExecutionIntent } from '../../../shared/providerExecution';
 import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
@@ -50,12 +61,15 @@ import {
   projectProvidersForRuntime,
 } from '@/utils/runtimeProviderProjection';
 import {
+  antigravityEffortChoicesForModel,
   findAntigravityRuntimeModel,
   normalizeAntigravityRuntimeModels,
 } from '@/utils/antigravityCatalog';
 import {
+  findRuntimeModel,
   resolveAntigravityModelDisplayName,
   resolveProviderModelDisplayName,
+  resolveRuntimeModelDisplayName,
 } from '@/utils/modelDisplayName';
 import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 
@@ -97,6 +111,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
   const [mcpServers, setMcpServers] = useState<McpServerDefinition[]>([]);
   const [globalEnabledMcp, setGlobalEnabledMcp] = useState<string[]>([]);
   const isMountedRef = useRef(true);
+  const pendingModelPatchRef = useRef<{ patch: AgentConfigMutation; notifyOnFailure?: boolean } | null>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const permissionButtonRef = useRef<HTMLButtonElement>(null);
   const effortButtonRef = useRef<HTMLButtonElement>(null);
@@ -114,7 +129,10 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
   const usesExternalCliConfiguration = selectedRuntime !== 'builtin';
   const usesProductConfiguration = !usesExternalCliConfiguration;
   const isAntigravity = currentRuntime === 'antigravity';
+  const isClaudeCode = usesExternalCliConfiguration && currentRuntime === 'claude-code';
+  const isSystemCodex = usesExternalCliConfiguration && currentRuntime === 'codex';
   const antigravityCatalog = useRuntimeModelCatalog(isAntigravity ? 'antigravity' : undefined, openPopup === 'model');
+  const codexCatalog = useRuntimeModelCatalog(isSystemCodex ? 'codex' : undefined, openPopup === 'model');
   const availableProviders = useMemo(
     () => projectProvidersForRuntime(credentialedProviders, selectedRuntime, effectiveProviderId),
     [credentialedProviders, selectedRuntime, effectiveProviderId],
@@ -236,19 +254,51 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
     void saveProjectMeta({ icon: iconId });
   }, [saveProjectMeta]);
 
+  const scheduleModelPatch = useCallback((patch: AgentConfigMutation, notifyOnFailure?: boolean) => {
+    pendingModelPatchRef.current = { patch, notifyOnFailure };
+    queueMicrotask(() => {
+      const pending = pendingModelPatchRef.current;
+      if (!pending) return;
+      pendingModelPatchRef.current = null;
+      const promise = saveAgentConfig(pending.patch);
+      if (pending.notifyOnFailure) {
+        void promise.catch(() => toast.warning(tChat('shell.toasts.configPartiallySaved')));
+      } else {
+        void promise;
+      }
+    });
+  }, [saveAgentConfig, toast, tChat]);
+
   const handleModelSelect = useCallback((providerId: string, model: string) => {
     const provider = availableProviders.find(p => p.id === providerId) ?? providers.find(p => p.id === providerId);
     if (!provider) return;
     const intent = toProviderExecutionIntent(provider, model);
+    const modelEntity = provider.models?.find(item => item.model === model);
+    const effortConfig = resolveProviderModelEffortConfig(provider, modelEntity ?? { model });
     if (intent.kind === 'runtime-backed-provider') {
-      const effort = reasoningEffortAfterModelChange(agent?.runtimeConfig?.reasoningEffort as string | undefined, provider.models?.find(item => item.model === model));
-      if (effort === 'default' && agent?.runtimeConfig?.reasoningEffort && agent.runtimeConfig.reasoningEffort !== 'default') toast.info(tChat('input.reasoningModelReset'));
-      void saveAgentConfig({ runtimeBackedProviderSelection: intent, reasoningEffort: effort });
+      const currentEffort = agent?.runtimeConfig?.reasoningEffort as string | undefined;
+      const effort = reconcileReasoningEffortForChoices(currentEffort, effortConfig.effortChoices, {
+        defaultReasoningEffort: effortConfig.defaultReasoningEffort,
+        emptyValue: 'default',
+      });
+      if (effort === 'default' && currentEffort && currentEffort !== 'default') {
+        toast.info(tChat('input.reasoningModelReset'));
+      }
+      scheduleModelPatch({ runtimeBackedProviderSelection: intent, reasoningEffort: effort });
     } else {
-      void saveAgentConfig({ providerId, model });
+      const currentEffort = agent?.reasoningEffort;
+      const nextEffort = reconcileReasoningEffortForChoices(currentEffort, effortConfig.effortChoices, {
+        defaultReasoningEffort: effortConfig.defaultReasoningEffort,
+        emptyValue: 'default',
+      });
+      const patch: AgentConfigMutation = { providerId, model };
+      if (currentEffort && nextEffort !== currentEffort) {
+        patch.reasoningEffort = nextEffort;
+      }
+      scheduleModelPatch(patch);
     }
     setOpenPopup(null);
-  }, [agent?.runtimeConfig, availableProviders, providers, saveAgentConfig, toast, tChat]);
+  }, [agent?.reasoningEffort, agent?.runtimeConfig, availableProviders, providers, scheduleModelPatch, toast, tChat]);
 
   const handlePermissionSelect = useCallback((mode: string) => {
     if (mode === ANTIGRAVITY_FULL_ACCESS) toast.warning(tChat('input.antigravityAutonomyWarning'), 5000);
@@ -259,19 +309,38 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
     setOpenPopup(null);
   }, [isAntigravity, saveAgentConfig, toast, tChat]);
 
-  const handleAntigravityModelSelect = useCallback((model?: string) => {
-    void saveAgentConfig({ runtimeConfigPatch: { model, reasoningEffort: 'default' } })
-      .catch(() => toast.warning(tChat('shell.toasts.configPartiallySaved')));
+  const handleExternalModelSelect = useCallback((model?: string, nextEffortChoices?: readonly string[] | null, nextDefaultEffort?: string) => {
+    const currentEffort = agentRuntimeConfig?.reasoningEffort;
+    const nextEffort = model
+      ? reconcileReasoningEffortForChoices(currentEffort, nextEffortChoices ?? null, {
+          defaultReasoningEffort: nextDefaultEffort,
+          emptyValue: 'default',
+        })
+      : 'default';
+    scheduleModelPatch({ runtimeConfigPatch: { model, reasoningEffort: nextEffort } }, true);
     setOpenPopup(null);
-  }, [saveAgentConfig, toast, tChat]);
+  }, [agentRuntimeConfig?.reasoningEffort, scheduleModelPatch]);
 
-  // #324 — Product-configured runtimes persist effort on AgentConfig.
+  // #324 — Persist reasoning effort on AgentConfig (builtin) or runtimeConfig (external / managed Codex).
   const handleEffortSelect = useCallback((effort: string) => {
-    void saveAgentConfig(usesManagedCodexProvider
+    const pending = pendingModelPatchRef.current;
+    if (pending) {
+      if (pending.patch.runtimeConfigPatch) {
+        pending.patch = {
+          ...pending.patch,
+          runtimeConfigPatch: { ...pending.patch.runtimeConfigPatch, reasoningEffort: effort },
+        };
+      } else {
+        pending.patch = { ...pending.patch, reasoningEffort: effort };
+      }
+      setOpenPopup(null);
+      return;
+    }
+    void saveAgentConfig(usesManagedCodexProvider || usesExternalCliConfiguration
       ? { runtimeConfigPatch: { reasoningEffort: effort } }
       : { reasoningEffort: effort });
     setOpenPopup(null);
-  }, [saveAgentConfig, usesManagedCodexProvider]);
+  }, [saveAgentConfig, usesExternalCliConfiguration, usesManagedCodexProvider]);
 
   const handleMcpToggle = useCallback((serverId: string) => {
     const current = agent?.mcpEnabledServers || [];
@@ -383,6 +452,12 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
     selectedProvider?.config.baseUrl,
   );
   const visibleReasoningEffortChoices = effectiveReasoningEffortChoices;
+  const activeProductEffortDescriptions = useMemo(
+    () => (usesManagedCodexProvider
+      ? toEffortDescriptionMap(effortModel?.supportedReasoningEfforts)
+      : REASONING_EFFORT_DESCRIPTIONS),
+    [effortModel?.supportedReasoningEfforts, usesManagedCodexProvider],
+  );
 
   const effectiveMcpServers = agent?.mcpEnabledServers ?? project?.mcpEnabledServers;
   const enabledMcpNames = availableMcpServers
@@ -551,6 +626,11 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
               />
             )}
             <span className="truncate">{providerName} / {modelName}</span>
+            {visibleReasoningEffortChoices && visibleReasoningEffortChoices.length > 0 && effectiveReasoningEffort !== 'default' && (
+              <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
+                {formatReasoningEffortLabel(effectiveReasoningEffort, tChat)}
+              </span>
+            )}
             {!isSelectedProviderAvailable && selectedProvider && (
               // Saved provider lost credentials — warn the user inline so
               // they don't hit a runtime error when a message fires.
@@ -580,26 +660,32 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
               name: p.name,
               iconVendorHint,
               iconVendorName: p.name,
-              models: p.models.map((m) => ({
-                id: m.model,
-                name: m.modelName || m.model,
-                groupId: p.id,
-                groupName: p.name,
-                modalities: m.inputModalities,
-                effortChoices: m.supportedReasoningEfforts
-                  ? m.supportedReasoningEfforts.map((o) => o.reasoningEffort)
-                  : reasoningEffortChoices(currentRuntime, p.apiProtocol, p.id, m.model, p.config.baseUrl),
-                defaultReasoningEffort: m.defaultReasoningEffort,
-                effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
-                select: () => {
-                  handleModelSelect(p.id, m.model);
-                },
-              })),
+              models: p.models.map((m) => {
+                const effort = resolveProviderModelEffortConfig(p, m);
+                return {
+                  id: m.model,
+                  name: m.modelName || m.model,
+                  groupId: p.id,
+                  groupName: p.name,
+                  modalities: m.inputModalities,
+                  effortChoices: effort.effortChoices,
+                  defaultReasoningEffort: effort.defaultReasoningEffort,
+                  effortDescriptions: effort.effortDescriptions,
+                  select: () => {
+                    handleModelSelect(p.id, m.model);
+                  },
+                };
+              }),
             };
           })}
           selectedGroupId={effectiveProviderId ?? undefined}
           selectedModelId={effectiveModel ?? undefined}
-          reasoningEffort="default"
+          reasoningEffort={effectiveReasoningEffort}
+          onReasoningEffortChange={handleEffortSelect}
+          activeEffortChoices={visibleReasoningEffortChoices}
+          activeDefaultReasoningEffort={effortModel?.defaultReasoningEffort}
+          activeEffortDescriptions={activeProductEffortDescriptions}
+          activeModelDisplayName={modelName}
           showProviderSettings
           onOpenProviderSettings={() => {
             setOpenPopup(null);
@@ -613,82 +699,219 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
       </div>
       )}
 
-      {isAntigravity && agent && (() => {
-        const normalizedAgyModels = normalizeAntigravityRuntimeModels(antigravityCatalog.models);
-        const selectedAgyValue = agentRuntimeConfig?.model
-          ? findAntigravityRuntimeModel(normalizedAgyModels, agentRuntimeConfig.model)?.value
-            ?? agentRuntimeConfig.model
-          : undefined;
-        const agyDisplayName = resolveAntigravityModelDisplayName(
-          normalizedAgyModels,
-          agentRuntimeConfig?.model,
-          t('agentSettings.basics.defaultModel'),
-        );
-        const agyGroups: ModelPickerGroup[] = [{
-          id: ANTIGRAVITY_CLI_PROVIDER_ID,
-          name: 'Antigravity',
-          iconVendorHint: 'antigravity',
-          hasWarning: Boolean(antigravityCatalog.error),
-          notice: antigravityCatalog.error ? (
-            <div className="flex items-start justify-between gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
-              <span role="status">{tChat('input.runtimeModelCatalogFailed')}</span>
-              <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={antigravityCatalog.retry}>
-                {tChat('input.refreshModelCatalog')}
+      {usesExternalCliConfiguration && agent && (() => {
+        const externalEffort = agentRuntimeConfig?.reasoningEffort ?? 'default';
+        if (isAntigravity) {
+          const normalizedAgyModels = normalizeAntigravityRuntimeModels(antigravityCatalog.models);
+          const selectedAgyModel = agentRuntimeConfig?.model
+            ? findAntigravityRuntimeModel(normalizedAgyModels, agentRuntimeConfig.model)
+            : undefined;
+          const selectedAgyValue = selectedAgyModel?.value ?? agentRuntimeConfig?.model;
+          const agyDisplayName = resolveAntigravityModelDisplayName(
+            normalizedAgyModels,
+            agentRuntimeConfig?.model,
+            t('agentSettings.basics.defaultModel'),
+          );
+          const agyEffortConfig = selectedAgyModel
+            ? resolveRuntimeModelEffortConfig('antigravity', selectedAgyModel, normalizedAgyModels)
+            : {
+                effortChoices: agentRuntimeConfig?.model
+                  ? antigravityEffortChoicesForModel(normalizedAgyModels, agentRuntimeConfig.model)
+                  : null,
+                defaultReasoningEffort: undefined,
+                effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
+              };
+          const agyGroups: ModelPickerGroup[] = [{
+            id: ANTIGRAVITY_CLI_PROVIDER_ID,
+            name: 'Antigravity',
+            iconVendorHint: 'antigravity',
+            hasWarning: Boolean(antigravityCatalog.error),
+            notice: antigravityCatalog.error ? (
+              <div className="flex items-start justify-between gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
+                <span role="status">{tChat('input.runtimeModelCatalogFailed')}</span>
+                <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={antigravityCatalog.retry}>
+                  {tChat('input.refreshModelCatalog')}
+                </button>
+              </div>
+            ) : antigravityCatalog.loading && normalizedAgyModels.length === 0 ? (
+              <div role="status" className="flex items-center gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
+                <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                {tChat('input.modelCatalogLoading')}
+              </div>
+            ) : undefined,
+            models: normalizedAgyModels.map((model) => {
+              const effort = resolveRuntimeModelEffortConfig('antigravity', model, normalizedAgyModels);
+              return {
+                id: model.value,
+                name: model.displayName,
+                groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+                groupName: 'Antigravity',
+                effortChoices: effort.effortChoices,
+                defaultReasoningEffort: effort.defaultReasoningEffort,
+                effortDescriptions: effort.effortDescriptions,
+                select: () => handleExternalModelSelect(model.value, effort.effortChoices, effort.defaultReasoningEffort),
+              };
+            }),
+          }];
+          return (
+            <div className="relative flex items-center gap-3">
+              <label className="w-16 shrink-0 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.model')}</label>
+              <button
+                type="button"
+                ref={modelButtonRef}
+                aria-expanded={openPopup === 'model'}
+                aria-haspopup="dialog"
+                className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-1.5 text-left text-sm text-[var(--ink)] hover:border-[var(--line-strong)]"
+                onClick={() => setOpenPopup(openPopup === 'model' ? null : 'model')}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <ModelVendorIcon
+                    modelId={agentRuntimeConfig?.model || 'antigravity'}
+                    modelName={agyDisplayName}
+                    className="h-4 w-4 shrink-0"
+                  />
+                  <span className="truncate">{agyDisplayName}</span>
+                  {agyEffortConfig.effortChoices && agyEffortConfig.effortChoices.length > 0 && externalEffort !== 'default' && (
+                    <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
+                      {formatReasoningEffortLabel(externalEffort, tChat)}
+                    </span>
+                  )}
+                </span>
+                <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
               </button>
+              <ChatModelPickerPopover
+                open={openPopup === 'model'}
+                onClose={() => setOpenPopup(null)}
+                anchorRef={modelButtonRef}
+                placement="bottom-start"
+                groups={agyGroups}
+                selectedGroupId={agentRuntimeConfig?.model ? ANTIGRAVITY_CLI_PROVIDER_ID : undefined}
+                selectedModelId={selectedAgyValue}
+                reasoningEffort={externalEffort}
+                onReasoningEffortChange={handleEffortSelect}
+                activeEffortChoices={agyEffortConfig.effortChoices}
+                activeDefaultReasoningEffort={agyEffortConfig.defaultReasoningEffort}
+                activeEffortDescriptions={agyEffortConfig.effortDescriptions}
+                activeModelDisplayName={agyDisplayName}
+                topAction={{
+                  label: t('agentSettings.basics.defaultModel'),
+                  icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
+                  selected: !agentRuntimeConfig?.model,
+                  onSelect: () => handleExternalModelSelect(undefined),
+                }}
+              />
             </div>
-          ) : antigravityCatalog.loading && normalizedAgyModels.length === 0 ? (
-            <div role="status" className="flex items-center gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
-              <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-              {tChat('input.modelCatalogLoading')}
+          );
+        }
+
+        if (isClaudeCode || isSystemCodex) {
+          const runtimeKey: RuntimeType = isClaudeCode ? 'claude-code' : 'codex';
+          const groupId = isClaudeCode ? CLAUDE_CODE_CLI_PROVIDER_ID : SYSTEM_CODEX_PROVIDER_ID;
+          const groupName = isClaudeCode ? 'Claude Code' : 'Codex CLI';
+          const iconVendorHint = isClaudeCode ? 'claude' : 'openai';
+          const rawModels = isClaudeCode
+            ? CC_MODELS.filter((m) => m.value.trim().length > 0)
+            : codexCatalog.models;
+          const selectedModelInfo = agentRuntimeConfig?.model
+            ? findRuntimeModel(rawModels, agentRuntimeConfig.model, runtimeKey)
+            : undefined;
+          const selectedModelValue = selectedModelInfo?.value ?? agentRuntimeConfig?.model;
+          const extDisplayName = agentRuntimeConfig?.model
+            ? resolveRuntimeModelDisplayName(rawModels, agentRuntimeConfig.model, agentRuntimeConfig.model, runtimeKey)
+            : t('agentSettings.basics.defaultModel');
+          const extEffortConfig = selectedModelInfo
+            ? resolveRuntimeModelEffortConfig(runtimeKey, selectedModelInfo)
+            : {
+                effortChoices: agentRuntimeConfig?.model
+                  ? reasoningEffortChoices(runtimeKey, undefined, undefined, agentRuntimeConfig.model)
+                  : null,
+                defaultReasoningEffort: undefined,
+                effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
+              };
+          const extGroups: ModelPickerGroup[] = [{
+            id: groupId,
+            name: groupName,
+            iconVendorHint,
+            hasWarning: isSystemCodex && Boolean(codexCatalog.error),
+            notice: isSystemCodex && codexCatalog.error ? (
+              <div className="flex items-start justify-between gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
+                <span role="status">{tChat('input.runtimeModelCatalogFailed')}</span>
+                <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={codexCatalog.retry}>
+                  {tChat('input.refreshModelCatalog')}
+                </button>
+              </div>
+            ) : isSystemCodex && codexCatalog.loading && rawModels.length === 0 ? (
+              <div role="status" className="flex items-center gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
+                <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                {tChat('input.modelCatalogLoading')}
+              </div>
+            ) : undefined,
+            models: rawModels.map((model) => {
+              const effort = resolveRuntimeModelEffortConfig(runtimeKey, model);
+              return {
+                id: model.value,
+                name: model.displayName || model.value,
+                groupId,
+                groupName,
+                effortChoices: effort.effortChoices,
+                defaultReasoningEffort: effort.defaultReasoningEffort,
+                effortDescriptions: effort.effortDescriptions,
+                select: () => handleExternalModelSelect(model.value, effort.effortChoices, effort.defaultReasoningEffort),
+              };
+            }),
+          }];
+          return (
+            <div className="relative flex items-center gap-3">
+              <label className="w-16 shrink-0 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.model')}</label>
+              <button
+                type="button"
+                ref={modelButtonRef}
+                aria-expanded={openPopup === 'model'}
+                aria-haspopup="dialog"
+                className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-1.5 text-left text-sm text-[var(--ink)] hover:border-[var(--line-strong)]"
+                onClick={() => setOpenPopup(openPopup === 'model' ? null : 'model')}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <ModelVendorIcon
+                    modelId={agentRuntimeConfig?.model || iconVendorHint}
+                    modelName={extDisplayName}
+                    className="h-4 w-4 shrink-0"
+                  />
+                  <span className="truncate">{extDisplayName}</span>
+                  {extEffortConfig.effortChoices && extEffortConfig.effortChoices.length > 0 && externalEffort !== 'default' && (
+                    <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
+                      {formatReasoningEffortLabel(externalEffort, tChat)}
+                    </span>
+                  )}
+                </span>
+                <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
+              </button>
+              <ChatModelPickerPopover
+                open={openPopup === 'model'}
+                onClose={() => setOpenPopup(null)}
+                anchorRef={modelButtonRef}
+                placement="bottom-start"
+                groups={extGroups}
+                selectedGroupId={agentRuntimeConfig?.model ? groupId : undefined}
+                selectedModelId={selectedModelValue}
+                reasoningEffort={externalEffort}
+                onReasoningEffortChange={handleEffortSelect}
+                activeEffortChoices={extEffortConfig.effortChoices}
+                activeDefaultReasoningEffort={extEffortConfig.defaultReasoningEffort}
+                activeEffortDescriptions={extEffortConfig.effortDescriptions}
+                activeModelDisplayName={extDisplayName}
+                topAction={{
+                  label: t('agentSettings.basics.defaultModel'),
+                  icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
+                  selected: !agentRuntimeConfig?.model,
+                  onSelect: () => handleExternalModelSelect(undefined),
+                }}
+              />
             </div>
-          ) : undefined,
-          models: normalizedAgyModels.map((model) => ({
-            id: model.value,
-            name: model.displayName,
-            groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
-            groupName: 'Antigravity',
-            select: () => handleAntigravityModelSelect(model.value),
-          })),
-        }];
-        return (
-          <div className="relative flex items-center gap-3">
-            <label className="w-16 shrink-0 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.model')}</label>
-            <button
-              type="button"
-              ref={modelButtonRef}
-              aria-expanded={openPopup === 'model'}
-              aria-haspopup="dialog"
-              className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-1.5 text-left text-sm text-[var(--ink)] hover:border-[var(--line-strong)]"
-              onClick={() => setOpenPopup(openPopup === 'model' ? null : 'model')}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <ModelVendorIcon
-                  modelId={agentRuntimeConfig?.model || 'antigravity'}
-                  modelName={agyDisplayName}
-                  className="h-4 w-4 shrink-0"
-                />
-                <span className="truncate">{agyDisplayName}</span>
-              </span>
-              <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
-            </button>
-            <ChatModelPickerPopover
-              open={openPopup === 'model'}
-              onClose={() => setOpenPopup(null)}
-              anchorRef={modelButtonRef}
-              placement="bottom-start"
-              groups={agyGroups}
-              selectedGroupId={agentRuntimeConfig?.model ? ANTIGRAVITY_CLI_PROVIDER_ID : undefined}
-              selectedModelId={selectedAgyValue}
-              reasoningEffort="default"
-              topAction={{
-                label: t('agentSettings.basics.defaultModel'),
-                icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
-                selected: !agentRuntimeConfig?.model,
-                onSelect: () => handleAntigravityModelSelect(),
-              }}
-            />
-          </div>
-        );
+          );
+        }
+
+        return null;
       })()}
 
       {(usesProductConfiguration || isAntigravity) && (

@@ -17,7 +17,7 @@ import type { ContextUsage } from '../../shared/types/context-usage';
 import type { ExecutionTarget } from '../../shared/executionTarget';
 import type { ProviderRoute } from '../../shared/providerRoute';
 import type { RuntimeBackedProviderIdentity } from '../../shared/providerExecution';
-import type { RuntimeSource } from '../../shared/types/runtime';
+import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import type { OfficialToolId } from '../../shared/official-tools';
 import type { SessionOrigin } from '../../shared/session-origin';
 import type {
@@ -367,6 +367,8 @@ export async function updateSession(
         // v0.1.69 snapshot fields — null clears, undefined leaves unchanged.
         // Server auto-stamps configSnapshotAt when any snapshot field is touched
         // and redacts providerEnvJson to '[redacted]' in the response (zero-trust).
+        runtime?: RuntimeType | null;
+        runtimeSource?: RuntimeSource | null;
         model?: string | null;
         /** #324 — reasoning effort snapshot ('default' | level); null clears. */
         reasoningEffort?: string | null;
