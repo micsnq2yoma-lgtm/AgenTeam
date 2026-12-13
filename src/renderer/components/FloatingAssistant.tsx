@@ -56,12 +56,11 @@ import { createConcreteProviderRoute } from '../../shared/providerRoute';
 import type { ProviderRoute } from '../../shared/providerRoute';
 
 export const FLOATING_ASSISTANT_POS_STORAGE_KEY = 'agenteam:floating-assistant-position:v1';
+export const FLOATING_ASSISTANT_POS_SCHEMA_VERSION = 2;
 export const FLOATING_ASSISTANT_SESSION_STORAGE_KEY = 'agenteam:atm-assistant-session-id:v1';
 export const FLOATING_TRIGGER_SIZE = 56;
 export const FLOATING_DRAG_THRESHOLD_PX = 5;
 const FLOATING_VIEWPORT_MARGIN = 12;
-const FLOATING_DEFAULT_RIGHT_GAP = 16;
-const FLOATING_DEFAULT_BOTTOM_GAP = 96;
 const FLOATING_PANEL_WIDTH = 400;
 const FLOATING_PANEL_HEIGHT = 540;
 const FLOATING_PANEL_GAP = 12;
@@ -74,9 +73,25 @@ export interface FloatingPoint {
   y: number;
 }
 
+export interface FloatingRatio {
+  rx: number;
+  ry: number;
+}
+
+export const DEFAULT_FLOATING_POSITION_RATIO: FloatingRatio = {
+  rx: 1,
+  ry: 0.8,
+};
+
 export interface ViewportSize {
   width: number;
   height: number;
+}
+
+interface PersistedFloatingPositionV2 {
+  version: typeof FLOATING_ASSISTANT_POS_SCHEMA_VERSION;
+  rx: number;
+  ry: number;
 }
 
 export interface FloatingAssistantProps {
@@ -97,31 +112,71 @@ function getViewportSize(): ViewportSize {
   };
 }
 
+function getFloatingTriggerBounds(viewport: ViewportSize): {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+} {
+  const minX = FLOATING_VIEWPORT_MARGIN;
+  const minY = FLOATING_VIEWPORT_MARGIN;
+  const maxX = Math.max(minX, viewport.width - FLOATING_TRIGGER_SIZE - FLOATING_VIEWPORT_MARGIN);
+  const maxY = Math.max(minY, viewport.height - FLOATING_TRIGGER_SIZE - FLOATING_VIEWPORT_MARGIN);
+  return { minX, maxX, minY, maxY };
+}
+
+function clampUnit(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(1, Math.max(0, value));
+}
+
+export function clampFloatingRatio(ratio: FloatingRatio): FloatingRatio {
+  return {
+    rx: clampUnit(ratio.rx, DEFAULT_FLOATING_POSITION_RATIO.rx),
+    ry: clampUnit(ratio.ry, DEFAULT_FLOATING_POSITION_RATIO.ry),
+  };
+}
+
+export function ratioToFloatingPosition(
+  ratio: FloatingRatio,
+  viewport: ViewportSize,
+): FloatingPoint {
+  const { minX, maxX, minY, maxY } = getFloatingTriggerBounds(viewport);
+  const clamped = clampFloatingRatio(ratio);
+  return {
+    x: Math.round(minX + clamped.rx * (maxX - minX)),
+    y: Math.round(minY + clamped.ry * (maxY - minY)),
+  };
+}
+
+export function floatingPositionToRatio(
+  pos: FloatingPoint,
+  viewport: ViewportSize,
+): FloatingRatio {
+  const { minX, maxX, minY, maxY } = getFloatingTriggerBounds(viewport);
+  const clamped = clampFloatingTriggerPosition(pos, viewport);
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  return {
+    rx: spanX <= 0 ? DEFAULT_FLOATING_POSITION_RATIO.rx : clampUnit((clamped.x - minX) / spanX, DEFAULT_FLOATING_POSITION_RATIO.rx),
+    ry: spanY <= 0 ? DEFAULT_FLOATING_POSITION_RATIO.ry : clampUnit((clamped.y - minY) / spanY, DEFAULT_FLOATING_POSITION_RATIO.ry),
+  };
+}
+
 export function getDefaultFloatingTriggerPosition(viewport: ViewportSize): FloatingPoint {
-  return clampFloatingTriggerPosition(
-    {
-      x: viewport.width - FLOATING_TRIGGER_SIZE - FLOATING_DEFAULT_RIGHT_GAP,
-      y: viewport.height - FLOATING_TRIGGER_SIZE - FLOATING_DEFAULT_BOTTOM_GAP,
-    },
-    viewport,
-  );
+  return ratioToFloatingPosition(DEFAULT_FLOATING_POSITION_RATIO, viewport);
 }
 
 export function clampFloatingTriggerPosition(
   pos: FloatingPoint,
   viewport: ViewportSize,
 ): FloatingPoint {
-  const maxX = Math.max(
-    FLOATING_VIEWPORT_MARGIN,
-    viewport.width - FLOATING_TRIGGER_SIZE - FLOATING_VIEWPORT_MARGIN,
-  );
-  const maxY = Math.max(
-    FLOATING_VIEWPORT_MARGIN,
-    viewport.height - FLOATING_TRIGGER_SIZE - FLOATING_VIEWPORT_MARGIN,
-  );
+  const { minX, maxX, minY, maxY } = getFloatingTriggerBounds(viewport);
+  const safeX = Number.isFinite(pos.x) ? pos.x : maxX;
+  const safeY = Number.isFinite(pos.y) ? pos.y : maxY;
   return {
-    x: Math.round(Math.min(maxX, Math.max(FLOATING_VIEWPORT_MARGIN, pos.x))),
-    y: Math.round(Math.min(maxY, Math.max(FLOATING_VIEWPORT_MARGIN, pos.y))),
+    x: Math.round(Math.min(maxX, Math.max(minX, safeX))),
+    y: Math.round(Math.min(maxY, Math.max(minY, safeY))),
   };
 }
 
@@ -162,26 +217,47 @@ export function computeFloatingPanelPosition(
   };
 }
 
-function loadSavedTriggerPosition(viewport: ViewportSize): FloatingPoint {
+function saveTriggerRatio(ratio: FloatingRatio): void {
   try {
-    const raw = window.localStorage.getItem(FLOATING_ASSISTANT_POS_STORAGE_KEY);
-    if (!raw) return getDefaultFloatingTriggerPosition(viewport);
-    const parsed = JSON.parse(raw) as Partial<FloatingPoint>;
-    if (typeof parsed.x === 'number' && Number.isFinite(parsed.x) && typeof parsed.y === 'number' && Number.isFinite(parsed.y)) {
-      return clampFloatingTriggerPosition({ x: parsed.x, y: parsed.y }, viewport);
-    }
-  } catch {
-    // Ignore storage parse/access errors and fall back to default corner.
-  }
-  return getDefaultFloatingTriggerPosition(viewport);
-}
-
-function saveTriggerPosition(pos: FloatingPoint): void {
-  try {
-    window.localStorage.setItem(FLOATING_ASSISTANT_POS_STORAGE_KEY, JSON.stringify(pos));
+    const clamped = clampFloatingRatio(ratio);
+    const payload: PersistedFloatingPositionV2 = {
+      version: FLOATING_ASSISTANT_POS_SCHEMA_VERSION,
+      rx: clamped.rx,
+      ry: clamped.ry,
+    };
+    window.localStorage.setItem(FLOATING_ASSISTANT_POS_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore quota/storage errors.
   }
+}
+
+function loadSavedTriggerRatio(): FloatingRatio {
+  try {
+    const raw = window.localStorage.getItem(FLOATING_ASSISTANT_POS_STORAGE_KEY);
+    if (!raw) return DEFAULT_FLOATING_POSITION_RATIO;
+    const parsed = JSON.parse(raw) as Partial<PersistedFloatingPositionV2>;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.version === FLOATING_ASSISTANT_POS_SCHEMA_VERSION &&
+      typeof parsed.rx === 'number' &&
+      Number.isFinite(parsed.rx) &&
+      typeof parsed.ry === 'number' &&
+      Number.isFinite(parsed.ry) &&
+      parsed.rx >= 0 &&
+      parsed.rx <= 1 &&
+      parsed.ry >= 0 &&
+      parsed.ry <= 1
+    ) {
+      return { rx: parsed.rx, ry: parsed.ry };
+    }
+    // Self-heal legacy v0.8.12 absolute `{ x, y }` or corrupt/out-of-range records
+    // so upgrading users never stay stuck with a narrow-window pixel coordinate in fullscreen.
+    saveTriggerRatio(DEFAULT_FLOATING_POSITION_RATIO);
+  } catch {
+    // Ignore storage parse/access errors and fall back to default ratio.
+  }
+  return DEFAULT_FLOATING_POSITION_RATIO;
 }
 
 function loadSavedSessionId(): string | null {
@@ -1050,12 +1126,16 @@ export function FloatingAssistant({
 
   const [open, setOpen] = useState(false);
   const [viewport, setViewport] = useState<ViewportSize>(() => getViewportSize());
-  const [position, setPosition] = useState<FloatingPoint>(() =>
-    loadSavedTriggerPosition(getViewportSize()),
-  );
+  const [ratio, setRatio] = useState<FloatingRatio>(() => loadSavedTriggerRatio());
+  const [dragPosition, setDragPosition] = useState<FloatingPoint | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [contextMenuPos, setContextMenuPos] = useState<FloatingPoint | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => loadSavedSessionId());
+
+  const position = useMemo(
+    () => dragPosition ?? ratioToFloatingPosition(ratio, viewport),
+    [dragPosition, ratio, viewport],
+  );
 
   const dragStateRef = useRef<{
     pointerId: number;
@@ -1082,12 +1162,12 @@ export function FloatingAssistant({
     saveSessionId(nextId);
   }, []);
 
-  // Clamp trigger position when window resizes.
+  // Re-map normalized ratio to pixels whenever window resizes (fullscreen <-> windowed).
   useEffect(() => {
     const handleResize = () => {
       const nextViewport = getViewportSize();
       setViewport(nextViewport);
-      setPosition((prev) => clampFloatingTriggerPosition(prev, nextViewport));
+      setDragPosition((prev) => (prev ? clampFloatingTriggerPosition(prev, nextViewport) : null));
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
@@ -1135,7 +1215,7 @@ export function FloatingAssistant({
           getViewportSize(),
         );
         positionRef.current = clamped;
-        setPosition(clamped);
+        setDragPosition(clamped);
       }
     };
 
@@ -1158,8 +1238,12 @@ export function FloatingAssistant({
         window.setTimeout(() => {
           suppressNextClickRef.current = false;
         }, 0);
+        const currentViewport = getViewportSize();
+        const nextRatio = floatingPositionToRatio(positionRef.current, currentViewport);
+        setRatio(nextRatio);
+        setDragPosition(null);
         setIsDragging(false);
-        saveTriggerPosition(positionRef.current);
+        saveTriggerRatio(nextRatio);
       }
     };
 
