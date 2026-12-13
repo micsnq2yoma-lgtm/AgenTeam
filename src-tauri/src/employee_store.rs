@@ -457,24 +457,19 @@ fn write_store_file_unlocked(data_dir: &Path, store: &EmployeeStoreFile) -> Resu
     Ok(())
 }
 
-fn read_workspace_to_agent_map(data_dir: &Path) -> HashMap<String, String> {
+fn read_workspace_to_agent_map(data_dir: &Path) -> (HashMap<String, String>, HashSet<String>) {
     let mut map = HashMap::new();
+    let mut hidden_agent_ids = HashSet::new();
     let projects_path = data_dir.join("projects.json");
     let Ok(content) = fs::read_to_string(&projects_path) else {
-        return map;
+        return (map, hidden_agent_ids);
     };
     let Ok(Value::Array(projects)) = serde_json::from_str::<Value>(strip_bom(&content)) else {
-        return map;
+        return (map, hidden_agent_ids);
     };
     for project in projects {
-        let Some(path) = project
-            .get("path")
-            .and_then(Value::as_str)
-            .map(crate::cron_task::normalize_path)
-            .filter(|p| !p.is_empty())
-        else {
-            continue;
-        };
+        let is_internal_or_hidden = project.get("internal").and_then(Value::as_bool) == Some(true)
+            || project.get("hidden").and_then(Value::as_bool) == Some(true);
         let agent_id = project
             .get("agentId")
             .and_then(Value::as_str)
@@ -487,11 +482,25 @@ fn read_workspace_to_agent_map(data_dir: &Path) -> HashMap<String, String> {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
             });
+        if is_internal_or_hidden {
+            if let Some(agent_id) = agent_id {
+                hidden_agent_ids.insert(agent_id.to_string());
+            }
+            continue;
+        }
+        let Some(path) = project
+            .get("path")
+            .and_then(Value::as_str)
+            .map(crate::cron_task::normalize_path)
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
         if let Some(agent_id) = agent_id {
             map.entry(path).or_insert_with(|| agent_id.to_string());
         }
     }
-    map
+    (map, hidden_agent_ids)
 }
 
 fn read_sessions_array(data_dir: &Path) -> Vec<Value> {
@@ -514,6 +523,12 @@ fn is_hidden_or_unmigratable_session(session: &Value) -> bool {
         return true;
     }
     if session.get("hidden").and_then(Value::as_bool) == Some(true) {
+        return true;
+    }
+    if matches!(
+        session.get("sessionKind").and_then(Value::as_str),
+        Some("meeting") | Some("assistant")
+    ) {
         return true;
     }
     if crate::im::session_commands::is_automation_or_maintenance_session(session) {
@@ -778,7 +793,7 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
     let mut session_title_renames: Vec<(String, String)> = Vec::new();
 
     if !sessions.is_empty() {
-        let workspace_to_agent = read_workspace_to_agent_map(data_dir);
+        let (workspace_to_agent, hidden_agent_ids) = read_workspace_to_agent_map(data_dir);
         let mut sessions_by_id: HashMap<&str, &Value> = HashMap::new();
         for session in &sessions {
             if let Some(session_id) = session
@@ -926,6 +941,9 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
             let Some(team_agent_id) = team_agent_id else {
                 continue;
             };
+            if hidden_agent_ids.contains(&team_agent_id) {
+                continue;
+            }
 
             let raw_name = session
                 .get("title")
@@ -2632,5 +2650,71 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(dir.path().join("sessions.json")).unwrap())
                 .unwrap();
         assert_eq!(sessions[1]["title"].as_str(), Some("Codex 专项专家"));
+    }
+
+    #[test]
+    fn does_not_promote_internal_workspace_or_assistant_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "id": "proj-internal",
+                    "agentId": "agent-internal",
+                    "path": "/home/user/.agenteam",
+                    "internal": true
+                },
+                {
+                    "id": "proj-visible",
+                    "agentId": "team-visible",
+                    "path": "/work/team-a"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "id": "sess-atm-by-dir",
+                    "agentDir": "/home/user/.agenteam",
+                    "title": "ATM Assistant",
+                    "lastActiveAt": "2026-12-12T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-atm-by-agent",
+                    "agentId": "agent-internal",
+                    "agentDir": "/home/user/.agenteam",
+                    "title": "ATM Assistant 2",
+                    "lastActiveAt": "2026-12-12T10:01:00.000Z"
+                },
+                {
+                    "id": "sess-assistant-kind",
+                    "agentId": "team-visible",
+                    "agentDir": "/work/team-a",
+                    "sessionKind": "assistant",
+                    "title": "Hidden assistant",
+                    "lastActiveAt": "2026-12-12T10:02:00.000Z"
+                },
+                {
+                    "id": "sess-normal",
+                    "agentId": "team-visible",
+                    "agentDir": "/work/team-a",
+                    "title": "Normal Agent",
+                    "lastActiveAt": "2026-12-12T10:03:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 1);
+
+        let all = list_employees_in_dir(dir.path(), None).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].id, "sess-normal");
+        assert_eq!(all[0].team_agent_id, "team-visible");
     }
 }
