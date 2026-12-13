@@ -403,6 +403,14 @@ fn issue_grant_on_port(port: u16, timeout_ms: u64) -> Option<(SourceGrantInput, 
     if providers.is_empty() {
         return None;
     }
+    Some(mint_grant(port, providers, timeout_ms))
+}
+
+fn mint_grant(
+    port: u16,
+    providers: Vec<String>,
+    timeout_ms: u64,
+) -> (SourceGrantInput, GrantGuard) {
     let token = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -420,7 +428,7 @@ fn issue_grant_on_port(port: u16, timeout_ms: u64) -> Option<(SourceGrantInput, 
     let expires_at = (chrono::Utc::now()
         + chrono::Duration::from_std(lifetime).unwrap_or(chrono::Duration::zero()))
     .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    Some((
+    (
         SourceGrantInput {
             endpoint: format!("http://127.0.0.1:{port}/api/brief-sources/fetch"),
             token,
@@ -428,7 +436,16 @@ fn issue_grant_on_port(port: u16, timeout_ms: u64) -> Option<(SourceGrantInput, 
             expires_at,
         },
         GrantGuard { digest },
-    ))
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn issue_test_grant(
+    port: u16,
+    providers: Vec<String>,
+    timeout_ms: u64,
+) -> (SourceGrantInput, GrantGuard) {
+    mint_grant(port, providers, timeout_ms)
 }
 
 fn check_grant(token: &str, provider: &str) -> Result<(), &'static str> {
