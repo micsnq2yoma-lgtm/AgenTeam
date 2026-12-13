@@ -270,6 +270,7 @@ let agentStatusSnapshot = { statuses: state.agentStatuses, loading: agentStatusL
 let agentStatusRequest: Promise<void> | null = null;
 let agentStatusAbort: AbortController | null = null;
 let agentStatusInterval: ReturnType<typeof setInterval> | null = null;
+let passiveAgentStatusDemanded = false;
 const deletedSessionIds = new Set<string>(); // cross-instance tombstones
 const loadedWorkspaceSessionKeys = new Set<string>();
 const workspaceSessionRequests = new Map<string, Promise<void>>();
@@ -402,6 +403,10 @@ function publishAgentStatusSnapshot(): void {
 
 /** All Agent status reads publish here, never through a delayed full-fetch result. */
 function requestAgentStatuses(force = false): Promise<void> {
+    if (passiveListeners.size > 0 && !passiveAgentStatusDemanded) {
+        passiveAgentStatusDemanded = true;
+        syncAgentStatusLifecycle();
+    }
     if (agentStatusRequest && !force) return agentStatusRequest;
     if (!isTauriEnvironment()) {
         agentStatusLoading = false;
@@ -439,10 +444,10 @@ export function refreshAgentStatuses(): void {
 }
 
 function syncAgentStatusLifecycle(): void {
-    const hasDemand = started || agentStatusListeners.size > 0;
+    const hasDemand = started || agentStatusListeners.size > 0 || (passiveListeners.size > 0 && passiveAgentStatusDemanded);
     if (hasDemand && !agentStatusAbort && isTauriEnvironment()) {
         agentStatusAbort = new AbortController();
-        void listenWithCleanup('agent:status-changed', () => {
+        const handleStatusChanged = () => {
             refreshAgentStatuses();
             if (started) {
                 debounced('sessions', refreshSessionsNow, 1000);
@@ -450,6 +455,10 @@ function syncAgentStatusLifecycle(): void {
             } else if (passiveListeners.size > 0) {
                 debounced('cron', refreshCronTasksNow, 100);
             }
+        };
+        void listenWithCleanup('agent:status-changed', handleStatusChanged, agentStatusAbort.signal);
+        void listenWithCleanup('im:status-changed', () => {
+            refreshAgentStatuses();
         }, agentStatusAbort.signal);
     }
     if (agentStatusListeners.size > 0 && !agentStatusInterval && isTauriEnvironment()) {
@@ -1158,6 +1167,10 @@ export function subscribePassive(listener: () => void): () => void {
     ensureSessionMetadataListener();
     return () => {
         passiveListeners.delete(listener);
+        if (passiveListeners.size === 0) {
+            passiveAgentStatusDemanded = false;
+        }
+        syncAgentStatusLifecycle();
         maybeStopSessionMetadataListener();
     };
 }
@@ -1180,6 +1193,7 @@ export function __resetTaskCenterStoreForTest(): void {
     agentStatusInterval = null;
     agentStatusRequest = null;
     agentStatusLoading = true;
+    passiveAgentStatusDemanded = false;
     agentStatusSnapshot = { statuses: state.agentStatuses, loading: true };
     deletedSessionIds.clear();
     loadedWorkspaceSessionKeys.clear();

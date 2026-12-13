@@ -144,6 +144,9 @@ pub(crate) fn sanitize_delivery_error(raw: &str) -> String {
     {
         return "目标会话不可达".to_string();
     }
+    if lower.contains("channel disabled") || lower.contains("渠道已停用") {
+        return "渠道已停用".to_string();
+    }
     if lower.contains("offline")
         || lower.contains("not running")
         || lower.contains("not bound")

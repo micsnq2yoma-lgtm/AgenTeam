@@ -56,6 +56,17 @@ pub(crate) fn is_weixin_platform(platform: &ImPlatform) -> bool {
     matches!(platform, ImPlatform::OpenClaw(id) if is_weixin_plugin_id(id))
 }
 
+/// Identify whether a serialized platform string represents WeChat.
+pub(crate) fn is_weixin_platform_str(platform: &str) -> bool {
+    let trimmed = platform.trim();
+    if is_weixin_plugin_id(trimmed) {
+        return true;
+    }
+    trimmed
+        .strip_prefix("openclaw:")
+        .is_some_and(is_weixin_plugin_id)
+}
+
 /// Identify whether a live `AnyAdapter` is backed by a WeChat Bridge plugin.
 pub(crate) fn is_weixin_adapter(adapter: &AnyAdapter) -> bool {
     match adapter {
@@ -321,6 +332,58 @@ impl WeixinQuotaTracker {
         (text.to_string(), false)
     }
 
+    /// Record successful WeChat outbound message(s) and return the exhausted
+    /// state transition:
+    /// - `Some(true)`: flipped `false -> true` (quota just exhausted)
+    /// - `Some(false)`: flipped `true -> false` (previously exhausted peer
+    ///   delivered successfully again, proving the server-side `context_token`
+    ///   has recovered)
+    /// - `None`: no change in exhausted flag
+    pub(crate) fn record_outbound_success_transition(
+        &mut self,
+        channel_id: &str,
+        peer_chat_id: &str,
+        chunks_sent: u32,
+        warning_attached: bool,
+        now: Instant,
+    ) -> Option<bool> {
+        if chunks_sent == 0 {
+            return None;
+        }
+        let key = Self::key(channel_id, peer_chat_id);
+        if !self.entries.contains_key(&key) {
+            self.evict_if_needed();
+        }
+        let state = self
+            .entries
+            .entry(key)
+            .or_insert_with(|| PeerQuotaState::new(now));
+        state.updated_at = now;
+        if state.exhausted {
+            // Delivery succeeded while previously marked exhausted — the token
+            // cycle has recovered, so start a fresh cycle and clear the warning.
+            state.outbound_count = chunks_sent;
+            state.warning_sent = warning_attached;
+            state.pending_replies.clear();
+            if state.outbound_count >= WEIXIN_QUOTA_LIMIT {
+                state.exhausted = true;
+                return None;
+            }
+            state.exhausted = false;
+            return Some(false);
+        }
+        state.outbound_count = state.outbound_count.saturating_add(chunks_sent);
+        if warning_attached {
+            state.warning_sent = true;
+        }
+        if state.outbound_count >= WEIXIN_QUOTA_LIMIT {
+            state.exhausted = true;
+            Some(true)
+        } else {
+            None
+        }
+    }
+
     /// Record successful WeChat outbound message(s). Returns `true` when the
     /// peer transitions from non-exhausted to exhausted (`outbound_count >= 10`).
     pub(crate) fn record_outbound_success(
@@ -331,28 +394,13 @@ impl WeixinQuotaTracker {
         warning_attached: bool,
         now: Instant,
     ) -> bool {
-        if chunks_sent == 0 {
-            return false;
-        }
-        let key = Self::key(channel_id, peer_chat_id);
-        if !self.entries.contains_key(&key) {
-            self.evict_if_needed();
-        }
-        let state = self
-            .entries
-            .entry(key)
-            .or_insert_with(|| PeerQuotaState::new(now));
-        state.outbound_count = state.outbound_count.saturating_add(chunks_sent);
-        if warning_attached {
-            state.warning_sent = true;
-        }
-        state.updated_at = now;
-        if state.outbound_count >= WEIXIN_QUOTA_LIMIT && !state.exhausted {
-            state.exhausted = true;
-            true
-        } else {
-            false
-        }
+        self.record_outbound_success_transition(
+            channel_id,
+            peer_chat_id,
+            chunks_sent,
+            warning_attached,
+            now,
+        ) == Some(true)
     }
 
     /// Record a WeChat `context_token` exhaustion error (`ret=-2` / expired),
@@ -445,9 +493,16 @@ impl WeixinQuotaTracker {
             .is_some_and(|state| state.exhausted)
     }
 
-    pub(crate) fn clear_channel(&mut self, channel_id: &str) {
+    /// Clear all tracked peer quota states for `channel_id`.
+    /// Returns `true` if at least one cleared peer was in `exhausted` state.
+    pub(crate) fn clear_channel(&mut self, channel_id: &str) -> bool {
+        let had_exhausted = self
+            .entries
+            .iter()
+            .any(|(key, state)| key.channel_id == channel_id && state.exhausted);
         self.entries
             .retain(|key, _| key.channel_id != channel_id);
+        had_exhausted
     }
 }
 
@@ -545,16 +600,26 @@ pub(crate) fn record_outbound_success(
     chunks_sent: u32,
     warning_attached: bool,
 ) -> bool {
-    let mut guard = global_tracker()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.record_outbound_success(
-        channel_id,
-        peer_chat_id,
-        chunks_sent,
-        warning_attached,
-        Instant::now(),
-    )
+    let transition = {
+        let mut guard = global_tracker()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.record_outbound_success_transition(
+            channel_id,
+            peer_chat_id,
+            chunks_sent,
+            warning_attached,
+            Instant::now(),
+        )
+    };
+    match transition {
+        Some(true) => true,
+        Some(false) => {
+            emit_quota_status_changed(channel_id, peer_chat_id, false);
+            false
+        }
+        None => false,
+    }
 }
 
 pub(crate) fn record_context_token_exhausted(
@@ -576,10 +641,15 @@ pub(crate) fn record_inbound(channel_id: &str, peer_chat_id: &str) -> InboundRen
 }
 
 pub(crate) fn clear_channel(channel_id: &str) {
-    let mut guard = global_tracker()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.clear_channel(channel_id);
+    let had_exhausted = {
+        let mut guard = global_tracker()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.clear_channel(channel_id)
+    };
+    if had_exhausted {
+        emit_quota_status_changed(channel_id, "*", false);
+    }
 }
 
 /// Annotate runtime `weixin_quota_exhausted` on active session snapshots right
@@ -876,5 +946,38 @@ mod tests {
         let replay = format_replay_message(&items, WEIXIN_REPLAY_MAX_CHARS).unwrap();
         assert!(replay.chars().count() <= WEIXIN_REPLAY_MAX_CHARS);
         assert_eq!(split_message_by_chars(&replay, 4000).len(), 1);
+    }
+
+    #[test]
+    fn clear_channel_reports_exhausted_clearance_and_resets_state() {
+        let mut tracker = WeixinQuotaTracker::default();
+        let t0 = Instant::now();
+        assert!(tracker.record_context_token_exhausted("ch-wx", "peer1", Some("msg"), t0));
+        assert!(tracker.is_peer_exhausted("ch-wx", "peer1"));
+
+        // First clear reports that an exhausted peer was cleared (so caller emits refresh).
+        assert!(tracker.clear_channel("ch-wx"));
+        assert!(!tracker.is_peer_exhausted("ch-wx", "peer1"));
+        // Second clear has nothing exhausted left.
+        assert!(!tracker.clear_channel("ch-wx"));
+    }
+
+    #[test]
+    fn outbound_success_after_exhausted_clears_warning_and_starts_fresh_cycle() {
+        let mut tracker = WeixinQuotaTracker::default();
+        let t0 = Instant::now();
+        assert!(tracker.record_context_token_exhausted("ch-wx", "peer1", Some("msg"), t0));
+        assert!(tracker.is_peer_exhausted("ch-wx", "peer1"));
+
+        // Once outbound delivery succeeds again, exhausted must flip true -> false.
+        let transition = tracker.record_outbound_success_transition(
+            "ch-wx",
+            "peer1",
+            1,
+            false,
+            t0 + Duration::from_secs(5),
+        );
+        assert_eq!(transition, Some(false));
+        assert!(!tracker.is_peer_exhausted("ch-wx", "peer1"));
     }
 }

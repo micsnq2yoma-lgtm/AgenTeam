@@ -225,4 +225,39 @@ describe('ImDeliveryReceiptBadge', () => {
       expect(onRetry).toHaveBeenCalledWith('ch-fs');
     });
   });
+
+  it('shows disabled-channel failure reason, retries after re-enable, and turns green when updated to sent', async () => {
+    const onRetry = vi.fn().mockResolvedValue(undefined);
+    const failedReceipt = makeReceipt({
+      channelId: 'ch-wx',
+      channelName: undefined,
+      platform: 'openclaw:openclaw-weixin',
+      status: 'failed',
+      error: '渠道已停用',
+      canRetry: true,
+    });
+    const { container, rerender } = render(
+      <ImDeliveryReceiptBadge receipts={[failedReceipt]} onRetry={onRetry} />,
+    );
+
+    expect(container.querySelector('[data-im-delivery-status="failed"]')).toBeInTheDocument();
+    expect(
+      screen.getByRole('status', { name: '发送至 微信 失败：渠道已停用' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '重试发送' }));
+    await waitFor(() => {
+      expect(onRetry).toHaveBeenCalledWith('ch-wx');
+    });
+
+    // After re-enabling channel and successful retry, receipt transitions to sent.
+    rerender(
+      <ImDeliveryReceiptBadge
+        receipts={[{ ...failedReceipt, status: 'sent', error: undefined, canRetry: false }]}
+        onRetry={onRetry}
+      />,
+    );
+    expect(container.querySelector('[data-im-delivery-status="sent"]')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试发送' })).not.toBeInTheDocument();
+  });
 });
