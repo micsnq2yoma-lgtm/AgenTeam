@@ -91,6 +91,8 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "thought/create": ["content","contentFile"],
   "team/list": ["active","archived","network"],
   "team/show": ["teamId","agentId","id"],
+  "team/create": ["name","workspacePath","icon","permissionMode","templateSource"],
+  "hub/team-bundle": ["org","bundle","version","limit","offset","file","out","ifMatch","idempotencyKey","reason"],
   "employee/list": ["team","teamId","teamAgentId"],
   "employee/show": ["employeeId","id"],
   "employee/hire": ["team","teamId","teamAgentId","name","role","roleTitle","runtime","provider","providerId","model","reasoningEffort","effort","permissionMode","persona","personaFile","prompt","promptFile","noReply","employeeId"],

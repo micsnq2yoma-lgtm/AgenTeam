@@ -4630,6 +4630,8 @@ keys are not supported. There is no --dry-run.`,
 SUBCOMMANDS
   team list [--active | --archived] [--network <id>] [--json]
   team show <teamId> [--json]
+  team create --name <name> [--workspace-path <absPath>] [--icon <iconKey>]
+              [--permission-mode <mode>] [--template-source <source>] [--json]
 
 NOTE
   Top-level Team management view. All existing 'agenteam agent' commands remain
@@ -4652,6 +4654,33 @@ OUTPUT
 OPTIONS
   <teamId>      Required Team ID
   --json        Machine-readable Team detail including its persistent Agents`,
+
+  'team/create': `agenteam team create --name <name> — Create a Team workspace and AgentConfig
+
+OPTIONS
+  --name <name>              Required Team display name
+  --workspace-path <path>    Optional absolute workspace directory path
+  --icon <iconKey>           Optional Team icon key
+  --permission-mode <mode>   Optional explicit permission mode (e.g. dangerously-skip-permissions)
+  --template-source <src>    Optional template source (default: imported-team-bundle)
+  --json                     Machine-readable { ok, teamId, agentId, workspacePath }`,
+
+  'hub': `agenteam hub — Authenticated Host-signed Hub operations
+
+SUBCOMMANDS
+  hub team-bundle <list|show|push|update|download|yank|delete|claim> --org <slug> [options] [--json]`,
+
+  'hub/team-bundle': `agenteam hub team-bundle <action> --org <slug> — Organization team-bundle Hub proxy
+
+ACTIONS
+  list      --org <slug> [--limit N] [--offset N]
+  show      --org <slug> --bundle <bundleId>
+  push      --org <slug> --file <zipPath> [--idempotency-key <key>]
+  update    --org <slug> --bundle <bundleId> --if-match <rev> --file <zipPath> [--idempotency-key <key>]
+  download  --org <slug> --bundle <bundleId> --version <N> --out <zipPath>
+  yank      --org <slug> --bundle <bundleId> --version <N> --reason <text>
+  delete    --org <slug> --bundle <bundleId> --reason <text>
+  claim     --org <slug> --bundle <bundleId>`,
 
   'employee': `agenteam employee — Manage persistent Agents under a Team (compatible CLI command)
 

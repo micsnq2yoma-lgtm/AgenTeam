@@ -12,6 +12,7 @@ pub mod llm;
 mod manager;
 pub mod skills;
 mod store;
+pub mod team_bundles;
 pub mod types;
 
 #[cfg(test)]

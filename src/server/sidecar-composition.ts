@@ -185,6 +185,7 @@ const COMMON_ADMIN_PREFIXES = [
   'cron/',
   'diagnose/',
   'employee/',
+  'hub/',
   'im/',
   'im-driver/',
   'mcp/',

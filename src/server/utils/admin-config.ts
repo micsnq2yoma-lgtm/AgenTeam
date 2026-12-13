@@ -275,7 +275,7 @@ export interface ProjectSlim {
   icon?: string;
   isAgent?: boolean;
   templateId?: string;
-  templateSource?: 'builtin' | 'user';
+  templateSource?: 'builtin' | 'user' | 'imported-team-bundle';
   archivedAgentEnabledBeforeArchive?: boolean;
   pinnedAt?: string;
   mcpEnabledServers?: string[];

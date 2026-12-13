@@ -1878,6 +1878,22 @@ async function routeAdminApi(
       },
     );
   }
+  if (route === 'team/create') {
+    const { handleTeamCreate } = await import('./employees/admin-handlers');
+    const result = await handleTeamCreate(
+      payload as {
+        name?: unknown;
+        workspacePath?: unknown;
+        icon?: unknown;
+        permissionMode?: unknown;
+        templateSource?: unknown;
+      },
+    );
+    if (result.success) {
+      broadcast('projects:changed', {});
+    }
+    return result;
+  }
   if (route === 'team/show') {
     const { handleTeamShow } = await import('./employees/admin-handlers');
     return await handleTeamShow(
@@ -2000,6 +2016,13 @@ async function routeAdminApi(
       }
     }
     return result;
+  }
+
+  if (route === 'hub/team-bundle') {
+    const { handleHubTeamBundle } = await import('./hub/team-bundle-admin-handler');
+    return await handleHubTeamBundle(
+      payload as Parameters<typeof handleHubTeamBundle>[0],
+    );
   }
 
   // Session Inbox (PRD 0.2.18) — `agenteam session send`
