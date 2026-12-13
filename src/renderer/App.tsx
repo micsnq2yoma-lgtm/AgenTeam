@@ -172,7 +172,10 @@ import {
   type NotificationBadgeItem,
   type NotificationBadgeTarget,
 } from '@/utils/notificationBadgeRegistry';
-import { resetTabToLauncher } from '@/utils/sessionTermination';
+import {
+  isTabSubjectToSidecarTermination,
+  resetTabToLauncher,
+} from '@/utils/sessionTermination';
 import {
   createSessionResourceTransitionState,
   deleteSessionThroughAppOwner,
@@ -1366,6 +1369,20 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
               isSessionOpening(sessionResourceTransitionsRef.current, sessionId)
             )
               return;
+            // Skip Rust liveness IPC when every matching Tab is exempt from
+            // sidecar termination (e.g. `coldReadOnly: true` history Tabs, which
+            // do not own a dedicated Session Sidecar).
+            const matchingTabs = tabWorkspaceController
+              .getSnapshot()
+              .tabs.filter(
+                (tab): tab is ChatTab =>
+                  tab.view === 'chat' && tab.sessionId === sessionId,
+              );
+            if (
+              matchingTabs.length > 0 &&
+              matchingTabs.every((tab) => !isTabSubjectToSidecarTermination(tab))
+            )
+              return;
 
             // Generation check first: a same-session relaunch after this terminal
             // event gets a fresh generation. If that replacement is currently dead
@@ -1407,7 +1424,8 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                 .getSnapshot()
                 .tabs.filter(
                   (tab): tab is ChatTab =>
-                    tab.view === 'chat' && tab.sessionId === sessionId,
+                    isTabSubjectToSidecarTermination(tab) &&
+                    tab.sessionId === sessionId,
                 )
                 .map((tab) => ({
                   captured: tabWorkspaceController.capture(tab.id)!,
@@ -1455,9 +1473,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
               .getSnapshot()
               .tabs.filter(
                 (tab): tab is ChatTab & { sessionId: string } =>
-                  tab.view === 'chat' &&
-                  !!tab.sessionId &&
-                  !isPendingSessionId(tab.sessionId) &&
+                  isTabSubjectToSidecarTermination(tab) &&
                   !stillLive.has(tab.sessionId) &&
                   !isSessionOpening(
                     sessionResourceTransitionsRef.current,
@@ -1495,8 +1511,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                 .getSnapshot()
                 .tabs.filter(
                   (tab): tab is ChatTab =>
-                    tab.view === 'chat' &&
-                    !!tab.sessionId &&
+                    isTabSubjectToSidecarTermination(tab) &&
                     stableGone.has(tab.sessionId),
                 )
                 .map((tab) => ({
@@ -2857,6 +2872,11 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           agentDir,
         );
         if (!result) return false;
+        // Bump openingRevision right before clearing `coldReadOnly` so any
+        // in-flight `session:sidecar-terminal` / `reconcile` handler that
+        // already passed its earlier liveness check must re-verify against
+        // the newly materialized Rust sidecar instead of wiping this Tab.
+        sessionResourceTransitionsRef.current.openingRevision += 1;
         tabWorkspaceController.update(tabId, 'chat', (tab) =>
           tab.sessionId === sessionId
             ? {
