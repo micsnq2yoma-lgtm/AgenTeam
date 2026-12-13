@@ -106,7 +106,7 @@ describe('AntigravityCliProviderCard', () => {
     expect(onOpenSettings).toHaveBeenCalledOnce();
   });
 
-  it('uses natural content height without justify-between and SettingsPage provider groups use adaptive grid', () => {
+  it('uses fixed height without justify-between and SettingsPage provider groups use unified PROVIDER_CARD_GRID_CLASS', () => {
     const { container } = render(
       <AntigravityCliProviderCard
         catalog={{ readiness: 'ready', version: '1.2.0', models: [] }}
@@ -115,43 +115,38 @@ describe('AntigravityCliProviderCard', () => {
     );
     const card = container.querySelector('[data-provider-card="antigravity-cli"]') as HTMLElement;
     expect(card).not.toBeNull();
+    expect(card.className).toContain('h-[var(--provider-card-h)]');
+    expect(card.className).toContain('rounded-lg');
     expect(card.className).not.toContain('justify-between');
+    expect(card.children).toHaveLength(4);
 
     const settingsSource = readFileSync(
       resolve(process.cwd(), 'src/renderer/pages/settings/SettingsPage.tsx'),
       'utf8',
     );
-    const adaptiveGridMatches = settingsSource.match(
-      /grid grid-cols-\[repeat\(auto-fill,minmax\(290px,1fr\)\)\] items-start gap-3/g,
+    const unifiedGridMatches = settingsSource.match(
+      /className=\{PROVIDER_CARD_GRID_CLASS\}/g,
     );
-    expect(adaptiveGridMatches).toHaveLength(3);
+    expect(unifiedGridMatches).toHaveLength(3);
+    expect(settingsSource).not.toContain(
+      'grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3',
+    );
     expect(settingsSource).not.toContain(
       'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3',
     );
   });
 
-  it('keeps the proxy-settings action button outside the line-clamp-2 verify error span', () => {
+  it('keeps the proxy-settings action button alongside the error detail popover in renderVerifyStatus without line-clamp-2', () => {
     const settingsSource = readFileSync(
       resolve(process.cwd(), 'src/renderer/pages/settings/SettingsPage.tsx'),
       'utf8',
     );
-    const verifyStart = settingsSource.indexOf('const renderVerifyError =');
+    const verifyStart = settingsSource.indexOf('const renderVerifyStatus =');
     expect(verifyStart).toBeGreaterThan(-1);
-    const verifyBlock = settingsSource.slice(verifyStart, verifyStart + 1200);
-
-    const clampSpanMatch = verifyBlock.match(
-      /<span[^>]*line-clamp-2[^>]*>([\s\S]*?)<\/span>/,
-    );
-    expect(clampSpanMatch).not.toBeNull();
-    expect(clampSpanMatch![1]).not.toContain('configureProxy');
-    expect(clampSpanMatch![1]).not.toContain('<button');
-
-    const proxyActionIdx = verifyBlock.indexOf("errObj.action === 'proxy-settings'");
-    const clampSpanEndIdx =
-      verifyBlock.indexOf(clampSpanMatch![0]) + clampSpanMatch![0].length;
-    expect(proxyActionIdx).toBeGreaterThan(clampSpanEndIdx);
-    expect(verifyBlock.slice(proxyActionIdx, proxyActionIdx + 360)).toContain(
-      'shrink-0 whitespace-nowrap',
-    );
+    const verifyBlock = settingsSource.slice(verifyStart, verifyStart + 2600);
+    expect(verifyBlock).toContain('ProviderErrorDetailButton');
+    expect(verifyBlock).toContain("errObj?.action === 'proxy-settings'");
+    expect(verifyBlock).toContain('whitespace-nowrap');
+    expect(verifyBlock).not.toContain('line-clamp-2');
   });
 });

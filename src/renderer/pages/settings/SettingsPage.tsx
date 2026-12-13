@@ -9,6 +9,7 @@ import {
   ChevronDownIcon,
   CopyIcon,
   DownloadIcon,
+  ExternalIcon,
   ImageIcon,
   KeyIcon,
   LinkIcon,
@@ -57,6 +58,15 @@ import ProxyScopeDialog from '@/components/ProxyScopeDialog';
 import { EgressRestrictionSettings, useEgressRestrictionEnabled } from '@/components/EgressRestriction';
 import ModelManagementPanel from '@/components/ModelManagementPanel';
 import EmbeddingModelCard from './components/EmbeddingModelCard';
+import {
+  ProviderCardShell,
+  ProviderErrorDetailButton,
+  PROVIDER_CARD_GRID_CLASS,
+  PROVIDER_CARD_ICON_BTN_CLASS,
+  PROVIDER_CARD_PRIMARY_BTN_CLASS,
+  normalizeProviderDisplayName,
+  type ProviderCardStatusTone,
+} from './components/ProviderCardShell';
 import GrokSubscriptionProvider from '@/components/GrokSubscriptionProvider';
 import CliProxySubscriptionProvider from '@/components/CliProxySubscriptionProvider';
 import { useCliProxyStatus } from '@/hooks/useCliProxyStatus';
@@ -99,7 +109,6 @@ import {
   getMcpServerEnv,
   atomicModifyConfig,
   isImageUnderstandingSelectionAvailable,
-  isProviderAvailable,
   rebuildAndPersistAvailableProviders,
   saveProviderDefaultReasoningEffort,
   shouldInvalidateProviderAfterVerification,
@@ -723,9 +732,6 @@ export default function Settings({
   const [verifyError, setVerifyError] = useState<
     Record<string, ProviderVerifyError>
   >({});
-  const [errorDetailOpenId, setErrorDetailOpenId] = useState<string | null>(
-    null,
-  );
 
   // Dev-only: Logs panel
   const [showLogs, setShowLogs] = useState(false);
@@ -2576,7 +2582,6 @@ export default function Settings({
         delete next[provider.id];
         return next;
       });
-      if (errorDetailOpenId === provider.id) setErrorDetailOpenId(null);
 
       // Bump the generation counter so any in-flight verify (still running
       // from a prior keystroke / paste) becomes stale and won't fire a toast
@@ -2598,7 +2603,7 @@ export default function Settings({
         verifyProvider(provider, key);
       }, 500);
     },
-    [saveApiKey, verifyProvider, errorDetailOpenId],
+    [saveApiKey, verifyProvider],
   );
 
   // Cleanup timeouts on unmount
@@ -3435,29 +3440,6 @@ export default function Settings({
     return () => clearTimeout(timer);
   }, [mode]); // Only the Settings Tab owns provider verification; refs handle latest values
 
-  // Error detail popover ref (state is declared near verifyError)
-  const errorDetailPopoverRef = useRef<HTMLDivElement>(null);
-
-  // Close error detail popover on outside click or when the error is cleared
-  useEffect(() => {
-    if (!errorDetailOpenId) return;
-    // If the error for the open popover has been cleared, close the popover
-    if (!verifyError[errorDetailOpenId]) {
-      setErrorDetailOpenId(null);
-      return;
-    }
-    const handleClick = (e: MouseEvent) => {
-      if (
-        errorDetailPopoverRef.current &&
-        !errorDetailPopoverRef.current.contains(e.target as Node)
-      ) {
-        setErrorDetailOpenId(null);
-      }
-    };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, [errorDetailOpenId, verifyError]);
-
   const renderSubscriptionProviderContent = () => {
     const isLoginActive =
       subscriptionLoginBusy ||
@@ -3473,51 +3455,27 @@ export default function Settings({
       tSettings('providers.subscription.localCredential');
     const statusText = isLoginActive
       ? tSettings('providers.subscription.loginInProgress')
-      : isVerifyInvalid
-        ? tSettings('providers.subscription.verifyFailed')
-        : subscriptionStatus?.available
-          ? accountLabel
-          : tSettings('providers.subscription.notLoggedIn');
+      : subscriptionStatus?.verifyStatus === 'loading'
+        ? tSettings('providers.verifying')
+        : isVerifyInvalid
+          ? tSettings('providers.subscription.verifyFailed')
+          : subscriptionStatus?.available
+            ? accountLabel
+            : tSettings('providers.subscription.notLoggedIn');
+    const visibleError =
+      (isVerifyInvalid && subscriptionStatus?.verifyError) ||
+      (subscriptionLoginState.status === 'error' && subscriptionLoginState.error) ||
+      undefined;
 
     return (
       <SubscriptionProviderCardContent
-        description={tSettings('providers.subscription.description')}
         status={
-          <>
-            {isLoggedIn ? (
-              <>
-                <span className="truncate font-mono text-xs text-[var(--ink-muted)]">
-                  {accountLabel}
-                </span>
-                <span className="shrink-0 rounded bg-[var(--success-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--success)]">
-                  {tSettings('providers.verified')}
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="truncate text-xs text-[var(--ink-muted)]">
-                  {statusText}
-                </span>
-                {isLoginActive && (
-                  <span className="shrink-0 rounded bg-[var(--info-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--info)]">
-                    {tSettings('providers.loggingIn')}
-                  </span>
-                )}
-                {subscriptionStatus?.verifyStatus === 'loading' &&
-                  !isLoginActive && (
-                    <span className="flex shrink-0 items-center gap-1 rounded bg-[var(--info-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--info)]">
-                      <LoaderIcon className="h-3 w-3 animate-spin" />
-                      {tSettings('providers.verifying')}
-                    </span>
-                  )}
-                {isVerifyInvalid && (
-                  <span className="shrink-0 rounded bg-[var(--error-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--error)]">
-                    {tSettings('providers.verifyFailed')}
-                  </span>
-                )}
-              </>
-            )}
-          </>
+          <span
+            className="truncate text-xs text-[var(--ink-muted)]"
+            title={isLoggedIn ? accountLabel : statusText}
+          >
+            {isLoggedIn ? accountLabel : statusText}
+          </span>
         }
         actions={
           <>
@@ -3526,8 +3484,9 @@ export default function Settings({
                 type="button"
                 onClick={handleReVerifySubscription}
                 disabled={subscriptionVerifying || isLoginActive}
-                className="rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:cursor-wait disabled:opacity-50"
+                className={PROVIDER_CARD_ICON_BTN_CLASS}
                 title={tSettings('providers.reverify')}
+                aria-label={tSettings('providers.reverify')}
               >
                 <RefreshIcon
                   className={`h-4 w-4 ${subscriptionVerifying ? 'animate-spin' : ''}`}
@@ -3539,7 +3498,7 @@ export default function Settings({
                 type="button"
                 disabled={isLoginActive || subscriptionVerifying}
                 onClick={() => void startSubscriptionLogin()}
-                className="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-wait disabled:opacity-60"
+                className={PROVIDER_CARD_PRIMARY_BTN_CLASS}
               >
                 {isLoginActive ? (
                   <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
@@ -3551,27 +3510,7 @@ export default function Settings({
             )}
           </>
         }
-        error={
-          <>
-            {isVerifyInvalid && subscriptionStatus?.verifyError && (
-              <p
-                className="line-clamp-2 break-words text-xs text-[var(--error)]"
-                title={subscriptionStatus.verifyError}
-              >
-                {subscriptionStatus.verifyError}
-              </p>
-            )}
-            {subscriptionLoginState.status === 'error' &&
-              subscriptionLoginState.error && (
-                <p
-                  className="line-clamp-2 break-words text-xs text-[var(--error)]"
-                  title={subscriptionLoginState.error}
-                >
-                  {subscriptionLoginState.error}
-                </p>
-              )}
-          </>
-        }
+        errorText={visibleError}
       />
     );
   };
@@ -3628,7 +3567,7 @@ export default function Settings({
       managedCodexBusy === 'login' || authStatus === 'logging-in';
     const isLoggedIn = authStatus === 'valid';
     const accountLabel =
-      auth?.accountEmail ?? tSettings('providers.managedCodex.account');
+      auth?.accountEmail ?? tSettings('providers.verified');
     const statusText = loginInProgress
       ? tSettings('providers.managedCodex.loginInProgress')
       : authStatus === 'error' || authStatus === 'invalid'
@@ -3641,160 +3580,148 @@ export default function Settings({
         managedCodexReadiness.reason === 'runtime-update-required')
         ? install.error
         : null;
+    const backgroundUpdateErrorSummary =
+      runtimeUsable && installStatus === 'error' && install?.installedVersion
+        ? tSettings('providers.managedCodex.updateFailedWithCurrent', {
+            current: install.installedVersion,
+          })
+        : null;
 
-    const codexStatusDotClass = isLoggedIn
-      ? 'bg-[var(--success)]'
-      : authStatus === 'error' || authStatus === 'invalid' || installStatus === 'error'
-        ? 'bg-[var(--error)]'
-        : 'bg-[var(--ink-subtle)]';
+    const codexStatusTone: ProviderCardStatusTone =
+      isUpdatingRuntime || isDownloadingRuntime || loginInProgress
+        ? 'running'
+        : isLoggedIn
+          ? 'success'
+          : authStatus === 'error' || authStatus === 'invalid' || installStatus === 'error'
+            ? 'error'
+            : showDownloadRow
+              ? 'warning'
+              : 'idle';
 
-    return (
-      <div
-        key={provider.id}
-        data-provider-card={provider.id}
-        className="group flex min-w-0 flex-col gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
-      >
-        {/* Top row: official OpenAI icon + status dot + settings */}
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--paper)]">
-            <ModelVendorIcon modelId="openai" modelName="OpenAI Codex" className="h-6 w-6" />
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className={`h-2 w-2 shrink-0 rounded-full ${codexStatusDotClass}`} aria-hidden="true" />
-            {isUpdatingRuntime && (
-              <span className="shrink-0 text-xs font-medium text-[var(--success)]">
-                {tSettings('providers.managedCodex.updating')}
-              </span>
+    const codexStatusLabel = isUpdatingRuntime
+      ? tSettings('providers.managedCodex.updating')
+      : isDownloadingRuntime
+        ? tSettings('providers.managedCodex.downloading')
+        : isLoggedIn
+          ? accountLabel
+          : showDownloadRow
+            ? runtimeRowLabel
+            : statusText;
+
+    const footerContent = showDownloadRow ? (
+      <>
+        {runtimeError ? (
+          <span
+            role="alert"
+            className="min-w-0 flex-1 truncate text-xs text-[var(--error)]"
+            title={runtimeError}
+          >
+            {runtimeError}
+          </span>
+        ) : (
+          <span
+            className="min-w-0 flex-1 truncate text-xs text-[var(--ink-muted)]"
+            title={runtimeRowLabel}
+          >
+            {runtimeRowLabel}
+          </span>
+        )}
+        <div className="flex shrink-0 items-center gap-1">
+          {runtimeError && <ProviderErrorDetailButton summary={runtimeError} />}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void runManagedCodexDownload()}
+            className={PROVIDER_CARD_PRIMARY_BTN_CLASS}
+          >
+            {isDownloadingRuntime && progressPercent == null ? (
+              <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <DownloadIcon className="h-3.5 w-3.5" />
             )}
-            <SubscriptionProviderInfo providerId={provider.id} />
-            {!showDownloadRow && (
-              <button
-                type="button"
-                onClick={() => setManagedCodexDetailsOpen(true)}
-                className="shrink-0 rounded-md p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-                title={tSettings('providers.managedCodex.settingsTitle')}
-              >
-                <SlidersIcon className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+            {downloadButtonLabel}
+          </button>
         </div>
-
-        {/* Middle: title + model summary */}
-        <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <h3 className="truncate text-sm font-semibold text-[var(--ink)]">
-              {tSettings('providers.cardTitles.chatgptSubscription')}
-            </h3>
-            <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-              {tSettings('providers.official')}
-            </span>
-          </div>
-          {modelLine && (
-            <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
-              {modelLine}
-            </p>
+      </>
+    ) : (
+      <>
+        {backgroundUpdateErrorSummary ? (
+          <span
+            role="alert"
+            className="min-w-0 flex-1 truncate text-xs text-[var(--error)]"
+            title={runtimeError ?? backgroundUpdateErrorSummary}
+          >
+            {backgroundUpdateErrorSummary}
+          </span>
+        ) : isUpdatingRuntime ? (
+          <span
+            className="min-w-0 flex-1 truncate text-xs text-[var(--status-running)]"
+            title={tSettings('providers.managedCodex.updating')}
+          >
+            {tSettings('providers.managedCodex.updating')}
+          </span>
+        ) : (
+          <span
+            className="min-w-0 flex-1 truncate text-xs text-[var(--ink-muted)]"
+            title={isLoggedIn ? accountLabel : statusText}
+          >
+            {isLoggedIn ? accountLabel : statusText}
+          </span>
+        )}
+        <div className="flex shrink-0 items-center gap-1">
+          {backgroundUpdateErrorSummary && (
+            <ProviderErrorDetailButton
+              summary={backgroundUpdateErrorSummary}
+              detail={runtimeError ?? undefined}
+            />
+          )}
+          {needsLogin && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void startManagedCodexLogin()}
+              className={PROVIDER_CARD_PRIMARY_BTN_CLASS}
+            >
+              {loginInProgress ? (
+                <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <LinkIcon className="h-3.5 w-3.5" />
+              )}
+              {tSettings('providers.login')}
+            </button>
           )}
         </div>
+      </>
+    );
 
-        {showDownloadRow && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <DownloadIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                <span className="truncate text-xs font-medium text-[var(--ink)]">
-                  {runtimeRowLabel}
-                </span>
-              </div>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void runManagedCodexDownload()}
-                className="flex shrink-0 items-center justify-center gap-1 rounded-md bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-wait disabled:opacity-70"
-              >
-                {isDownloadingRuntime && progressPercent == null && (
-                  <LoaderIcon className="h-3 w-3 animate-spin" />
-                )}
-                {downloadButtonLabel}
-              </button>
-            </div>
-            {runtimeError && (
-              <p
-                className="line-clamp-2 break-words text-xs text-[var(--error)]"
-                title={runtimeError}
-              >
-                {runtimeError}
-              </p>
-            )}
-          </div>
-        )}
-        {runtimeUsable && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-                {isLoggedIn ? (
-                  <>
-                    <span className="truncate font-mono text-xs text-[var(--ink-muted)]">
-                      {accountLabel}
-                    </span>
-                    <span className="shrink-0 rounded bg-[var(--success-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--success)]">
-                      {tSettings('providers.verified')}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="truncate text-xs text-[var(--ink-muted)]">
-                      {statusText}
-                    </span>
-                    {loginInProgress && (
-                      <span className="shrink-0 rounded bg-[var(--info-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--info)]">
-                        {tSettings('providers.loggingIn')}
-                      </span>
-                    )}
-                    {(authStatus === 'error' || authStatus === 'invalid') && (
-                      <span className="shrink-0 rounded bg-[var(--error-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--error)]">
-                        {tSettings('providers.verifyFailed')}
-                      </span>
-                    )}
-                  </>
-                )}
-              </div>
-              {needsLogin && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void startManagedCodexLogin()}
-                  className="flex shrink-0 items-center gap-1 rounded-md bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-wait disabled:opacity-60"
-                >
-                  {loginInProgress ? (
-                    <LoaderIcon className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <LinkIcon className="h-3 w-3" />
-                  )}
-                  {tSettings('providers.login')}
-                </button>
-              )}
-            </div>
-            {installStatus === 'error' && install?.installedVersion && (
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-[var(--error)]">
-                  {tSettings('providers.managedCodex.updateFailedWithCurrent', {
-                    current: install.installedVersion,
-                  })}
-                </p>
-                {runtimeError && (
-                  <p
-                    className="line-clamp-2 break-words text-xs text-[var(--error)]"
-                    title={runtimeError}
-                  >
-                    {runtimeError}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+    return (
+      <ProviderCardShell
+        key={provider.id}
+        dataProviderCard={provider.id}
+        icon={<ModelVendorIcon modelId="openai" modelName="OpenAI Codex" className="h-6 w-6" />}
+        statusTone={codexStatusTone}
+        statusLabel={codexStatusLabel}
+        headerActions={
+          <>
+            <SubscriptionProviderInfo providerId={provider.id} />
+            <button
+              type="button"
+              onClick={() => setManagedCodexDetailsOpen(true)}
+              className={PROVIDER_CARD_ICON_BTN_CLASS}
+              title={tSettings('providers.managedCodex.settingsTitle')}
+              aria-label={tSettings('providers.managedCodex.settingsTitle')}
+            >
+              <SlidersIcon className="h-4 w-4" />
+            </button>
+          </>
+        }
+        title={tSettings('providers.cardTitles.chatgptSubscription')}
+        badge={tSettings('providers.official')}
+        modelsSummary={modelLine}
+        modelCount={provider.models.length}
+        modelCountLabel={tSettings('providers.modelCount', { count: provider.models.length })}
+        footer={footerContent}
+      />
     );
   };
 
@@ -4380,107 +4307,81 @@ export default function Settings({
     );
   };
 
-  // Render verification status indicator (icon row)
+  // Render compact single-line `size-8` verification status, error popover, and proxy CTA
   const renderVerifyStatus = (provider: Provider) => {
     const isLoading = verifyLoading[provider.id];
     const cached = providerVerifyStatus[provider.id];
     const verifyStatus = cached?.status; // 'valid' | 'invalid' | undefined
-    const hasKey = !!apiKeys[provider.id];
+    const hasKey = !!apiKeys[provider.id]?.trim();
+    const errObj = verifyError[provider.id];
 
-    if (!hasKey) {
+    if (!hasKey && !errObj) {
       return null;
     }
 
     return (
-      <div className="flex items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
         {isLoading && (
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--info-bg)]">
+          <div
+            className="flex size-8 items-center justify-center rounded-lg bg-[var(--info-bg)]"
+            title={tSettings('providers.verifying')}
+          >
             <LoaderIcon className="h-4 w-4 animate-spin text-[var(--info)]" />
           </div>
         )}
         {!isLoading && verifyStatus === 'valid' && (
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--success-bg)]">
+          <div
+            className="flex size-8 items-center justify-center rounded-lg bg-[var(--success-bg)]"
+            title={tSettings('providers.verified')}
+          >
             <CheckIcon className="h-4 w-4 text-[var(--success)]" />
           </div>
         )}
-        {!isLoading && verifyStatus === 'invalid' && (
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--error-bg)]">
+        {!isLoading && errObj && (
+          <ProviderErrorDetailButton
+            summary={errObj.error}
+            detail={errObj.detail}
+            label={tSettings('providers.verify.errorDetails')}
+          />
+        )}
+        {!isLoading && !errObj && verifyStatus === 'invalid' && (
+          <div
+            className="flex size-8 items-center justify-center rounded-lg bg-[var(--error-bg)]"
+            title={tSettings('providers.verifyFailed')}
+          >
             <AlertIcon className="h-4 w-4 text-[var(--error)]" />
           </div>
         )}
-        {!isLoading && !verifyStatus && (
+        {!isLoading && !errObj && hasKey && !verifyStatus && (
           <div
-            className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--warning-bg)]"
+            className="flex size-8 items-center justify-center rounded-lg bg-[var(--warning-bg)]"
             title={tSettings('providers.verifyPending')}
           >
             <AlertIcon className="h-4 w-4 text-[var(--warning)]" />
           </div>
         )}
-        {/* Refresh button for re-verification - hide if already valid */}
-        {verifyStatus !== 'valid' && (
+        {!isLoading && errObj?.action === 'proxy-settings' && (
+          <button
+            type="button"
+            onClick={navigateToProxySettings}
+            className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--paper-inset)]"
+          >
+            {tSettings('providers.verify.configureProxy')}
+          </button>
+        )}
+        {hasKey && verifyStatus !== 'valid' && (
           <button
             type="button"
             onClick={() => verifyProvider(provider, apiKeys[provider.id])}
             disabled={isLoading}
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-50"
+            className={PROVIDER_CARD_ICON_BTN_CLASS}
             title={tSettings('providers.reverify')}
+            aria-label={tSettings('providers.reverify')}
           >
             <RefreshIcon
               className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
             />
           </button>
-        )}
-      </div>
-    );
-  };
-
-  // Render inline error line below the API key input row
-  const renderVerifyError = (provider: Provider) => {
-    const errObj = verifyError[provider.id];
-    if (!errObj) return null;
-
-    return (
-      <div className="flex items-start gap-1.5 pt-1.5 text-xs text-[var(--error)]">
-        <AlertIcon className="mt-0.5 h-3 w-3 shrink-0" />
-        <span className="min-w-0 flex-1 line-clamp-2 break-words" title={errObj.error}>
-          {errObj.error}
-        </span>
-        {errObj.action === 'proxy-settings' && (
-          <button
-            type="button"
-            onClick={navigateToProxySettings}
-            className="shrink-0 whitespace-nowrap font-medium text-[var(--accent)] underline decoration-dotted underline-offset-2 transition-colors hover:text-[var(--accent-warm-hover)]"
-          >
-            {tSettings('providers.verify.configureProxy')}
-          </button>
-        )}
-        {errObj.detail && errObj.detail !== errObj.error && (
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                setErrorDetailOpenId(
-                  errorDetailOpenId === provider.id ? null : provider.id,
-                )
-              }
-              className="whitespace-nowrap text-[var(--ink-muted)] underline decoration-dotted transition-colors hover:text-[var(--ink)]"
-            >
-              {tSettings('providers.verify.details')}
-            </button>
-            {errorDetailOpenId === provider.id && (
-              <div
-                ref={errorDetailPopoverRef}
-                className="absolute right-0 top-6 z-50 w-80 max-w-[90vw] rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] p-3 shadow-lg"
-              >
-                <p className="mb-1 text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-                  {tSettings('providers.verify.errorDetails')}
-                </p>
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-[var(--ink-secondary)]">
-                  {errObj.detail}
-                </pre>
-              </div>
-            )}
-          </div>
         )}
       </div>
     );
@@ -4591,152 +4492,195 @@ export default function Settings({
           const renderStandardMicroCard = (provider: Provider) => {
             const verify = providerVerifyStatus[provider.id];
             const hasKey = Boolean(apiKeys[provider.id]?.trim());
-            const isAvailable = isProviderAvailable(
-              provider,
-              apiKeys,
-              providerVerifyStatus,
-            );
-            const statusDotClass =
-              verify?.status === 'invalid'
-                ? 'bg-[var(--error)]'
-                : isAvailable
-                  ? 'bg-[var(--success)]'
-                  : hasKey
-                    ? 'bg-[var(--warning)]'
-                    : 'bg-[var(--ink-subtle)]';
+            const isApiVerifying = Boolean(verifyLoading[provider.id]);
+
+            let statusTone: ProviderCardStatusTone;
+            let statusLabel: string;
+            if (provider.id === SUBSCRIPTION_PROVIDER_ID) {
+              const isSubRunning =
+                subscriptionLoginBusy ||
+                subscriptionLoginState.status === 'starting' ||
+                subscriptionLoginState.status === 'waiting' ||
+                subscriptionStatus?.verifyStatus === 'loading';
+              const isSubValid =
+                subscriptionStatus?.available &&
+                subscriptionStatus.verifyStatus === 'valid';
+              const isSubError =
+                subscriptionStatus?.verifyStatus === 'invalid' ||
+                subscriptionLoginState.status === 'error';
+              statusTone = isSubRunning
+                ? 'running'
+                : isSubValid
+                  ? 'success'
+                  : isSubError
+                    ? 'error'
+                    : subscriptionStatus?.available
+                      ? 'warning'
+                      : 'idle';
+              statusLabel = isSubRunning
+                ? tSettings('providers.verifying')
+                : isSubValid
+                  ? tSettings('providers.verified')
+                  : isSubError
+                    ? tSettings('providers.verifyFailed')
+                    : subscriptionStatus?.available
+                      ? tSettings('providers.verifyPending')
+                      : tSettings('providers.subscription.notLoggedIn');
+            } else if (provider.id === ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID) {
+              const cp = cliProxy.status;
+              const isCpRunning =
+                cp?.candidate?.phase === 'authorizing' ||
+                cp?.candidate?.phase === 'waiting-to-commit';
+              const isCpConnected = cp?.active?.status === 'connected';
+              const isCpError = Boolean(
+                cp?.error || cp?.active?.error || cp?.candidate?.error,
+              );
+              statusTone = isCpRunning
+                ? 'running'
+                : isCpConnected
+                  ? 'success'
+                  : isCpError
+                    ? 'error'
+                    : 'idle';
+              statusLabel = isCpConnected
+                ? tSettings('providers.cliproxy.connected')
+                : isCpError
+                  ? tSettings('providers.verifyFailed')
+                  : tSettings('providers.cliproxy.disconnected');
+            } else if (provider.type === 'subscription') {
+              statusTone =
+                verify?.status === 'valid'
+                  ? 'success'
+                  : verify?.status === 'invalid'
+                    ? 'error'
+                    : 'idle';
+              statusLabel =
+                verify?.status === 'valid'
+                  ? tSettings('providers.verified')
+                  : verify?.status === 'invalid'
+                    ? tSettings('providers.verifyFailed')
+                    : tSettings('providers.verifyPending');
+            } else {
+              statusTone = isApiVerifying
+                ? 'running'
+                : verify?.status === 'valid'
+                  ? 'success'
+                  : verify?.status === 'invalid' || Boolean(verifyError[provider.id])
+                    ? 'error'
+                    : hasKey
+                      ? 'warning'
+                      : 'idle';
+              statusLabel = isApiVerifying
+                ? tSettings('providers.verifying')
+                : verify?.status === 'valid'
+                  ? tSettings('providers.verified')
+                  : verify?.status === 'invalid' || Boolean(verifyError[provider.id])
+                    ? tSettings('providers.verifyFailed')
+                    : hasKey
+                      ? tSettings('providers.verifyPending')
+                      : tSettings('providers.apiKeyPlaceholder');
+            }
+
             const displayTitle =
-              provider.id === 'anthropic-sub'
+              provider.id === SUBSCRIPTION_PROVIDER_ID
                 ? tSettings('providers.cardTitles.claudeSubscription')
                 : provider.id === 'anthropic-api'
                   ? tSettings('providers.cardTitles.claudeApi')
-                  : provider.name;
+                  : normalizeProviderDisplayName(provider.name);
             const iconHint =
-              provider.id === 'anthropic-sub' || provider.id === 'anthropic-api'
+              provider.id === SUBSCRIPTION_PROVIDER_ID || provider.id === 'anthropic-api'
                 ? 'claude'
                 : provider.models[0]?.model || provider.vendor || provider.id;
-            const primaryModelEntity =
-              provider.models.find((m) => m.model === provider.primaryModel) ??
-              provider.models[0];
-            const primaryModelLabel = primaryModelEntity
-              ? primaryModelEntity.modelName || primaryModelEntity.model
-              : tSettings('providers.noModels');
+            const modelSummary = provider.models
+              .map((model) => model.modelName || model.model)
+              .join(', ');
+            const titleBadge =
+              provider.id === SUBSCRIPTION_PROVIDER_ID
+                ? tSettings('providers.official')
+                : provider.type === 'api' && provider.apiProtocol === 'openai'
+                  ? tSettings('providers.openaiProtocol')
+                  : undefined;
 
-            return (
-              <div
-                key={provider.id}
-                data-provider-card={provider.id}
-                className="group flex min-w-0 flex-col gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
-              >
-                {/* Top row: official brand icon + status dot + manage gear */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--paper)]">
-                    <ModelVendorIcon
-                      modelId={iconHint}
-                      modelName={displayTitle}
-                      className="h-6 w-6"
+            const footerContent =
+              provider.type === 'api' ? (
+                <div className="flex h-8 w-full min-w-0 items-center gap-1.5">
+                  <div className="relative min-w-0 flex-1">
+                    <KeyIcon className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+                    <input
+                      type="password"
+                      placeholder={tSettings('providers.apiKeyPlaceholder')}
+                      value={apiKeys[provider.id] || ''}
+                      onChange={(e) => handleSaveApiKey(provider, e.target.value)}
+                      className="h-8 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] pl-8 pr-2.5 text-sm text-[var(--ink)] placeholder-[var(--ink-muted)] transition-colors focus:border-[var(--focus-border)] focus:outline-none"
                     />
                   </div>
-                  <div className="flex items-center gap-1">
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass}`}
-                      aria-hidden="true"
-                    />
+                  {renderVerifyStatus(provider)}
+                </div>
+              ) : provider.id === XAI_SUBSCRIPTION_PROVIDER_ID ? (
+                <GrokSubscriptionProvider
+                  onAuthChanged={async () => {
+                    await refreshConfig();
+                    await refreshProviders();
+                  }}
+                />
+              ) : provider.id === ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID &&
+                cliProxy.status ? (
+                <CliProxySubscriptionProvider
+                  provider={provider}
+                  status={cliProxy.status}
+                  refresh={cliProxy.refresh}
+                />
+              ) : (
+                renderSubscriptionProviderContent()
+              );
+
+            return (
+              <ProviderCardShell
+                key={provider.id}
+                dataProviderCard={provider.id}
+                icon={
+                  <ModelVendorIcon
+                    modelId={iconHint}
+                    modelName={displayTitle}
+                    className="h-6 w-6"
+                  />
+                }
+                statusTone={statusTone}
+                statusLabel={statusLabel}
+                headerActions={
+                  <>
                     {provider.type === 'subscription' && (
                       <SubscriptionProviderInfo providerId={provider.id} />
                     )}
                     {provider.websiteUrl && (
                       <ExternalLink
                         href={provider.websiteUrl}
-                        className="rounded-md px-1.5 py-1 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                        title={tSettings('providers.website')}
+                        className={PROVIDER_CARD_ICON_BTN_CLASS}
                       >
-                        {tSettings('providers.website')}
+                        <ExternalIcon className="h-4 w-4" aria-hidden="true" />
                       </ExternalLink>
                     )}
                     <button
                       type="button"
                       onClick={() => openProviderManage(provider)}
-                      className="rounded-md p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                      className={PROVIDER_CARD_ICON_BTN_CLASS}
                       title={tSettings('providers.manage')}
                       aria-label={tSettings('providers.manage')}
                     >
-                      <SlidersIcon className="h-3.5 w-3.5" />
+                      <SlidersIcon className="h-4 w-4" />
                     </button>
-                  </div>
-                </div>
-
-                {/* Middle: provider name + primary model summary */}
-                <div className="min-w-0">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <h3 className="truncate text-sm font-semibold text-[var(--ink)]">
-                      {displayTitle}
-                    </h3>
-                    {provider.apiProtocol === 'openai' && (
-                      <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-                        {tSettings('providers.openaiProtocol')}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
-                    {(provider.id !== ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID ||
-                      provider.models.length > 0) && (
-                      <p className="min-w-0 flex-1 truncate text-xs text-[var(--ink-muted)]">
-                        {primaryModelLabel}
-                      </p>
-                    )}
-                    {provider.models.length > 0 && (
-                      <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
-                        {tSettings('providers.modelCount', {
-                          count: provider.models.length,
-                        })}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Compact API Key input */}
-                {provider.type === 'api' && (
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <div className="relative flex-1">
-                        <KeyIcon className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-                        <input
-                          type="password"
-                          placeholder={tSettings(
-                            'providers.apiKeyPlaceholder',
-                          )}
-                          value={apiKeys[provider.id] || ''}
-                          onChange={(e) =>
-                            handleSaveApiKey(provider, e.target.value)
-                          }
-                          className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--ink)] placeholder-[var(--ink-muted)] transition-colors focus:border-[var(--focus-border)] focus:outline-none"
-                        />
-                      </div>
-                      {renderVerifyStatus(provider)}
-                    </div>
-                    {renderVerifyError(provider)}
-                  </div>
-                )}
-
-                {/* Subscription actions */}
-                {provider.type === 'subscription' &&
-                  (provider.id === XAI_SUBSCRIPTION_PROVIDER_ID ? (
-                    <GrokSubscriptionProvider
-                      onAuthChanged={async () => {
-                        await refreshConfig();
-                        await refreshProviders();
-                      }}
-                    />
-                  ) : provider.id === ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID &&
-                    cliProxy.status ? (
-                    <CliProxySubscriptionProvider
-                      provider={provider}
-                      status={cliProxy.status}
-                      refresh={cliProxy.refresh}
-                    />
-                  ) : (
-                    renderSubscriptionProviderContent()
-                  ))}
-              </div>
+                  </>
+                }
+                title={displayTitle}
+                badge={titleBadge}
+                modelsSummary={modelSummary}
+                modelCount={provider.models.length}
+                modelCountLabel={tSettings('providers.modelCount', {
+                  count: provider.models.length,
+                })}
+                footer={footerContent}
+              />
             );
           };
 
@@ -4786,7 +4730,7 @@ export default function Settings({
                       {1 + subscriptionProviders.length}
                     </span>
                   </div>
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3">
+                  <div className={PROVIDER_CARD_GRID_CLASS}>
                     <AntigravityCliProviderCard
                       catalog={{
                         readiness: antigravityCliCatalog.readiness,
@@ -4817,7 +4761,7 @@ export default function Settings({
                         {orgProviders.length}
                       </span>
                     </div>
-                    <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3">
+                    <div className={PROVIDER_CARD_GRID_CLASS}>
                       {orgProviders.map((provider) => (
                         <OrgLlmProviderCard
                           key={provider.id}
@@ -4839,7 +4783,7 @@ export default function Settings({
                     </span>
                   </div>
                   {apiProviders.length > 0 ? (
-                    <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3">
+                    <div className={PROVIDER_CARD_GRID_CLASS}>
                       {apiProviders.map((provider) =>
                         renderStandardMicroCard(provider),
                       )}

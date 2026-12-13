@@ -6,6 +6,13 @@ import {
   ANTIGRAVITY_INSTALL_DOCS_URL,
   type AntigravityCatalogView,
 } from '@/utils/antigravityCatalog';
+import {
+  ProviderCardShell,
+  PROVIDER_CARD_ICON_BTN_CLASS,
+  PROVIDER_CARD_PRIMARY_BTN_CLASS,
+  PROVIDER_CARD_SECONDARY_BTN_CLASS,
+  type ProviderCardStatusTone,
+} from './ProviderCardShell';
 
 interface AntigravityCliProviderCardProps {
   catalog: AntigravityCatalogView;
@@ -15,10 +22,7 @@ interface AntigravityCliProviderCardProps {
 }
 
 /**
- * Compact M4 micro-card for `Antigravity CLI` inside Settings → Providers.
- *
- * Strictly follows `specs/DESIGN.md` minimal copy rules and §5.4 semantic
- * status dots: official vendor mark, status dot, model summary, and action button.
+ * Unified 4-slot provider card for `Antigravity CLI` inside Settings → Providers.
  */
 export function AntigravityCliProviderCard({
   catalog,
@@ -41,16 +45,16 @@ export function AntigravityCliProviderCard({
     void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
   };
 
-  const statusDotClass =
+  const statusTone: ProviderCardStatusTone =
     readiness === 'ready'
-      ? 'bg-[var(--success)]'
+      ? 'success'
       : readiness === 'protocol_outdated' || readiness === 'auth_required'
-        ? 'bg-[var(--warning)]'
-        : 'bg-[var(--ink-subtle)]';
+        ? 'warning'
+        : 'idle';
 
   const statusTextClass =
     readiness === 'ready'
-      ? 'text-[var(--success)]'
+      ? 'text-[var(--ink-muted)]'
       : readiness === 'protocol_outdated' || readiness === 'auth_required'
         ? 'text-[var(--warning)]'
         : 'text-[var(--ink-muted)]';
@@ -67,30 +71,22 @@ export function AntigravityCliProviderCard({
             : t('providers.antigravityCli.unavailable');
 
   return (
-    <div
-      data-provider-card="antigravity-cli"
-      className="group flex min-w-0 flex-col gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
-    >
-      {/* Top row: official brand mark + status dot + refresh */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--paper)]">
-          <ModelVendorIcon modelId="antigravity" className="h-6 w-6" />
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${statusTextClass}`}>
-            <span className={`h-2 w-2 rounded-full ${statusDotClass}`} aria-hidden="true" />
-            {statusLabel}
-          </span>
+    <ProviderCardShell
+      dataProviderCard="antigravity-cli"
+      icon={<ModelVendorIcon modelId="antigravity" className="h-6 w-6" />}
+      statusTone={statusTone}
+      statusLabel={statusLabel}
+      headerActions={
+        <>
           <button
             type="button"
             onClick={onRefresh}
             disabled={loading}
             aria-label={t('providers.antigravityCli.refresh')}
             title={t('providers.antigravityCli.refresh')}
-            className="rounded-md p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-50"
+            className={PROVIDER_CARD_ICON_BTN_CLASS}
           >
-            <RefreshIcon className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshIcon className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
           {onOpenSettings && (
             <button
@@ -98,69 +94,50 @@ export function AntigravityCliProviderCard({
               onClick={onOpenSettings}
               aria-label={t('providers.antigravityCli.settingsTitle')}
               title={t('providers.antigravityCli.settingsTitle')}
-              className="rounded-md p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+              className={PROVIDER_CARD_ICON_BTN_CLASS}
             >
-              <SlidersIcon className="h-3.5 w-3.5" />
+              <SlidersIcon className="h-4 w-4" />
             </button>
           )}
-        </div>
-      </div>
-
-      {/* Middle: title + version */}
-      <div className="min-w-0">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <h3 className="truncate text-sm font-semibold text-[var(--ink)]">
-            Antigravity CLI
-          </h3>
-          {version && readiness !== 'not_installed' && (
-            <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-              {version}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Footer: model summary + count or single action button */}
-      <div className="flex min-w-0 items-center justify-between gap-2 pt-0.5">
-        {readiness === 'ready' ? (
-          <>
-            <p className="min-w-0 flex-1 truncate text-xs text-[var(--ink-muted)]">
-              {modelSummary}
-            </p>
-            {models.length > 0 && (
-              <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
-                {t('providers.modelCount', { count: models.length })}
-              </span>
-            )}
-          </>
-        ) : readiness === 'not_installed' ? (
-          <button
-            type="button"
-            onClick={() => triggerAction('install')}
-            className="rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
-          >
-            {t('providers.antigravityCli.install')}
-          </button>
-        ) : readiness === 'protocol_outdated' ? (
-          <button
-            type="button"
-            onClick={() => triggerAction('update')}
-            className="rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
-          >
-            {t('providers.antigravityCli.update')}
-          </button>
-        ) : readiness === 'auth_required' ? (
-          <button
-            type="button"
-            onClick={() => triggerAction('login')}
-            className="rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
-          >
-            {t('providers.antigravityCli.login')}
-          </button>
-        ) : (
-          <span className="text-xs text-[var(--ink-subtle)]">—</span>
-        )}
-      </div>
-    </div>
+        </>
+      }
+      title="Antigravity CLI"
+      badge={version && readiness !== 'not_installed' ? version : undefined}
+      modelsSummary={modelSummary}
+      modelCount={models.length}
+      modelCountLabel={t('providers.modelCount', { count: models.length })}
+      footer={
+        <>
+          <span className={`min-w-0 flex-1 truncate text-xs ${statusTextClass}`} title={statusLabel}>
+            {statusLabel}
+          </span>
+          {readiness === 'not_installed' ? (
+            <button
+              type="button"
+              onClick={() => triggerAction('install')}
+              className={PROVIDER_CARD_SECONDARY_BTN_CLASS}
+            >
+              {t('providers.antigravityCli.install')}
+            </button>
+          ) : readiness === 'protocol_outdated' ? (
+            <button
+              type="button"
+              onClick={() => triggerAction('update')}
+              className={PROVIDER_CARD_SECONDARY_BTN_CLASS}
+            >
+              {t('providers.antigravityCli.update')}
+            </button>
+          ) : readiness === 'auth_required' ? (
+            <button
+              type="button"
+              onClick={() => triggerAction('login')}
+              className={PROVIDER_CARD_PRIMARY_BTN_CLASS}
+            >
+              {t('providers.antigravityCli.login')}
+            </button>
+          ) : null}
+        </>
+      }
+    />
   );
 }

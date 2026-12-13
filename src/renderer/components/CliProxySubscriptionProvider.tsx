@@ -14,10 +14,13 @@ import { cancelCliProxy, connectCliProxy, disconnectCliProxy, discoverCliProxyMo
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import OverlayBackdrop from './OverlayBackdrop';
 import SubscriptionProviderCardContent from './SubscriptionProviderCardContent';
+import {
+  PROVIDER_CARD_ICON_BTN_CLASS,
+  PROVIDER_CARD_PRIMARY_BTN_CLASS,
+} from '@/pages/settings/components/ProviderCardShell';
 import DropdownMenu from './ui/DropdownMenu';
 
 const buttonClass = 'rounded-lg px-3 py-1.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-50';
-const primaryClass = 'flex items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-60';
 function messageOf(error: unknown, fallback: string): string {
   return error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
     ? error.message : fallback;
@@ -72,26 +75,29 @@ export default function CliProxySubscriptionProvider({ status, refresh }: {
   const showAccount = () => {
     setLoginTarget(status.candidate?.generation ?? null); setDialogOpen(true);
   };
-  const label = status.active ? status.active.email ?? t('providers.cliproxy.account')
+  const label = status.active
+    ? status.active.email ?? t('providers.cliproxy.connected')
     : status.candidate?.email ?? (status.candidate ? t(`providers.cliproxy.phase.${status.candidate.phase}`) : t('providers.cliproxy.disconnected'));
   const cardErrorText = accountError ?? status.policy.error?.message ?? t('providers.cliproxy.disabled');
+  const visibleCardError = !accountDialog && (accountError || !status.policy.usable)
+    ? cardErrorText
+    : undefined;
   return <>
     <SubscriptionProviderCardContent
-      description={t('providers.cliproxy.description')}
-      status={<>
-        <span className="truncate font-mono text-xs text-[var(--ink-muted)]">{label}</span>
-        {status.active?.status === 'connected' && <span className="rounded bg-[var(--success-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--success)]">{t('providers.cliproxy.connected')}</span>}
-        {!status.active && status.candidate?.email && <span className="text-[var(--ink-muted)]">{t(`providers.cliproxy.phase.${status.candidate.phase}`)}</span>}
-      </>}
+      status={
+        <span className="truncate text-xs text-[var(--ink-muted)]" title={label}>
+          {label}
+        </span>
+      }
       actions={<>
-        {status.candidate ? <button type="button" className={primaryClass} onClick={() => { if (status.candidate?.phase === 'authorizing' || committing) showAccount(); else beginLogin(); }}>
+        {status.candidate ? <button type="button" className={PROVIDER_CARD_PRIMARY_BTN_CLASS} onClick={() => { if (status.candidate?.phase === 'authorizing' || committing) showAccount(); else beginLogin(); }}>
           {authorizing || committing ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <LinkIcon className="h-3.5 w-3.5" />}
           {t('providers.cliproxy.continueConnection')}
-        </button> : !status.active && <button type="button" className={primaryClass} disabled={busy || !status.policy.usable || !!status.cleanup} onClick={beginLogin}>
+        </button> : !status.active && <button type="button" className={PROVIDER_CARD_PRIMARY_BTN_CLASS} disabled={busy || !status.policy.usable || !!status.cleanup} onClick={beginLogin}>
           {busy ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <LinkIcon className="h-3.5 w-3.5" />}{t('providers.login')}
         </button>}
         {status.active && !status.candidate && <button type="button" disabled={busy} onClick={() => { void run(() => discoverCliProxyModels(status.active!.generation)); }}
-          title={t('providers.cliproxy.refreshModels')} className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] disabled:opacity-50">
+          title={t('providers.cliproxy.refreshModels')} aria-label={t('providers.cliproxy.refreshModels')} className={PROVIDER_CARD_ICON_BTN_CLASS}>
           <RefreshIcon className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
         </button>}
         <DropdownMenu title={t('providers.cliproxy.moreActions')} sections={[
@@ -104,7 +110,8 @@ export default function CliProxySubscriptionProvider({ status, refresh }: {
           ] },
         ]} />
       </>}
-      error={!accountDialog && (accountError || !status.policy.usable) ? <p role="alert" className="line-clamp-2 break-words text-xs text-[var(--error)]" title={cardErrorText}>{cardErrorText}</p> : undefined}
+      errorText={visibleCardError}
+      keepStatusOnError={status.active?.status === 'connected'}
     />
     {accountDialog && createPortal(
       <OverlayBackdrop onClose={closeDialog} className="z-[200] overflow-y-auto px-4 py-8">

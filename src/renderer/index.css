@@ -75,6 +75,7 @@
   --text-3xl--line-height: 1.2;
   --text-brand: 56px; /* 品牌展示（Launcher） */
   --text-brand--line-height: 1.1;
+  --provider-card-h: 11rem; /* standard: 176px (4px × 44) */
 }
 
 /* Global 4-tier UI font size scale (`sm` / `standard` / `large` / `xl`).
@@ -90,6 +91,7 @@ html[data-font-size='sm'] {
   --text-xl: 18px;
   --text-2xl: 20px;
   --text-3xl: 24px;
+  --provider-card-h: 10.5rem; /* sm: 168px */
 }
 
 html[data-font-size='large'] {
@@ -100,6 +102,7 @@ html[data-font-size='large'] {
   --text-xl: 22px;
   --text-2xl: 25px;
   --text-3xl: 32px;
+  --provider-card-h: 11.5rem; /* large: 184px */
 }
 
 html[data-font-size='xl'] {
@@ -110,6 +113,7 @@ html[data-font-size='xl'] {
   --text-xl: 25px;
   --text-2xl: 28px;
   --text-3xl: 36px;
+  --provider-card-h: 12rem; /* xl: 192px */
 }
 
 /* Custom titlebar styles for frameless window */

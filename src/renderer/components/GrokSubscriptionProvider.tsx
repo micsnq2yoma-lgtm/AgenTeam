@@ -15,6 +15,10 @@ import { useTranslation } from 'react-i18next';
 
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import SubscriptionProviderCardContent from '@/components/SubscriptionProviderCardContent';
+import {
+  PROVIDER_CARD_ICON_BTN_CLASS,
+  PROVIDER_CARD_PRIMARY_BTN_CLASS,
+} from '@/pages/settings/components/ProviderCardShell';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { openExternal } from '@/utils/openExternal';
@@ -306,16 +310,10 @@ export default function GrokSubscriptionProvider({ onAuthChanged }: GrokSubscrip
   return (
     <>
       <SubscriptionProviderCardContent
-        description={t('providers.grok.description')}
         status={
-          <>
-            <span className="truncate font-mono text-xs text-[var(--ink-muted)]">{statusLabel}</span>
-            {status?.verified && (
-              <span className="shrink-0 rounded bg-[var(--success-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--success)]">
-                {t('providers.verified')}
-              </span>
-            )}
-          </>
+          <span className="truncate text-xs text-[var(--ink-muted)]" title={statusLabel}>
+            {statusLabel}
+          </span>
         }
         actions={
           <>
@@ -326,7 +324,8 @@ export default function GrokSubscriptionProvider({ onAuthChanged }: GrokSubscrip
                   onClick={() => { void runVerification(); }}
                   disabled={busy}
                   title={t('providers.reverify')}
-                  className="rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:cursor-wait disabled:opacity-50"
+                  aria-label={t('providers.reverify')}
+                  className={PROVIDER_CARD_ICON_BTN_CLASS}
                 >
                   <RefreshIcon className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
                 </button>
@@ -335,7 +334,8 @@ export default function GrokSubscriptionProvider({ onAuthChanged }: GrokSubscrip
                   onClick={() => { void handleLogout(); }}
                   disabled={busy}
                   title={t('providers.grok.logout')}
-                  className="rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:cursor-wait disabled:opacity-50"
+                  aria-label={t('providers.grok.logout')}
+                  className={PROVIDER_CARD_ICON_BTN_CLASS}
                 >
                   <UnlinkIcon className="h-4 w-4" />
                 </button>
@@ -346,7 +346,7 @@ export default function GrokSubscriptionProvider({ onAuthChanged }: GrokSubscrip
                 type="button"
                 onClick={() => { void beginLogin(); }}
                 disabled={busy || loadingStatus}
-                className="flex items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-wait disabled:opacity-60"
+                className={PROVIDER_CARD_PRIMARY_BTN_CLASS}
               >
                 {busy ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <LinkIcon className="h-3.5 w-3.5" />}
                 {t('providers.login')}
@@ -354,9 +354,7 @@ export default function GrokSubscriptionProvider({ onAuthChanged }: GrokSubscrip
             )}
           </>
         }
-        error={visibleError
-          ? <p className="line-clamp-2 break-words text-xs text-[var(--error)]" title={visibleError}>{visibleError}</p>
-          : undefined}
+        errorText={visibleError || undefined}
       />
 
       {dialogOpen && createPortal(

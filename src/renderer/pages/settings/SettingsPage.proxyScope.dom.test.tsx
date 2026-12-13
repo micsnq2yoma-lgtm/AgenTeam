@@ -285,6 +285,12 @@ describe('proxy scope remains user configuration', () => {
 
     const proxyBtn = await screen.findByRole('button', { name: /Configure proxy|配置代理/ });
     expect(proxyBtn.closest('.line-clamp-2')).toBeNull();
+    const detailBtn = visionCard.querySelector(
+      'button[aria-label="Error details"], button[aria-label="错误详情"]',
+    ) as HTMLButtonElement;
+    expect(detailBtn).not.toBeNull();
+    fireEvent.click(detailBtn);
+    expect(await screen.findByText(/ECONNREFUSED/)).toBeVisible();
     fireEvent.click(proxyBtn);
 
     expect(await screen.findByRole('button', { name: 'Custom' })).toBeVisible();
