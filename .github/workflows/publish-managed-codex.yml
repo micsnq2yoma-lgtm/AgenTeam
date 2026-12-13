@@ -143,7 +143,7 @@ jobs:
           CERT_PATH="${RUNNER_TEMP}/agenteam-codex-signing.p12"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
 
-          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+          printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 -D > "$CERT_PATH"
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"

@@ -342,7 +342,14 @@ echo -e "${BLUE}[5/7] 构建前端和服务端...${NC}"
 ensure_host_esbuild
 
 # Assets are built inside the per-target loop below.
-BUILD_ASSETS_CONFIG='{"build":{"beforeBuildCommand":null}}'
+# When `--allow-missing-updater-key` is passed without `TAURI_SIGNING_PRIVATE_KEY`,
+# explicitly disable `createUpdaterArtifacts` because Tauri CLI 2.11+ hard-fails
+# whenever `createUpdaterArtifacts: true` is active without a signing key.
+if [ "$ALLOW_MISSING_UPDATER_KEY" = true ] && [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+    BUILD_ASSETS_CONFIG='{"build":{"beforeBuildCommand":null},"bundle":{"createUpdaterArtifacts":false}}'
+else
+    BUILD_ASSETS_CONFIG='{"build":{"beforeBuildCommand":null}}'
+fi
 
 # SDK native binary 按架构在 per-target loop 里拷贝（见下方 Tauri 构建循环）。
 # SDK 0.2.113+ 不再 ship cli.js/sdk.mjs/vendor，改为 per-platform native binary。
@@ -715,7 +722,7 @@ fi
 
 # 自动更新产物检查：缺失 .app.tar.gz 在 CI 签名模式下必须硬失败（防止静默产出残缺发布包）
 if [ "$UNSIGNED_MODE" != true ] && [ "$UPDATER_TAR_READY" != true ]; then
-    if [ "$CI_MODE" = true ]; then
+    if [ "$CI_MODE" = true ] && { [ "$ALLOW_MISSING_UPDATER_KEY" != true ] || [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; }; then
         echo -e "${RED}✗ 错误: CI 模式下缺少 .app.tar.gz 自动更新包产物${NC}"
         exit 1
     else
