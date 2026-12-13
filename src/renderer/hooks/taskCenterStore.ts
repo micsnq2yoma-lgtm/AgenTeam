@@ -44,7 +44,7 @@ import { i18n } from '@/i18n';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { isSessionOwnerBlocker } from '@/utils/sessionOwnerBlocker';
 import { listenWithCleanup } from '@/utils/tauriListen';
-import { extractPlatformBrand, type PlatformBrand } from '@/utils/taskCenterUtils';
+import { extractPlatformBrand, getChannelTypeBrand, type PlatformBrand } from '@/utils/taskCenterUtils';
 import { perfMark } from '@/utils/perfMark';
 import { RENDERER_PERF_PHASE } from '../../shared/perfTrace';
 import { CUSTOM_EVENTS } from '../../shared/constants';
@@ -144,15 +144,45 @@ export function computeSessionTagsMap(
     options?: ComputeSessionTagsOptions,
 ): Map<string, SessionTag[]> {
     const map = new Map<string, SessionTag[]>();
-    const imSessionPlatformMap = new Map<string, PlatformBrand & { warning: boolean }>();
+    const imSessionPlatformsMap = new Map<string, Map<string, PlatformBrand & { warning: boolean }>>();
+    const addImTag = (sessionId: string, brand: PlatformBrand, warning: boolean) => {
+        const sid = sessionId.trim();
+        if (!sid) return;
+        let byPlatform = imSessionPlatformsMap.get(sid);
+        if (!byPlatform) {
+            byPlatform = new Map();
+            imSessionPlatformsMap.set(sid, byPlatform);
+        }
+        const existing = byPlatform.get(brand.label);
+        if (existing) {
+            if (warning && !existing.warning) {
+                byPlatform.set(brand.label, { ...existing, warning: true });
+            }
+            return;
+        }
+        byPlatform.set(brand.label, { ...brand, warning });
+    };
     for (const agentStatus of Object.values(agentStatuses)) {
         for (const channel of agentStatus.channels) {
             if (channel.status !== 'online' && channel.status !== 'connecting') continue;
-            for (const activeSession of (channel.activeSessions as { sessionKey: string; sessionId: string; weixinQuotaExhausted?: boolean }[])) {
-                imSessionPlatformMap.set(activeSession.sessionId, {
-                    ...extractPlatformBrand(activeSession.sessionKey),
-                    warning: activeSession.weixinQuotaExhausted === true,
-                });
+            const activeSessions = channel.activeSessions as { sessionKey: string; sessionId: string; weixinQuotaExhausted?: boolean }[];
+            if (activeSessions.length > 0) {
+                for (const activeSession of activeSessions) {
+                    addImTag(
+                        activeSession.sessionId,
+                        extractPlatformBrand(activeSession.sessionKey),
+                        activeSession.weixinQuotaExhausted === true,
+                    );
+                }
+            } else if (channel.defaultSessionId?.trim()) {
+                // Newly switched (/team, /project) or freshly bound online channels
+                // have no active peer_session yet until the next inbound IM message;
+                // project their configured target session immediately so sidebar badges stay in sync.
+                addImTag(
+                    channel.defaultSessionId,
+                    getChannelTypeBrand(channel.channelType),
+                    false,
+                );
             }
         }
     }
@@ -178,14 +208,16 @@ export function computeSessionTagsMap(
     }
     for (const session of sessions) {
         const tags: SessionTag[] = [];
-        const imBinding = imSessionPlatformMap.get(session.id);
-        if (imBinding) {
-            tags.push({
-                type: 'im',
-                platform: imBinding.label,
-                ...(imBinding.icon ? { icon: imBinding.icon } : {}),
-                ...(imBinding.warning ? { warning: true } : {}),
-            });
+        const imBindings = imSessionPlatformsMap.get(session.id);
+        if (imBindings) {
+            for (const imBinding of imBindings.values()) {
+                tags.push({
+                    type: 'im',
+                    platform: imBinding.label,
+                    ...(imBinding.icon ? { icon: imBinding.icon } : {}),
+                    ...(imBinding.warning ? { warning: true } : {}),
+                });
+            }
         }
         if (cronSessionIds.has(session.id)) tags.push({ type: 'cron' });
         if (bgRunningSessionIds.has(session.id)) tags.push({ type: 'background', status: 'running' });
@@ -270,7 +302,6 @@ let agentStatusSnapshot = { statuses: state.agentStatuses, loading: agentStatusL
 let agentStatusRequest: Promise<void> | null = null;
 let agentStatusAbort: AbortController | null = null;
 let agentStatusInterval: ReturnType<typeof setInterval> | null = null;
-let passiveAgentStatusDemanded = false;
 const deletedSessionIds = new Set<string>(); // cross-instance tombstones
 const loadedWorkspaceSessionKeys = new Set<string>();
 const workspaceSessionRequests = new Map<string, Promise<void>>();
@@ -403,10 +434,6 @@ function publishAgentStatusSnapshot(): void {
 
 /** All Agent status reads publish here, never through a delayed full-fetch result. */
 function requestAgentStatuses(force = false): Promise<void> {
-    if (passiveListeners.size > 0 && !passiveAgentStatusDemanded) {
-        passiveAgentStatusDemanded = true;
-        syncAgentStatusLifecycle();
-    }
     if (agentStatusRequest && !force) return agentStatusRequest;
     if (!isTauriEnvironment()) {
         agentStatusLoading = false;
@@ -444,8 +471,8 @@ export function refreshAgentStatuses(): void {
 }
 
 function syncAgentStatusLifecycle(): void {
-    const hasDemand = started || agentStatusListeners.size > 0 || (passiveListeners.size > 0 && passiveAgentStatusDemanded);
-    if (hasDemand && !agentStatusAbort && isTauriEnvironment()) {
+    const hasEventDemand = started || agentStatusListeners.size > 0 || passiveListeners.size > 0;
+    if (hasEventDemand && !agentStatusAbort && isTauriEnvironment()) {
         agentStatusAbort = new AbortController();
         const handleStatusChanged = () => {
             refreshAgentStatuses();
@@ -460,6 +487,12 @@ function syncAgentStatusLifecycle(): void {
         void listenWithCleanup('im:status-changed', () => {
             refreshAgentStatuses();
         }, agentStatusAbort.signal);
+        void listenWithCleanup('agent:config-changed', () => {
+            refreshAgentStatuses();
+        }, agentStatusAbort.signal);
+        void listenWithCleanup('im:bot-config-changed', () => {
+            refreshAgentStatuses();
+        }, agentStatusAbort.signal);
     }
     if (agentStatusListeners.size > 0 && !agentStatusInterval && isTauriEnvironment()) {
         agentStatusInterval = setInterval(() => { void requestAgentStatuses(); }, 5000);
@@ -467,7 +500,7 @@ function syncAgentStatusLifecycle(): void {
         clearInterval(agentStatusInterval);
         agentStatusInterval = null;
     }
-    if (!hasDemand) {
+    if (!hasEventDemand) {
         agentStatusAbort?.abort();
         agentStatusAbort = null;
         // Detach request reuse, not the app-level read's publication authority:
@@ -1165,11 +1198,9 @@ export function subscribe(listener: () => void): () => void {
 export function subscribePassive(listener: () => void): () => void {
     passiveListeners.add(listener);
     ensureSessionMetadataListener();
+    syncAgentStatusLifecycle();
     return () => {
         passiveListeners.delete(listener);
-        if (passiveListeners.size === 0) {
-            passiveAgentStatusDemanded = false;
-        }
         syncAgentStatusLifecycle();
         maybeStopSessionMetadataListener();
     };
@@ -1193,7 +1224,6 @@ export function __resetTaskCenterStoreForTest(): void {
     agentStatusInterval = null;
     agentStatusRequest = null;
     agentStatusLoading = true;
-    passiveAgentStatusDemanded = false;
     agentStatusSnapshot = { statuses: state.agentStatuses, loading: true };
     deletedSessionIds.clear();
     loadedWorkspaceSessionKeys.clear();

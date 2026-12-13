@@ -415,7 +415,7 @@ async fn execute_project_switch_inner<R: Runtime>(
         return;
     }
 
-    // Commit point reached: emit config change events so Desktop refreshes both Agents.
+    // Commit point reached: emit config + status change events so Desktop refreshes both Agents.
     let _ = req
         .app
         .emit("im:bot-config-changed", json!({ "botId": channel_id }));
@@ -425,6 +425,15 @@ async fn execute_project_switch_inner<R: Runtime>(
             "sourceAgentId": source_agent_id,
             "targetAgentId": target_agent_id,
             "channelId": channel_id,
+        }),
+    );
+    let _ = req.app.emit(
+        "agent:status-changed",
+        json!({
+            "sourceAgentId": source_agent_id,
+            "targetAgentId": target_agent_id,
+            "channelId": channel_id,
+            "event": "channel_team_switching",
         }),
     );
 
@@ -567,6 +576,15 @@ async fn execute_project_switch_inner<R: Runtime>(
             let _ = req
                 .app
                 .emit("im:bot-config-changed", json!({ "botId": channel_id }));
+            let _ = req.app.emit(
+                "agent:status-changed",
+                json!({
+                    "sourceAgentId": source_agent_id,
+                    "targetAgentId": target_agent_id,
+                    "channelId": channel_id,
+                    "event": "channel_team_switched",
+                }),
+            );
         }
         Err(start_err) => {
             // Post-commit start failure: do NOT roll back config (avoid dual-write).
@@ -589,6 +607,18 @@ async fn execute_project_switch_inner<R: Runtime>(
                     send_err
                 );
             }
+            let _ = req
+                .app
+                .emit("im:bot-config-changed", json!({ "botId": channel_id }));
+            let _ = req.app.emit(
+                "agent:status-changed",
+                json!({
+                    "sourceAgentId": source_agent_id,
+                    "targetAgentId": target_agent_id,
+                    "channelId": channel_id,
+                    "event": "channel_team_switched",
+                }),
+            );
         }
     }
 }
