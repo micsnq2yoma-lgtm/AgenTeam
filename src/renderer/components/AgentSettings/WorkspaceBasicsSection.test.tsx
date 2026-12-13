@@ -8,12 +8,17 @@ import WorkspaceBasicsSection from './WorkspaceBasicsSection';
 
 const mocks = vi.hoisted(() => ({
   patch: vi.fn(),
+  patchAgent: vi.fn(),
   refresh: vi.fn(),
   projects: [] as Project[],
+  runtimeModels: [] as Array<{ value: string; displayName: string; isDefault?: boolean }>,
   providers: [{
     id: 'test-provider', name: 'Test Provider', vendor: 'Test', cloudProvider: 'Test',
     type: 'api', primaryModel: 'test-model', isBuiltin: false, config: {},
-    models: [{ model: 'test-model', modelName: 'Test Model', modelSeries: 'test' }],
+    models: [
+      { model: 'test-model', modelName: 'Test Model', modelSeries: 'test' },
+      { model: 'test-model-2', modelName: 'Test Model 2', modelSeries: 'test' },
+    ],
   }] satisfies Provider[],
 }));
 
@@ -31,7 +36,15 @@ vi.mock('@/config/configService', () => ({
   getEnabledMcpServerIds: async () => ['test-tool'],
 }));
 vi.mock('@/config/services/agentConfigService', () => ({
-  patchAgentConfig: vi.fn(), patchAgentProjectConfig: mocks.patch,
+  patchAgentConfig: mocks.patchAgent, patchAgentProjectConfig: mocks.patch,
+}));
+vi.mock('@/hooks/useRuntimeModelCatalog', () => ({
+  useRuntimeModelCatalog: () => ({
+    models: mocks.runtimeModels,
+    loading: false,
+    error: null,
+    retry: vi.fn(),
+  }),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => ({ builtin: { installed: true } }) }));
 vi.mock('@/hooks/useBrowserResourceReady', () => ({ useBrowserResourceReady: () => true }));
@@ -79,7 +92,7 @@ describe('Workspace basics menus', () => {
     const { container } = render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
     const trigger = screen.getByRole('button', { name: triggerName });
     await user.click(trigger);
-    const option = await screen.findByText(optionName, { exact: true });
+    const [option] = await screen.findAllByText(optionName, { exact: true });
     const popup = option.closest('[data-floating-ui-portal]')?.firstElementChild;
 
     expect(popup).toBeTruthy();
@@ -89,7 +102,7 @@ describe('Workspace basics menus', () => {
 
     await user.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText(optionName, { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryAllByText(optionName, { exact: true })).toHaveLength(0);
 
     await user.click(trigger);
     await user.keyboard('{Escape}');
@@ -101,9 +114,12 @@ describe('Workspace basics menus', () => {
     render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
     await user.click(screen.getByRole('button', { name: 'Test Provider / Test Model' }));
     expect(mocks.patch).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole('button', { name: 'Test Model' }));
-    await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith('test-agent',
-      { providerId: 'test-provider', model: 'test-model' }, 'test-project', expect.anything()));
+    // Picking a reasoning-capable model stages it; clicking an effort tier commits atomically
+    await user.click(await screen.findByRole('button', { name: 'Test Model 2' }));
+    await user.click(await screen.findByRole('button', { name: '高' }));
+    await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
+    expect(mocks.patch).toHaveBeenCalledWith('test-agent',
+      { providerId: 'test-provider', model: 'test-model-2', reasoningEffort: 'high' }, 'test-project', expect.anything());
   });
 
   it('switches between rows and keeps tools open for multiple selections until an outside click', async () => {
@@ -153,5 +169,78 @@ describe('Workspace basics menus', () => {
     mocks.projects = [project, duplicateLegacy];
     render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('allows changing reasoning effort inside the Antigravity model picker and displays it on the model button', async () => {
+    const user = userEvent.setup();
+    mocks.runtimeModels = [
+      { value: 'gemini-4-neon-low', displayName: 'Gemini 4 Neon (Low)' },
+      { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon (Medium)', isDefault: true },
+      { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+    ];
+    const agyAgent: AgentConfig = {
+      id: 'agy-agent',
+      name: 'Antigravity Team',
+      enabled: true,
+      channels: [],
+      runtime: 'antigravity',
+      runtimeConfig: {
+        source: 'system-cli',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'medium',
+      },
+    };
+    render(<WorkspaceBasicsSection project={project} agent={agyAgent} agentDir={project.path} />);
+    const modelBtn = screen.getByRole('button', { name: /Gemini 4 Neon/ });
+    expect(modelBtn).toHaveTextContent('中');
+
+    await user.click(modelBtn);
+    const highBtn = await screen.findByRole('button', { name: '高' });
+    await user.click(highBtn);
+
+    await waitFor(() => expect(mocks.patchAgent).toHaveBeenCalledWith('agy-agent', {
+      runtimeConfigPatch: { reasoningEffort: 'high' },
+    }));
+  });
+
+  it('allows changing reasoning effort directly inside the builtin model picker and displays active tier on button', async () => {
+    const user = userEvent.setup();
+    const agentWithHigh: AgentConfig = {
+      ...agent,
+      reasoningEffort: 'high',
+    };
+    render(<WorkspaceBasicsSection project={project} agent={agentWithHigh} agentDir={project.path} />);
+    const modelBtn = screen.getByRole('button', { name: /Test Provider \/ Test Model/ });
+    expect(modelBtn).toHaveTextContent('高');
+
+    await user.click(modelBtn);
+    const lowBtn = await screen.findByRole('button', { name: '低' });
+    await user.click(lowBtn);
+
+    await waitFor(() => expect(mocks.patchAgent).toHaveBeenCalledWith('test-agent', {
+      reasoningEffort: 'low',
+    }));
+  });
+
+  it('hides reasoning effort options for models that do not support reasoning', async () => {
+    const user = userEvent.setup();
+    mocks.runtimeModels = [
+      { value: 'gemini-pro-orchestrator', displayName: 'Antigravity Orchestrator' },
+    ];
+    const agyAgent: AgentConfig = {
+      id: 'agy-orch-agent',
+      name: 'Antigravity Orchestrator Team',
+      enabled: true,
+      channels: [],
+      runtime: 'antigravity',
+      runtimeConfig: {
+        source: 'system-cli',
+        model: 'gemini-pro-orchestrator',
+      },
+    };
+    render(<WorkspaceBasicsSection project={project} agent={agyAgent} agentDir={project.path} />);
+    await user.click(screen.getByRole('button', { name: 'Antigravity Orchestrator' }));
+    expect(document.querySelector('[data-reasoning-column]')).toBeNull();
+    expect(screen.queryByRole('button', { name: '高' })).not.toBeInTheDocument();
   });
 });

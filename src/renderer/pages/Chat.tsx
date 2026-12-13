@@ -34,6 +34,10 @@ import {
 } from '../../shared/asyncUserQuestions';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
+  handleExternalSessionConfigChange,
+  type SessionConfigChangedEventDetail,
+} from '@/features/chat/sessionConfigSync';
+import {
   ContinuationOpenError,
   resolveProviderSwitchDialogPresentation,
   resolveProviderSwitchErrorToastKey,
@@ -6921,10 +6925,34 @@ export default function Chat({
       void refreshEmployees({ force: true });
     };
     window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleChanged);
+    const handleConfigChanged = (event: Event) => {
+      const detail = (event as CustomEvent<SessionConfigChangedEventDetail | undefined>).detail;
+      void handleExternalSessionConfigChange({
+        detail,
+        sessionId,
+        tabId,
+        isConnected,
+        currentRuntime,
+        currentRuntimeSource,
+        setSessionMeta,
+        patchSessionMetadata,
+        refreshEmployees: () => {
+          void refreshEmployees({ force: true });
+        },
+        onCrossRuntimeNotice: () => {
+          toastRef.current.info(t('shell.toasts.runtimeChangeNextSession'));
+        },
+        onSyncError: () => {
+          toastRef.current.warning(t('shell.toasts.configPartiallySaved'));
+        },
+      });
+    };
+    window.addEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleConfigChanged);
     return () => {
       window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleChanged);
+      window.removeEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleConfigChanged);
     };
-  }, [sessionId]);
+  }, [currentRuntime, currentRuntimeSource, isConnected, sessionId, setSessionMeta, t, tabId]);
 
   const handleResetEmployeeTurn = useCallback(
     async (employee: EmployeeRecord) => {

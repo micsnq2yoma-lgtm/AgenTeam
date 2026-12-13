@@ -62,10 +62,12 @@ import {
   ANTIGRAVITY_CLI_PROVIDER_ID,
   CLAUDE_CODE_CLI_PROVIDER_ID,
   SYSTEM_CODEX_PROVIDER_ID,
+  executionTargetFromLegacyMetadata,
 } from '../../../shared/executionTarget';
 import { isLeaderEmployee } from '../../../shared/leaderEmployee';
-import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
-import { CC_MODELS, type RuntimeType } from '../../../shared/types/runtime';
+import { isRuntimeBackedProvider, type RuntimeBackedProviderIdentity } from '../../../shared/providerExecution';
+import { mapPermissionModeAcrossRuntimes } from '../../../shared/runtimeBirthFields';
+import { CC_MODELS, type RuntimeSource, type RuntimeType } from '../../../shared/types/runtime';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
 
 interface TeamEmployeesTabProps {
@@ -144,6 +146,143 @@ function buildDefaultTarget(form: EmployeeFormState): EmployeeDefaultTarget | un
   return Object.keys(target).length > 0 ? target : undefined;
 }
 
+interface TeamDefaultRuntimeIdentity {
+  runtime: RuntimeType;
+  runtimeSource: RuntimeSource | null;
+}
+
+function resolveEmployeeRuntimeIdentity(
+  target: EmployeeDefaultTarget | undefined,
+  teamDefault?: TeamDefaultRuntimeIdentity | null,
+): { runtime: RuntimeType | null; runtimeSource: RuntimeSource | null } {
+  const rawRuntime = target?.runtime?.trim() ?? '';
+  const rawProviderId = target?.providerId?.trim() ?? '';
+  const model = target?.model?.trim() ?? '';
+  const reasoningEffort = target?.reasoningEffort?.trim() ?? '';
+
+  if (!rawRuntime && !rawProviderId && !model && !reasoningEffort) {
+    return teamDefault
+      ? { runtime: teamDefault.runtime, runtimeSource: teamDefault.runtimeSource }
+      : { runtime: null, runtimeSource: null };
+  }
+  if (rawRuntime === 'antigravity' || rawProviderId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+    return { runtime: 'antigravity', runtimeSource: 'system-cli' };
+  }
+  if (rawRuntime === 'claude-code' || rawProviderId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+    return { runtime: 'claude-code', runtimeSource: 'system-cli' };
+  }
+  if (rawProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+    return { runtime: 'codex', runtimeSource: 'managed-provider' };
+  }
+  if (rawRuntime === 'codex' || rawProviderId === SYSTEM_CODEX_PROVIDER_ID) {
+    return { runtime: 'codex', runtimeSource: 'system-cli' };
+  }
+  return { runtime: 'builtin', runtimeSource: null };
+}
+
+function buildEmployeeSessionTargetPatch(
+  target: EmployeeDefaultTarget | undefined,
+  teamDefault?: TeamDefaultRuntimeIdentity | null,
+) {
+  const rawRuntime = target?.runtime?.trim() ?? '';
+  const rawProviderId = target?.providerId?.trim() ?? '';
+  const model = target?.model?.trim() ?? '';
+  const reasoningEffort = target?.reasoningEffort?.trim() ?? '';
+
+  if (!rawRuntime && !rawProviderId && !model && !reasoningEffort) {
+    return {
+      runtime: teamDefault ? teamDefault.runtime : null,
+      runtimeSource: teamDefault ? teamDefault.runtimeSource : null,
+      activeTarget: null,
+      providerId: null,
+      model: null,
+      reasoningEffort: null,
+      providerExecutionIdentity: null,
+    };
+  }
+
+  const resolved = resolveEmployeeRuntimeIdentity(target, teamDefault);
+  const sessionRuntime: RuntimeType = resolved.runtime ?? 'builtin';
+  const runtimeSource: RuntimeSource | undefined = resolved.runtimeSource ?? undefined;
+  let sessionProviderId: string | null = null;
+  let providerExecutionIdentity: RuntimeBackedProviderIdentity | null = null;
+
+  if (rawProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+    sessionProviderId = CODEX_SUBSCRIPTION_PROVIDER_ID;
+    if (model) {
+      providerExecutionIdentity = {
+        kind: 'runtime-backed-provider',
+        providerId: CODEX_SUBSCRIPTION_PROVIDER_ID,
+        runtime: 'codex',
+        runtimeSource: 'managed-provider',
+        model,
+      };
+    }
+  } else if (sessionRuntime === 'builtin') {
+    sessionProviderId = rawProviderId || null;
+  }
+
+  const activeTarget = model
+    ? executionTargetFromLegacyMetadata({
+        runtime: sessionRuntime,
+        runtimeSource,
+        providerId: rawProviderId || undefined,
+        model,
+        reasoningEffort: reasoningEffort || undefined,
+      })
+    : null;
+
+  return {
+    runtime: sessionRuntime,
+    runtimeSource: runtimeSource ?? null,
+    activeTarget,
+    providerId: sessionProviderId,
+    model: model || null,
+    reasoningEffort: reasoningEffort || 'default',
+    providerExecutionIdentity,
+  };
+}
+
+function buildSessionPermissionPatch(
+  permissionMode: string,
+  targetRuntime: RuntimeType | null,
+): { permissionMode?: string | null } {
+  const trimmed = permissionMode.trim();
+  if (!trimmed) return { permissionMode: null };
+  const effectiveRuntime: RuntimeType = targetRuntime ?? 'builtin';
+  const mapped = mapPermissionModeAcrossRuntimes(trimmed, effectiveRuntime);
+  return mapped ? { permissionMode: mapped } : {};
+}
+
+function formatEmployeePermissionLabel(
+  mode: string | undefined,
+  t: (key: string) => string,
+): string {
+  const raw = mode?.trim();
+  if (!raw) return '';
+  switch (raw) {
+    case 'plan':
+    case 'suggest':
+      return t('agentSettings.permission.plan');
+    case 'auto':
+    case 'accept-edits':
+    case 'auto-edit':
+    case 'default':
+    case 'acceptEdits':
+      return t('agentSettings.permission.auto');
+    case 'smartAuto':
+      return t('agentSettings.permission.smartAuto');
+    case 'fullAgency':
+    case 'full-auto':
+    case 'dangerously-skip-permissions':
+    case 'bypassPermissions':
+    case 'yolo':
+      return t('agentSettings.permission.fullAgency');
+    default:
+      return raw;
+  }
+}
+
 function formatRuntimeLabel(runtime?: string): string {
   switch (runtime) {
     case 'builtin': return 'AgenTeam';
@@ -157,9 +296,13 @@ function formatRuntimeLabel(runtime?: string): string {
 export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   const { t, i18n } = useTranslation('settings');
   const { t: tChat } = useTranslation('chat');
-  const { projects, providers, apiKeys, providerVerifyStatus } = useConfig();
+  const { config, projects, providers, apiKeys, providerVerifyStatus } = useConfig();
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
+  const [rowPickerEmployeeId, setRowPickerEmployeeId] = useState<string | null>(null);
+  const rowTriggerRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const activeRowTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const pendingRowTargetRef = useRef<{ employee: EmployeeRecord; target: EmployeeDefaultTarget | null } | null>(null);
   const toast = useToast();
   const toastRef = useRef(toast);
   useEffect(() => { toastRef.current = toast; }, [toast]);
@@ -171,6 +314,26 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     [projects, agentDir],
   );
   const teamAgentId = project?.agentId ?? project?.id ?? '';
+  const teamAgent = useMemo(
+    () => config?.agents?.find((item) => item.id === teamAgentId) ?? null,
+    [config?.agents, teamAgentId],
+  );
+  const teamDefaultRuntime = useMemo<TeamDefaultRuntimeIdentity | null>(() => {
+    if (!teamAgent) return null;
+    const runtime = (teamAgent.runtime ?? 'builtin') as RuntimeType;
+    if (runtime === 'builtin') {
+      if (teamAgent.providerId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+        return { runtime: 'codex', runtimeSource: 'managed-provider' };
+      }
+      return { runtime: 'builtin', runtimeSource: null };
+    }
+    const source: RuntimeSource =
+      teamAgent.runtimeConfig?.source ??
+      (runtime === 'codex' && teamAgent.providerId === CODEX_SUBSCRIPTION_PROVIDER_ID
+        ? 'managed-provider'
+        : 'system-cli');
+    return { runtime, runtimeSource: source };
+  }, [teamAgent]);
 
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -325,15 +488,36 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           teamEmployees: employees,
         });
         const demotedById = new Map(demotedEmployees.map((item) => [item.id, item]));
+        let sessionSyncOk = true;
+        const prevRuntime = resolveEmployeeRuntimeIdentity(existingBeforeSave?.defaultTarget, teamDefaultRuntime).runtime;
+        const nextRuntime = resolveEmployeeRuntimeIdentity(defaultTarget, teamDefaultRuntime).runtime;
+        const runtimeChanged = Boolean(prevRuntime && nextRuntime && prevRuntime !== nextRuntime);
         if (updated.activeSessionId) {
-          void updateSession(updated.activeSessionId, {
+          const targetPatch = buildEmployeeSessionTargetPatch(defaultTarget, teamDefaultRuntime);
+          const permissionPatch = buildSessionPermissionPatch(form.permissionMode, targetPatch.runtime);
+          const sessionPatch = {
             title: trimmedName,
-            titleSource: 'user',
-          })
-            .then(() => taskCenterActions.refreshSessions())
-            .catch(() => {
-              taskCenterActions.refreshSessions();
-            });
+            titleSource: 'user' as const,
+            ...targetPatch,
+            ...permissionPatch,
+          };
+          try {
+            const updatedMeta = await updateSession(updated.activeSessionId, sessionPatch);
+            window.dispatchEvent(
+              new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
+                detail: {
+                  sessionId: updated.activeSessionId,
+                  metadata: updatedMeta,
+                  patch: { ...targetPatch, ...permissionPatch },
+                },
+              }),
+            );
+          } catch (syncErr) {
+            sessionSyncOk = false;
+            console.warn('[TeamEmployeesTab] Failed to sync employee session metadata:', syncErr);
+          } finally {
+            taskCenterActions.refreshSessions();
+          }
         } else {
           taskCenterActions.refreshSessions();
         }
@@ -347,7 +531,13 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
             detail: { sessionId: updated.activeSessionId, title: trimmedName, source: 'team-employees-tab' },
           }),
         );
-        toastRef.current.success(tRef.current('agentSettings.employees.updated'));
+        if (!sessionSyncOk) {
+          toastRef.current.warning(tRef.current('agentSettings.employees.sessionSyncFailed'));
+        } else if (runtimeChanged) {
+          toastRef.current.info(tRef.current('agentSettings.employees.runtimeChangeNextSession'));
+        } else {
+          toastRef.current.success(tRef.current('agentSettings.employees.updated'));
+        }
       } else {
         const session = await provisionEmployeeSession({
           agentDir,
@@ -398,7 +588,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setSaving(false);
     }
-  }, [agentDir, duplicateNameError, employees, form, i18n.language, saving, teamAgentId]);
+  }, [agentDir, duplicateNameError, employees, form, i18n.language, saving, teamAgentId, teamDefaultRuntime]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
@@ -436,10 +626,11 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     [apiKeys, providerVerifyStatus, providers],
   );
 
-  const runtimeDetection = useRuntimeDetections(formOpen);
+  const pickerActive = formOpen || rowPickerEmployeeId !== null;
+  const runtimeDetection = useRuntimeDetections(pickerActive);
   const antigravityCatalog = useAntigravityCatalog({
     detection: runtimeDetection.detections.antigravity,
-    enabled: formOpen && runtimeDetection.detections.antigravity.installed,
+    enabled: pickerActive && runtimeDetection.detections.antigravity.installed,
     onRedetect: runtimeDetection.retry,
   });
   const hasManagedCodex = useMemo(
@@ -448,14 +639,80 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   );
   const codexCatalog = useRuntimeModelCatalog(
     'codex',
-    formOpen && runtimeDetection.detections.codex.installed && !hasManagedCodex,
+    pickerActive && runtimeDetection.detections.codex.installed && !hasManagedCodex,
   );
   const normalizedAgyModels = useMemo(
     () => normalizeAntigravityRuntimeModels(antigravityCatalog.models),
     [antigravityCatalog.models],
   );
 
-  const modelPickerGroups = useMemo<ModelPickerGroup[]>(() => {
+  const handleQuickUpdateEmployeeTarget = useCallback(async (
+    emp: EmployeeRecord,
+    nextTarget: EmployeeDefaultTarget | null,
+  ) => {
+    setSaving(true);
+    try {
+      const prevRuntime = resolveEmployeeRuntimeIdentity(emp.defaultTarget, teamDefaultRuntime).runtime;
+      const nextRuntime = resolveEmployeeRuntimeIdentity(nextTarget ?? undefined, teamDefaultRuntime).runtime;
+      const runtimeChanged = Boolean(prevRuntime && nextRuntime && prevRuntime !== nextRuntime);
+      const updated = await updateEmployee(emp.id, {
+        defaultTarget: nextTarget,
+      });
+      let sessionSyncOk = true;
+      if (updated.activeSessionId) {
+        const targetPatch = buildEmployeeSessionTargetPatch(nextTarget ?? undefined, teamDefaultRuntime);
+        try {
+          const updatedMeta = await updateSession(updated.activeSessionId, targetPatch);
+          window.dispatchEvent(
+            new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
+              detail: {
+                sessionId: updated.activeSessionId,
+                metadata: updatedMeta,
+                patch: targetPatch,
+              },
+            }),
+          );
+        } catch (syncErr) {
+          sessionSyncOk = false;
+          console.warn('[TeamEmployeesTab] Failed to sync employee session target:', syncErr);
+        } finally {
+          taskCenterActions.refreshSessions();
+        }
+      } else {
+        taskCenterActions.refreshSessions();
+      }
+      if (!isMountedRef.current) return;
+      setEmployees((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      window.dispatchEvent(
+        new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+          detail: { sessionId: updated.activeSessionId, title: updated.name, source: 'team-employees-tab' },
+        }),
+      );
+      if (!sessionSyncOk) {
+        toastRef.current.warning(tRef.current('agentSettings.employees.sessionSyncFailed'));
+      } else if (runtimeChanged) {
+        toastRef.current.info(tRef.current('agentSettings.employees.runtimeChangeNextSession'));
+      } else {
+        toastRef.current.success(tRef.current('agentSettings.employees.updated'));
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        toastRef.current.error(err instanceof Error ? err.message : tRef.current('agentSettings.common.saveFailed'));
+      }
+    } finally {
+      if (isMountedRef.current) setSaving(false);
+    }
+  }, [teamDefaultRuntime]);
+
+  const buildModelPickerGroups = useCallback((
+    onPick: (selection: {
+      runtime: string;
+      providerId: string;
+      model: string;
+      effortChoices: readonly string[] | null;
+      defaultReasoningEffort?: string;
+    }) => void,
+  ): ModelPickerGroup[] => {
     const list: ModelPickerGroup[] = availableProviders.map((provider) => {
       const runtime = isRuntimeBackedProvider(provider) ? 'codex' : 'builtin';
       const iconVendorHint =
@@ -479,17 +736,13 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
             defaultReasoningEffort: effort.defaultReasoningEffort,
             effortDescriptions: effort.effortDescriptions,
             select: () => {
-              setForm((prev) => ({
-                ...prev,
+              onPick({
                 runtime,
                 providerId: provider.id,
                 model: m.model,
-                reasoningEffort: reconcileReasoningEffortForChoices(prev.reasoningEffort, effort.effortChoices, {
-                  defaultReasoningEffort: effort.defaultReasoningEffort,
-                  emptyValue: '',
-                }),
-              }));
-              setModelPickerOpen(false);
+                effortChoices: effort.effortChoices,
+                defaultReasoningEffort: effort.defaultReasoningEffort,
+              });
             },
           };
         }),
@@ -574,17 +827,13 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
               defaultReasoningEffort: effort.defaultReasoningEffort,
               effortDescriptions: effort.effortDescriptions,
               select: () => {
-                setForm((prev) => ({
-                  ...prev,
+                onPick({
                   runtime: 'antigravity',
                   providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
                   model: model.value,
-                  reasoningEffort: reconcileReasoningEffortForChoices(prev.reasoningEffort, effort.effortChoices, {
-                    defaultReasoningEffort: effort.defaultReasoningEffort,
-                    emptyValue: '',
-                  }),
-                }));
-                setModelPickerOpen(false);
+                  effortChoices: effort.effortChoices,
+                  defaultReasoningEffort: effort.defaultReasoningEffort,
+                });
               },
             };
           }),
@@ -608,17 +857,13 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
             defaultReasoningEffort: effort.defaultReasoningEffort,
             effortDescriptions: effort.effortDescriptions,
             select: () => {
-              setForm((prev) => ({
-                ...prev,
+              onPick({
                 runtime: 'claude-code',
                 providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
                 model: model.value,
-                reasoningEffort: reconcileReasoningEffortForChoices(prev.reasoningEffort, effort.effortChoices, {
-                  defaultReasoningEffort: effort.defaultReasoningEffort,
-                  emptyValue: '',
-                }),
-              }));
-              setModelPickerOpen(false);
+                effortChoices: effort.effortChoices,
+                defaultReasoningEffort: effort.defaultReasoningEffort,
+              });
             },
           };
         }),
@@ -662,17 +907,13 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
               defaultReasoningEffort: effort.defaultReasoningEffort,
               effortDescriptions: effort.effortDescriptions,
               select: () => {
-                setForm((prev) => ({
-                  ...prev,
+                onPick({
                   runtime: 'codex',
                   providerId: SYSTEM_CODEX_PROVIDER_ID,
                   model: model.value,
-                  reasoningEffort: reconcileReasoningEffortForChoices(prev.reasoningEffort, effort.effortChoices, {
-                    defaultReasoningEffort: effort.defaultReasoningEffort,
-                    emptyValue: '',
-                  }),
-                }));
-                setModelPickerOpen(false);
+                  effortChoices: effort.effortChoices,
+                  defaultReasoningEffort: effort.defaultReasoningEffort,
+                });
               },
             };
           }),
@@ -690,6 +931,122 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     runtimeDetection.detections,
     tChat,
   ]);
+
+  const modelPickerGroups = useMemo<ModelPickerGroup[]>(
+    () => buildModelPickerGroups(({ runtime, providerId, model, effortChoices, defaultReasoningEffort }) => {
+      setForm((prev) => ({
+        ...prev,
+        runtime,
+        providerId,
+        model,
+        reasoningEffort: reconcileReasoningEffortForChoices(prev.reasoningEffort, effortChoices, {
+          defaultReasoningEffort,
+          emptyValue: '',
+        }),
+      }));
+      setModelPickerOpen(false);
+    }),
+    [buildModelPickerGroups],
+  );
+
+  const rowPickerEmployee = useMemo(
+    () => (rowPickerEmployeeId ? employees.find((e) => e.id === rowPickerEmployeeId) ?? null : null),
+    [employees, rowPickerEmployeeId],
+  );
+
+  const rowPickerGroups = useMemo<ModelPickerGroup[]>(() => {
+    if (!rowPickerEmployee) return [];
+    return buildModelPickerGroups(({ runtime, providerId, model, effortChoices, defaultReasoningEffort }) => {
+      const nextEffort = reconcileReasoningEffortForChoices(
+        rowPickerEmployee.defaultTarget?.reasoningEffort,
+        effortChoices,
+        { defaultReasoningEffort, emptyValue: '' },
+      );
+      const nextTarget: EmployeeDefaultTarget = {
+        runtime,
+        providerId,
+        model,
+        ...(nextEffort ? { reasoningEffort: nextEffort } : {}),
+      };
+      // Coalesce with a same-tick onReasoningEffortChange call from ChatModelPickerPopover
+      // when selecting a staged model + effort tier in one click.
+      pendingRowTargetRef.current = { employee: rowPickerEmployee, target: nextTarget };
+      setRowPickerEmployeeId(null);
+      queueMicrotask(() => {
+        const pending = pendingRowTargetRef.current;
+        if (!pending) return;
+        pendingRowTargetRef.current = null;
+        void handleQuickUpdateEmployeeTarget(pending.employee, pending.target);
+      });
+    });
+  }, [buildModelPickerGroups, handleQuickUpdateEmployeeTarget, rowPickerEmployee]);
+
+  const rowPickerSelectedGroupId = useMemo(() => {
+    const target = rowPickerEmployee?.defaultTarget;
+    if (!target) return undefined;
+    if (target.runtime === 'antigravity' || target.providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+      return ANTIGRAVITY_CLI_PROVIDER_ID;
+    }
+    if (target.runtime === 'claude-code' || target.providerId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+      return CLAUDE_CODE_CLI_PROVIDER_ID;
+    }
+    const provider = target.providerId ? providers.find((p) => p.id === target.providerId) : undefined;
+    if (target.providerId === SYSTEM_CODEX_PROVIDER_ID || (target.runtime === 'codex' && !provider)) {
+      return SYSTEM_CODEX_PROVIDER_ID;
+    }
+    return target.providerId || undefined;
+  }, [providers, rowPickerEmployee?.defaultTarget]);
+
+  const rowPickerSelectedModelId = useMemo(() => {
+    const model = rowPickerEmployee?.defaultTarget?.model;
+    if (!model) return undefined;
+    if (rowPickerSelectedGroupId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+      return findAntigravityRuntimeModel(normalizedAgyModels, model)?.value ?? model;
+    }
+    if (rowPickerSelectedGroupId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+      return findRuntimeModel(CC_MODELS, model, 'claude-code')?.value ?? model;
+    }
+    if (rowPickerSelectedGroupId === SYSTEM_CODEX_PROVIDER_ID) {
+      return findRuntimeModel(codexCatalog.models, model, 'codex')?.value ?? model;
+    }
+    return model;
+  }, [codexCatalog.models, normalizedAgyModels, rowPickerEmployee?.defaultTarget?.model, rowPickerSelectedGroupId]);
+
+  const rowPickerEffortConfig = useMemo(
+    () => resolveSelectedModelEffortConfig({
+      runtime: rowPickerEmployee?.defaultTarget?.runtime,
+      providerId: rowPickerEmployee?.defaultTarget?.providerId,
+      model: rowPickerEmployee?.defaultTarget?.model,
+      availableProviders,
+      normalizedAgyModels,
+      claudeCodeModels: CLAUDE_CODE_SELECTABLE_MODELS,
+      codexCliModels: codexCatalog.models,
+    }),
+    [
+      availableProviders,
+      codexCatalog.models,
+      normalizedAgyModels,
+      rowPickerEmployee?.defaultTarget?.model,
+      rowPickerEmployee?.defaultTarget?.providerId,
+      rowPickerEmployee?.defaultTarget?.runtime,
+    ],
+  );
+
+  const rowPickerModelDisplayName = useMemo(() => {
+    const target = rowPickerEmployee?.defaultTarget;
+    if (!target?.model) return t('agentSettings.employees.inheritTeam');
+    if (rowPickerSelectedGroupId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+      return resolveAntigravityModelDisplayName(normalizedAgyModels, target.model, target.model);
+    }
+    if (rowPickerSelectedGroupId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+      return resolveRuntimeModelDisplayName(CC_MODELS, target.model, target.model, 'claude-code');
+    }
+    if (rowPickerSelectedGroupId === SYSTEM_CODEX_PROVIDER_ID) {
+      return resolveRuntimeModelDisplayName(codexCatalog.models, target.model, target.model, 'codex');
+    }
+    const provider = target.providerId ? providers.find((p) => p.id === target.providerId) : undefined;
+    return resolveProviderModelDisplayName(provider, target.model, target.model);
+  }, [codexCatalog.models, normalizedAgyModels, providers, rowPickerEmployee?.defaultTarget, rowPickerSelectedGroupId, t]);
 
   const formSelectedGroupId = form.runtime === 'antigravity' || form.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
     ? ANTIGRAVITY_CLI_PROVIDER_ID
@@ -791,6 +1148,37 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     [t],
   );
 
+  const teamDefaultDisplay = useMemo(() => {
+    const runtime = teamAgent?.runtime ?? 'builtin';
+    const providerId = teamAgent?.providerId ?? project?.providerId;
+    const rawModel = runtime === 'builtin'
+      ? (teamAgent?.model ?? project?.model ?? '')
+      : (teamAgent?.runtimeConfig?.model ?? teamAgent?.model ?? '');
+    const rawEffort = runtime === 'builtin'
+      ? (teamAgent?.reasoningEffort ?? '')
+      : (teamAgent?.runtimeConfig?.reasoningEffort ?? teamAgent?.reasoningEffort ?? '');
+    if (!rawModel) return null;
+    const teamProvider = providerId ? providers.find((p) => p.id === providerId) : undefined;
+    const modelName = runtime === 'antigravity'
+      ? resolveAntigravityModelDisplayName(normalizedAgyModels, rawModel, rawModel)
+      : runtime === 'claude-code' || runtime === 'codex'
+        ? resolveRuntimeModelDisplayName(
+            runtime === 'claude-code' ? CC_MODELS : codexCatalog.models,
+            rawModel,
+            rawModel,
+            runtime as RuntimeType,
+          )
+        : resolveProviderModelDisplayName(teamProvider, rawModel, rawModel);
+    const effortLabel = rawEffort && rawEffort !== 'default'
+      ? formatReasoningEffortLabel(rawEffort, tChat)
+      : '';
+    return {
+      modelId: rawModel,
+      modelName,
+      summary: [modelName, effortLabel].filter(Boolean).join(' · '),
+    };
+  }, [codexCatalog.models, normalizedAgyModels, project?.model, project?.providerId, providers, tChat, teamAgent]);
+
   if (!project) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -800,14 +1188,14 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   }
 
   return (
-    <div className="h-full overflow-auto px-8 py-6">
-      <div className="mx-auto max-w-3xl space-y-5 pb-8">
+    <div className="h-full overflow-auto px-6 py-4">
+      <div className="mx-auto max-w-4xl space-y-3 pb-6">
         {/* Header */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <TeamIcon className="h-5 w-5 text-[var(--ink-muted)]" />
-            <h3 className="text-base font-medium text-[var(--ink)]">{t('agentSettings.employees.title')}</h3>
-            <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <TeamIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
+            <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{t('agentSettings.employees.title')}</h3>
+            <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
               {employees.length}
             </span>
           </div>
@@ -815,7 +1203,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
             type="button"
             onClick={openCreateForm}
             disabled={formOpen}
-            className="flex items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
           >
             <PlusIcon className="h-3.5 w-3.5" />
             <span>{t('agentSettings.employees.add')}</span>
@@ -1020,22 +1408,29 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           </div>
         )}
 
-        {/* Roster List */}
+        {/* Compact High-Density Roster List */}
         {loading ? (
-          <div className="flex h-32 items-center justify-center">
+          <div className="flex h-28 items-center justify-center">
             <LoaderIcon className="h-5 w-5 animate-spin text-[var(--ink-muted)]" />
           </div>
         ) : employees.length === 0 ? (
-          <div className="flex h-36 items-center justify-center rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper-elevated)] text-sm text-[var(--ink-subtle)]">
+          <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper-elevated)] text-sm text-[var(--ink-subtle)]">
             {t('agentSettings.employees.empty')}
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div
+            data-employee-roster-list
+            className="divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)]"
+          >
             {employees.map((emp) => {
-              const runtimeLabel = emp.defaultTarget?.runtime ? formatRuntimeLabel(emp.defaultTarget.runtime) : '';
+              const isLeader = isLeaderEmployee(emp);
               const empProvider = emp.defaultTarget?.providerId
                 ? providers.find((p) => p.id === emp.defaultTarget?.providerId)
                 : undefined;
+              const hasExplicitTarget = Boolean(emp.defaultTarget?.model || emp.defaultTarget?.runtime || emp.defaultTarget?.providerId);
+              const runtimeLabel = !emp.defaultTarget?.model && emp.defaultTarget?.runtime
+                ? formatRuntimeLabel(emp.defaultTarget.runtime)
+                : '';
               const formattedModel = emp.defaultTarget?.model
                 ? emp.defaultTarget.runtime === 'antigravity' || emp.defaultTarget.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
                   ? resolveAntigravityModelDisplayName(normalizedAgyModels, emp.defaultTarget.model, emp.defaultTarget.model)
@@ -1048,55 +1443,130 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                       )
                     : resolveProviderModelDisplayName(empProvider, emp.defaultTarget.model, emp.defaultTarget.model)
                 : '';
-              const modelSummary = [runtimeLabel, formattedModel, emp.defaultTarget?.reasoningEffort]
+              const formattedEffort = emp.defaultTarget?.reasoningEffort && emp.defaultTarget.reasoningEffort !== 'default'
+                ? formatReasoningEffortLabel(emp.defaultTarget.reasoningEffort, tChat)
+                : '';
+              const providerOnlyLabel = !formattedModel && !runtimeLabel && emp.defaultTarget?.providerId
+                ? (empProvider?.name || emp.defaultTarget.providerId)
+                : '';
+              const overrideSummary = [formattedModel || runtimeLabel || providerOnlyLabel, formattedEffort]
                 .filter(Boolean)
                 .join(' · ');
-              const permissionLabel = emp.permissionMode === 'plan' || emp.permissionMode === 'auto' || emp.permissionMode === 'smartAuto' || emp.permissionMode === 'fullAgency'
-                ? t(`agentSettings.permission.${emp.permissionMode}`)
-                : emp.permissionMode || t('agentSettings.employees.inheritTeam');
+              const inheritLabel = teamDefaultDisplay
+                ? `${t('agentSettings.employees.inheritTeamShort')} · ${teamDefaultDisplay.summary}`
+                : t('agentSettings.employees.inheritTeam');
+              const pillLabel = hasExplicitTarget ? (overrideSummary || inheritLabel) : inheritLabel;
+              const pillModelId = emp.defaultTarget?.model || (!hasExplicitTarget ? teamDefaultDisplay?.modelId : undefined);
+              const pillModelName = formattedModel || (!hasExplicitTarget ? teamDefaultDisplay?.modelName : undefined) || '';
+              const isRowPickerOpen = rowPickerEmployeeId === emp.id;
+              const permissionLabel = formatEmployeePermissionLabel(emp.permissionMode, t);
+              const avatarInitial = Array.from(emp.name.trim())[0]?.toUpperCase() || '?';
 
               return (
                 <div
                   key={emp.id}
                   data-employee-row={emp.id}
-                  className="flex items-center justify-between gap-4 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-3.5"
+                  className="flex items-center justify-between gap-3 px-3.5 py-2 transition-colors hover:bg-[var(--hover-bg)]/60"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-[var(--ink)]">{emp.name}</span>
-                      {emp.roleTitle && (
-                        <span className="shrink-0 rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
-                          {emp.roleTitle}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-muted)]">
-                      <span className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5">
-                        {modelSummary || t('agentSettings.employees.inheritTeam')}
+                  {/* Left: Compact avatar + name + leader/role badge */}
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                        isLeader
+                          ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
+                          : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      {avatarInitial}
+                    </span>
+                    <span className="min-w-0 truncate text-sm font-medium text-[var(--ink)]">
+                      {emp.name}
+                    </span>
+                    {emp.roleTitle && (
+                      <span
+                        title={emp.roleTitle}
+                        className={`max-w-32 shrink-0 truncate whitespace-nowrap rounded-full px-1.5 py-0.5 text-xs font-medium ${
+                          isLeader
+                            ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
+                            : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]'
+                        }`}
+                      >
+                        {emp.roleTitle}
                       </span>
-                      <span className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5">
+                    )}
+                    {permissionLabel && (
+                      <span className="hidden shrink-0 whitespace-nowrap rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink-muted)] md:inline-flex">
                         {permissionLabel}
                       </span>
-                    </div>
+                    )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
+                  {/* Right: Inline model+effort quick pill + compact icon actions */}
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => openEditForm(emp)}
-                      aria-label={`${t('agentSettings.common.edit')} ${emp.name}`}
-                      className="rounded-lg p-2 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                      ref={(el) => {
+                        if (el) rowTriggerRefs.current.set(emp.id, el);
+                        else rowTriggerRefs.current.delete(emp.id);
+                      }}
+                      disabled={saving}
+                      aria-label={`${t('agentSettings.basics.model')} ${emp.name}`}
+                      aria-expanded={isRowPickerOpen}
+                      aria-haspopup="dialog"
+                      data-employee-row-model-trigger={emp.id}
+                      onClick={() => {
+                        if (isRowPickerOpen) {
+                          setRowPickerEmployeeId(null);
+                          return;
+                        }
+                        activeRowTriggerRef.current = rowTriggerRefs.current.get(emp.id) ?? null;
+                        setRowPickerEmployeeId(emp.id);
+                      }}
+                      className={`inline-flex max-w-64 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                        isRowPickerOpen
+                          ? 'border-[var(--accent)] bg-[var(--hover-bg)] text-[var(--ink)]'
+                          : hasExplicitTarget
+                            ? 'border-[var(--line-strong)] bg-[var(--paper)] text-[var(--ink)] hover:border-[var(--accent)] hover:bg-[var(--hover-bg)]'
+                            : 'border-[var(--line)] bg-[var(--paper-inset)] text-[var(--ink-muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
+                      }`}
                     >
-                      <EditIcon className="h-4 w-4" />
+                      {pillModelId ? (
+                        <ModelVendorIcon
+                          modelId={pillModelId}
+                          modelName={pillModelName || pillModelId}
+                          className="h-3.5 w-3.5 shrink-0"
+                        />
+                      ) : (
+                        <ZapIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                      )}
+                      <span className="min-w-0 truncate">{pillLabel}</span>
+                      <ChevronDownIcon
+                        aria-hidden="true"
+                        className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${
+                          isRowPickerOpen ? 'rotate-180' : ''
+                        }`}
+                      />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(emp)}
-                      aria-label={`${t('agentSettings.common.delete')} ${emp.name}`}
-                      className="rounded-lg p-2 text-[var(--ink-muted)] transition-colors hover:bg-[var(--error-bg)] hover:text-[var(--error)]"
-                    >
-                      <TrashIcon className="h-4 w-4" />
-                    </button>
+
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditForm(emp)}
+                        aria-label={`${t('agentSettings.common.edit')} ${emp.name}`}
+                        className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                      >
+                        <EditIcon className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(emp)}
+                        aria-label={`${t('agentSettings.common.delete')} ${emp.name}`}
+                        className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--error-bg)] hover:text-[var(--error)]"
+                      >
+                        <TrashIcon className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -1104,6 +1574,52 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           </div>
         )}
       </div>
+
+      {rowPickerEmployee && (
+        <ChatModelPickerPopover
+          open={!saving}
+          onClose={() => setRowPickerEmployeeId(null)}
+          anchorRef={activeRowTriggerRef}
+          placement="bottom-end"
+          groups={rowPickerGroups}
+          selectedGroupId={rowPickerSelectedGroupId}
+          selectedModelId={rowPickerSelectedModelId}
+          reasoningEffort={rowPickerEmployee.defaultTarget?.reasoningEffort || 'default'}
+          onReasoningEffortChange={(effort) => {
+            const pending = pendingRowTargetRef.current;
+            if (pending && pending.employee.id === rowPickerEmployee.id && pending.target) {
+              const merged: EmployeeDefaultTarget = {
+                ...pending.target,
+                ...(effort === 'default' ? {} : { reasoningEffort: effort }),
+              };
+              if (effort === 'default') delete merged.reasoningEffort;
+              pendingRowTargetRef.current = { ...pending, target: merged };
+              return;
+            }
+            if (!rowPickerEmployee.defaultTarget?.model) return;
+            const nextTarget: EmployeeDefaultTarget = {
+              ...rowPickerEmployee.defaultTarget,
+              ...(effort === 'default' ? {} : { reasoningEffort: effort }),
+            };
+            if (effort === 'default') delete nextTarget.reasoningEffort;
+            void handleQuickUpdateEmployeeTarget(rowPickerEmployee, nextTarget);
+          }}
+          activeEffortChoices={rowPickerEffortConfig.effortChoices}
+          activeDefaultReasoningEffort={rowPickerEffortConfig.defaultReasoningEffort}
+          activeEffortDescriptions={rowPickerEffortConfig.effortDescriptions}
+          activeModelDisplayName={rowPickerModelDisplayName}
+          topAction={{
+            label: t('agentSettings.employees.inheritTeam'),
+            icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
+            selected: !rowPickerEmployee.defaultTarget?.model && !rowPickerEmployee.defaultTarget?.providerId,
+            onSelect: () => {
+              pendingRowTargetRef.current = null;
+              setRowPickerEmployeeId(null);
+              void handleQuickUpdateEmployeeTarget(rowPickerEmployee, null);
+            },
+          }}
+        />
+      )}
 
       {deleteTarget && (
         <ConfirmDialog

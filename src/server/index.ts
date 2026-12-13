@@ -525,6 +525,7 @@ import {
   getSessionData,
   getSessionDataFromMetadata,
   getSessionMetadata,
+  getPersistedSessionMetadata,
   getSessionsByAgentDir,
   isHistoryVisibleSession,
   listSessionUserTags,
@@ -557,7 +558,7 @@ import {
   isManagedCodexProviderReady,
   managedCodexNotReadyMessage,
 } from './utils/managed-codex-readiness';
-import { buildSessionSnapshotPatchUpdates } from './utils/session-snapshot-patch';
+import { handlePatchSessionRoute } from './routes/session-patch';
 import { validateKnowledgeBindings } from './utils/knowledge-bindings';
 import {
   resolveLastVisibleTurnPreview,
@@ -635,7 +636,6 @@ import {
   handleGoalExecuteSyncRoute,
   handleTaskExecuteSyncRoute,
 } from './routes/scheduled-turns';
-import { shouldBroadcastSessionConfigChanged } from './routes/session-config-patch';
 import { installAutoTitleHook } from './session-title-service';
 import type { ImagePayload } from './runtimes/types';
 import { rehomeImagePayloadsForSession } from './runtimes/image-payload';
@@ -4376,306 +4376,34 @@ async function main() {
       // PATCH /sessions/:id - Update session metadata (incl. v0.1.69 config snapshot)
       if (pathname.startsWith('/sessions/') && request.method === 'PATCH') {
         const sessionId = pathname.replace('/sessions/', '');
-        if (!sessionId) {
-          return jsonResponse(
-            { success: false, error: 'Session ID required.' },
-            400,
-          );
-        }
-
-        // A Session Sidecar may publish only its own active snapshot. The
-        // Global surface remains available for unopened metadata management.
-        if (sidecarComposition.mode === 'production' && sidecarRole === 'session'
-          && sessionId !== getRuntimeSessionIdForRequest()) {
-          return jsonResponse({ success: false, error: 'Session does not belong to this Sidecar.' }, 409);
-        }
-
-        // Snapshot fields (v0.1.69): send `null` to clear (revert to agent fallback);
-        // omit a field to leave it unchanged.
-        interface PatchPayload {
-          title?: string;
-          titleSource?: 'default' | 'auto' | 'user';
-          /** Pin/unpin to the 收藏 filter view. Storage convention: only
-           *  `true` is persisted; `false` is stored as `undefined` so a
-           *  freshly toggled-off session matches "never favorited" exactly
-           *  on disk. */
-          favorite?: boolean;
-          /** Pin/unpin inside the owning workspace's sidebar Session list. */
-          pinned?: boolean;
-          model?: string | null;
-          /** #324 — reasoning effort snapshot ('default' | level); null clears. */
-          reasoningEffort?: string | null;
-          permissionMode?: string | null;
-          mcpEnabledServers?: string[] | null;
-          enabledPluginIds?: string[] | null;
-          enabledOfficialToolIds?:
-            | import('../shared/official-tools').OfficialToolId[]
-            | null;
-          knowledgeBaseIds?: string[] | null;
-          providerId?: string | null;
-          providerRoute?: ProviderRoute | null;
-          providerExecutionIdentity?: RuntimeBackedProviderIdentity | null;
-          providerEnvJson?: string | null;
-          origin?: SessionOrigin | null;
-        }
-
-        let payload: PatchPayload;
-        try {
-          payload = (await request.json()) as PatchPayload;
-        } catch {
-          return jsonResponse(
-            { success: false, error: 'Invalid JSON payload.' },
-            400,
-          );
-        }
-        if (
-          payload.permissionMode !== undefined &&
-          payload.permissionMode !== null &&
-          typeof payload.permissionMode !== 'string'
-        ) {
-          return jsonResponse(
-            {
-              success: false,
-              error: 'permissionMode must be a string or null.',
-            },
-            400,
-          );
-        }
-        if (payload.title !== undefined) {
-          if (typeof payload.title !== 'string') {
-            return jsonResponse(
-              { success: false, error: 'title must be a string.' },
-              400,
-            );
-          }
-          payload.title = payload.title.trim();
-          if (!payload.title) {
-            return jsonResponse(
-              { success: false, error: 'title must not be empty.' },
-              400,
-            );
-          }
-        }
-        if (
-          payload.pinned !== undefined &&
-          typeof payload.pinned !== 'boolean'
-        ) {
-          return jsonResponse(
-            { success: false, error: 'pinned must be a boolean.' },
-            400,
-          );
-        }
-
-        // `lastActiveAt` is the recency signal that drives history sort
-        // order. Bumping it on EVERY PATCH means a pure-UI flag change
-        // (favorite toggle) makes an old session jump to the top of the
-        // dropdown — confusing UX (Codex round-4 caught). Only the fields
-        // that genuinely represent "session was used" should refresh it. Title
-        // edits and pinning are organizational actions, so neither affects recency.
-        if (payload.knowledgeBaseIds !== undefined) {
-          const bindings = await validateKnowledgeBindings(payload.knowledgeBaseIds === null ? [] : payload.knowledgeBaseIds);
-          if (!bindings.ok) {
-            return jsonResponse({ success: false, code: bindings.code, error: bindings.error }, bindings.status);
-          }
-          payload.knowledgeBaseIds = bindings.ids;
-        }
-        const touchedRecencyField = shouldBumpSessionRecency(payload);
-
-        let updated: SessionMetadata | null = null;
-        let sawExistingSession = false;
-        let sawSnapshotCasChange = false;
-
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          const existingMeta = getSessionMetadata(sessionId);
-          if (!existingMeta) {
-            if (!sawExistingSession) {
-              return jsonResponse(
-                { success: false, error: 'Session not found.' },
-                404,
-              );
-            }
-            break;
-          }
-          if (isSystemMaintenanceSession(existingMeta)) {
-            return jsonResponse(
-              {
-                success: false,
-                error: 'System maintenance session is not user-editable.',
-              },
-              403,
-            );
-          }
-          sawExistingSession = true;
-          const nowIso = new Date().toISOString();
-
-          const updates: Record<string, unknown> = touchedRecencyField
-            ? { lastActiveAt: nowIso }
-            : {};
-          if (payload.title !== undefined)
-            updates.title = payload.title.slice(0, 100);
-          if (payload.titleSource !== undefined)
-            updates.titleSource = payload.titleSource;
-
-          if (
-            typeof updates.title === 'string'
-            && (payload.titleSource === 'user' || (payload.titleSource === undefined && existingMeta.titleSource === 'user'))
-          ) {
-            const {
-              assertUniqueEmployeeNameForSessionRename,
-              DuplicateEmployeeNameError,
-            } = await import('./employees/employee-store');
-            try {
-              assertUniqueEmployeeNameForSessionRename(sessionId, updates.title);
-            } catch (dupError) {
-              if (dupError instanceof DuplicateEmployeeNameError) {
-                return jsonResponse(
-                  {
-                    success: false,
-                    code: dupError.code,
-                    error: dupError.message,
-                  },
-                  409,
-                );
-              }
-              throw dupError;
-            }
-          }
-          if (payload.favorite !== undefined) {
-            // Convert false → undefined so the on-disk shape stays minimal
-            // (the JSON serializer drops undefined keys).
-            updates.favorite = payload.favorite === true ? true : undefined;
-          }
-          if (payload.pinned !== undefined) updates.pinned = payload.pinned;
-          if (payload.origin !== undefined) {
-            if (payload.origin === null) {
-              updates.origin = undefined;
-            } else {
-              const nextOrigin = normalizeSessionOrigin(payload.origin);
-              if (!nextOrigin) {
-                return jsonResponse(
-                  { success: false, error: 'Invalid session origin.' },
-                  400,
-                );
-              }
-              updates.origin = nextOrigin;
-            }
-          }
-
-          // Snapshot fields: null → clear (undefined in stored JSON); value → set.
-          //
-          // v0.2.40: the first desktop snapshot write promotes a legacy/no-snapshot
-          // session into a self-owned session. Promotion must freeze a complete
-          // baseline before applying the explicit patch; otherwise a model-only
-          // patch creates `model + configSnapshotAt` and silently drops permission
-          // / provider ownership.
-          const baseSnapshot = existingMeta.configSnapshotAt
-            ? undefined
-            : (() => {
-                const agent = findProjectAgentByWorkspacePath(
-                  existingMeta.agentDir,
-                ) as AgentConfig | undefined;
-                const freezeConfig = loadConfig();
-                return agent
-                  ? snapshotForOwnedSession(agent, {
-                      runtimeOverride: existingMeta.runtime as
-                        | RuntimeType
-                        | undefined,
-                      managedCodexProviderReady:
-                        isManagedCodexProviderReady(freezeConfig),
-                      permissionPolicy: resolveSessionBirthPermissionPolicy(
-                        existingMeta.agentDir,
-                        freezeConfig,
-                      ),
-                    })
-                  : undefined;
-              })();
-          if (typeof payload.permissionMode === 'string') {
-            const requestedPermissionMode = payload.permissionMode.trim();
-            const permissionRuntime = (existingMeta.runtime ??
-              baseSnapshot?.runtime ??
-              'builtin') as RuntimeType;
-            const permissionRuntimeSource =
-              existingMeta.runtimeSource ??
-              existingMeta.providerExecutionIdentity?.runtimeSource ??
-              baseSnapshot?.runtimeSource;
-            if (
-              !isPermissionModeForRuntimeIdentity(
-                requestedPermissionMode,
-                permissionRuntime,
-                permissionRuntimeSource,
-              )
-            ) {
-              return jsonResponse(
-                {
-                  success: false,
-                  error: `Invalid permissionMode '${payload.permissionMode}' for ${permissionRuntimeSource ?? permissionRuntime}.`,
-                },
-                400,
-              );
-            }
-            payload.permissionMode = requestedPermissionMode;
-          }
-          Object.assign(
-            updates,
-            buildSessionSnapshotPatchUpdates({
-              existing: existingMeta,
-              payload,
-              baseSnapshot,
-              nowIso,
-            }),
-          );
-
-          const expectedConfigSnapshotAt = existingMeta.configSnapshotAt;
-          updated = await updateSessionMetadata(
-            sessionId,
-            updates,
-            (current) => current.configSnapshotAt === expectedConfigSnapshotAt,
-          );
-          if (updated) break;
-
-          const latest = getSessionMetadata(sessionId);
-          if (!latest) break;
-          sawSnapshotCasChange =
-            latest.configSnapshotAt !== expectedConfigSnapshotAt;
-          if (!sawSnapshotCasChange) break;
-        }
-
-        if (!updated) {
-          if (!getSessionMetadata(sessionId)) {
-            return jsonResponse(
-              { success: false, error: 'Session not found.' },
-              404,
-            );
-          }
-          return jsonResponse(
-            {
-              success: false,
-              error: sawSnapshotCasChange
-                ? 'Session config changed while applying metadata patch; please retry.'
-                : 'Failed to update session metadata.',
-            },
-            sawSnapshotCasChange ? 409 : 500,
-          );
-        }
-
-        if (payload.title !== undefined && updated.titleSource === 'user') {
-          try {
-            const { syncEmployeeNameForSession } = await import('./employees/employee-store');
-            syncEmployeeNameForSession(sessionId, updated.title, { mode: 'user' });
-          } catch (syncError) {
-            console.warn('[PATCH /sessions] Failed to sync employee name for renamed session:', syncError);
-          }
-        }
-
-        if (shouldBroadcastSessionConfigChanged(payload as Record<string, unknown>)) {
-          broadcast('chat:session-config-changed', { sessionId: updated.id });
-        }
-
-        // Zero-trust: redact credential-bearing fields from the echo payload.
-        // The client already owns what it sent; no need to round-trip secrets.
-        return jsonResponse({
-          success: true,
-          session: toClientSessionMetadata(updated),
+        return handlePatchSessionRoute(sessionId, request, {
+          sidecarMode: sidecarComposition.mode,
+          sidecarRole,
+          getRuntimeSessionIdForRequest,
+          jsonResponse,
+          validateKnowledgeBindings,
+          shouldBumpSessionRecency,
+          getSessionMetadata,
+          getPersistedSessionMetadata,
+          updateSessionMetadata,
+          buildLegacyBaseSnapshot: (existingMeta) => {
+            const agent = findProjectAgentByWorkspacePath(
+              existingMeta.agentDir,
+            ) as AgentConfig | undefined;
+            const freezeConfig = loadConfig();
+            return agent
+              ? snapshotForOwnedSession(agent, {
+                  runtimeOverride: existingMeta.runtime as RuntimeType | undefined,
+                  managedCodexProviderReady: isManagedCodexProviderReady(freezeConfig),
+                  permissionPolicy: resolveSessionBirthPermissionPolicy(
+                    existingMeta.agentDir,
+                    freezeConfig,
+                  ),
+                })
+              : undefined;
+          },
+          toClientSessionMetadata,
+          broadcast,
         });
       }
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
 import type { EmployeeRecord } from '@/config/services/employeeService';
+import { CUSTOM_EVENTS } from '../../../shared/constants';
 import TeamEmployeesTab from './TeamEmployeesTab';
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   refreshSessions: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  toastWarning: vi.fn(),
+  toastInfo: vi.fn(),
   invoke: vi.fn(),
   apiFetch: vi.fn(),
 }));
@@ -65,8 +68,8 @@ vi.mock('@/components/Toast', () => ({
   useToast: () => ({
     success: mocks.toastSuccess,
     error: mocks.toastError,
-    warning: vi.fn(),
-    info: vi.fn(),
+    warning: mocks.toastWarning,
+    info: mocks.toastInfo,
   }),
 }));
 
@@ -138,7 +141,9 @@ describe('TeamEmployeesTab', () => {
           status: 200,
           json: async () => ({
             models: [
+              { value: 'gemini-4-neon-low', displayName: 'Gemini 4 Neon (Low)' },
               { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon (Medium)', isDefault: true },
+              { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
               { value: 'gemini-pro-orchestrator', displayName: 'Antigravity Orchestrator' },
             ],
           }),
@@ -373,5 +378,183 @@ describe('TeamEmployeesTab', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('当前团队已存在同名智能体');
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
     expect(mocks.createEmployee).not.toHaveBeenCalled();
+  });
+
+  it('allows per-employee inline model and reasoning effort override and syncs to activeSessionId, plus resetting to inherit team default', async () => {
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+    expect(await screen.findByText('员工一号')).toBeInTheDocument();
+
+    // 1. Click row model trigger directly on the employee card
+    const rowTrigger = screen.getByRole('button', { name: '模型 员工一号' });
+    fireEvent.click(rowTrigger);
+
+    // Change reasoning effort directly in the popover
+    const highBtn = await screen.findByRole('button', { name: '高' });
+    fireEvent.click(highBtn);
+
+    await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', {
+      defaultTarget: expect.objectContaining({
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      }),
+    }));
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-1', expect.objectContaining({
+      runtime: 'antigravity',
+      runtimeSource: 'system-cli',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+      activeTarget: expect.objectContaining({
+        executor: 'agy-acp',
+        modelId: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      }),
+    })));
+
+    // 2. Reset employee back to inherit team default (clears runtime/runtimeSource as well)
+    mocks.updateEmployee.mockClear();
+    mocks.updateSession.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '模型 员工一号' }));
+    const inheritBtn = await screen.findByRole('button', { name: '跟随团队默认' });
+    fireEvent.click(inheritBtn);
+
+    await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', {
+      defaultTarget: null,
+    }));
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-1', {
+      runtime: null,
+      runtimeSource: null,
+      activeTarget: null,
+      providerId: null,
+      model: null,
+      reasoningEffort: null,
+      providerExecutionIdentity: null,
+    }));
+
+    // 3. Pick a new model + reasoning effort atomically from "inherit team default" state
+    mocks.updateEmployee.mockClear();
+    mocks.updateSession.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '模型 员工一号' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Gemini 4 Neon' }));
+    const lowBtn = await waitFor(() => {
+      const btn = document.querySelector<HTMLButtonElement>('button[data-effort="low"]');
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    fireEvent.click(lowBtn);
+
+    await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledTimes(1));
+    expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', {
+      defaultTarget: expect.objectContaining({
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'low',
+      }),
+    });
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-1', expect.objectContaining({
+      model: 'gemini-4-neon',
+      reasoningEffort: 'low',
+    })));
+  });
+
+  it('renders high-density compact roster list and dispatches SESSION_CONFIG_CHANGED on inline update', async () => {
+    const configEvents: Array<{ sessionId?: string; patch?: Record<string, unknown> }> = [];
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; patch?: Record<string, unknown> }>).detail;
+      if (detail) configEvents.push(detail);
+    };
+    window.addEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, listener);
+
+    try {
+      render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+      expect(await screen.findByText('员工一号')).toBeInTheDocument();
+
+      // Compact single-container list with dense rows and inline model pill
+      const listContainer = document.querySelector('[data-employee-roster-list]');
+      expect(listContainer).not.toBeNull();
+      const row = document.querySelector('[data-employee-row="emp-1"]');
+      expect(row).not.toBeNull();
+      const pill = document.querySelector('[data-employee-row-model-trigger="emp-1"]');
+      expect(pill).not.toBeNull();
+      expect(pill).toHaveClass('whitespace-nowrap');
+
+      // Change effort inline -> emits SESSION_CONFIG_CHANGED for live Chat Tab sync
+      fireEvent.click(pill!);
+      fireEvent.click(await screen.findByRole('button', { name: '高' }));
+
+      await waitFor(() => expect(configEvents.length).toBeGreaterThanOrEqual(1));
+      expect(configEvents[0]?.sessionId).toBe('sess-1');
+      expect(configEvents[0]?.patch).toEqual(expect.objectContaining({
+        runtime: 'antigravity',
+        runtimeSource: 'system-cli',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      }));
+    } finally {
+      window.removeEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, listener);
+    }
+  });
+
+  it('surfaces warning toast on session sync failure, maps external runtime permissions, and renders provider-only & truncated role pills cleanly', async () => {
+    mocks.listEmployees.mockResolvedValue([
+      {
+        id: 'emp-provider-only',
+        teamAgentId: 'team-agent-1',
+        name: '提供商覆写智能体',
+        roleTitle: '超长自定义首席系统架构与跨平台基础设施顾问',
+        defaultTarget: { providerId: 'anthropic' },
+        permissionMode: 'accept-edits',
+        activeSessionId: 'sess-po',
+        archivedSessionIds: [],
+        createdAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      },
+    ]);
+    mocks.updateEmployee.mockResolvedValue({
+      id: 'emp-provider-only',
+      teamAgentId: 'team-agent-1',
+      name: '提供商覆写智能体',
+      roleTitle: '超长自定义首席系统架构与跨平台基础设施顾问',
+      defaultTarget: { runtime: 'antigravity', model: 'gemini-4-neon', reasoningEffort: 'high' },
+      permissionMode: 'accept-edits',
+      activeSessionId: 'sess-po',
+      archivedSessionIds: [],
+      createdAt: '2026-12-06T00:00:00Z',
+      updatedAt: '2026-12-06T00:00:00Z',
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.updateSession.mockRejectedValueOnce(new Error('HTTP 500'));
+
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+    expect(await screen.findByText('提供商覆写智能体')).toBeInTheDocument();
+
+    // 1. Long roleTitle has truncate + title tooltip
+    const roleChip = screen.getByText('超长自定义首席系统架构与跨平台基础设施顾问');
+    expect(roleChip).toHaveClass('truncate');
+    expect(roleChip).toHaveAttribute('title', '超长自定义首席系统架构与跨平台基础设施顾问');
+
+    // 2. Provider-only override displays provider name ("Anthropic"), not "跟随团队默认"
+    const pill = document.querySelector('[data-employee-row-model-trigger="emp-provider-only"]');
+    expect(pill).toHaveTextContent('Anthropic');
+
+    // 3. Antigravity permission enum 'accept-edits' renders localized Chinese label, not raw enum
+    expect(screen.queryByText('accept-edits')).not.toBeInTheDocument();
+    expect(screen.getByText(String(i18n.t('settings:agentSettings.permission.auto')))).toBeInTheDocument();
+
+    // 4. Session PATCH failure surfaces warning toast instead of silently showing success
+    fireEvent.click(pill!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Gemini 4 Neon' }));
+    const highBtn = await waitFor(() => {
+      const btn = document.querySelector<HTMLButtonElement>('button[data-effort="high"]');
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    fireEvent.click(highBtn);
+
+    await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledWith('智能体已保存，但主会话同步失败，请稍后重试'));
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 });

@@ -2937,16 +2937,26 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(memberTree!.contains(leaderRow)).toBe(false);
     expect(leaderRow).toHaveAttribute('data-global-sidebar-leader-row', 'true');
     expect(leaderRow).toHaveAttribute('aria-current', 'page');
-    expect(leaderRow).toHaveClass('global-sidebar-leader-row', 'pl-[7px]');
+    expect(leaderRow).toHaveClass('global-sidebar-leader-row', 'pl-[7px]', 'pr-[3px]');
     // Pixel-exact status dot center alignment (24px):
     // Leader: ml-2 (8px) + border-l (1px) + pl-[7px] (7px) = 16px (+ w-4/2 = 24px);
     // Active leader: 8px + border-l (1.5px) + padding-left (6.5px) = 16px (+ w-4/2 = 24px).
     // Member: ml-6 (24px) + border-l (1px) + pl-1.5 (6px) - left-[15px] = 16px (+ w-4/2 = 24px).
+    // Pixel-exact right-edge alignment (4px inset) for running spinner & timestamp:
+    // Leader: mr-0 (0px) + border-r (1px) + pr-[3px] (3px) = 4px;
+    // Active leader: mr-0 (0px) + border-r (1.5px) + padding-right (2.5px) = 4px;
+    // Member: mr-0 (0px) + border-r (0px) + pr-1 (4px) = 4px.
     expect(leaderSection).toHaveClass('ml-2');
+    expect(leaderSection).not.toHaveClass('mr-0.5');
     expect(memberTree).toHaveClass('ml-6', 'border-l', 'pl-1.5');
     expect(leaderRow.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('w-4');
     const leaderCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
-    expect(leaderCss).toMatch(/\.global-sidebar-leader-row\[aria-current='page'\][\s\S]*?border:\s*1\.5px[\s\S]*?padding-left:\s*6\.5px;/);
+    expect(leaderCss).toMatch(/\.global-sidebar-leader-row\[aria-current='page'\][\s\S]*?border:\s*1\.5px[\s\S]*?padding-left:\s*6\.5px;[\s\S]*?padding-right:\s*2\.5px;/);
+    // Unlayered action-overlay right compensation keeps all rows on the 16px action axis:
+    // Member: 8px + 0px + 8px = 16px; Leader: 8px + 1px + 7px = 16px; Active leader: 8px + 1.5px + 6.5px = 16px.
+    expect(leaderCss).toMatch(
+      /\[data-global-sidebar-session-action-overlay\]\s*\{\s*right:\s*calc\(var\(--global-sidebar-action-inset\)\s*-\s*var\(--space-2\)\);\s*\}[\s\S]*?\.global-sidebar-leader-row\s+\[data-global-sidebar-session-action-overlay\]\s*\{\s*right:\s*calc\(var\(--global-sidebar-action-inset\)\s*-\s*var\(--space-2\)\s*-\s*1px\);\s*\}[\s\S]*?\.global-sidebar-leader-row\[aria-current='page'\]\s+\[data-global-sidebar-session-action-overlay\]\s*\{\s*right:\s*calc\(var\(--global-sidebar-action-inset\)\s*-\s*var\(--space-2\)\s*-\s*1\.5px\);\s*\}/,
+    );
     expect(leaderRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-semibold');
     expect(leaderRow.querySelector('[data-global-sidebar-session-pinned]')).not.toBeNull();
     // Idle status dot stays unchanged (gray dot) even when leader row is active.
@@ -2958,7 +2968,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(memberTree!.contains(memberRow)).toBe(true);
     expect(memberTree!.contains(pinnedPlainRow)).toBe(true);
     expect(memberRow).not.toHaveAttribute('data-global-sidebar-leader-row');
-    expect(memberRow).toHaveClass('global-sidebar-resource-row');
+    expect(memberRow).toHaveClass('global-sidebar-resource-row', 'pr-1');
     expect(memberRow.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('absolute', '-left-[15px]', 'w-4');
     expect(pinnedPlainRow).not.toHaveAttribute('data-global-sidebar-leader-row');
     expect(pinnedPlainRow).toHaveClass('global-sidebar-resource-row');

@@ -105,6 +105,8 @@ export const CUSTOM_EVENTS = {
     LAUNCH_BUG_REPORT: 'launch-bug-report',
     /** Fired when a session title changes (auto-generated or user rename) — triggers refetch in history/task center */
     SESSION_TITLE_CHANGED: 'session-title-changed',
+    /** Fired when a session's model/effort/target config is updated externally (e.g. from Team Employees roster) */
+    SESSION_CONFIG_CHANGED: 'session-config-changed',
     /**
      * Fired to open a historical session in a new Chat tab.
      * Payload: `{ sessionId: string; workspacePath: string }`.
