@@ -61,9 +61,12 @@ import {
   formatAutomationScheduleLabel,
   GLOBAL_DEFAULT_MODEL_VALUE,
   isIndependentAutomationTask,
+  isVisibleInAutomationTaskCenter,
   parseTaskScheduleForEditor,
   resolveAutomationModelOptions,
+  resolveAutomationTaskSource,
   resolveAutomationTaskStatusBucket,
+  resolveTaskNavigationSessionId,
   updateAutomationTaskModel,
 } from './automationTaskAgentService';
 
@@ -457,5 +460,161 @@ describe('automationTaskAgentService', () => {
       removeProject,
     });
     expect(removeProject).not.toHaveBeenCalled();
+  });
+
+  it('includes team scheduled/recurring/active tasks in Automation Task Center while filtering historical one-shot noise', () => {
+    const projects = [
+      makeProject({ id: 'proj-auto-1', automationTaskAgent: true, hidden: true }),
+      makeProject({
+        id: 'team-steward',
+        name: 'steward',
+        displayName: '管家团队',
+        path: '/work/steward',
+        automationTaskAgent: undefined,
+        hidden: false,
+      }),
+    ];
+
+    const independent = makeTask({ id: 't-auto', workspaceId: 'proj-auto-1' });
+    const teamRecurring = makeTask({
+      id: 't-team-recurring',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      status: 'todo',
+    });
+    const teamScheduledStopped = makeTask({
+      id: 't-team-scheduled',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'scheduled',
+      cronExpression: undefined,
+      dispatchAt: Date.parse('2026-12-20T09:00:00Z'),
+      status: 'stopped',
+    });
+    const teamRunningOnce = makeTask({
+      id: 't-team-running-once',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'once',
+      cronExpression: undefined,
+      status: 'running',
+    });
+    const teamDetector = makeTask({
+      id: 't-team-detector',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'once',
+      cronExpression: undefined,
+      status: 'todo',
+      trigger: {
+        source: { type: 'time' },
+        detector: { type: 'command', command: { executable: 'node', args: ['check.mjs'] } },
+      },
+    });
+    const teamDoneOnceNoise = makeTask({
+      id: 't-team-done-once',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'once',
+      cronExpression: undefined,
+      intervalMinutes: undefined,
+      dispatchAt: undefined,
+      status: 'done',
+    });
+    const teamArchivedRecurring = makeTask({
+      id: 't-team-archived',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      status: 'archived',
+    });
+    const managedJob = makeTask({
+      id: 't-managed',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      managedKind: 'memory_gardener',
+    });
+
+    expect(isVisibleInAutomationTaskCenter(independent, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamRecurring, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamScheduledStopped, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamRunningOnce, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamDetector, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamDoneOnceNoise, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamArchivedRecurring, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(managedJob, projects)).toBe(false);
+  });
+
+  it('resolves source attribution for independent, known team, and missing-project fallback safely', () => {
+    const projects = [
+      makeProject({ id: 'proj-auto-1', automationTaskAgent: true, hidden: true }),
+      makeProject({
+        id: 'team-steward',
+        name: 'steward',
+        displayName: '管家团队',
+        path: '/work/steward',
+        automationTaskAgent: undefined,
+        hidden: false,
+      }),
+    ];
+
+    const autoSource = resolveAutomationTaskSource(makeTask({ workspaceId: 'proj-auto-1' }), projects);
+    expect(autoSource.kind).toBe('independent');
+    expect(autoSource.key).toBe('independent');
+    expect(autoSource.label).toBe('独立智能体');
+
+    const teamSource = resolveAutomationTaskSource(
+      makeTask({ workspaceId: 'team-steward', workspacePath: '/work/steward' }),
+      projects,
+    );
+    expect(teamSource.kind).toBe('team');
+    expect(teamSource.key).toBe('team:team-steward');
+    expect(teamSource.label).toBe('管家团队');
+
+    const orphanedSource = resolveAutomationTaskSource(
+      makeTask({ workspaceId: 'deleted-team-id', workspacePath: '/work/archived-team' }),
+      projects,
+    );
+    expect(orphanedSource.kind).toBe('team');
+    expect(orphanedSource.key).toBe('team:deleted-team-id');
+    expect(orphanedSource.label).toBe('archived-team');
+
+    const emptyPathSource = resolveAutomationTaskSource(
+      makeTask({ workspaceId: '', workspacePath: '' }),
+      projects,
+    );
+    expect(emptyPathSource.kind).toBe('team');
+    expect(emptyPathSource.key).toBe('team:unknown');
+    expect(emptyPathSource.label).toBe('未知团队');
+
+    expect(
+      resolveTaskNavigationSessionId({
+        lastExecution: { at: 1000, trigger: 'scheduled', success: true, durationMs: 10, sessionId: 'sess-active' },
+        preselectedSessionId: 'sess-pre',
+        sessionIds: ['sess-1', 'sess-2'],
+      }),
+    ).toBe('sess-active');
+    expect(
+      resolveTaskNavigationSessionId({
+        lastExecution: undefined,
+        preselectedSessionId: 'sess-pre',
+        sessionIds: ['sess-1', 'sess-2'],
+      }),
+    ).toBe('sess-2');
+    expect(
+      resolveTaskNavigationSessionId({
+        lastExecution: undefined,
+        preselectedSessionId: 'sess-pre',
+        sessionIds: [],
+      }),
+    ).toBe('sess-pre');
+    expect(
+      resolveTaskNavigationSessionId({
+        lastExecution: undefined,
+        preselectedSessionId: undefined,
+        sessionIds: [],
+      }),
+    ).toBeNull();
   });
 });

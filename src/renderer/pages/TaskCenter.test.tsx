@@ -1,7 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Project, Provider } from '@/config/types';
+import { CUSTOM_EVENTS } from '../../shared/constants';
 import type { Task } from '../../shared/types/task';
+import zhTaskLocale from '@/i18n/locales/zh-CN/task.json';
 
 const mocks = vi.hoisted(() => ({
   taskCenterAvailable: vi.fn(() => true),
@@ -27,9 +29,34 @@ const mocks = vi.hoisted(() => ({
   tabProviderMountOrder: [] as string[],
 }));
 
+function resolveLocaleKey(source: Record<string, unknown>, key: string): string | undefined {
+  const parts = key.split('.');
+  let current: unknown = source;
+  for (const part of parts) {
+    if (!current || typeof current !== 'object' || !(part in current)) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[part];
+  }
+  return typeof current === 'string' ? current : undefined;
+}
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, options?: string | Record<string, unknown>) => {
+      const template =
+        resolveLocaleKey(zhTaskLocale as unknown as Record<string, unknown>, key)
+        ?? (typeof options === 'string' ? options : undefined)
+        ?? (typeof options === 'object' && typeof options?.defaultValue === 'string'
+          ? options.defaultValue
+          : key);
+      if (options && typeof options === 'object') {
+        return template.replace(/\{\{(\w+)\}\}/g, (_, token: string) =>
+          options[token] !== undefined ? String(options[token]) : `{{${token}}}`,
+        );
+      }
+      return template;
+    },
   }),
 }));
 
@@ -87,6 +114,15 @@ vi.mock('@/context/TabProvider', () => ({
 vi.mock('@/pages/Chat', () => ({
   default: ({ sessionTitle }: { sessionTitle?: string }) => (
     <div data-testid="mock-chat">Chat for {sessionTitle}</div>
+  ),
+}));
+
+vi.mock('@/components/task-center/TaskDetailOverlay', () => ({
+  TaskDetailOverlay: ({ task, onClose }: { task: Task; onClose: () => void }) => (
+    <div role="dialog" data-testid="mock-team-task-detail" aria-label={task.name}>
+      <span>团队任务详情: {task.name}</span>
+      <button type="button" onClick={onClose}>关闭详情</button>
+    </div>
   ),
 }));
 
@@ -181,9 +217,19 @@ describe('TaskCenter independent automation task card wall', () => {
       makeAutoProject('proj-auto-1', '每日 AI 简报'),
       makeAutoProject('proj-auto-2', '竞品价格巡检'),
       {
-        id: 'team-legacy',
-        name: '产品研发团队',
-        path: '/work/product-team',
+        id: 'team-steward',
+        name: 'steward',
+        displayName: '管家团队',
+        path: '/work/steward-team',
+        providerId: null,
+        permissionMode: null,
+        hidden: false,
+      },
+      {
+        id: 'team-empty',
+        name: 'empty-team',
+        displayName: '空团队',
+        path: '/work/empty-team',
         providerId: null,
         permissionMode: null,
         hidden: false,
@@ -209,25 +255,151 @@ describe('TaskCenter independent automation task card wall', () => {
         sessionIds: ['sess-auto-2'],
       }),
       makeTask({
-        id: 'task-legacy-team',
-        name: '旧团队存量任务',
-        workspaceId: 'team-legacy',
-        workspacePath: '/work/product-team',
+        id: 'task-team-brief',
+        name: '行业简报定时汇总',
+        workspaceId: 'team-steward',
+        workspacePath: '/work/steward-team',
+        executionMode: 'recurring',
+        cronExpression: '0 8 * * *',
         status: 'todo',
+        preselectedSessionId: 'sess-team-brief',
+        sessionIds: ['sess-team-brief'],
+      }),
+      makeTask({
+        id: 'task-team-renewal',
+        name: '订阅续费提醒',
+        workspaceId: 'team-steward',
+        workspacePath: '/work/steward-team',
+        executionMode: 'scheduled',
+        cronExpression: undefined,
+        dispatchAt: Date.parse('2026-12-20T09:00:00Z'),
+        status: 'stopped',
+        preselectedSessionId: undefined,
+        sessionIds: [],
+      }),
+      makeTask({
+        id: 'task-team-noise-done',
+        name: '已完成的一次性旧任务',
+        workspaceId: 'team-steward',
+        workspacePath: '/work/steward-team',
+        executionMode: 'once',
+        cronExpression: undefined,
+        intervalMinutes: undefined,
+        dispatchAt: undefined,
+        status: 'done',
       }),
     ]);
   });
 
-  it('shows only independent automation task agents and hides legacy team tasks', async () => {
+  it('shows independent agents and team scheduled tasks with attribution badges while filtering completed one-shot team noise', async () => {
     render(<TaskCenter isActive={true} />);
 
     await waitFor(() => {
       expect(screen.getByText('每日 AI 简报')).toBeInTheDocument();
     });
     expect(screen.getByText('竞品价格巡检')).toBeInTheDocument();
-    expect(screen.queryByText('旧团队存量任务')).toBeNull();
-    expect(screen.getByText('2 个独立智能体 · 互不相通')).toBeInTheDocument();
+    expect(screen.getByText('行业简报定时汇总')).toBeInTheDocument();
+    expect(screen.getByText('订阅续费提醒')).toBeInTheDocument();
+    expect(screen.queryByText('已完成的一次性旧任务')).toBeNull();
     expect(screen.getByText('Gemini 2.5 Pro')).toBeInTheDocument();
+
+    const independentCard = screen.getByText('每日 AI 简报').closest('article')!;
+    expect(within(independentCard).getByText('独立智能体')).toBeInTheDocument();
+
+    const teamCard = screen.getByText('行业简报定时汇总').closest('article')!;
+    expect(within(teamCard).getByText('管家团队')).toBeInTheDocument();
+  });
+
+  it('filters by source pills (all / independent / team) composed with status pills and search', async () => {
+    render(<TaskCenter isActive={true} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('行业简报定时汇总')).toBeInTheDocument();
+    });
+
+    const sourceTablist = screen.getByRole('tablist', { name: '按来源筛选自动化任务' });
+    // Empty teams without visible tasks should not clutter the source filter bar
+    expect(within(sourceTablist).queryByRole('tab', { name: /空团队/ })).toBeNull();
+
+    // Filter to 管家团队
+    fireEvent.click(within(sourceTablist).getByRole('tab', { name: /管家团队/ }));
+    expect(screen.queryByText('每日 AI 简报')).toBeNull();
+    expect(screen.getByText('行业简报定时汇总')).toBeInTheDocument();
+    expect(screen.getByText('订阅续费提醒')).toBeInTheDocument();
+
+    // Compose with status filter: 已暂停 -> only 订阅续费提醒
+    const statusTablist = screen.getByRole('tablist', { name: '按状态筛选自动化任务' });
+    fireEvent.click(within(statusTablist).getByRole('tab', { name: /已暂停/ }));
+    expect(screen.queryByText('行业简报定时汇总')).toBeNull();
+    expect(screen.getByText('订阅续费提醒')).toBeInTheDocument();
+
+    // Switch back to 独立智能体 while 已暂停 is still active -> only 竞品价格巡检
+    fireEvent.click(within(sourceTablist).getByRole('tab', { name: /独立智能体/ }));
+    expect(screen.getByText('竞品价格巡检')).toBeInTheDocument();
+    expect(screen.queryByText('订阅续费提醒')).toBeNull();
+
+    // Back to 全部来源 + 全部状态, search by team name
+    fireEvent.click(within(sourceTablist).getByRole('tab', { name: /全部/ }));
+    fireEvent.click(within(statusTablist).getByRole('tab', { name: /全部/ }));
+    const search = screen.getByLabelText('搜索自动化任务');
+    fireEvent.change(search, { target: { value: '管家团队' } });
+    expect(screen.getByText('行业简报定时汇总')).toBeInTheDocument();
+    expect(screen.getByText('订阅续费提醒')).toBeInTheDocument();
+    expect(screen.queryByText('每日 AI 简报')).toBeNull();
+  });
+
+  it('supports toggling team scheduled tasks (including restarting stopped via taskRerun) and navigating to team session or detail fallback', async () => {
+    mocks.taskRerun.mockResolvedValueOnce(
+      makeTask({
+        id: 'task-team-renewal',
+        name: '订阅续费提醒',
+        workspaceId: 'team-steward',
+        workspacePath: '/work/steward-team',
+        status: 'todo',
+      }),
+    );
+
+    const openedEvents: Array<Record<string, unknown>> = [];
+    const onOpenSession = (event: Event) => {
+      openedEvents.push((event as CustomEvent<Record<string, unknown>>).detail);
+    };
+    window.addEventListener(CUSTOM_EVENTS.OPEN_SESSION_IN_NEW_TAB, onOpenSession);
+
+    try {
+      render(<TaskCenter isActive={true} />);
+
+      await waitFor(() => {
+        expect(screen.getByText('订阅续费提醒')).toBeInTheDocument();
+      });
+
+      // Restart stopped team scheduled task via switch -> calls taskRerun
+      const restartToggle = screen.getByRole('switch', { name: '启用任务 订阅续费提醒' });
+      fireEvent.click(restartToggle);
+      await waitFor(() => {
+        expect(mocks.taskRerun).toHaveBeenCalledWith('task-team-renewal');
+      });
+      expect(screen.queryByTestId('mock-tab-provider')).toBeNull();
+
+      // Click team task with activeSessionId -> dispatches OPEN_SESSION_IN_NEW_TAB, does NOT open independent chat modal
+      const briefCard = screen.getByText('行业简报定时汇总').closest('article')!;
+      fireEvent.click(briefCard);
+      expect(openedEvents).toEqual([
+        expect.objectContaining({
+          sessionId: 'sess-team-brief',
+          workspacePath: '/work/steward-team',
+          historyEntrySource: 'task_run_history',
+        }),
+      ]);
+      expect(screen.queryByTestId('mock-tab-provider')).toBeNull();
+
+      // Click team task with no session yet -> graceful detail overlay fallback, never independent chat modal
+      const renewalCard = screen.getByText('订阅续费提醒').closest('article')!;
+      fireEvent.click(renewalCard);
+      expect(await screen.findByTestId('mock-team-task-detail')).toBeInTheDocument();
+      expect(screen.queryByTestId('mock-tab-provider')).toBeNull();
+    } finally {
+      window.removeEventListener(CUSTOM_EVENTS.OPEN_SESSION_IN_NEW_TAB, onOpenSession);
+    }
   });
 
   it('filters cards by status pills and search query', async () => {
@@ -237,11 +409,12 @@ describe('TaskCenter independent automation task card wall', () => {
       expect(screen.getByText('每日 AI 简报')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: /已暂停/ }));
+    const statusTablist = screen.getByRole('tablist', { name: '按状态筛选自动化任务' });
+    fireEvent.click(within(statusTablist).getByRole('tab', { name: /已暂停/ }));
     expect(screen.queryByText('每日 AI 简报')).toBeNull();
     expect(screen.getByText('竞品价格巡检')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: /全部/ }));
+    fireEvent.click(within(statusTablist).getByRole('tab', { name: /全部/ }));
     const search = screen.getByLabelText('搜索自动化任务');
     fireEvent.change(search, { target: { value: 'Gemini' } });
     expect(screen.getByText('每日 AI 简报')).toBeInTheDocument();

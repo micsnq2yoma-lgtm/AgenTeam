@@ -944,5 +944,46 @@
       "alignedLabel": "对齐讨论",
       "alignedTitle": "由 AI 讨论确认后创建"
     }
+  },
+  "automation": {
+    "title": "自动化任务",
+    "totalCount": "{{count}} 项",
+    "newTask": "新建自动化任务",
+    "searchPlaceholder": "搜索任务、团队或模型…",
+    "searchAria": "搜索自动化任务",
+    "statusFilterAria": "按状态筛选自动化任务",
+    "sourceFilterAria": "按来源筛选自动化任务",
+    "loading": "加载中…",
+    "emptyTitle": "暂无自动化任务",
+    "emptyFiltered": "没有匹配的自动化任务",
+    "clearFilters": "清除筛选条件",
+    "retry": "重试",
+    "close": "关闭",
+    "sources": {
+      "all": "全部",
+      "independent": "独立智能体",
+      "unknownTeam": "未知团队"
+    },
+    "filters": {
+      "all": "全部",
+      "running": "运行中",
+      "scheduled": "已定时",
+      "paused": "已暂停"
+    },
+    "card": {
+      "running": "运行中…",
+      "paused": "已暂停",
+      "neverRun": "尚未执行",
+      "justRan": "刚刚执行",
+      "lastMinutesAgo": "上次 {{count}} 分钟前",
+      "lastHoursAgo": "上次 {{count}} 小时前",
+      "lastDaysAgo": "上次 {{count}} 天前",
+      "nextRun": "下次 {{time}}",
+      "pauseAria": "暂停任务 {{name}}",
+      "enableAria": "启用任务 {{name}}",
+      "openChat": "单击对话",
+      "openSession": "进入会话",
+      "openDetail": "查看详情"
+    }
   }
 }

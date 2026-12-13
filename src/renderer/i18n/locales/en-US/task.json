@@ -944,5 +944,46 @@
       "alignedLabel": "Alignment discussion",
       "alignedTitle": "Created after an AI-assisted discussion"
     }
+  },
+  "automation": {
+    "title": "Automation",
+    "totalCount": "{{count}}",
+    "newTask": "New automation task",
+    "searchPlaceholder": "Search tasks, teams, or models…",
+    "searchAria": "Search automation tasks",
+    "statusFilterAria": "Filter automation tasks by status",
+    "sourceFilterAria": "Filter automation tasks by source",
+    "loading": "Loading…",
+    "emptyTitle": "No automation tasks",
+    "emptyFiltered": "No matching automation tasks",
+    "clearFilters": "Clear filters",
+    "retry": "Retry",
+    "close": "Close",
+    "sources": {
+      "all": "All",
+      "independent": "Independent",
+      "unknownTeam": "Unknown team"
+    },
+    "filters": {
+      "all": "All",
+      "running": "Running",
+      "scheduled": "Scheduled",
+      "paused": "Paused"
+    },
+    "card": {
+      "running": "Running…",
+      "paused": "Paused",
+      "neverRun": "Not run yet",
+      "justRan": "Just ran",
+      "lastMinutesAgo": "{{count}}m ago",
+      "lastHoursAgo": "{{count}}h ago",
+      "lastDaysAgo": "{{count}}d ago",
+      "nextRun": "Next {{time}}",
+      "pauseAria": "Pause task {{name}}",
+      "enableAria": "Enable task {{name}}",
+      "openChat": "Open chat",
+      "openSession": "Open session",
+      "openDetail": "View details"
+    }
   }
 }
