@@ -124,7 +124,7 @@ async fn bound_ids_in_snapshots(snapshots: Vec<ChannelSnapshot>) -> Vec<String> 
     session_ids
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PersistedSessionChannelBinding {
     pub channel_id: String,
     pub platform: String,
