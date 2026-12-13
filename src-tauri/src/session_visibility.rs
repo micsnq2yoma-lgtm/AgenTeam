@@ -159,6 +159,68 @@ pub(crate) fn session_born_on_desktop_from_json(session_id: &str, content: &str)
     !scheduled && is_desktop_or_unknown_origin(session)
 }
 
+/// Whether a persisted Session is eligible for automatic network-interruption
+/// resume (when no Task/Goal/IM-Agent owner claims it).
+///
+/// Includes desktop-born sessions (`desktop` / `unknown`) AND local team
+/// employee / `session-inbox` sessions (`origin.kind = "session-inbox"` with
+/// no external IM `source`), while strictly excluding external IM channels
+/// (`agent-channel`), remote Space/Agent deliveries (`registered-agent`),
+/// scheduled/automation sessions (`automation` or non-empty `cronTaskId`), and
+/// legacy IM-sourced sessions.
+///
+/// NOTE: `session_born_on_desktop` remains narrower on purpose for private-data
+/// capability gates (e.g. `management_api::mail`).
+pub(crate) fn session_eligible_for_network_resume(session_id: &str) -> bool {
+    let Some(path) = dirs::home_dir().map(|home| home.join(".agenteam").join("sessions.json"))
+    else {
+        return false;
+    };
+    match fs::read_to_string(path) {
+        Ok(content) => session_eligible_for_network_resume_from_json(session_id, &content),
+        Err(error) if error.kind() == ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
+pub(crate) fn session_eligible_for_network_resume_from_json(
+    session_id: &str,
+    content: &str,
+) -> bool {
+    let Ok(sessions) = serde_json::from_str::<Value>(content.trim_start_matches('\u{feff}')) else {
+        return false;
+    };
+    let Some(sessions) = sessions.as_array() else {
+        return false;
+    };
+    let Some(session) = sessions
+        .iter()
+        .find(|session| session.get("id").and_then(Value::as_str) == Some(session_id))
+    else {
+        return true;
+    };
+    let scheduled = session
+        .get("cronTaskId")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.is_empty());
+    if scheduled {
+        return false;
+    }
+    let origin_kind = session
+        .get("origin")
+        .and_then(|origin| origin.get("kind"))
+        .and_then(Value::as_str);
+    if let Some(kind) = origin_kind {
+        if kind != "desktop" && kind != "unknown" && kind != "session-inbox" {
+            return false;
+        }
+    }
+    match session.get("source").and_then(Value::as_str) {
+        Some("desktop") | None => true,
+        Some(_) => false,
+    }
+}
+
 fn is_desktop_or_unknown_origin(session: &Value) -> bool {
     let origin_kind = session
         .get("origin")
@@ -427,5 +489,45 @@ mod tests {
         assert!(is_meeting_session(&json!({ "id": "m1", "sessionKind": "meeting" })));
         assert!(!is_meeting_session(&json!({ "id": "s1" })));
         assert!(!is_meeting_session(&json!({ "id": "s2", "sessionKind": "employee" })));
+    }
+
+    #[test]
+    fn network_resume_admits_local_session_inbox_employees_but_rejects_external_channels() {
+        let content = serde_json::json!([
+            {"id": "desk", "origin": {"kind": "desktop", "surface": "launcher_input"}},
+            {"id": "legacy", "source": "desktop"},
+            {"id": "local-emp", "origin": {"kind": "session-inbox", "surface": "session_send"}, "source": null},
+            {"id": "local-reply", "origin": {"kind": "session-inbox", "surface": "session_reply"}},
+            {"id": "im-channel", "origin": {"kind": "agent-channel", "surface": "channel_message"}},
+            {"id": "remote-space", "origin": {"kind": "registered-agent", "surface": "space_issue_delivery"}},
+            {"id": "im-legacy", "source": "telegram_private"},
+            {"id": "wechat-legacy", "origin": {"kind": "session-inbox", "surface": "session_send"}, "source": "wechat_private"},
+            {"id": "cron", "origin": {"kind": "automation", "surface": "cron"}},
+            {"id": "cron-id", "origin": {"kind": "session-inbox", "surface": "session_send"}, "cronTaskId": "task-1"}
+        ])
+        .to_string();
+
+        for admitted in ["desk", "legacy", "local-emp", "local-reply", "not-yet-persisted"] {
+            assert!(
+                session_eligible_for_network_resume_from_json(admitted, &content),
+                "expected {admitted} to be eligible for network resume"
+            );
+        }
+        for refused in [
+            "im-channel",
+            "remote-space",
+            "im-legacy",
+            "wechat-legacy",
+            "cron",
+            "cron-id",
+        ] {
+            assert!(
+                !session_eligible_for_network_resume_from_json(refused, &content),
+                "expected {refused} to be excluded from network resume"
+            );
+        }
+        // Private data gate (`session_born_on_desktop`) stays strict for session-inbox.
+        assert!(!session_born_on_desktop_from_json("local-emp", &content));
+        assert!(!session_eligible_for_network_resume_from_json("desk", "not json"));
     }
 }

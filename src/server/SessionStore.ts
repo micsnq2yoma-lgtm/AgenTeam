@@ -69,6 +69,7 @@ const LOCK_STALE_MS = 30000;
 // Active instances belong to this Session Sidecar, never to a mounted Tab.
 const activeTranscripts = new Map<string, SessionTranscript>();
 const transcriptBindings = new Map<string, Promise<SessionTranscript>>();
+const staleReconciling = new Set<string>();
 const transcriptStatusListeners = new Set<(status: TranscriptSaveStatus) => void>();
 
 export function getActiveSessionTranscript(sessionId: string): SessionTranscript | undefined {
@@ -142,8 +143,13 @@ async function publishV2Metadata(
     });
 }
 
-function createActiveTranscript(metadata: SessionMetadata, birth: boolean, decoded?: DecodedTranscript, incompleteSource = false): SessionTranscript {
-    const transcript = new SessionTranscript({
+function buildSessionTranscript(
+    metadata: SessionMetadata,
+    birth: boolean,
+    decoded?: DecodedTranscript,
+    incompleteSource = false,
+): SessionTranscript {
+    return new SessionTranscript({
         metadata, birth, filePath: getV2SessionFilePath(metadata.id),
         generation: decoded?.header.generation ?? randomUUID(), revision: decoded?.revision ?? 0,
         projection: decoded?.projection ?? createTranscriptProjection(),
@@ -171,8 +177,172 @@ function createActiveTranscript(metadata: SessionMetadata, birth: boolean, decod
             }
         },
     });
+}
+
+function createActiveTranscript(metadata: SessionMetadata, birth: boolean, decoded?: DecodedTranscript, incompleteSource = false): SessionTranscript {
+    const transcript = buildSessionTranscript(metadata, birth, decoded, incompleteSource);
     activeTranscripts.set(metadata.id, transcript);
     return transcript;
+}
+
+function hasStaleStreamingState(projection: TranscriptProjection): boolean {
+    for (const message of projection.messages.values()) {
+        if (message.transcriptState === 'streaming') return true;
+        if (!Array.isArray(message.content)) continue;
+        for (const block of message.content) {
+            if ((block.type === 'text' || block.type === 'thinking') && !block.isComplete) return true;
+            const tool = block.tool as TranscriptObject | undefined;
+            if (!tool || typeof tool !== 'object') continue;
+            const checkTool = (value: TranscriptObject): boolean => {
+                if (value.isLoading) return true;
+                const lifecycle = value.subagentLifecycle as TranscriptObject | undefined;
+                return lifecycle?.status === 'running';
+            };
+            if (checkTool(tool)) return true;
+            if (Array.isArray(tool.subagentCalls)) {
+                for (const call of tool.subagentCalls) {
+                    if (call && typeof call === 'object' && checkTool(call as TranscriptObject)) return true;
+                }
+            }
+        }
+    }
+    for (const turn of projection.turns.values()) {
+        if (turn.status === 'running') return true;
+    }
+    return false;
+}
+
+function reconcileInterruptedTranscript(transcript: SessionTranscript): boolean {
+    let changed = false;
+    for (const message of transcript.writer.projection.messages.values()) {
+        if (message.transcriptState === 'streaming') {
+            transcript.writer.observe({
+                kind: 'message-update', messageId: message.id, details: { transcriptState: 'interrupted' },
+            });
+            changed = true;
+        }
+    }
+    // Cold lifecycle adoption: the previous execution owner is gone.
+    // Preserve observed output, but never leave an orphaned tool spinning or
+    // imply it completed successfully. No native work is replayed here.
+    for (const message of transcript.writer.projection.messages.values()) {
+        if (!Array.isArray(message.content)) continue;
+        for (const block of message.content) {
+            const target = { messageId: message.id, blockId: block.id };
+            if ((block.type === 'text' || block.type === 'thinking') && !block.isComplete) {
+                transcript.writer.observe({ kind: 'block-update', ...target, target: 'block', details: { isComplete: true } });
+                changed = true;
+            }
+            const tool = block.tool as TranscriptObject | undefined;
+            if (!tool || typeof tool !== 'object') continue;
+            const interruptTool = (value: TranscriptObject, subagentToolId?: string) => {
+                const details: TranscriptObject = {};
+                if (value.isLoading) Object.assign(details, { isLoading: false, isError: true,
+                    resultMeta: { ...(value.resultMeta as TranscriptObject ?? {}), status: 'interrupted' } });
+                const lifecycle = value.subagentLifecycle as TranscriptObject | undefined;
+                if (lifecycle?.status === 'running') details.subagentLifecycle = { ...lifecycle, status: 'interrupted', finishedAt: Date.now() };
+                if (Object.keys(details).length) {
+                    transcript.writer.observe({ kind: 'block-update', ...target, target: 'tool', ...(subagentToolId ? { subagentToolId } : {}), details });
+                    changed = true;
+                }
+            };
+            interruptTool(tool);
+            if (Array.isArray(tool.subagentCalls)) for (const value of tool.subagentCalls) {
+                const call = value as TranscriptObject;
+                if (typeof call?.id === 'string') interruptTool(call, call.id);
+            }
+        }
+    }
+    for (const turn of transcript.writer.projection.turns.values()) {
+        if (turn.status === 'running') {
+            transcript.writer.observe({ kind: 'turn-update', turn: { ...turn, status: 'interrupted' } });
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+/**
+ * Cold-reconcile a single persisted V2 session whose Sidecar was hard-killed
+ * and never reopened: converts any leftover `streaming` messages, incomplete
+ * blocks, spinning tools, and `running` turns to `interrupted` on disk.
+ *
+ * Returns `true` only if stale state was found and flushed to disk.
+ * Clean sessions do zero disk writes.
+ */
+export async function finalizeStaleStreamingTranscript(sessionId: string): Promise<boolean> {
+    if (!isValidProductSessionId(sessionId)) return false;
+    if (activeTranscripts.has(sessionId) || transcriptBindings.has(sessionId) || staleReconciling.has(sessionId)) {
+        return false;
+    }
+    const metadata = getSessionMetadata(sessionId);
+    if (!metadata || metadata.transcriptFormat !== 2) return false;
+    const filePath = getV2SessionFilePath(sessionId);
+    if (!(await pathExists(filePath))) return false;
+
+    staleReconciling.add(sessionId);
+    try {
+        let decoded: DecodedTranscript;
+        try {
+            decoded = await readTranscriptFile(filePath, sessionId);
+        } catch (error) {
+            console.warn(`[SessionStore] Skipped stale reconciliation for unreadable V2 transcript ${sessionId}:`, error);
+            return false;
+        }
+        if (decoded.tail === 'invalid' || !hasStaleStreamingState(decoded.projection)) {
+            return false;
+        }
+        if (activeTranscripts.has(sessionId) || transcriptBindings.has(sessionId)) {
+            return false;
+        }
+        const transcript = buildSessionTranscript(metadata, false, decoded, false);
+        try {
+            const changed = reconcileInterruptedTranscript(transcript);
+            if (!changed) return false;
+            return await transcript.writer.flush();
+        } finally {
+            await transcript.writer.close();
+        }
+    } finally {
+        staleReconciling.delete(sessionId);
+    }
+}
+
+/**
+ * Scan `sessions-v2/*.jsonl` and cold-reconcile any non-excluded sessions that
+ * still have leftover `running`/`streaming` state from a hard Sidecar kill.
+ */
+export async function finalizeStaleStreamingTranscripts(
+    excludeSessionIds?: Iterable<string>,
+): Promise<string[]> {
+    const excluded = new Set<string>();
+    if (excludeSessionIds) {
+        for (const id of excludeSessionIds) {
+            const trimmed = typeof id === 'string' ? id.trim() : '';
+            if (trimmed) excluded.add(trimmed);
+        }
+    }
+    let entries: string[];
+    try {
+        entries = await asyncFs.readdir(SESSIONS_V2_DIR);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw error;
+    }
+    const reconciled: string[] = [];
+    for (const entry of entries) {
+        if (!entry.endsWith('.jsonl')) continue;
+        const sessionId = entry.slice(0, -'.jsonl'.length);
+        if (!sessionId || excluded.has(sessionId)) continue;
+        try {
+            if (await finalizeStaleStreamingTranscript(sessionId)) {
+                reconciled.push(sessionId);
+            }
+        } catch (error) {
+            console.warn(`[SessionStore] Failed to reconcile stale transcript ${sessionId}:`, error);
+        }
+    }
+    return reconciled;
 }
 
 /** Called by the existing runtime binding owner before it consumes native events. */
@@ -225,41 +395,7 @@ export async function activateSessionTranscript(sessionId: string): Promise<Sess
         }
         const transcript = createActiveTranscript(effective, false, result.decoded, result.incomplete);
         if (effective !== metadata) transcript.patchMetadata(effective);
-        for (const message of transcript.writer.projection.messages.values()) {
-            if (message.transcriptState === 'streaming') transcript.writer.observe({
-                kind: 'message-update', messageId: message.id, details: { transcriptState: 'interrupted' },
-            });
-        }
-        // This is cold lifecycle adoption: the previous execution owner is gone.
-        // Preserve observed output, but never leave an orphaned tool spinning or
-        // imply it completed successfully. No native work is replayed here.
-        for (const message of transcript.writer.projection.messages.values()) {
-            if (!Array.isArray(message.content)) continue;
-            for (const block of message.content) {
-                const target = { messageId: message.id, blockId: block.id };
-                if ((block.type === 'text' || block.type === 'thinking') && !block.isComplete) {
-                    transcript.writer.observe({ kind: 'block-update', ...target, target: 'block', details: { isComplete: true } });
-                }
-                const tool = block.tool as TranscriptObject | undefined;
-                if (!tool || typeof tool !== 'object') continue;
-                const interruptTool = (value: TranscriptObject, subagentToolId?: string) => {
-                    const details: TranscriptObject = {};
-                    if (value.isLoading) Object.assign(details, { isLoading: false, isError: true,
-                        resultMeta: { ...(value.resultMeta as TranscriptObject ?? {}), status: 'interrupted' } });
-                    const lifecycle = value.subagentLifecycle as TranscriptObject | undefined;
-                    if (lifecycle?.status === 'running') details.subagentLifecycle = { ...lifecycle, status: 'interrupted', finishedAt: Date.now() };
-                    if (Object.keys(details).length) transcript.writer.observe({ kind: 'block-update', ...target, target: 'tool', ...(subagentToolId ? { subagentToolId } : {}), details });
-                };
-                interruptTool(tool);
-                if (Array.isArray(tool.subagentCalls)) for (const value of tool.subagentCalls) {
-                    const call = value as TranscriptObject;
-                    if (typeof call?.id === 'string') interruptTool(call, call.id);
-                }
-            }
-        }
-        for (const turn of transcript.writer.projection.turns.values()) {
-            if (turn.status === 'running') transcript.writer.observe({ kind: 'turn-update', turn: { ...turn, status: 'interrupted' } });
-        }
+        reconcileInterruptedTranscript(transcript);
         return transcript;
     })();
     transcriptBindings.set(sessionId, task);

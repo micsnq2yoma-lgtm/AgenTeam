@@ -58,7 +58,7 @@ async fn retire_business_work(app: &tauri::AppHandle) {
     let mut interrupted = crate::network_resume::interrupted_sessions(
         &activity,
         &sidecars,
-        crate::session_visibility::session_born_on_desktop,
+        crate::session_visibility::session_eligible_for_network_resume,
     );
     let retire_sidecars = tauri::async_runtime::spawn_blocking(move || {
         crate::sidecar::begin_app_exit_shutdown()?;
