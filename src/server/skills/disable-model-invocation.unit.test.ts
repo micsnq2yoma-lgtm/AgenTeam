@@ -115,6 +115,8 @@ Execute manual camel workflow for $ARGUMENTS.
     const overrideOriginal = `---
 name: manual-override
 description: Overridden to manual only
+version: 2.1.0
+model: sonnet
 ---
 
 Execute overridden workflow.
@@ -195,7 +197,11 @@ Auto discover me.
         'manual-override',
         'SKILL.md',
       );
-      expect(readFileSync(projectedOverrideSkillMd, 'utf8')).toContain('disable-model-invocation: true');
+      const projectedOverrideContent = readFileSync(projectedOverrideSkillMd, 'utf8');
+      expect(projectedOverrideContent).toContain('disable-model-invocation: true');
+      // Custom third-party frontmatter fields are preserved verbatim during materialization
+      expect(projectedOverrideContent).toContain('version: 2.1.0');
+      expect(projectedOverrideContent).toContain('model: sonnet');
       expect(readFileSync(overrideSkillPath, 'utf8')).toBe(overrideOriginal);
 
       const projectedCamelSkillMd = join(
@@ -300,6 +306,124 @@ Generate quarterly report.
           }),
         ),
       ).toBe('common');
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
+    }
+  });
+
+  it('B1: disables native .agents/skills manual-only skill via Codex skills.config enabled=false', () => {
+    const fakeHome = makeTempDir('agenteam-dmi-codex-b1-home-');
+    const workspace = makeTempDir('agenteam-dmi-codex-b1-ws-');
+    const skillsRoot = join(fakeHome, '.agenteam', 'skills');
+    mkdirSync(skillsRoot, { recursive: true });
+
+    const nativeSkillDir = join(workspace, '.agents', 'skills', 'native-manual');
+    const nativeSkillMd = join(nativeSkillDir, 'SKILL.md');
+    mkdirSync(nativeSkillDir, { recursive: true });
+    writeFileSync(
+      nativeSkillMd,
+      `---
+name: native-manual
+description: Native workspace manual-only skill
+disable-model-invocation: true
+---
+
+Run native manual checklist.
+`,
+      'utf8',
+    );
+
+    const inventory = createGlobalSkillInventorySnapshot({ rootPath: skillsRoot });
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    process.env.HOME = fakeHome;
+    process.env.USERPROFILE = fakeHome;
+    try {
+      const compiled = compileUnifiedRuntimeProjection({
+        workspacePath: workspace,
+        scenario: { type: 'desktop' },
+        enabledPluginIds: [],
+        mcpServers: [],
+        userConfigRoot: join(fakeHome, '.agenteam'),
+        globalSkillInventory: inventory,
+        agentId: 'test-agent-b1',
+      });
+
+      const codexMat = materializeManagedCodexExtensions(compiled.snapshot);
+      try {
+        expect(codexMat.skills.map((s) => s.name)).not.toContain('native-manual');
+        const skillsConfigArg = codexMat.configArgs.find((arg) =>
+          arg.startsWith('skills.config='),
+        );
+        expect(skillsConfigArg).toBeDefined();
+        expect(skillsConfigArg).toContain('native-manual');
+        expect(skillsConfigArg).toContain('SKILL.md');
+        expect(skillsConfigArg).toContain('enabled=false');
+      } finally {
+        codexMat.cleanup();
+      }
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
+    }
+  });
+
+  it('B2: rejects mutateLiveSkillInvocationMode for missing global skills without touching skills-config.json and isolates project-local skills from global overrides', () => {
+    const fakeHome = makeTempDir('agenteam-dmi-b2-home-');
+    const workspace = makeTempDir('agenteam-dmi-b2-ws-');
+    const skillsRoot = join(fakeHome, '.agenteam', 'skills');
+    mkdirSync(skillsRoot, { recursive: true });
+
+    // Create a project-local skill that shares a name with a global override entry
+    const projectSkillDir = join(workspace, '.claude', 'skills', 'shared-name');
+    mkdirSync(projectSkillDir, { recursive: true });
+    writeFileSync(
+      join(projectSkillDir, 'SKILL.md'),
+      `---
+name: shared-name
+description: Project-local skill without disable-model-invocation
+---
+
+Run project-local steps.
+`,
+      'utf8',
+    );
+
+    const configPath = join(fakeHome, '.agenteam', 'skills-config.json');
+    const initialConfig = {
+      seeded: [],
+      disabled: [],
+      generation: 2,
+      disableModelInvocation: { 'shared-name': true },
+    };
+    writeFileSync(configPath, `${JSON.stringify(initialConfig, null, 2)}\n`, 'utf8');
+
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    process.env.HOME = fakeHome;
+    process.env.USERPROFILE = fakeHome;
+    try {
+      // 1. Mutating a non-global (e.g. project-only or non-existent) skill is rejected cleanly
+      const rejected = mutateLiveSkillInvocationMode({
+        pluginId: 'skill:project-only-skill',
+        disableModelInvocation: true,
+      });
+      expect(rejected.success).toBe(false);
+      expect(rejected.error).toContain('not found');
+      const configAfterReject = JSON.parse(readFileSync(configPath, 'utf8')) as typeof initialConfig;
+      expect(configAfterReject).toEqual(initialConfig);
+
+      // 2. Project-local skill in UnifiedPluginRegistry must NOT inherit global override
+      const projectPlugin = listLiveUnifiedPlugins({ workspacePath: workspace }).find(
+        (p) => p.id === 'skill:shared-name',
+      );
+      expect(projectPlugin?.origin).toBe('project-local');
+      expect(projectPlugin?.disableModelInvocation).toBe(false);
     } finally {
       if (prevHome === undefined) delete process.env.HOME;
       else process.env.HOME = prevHome;

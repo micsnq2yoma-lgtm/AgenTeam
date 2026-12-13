@@ -138,4 +138,32 @@ describe('PluginDetailDrawer manual-only (disableModelInvocation) switch', () =>
 
     expect(document.querySelector('[data-skill-manual-only-row]')).toBeNull();
   });
+
+  it('does not render the manual-only override toggle for project-local single-skill plugins (B2)', () => {
+    const projectSkill = makePlugin({
+      id: 'skill:repo-only',
+      name: 'repo-only',
+      origin: 'project-local',
+      developerMeta: {
+        wrapperKind: 'single-skill',
+        installPath: '/repo/.claude/skills/repo-only',
+      },
+    });
+
+    render(
+      <PluginDetailDrawer
+        plugin={projectSkill}
+        workspaces={[]}
+        mcpServers={[]}
+        onClose={vi.fn()}
+        onToggleGlobal={vi.fn()}
+        onToggleDisableModelInvocation={vi.fn()}
+        onToggleFeature={vi.fn()}
+        onConfigureFeature={vi.fn()}
+        onSetWorkspaceOverride={vi.fn()}
+      />,
+    );
+
+    expect(document.querySelector('[data-skill-manual-only-row]')).toBeNull();
+  });
 });

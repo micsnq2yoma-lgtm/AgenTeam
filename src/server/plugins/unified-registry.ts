@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { McpServerDefinition } from '../../shared/config-types';
 import { parseSkillFrontmatter } from '../../shared/slashCommands';
@@ -673,15 +674,11 @@ export function listLiveUnifiedPlugins(options?: {
         join(options.workspacePath, '.claude', 'skills'),
         'project',
         disabledSet,
-        undefined,
-        disableModelInvocationOverrides,
       ),
       ...scanSkillDirectory(
         join(options.workspacePath, '.agents', 'skills'),
         'project',
         disabledSet,
-        undefined,
-        disableModelInvocationOverrides,
       ),
     );
   }
@@ -705,15 +702,11 @@ export function listLiveUnifiedPlugins(options?: {
         join(resolvedWorkspacePath, '.claude', 'skills'),
         'project',
         disabledSet,
-        undefined,
-        disableModelInvocationOverrides,
       ),
       ...scanSkillDirectory(
         join(resolvedWorkspacePath, '.agents', 'skills'),
         'project',
         disabledSet,
-        undefined,
-        disableModelInvocationOverrides,
       ),
     );
   }
@@ -792,23 +785,38 @@ export function mutateLiveSkillInvocationMode(req: {
 
   const agenteamDir = getAgenTeamUserDir();
   const skillsDir = join(agenteamDir, 'skills');
-  // Resolve folderName on disk when a skill's canonical name differs from its directory name.
-  let overrideKey = skillName;
-  if (existsSync(skillsDir) && !existsSync(join(skillsDir, skillName, 'SKILL.md'))) {
-    try {
-      for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
-        if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-        const skillMd = join(skillsDir, entry.name, 'SKILL.md');
-        if (!existsSync(skillMd)) continue;
-        const meta = parseFrontmatterMetadata(skillMd);
-        if ((meta.name || entry.name).trim() === skillName) {
-          overrideKey = entry.name;
-          break;
+  // Require a matching installed global skill under `~/.agenteam/skills`.
+  // Project-local skills are configured via their workspace SKILL.md and must
+  // never fall back to writing a bare name into the global skills-config.json.
+  let overrideKey: string | null = null;
+  if (existsSync(skillsDir)) {
+    if (existsSync(join(skillsDir, skillName, 'SKILL.md'))) {
+      overrideKey = skillName;
+    } else {
+      try {
+        for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+          if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+          const skillMd = join(skillsDir, entry.name, 'SKILL.md');
+          if (!existsSync(skillMd)) continue;
+          const meta = parseFrontmatterMetadata(skillMd);
+          if ((meta.name || entry.name).trim() === skillName) {
+            overrideKey = entry.name;
+            break;
+          }
         }
+      } catch {
+        overrideKey = null;
       }
-    } catch {
-      // Fall back to skillName key.
     }
+  }
+  if (!overrideKey) {
+    return {
+      success: false,
+      pluginId,
+      skillName,
+      disableModelInvocation: req.disableModelInvocation,
+      error: `Global skill '${skillName}' not found under ~/.agenteam/skills.`,
+    };
   }
 
   const configPath = join(agenteamDir, 'skills-config.json');
@@ -836,7 +844,14 @@ export function mutateLiveSkillInvocationMode(req: {
   }
   existing.disableModelInvocation = rawMap;
   existing.generation = (typeof existing.generation === 'number' ? existing.generation : 0) + 1;
-  writeFileSync(configPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf8');
+  mkdirSync(agenteamDir, { recursive: true });
+  const tmpPath = join(agenteamDir, `.skills-config-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tmpPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf8');
+    renameSync(tmpPath, configPath);
+  } finally {
+    if (existsSync(tmpPath)) rmSync(tmpPath, { force: true });
+  }
   invalidateGlobalSkillInventoryCache(skillsDir);
 
   return {

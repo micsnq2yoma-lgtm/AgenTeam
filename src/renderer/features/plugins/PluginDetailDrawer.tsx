@@ -524,8 +524,9 @@ export function PluginDetailDrawer({
               </section>
             )}
 
-            {/* Manual-only invocation toggle for single-skill plugins */}
+            {/* Manual-only invocation toggle for globally installed single-skill plugins */}
             {plugin.developerMeta?.wrapperKind === 'single-skill' &&
+              plugin.origin !== 'project-local' &&
               onToggleDisableModelInvocation && (
                 <div
                   data-skill-manual-only-row

@@ -216,6 +216,22 @@ function buildCanonicalProjectedSkillContent(
   rawContent: string,
   disableModelInvocation: boolean,
 ): string {
+  // Preserve all third-party custom frontmatter fields (e.g. version, model,
+  // display_name, platforms) verbatim by only rewriting top-level
+  // disable-model-invocation / disableModelInvocation lines in place.
+  const fmMatch = /^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))([\s\S]*)$/.exec(rawContent);
+  if (fmMatch) {
+    const [, openFence, rawHeader, closeFence, rest] = fmMatch;
+    const eol = openFence!.includes('\r\n') ? '\r\n' : '\n';
+    const filteredLines = rawHeader!
+      .split(/\r?\n/)
+      .filter((line) => !/^(?:disable-model-invocation|disableModelInvocation)\s*:/.test(line));
+    if (disableModelInvocation) {
+      filteredLines.push('disable-model-invocation: true');
+    }
+    return `${openFence}${filteredLines.join(eol)}${closeFence}${rest}`;
+  }
+
   const parsed = parseFullSkillContent(rawContent);
   const frontmatter = { ...parsed.frontmatter };
   if (disableModelInvocation) {
