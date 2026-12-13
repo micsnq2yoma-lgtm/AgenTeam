@@ -735,3 +735,13 @@ export class StaleRuntimeSessionError extends Error {
     this.name = 'StaleRuntimeSessionError';
   }
 }
+
+export function isStaleRuntimeSessionError(
+  error: unknown,
+): error is StaleRuntimeSessionError {
+  return (
+    error instanceof StaleRuntimeSessionError ||
+    (error instanceof Error &&
+      (error as { isStaleRuntimeSession?: unknown }).isStaleRuntimeSession === true)
+  );
+}

@@ -126,6 +126,8 @@ export interface ExternalConfigUpdateResult {
 export interface ExternalConfigApplyResult {
   warnings: string[];
   error?: string;
+  staleRuntimeSession?: boolean;
+  staleRuntimeSessionId?: string;
 }
 
 export type ExternalSendResult = {

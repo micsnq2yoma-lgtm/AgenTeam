@@ -71,14 +71,15 @@ import { readAntigravityFileResult } from "./antigravity-native-result";
 import { readAntigravityParentAcknowledgements, readAntigravityParentTailStep } from "./antigravity-parent-ack";
 import { antigravityToolResult, antigravityToolWatchdogHint, presentAntigravityTool } from "./antigravity-tool";
 import { augmentedProcessEnv, resolveCommand } from "./env-utils";
-import type {
-  AgentRuntime,
-  ResolvedImagePayload,
-  RuntimeProcess,
-  SessionStartOptions,
-  SubAgentScope,
-  UnifiedEvent,
-  UnifiedEventCallback,
+import {
+  StaleRuntimeSessionError,
+  type AgentRuntime,
+  type ResolvedImagePayload,
+  type RuntimeProcess,
+  type SessionStartOptions,
+  type SubAgentScope,
+  type UnifiedEvent,
+  type UnifiedEventCallback,
 } from "./types";
 import {
   makeErrorAttachment,
@@ -1201,7 +1202,7 @@ class AntigravitySession implements RuntimeProcess {
           }
         },
         (e) => {
-          const error = nativeError(e, "session/prompt");
+          const error = nativeError(e, "session/prompt", this.sessionId);
           this.dispatched?.reject(error);
           if (!this.exited) this.finishTurn("failed", error.message);
         },
@@ -1285,7 +1286,7 @@ class AntigravitySession implements RuntimeProcess {
         rpcDeadline(),
       )
       .catch((error) => {
-        throw nativeError(error, "session/set_config_option");
+        throw nativeError(error, "session/set_config_option", this.sessionId);
       });
     this.config = result.configOptions;
     if (this.selectedOption(configId) !== value)
@@ -1432,13 +1433,33 @@ function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function nativeError(error: unknown, method: string) {
+export function isAcpSessionNotFoundError(error: unknown): boolean {
+  return (
+    error instanceof RequestError &&
+    (error.code === -32002 || /session not found/i.test(error.message))
+  );
+}
+
+export function classifyAntigravityRpcError(
+  error: unknown,
+  method: string,
+  runtimeSessionId = "",
+): Error {
+  return nativeError(error, method, runtimeSessionId);
+}
+
+function nativeError(error: unknown, method: string, runtimeSessionId = "") {
   if (error instanceof RequestError) {
     console.warn(
       `[antigravity] ${method} RPC failed: code=${error.code} message=${error.message}`,
     );
     if (error.code === -32000 && /auth/i.test(error.message))
       return new Error("请在终端运行 agy 并完成登录，然后重试");
+    if (isAcpSessionNotFoundError(error))
+      return new StaleRuntimeSessionError(
+        runtimeSessionId,
+        `Antigravity 原生会话已失效（${method}，ACP ${error.code}）`,
+      );
     if (/quota|capacity|resource.exhausted|rate.limit|429/i.test(error.message))
       return new Error("Antigravity 账号额度不足或请求过于频繁，请稍后重试");
     if (/network|unavailable|connection|timeout/i.test(error.message))
@@ -1792,7 +1813,15 @@ export class AntigravityRuntime implements AgentRuntime {
       return s;
     } catch (error) {
       await this.stopSession(s);
-      throw error instanceof RequestError ? nativeError(error, phase) : error;
+      throw error instanceof RequestError
+        ? nativeError(
+            error,
+            phase,
+            phase === "session/resume"
+              ? (options.resumeSessionId ?? "")
+              : s.sessionId,
+          )
+        : error;
     }
   }
   async setModel(process: RuntimeProcess, model?: string) {

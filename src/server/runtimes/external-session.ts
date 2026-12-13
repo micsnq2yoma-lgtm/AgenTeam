@@ -65,7 +65,7 @@ import type {
 import {
   isRuntimeSteerUnavailableError,
   RuntimeConversationBranchError,
-  StaleRuntimeSessionError,
+  isStaleRuntimeSessionError,
 } from './types';
 import {
   awaitInFlightSaves,
@@ -1005,6 +1005,7 @@ async function retractRejectedExternalUserMessage(
       messageIds: [projection.message.id],
       ...(clientRequestId ? { clientRequestIds: [clientRequestId] } : {}),
       retractedStreamingTail: false,
+      cause: 'dispatch_failed',
     });
   }
   if (!projection.inTranscript) return;
@@ -3189,7 +3190,14 @@ async function applyRuntimeConfigFieldAtBoundary(
   value: string | undefined,
   mode: RuntimeConfigApplyMode,
   warnings: string[],
-): Promise<string | undefined> {
+): Promise<
+  | {
+      error: string;
+      staleRuntimeSession?: boolean;
+      staleRuntimeSessionId?: string;
+    }
+  | undefined
+> {
   const active = getExternalActivePair();
   if (!active || active.process.exited) return undefined;
 
@@ -3235,13 +3243,27 @@ async function applyRuntimeConfigFieldAtBoundary(
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const isStale = isStaleRuntimeSessionError(err);
     console.warn(
       `[external-session] external-config ${mode} failed: field=${key} runtime=${active.runtime.type ?? getCurrentRuntimeType()} sessionId=${getExternalLifecycleSessionId() || '(none)'} error=${message}`,
     );
     // Both native RPC and next-turn setters can reject unsupported policy.
     // Never dispatch under the previous (possibly broader) permissions.
-    if (key === 'model' || key === 'permissionMode' || active.runtime.type === 'antigravity') {
-      return `${key} ${mode} failed: ${message}`;
+    if (
+      key === 'model' ||
+      key === 'permissionMode' ||
+      active.runtime.type === 'antigravity' ||
+      isStale
+    ) {
+      return {
+        error: `${key} ${mode} failed: ${message}`,
+        ...(isStale
+          ? {
+              staleRuntimeSession: true,
+              staleRuntimeSessionId: err.runtimeSessionId,
+            }
+          : {}),
+      };
     }
     warnings.push(`${key} ${mode} failed: ${message}`);
   }
@@ -3257,13 +3279,24 @@ async function applyExternalRuntimeConfigToActiveProcess(
   const keys = externalConfigPatchKeys(patch);
 
   for (const key of keys) {
-    const error = await applyRuntimeConfigFieldAtBoundary(
+    const failure = await applyRuntimeConfigFieldAtBoundary(
       key,
       patch[key],
       capabilities[key],
       warnings,
     );
-    if (error) return { warnings, error };
+    if (failure) {
+      return {
+        warnings,
+        error: failure.error,
+        ...(failure.staleRuntimeSession
+          ? {
+              staleRuntimeSession: true,
+              staleRuntimeSessionId: failure.staleRuntimeSessionId,
+            }
+          : {}),
+      };
+    }
   }
 
   console.log(
@@ -4399,6 +4432,8 @@ export async function startExternalSession(options: {
   /** Reuse the exact admission already built at this message boundary. */
   skillAdmission?: ExternalSkillAdmission;
   requiredSystemSkill?: SystemSkillAdmissionRequirement;
+  /** Internal: allow fresh Antigravity session creation after a stale-session (-32002) recovery. */
+  allowFreshAfterStaleSession?: boolean;
 }): Promise<void> {
   // Concurrency guard — wait for any in-flight start to finish
   await awaitExternalLifecycleStarting();
@@ -4448,6 +4483,7 @@ async function _doStartExternalSession(options: {
   messageOperation?: ExternalMessageOperation;
   skillAdmission?: ExternalSkillAdmission;
   requiredSystemSkill?: SystemSkillAdmissionRequirement;
+  allowFreshAfterStaleSession?: boolean;
 }): Promise<void> {
   const runtimeType = getCurrentRuntimeType();
   const runtimeSource = getCurrentRuntimeSource();
@@ -4477,7 +4513,7 @@ async function _doStartExternalSession(options: {
   // Generative-UI widget guidance is universal (no MCP equivalent) and is
   // selected for desktop scenarios without a Channel binding.
   const existingMetadataAtStart = getExternalSessionMetadata(options.sessionId);
-  if (runtimeType === 'antigravity' && !options.resumeSessionId && existingMetadataAtStart
+  if (runtimeType === 'antigravity' && !options.resumeSessionId && !options.allowFreshAfterStaleSession && existingMetadataAtStart
     && (existingMetadataAtStart.runtimeBinding?.id === 'antigravity' || existingMetadataAtStart.runtime === 'antigravity')
     && ((existingMetadataAtStart.stats?.messageCount ?? 0) > 0 ||
       (getExternalLifecycleSessionId() === options.sessionId && getExternalSessionMessageCount() > 0))) {
@@ -5052,7 +5088,7 @@ async function _doStartExternalSession(options: {
       // the on-disk metadata, then retry fresh once so the user's message
       // still lands instead of looping on the stale id forever. If the fresh
       // retry also fails, fall through to the normal error surface.
-      if (err instanceof StaleRuntimeSessionError && options.resumeSessionId) {
+      if (isStaleRuntimeSessionError(err) && options.resumeSessionId) {
         console.warn(
           `[external-session] ${runtimeType} resume rejected as stale (id=${JSON.stringify(summarizeSensitiveValueForLog(err.runtimeSessionId))}); invalidating and retrying fresh`,
         );
@@ -5559,6 +5595,7 @@ async function dispatchExternalMessageOperation(
   context: ExternalSendContext | undefined,
   operation: ExternalMessageOperation,
   onDispatchAccepted: (() => void) | undefined,
+  staleConfigRecoveryRetried = false,
 ): Promise<ExternalSendResult> {
   const hasInputImages = images && images.length > 0;
   if (hasInputImages && !context?.sessionId) {
@@ -6014,6 +6051,7 @@ async function dispatchExternalMessageOperation(
         messageOperation: operation,
         skillAdmission,
         requiredSystemSkill: context.requiredSystemSkill,
+        ...(staleConfigRecoveryRetried ? { allowFreshAfterStaleSession: true } : {}),
       });
       return {
         queued:
@@ -6099,6 +6137,7 @@ async function dispatchExternalMessageOperation(
         messageOperation: operation,
         skillAdmission,
         requiredSystemSkill: context?.requiredSystemSkill,
+        ...(staleConfigRecoveryRetried ? { allowFreshAfterStaleSession: true } : {}),
       });
       return {
         queued:
@@ -6167,9 +6206,69 @@ async function dispatchExternalMessageOperation(
       'message-snapshot',
     );
     if (applyResult.error) {
+      const isStaleSession = Boolean(applyResult.staleRuntimeSession);
+      const lifecycleSessionId =
+        getExternalLifecycleSessionId() || context?.sessionId || '';
+      if (isStaleSession) {
+        console.warn(
+          `[external-session] active runtime session stale during message-snapshot config apply (sessionId=${lifecycleSessionId}, runtimeSessionId=${JSON.stringify(summarizeSensitiveValueForLog(applyResult.staleRuntimeSessionId || getExternalRuntimeSessionId()))}); clearing pointer and stopping poisoned process`,
+        );
+        clearExternalRuntimeSessionId();
+        if (lifecycleSessionId) {
+          try {
+            updateSessionMetadata(lifecycleSessionId, { runtimeSessionId: '' });
+          } catch {
+            /* ignore */
+          }
+        }
+      } else {
+        console.warn(
+          `[external-session] message-snapshot config apply failed (${applyResult.error}); stopping unhealthy runtime process`,
+        );
+      }
+
+      const stopped = await stopExternalSession({
+        reason: 'config-restart',
+        preserveQueue: true,
+        preservePromotion: dispatchPromotion,
+      });
+      if (!stopped && hasExternalRuntimeProcess()) {
+        if (dispatchPromotion) finishExternalTurnPromotion(dispatchPromotion);
+        const stopError = `${applyResult.error}（且未能停止异常运行中的运行时进程，请稍后重试）`;
+        clearExternalInboxMetaOnRejection({
+          sessionId: lifecycleSessionId,
+          errorCode: 'config_apply_failed',
+          errorMessage: stopError,
+        });
+        return {
+          queued: false,
+          error: stopError,
+          terminationUnconfirmed: true,
+        };
+      }
+
+      if (
+        isStaleSession &&
+        !staleConfigRecoveryRetried &&
+        getExternalOperationGeneration() === operationGeneration
+      ) {
+        assertExternalTurnPromotionCurrent(dispatchPromotion);
+        if (dispatchPromotion) finishExternalTurnPromotion(dispatchPromotion);
+        return dispatchExternalMessageOperation(
+          text,
+          images,
+          _permissionMode,
+          _model,
+          context ?? operation.context,
+          operation,
+          onDispatchAccepted,
+          true,
+        );
+      }
+
       if (dispatchPromotion) finishExternalTurnPromotion(dispatchPromotion);
       clearExternalInboxMetaOnRejection({
-        sessionId: getExternalLifecycleSessionId(),
+        sessionId: lifecycleSessionId,
         errorCode: 'config_apply_failed',
         errorMessage: applyResult.error,
       });

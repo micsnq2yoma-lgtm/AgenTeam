@@ -1,4 +1,4 @@
-import type { UnifiedEvent } from './types';
+import { StaleRuntimeSessionError, type UnifiedEvent } from './types';
 import {
   mkdirSync,
   mkdtempSync,
@@ -4331,6 +4331,7 @@ describe('external SessionEngine with fake runtime', () => {
       data: {
         messageIds: [replayId],
         retractedStreamingTail: false,
+        cause: 'dispatch_failed',
       },
     });
   });
@@ -4389,6 +4390,7 @@ describe('external SessionEngine with fake runtime', () => {
       data: {
         messageIds: [replayId],
         retractedStreamingTail: false,
+        cause: 'dispatch_failed',
       },
     });
   });
@@ -4425,6 +4427,7 @@ describe('external SessionEngine with fake runtime', () => {
         messageIds: [replayId],
         clientRequestIds: [clientRequestId],
         retractedStreamingTail: false,
+        cause: 'dispatch_failed',
       },
     });
   });
@@ -9571,5 +9574,152 @@ describe('external watchdog terminal ownership', () => {
       status: 'error',
       error: expect.stringContaining('scheduled timer "Tool" (no activity for 25 minutes)'),
     }));
+  });
+
+  it('stops poisoned process, clears runtimeSessionId, and retries fresh once when message-snapshot config apply hits StaleRuntimeSessionError (-32002)', async () => {
+    const harness = await createHarness(
+      [
+        { kind: 'success', text: 'first turn ok' },
+        { kind: 'success', text: 'recovered fresh turn ok' },
+      ],
+      { runtimeType: 'antigravity' },
+    );
+    const sessionId = 'acp-32002-stale-config-recovery';
+    const workspacePath = join(harness.home, 'workspace');
+
+    const first = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'warm up turn'),
+      permissionMode: 'auto',
+    });
+    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    expect(harness.runtime.sentMessages).toEqual(['warm up turn']);
+
+    const stopSpy = vi.spyOn(harness.runtime, 'stopSession');
+    const setPermSpy = vi
+      .spyOn(harness.runtime, 'setPermissionMode')
+      .mockRejectedValueOnce(
+        new StaleRuntimeSessionError(
+          'acp-stale-id',
+          'Antigravity 原生会话已失效（session/set_config_option，ACP -32002）',
+        ),
+      );
+
+    const second = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'second turn after -32002'),
+      clientRequestId: 'req-32002-recover',
+      permissionMode: 'auto',
+    });
+    await expect(second.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+
+    // Poisoned process was stopped, runtimeSessionId cleared, and fresh startSession ran once with the message.
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(setPermSpy).toHaveBeenCalledTimes(1);
+    expect(harness.runtime.sentMessages).toEqual([
+      'warm up turn',
+      'second turn after -32002',
+    ]);
+    expect(harness.runtime.startSessionResumeIds).toEqual([undefined, undefined]);
+    // Message was delivered, not retracted.
+    expect(
+      broadcastEvents.filter((e) => e.event === 'chat:messages-retracted'),
+    ).toEqual([]);
+  });
+
+  it('stops unhealthy process on non-stale message-snapshot config failure and retracts with cause dispatch_failed without infinite retries', async () => {
+    const harness = await createHarness(
+      [{ kind: 'success', text: 'first turn ok' }],
+      { runtimeType: 'antigravity' },
+    );
+    const sessionId = 'acp-non-stale-config-failure';
+    const workspacePath = join(harness.home, 'workspace');
+
+    const first = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'warm up turn'),
+      permissionMode: 'auto',
+    });
+    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+
+    const stopSpy = vi.spyOn(harness.runtime, 'stopSession');
+    vi.spyOn(harness.runtime, 'setPermissionMode').mockRejectedValueOnce(
+      new Error('Antigravity session/set_config_option 失败（ACP -32603）'),
+    );
+
+    const second = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'should fail cleanly'),
+      clientRequestId: 'req-non-stale-fail',
+      permissionMode: 'auto',
+    });
+    await expect(second.dispatchAcceptance).resolves.toEqual({
+      accepted: false,
+      error: expect.stringContaining('ACP -32603'),
+    });
+
+    // Unhealthy process must be stopped so it cannot be reused forever.
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(harness.runtime.sentMessages).toEqual(['warm up turn']);
+    expect(broadcastEvents).toContainEqual({
+      event: 'chat:messages-retracted',
+      data: expect.objectContaining({
+        clientRequestIds: ['req-non-stale-fail'],
+        retractedStreamingTail: false,
+        cause: 'dispatch_failed',
+      }),
+    });
+  });
+
+  it('retries stale config recovery at most once when fresh restart also fails', async () => {
+    const harness = await createHarness(
+      [{ kind: 'success', text: 'first turn ok' }],
+      { runtimeType: 'antigravity' },
+    );
+    const sessionId = 'acp-32002-retry-once-cap';
+    const workspacePath = join(harness.home, 'workspace');
+
+    const first = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'warm up turn'),
+      permissionMode: 'auto',
+    });
+    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+
+    const stopSpy = vi.spyOn(harness.runtime, 'stopSession');
+    vi.spyOn(harness.runtime, 'setPermissionMode').mockRejectedValueOnce(
+      new StaleRuntimeSessionError(
+        'acp-stale-id-2',
+        'Antigravity 原生会话已失效（session/set_config_option，ACP -32002）',
+      ),
+    );
+    const startSpy = vi
+      .spyOn(harness.runtime, 'startSession')
+      .mockRejectedValueOnce(
+        new StaleRuntimeSessionError(
+          '',
+          'Antigravity 原生会话已失效（session/new，ACP -32002）',
+        ),
+      );
+
+    const second = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'double failure turn'),
+      clientRequestId: 'req-32002-double-fail',
+      permissionMode: 'auto',
+    });
+    await expect(second.dispatchAcceptance).resolves.toEqual({
+      accepted: false,
+      error: expect.stringContaining('-32002'),
+    });
+
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(broadcastEvents).toContainEqual({
+      event: 'chat:messages-retracted',
+      data: expect.objectContaining({
+        clientRequestIds: ['req-32002-double-fail'],
+        retractedStreamingTail: false,
+        cause: 'dispatch_failed',
+      }),
+    });
   });
 });
