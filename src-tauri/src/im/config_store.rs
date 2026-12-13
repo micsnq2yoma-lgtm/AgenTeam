@@ -1068,6 +1068,93 @@ pub(super) fn missing_configured_channel_status(
     types::ImStatus::Connecting
 }
 
+/// Returns true when a channel's persisted health state represents a terminal
+/// error that should be surfaced before live startup completes. Functional
+/// degradations are transient live-process observations and must not be
+/// treated as terminal persisted errors across restarts.
+pub(super) fn is_persisted_terminal_error(state: &types::ImHealthState) -> bool {
+    matches!(state.status, types::ImStatus::Error)
+        && state.error_kind != Some(types::ImErrorKind::FunctionalDegradation)
+}
+
+/// Returns true when a live channel instance should be treated as dead and
+/// eligible for process restart. Functional degradation keeps the live bridge
+/// process (and plugin backoff state) alive instead of triggering restart loops.
+pub(super) fn is_channel_health_dead(state: &types::ImHealthState) -> bool {
+    match state.status {
+        types::ImStatus::Stopped => true,
+        types::ImStatus::Error => {
+            state.error_kind != Some(types::ImErrorKind::FunctionalDegradation)
+        }
+        _ => false,
+    }
+}
+
+/// Per-channel restart throttle for `monitor_agent_channels`.
+///
+/// Even when `create_bot_instance` succeeds, a channel that crashes again
+/// shortly afterwards must not reset its cooldown and spin in a 30s restart
+/// loop. Cooldowns grow exponentially (60s -> 120s -> 240s -> 300s) and reset
+/// only after the channel stays healthy for `STABLE_RESET_WINDOW`.
+#[derive(Default)]
+struct ChannelRestartThrottle {
+    entries: HashMap<(String, String), ChannelRestartRecord>,
+}
+
+struct ChannelRestartRecord {
+    last_restart_at: std::time::Instant,
+    next_allowed_at: std::time::Instant,
+    recent_restarts: u32,
+}
+
+impl ChannelRestartThrottle {
+    const MIN_COOLDOWN: Duration = Duration::from_secs(60);
+    const MAX_COOLDOWN: Duration = Duration::from_secs(300);
+    const STABLE_RESET_WINDOW: Duration = Duration::from_secs(600);
+
+    fn can_restart(&self, key: &(String, String), now: std::time::Instant) -> bool {
+        self.entries
+            .get(key)
+            .map(|entry| now >= entry.next_allowed_at)
+            .unwrap_or(true)
+    }
+
+    fn record_restart_success(&mut self, key: (String, String), now: std::time::Instant) -> Duration {
+        let recent_restarts = match self.entries.get(&key) {
+            Some(prev) if now.saturating_duration_since(prev.last_restart_at) < Self::STABLE_RESET_WINDOW => {
+                prev.recent_restarts.saturating_add(1)
+            }
+            _ => 1,
+        };
+        let shift = recent_restarts.saturating_sub(1).min(4);
+        let cooldown_secs = Self::MIN_COOLDOWN
+            .as_secs()
+            .saturating_mul(1u64 << shift)
+            .min(Self::MAX_COOLDOWN.as_secs());
+        let cooldown = Duration::from_secs(cooldown_secs);
+        self.entries.insert(
+            key,
+            ChannelRestartRecord {
+                last_restart_at: now,
+                next_allowed_at: now + cooldown,
+                recent_restarts,
+            },
+        );
+        cooldown
+    }
+
+    fn prune_stable(
+        &mut self,
+        now: std::time::Instant,
+        dead_or_orphaned: &std::collections::HashSet<(String, String)>,
+    ) {
+        self.entries.retain(|key, entry| {
+            dead_or_orphaned.contains(key)
+                || now.saturating_duration_since(entry.last_restart_at) < Self::STABLE_RESET_WINDOW
+        });
+    }
+}
+
 fn agent_channel_has_start_credentials(
     agent_cfg: &types::AgentConfigRust,
     channel_cfg: &types::ChannelConfigRust,
@@ -2782,6 +2869,98 @@ mod agent_monitor_tests {
     }
 
     #[test]
+    fn configured_channel_status_from_state_ignores_persisted_functional_degradation() {
+        let mut agents = agent_config_with_weixin_channel(true);
+        let agent = agents.remove(0);
+        let channel = agent.channels[0].clone();
+        let mut health_state = types::ImHealthState::default();
+        health_state.status = types::ImStatus::Error;
+        health_state.error_kind = Some(types::ImErrorKind::FunctionalDegradation);
+        health_state.error_message = Some("Gateway error: transient".to_string());
+
+        let status = super::commands::configured_channel_status_from_state(
+            &agent,
+            &channel,
+            health_state,
+            false,
+        )
+        .expect("startable missing channel should report connecting");
+
+        assert_eq!(status.status, types::ImStatus::Connecting);
+        assert_eq!(status.error_message, None);
+    }
+
+    #[test]
+    fn functional_degradation_is_not_treated_as_dead_by_monitor() {
+        let mut degraded = types::ImHealthState::default();
+        degraded.status = types::ImStatus::Error;
+        degraded.error_kind = Some(types::ImErrorKind::FunctionalDegradation);
+        assert!(!is_channel_health_dead(&degraded));
+
+        let mut process_dead = types::ImHealthState::default();
+        process_dead.status = types::ImStatus::Error;
+        process_dead.error_kind = Some(types::ImErrorKind::ProcessDeath);
+        assert!(is_channel_health_dead(&process_dead));
+
+        let mut legacy_error = types::ImHealthState::default();
+        legacy_error.status = types::ImStatus::Error;
+        assert!(is_channel_health_dead(&legacy_error));
+
+        let stopped = types::ImHealthState::default();
+        assert_eq!(stopped.status, types::ImStatus::Stopped);
+        assert!(is_channel_health_dead(&stopped));
+
+        let mut online = types::ImHealthState::default();
+        online.status = types::ImStatus::Online;
+        assert!(!is_channel_health_dead(&online));
+    }
+
+    #[test]
+    fn channel_restart_throttle_enforces_exponential_cooldown_across_successful_restarts() {
+        let mut throttle = ChannelRestartThrottle::default();
+        let key = ("agent-1".to_string(), "ch-1".to_string());
+        let t0 = std::time::Instant::now();
+
+        assert!(throttle.can_restart(&key, t0));
+        assert_eq!(
+            throttle.record_restart_success(key.clone(), t0),
+            Duration::from_secs(60)
+        );
+        // Immediately after a successful restart, another restart is blocked.
+        assert!(!throttle.can_restart(&key, t0 + Duration::from_secs(30)));
+        assert!(throttle.can_restart(&key, t0 + Duration::from_secs(60)));
+
+        // Repeated restarts inside the stability window back off: 120s -> 240s -> 300s.
+        let t1 = t0 + Duration::from_secs(60);
+        assert_eq!(
+            throttle.record_restart_success(key.clone(), t1),
+            Duration::from_secs(120)
+        );
+        assert!(!throttle.can_restart(&key, t1 + Duration::from_secs(119)));
+        assert!(throttle.can_restart(&key, t1 + Duration::from_secs(120)));
+
+        let t2 = t1 + Duration::from_secs(120);
+        assert_eq!(
+            throttle.record_restart_success(key.clone(), t2),
+            Duration::from_secs(240)
+        );
+        let t3 = t2 + Duration::from_secs(240);
+        assert_eq!(
+            throttle.record_restart_success(key.clone(), t3),
+            Duration::from_secs(300)
+        );
+
+        // Staying healthy past STABLE_RESET_WINDOW clears the throttle back to 60s.
+        let empty = std::collections::HashSet::new();
+        throttle.prune_stable(t3 + Duration::from_secs(600), &empty);
+        assert!(throttle.can_restart(&key, t3 + Duration::from_secs(600)));
+        assert_eq!(
+            throttle.record_restart_success(key.clone(), t3 + Duration::from_secs(601)),
+            Duration::from_secs(60)
+        );
+    }
+
+    #[test]
     fn configured_channel_status_does_not_synthesize_archived_channel() {
         let mut agents = agent_config_with_weixin_channel(true);
         let agent = agents.remove(0);
@@ -4281,10 +4460,7 @@ pub fn schedule_agent_auto_start<R: Runtime>(app_handle: AppHandle<R>) {
                             let is_dead = {
                                 let ch = agent.channels.get(&bot_id).unwrap();
                                 let health_state = ch.bot_instance.health.get_state().await;
-                                matches!(
-                                    health_state.status,
-                                    types::ImStatus::Error | types::ImStatus::Stopped
-                                )
+                                is_channel_health_dead(&health_state)
                             };
                             if is_dead {
                                 ulog_info!("[agent] Channel {} in agent {} is dead, removing for auto-restart", bot_id, agent_config.id);
@@ -4652,6 +4828,7 @@ pub async fn monitor_agent_channels(
     // a failed restart — this prevents orphaned channels from being lost to monitoring.
     let mut failure_counts: HashMap<(String, String), u32> = HashMap::new();
     let mut next_retry: HashMap<(String, String), tokio::time::Instant> = HashMap::new();
+    let mut restart_throttle = ChannelRestartThrottle::default();
     // Orphaned channels: (agent_id, channel_id) for channels removed from agent_state
     // during a failed restart. Merged into dead_channels on each cycle so they get retried.
     let mut orphaned: std::collections::HashSet<(String, String)> =
@@ -4693,10 +4870,7 @@ pub async fn monitor_agent_channels(
         let mut dead_channels: Vec<(String, String)> = Vec::new();
         for (agent_id, channel_id, health) in &channel_health_refs {
             let state = health.get_state().await;
-            if matches!(
-                state.status,
-                types::ImStatus::Error | types::ImStatus::Stopped
-            ) {
+            if is_channel_health_dead(&state) {
                 dead_channels.push((agent_id.clone(), channel_id.clone()));
             }
         }
@@ -4721,9 +4895,11 @@ pub async fn monitor_agent_channels(
             }
         }
 
+        let now_std = std::time::Instant::now();
         if dead_channels.is_empty() {
             failure_counts.clear();
             next_retry.clear();
+            restart_throttle.prune_stable(now_std, &orphaned);
             continue;
         }
 
@@ -4749,6 +4925,11 @@ pub async fn monitor_agent_channels(
                 if now < retry_at {
                     continue;
                 }
+            }
+
+            // Skip if a previous successful restart is still inside its cooldown window.
+            if !restart_throttle.can_restart(&key, now_std) {
+                continue;
             }
 
             // Find matching config from disk
@@ -4778,8 +4959,8 @@ pub async fn monitor_agent_channels(
                     .map(|channel| Arc::clone(&channel.bot_instance.health))
             };
             if let Some(health) = current_health {
-                let status = health.get_state().await.status;
-                if !matches!(status, types::ImStatus::Error | types::ImStatus::Stopped) {
+                let state = health.get_state().await;
+                if !is_channel_health_dead(&state) {
                     failure_counts.remove(&key);
                     next_retry.remove(&key);
                     orphaned.remove(&key);
@@ -4848,6 +5029,12 @@ pub async fn monitor_agent_channels(
                     failure_counts.remove(&key);
                     next_retry.remove(&key);
                     orphaned.remove(&key);
+                    let next_cooldown = restart_throttle.record_restart_success(key.clone(), now_std);
+                    ulog_debug!(
+                        "[agent-monitor] Recorded restart throttle for channel {} (next cooldown {}s)",
+                        channel_id,
+                        next_cooldown.as_secs()
+                    );
 
                     // Re-insert into agent state. If startup missed this channel
                     // completely, create the AgentInstance from disk config so
@@ -4956,6 +5143,7 @@ pub async fn monitor_agent_channels(
             .collect();
         failure_counts.retain(|k, _| tracked.contains(k));
         next_retry.retain(|k, _| tracked.contains(k));
+        restart_throttle.prune_stable(now_std, &tracked);
     }
 }
 

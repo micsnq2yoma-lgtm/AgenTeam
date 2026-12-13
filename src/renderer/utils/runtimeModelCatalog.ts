@@ -1,7 +1,9 @@
+import { apiFetch } from '@/api/apiFetch';
 import {
   resolveEffectiveRuntime,
   runtimeSourceForRuntimeType,
   type RuntimeConfig,
+  type RuntimeModelInfo,
   type RuntimeSource,
   type RuntimeType,
 } from '../../shared/types/runtime';
@@ -70,4 +72,31 @@ export function clearRuntimeModelOverride(
   const next = { ...runtimeConfig };
   delete next.model;
   return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/**
+ * Query `/api/runtime/models` through the Global Sidecar when a Chat tab does
+ * not have a live Session Sidecar yet (cold read-only history preview or
+ * hibernated idle tab).
+ */
+export async function fetchRuntimeModelCatalogViaGlobalSidecar(
+  path: string,
+  init?: { signal?: AbortSignal },
+  fetchFn: typeof apiFetch = apiFetch,
+): Promise<{ models?: RuntimeModelInfo[] }> {
+  const response = await fetchFn(path, { signal: init?.signal });
+  if (!response.ok) {
+    const bodyText = await response.text().catch(() => '');
+    let message = bodyText;
+    try {
+      const parsed = JSON.parse(bodyText) as { error?: unknown };
+      if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+        message = parsed.error.trim();
+      }
+    } catch {
+      // keep raw text
+    }
+    throw new Error(message || `HTTP ${response.status}`);
+  }
+  return (await response.json()) as { models?: RuntimeModelInfo[] };
 }

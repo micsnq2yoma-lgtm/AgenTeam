@@ -2801,3 +2801,118 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   40% { opacity: 0.55; }
   100% { opacity: 0; }
 }
+
+/* ==========================================================================
+   Independent Automation Task Agents — Card Grid Wall & Modals
+   Semantic CSS tokens only (zero hardcoded hex), light/dark + 9 presets.
+   ========================================================================== */
+.automation-primary-btn {
+  background: color-mix(in srgb, var(--ink) 92%, var(--paper));
+  color: var(--paper-elevated);
+  border: 1px solid color-mix(in srgb, var(--ink) 80%, transparent);
+}
+
+.automation-primary-btn:hover:not(:disabled) {
+  background: var(--ink);
+}
+
+.automation-filter-pill {
+  border: 1px solid var(--line-subtle);
+  background: var(--paper-elevated);
+  color: var(--ink-secondary);
+}
+
+.automation-filter-pill:hover {
+  background: var(--paper-inset);
+  color: var(--ink);
+}
+
+.automation-filter-pill--active {
+  border-color: color-mix(in srgb, var(--ink) 75%, var(--line));
+  background: color-mix(in srgb, var(--ink) 90%, var(--paper));
+  color: var(--paper-elevated);
+}
+
+.automation-segment-active {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+  background: var(--accent-warm-subtle);
+  color: var(--accent);
+}
+
+.automation-task-card {
+  border: 1px solid var(--line-subtle);
+  background: var(--paper-elevated);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.automation-task-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  background: color-mix(in srgb, var(--paper-elevated) 96%, var(--accent-warm-subtle));
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.automation-task-card--paused {
+  opacity: 0.82;
+}
+
+.automation-status-dot--running {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+  animation: automation-dot-pulse 1.6s ease-in-out infinite;
+}
+
+.automation-status-dot--scheduled {
+  background: var(--success);
+}
+
+.automation-status-dot--paused {
+  background: var(--ink-muted);
+  opacity: 0.55;
+}
+
+@keyframes automation-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.88); }
+}
+
+.automation-toggle-switch--on {
+  background: var(--accent);
+}
+
+.automation-toggle-switch--off {
+  background: color-mix(in srgb, var(--ink-muted) 32%, var(--paper-inset));
+}
+
+.automation-toggle-thumb {
+  background: var(--paper-elevated);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
+.automation-schedule-pill {
+  background: var(--paper-inset);
+  color: var(--ink-secondary);
+}
+
+.automation-schedule-pill--running {
+  background: var(--accent-warm-subtle);
+  color: var(--accent);
+}
+
+.automation-model-pill {
+  border: 1px solid var(--line-subtle);
+  background: var(--paper);
+  color: var(--ink-secondary);
+}
+
+.automation-task-chat-cta {
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper-inset) 65%, var(--paper-elevated));
+  color: var(--ink-secondary);
+}
+
+.automation-task-card:hover .automation-task-chat-cta,
+.automation-task-chat-cta:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--accent-warm-subtle);
+  color: var(--accent);
+}
