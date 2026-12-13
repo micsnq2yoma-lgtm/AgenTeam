@@ -85,6 +85,11 @@ import {
   type RewindResponse,
   warnRewindFileOutcome as showRewindFileOutcomeWarning,
 } from '@/utils/rewindFileOutcome';
+import {
+  shouldClearRestoredDraftAfterResend,
+  shouldRestoreFailedDraftToComposer,
+  type RestoredFailedDraftMarker,
+} from '@/utils/dispatchFailedRecovery';
 import Tip from '@/components/Tip';
 import DirectoryPanel, {
   type DirectoryPanelHandle,
@@ -828,6 +833,8 @@ export default function Chat({
     runtimeDiagnostics,
     agentError,
     agentErrorUserMessageId,
+    lastDispatchFailedDraft,
+    clearLastDispatchFailedDraft,
     systemStatus,
     systemNotice,
     lastTerminalReason,
@@ -6721,6 +6728,33 @@ export default function Chat({
   // Banner-level retry: find the last real user message in the session and rewind+resend it.
   // Used by the agentError banner's 「重新发送」 button (issue #183).
   const [unconfirmedRetry, setUnconfirmedRetry] = useState<Message | null>(null);
+  const restoredFailedDraftRef = useRef<RestoredFailedDraftMarker | null>(null);
+
+  // Safely restore the text & images of a dispatch_failed send back into the
+  // composer ONLY when the composer is completely empty, so we never overwrite
+  // new input the user has already started typing.
+  useEffect(() => {
+    if (!lastDispatchFailedDraft) return;
+    const currentText = chatInputRef.current?.getCurrentValue() ?? '';
+    const currentImages = chatInputRef.current?.getImages() ?? [];
+    if (shouldRestoreFailedDraftToComposer(currentText, currentImages.length)) {
+      chatInputRef.current?.setValue(lastDispatchFailedDraft.text, {
+        agentMentions: lastDispatchFailedDraft.desktopQuery?.agentMentions,
+        primaryContext: desktopContextOf(lastDispatchFailedDraft.desktopQuery?.primaryContext),
+      });
+      const restoredImages = restoreMessageImages(lastDispatchFailedDraft.attachments);
+      if (restoredImages && restoredImages.length > 0) {
+        chatInputRef.current?.setImages(restoredImages);
+      }
+      restoredFailedDraftRef.current = {
+        failedMessageId: lastDispatchFailedDraft.id,
+        text: lastDispatchFailedDraft.text,
+        imageCount: restoredImages?.length ?? 0,
+      };
+    }
+    clearLastDispatchFailedDraft?.();
+  }, [lastDispatchFailedDraft, clearLastDispatchFailedDraft]);
+
   const resendFailedMessage = useCallback(async (userMsg: Message) => {
     if (!messagesRef.current.some(message => message.id === userMsg.id)) return;
     // A lost response can be repaired by replay while the confirmation is open.
@@ -6729,10 +6763,33 @@ export default function Chat({
       message.role === 'user' && message.deliveryStatus === undefined &&
       message.metadata?.clientRequestId === userMsg.metadata?.clientRequestId)) return;
     const text = typeof userMsg.content === 'string' ? userMsg.content : '';
+    setAgentError(null);
     // This action resends the failed row, not the current composer draft.
-    // Equal text typed later is still a different draft and must be preserved.
-    await handleSendMessageRef.current(text, restoreMessageImages(userMsg.attachments), undefined, { agentMentions: userMsg.desktopQuery?.agentMentions, primaryContext: desktopContextOf(userMsg.desktopQuery?.primaryContext), requiredSystemSkill: userMsg.desktopQuery?.requiredSystemSkill }, undefined, userMsg.asyncQuestionReply, userMsg.id);
-  }, []);
+    // Equal text typed later is still a different draft and must be preserved,
+    // except when the composer still holds the exact auto-restored draft for
+    // this failed bubble (cleared on success to avoid duplicate sends).
+    const accepted = await handleSendMessageRef.current(text, restoreMessageImages(userMsg.attachments), undefined, { agentMentions: userMsg.desktopQuery?.agentMentions, primaryContext: desktopContextOf(userMsg.desktopQuery?.primaryContext), requiredSystemSkill: userMsg.desktopQuery?.requiredSystemSkill }, undefined, userMsg.asyncQuestionReply, userMsg.id);
+    if (accepted !== false) {
+      const currentText = chatInputRef.current?.getCurrentValue() ?? '';
+      const currentImages = chatInputRef.current?.getImages() ?? [];
+      if (
+        shouldClearRestoredDraftAfterResend(
+          restoredFailedDraftRef.current,
+          userMsg.id,
+          currentText,
+          currentImages.length,
+        )
+      ) {
+        chatInputRef.current?.setValue('');
+        if (currentImages.length > 0) {
+          chatInputRef.current?.setImages([]);
+        }
+      }
+      if (restoredFailedDraftRef.current?.failedMessageId === userMsg.id) {
+        restoredFailedDraftRef.current = null;
+      }
+    }
+  }, [setAgentError]);
   const handleRetryLastUserMessage = useCallback(() => {
     const msgs = messagesRef.current;
     let userMsg: (typeof msgs)[number] | null = agentErrorUserMessageId

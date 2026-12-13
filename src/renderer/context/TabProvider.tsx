@@ -50,6 +50,7 @@ import {
 } from '@/analytics';
 import type { PendingSessionBirthContext } from '@/analytics';
 import { useConfigData } from '@/config/useConfigData';
+import type { DispatchFailedDraftSnapshot } from '@/utils/dispatchFailedRecovery';
 import { getProjectAgent } from '@/config/services/agentConfigService';
 import { notifyConfigChanged } from '@/config/services/appConfigService';
 import {
@@ -1258,10 +1259,22 @@ export default function TabProvider({
             ? { ...row, attachments: mergeAttachmentPreviews(row.attachments, preview.attachments) }
             : row;
         });
-        const remaining = pending.filter(preview => !next.some(row => (
-          row.role === 'user' && row.metadata?.clientRequestId === preview.metadata?.clientRequestId &&
-          (row.content !== '' || preview.content === '')
-        )));
+        const remaining = pending.filter(preview => {
+          const previewReqId = preview.metadata?.clientRequestId;
+          // Preserve locally failed rows from dispatch_failed retraction against
+          // late echoes carrying the same retracted clientRequestId.
+          if (
+            preview.deliveryStatus === 'failed' &&
+            previewReqId &&
+            retractedClientRequestIdsRef.current.has(previewReqId)
+          ) {
+            return true;
+          }
+          return !next.some(row => (
+            row.role === 'user' && row.metadata?.clientRequestId === previewReqId &&
+            (row.content !== '' || preview.content === '')
+          ));
+        });
         if (remaining.length !== pending.length) setPendingDesktopMessages(remaining);
       }
       historyMessagesRef.current = next;
@@ -1587,6 +1600,11 @@ export default function TabProvider({
   const [agentErrorUserMessageId, setAgentErrorUserMessageId] = useState<
     string | null
   >(null);
+  const [lastDispatchFailedDraft, setLastDispatchFailedDraft] =
+    useState<DispatchFailedDraftSnapshot | null>(null);
+  const clearLastDispatchFailedDraft = useCallback(() => {
+    setLastDispatchFailedDraft(null);
+  }, []);
   const setAgentError = useCallback((value: SetStateAction<string | null>) => {
     setAgentErrorUserMessageId(null);
     setAgentErrorState(value);
@@ -1674,6 +1692,7 @@ export default function TabProvider({
       if (previousSessionId !== sessionId) {
         setPendingDesktopMessages([]);
         setQueuedMessages([]);
+        setLastDispatchFailedDraft(null);
         echoedMessageIdToClientRequestIdRef.current.clear();
         inFlightDesktopSendIdsRef.current.clear();
         retractedClientRequestIdsRef.current.clear();
@@ -1935,6 +1954,7 @@ export default function TabProvider({
     // Clear only after the replacement has been admitted and prepared.
     transcriptSessionIdRef.current = null;
     setPendingDesktopMessages([]);
+    setLastDispatchFailedDraft(null);
     echoedMessageIdToClientRequestIdRef.current.clear();
     inFlightDesktopSendIdsRef.current.clear();
     retractedClientRequestIdsRef.current.clear();
@@ -3385,7 +3405,9 @@ export default function TabProvider({
             messageIds?: string[];
             clientRequestIds?: string[];
             retractedStreamingTail?: boolean;
+            cause?: string;
           } | null;
+          const isDispatchFailed = payload?.cause === 'dispatch_failed';
           const ids = payload?.messageIds;
           const idSet = new Set(ids ?? []);
           const retractedClientIds = new Set<string>(payload?.clientRequestIds ?? []);
@@ -3396,10 +3418,19 @@ export default function TabProvider({
               echoedMessageIdToClientRequestIdRef.current.delete(id);
             }
           }
-          if (idSet.size > 0) {
+          const matchedRetractedHistoryUsers: Message[] = [];
+          if (idSet.size > 0 || retractedClientIds.size > 0) {
             for (const row of historyMessagesRef.current) {
-              if (idSet.has(row.id) && row.metadata?.clientRequestId) {
-                retractedClientIds.add(row.metadata.clientRequestId);
+              const rowClientId = row.metadata?.clientRequestId;
+              const matched =
+                idSet.has(row.id) ||
+                Boolean(rowClientId && retractedClientIds.has(rowClientId));
+              if (!matched) continue;
+              if (rowClientId) {
+                retractedClientIds.add(rowClientId);
+              }
+              if (isDispatchFailed && row.role === 'user' && rowClientId) {
+                matchedRetractedHistoryUsers.push(row);
               }
             }
           }
@@ -3408,7 +3439,68 @@ export default function TabProvider({
           }
           if (idSet.size > 0 || retractedClientIds.size > 0) {
             const currentPending = pendingDesktopMessagesRef.current;
-            if (currentPending.length > 0) {
+            if (isDispatchFailed) {
+              const preservedByClientId = new Map<string, Message>();
+              const nextPending: Message[] = [];
+              for (const row of currentPending) {
+                const reqId = row.metadata?.clientRequestId;
+                const matched =
+                  idSet.has(row.id) ||
+                  Boolean(reqId && retractedClientIds.has(reqId));
+                if (matched && row.role === 'user' && reqId) {
+                  const historyMatch = matchedRetractedHistoryUsers.find(
+                    (h) => h.metadata?.clientRequestId === reqId,
+                  );
+                  const failedRow: Message = {
+                    ...row,
+                    ...(historyMatch ? { id: historyMatch.id } : {}),
+                    content:
+                      (typeof row.content === 'string' && row.content !== ''
+                        ? row.content
+                        : historyMatch?.content) ?? row.content,
+                    attachments:
+                      row.attachments?.length
+                        ? row.attachments
+                        : historyMatch?.attachments,
+                    deliveryStatus: 'failed',
+                    deliveryUnconfirmed: false,
+                  };
+                  preservedByClientId.set(reqId, failedRow);
+                  nextPending.push(failedRow);
+                } else if (!matched) {
+                  nextPending.push(row);
+                }
+              }
+              for (const historyRow of matchedRetractedHistoryUsers) {
+                const reqId = historyRow.metadata?.clientRequestId;
+                if (!reqId || preservedByClientId.has(reqId)) continue;
+                const failedRow: Message = {
+                  ...historyRow,
+                  deliveryStatus: 'failed',
+                  deliveryUnconfirmed: false,
+                };
+                preservedByClientId.set(reqId, failedRow);
+                nextPending.push(failedRow);
+              }
+              if (preservedByClientId.size > 0 || nextPending.length !== currentPending.length) {
+                setPendingDesktopMessages(nextPending);
+                if (!nextPending.some(row => row.deliveryStatus === 'sending')) {
+                  pendingAttachmentsRef.current = null;
+                }
+              }
+              const latestFailed = [...preservedByClientId.values()].at(-1);
+              if (latestFailed) {
+                setLastDispatchFailedDraft({
+                  id: latestFailed.id,
+                  clientRequestId: latestFailed.metadata?.clientRequestId,
+                  text: typeof latestFailed.content === 'string' ? latestFailed.content : '',
+                  attachments: latestFailed.attachments,
+                  desktopQuery: latestFailed.desktopQuery,
+                  asyncQuestionReply: latestFailed.asyncQuestionReply,
+                  failedAt: Date.now(),
+                });
+              }
+            } else if (currentPending.length > 0) {
               const nextPending = currentPending.filter(row => {
                 if (idSet.has(row.id)) return false;
                 const reqId = row.metadata?.clientRequestId;
@@ -8298,6 +8390,7 @@ export default function TabProvider({
       runtimeDiagnostics,
       agentError,
       agentErrorUserMessageId,
+      lastDispatchFailedDraft,
       systemStatus,
       systemNotice,
       contextUsage,
@@ -8317,6 +8410,7 @@ export default function TabProvider({
       setSessionState,
       setSystemInitInfo,
       setAgentError,
+      clearLastDispatchFailedDraft,
       setLastTerminalReason,
       setSystemNotice,
       setSessionMeta,
@@ -8364,6 +8458,7 @@ export default function TabProvider({
       runtimeDiagnostics,
       agentError,
       agentErrorUserMessageId,
+      lastDispatchFailedDraft,
       systemStatus,
       systemNotice,
       contextUsage,
@@ -8381,6 +8476,7 @@ export default function TabProvider({
       getQueryElapsedSeconds,
       setMessages,
       setAgentError,
+      clearLastDispatchFailedDraft,
       sendMessage,
       stopResponse,
       retryCurrentSessionRestore,

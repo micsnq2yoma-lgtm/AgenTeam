@@ -17,6 +17,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { TabStreamingStore } from './tabStreamingStore';
 
 import type { ImageAttachment } from '@/components/SimpleChatInput';
+import type { DispatchFailedDraftSnapshot } from '@/utils/dispatchFailedRecovery';
 import type { AgentStatusTodoSnapshot, Message } from '@/types/chat';
 import type { QueuedMessageInfo } from '@/types/queue';
 import type { SystemInitInfo } from '../../shared/types/system';
@@ -139,6 +140,7 @@ export interface TabState {
     runtimeDiagnostics: RuntimeDiagnostics | null;
     agentError: string | null;
     agentErrorUserMessageId: string | null;
+    lastDispatchFailedDraft?: DispatchFailedDraftSnapshot | null;
     systemStatus: string | null;  // SDK system status (e.g., 'compacting')
     systemNotice: SystemNotice | null;
     /**
@@ -203,6 +205,7 @@ export interface TabContextValue extends TabState {
 
     // Agent error
     setAgentError: Dispatch<SetStateAction<string | null>>;
+    clearLastDispatchFailedDraft?: () => void;
 
     // SDK terminal_reason banner dismissal
     setLastTerminalReason: Dispatch<SetStateAction<TerminalReason | null>>;
@@ -301,6 +304,7 @@ const defaultContextValue: TabContextValue = {
     runtimeDiagnostics: null,
     agentError: null,
     agentErrorUserMessageId: null,
+    lastDispatchFailedDraft: null,
     systemStatus: null,
     systemNotice: null,
     contextUsage: null,
@@ -318,6 +322,7 @@ const defaultContextValue: TabContextValue = {
     setSessionState: () => { },
     setSystemInitInfo: () => { },
     setAgentError: () => { },
+    clearLastDispatchFailedDraft: () => { },
     setLastTerminalReason: () => { },
     setSystemNotice: () => { },
     setSessionMeta: () => { },

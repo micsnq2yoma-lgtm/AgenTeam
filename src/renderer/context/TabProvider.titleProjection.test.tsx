@@ -389,3 +389,113 @@ describe('legacy retry projection and rejection', () => {
     expect(getConversationRejectionMessage(error, key => key)).toBe('shell.toasts.conversationError.unsupported_runtime');
   });
 });
+
+function FailedRetractionProbe() {
+  const { messages, lastDispatchFailedDraft, clearLastDispatchFailedDraft } = useTabState();
+  return (
+    <div>
+      <div data-testid="msg-summary">
+        {messages.map(m => `${m.id}:${m.role}:${m.deliveryStatus ?? 'ok'}:${typeof m.content === 'string' ? m.content : ''}`).join('|')}
+      </div>
+      <div data-testid="failed-draft">
+        {lastDispatchFailedDraft ? `${lastDispatchFailedDraft.id}:${lastDispatchFailedDraft.text}` : 'none'}
+      </div>
+      <button type="button" onClick={() => clearLastDispatchFailedDraft?.()}>
+        clear-draft
+      </button>
+    </div>
+  );
+}
+
+describe('dispatch_failed retraction preserves failed user row and draft snapshot', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sseHarness.state.connected = false;
+    sseHarness.state.eventHandler = null;
+    sseHarness.state.statusHandler = null;
+  });
+
+  it('preserves local user row as deliveryStatus=failed and emits lastDispatchFailedDraft when cause=dispatch_failed', async () => {
+    render(
+      <TabProvider
+        tabId="tab-retract-failed"
+        agentDir="/tmp/atmer"
+        sessionId="pending-retract-failed"
+        sessionTitle="New Chat"
+        claimSessionOpeningTransition={() => () => undefined}
+      >
+        <FailedRetractionProbe />
+      </TabProvider>,
+    );
+    await waitFor(() => expect(sseHarness.state.eventHandler).not.toBeNull());
+
+    emit('chat:message-replay', {
+      replayKind: 'live-user-echo',
+      sessionId: 'pending-retract-failed',
+      message: {
+        id: 'srv-user-32002',
+        role: 'user',
+        content: '帮我查一下 -32002',
+        timestamp: '2026-12-13T14:00:00.000Z',
+        metadata: { source: 'desktop', clientRequestId: 'req-32002-ui' },
+      },
+    });
+    expect(screen.getByTestId('msg-summary').textContent).toBe('srv-user-32002:user:ok:帮我查一下 -32002');
+
+    emit('chat:messages-retracted', {
+      messageIds: ['srv-user-32002'],
+      clientRequestIds: ['req-32002-ui'],
+      retractedStreamingTail: false,
+      cause: 'dispatch_failed',
+    });
+
+    // Preserved in displayed messages with original server id (so agentErrorUserMessageId matches)
+    // and marked deliveryStatus='failed'.
+    expect(screen.getByTestId('msg-summary').textContent).toBe(
+      'srv-user-32002:user:failed:帮我查一下 -32002',
+    );
+    expect(screen.getByTestId('failed-draft').textContent).toBe(
+      'srv-user-32002:帮我查一下 -32002',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'clear-draft' }));
+    expect(screen.getByTestId('failed-draft').textContent).toBe('none');
+  });
+
+  it('deletes user row normally without setting lastDispatchFailedDraft when retraction has no cause', async () => {
+    render(
+      <TabProvider
+        tabId="tab-retract-plain"
+        agentDir="/tmp/atmer"
+        sessionId="pending-retract-plain"
+        sessionTitle="New Chat"
+        claimSessionOpeningTransition={() => () => undefined}
+      >
+        <FailedRetractionProbe />
+      </TabProvider>,
+    );
+    await waitFor(() => expect(sseHarness.state.eventHandler).not.toBeNull());
+
+    emit('chat:message-replay', {
+      replayKind: 'live-user-echo',
+      sessionId: 'pending-retract-plain',
+      message: {
+        id: 'srv-user-plain',
+        role: 'user',
+        content: '普通撤回消息',
+        timestamp: '2026-12-13T14:01:00.000Z',
+        metadata: { source: 'desktop', clientRequestId: 'req-plain-ui' },
+      },
+    });
+    expect(screen.getByTestId('msg-summary').textContent).toBe('srv-user-plain:user:ok:普通撤回消息');
+
+    emit('chat:messages-retracted', {
+      messageIds: ['srv-user-plain'],
+      clientRequestIds: ['req-plain-ui'],
+      retractedStreamingTail: false,
+    });
+
+    expect(screen.getByTestId('msg-summary').textContent).toBe('');
+    expect(screen.getByTestId('failed-draft').textContent).toBe('none');
+  });
+});

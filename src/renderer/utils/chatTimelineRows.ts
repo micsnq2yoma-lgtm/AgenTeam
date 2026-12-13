@@ -17,6 +17,17 @@ export function projectOptimisticUserMessages(
     const preview = requestId ? pending.find(row => row.metadata?.clientRequestId === requestId) : undefined;
     if (!preview || !requestId) return message;
     adopted.add(requestId);
+    // A locally preserved failed row takes precedence over any stale/replayed
+    // row with the same clientRequestId until an explicit resend succeeds under
+    // a new clientRequestId.
+    if (preview.deliveryStatus === 'failed') {
+      return {
+        ...message,
+        ...(message.content === '' && preview.content !== '' ? { content: preview.content } : {}),
+        deliveryStatus: 'failed' as const,
+        deliveryUnconfirmed: preview.deliveryUnconfirmed,
+      };
+    }
     // Canonical create may precede its text operation. Keep the user's text
     // visible in that interval without modifying transcript offsets/content.
     return message.content === '' && preview.content !== ''
