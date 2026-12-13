@@ -18,7 +18,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::types::{codes, HubAccountError};
+use super::types::{codes, AccountState, HubAccountError};
 use super::HubAccountManager;
 
 /// Domain-separated PoP tag frozen in ISS-020 contract §2.1.
@@ -712,16 +712,24 @@ pub async fn execute_with(
 
     if let Some(out_path) = call.download_out {
         let actual_sha = sha256_hex(&raw_bytes);
-        if let Some(expected_sha) = archive_sha_header.as_deref() {
-            if !expected_sha.is_empty() && expected_sha != actual_sha {
+        let expected_sha = match archive_sha_header.as_deref().filter(|s| !s.is_empty()) {
+            Some(sha) => sha,
+            None => {
                 return error_json(
                     StatusCode::BAD_GATEWAY,
-                    "ARCHIVE_SHA256_MISMATCH",
-                    &format!(
-                        "Downloaded archive SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
-                    ),
+                    "ARCHIVE_SHA256_MISSING",
+                    "Hub download response is missing required X-Bundle-Archive-Sha256 header",
                 );
             }
+        };
+        if expected_sha != actual_sha {
+            return error_json(
+                StatusCode::BAD_GATEWAY,
+                "ARCHIVE_SHA256_MISMATCH",
+                &format!(
+                    "Downloaded archive SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
+                ),
+            );
         }
         if let Err(err) = write_archive_atomically(&out_path, &raw_bytes) {
             return err;
@@ -759,6 +767,58 @@ pub async fn execute_with(
     )
 }
 
+/// Resolve the Hub server-issued device UUID stored in `account.json` (`grant.device.id`).
+///
+/// Never falls back to `crate::device_identity::get_or_create_device_id()` (which is the local
+/// installation `client_id` and would fail Hub `AT-TB-POP-1` `X-AgenTeam-Device-Id` validation).
+async fn resolve_hub_device_id(
+    manager: &HubAccountManager,
+) -> Result<String, (StatusCode, Value)> {
+    let status = manager.status().await;
+    match status.state {
+        AccountState::SignedOut => {
+            return Err(error_json(
+                StatusCode::UNAUTHORIZED,
+                codes::SIGNED_OUT,
+                "Hub account is signed out; sign in to AgenTeam Hub first",
+            ));
+        }
+        AccountState::NeedsRelogin => {
+            return Err(error_json(
+                StatusCode::UNAUTHORIZED,
+                codes::NEEDS_RELOGIN,
+                "Hub session expired; sign in again before accessing team bundles",
+            ));
+        }
+        AccountState::SignedIn => {}
+    }
+    match status
+        .device_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(id) => Ok(id.to_string()),
+        None => Err(error_json(
+            StatusCode::UNAUTHORIZED,
+            codes::NEEDS_RELOGIN,
+            "Hub device identity is missing from account state; sign in again",
+        )),
+    }
+}
+
+async fn execute_with_manager(
+    manager: &HubAccountManager,
+    client: &reqwest::Client,
+    req: TeamBundleProxyRequest,
+) -> (StatusCode, Value) {
+    let device_id = match resolve_hub_device_id(manager).await {
+        Ok(id) => id,
+        Err(err) => return err,
+    };
+    execute_with(manager, client, &device_id, req).await
+}
+
 /// Entrypoint called by `management_api` (`/api/hub/team-bundle`).
 pub async fn execute(req: TeamBundleProxyRequest) -> (StatusCode, Value) {
     let manager = match tauri::async_runtime::spawn_blocking(super::manager).await {
@@ -782,17 +842,7 @@ pub async fn execute(req: TeamBundleProxyRequest) -> (StatusCode, Value) {
             );
         }
     };
-    let device_id = match crate::device_identity::get_or_create_device_id() {
-        Ok(id) => id,
-        Err(err) => {
-            return error_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DEVICE_ID_UNAVAILABLE",
-                &format!("Failed to resolve device identity: {err}"),
-            );
-        }
-    };
-    execute_with(&manager, &client, &device_id, req).await
+    execute_with_manager(&manager, &client, req).await
 }
 
 #[cfg(test)]
@@ -909,7 +959,6 @@ mod tests {
         use crate::hub_account::device_key::MemoryDeviceKeyStore;
         use crate::hub_account::manager::{Clock, DeviceInfo};
         use crate::hub_account::store::{save_file, AccountFile, MemoryVault, TokenSet, TokenVault};
-        use crate::hub_account::types::AccountState;
 
         let seen_nonces: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
         let seen_sigs: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
@@ -1053,5 +1102,314 @@ mod tests {
         assert_ne!(sigs[0], sigs[1], "401 retry MUST recompute a fresh signature");
         assert_eq!(auths[0], "Bearer at_stale_token");
         assert_eq!(auths[1], "Bearer at_fresh_token");
+    }
+
+    #[tokio::test]
+    async fn execute_uses_hub_server_device_id_not_local_client_id() {
+        use axum::body::Body;
+        use axum::http::HeaderMap;
+        use axum::routing::get;
+        use axum::Router;
+        use std::sync::{Arc, Mutex as StdMutex};
+
+        use crate::hub_account::device_key::MemoryDeviceKeyStore;
+        use crate::hub_account::manager::{Clock, DeviceInfo};
+        use crate::hub_account::store::{save_file, AccountFile, MemoryVault, TokenSet, TokenVault};
+
+        let seen_device_ids: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let ids_for_list = Arc::clone(&seen_device_ids);
+
+        let app = Router::new()
+            .route(
+                "/v1/orgs/agenteam-dev/team-bundles",
+                get(move |headers: HeaderMap| {
+                    let ids = Arc::clone(&ids_for_list);
+                    async move {
+                        let dev_id = headers
+                            .get("x-agenteam-device-id")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_string();
+                        ids.lock().unwrap().push(dev_id);
+                        (
+                            StatusCode::OK,
+                            axum::Json(json!({ "items": [], "total": 0 })),
+                        )
+                    }
+                }),
+            )
+            .fallback(|| async { (StatusCode::NOT_FOUND, Body::empty()) });
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tauri::async_runtime::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let base_url = format!("http://{addr}");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let now = 1_800_000_000i64;
+        let http = crate::local_http::json_client(Duration::from_secs(10));
+        let clock: Clock = Arc::new(move || now);
+
+        // Case 1: AccountFile.device_id ("hub-device-uuid-999") differs from local client_id.
+        let account_path = temp_dir.path().join("account-signed-in.json");
+        save_file(
+            &account_path,
+            &AccountFile {
+                base_url: Some(base_url.clone()),
+                state: AccountState::SignedIn,
+                user_id: Some("u-1".into()),
+                device_id: Some("hub-device-uuid-999".into()),
+                ..AccountFile::default()
+            },
+        )
+        .unwrap();
+        let vault = Arc::new(MemoryVault::default());
+        vault
+            .save(
+                &base_url,
+                &TokenSet {
+                    access_token: "at_valid_token".into(),
+                    access_expires_at: now + 900,
+                    refresh_token: "rt_valid_token".into(),
+                    refresh_expires_at: now + 2_592_000,
+                },
+            )
+            .unwrap();
+        let manager = HubAccountManager::new(
+            account_path,
+            vault,
+            http.clone(),
+            Arc::clone(&clock),
+            base_url.clone(),
+            DeviceInfo {
+                name: "Test".into(),
+                platform: "windows",
+                client_id: Some("local-install-client-id-111".into()),
+            },
+            None,
+        )
+        .with_device_keys(Arc::new(MemoryDeviceKeyStore::default()));
+
+        let make_req = || TeamBundleProxyRequest {
+            action: "list".to_string(),
+            org: "agenteam-dev".to_string(),
+            bundle: None,
+            version: None,
+            limit: None,
+            offset: None,
+            file: None,
+            out: None,
+            if_match: None,
+            idempotency_key: None,
+            reason: None,
+        };
+
+        let (status, body) = execute_with_manager(&manager, &http, make_req()).await;
+        assert_eq!(status, StatusCode::OK, "body={body}");
+        assert_eq!(
+            seen_device_ids.lock().unwrap().as_slice(),
+            &["hub-device-uuid-999".to_string()],
+            "X-AgenTeam-Device-Id MUST come from Hub AccountFile.device_id, never local client_id"
+        );
+
+        // Case 2: AccountFile.device_id is None -> reject with needs_relogin, zero network call.
+        let missing_dev_path = temp_dir.path().join("account-missing-dev.json");
+        save_file(
+            &missing_dev_path,
+            &AccountFile {
+                base_url: Some(base_url.clone()),
+                state: AccountState::SignedIn,
+                user_id: Some("u-1".into()),
+                device_id: None,
+                ..AccountFile::default()
+            },
+        )
+        .unwrap();
+        let missing_manager = HubAccountManager::new(
+            missing_dev_path,
+            Arc::new(MemoryVault::default()),
+            http.clone(),
+            Arc::clone(&clock),
+            base_url.clone(),
+            DeviceInfo {
+                name: "Test".into(),
+                platform: "windows",
+                client_id: Some("local-install-client-id-111".into()),
+            },
+            None,
+        )
+        .with_device_keys(Arc::new(MemoryDeviceKeyStore::default()));
+
+        let (status, body) = execute_with_manager(&missing_manager, &http, make_req()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], codes::NEEDS_RELOGIN);
+
+        // Case 3: SignedOut -> reject with signed_out.
+        let signed_out_path = temp_dir.path().join("account-signed-out.json");
+        let signed_out_manager = HubAccountManager::new(
+            signed_out_path,
+            Arc::new(MemoryVault::default()),
+            http.clone(),
+            clock,
+            base_url,
+            DeviceInfo {
+                name: "Test".into(),
+                platform: "windows",
+                client_id: Some("local-install-client-id-111".into()),
+            },
+            None,
+        )
+        .with_device_keys(Arc::new(MemoryDeviceKeyStore::default()));
+
+        let (status, body) = execute_with_manager(&signed_out_manager, &http, make_req()).await;
+        server.abort();
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["code"], codes::SIGNED_OUT);
+        assert_eq!(seen_device_ids.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn download_requires_and_verifies_archive_sha256_header() {
+        use axum::body::Body;
+        use axum::http::header::HeaderName;
+        use axum::http::{HeaderValue, Response};
+        use axum::routing::get;
+        use axum::Router;
+        use std::sync::Arc;
+
+        use crate::hub_account::device_key::MemoryDeviceKeyStore;
+        use crate::hub_account::manager::{Clock, DeviceInfo};
+        use crate::hub_account::store::{save_file, AccountFile, MemoryVault, TokenSet, TokenVault};
+
+        let archive_bytes: &'static [u8] = b"PK\x03\x04fake-zip-archive-bytes";
+        let expected_sha = sha256_hex(archive_bytes);
+        let sha_for_ok = expected_sha.clone();
+
+        let app = Router::new()
+            .route(
+                "/v1/orgs/agenteam-dev/team-bundles/b-missing/versions/1/archive",
+                get(move || async move {
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .body(Body::from(archive_bytes))
+                        .unwrap()
+                }),
+            )
+            .route(
+                "/v1/orgs/agenteam-dev/team-bundles/b-ok/versions/1/archive",
+                get(move || {
+                    let sha = sha_for_ok.clone();
+                    async move {
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .header(
+                                HeaderName::from_static("x-bundle-archive-sha256"),
+                                HeaderValue::from_str(&sha).unwrap(),
+                            )
+                            .body(Body::from(archive_bytes))
+                            .unwrap()
+                    }
+                }),
+            )
+            .fallback(|| async { (StatusCode::NOT_FOUND, Body::empty()) });
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tauri::async_runtime::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let base_url = format!("http://{addr}");
+        let temp_dir = tempfile::tempdir().unwrap();
+        let account_path = temp_dir.path().join("account.json");
+        let now = 1_800_000_000i64;
+        save_file(
+            &account_path,
+            &AccountFile {
+                base_url: Some(base_url.clone()),
+                state: AccountState::SignedIn,
+                user_id: Some("u-1".into()),
+                device_id: Some("hub-device-uuid-dl".into()),
+                ..AccountFile::default()
+            },
+        )
+        .unwrap();
+        let vault = Arc::new(MemoryVault::default());
+        vault
+            .save(
+                &base_url,
+                &TokenSet {
+                    access_token: "at_dl_token".into(),
+                    access_expires_at: now + 900,
+                    refresh_token: "rt_dl_token".into(),
+                    refresh_expires_at: now + 2_592_000,
+                },
+            )
+            .unwrap();
+        let http = crate::local_http::json_client(Duration::from_secs(10));
+        let clock: Clock = Arc::new(move || now);
+        let manager = HubAccountManager::new(
+            account_path,
+            vault,
+            http.clone(),
+            clock,
+            base_url,
+            DeviceInfo {
+                name: "Test".into(),
+                platform: "windows",
+                client_id: Some("local-client-id".into()),
+            },
+            None,
+        )
+        .with_device_keys(Arc::new(MemoryDeviceKeyStore::default()));
+
+        let missing_out = temp_dir.path().join("missing-header.zip");
+        let (status, body) = execute_with_manager(
+            &manager,
+            &http,
+            TeamBundleProxyRequest {
+                action: "download".to_string(),
+                org: "agenteam-dev".to_string(),
+                bundle: Some("b-missing".to_string()),
+                version: Some(1),
+                limit: None,
+                offset: None,
+                file: None,
+                out: Some(missing_out.to_string_lossy().to_string()),
+                if_match: None,
+                idempotency_key: None,
+                reason: None,
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(body["code"], "ARCHIVE_SHA256_MISSING");
+        assert!(!missing_out.exists());
+
+        let ok_out = temp_dir.path().join("verified.zip");
+        let (status, body) = execute_with_manager(
+            &manager,
+            &http,
+            TeamBundleProxyRequest {
+                action: "download".to_string(),
+                org: "agenteam-dev".to_string(),
+                bundle: Some("b-ok".to_string()),
+                version: Some(1),
+                limit: None,
+                offset: None,
+                file: None,
+                out: Some(ok_out.to_string_lossy().to_string()),
+                if_match: None,
+                idempotency_key: None,
+                reason: None,
+            },
+        )
+        .await;
+        server.abort();
+        assert_eq!(status, StatusCode::OK, "body={body}");
+        assert_eq!(body["archiveSha256"], expected_sha);
+        assert_eq!(fs::read(&ok_out).unwrap(), archive_bytes);
     }
 }
