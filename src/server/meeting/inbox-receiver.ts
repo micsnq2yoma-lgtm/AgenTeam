@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { TranscriptMessage } from '../../shared/sessionTranscript';
+import type { TranscriptMessage, TranscriptOperation } from '../../shared/sessionTranscript';
 import type {
   MeetingAgentReplyMeta,
   MeetingUserMessageMeta,
@@ -10,13 +10,33 @@ import {
   getActiveSessionTranscript,
 } from '../SessionStore';
 import type { DrainResponse, PendingInboxMessage } from '../inbox/types';
+import { toClientTranscriptOperation } from '../session-transcript/client';
+import { broadcast } from '../sse';
 
 export type ActiveMeetingTranscript = NonNullable<ReturnType<typeof getActiveSessionTranscript>>;
 
 export interface MeetingInboxReceiverDeps {
   getTranscript?: (sessionId: string) => Promise<ActiveMeetingTranscript | undefined>;
+  broadcastOperation?: (
+    transcript: ActiveMeetingTranscript,
+    operation: TranscriptOperation,
+  ) => void;
   createId?: () => string;
   nowIso?: () => string;
+}
+
+function defaultBroadcastOperation(
+  transcript: ActiveMeetingTranscript,
+  operation: TranscriptOperation,
+): void {
+  const projected = toClientTranscriptOperation(operation);
+  if (!projected) return;
+  broadcast('chat:transcript-operation', {
+    sessionId: transcript.writer.status.sessionId,
+    generation: transcript.writer.status.generation,
+    instanceId: transcript.writer.status.instanceId,
+    operation: projected,
+  });
 }
 
 async function defaultGetTranscript(sessionId: string): Promise<ActiveMeetingTranscript | undefined> {
@@ -220,15 +240,17 @@ export async function handleMeetingInboxDrain(
 
     // Single V2 writer serialization (A1): boundary=true keeps this independent
     // of any in-flight assistant streaming message while preserving monotonic revisions.
-    transcript.writer.observe({ kind: 'message-create', message: replyMessage }, true);
-    transcript.writer.observe(
-      {
-        kind: 'message-update',
-        messageId: matched.message.id,
-        details: { meetingMeta: nextUserMeta },
-      },
-      true,
-    );
+    const emitTranscriptOp = deps.broadcastOperation ?? defaultBroadcastOperation;
+    const createReplyOp: TranscriptOperation = { kind: 'message-create', message: replyMessage };
+    const updateUserOp: TranscriptOperation = {
+      kind: 'message-update',
+      messageId: matched.message.id,
+      details: { meetingMeta: nextUserMeta },
+    };
+    transcript.writer.observe(createReplyOp, true);
+    emitTranscriptOp(transcript, createReplyOp);
+    transcript.writer.observe(updateUserOp, true);
+    emitTranscriptOp(transcript, updateUserOp);
     await transcript.writer.flush();
     acceptedAny = true;
   }

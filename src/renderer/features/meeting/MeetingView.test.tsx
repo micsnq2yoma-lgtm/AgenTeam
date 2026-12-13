@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { buildMeetingAssistantContextReminder } from '../../../shared/systemReminder';
 import { MeetingView } from './MeetingView';
@@ -112,7 +112,9 @@ describe('MeetingView', () => {
   });
 
   it('shows @所有人 and @公公（会议助理） quick actions and confirms when targets >= 5', () => {
-    const onSendRequest = vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }));
+    const onSendRequest = vi.fn(
+      async (_req: { clientRequestId: string; text: string }) => ({ ok: true, dispatches: [], assistantTriggered: false }),
+    );
 
     render(
       <MeetingView
@@ -357,7 +359,9 @@ describe('MeetingView', () => {
   it('clears runtimeError on resend or model switch, blocks mentioning empty teams without bogus sessionId, and strips unclosed <thinking> tags', async () => {
     const onClearRuntimeError = vi.fn();
     const onSelectModel = vi.fn();
-    const onSendRequest = vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }));
+    const onSendRequest = vi.fn(
+      async (_req: { clientRequestId: string; text: string }) => ({ ok: true, dispatches: [], assistantTriggered: false }),
+    );
 
     const { rerender } = render(
       <MeetingView
@@ -453,5 +457,181 @@ describe('MeetingView', () => {
 
     fireEvent.click(eunuchPlaque);
     expect(input.value).toContain('@公公（会议助理）');
+  });
+
+  it('optimistically renders user message immediately on send and deduplicates cleanly when backend message arrives', async () => {
+    let resolveSend!: (value: { ok: boolean; messageId?: string; dispatches: []; assistantTriggered: boolean }) => void;
+    const onSendRequest = vi.fn(
+      (_req: { clientRequestId: string; text: string }) =>
+        new Promise<{ ok: boolean; messageId?: string; dispatches: []; assistantTriggered: boolean }>((resolve) => {
+          resolveSend = resolve;
+        }),
+    );
+
+    const { rerender } = render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        onSendRequest={onSendRequest}
+      />,
+    );
+
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '@公公（会议助理） 立刻汇报进度' } });
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+
+    // Appears immediately before /api/meeting/send resolves (0ms optimistic render).
+    const optimisticRows = screen.getAllByTestId('meeting-user-message');
+    expect(optimisticRows).toHaveLength(1);
+    expect(optimisticRows[0]).toHaveTextContent('@公公（会议助理） 立刻汇报进度');
+    expect(optimisticRows[0]).toHaveAttribute('data-optimistic-status', 'sending');
+    const sentClientRequestId = onSendRequest.mock.calls[0]![0].clientRequestId;
+
+    // Resolve HTTP request and deliver canonical transcript message with the same clientRequestId.
+    await act(async () => {
+      resolveSend({ ok: true, messageId: 'srv-msg-1', dispatches: [], assistantTriggered: true });
+    });
+    rerender(
+      <MeetingView
+        messages={[
+          {
+            id: 'srv-msg-1',
+            role: 'user',
+            content: '@公公（会议助理） 立刻汇报进度',
+            timestamp: '2026-12-13T14:30:12.000Z',
+            clientRequestId: sentClientRequestId,
+            meetingMeta: {
+              kind: 'user-message',
+              clientRequestId: sentClientRequestId,
+              mentionedAssistant: true,
+              dispatches: [],
+            },
+          },
+        ]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        onSendRequest={onSendRequest}
+      />,
+    );
+
+    // Strictly deduplicated: exactly 1 user bubble remains, now confirmed.
+    const confirmedRows = screen.getAllByTestId('meeting-user-message');
+    expect(confirmedRows).toHaveLength(1);
+    expect(confirmedRows[0]).toHaveAttribute('data-optimistic-status', 'confirmed');
+  });
+
+  it('marks optimistic message failed on send error and clears old error + failed bubble on next send', async () => {
+    const onSendRequest = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, error: '后端不可用', dispatches: [], assistantTriggered: false })
+      .mockResolvedValueOnce({ ok: true, messageId: 'srv-msg-2', dispatches: [], assistantTriggered: false });
+
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        onSendRequest={onSendRequest}
+      />,
+    );
+
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '第一次发送' } });
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('meeting-error-banner')).toHaveTextContent('后端不可用');
+      expect(screen.getByTestId('meeting-user-send-failed')).toHaveTextContent('发送失败');
+    });
+
+    // Next send clears both the error banner and the prior failed optimistic bubble.
+    fireEvent.change(input, { target: { value: '第二次发送' } });
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('meeting-error-banner')).toBeNull();
+      expect(screen.queryByTestId('meeting-user-send-failed')).toBeNull();
+    });
+    const rows = screen.getAllByTestId('meeting-user-message');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('第二次发送');
+  });
+
+  it('renders user footer (full timestamp + quote + copy) and reply footer (quote + copy without duplicate timestamp) with copy feedback and quote-bar roundtrip', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const onSendRequest = vi.fn(
+      async (_req: { clientRequestId: string; text: string }) => ({ ok: true, dispatches: [], assistantTriggered: false }),
+    );
+
+    render(
+      <MeetingView
+        messages={[
+          {
+            id: 'u-1',
+            role: 'user',
+            content: '@公公（会议助理） 汇总一下进度',
+            timestamp: '2026-12-13T14:39:12.000Z',
+          },
+          {
+            id: 'a-1',
+            role: 'assistant',
+            content: '目前已有 3 个团队完成交付。',
+            timestamp: '2026-12-13T14:39:28.000Z',
+          },
+        ]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        onSendRequest={onSendRequest}
+      />,
+    );
+
+    // User footer: full YYYY-MM-DD HH:mm:ss timestamp + quote + copy.
+    const userFooter = screen.getByTestId('meeting-user-footer');
+    expect(within(userFooter).getByTestId('meeting-user-timestamp').textContent).toMatch(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+    );
+    expect(within(userFooter).getByTestId('meeting-quote-button')).toBeTruthy();
+    const userCopyBtn = within(userFooter).getByTestId('meeting-copy-button');
+
+    // Reply header has full timestamp; reply footer has quote + copy without repeating timestamp.
+    expect(screen.getByTestId('meeting-reply-timestamp').textContent).toMatch(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+    );
+    const replyFooter = screen.getByTestId('meeting-reply-footer');
+    expect(within(replyFooter).queryByTestId('meeting-reply-timestamp')).toBeNull();
+
+    // Copy button writes plain text and flips to copied state.
+    fireEvent.click(userCopyBtn);
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('@公公（会议助理） 汇总一下进度');
+      expect(userCopyBtn).toHaveAttribute('data-copied', 'true');
+    });
+
+    // Click quote on assistant reply -> quote bar appears & can be cancelled.
+    fireEvent.click(within(replyFooter).getByTestId('meeting-quote-button'));
+    expect(screen.getByTestId('meeting-quote-bar')).toHaveTextContent('引用 公公（会议助理）：');
+    expect(screen.getByTestId('meeting-quote-bar')).toHaveTextContent('目前已有 3 个团队完成交付。');
+
+    fireEvent.click(screen.getByTestId('meeting-quote-clear'));
+    expect(screen.queryByTestId('meeting-quote-bar')).toBeNull();
+
+    // Quote again and submit -> quoted prefix is embedded in sent text and quote bar clears.
+    fireEvent.click(within(replyFooter).getByTestId('meeting-quote-button'));
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '请催一下其余团队' } });
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+
+    await waitFor(() => {
+      expect(onSendRequest).toHaveBeenCalledTimes(1);
+    });
+    expect(onSendRequest.mock.calls[0]![0].text).toBe(
+      '> 引用 公公（会议助理）：目前已有 3 个团队完成交付。\n\n请催一下其余团队',
+    );
+    expect(screen.queryByTestId('meeting-quote-bar')).toBeNull();
   });
 });

@@ -755,4 +755,46 @@ describe('Agent Meeting orchestrator & inbox receiver (A1-A6)', () => {
       }),
     );
   });
+
+  it('broadcasts chat:transcript-operation immediately when persisting user message in handleMeetingSend', async () => {
+    const { transcript } = createInMemoryTranscript();
+    const broadcastOperation = vi.fn();
+
+    const result = await handleMeetingSend(
+      'meeting-1',
+      {
+        clientRequestId: 'req-broadcast-1',
+        text: '测试立即广播',
+        mentions: [],
+      },
+      {
+        getSessionMeta: () => ({
+          id: 'meeting-1',
+          agentDir: '/tmp/meeting-ws',
+          title: '智能体会议',
+          sessionKind: 'meeting',
+          createdAt: '2026-12-13T10:00:00Z',
+          lastActiveAt: '2026-12-13T10:00:00Z',
+        }),
+        getTranscript: async () => transcript,
+        listAllEmployees: () => [],
+        resolveWorkspaceRegistry: () => ({ workspaces: [], projects: [] }) as never,
+        broadcastOperation,
+      },
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.response.ok).toBe(true);
+    expect(broadcastOperation).toHaveBeenCalledTimes(1);
+    expect(broadcastOperation).toHaveBeenCalledWith(
+      transcript,
+      expect.objectContaining({
+        kind: 'message-create',
+        message: expect.objectContaining({
+          role: 'user',
+          content: '测试立即广播',
+        }),
+      }),
+    );
+  });
 });

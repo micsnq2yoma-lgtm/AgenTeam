@@ -1,13 +1,17 @@
-import { memo, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertIcon,
+  CheckIcon,
   ClockIcon,
+  CopyIcon,
   ExternalIcon,
   LoaderIcon,
+  QuoteIcon,
   SuccessIcon,
   WarningIcon,
 } from '@/components/icons';
 import Markdown from '@/components/Markdown';
+import { copyPlainText } from '@/utils/clipboard';
 
 import {
   parseLeadingSystemReminder,
@@ -23,7 +27,16 @@ export interface MeetingTimelineMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
+  clientRequestId?: string;
+  optimisticStatus?: 'sending' | 'failed';
   meetingMeta?: MeetingMessageMeta;
+}
+
+export interface MeetingQuoteTarget {
+  messageId: string;
+  senderName: string;
+  content: string;
+  preview: string;
 }
 
 export interface MeetingThinkingSpeaker {
@@ -41,12 +54,87 @@ export interface MeetingMessageListProps {
   /** Dispatched ministers/members currently thinking in this meeting round. */
   thinkingSpeakers?: readonly MeetingThinkingSpeaker[];
   onOpenSession?: (sessionId: string) => void;
+  onQuoteMessage?: (quote: MeetingQuoteTarget) => void;
 }
 
-function formatShortTime(iso: string): string {
+export function formatMeetingTimestamp(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export function buildMeetingQuotePreview(raw: string, maxChars = 120): string {
+  const normalized = raw.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxChars) return normalized;
+  return `${normalized.slice(0, maxChars).trimEnd()}…`;
+}
+
+function MeetingMessageActionButtons({
+  messageId,
+  senderName,
+  content,
+  onQuoteMessage,
+}: {
+  messageId: string;
+  senderName: string;
+  content: string;
+  onQuoteMessage?: (quote: MeetingQuoteTarget) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleCopy = useCallback(async () => {
+    try {
+      await copyPlainText(content);
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1500);
+    } catch (error) {
+      console.warn('[MeetingMessageList] Failed to copy message:', error);
+    }
+  }, [content]);
+
+  return (
+    <>
+      {onQuoteMessage && (
+        <button
+          type="button"
+          aria-label="引用"
+          title="引用"
+          onClick={() =>
+            onQuoteMessage({
+              messageId,
+              senderName,
+              content,
+              preview: buildMeetingQuotePreview(content),
+            })
+          }
+          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+          data-testid="meeting-quote-button"
+        >
+          <QuoteIcon className="h-3.5 w-3.5" />
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label={copied ? '已复制' : '复制'}
+        title={copied ? '已复制' : '复制'}
+        onClick={() => void handleCopy()}
+        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+        data-testid="meeting-copy-button"
+        data-copied={copied ? 'true' : 'false'}
+      >
+        {copied ? <CheckIcon className="h-3.5 w-3.5 text-[var(--accent)]" /> : <CopyIcon className="h-3.5 w-3.5" />}
+      </button>
+    </>
+  );
 }
 
 /** Strip both paired and unclosed <thinking> blocks defensively so meeting chat only shows final prose. */
@@ -117,6 +205,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
   eunuchThinking = false,
   thinkingSpeakers = [],
   onOpenSession,
+  onQuoteMessage,
 }: MeetingMessageListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -177,11 +266,47 @@ export const MeetingMessageList = memo(function MeetingMessageList({
           const displayText = parsed.hasReminder ? parsed.visibleText : msg.content;
           const dispatches =
             msg.meetingMeta?.kind === 'user-message' ? msg.meetingMeta.dispatches : [];
+          const formattedTime = formatMeetingTimestamp(msg.timestamp);
+          const isFailed = msg.optimisticStatus === 'failed';
 
           return (
-            <div key={msg.id} className="flex flex-col items-end gap-1.5" data-testid="meeting-user-message">
-              <div className="user-message-bubble max-w-[78%] whitespace-pre-wrap rounded-2xl rounded-tr-sm px-3.5 py-2.5 text-sm leading-relaxed">
+            <div
+              key={msg.id}
+              className="flex flex-col items-end gap-1"
+              data-testid="meeting-user-message"
+              data-optimistic-status={msg.optimisticStatus ?? 'confirmed'}
+            >
+              <div
+                className={`user-message-bubble max-w-[78%] whitespace-pre-wrap rounded-2xl rounded-tr-sm px-3.5 py-2.5 text-sm leading-relaxed ${
+                  isFailed ? 'ring-1 ring-red-500/60' : ''
+                }`}
+              >
                 {displayText}
+              </div>
+              <div
+                className="flex items-center justify-end gap-1.5 text-xs text-[var(--ink-muted)]"
+                data-testid="meeting-user-footer"
+              >
+                {isFailed && (
+                  <span
+                    className="inline-flex items-center gap-1 text-red-600 dark:text-red-400"
+                    data-testid="meeting-user-send-failed"
+                  >
+                    <AlertIcon className="h-3 w-3" />
+                    <span>发送失败</span>
+                  </span>
+                )}
+                {formattedTime && (
+                  <span className="tabular-nums" data-testid="meeting-user-timestamp">
+                    {formattedTime}
+                  </span>
+                )}
+                <MeetingMessageActionButtons
+                  messageId={msg.id}
+                  senderName="我"
+                  content={displayText}
+                  onQuoteMessage={onQuoteMessage}
+                />
               </div>
               {dispatches.length > 0 && (
                 <div className="flex max-w-[82%] flex-wrap justify-end gap-1.5" data-testid="meeting-dispatch-badges">
@@ -234,7 +359,9 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                   {teamName}
                 </span>
               )}
-              <span>{formatShortTime(msg.timestamp)}</span>
+              <span className="tabular-nums" data-testid="meeting-reply-timestamp">
+                {formatMeetingTimestamp(msg.timestamp)}
+              </span>
               {sourceSessionId && onOpenSession && (
                 <button
                   type="button"
@@ -255,6 +382,17 @@ export const MeetingMessageList = memo(function MeetingMessageList({
               }`}
             >
               <Markdown compact>{cleanContent}</Markdown>
+            </div>
+            <div
+              className="flex items-center gap-1 text-xs text-[var(--ink-muted)]"
+              data-testid="meeting-reply-footer"
+            >
+              <MeetingMessageActionButtons
+                messageId={msg.id}
+                senderName={speakerName}
+                content={cleanContent}
+                onQuoteMessage={onQuoteMessage}
+              />
             </div>
           </div>
         );

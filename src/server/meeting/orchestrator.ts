@@ -7,7 +7,7 @@ import {
   MAX_MEETING_MENTIONS_PER_MESSAGE,
   type MeetingTeamDirectoryEntry,
 } from '../../shared/meetingMentions';
-import type { TranscriptMessage } from '../../shared/sessionTranscript';
+import type { TranscriptMessage, TranscriptOperation } from '../../shared/sessionTranscript';
 import {
   buildMeetingAssistantContextReminder,
   parseLeadingSystemReminder,
@@ -32,6 +32,8 @@ import { handleAdminInbox } from '../inbox/admin-handler';
 import type { SessionEngine } from '../session-engine/types';
 import type { SessionMetadata } from '../types/session';
 import { resolvePersistedAgentWorkspaceRegistry } from '../utils/agent-workspace-identity';
+import { toClientTranscriptOperation } from '../session-transcript/client';
+import { broadcast } from '../sse';
 
 export const MAX_CONCURRENT_MEETING_DISPATCHES = 4;
 const ASSISTANT_CONTEXT_MAX_ENTRIES = 100;
@@ -46,12 +48,30 @@ export interface MeetingSendDeps extends EmployeeStoreOptions {
   resolveWorkspaceRegistry?: typeof resolvePersistedAgentWorkspaceRegistry;
   sendInbox?: typeof handleAdminInbox;
   getEngine?: () => Pick<SessionEngine, 'sendDesktopMessage'>;
+  broadcastOperation?: (
+    transcript: ActiveMeetingTranscript,
+    operation: TranscriptOperation,
+  ) => void;
   createId?: () => string;
   nowIso?: () => string;
   maxConcurrency?: number;
 }
 
 const inFlightByClientRequestKey = new Map<string, Promise<MeetingSendResponse>>();
+
+export function broadcastMeetingTranscriptOperation(
+  transcript: ActiveMeetingTranscript,
+  operation: TranscriptOperation,
+): void {
+  const projected = toClientTranscriptOperation(operation);
+  if (!projected) return;
+  broadcast('chat:transcript-operation', {
+    sessionId: transcript.writer.status.sessionId,
+    generation: transcript.writer.status.generation,
+    instanceId: transcript.writer.status.instanceId,
+    operation: projected,
+  });
+}
 
 async function defaultGetTranscript(sessionId: string): Promise<ActiveMeetingTranscript | undefined> {
   return getActiveSessionTranscript(sessionId) ?? (await activateSessionTranscript(sessionId));
@@ -496,7 +516,10 @@ export async function handleMeetingSend(
       meetingMeta: currentUserMeta,
     };
 
-    transcript.writer.observe({ kind: 'message-create', message: userMessage }, true);
+    const emitTranscriptOp = deps.broadcastOperation ?? broadcastMeetingTranscriptOperation;
+    const createOp: TranscriptOperation = { kind: 'message-create', message: userMessage };
+    transcript.writer.observe(createOp, true);
+    emitTranscriptOp(transcript, createOp);
     await transcript.writer.flush();
 
     // Dispatch queued targets with bounded concurrency.
@@ -574,14 +597,13 @@ export async function handleMeetingSend(
           ...latestMeta,
           dispatches: updatedDispatches,
         };
-        transcript.writer.observe(
-          {
-            kind: 'message-update',
-            messageId: userMessageId,
-            details: { meetingMeta: currentUserMeta },
-          },
-          true,
-        );
+        const updateOp: TranscriptOperation = {
+          kind: 'message-update',
+          messageId: userMessageId,
+          details: { meetingMeta: currentUserMeta },
+        };
+        transcript.writer.observe(updateOp, true);
+        emitTranscriptOp(transcript, updateOp);
       });
 
       await transcript.writer.flush();

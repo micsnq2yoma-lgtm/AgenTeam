@@ -22,6 +22,7 @@ import {
   type MeetingTeamDirectoryEntry,
 } from '../../../shared/meetingMentions';
 import type { MeetingMentionTarget } from '../../../shared/types/meeting';
+import type { MeetingQuoteTarget } from './MeetingMessageList';
 import {
   buildTeamColorMap,
   formatEmployeeRuntimeMeta,
@@ -49,6 +50,8 @@ export interface MeetingComposerProps {
   modelOptions?: readonly MeetingModelOption[];
   selectedModelId?: string;
   onSelectModel?: (option: MeetingModelOption) => void;
+  quotedMessage?: MeetingQuoteTarget | null;
+  onClearQuote?: () => void;
   onSend: (payload: {
     clientRequestId: string;
     text: string;
@@ -115,6 +118,8 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       modelOptions,
       selectedModelId = 'global',
       onSelectModel,
+      quotedMessage = null,
+      onClearQuote,
       onSend,
     },
     ref,
@@ -294,16 +299,20 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
         setPickerOpen(false);
         setPickerQuery('');
         setPendingConfirm(null);
+        onClearQuote?.();
         if (draftKey) draftCache.delete(draftKey);
         await onSend(payload);
       },
-      [draftKey, onSend],
+      [draftKey, onClearQuote, onSend],
     );
 
     const handleSubmit = useCallback(() => {
       const trimmed = text.trim();
       if (!trimmed || sending) return;
       const synced = syncMentionsWithText(trimmed, selectedMentions);
+      const composedText = quotedMessage
+        ? `> 引用 ${quotedMessage.senderName}：${quotedMessage.preview}\n\n${trimmed}`
+        : trimmed;
       const expanded = expandMeetingMentions(synced, employees, visibleTeams);
       const clientRequestId =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -313,7 +322,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       if (expanded.targets.length >= MEETING_DISPATCH_CONFIRM_THRESHOLD) {
         setPendingConfirm({
           clientRequestId,
-          text: trimmed,
+          text: composedText,
           mentions: synced,
           targetCount: expanded.targets.length,
         });
@@ -322,10 +331,10 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
 
       void commitSend({
         clientRequestId,
-        text: trimmed,
+        text: composedText,
         mentions: synced,
       });
-    }, [commitSend, employees, selectedMentions, sending, text, visibleTeams]);
+    }, [commitSend, employees, quotedMessage, selectedMentions, sending, text, visibleTeams]);
 
     const handleChange = useCallback((value: string) => {
       setText(value);
@@ -740,6 +749,34 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
 
         {/* Unified Rounded Input Card */}
         <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-3 pb-2 pt-2.5 transition-colors focus-within:border-[var(--accent)]">
+          {quotedMessage && (
+            <div
+              className="mb-2 flex items-center justify-between gap-2 rounded-lg border-l-[3px] border-[var(--accent)] bg-[var(--paper-inset)] px-2.5 py-1.5 text-xs"
+              data-testid="meeting-quote-bar"
+            >
+              <div className="flex min-w-0 items-center gap-1">
+                <span className="shrink-0 font-semibold text-[var(--accent)]">
+                  引用 {quotedMessage.senderName}：
+                </span>
+                <span className="truncate text-[var(--ink-secondary)]">
+                  {quotedMessage.preview}
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="取消引用"
+                title="取消引用"
+                onClick={() => {
+                  onClearQuote?.();
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-elevated)] hover:text-[var(--ink)]"
+                data-testid="meeting-quote-clear"
+              >
+                <CloseIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           <textarea
             ref={textareaRef}
             rows={1}

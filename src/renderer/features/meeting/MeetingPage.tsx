@@ -54,6 +54,9 @@ function toTimelineMessage(message: Message): MeetingTimelineMessage {
       message.timestamp instanceof Date
         ? message.timestamp.toISOString()
         : String(message.timestamp ?? ''),
+    ...(message.metadata?.clientRequestId
+      ? { clientRequestId: message.metadata.clientRequestId }
+      : {}),
     ...(message.meetingMeta ? { meetingMeta: message.meetingMeta } : {}),
   };
 }

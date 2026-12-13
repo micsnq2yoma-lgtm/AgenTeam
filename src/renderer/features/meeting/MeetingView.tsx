@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MessageCircleIcon } from '@/components/icons';
 import type { SessionActivity } from '@/hooks/useSessionActivity';
 
@@ -13,6 +13,7 @@ import { CourtMeetingStage } from './CourtMeetingStage';
 import { MeetingComposer, type MeetingComposerHandle } from './MeetingComposer';
 import {
   MeetingMessageList,
+  type MeetingQuoteTarget,
   type MeetingThinkingSpeaker,
   type MeetingTimelineMessage,
 } from './MeetingMessageList';
@@ -42,6 +43,33 @@ export interface MeetingViewProps {
   onOpenSession?: (sessionId: string) => void;
 }
 
+interface OptimisticMeetingMessage extends MeetingTimelineMessage {
+  clientRequestId: string;
+  optimisticStatus: 'sending' | 'failed';
+  serverMessageId?: string;
+}
+
+function isOptimisticConfirmedByServer(
+  optimistic: OptimisticMeetingMessage,
+  serverMessages: readonly MeetingTimelineMessage[],
+): boolean {
+  return serverMessages.some((msg) => {
+    if (optimistic.serverMessageId && msg.id === optimistic.serverMessageId) {
+      return true;
+    }
+    if (msg.clientRequestId && msg.clientRequestId === optimistic.clientRequestId) {
+      return true;
+    }
+    if (
+      msg.meetingMeta?.kind === 'user-message'
+      && msg.meetingMeta.clientRequestId === optimistic.clientRequestId
+    ) {
+      return true;
+    }
+    return false;
+  });
+}
+
 export function MeetingView({
   title = '智能体会议',
   messages,
@@ -65,7 +93,27 @@ export function MeetingView({
   const [stageCollapsed, setStageCollapsed] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(true);
   const [eunuchBoostTick, setEunuchBoostTick] = useState(0);
+  const [optimisticMessages, setOptimisticMessages] = useState<OptimisticMeetingMessage[]>([]);
+  const [quotedMessage, setQuotedMessage] = useState<MeetingQuoteTarget | null>(null);
   const composerRef = useRef<MeetingComposerHandle | null>(null);
+
+  // Drop optimistic bubbles once the canonical backend message arrives (dedupe by clientRequestId / messageId).
+  useEffect(() => {
+    setOptimisticMessages((prev) => {
+      if (prev.length === 0) return prev;
+      const remaining = prev.filter((opt) => !isOptimisticConfirmedByServer(opt, messages));
+      return remaining.length === prev.length ? prev : remaining;
+    });
+  }, [messages]);
+
+  const mergedMessages = useMemo<MeetingTimelineMessage[]>(() => {
+    if (optimisticMessages.length === 0) return messages as MeetingTimelineMessage[];
+    const pendingOnly = optimisticMessages.filter(
+      (opt) => !isOptimisticConfirmedByServer(opt, messages),
+    );
+    if (pendingOnly.length === 0) return messages as MeetingTimelineMessage[];
+    return [...messages, ...pendingOnly];
+  }, [messages, optimisticMessages]);
 
   const visibleTeams = useMemo(
     () => teams.filter((team) => !team.archived && team.visible !== false),
@@ -172,6 +220,15 @@ export function MeetingView({
     [onClearRuntimeError, onSelectModel],
   );
 
+  const handleQuoteMessage = useCallback((quote: MeetingQuoteTarget) => {
+    setQuotedMessage(quote);
+    composerRef.current?.focus();
+  }, []);
+
+  const handleClearQuote = useCallback(() => {
+    setQuotedMessage(null);
+  }, []);
+
   const handleSend = useCallback(
     async (payload: {
       clientRequestId: string;
@@ -182,15 +239,53 @@ export function MeetingView({
       setErrorMessage(null);
       onClearRuntimeError?.();
       setEunuchBoostTick((prev) => prev + 1);
+      const optimisticEntry: OptimisticMeetingMessage = {
+        id: `optimistic-${payload.clientRequestId}`,
+        role: 'user',
+        content: payload.text,
+        timestamp: new Date().toISOString(),
+        clientRequestId: payload.clientRequestId,
+        optimisticStatus: 'sending',
+      };
+      // Pairwise cleanup of any prior failed optimistic entry on retry/new send, then append immediately.
+      setOptimisticMessages((prev) => [
+        ...prev.filter((item) => item.optimisticStatus !== 'failed' && item.clientRequestId !== payload.clientRequestId),
+        optimisticEntry,
+      ]);
       try {
         const result = await onSendRequest(payload);
         if (!result.ok) {
           setErrorMessage(result.error || '发送失败');
-        } else if (result.assistantError) {
-          setErrorMessage(result.assistantError);
+          setOptimisticMessages((prev) =>
+            prev.map((item) =>
+              item.clientRequestId === payload.clientRequestId
+                ? { ...item, optimisticStatus: 'failed' }
+                : item,
+            ),
+          );
+        } else {
+          if (result.messageId) {
+            setOptimisticMessages((prev) =>
+              prev.map((item) =>
+                item.clientRequestId === payload.clientRequestId
+                  ? { ...item, serverMessageId: result.messageId }
+                  : item,
+              ),
+            );
+          }
+          if (result.assistantError) {
+            setErrorMessage(result.assistantError);
+          }
         }
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : '发送失败');
+        setOptimisticMessages((prev) =>
+          prev.map((item) =>
+            item.clientRequestId === payload.clientRequestId
+              ? { ...item, optimisticStatus: 'failed' }
+              : item,
+          ),
+        );
       } finally {
         setSending(false);
       }
@@ -254,11 +349,12 @@ export function MeetingView({
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <MeetingMessageList
-            messages={messages}
+            messages={mergedMessages}
             runningSessionIds={runningSessionIds}
             eunuchThinking={eunuchThinking}
             thinkingSpeakers={thinkingSpeakers}
             onOpenSession={onOpenSession}
+            onQuoteMessage={handleQuoteMessage}
           />
 
           <MeetingComposer
@@ -271,6 +367,8 @@ export function MeetingView({
             modelOptions={modelOptions}
             selectedModelId={selectedModelId}
             onSelectModel={onSelectModel ? handleModelSelect : undefined}
+            quotedMessage={quotedMessage}
+            onClearQuote={handleClearQuote}
             onSend={handleSend}
           />
         </div>
