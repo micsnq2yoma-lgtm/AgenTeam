@@ -1,0 +1,461 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  createSession: vi.fn(),
+  deleteSession: vi.fn(async () => ({ deleted: true })),
+  getSessionDetails: vi.fn(),
+  updateSession: vi.fn(),
+  taskCreateDirect: vi.fn(),
+  taskDelete: vi.fn(async () => undefined),
+  taskRun: vi.fn(),
+  taskRerun: vi.fn(),
+  taskUpdate: vi.fn(),
+  taskAppendSession: vi.fn(),
+  taskUpdateStatus: vi.fn(),
+  releaseSessionSidecar: vi.fn(async () => true),
+}));
+
+vi.mock('@tauri-apps/api/path', () => ({
+  join: vi.fn(async (...parts: string[]) => parts.join('/')),
+}));
+
+vi.mock('@tauri-apps/plugin-fs', () => ({
+  mkdir: vi.fn(async () => undefined),
+}));
+
+vi.mock('@/api/sessionClient', () => ({
+  createSession: mocks.createSession,
+  deleteSession: mocks.deleteSession,
+  getSessionDetails: mocks.getSessionDetails,
+  updateSession: mocks.updateSession,
+}));
+
+vi.mock('@/api/taskCenter', () => ({
+  taskCreateDirect: mocks.taskCreateDirect,
+  taskDelete: mocks.taskDelete,
+  taskRun: mocks.taskRun,
+  taskRerun: mocks.taskRerun,
+  taskUpdate: mocks.taskUpdate,
+  taskAppendSession: mocks.taskAppendSession,
+  taskUpdateStatus: mocks.taskUpdateStatus,
+}));
+
+vi.mock('@/api/tauriClient', () => ({
+  releaseSessionSidecar: mocks.releaseSessionSidecar,
+}));
+
+import {
+  isAutomationTaskAgentProject,
+  isProjectVisibleToUser,
+  type AppConfig,
+  type Project,
+  type Provider,
+} from '@/config/types';
+import type { Task } from '../../../shared/types/task';
+import {
+  buildAutomationSchedulePayload,
+  buildModelSelectionValue,
+  createIndependentAutomationTask,
+  deleteAutomationTaskAgent,
+  ensureAutomationTaskSession,
+  formatAutomationScheduleLabel,
+  GLOBAL_DEFAULT_MODEL_VALUE,
+  isIndependentAutomationTask,
+  parseTaskScheduleForEditor,
+  resolveAutomationModelOptions,
+  resolveAutomationTaskStatusBucket,
+  updateAutomationTaskModel,
+} from './automationTaskAgentService';
+
+const baseProviders: Provider[] = [
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    vendor: 'DeepSeek',
+    cloudProvider: 'DeepSeek',
+    type: 'api',
+    primaryModel: 'deepseek-chat',
+    isBuiltin: true,
+    config: { baseUrl: 'https://api.deepseek.com' },
+    models: [
+      { model: 'deepseek-chat', modelName: 'DeepSeek Chat', modelSeries: 'deepseek' },
+      { model: 'deepseek-reasoner', modelName: 'DeepSeek Reasoner', modelSeries: 'deepseek' },
+    ],
+  },
+  {
+    id: 'anthropic',
+    name: 'Anthropic',
+    vendor: 'Anthropic',
+    cloudProvider: 'Anthropic',
+    type: 'api',
+    primaryModel: 'claude-sonnet-4-5',
+    isBuiltin: true,
+    config: { baseUrl: 'https://api.anthropic.com' },
+    models: [
+      { model: 'claude-sonnet-4-5', modelName: 'Claude Sonnet 4.5', modelSeries: 'claude' },
+    ],
+  },
+];
+
+const baseConfig = {
+  defaultProviderId: 'deepseek',
+  defaultModelSelection: { providerId: 'deepseek', model: 'deepseek-chat' },
+} as unknown as AppConfig;
+
+const apiKeys = {
+  deepseek: 'sk-ds-test',
+  anthropic: 'sk-ant-test',
+};
+
+function makeProject(overrides: Partial<Project> = {}): Project {
+  return {
+    id: 'proj-auto-1',
+    name: 'task-1',
+    displayName: '每日简报',
+    path: '/home/.agenteam/automation-agents/task-1',
+    providerId: null,
+    permissionMode: null,
+    hidden: true,
+    automationTaskAgent: true,
+    ...overrides,
+  };
+}
+
+function makeTask(overrides: Partial<Task> = {}): Task {
+  return {
+    id: 'task-1',
+    name: '每日简报',
+    executor: 'agent',
+    workspaceId: 'proj-auto-1',
+    workspacePath: '/home/.agenteam/automation-agents/task-1',
+    executionMode: 'recurring',
+    runMode: 'single-session',
+    cronExpression: '0 9 * * *',
+    preselectedSessionId: 'sess-1',
+    sessionIds: ['sess-1'],
+    status: 'todo',
+    tags: ['automation-agent'],
+    createdAt: 1000,
+    updatedAt: 2000,
+    statusHistory: [],
+    dispatchOrigin: 'direct',
+    ...overrides,
+  };
+}
+
+describe('automationTaskAgentService', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('guarantees zero leakage of independent automation task agents into user-visible team lists', () => {
+    const autoProjectHidden = makeProject({ hidden: true, automationTaskAgent: true });
+    const autoProjectUnflaggedHidden = makeProject({ hidden: false, automationTaskAgent: true });
+    const normalTeamProject = makeProject({
+      id: 'team-1',
+      hidden: false,
+      automationTaskAgent: undefined,
+    });
+
+    expect(isAutomationTaskAgentProject(autoProjectHidden)).toBe(true);
+    expect(isProjectVisibleToUser(autoProjectHidden)).toBe(false);
+    expect(isProjectVisibleToUser(autoProjectUnflaggedHidden)).toBe(false);
+    expect(isProjectVisibleToUser(normalTeamProject)).toBe(true);
+  });
+
+  it('filters TaskCenter strictly to independent automation tasks and excludes legacy team tasks', () => {
+    const projects = [
+      makeProject({ id: 'proj-auto-1', automationTaskAgent: true, hidden: true }),
+      makeProject({ id: 'team-1', path: '/work/team-1', automationTaskAgent: undefined, hidden: false }),
+    ];
+    const independent = makeTask({ id: 't-auto', workspaceId: 'proj-auto-1' });
+    const legacyTeamTask = makeTask({
+      id: 't-legacy',
+      workspaceId: 'team-1',
+      workspacePath: '/work/team-1',
+    });
+    const managedTask = makeTask({
+      id: 't-managed',
+      workspaceId: 'proj-auto-1',
+      managedKind: 'memory_gardener',
+    });
+
+    expect(isIndependentAutomationTask(independent, projects)).toBe(true);
+    expect(isIndependentAutomationTask(legacyTeamTask, projects)).toBe(false);
+    expect(isIndependentAutomationTask(managedTask, projects)).toBe(false);
+  });
+
+  it('resolves global default and real provider model options', () => {
+    const { globalDefault, options } = resolveAutomationModelOptions({
+      providers: baseProviders,
+      apiKeys,
+      config: baseConfig,
+    });
+
+    expect(globalDefault.providerId).toBe('deepseek');
+    expect(globalDefault.model).toBe('deepseek-chat');
+    expect(options[0]?.value).toBe(GLOBAL_DEFAULT_MODEL_VALUE);
+    expect(options[0]?.label).toContain('DeepSeek Chat');
+    expect(options.some((o) => o.value === 'anthropic::claude-sonnet-4-5')).toBe(true);
+  });
+
+  it('builds and parses all four schedule modes cleanly', () => {
+    const daily = buildAutomationSchedulePayload({
+      kind: 'daily',
+      dailyTime: '08:30',
+      intervalMinutes: 30,
+      conditionCommand: '',
+      onceAt: '',
+    });
+    expect(daily.executionMode).toBe('recurring');
+    expect(daily.cronExpression).toBe('30 8 * * *');
+    expect(formatAutomationScheduleLabel({ ...makeTask(), ...daily })).toBe('每天 08:30');
+
+    const interval = buildAutomationSchedulePayload({
+      kind: 'interval',
+      dailyTime: '09:00',
+      intervalMinutes: 15,
+      conditionCommand: '',
+      onceAt: '',
+    });
+    expect(interval.intervalMinutes).toBe(15);
+    expect(formatAutomationScheduleLabel({ ...makeTask(), cronExpression: undefined, ...interval })).toBe('每 15 分钟');
+
+    const condition = buildAutomationSchedulePayload({
+      kind: 'condition',
+      dailyTime: '09:00',
+      intervalMinutes: 10,
+      conditionCommand: 'node check.mjs --strict',
+      onceAt: '',
+    });
+    expect(condition.trigger?.detector.type).toBe('command');
+    expect(parseTaskScheduleForEditor({ ...makeTask(), ...condition }).conditionCommand).toBe(
+      'node check.mjs --strict',
+    );
+
+    const once = buildAutomationSchedulePayload({
+      kind: 'once',
+      dailyTime: '09:00',
+      intervalMinutes: 30,
+      conditionCommand: '',
+      onceAt: '',
+    });
+    expect(once.executionMode).toBe('once');
+  });
+
+  it('creates an isolated automation task agent, session, and Task with explicit model propagation', async () => {
+    const addProject = vi.fn(async (path: string) =>
+      makeProject({ id: 'proj-new', path, hidden: false, automationTaskAgent: undefined }),
+    );
+    const patchProject = vi.fn(async () => undefined);
+    mocks.createSession.mockResolvedValue({
+      id: 'sess-new',
+      agentDir: '/isolated/task-new',
+      title: '竞品监控',
+      createdAt: '2026-12-12T00:00:00Z',
+      lastActiveAt: '2026-12-12T00:00:00Z',
+    });
+    mocks.updateSession.mockResolvedValue(null);
+    mocks.taskCreateDirect.mockResolvedValue(
+      makeTask({
+        id: 'task-new',
+        name: '竞品监控',
+        workspaceId: 'proj-new',
+        workspacePath: '/isolated/task-new',
+        providerId: 'anthropic',
+        model: 'claude-sonnet-4-5',
+        preselectedSessionId: 'sess-new',
+      }),
+    );
+
+    const result = await createIndependentAutomationTask(
+      {
+        name: '竞品监控',
+        instructions: '每天抓取竞品更新并总结',
+        modelValue: buildModelSelectionValue('anthropic', 'claude-sonnet-4-5'),
+        schedule: {
+          kind: 'daily',
+          dailyTime: '09:00',
+          intervalMinutes: 30,
+          conditionCommand: '',
+          onceAt: '',
+        },
+      },
+      {
+        config: baseConfig,
+        providers: baseProviders,
+        apiKeys,
+        addProject,
+        patchProject,
+        createWorkspaceDir: async () => '/isolated/task-new',
+      },
+    );
+
+    expect(patchProject).toHaveBeenCalledWith('proj-new', {
+      displayName: '竞品监控',
+      hidden: true,
+      automationTaskAgent: true,
+      providerId: 'anthropic',
+      model: 'claude-sonnet-4-5',
+    });
+    expect(mocks.createSession).toHaveBeenCalledWith(
+      '/isolated/task-new',
+      undefined,
+      expect.objectContaining({
+        providerId: 'anthropic',
+        model: 'claude-sonnet-4-5',
+        seedMaxPermission: true,
+      }),
+    );
+    expect(mocks.taskCreateDirect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: '竞品监控',
+        workspaceId: 'proj-new',
+        workspacePath: '/isolated/task-new',
+        runMode: 'single-session',
+        preselectedSessionId: 'sess-new',
+        providerId: 'anthropic',
+        model: 'claude-sonnet-4-5',
+      }),
+    );
+    expect(mocks.taskRun).not.toHaveBeenCalled();
+    expect(result.task.id).toBe('task-new');
+  });
+
+  it('auto-creates and binds a real session when a task has no sessionId (never falls back to workspaceId)', async () => {
+    mocks.createSession.mockResolvedValue({
+      id: 'sess-created-real',
+      agentDir: '/home/.agenteam/automation-agents/task-1',
+      title: '每日简报',
+      createdAt: '2026-12-12T00:00:00Z',
+      lastActiveAt: '2026-12-12T00:00:00Z',
+    });
+    mocks.updateSession.mockResolvedValue(null);
+    mocks.taskAppendSession.mockResolvedValue(makeTask());
+    mocks.taskUpdate.mockResolvedValue(makeTask({ preselectedSessionId: 'sess-created-real' }));
+
+    const ensured = await ensureAutomationTaskSession({
+      task: makeTask({ preselectedSessionId: undefined, sessionIds: [] }),
+      project: makeProject(),
+      providers: baseProviders,
+      config: baseConfig,
+      apiKeys,
+    });
+
+    expect(ensured.created).toBe(true);
+    expect(ensured.sessionId).toBe('sess-created-real');
+    expect(ensured.sessionId).not.toBe('proj-auto-1');
+    expect(mocks.taskAppendSession).toHaveBeenCalledWith('task-1', 'sess-created-real');
+    expect(mocks.taskUpdate).toHaveBeenCalledWith({
+      id: 'task-1',
+      runMode: 'single-session',
+      preselectedSessionId: 'sess-created-real',
+    });
+  });
+
+  it('propagates inline model changes to Task, Project, and live Session', async () => {
+    const patchProject = vi.fn(async () => undefined);
+    mocks.taskUpdate.mockResolvedValue(
+      makeTask({ providerId: 'anthropic', model: 'claude-sonnet-4-5' }),
+    );
+    mocks.updateSession.mockResolvedValue(null);
+
+    await updateAutomationTaskModel({
+      task: makeTask(),
+      project: makeProject(),
+      sessionId: 'sess-1',
+      owner: { type: 'tab', id: 'automation-task-task-1' },
+      modelValue: 'anthropic::claude-sonnet-4-5',
+      providers: baseProviders,
+      config: baseConfig,
+      apiKeys,
+      patchProject,
+    });
+
+    expect(mocks.taskUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'task-1',
+        providerId: 'anthropic',
+        model: 'claude-sonnet-4-5',
+        clearRuntimeOverride: true,
+      }),
+    );
+    expect(patchProject).toHaveBeenCalledWith('proj-auto-1', {
+      providerId: 'anthropic',
+      model: 'claude-sonnet-4-5',
+    });
+    expect(mocks.updateSession).toHaveBeenCalledWith(
+      'sess-1',
+      expect.objectContaining({
+        providerId: 'anthropic',
+        model: 'claude-sonnet-4-5',
+      }),
+      { type: 'tab', id: 'automation-task-task-1' },
+    );
+  });
+
+  it('maps status buckets accurately for running, scheduled, and paused tasks', () => {
+    expect(resolveAutomationTaskStatusBucket({ status: 'running' })).toBe('running');
+    expect(resolveAutomationTaskStatusBucket({ status: 'todo', executionState: 'checking' })).toBe('running');
+    expect(resolveAutomationTaskStatusBucket({ status: 'todo' })).toBe('scheduled');
+    expect(resolveAutomationTaskStatusBucket({ status: 'stopped' })).toBe('paused');
+  });
+
+  it('auto-recreates and rebinds a fresh session when persisted sessionId is stale/deleted (P2-3)', async () => {
+    mocks.getSessionDetails.mockResolvedValueOnce(null);
+    mocks.createSession.mockResolvedValueOnce({
+      id: 'sess-rebuilt',
+      agentDir: '/home/.agenteam/automation-agents/task-1',
+      title: '每日简报',
+      createdAt: '2026-12-12T00:00:00Z',
+      lastActiveAt: '2026-12-12T00:00:00Z',
+    });
+    mocks.updateSession.mockResolvedValueOnce(null);
+    mocks.taskAppendSession.mockResolvedValueOnce(makeTask());
+    mocks.taskUpdate.mockResolvedValueOnce(makeTask({ preselectedSessionId: 'sess-rebuilt' }));
+
+    const ensured = await ensureAutomationTaskSession({
+      task: makeTask({ preselectedSessionId: 'sess-stale-deleted', sessionIds: ['sess-stale-deleted'] }),
+      project: makeProject(),
+      providers: baseProviders,
+      config: baseConfig,
+      apiKeys,
+    });
+
+    expect(mocks.getSessionDetails).toHaveBeenCalledWith('sess-stale-deleted');
+    expect(ensured.created).toBe(true);
+    expect(ensured.sessionId).toBe('sess-rebuilt');
+    expect(mocks.taskUpdate).toHaveBeenCalledWith({
+      id: 'task-1',
+      runMode: 'single-session',
+      preselectedSessionId: 'sess-rebuilt',
+    });
+  });
+
+  it('deletes task, sessions, and hidden automationTaskAgent project without touching regular team projects (P1-3)', async () => {
+    const removeProject = vi.fn(async () => undefined);
+
+    await deleteAutomationTaskAgent({
+      task: makeTask({ id: 'task-1', preselectedSessionId: 'sess-1', sessionIds: ['sess-1', 'sess-2'] }),
+      project: makeProject({ id: 'proj-auto-1', automationTaskAgent: true, hidden: true }),
+      sessionId: 'sess-1',
+      tabId: 'automation-task-task-1',
+      removeProject,
+    });
+
+    expect(mocks.taskDelete).toHaveBeenCalledWith('task-1');
+    expect(mocks.releaseSessionSidecar).toHaveBeenCalledWith('sess-1', 'tab', 'automation-task-task-1');
+    expect(mocks.deleteSession).toHaveBeenCalledWith('sess-1', ['automation-task-task-1']);
+    expect(mocks.deleteSession).toHaveBeenCalledWith('sess-2', ['automation-task-task-1']);
+    expect(removeProject).toHaveBeenCalledWith('proj-auto-1');
+
+    // Safety guard: NEVER remove a regular non-automation team project.
+    removeProject.mockClear();
+    await deleteAutomationTaskAgent({
+      task: makeTask({ id: 'task-regular' }),
+      project: makeProject({ id: 'team-regular', automationTaskAgent: undefined, hidden: false }),
+      removeProject,
+    });
+    expect(removeProject).not.toHaveBeenCalled();
+  });
+});

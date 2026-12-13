@@ -1448,7 +1448,11 @@ pub(super) fn configured_channel_status_from_state(
         return None;
     }
     let status = if should_report_missing_configured_channel(agent_cfg, channel_cfg) {
-        missing_configured_channel_status(&health_state.status)
+        if config_store::is_persisted_terminal_error(&health_state) {
+            types::ImStatus::Error
+        } else {
+            missing_configured_channel_status(&types::ImStatus::Connecting)
+        }
     } else {
         types::ImStatus::Stopped
     };

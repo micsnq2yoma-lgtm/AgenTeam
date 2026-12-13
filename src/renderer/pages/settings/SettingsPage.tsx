@@ -5104,6 +5104,46 @@ export default function Settings({
                       .catch(() => toast.error(tSettings('general.saveFailedRetry')));
                   }}
                 />
+                {/* Floating ATM Assistant toggle */}
+                <div className="mt-4 flex items-center justify-between border-t border-[var(--line-subtle)] pt-4">
+                  <div className="flex-1 pr-4">
+                    <p className="text-sm font-medium text-[var(--ink)]">
+                      {tSettings('general.showFloatingAssistantTitle')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={config.showFloatingAssistant !== false}
+                    aria-label={tSettings('general.showFloatingAssistantTitle')}
+                    onClick={async () => {
+                      const next = config.showFloatingAssistant === false;
+                      try {
+                        await updateConfig({ showFloatingAssistant: next });
+                        toast.success(
+                          next
+                            ? tSettings('general.showFloatingAssistantEnabled')
+                            : tSettings('general.showFloatingAssistantDisabled'),
+                        );
+                      } catch {
+                        toast.error(tSettings('general.saveFailedRetry'));
+                      }
+                    }}
+                    className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
+                      config.showFloatingAssistant !== false
+                        ? 'bg-[var(--accent)]'
+                        : 'bg-[var(--line-strong)]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
+                        config.showFloatingAssistant !== false
+                          ? 'translate-x-5'
+                          : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
 
               {/* Startup Settings */}

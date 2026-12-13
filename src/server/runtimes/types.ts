@@ -84,6 +84,8 @@ export interface SessionStartOptions {
   initialTurn?: RuntimeInitialTurn;
   systemPromptAppend?: string;
   model?: string;
+  /** True when `model` was auto-resolved from team/global/catalog fallbacks rather than explicitly selected by the user. */
+  modelIsFallback?: boolean;
   /** Product-owned DSH birth selection; credentials remain Host-owned. */
   providerRoute?: ProviderRoute;
   permissionMode?: string;

@@ -113,6 +113,8 @@ describe('sessionVisibility', () => {
     expect(isSessionVisible(archivedEmployee, policy)).toBe(false);
     expect(isSessionVisible(maintenanceGardener, policy)).toBe(false);
     expect(isSessionVisible(maintenanceMolt, policy)).toBe(false);
+    expect(isSessionVisible({ id: 'atm-assistant', sessionKind: 'assistant' }, policy)).toBe(false);
+    expect(isSessionVisible({ id: 'hidden-sess', hidden: true }, policy)).toBe(false);
   });
 
   it('includes all automation sessions while still hiding system maintenance and archived employee sessions when showAutomationSessions is true', () => {

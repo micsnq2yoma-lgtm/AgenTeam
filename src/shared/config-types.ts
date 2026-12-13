@@ -699,6 +699,8 @@ export interface Project {
   systemPresetId?: SystemPresetWorkspaceId;
   /** Soft-delete flag. Hidden projects remain persisted but are excluded from user-facing lists. */
   hidden?: boolean;
+  /** Independent automation task agent workspace: isolated from teams, sidebar, and meeting rosters. */
+  automationTaskAgent?: boolean;
   /** ISO timestamp for soft deletion. Diagnostic/future restore metadata only. */
   hiddenAt?: string;
   /** ISO timestamp for user-facing archive. Archived workspaces stay restorable. */
@@ -776,10 +778,16 @@ export function isSystemPresetProject(
   return project?.workspaceType === 'system-preset' && !!project.systemPresetId;
 }
 
-export function isProjectVisibleToUser(
-  project: Pick<Project, 'internal' | 'hidden'> | null | undefined,
+export function isAutomationTaskAgentProject(
+  project: Pick<Project, 'automationTaskAgent'> | null | undefined,
 ): boolean {
-  return !!project && project.internal !== true && project.hidden !== true;
+  return project?.automationTaskAgent === true;
+}
+
+export function isProjectVisibleToUser(
+  project: Pick<Project, 'internal' | 'hidden' | 'automationTaskAgent'> | null | undefined,
+): boolean {
+  return !!project && project.internal !== true && project.hidden !== true && project.automationTaskAgent !== true;
 }
 
 /** Archive invalidates exposure at the durable Project owner, including offline intervals. */
@@ -1142,6 +1150,8 @@ export interface AppConfig {
    *  Rust reads it (`task::notification::push_back_enabled`) and never writes it, so this
    *  is an ordinary preference written through the normal config merge. */
   taskResultPushBack?: boolean;
+  /** Whether the global floating ATM Assistant launcher is visible. Missing means on (`true`). */
+  showFloatingAssistant?: boolean;
   /** Desired sources for the next recording. Missing means first-use
    * confirmation is still required; actual sources remain Rust preflight truth. */
   recordingSourceSelection?: {
@@ -3060,6 +3070,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   minimizeToTray: true, // 默认开启最小化到托盘
   forceWakeLock: false, // 默认关闭常开阻睡（智能模式仍在跑，覆盖 AI 工作期间）
   taskResultPushBack: true, // 默认开启：桌面聊天里创建的任务完成后回到该聊天汇报
+  showFloatingAssistant: true, // 默认开启：全局悬浮 ATM 助理入口
   chatQueueResponseMode: 'realtime',
   showDevTools: false,
   showChatHistoryEntry: false,

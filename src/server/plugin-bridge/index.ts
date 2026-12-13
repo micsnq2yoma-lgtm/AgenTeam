@@ -60,8 +60,10 @@ import { join as pathJoin } from 'node:path';
 import { parseArgs } from 'util';
 import { startPluginBridgeHostServer } from './host-mode';
 import {
+  buildPluginLoadHookResult,
+  isTypeScriptModuleUrl,
   resolvePluginTypeScriptSpecifier,
-  transpilePluginTypeScript,
+  stripUrlSearchAndHash,
 } from './ts-loader-hooks';
 
 // C1 shared plugin host mode: runs one OS Node process per OpenClaw pluginId,
@@ -161,22 +163,23 @@ registerHooks({
     }
   },
   load(url, context, next) {
-    if (!url.startsWith('file://') || !(/\.[cm]?[jt]s$/.test(url)) || !PLUGIN_PATH_RE.test(url)) {
+    const cleanUrl = stripUrlSearchAndHash(url);
+    if (!cleanUrl.startsWith('file://') || !(/\.[cm]?[jt]s$/i.test(cleanUrl)) || !PLUGIN_PATH_RE.test(cleanUrl)) {
       return next(url, context);
     }
     let src: string;
     try {
-      src = readFileSync(fileURLToPath(url), 'utf8');
+      src = readFileSync(fileURLToPath(cleanUrl), 'utf8');
     } catch {
       return next(url, context);
     }
     const isWeixinProcessMessage =
-      url.endsWith('/@tencent-weixin/openclaw-weixin/src/messaging/process-message.ts') ||
-      url.endsWith('/@tencent-weixin/openclaw-weixin/dist/src/messaging/process-message.js');
+      cleanUrl.endsWith('/@tencent-weixin/openclaw-weixin/src/messaging/process-message.ts') ||
+      cleanUrl.endsWith('/@tencent-weixin/openclaw-weixin/dist/src/messaging/process-message.js');
     const channelPatchKind = isWeixinProcessMessage ? 'weixin'
-      : url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/monitor.js') ? 'wecom'
-      : url.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/dispatch-builders.js') ? 'lark'
-      : url.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/dispatch.js') ? 'larkDispatch' : null;
+      : cleanUrl.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/monitor.js') ? 'wecom'
+      : cleanUrl.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/dispatch-builders.js') ? 'lark'
+      : cleanUrl.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/dispatch.js') ? 'larkDispatch' : null;
     const channelPatched = channelPatchKind ? patchChannelLifecycleSource(src, channelPatchKind) : null;
     if (channelPatchKind && !channelPatched) {
       console.warn(`[plugin-bridge] ${channelPatchKind} context/delivery patch target not found; loading upstream code`);
@@ -188,29 +191,28 @@ registerHooks({
       else console.warn('[plugin-bridge] weixin inbound-media-pending patch target not found; coalescer relies on base window');
     }
     if (channelCombined) {
-      const original = next(url, context);
-      return { ...original, source: url.endsWith('.ts') ? transpilePluginTypeScript(channelCombined, url) : channelCombined, shortCircuit: true };
+      return buildPluginLoadHookResult(cleanUrl, channelCombined, context, next);
     }
-    const wecomCliKind = url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/cli/argv.js') ? 'argv'
-      : url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/cli/tool.js') ? 'tool' : null;
+    const wecomCliKind = cleanUrl.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/cli/argv.js') ? 'argv'
+      : cleanUrl.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/cli/tool.js') ? 'tool' : null;
     if (wecomCliKind) {
       const patched = patchWecomCliSource(src, wecomCliKind);
-      if (patched) return { ...next(url, context), source: patched, shortCircuit: true };
+      if (patched) return buildPluginLoadHookResult(cleanUrl, patched, context, next);
       console.warn(`[plugin-bridge] WeCom CLI ${wecomCliKind} patch target not found; loading upstream code`);
     }
-    if (url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/chat-queue.js')) {
+    if (cleanUrl.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/chat-queue.js')) {
       const patched = patchWecomChatQueueSource(src);
       if (patched) {
         console.log('[plugin-bridge] WeCom admission patch applied; input admission is independent of reply completion');
-        return { ...next(url, context), source: patched, shortCircuit: true };
+        return buildPluginLoadHookResult(cleanUrl, patched, context, next);
       }
       console.warn('[plugin-bridge] WeCom admission patch target not found; retaining upstream queue; subsequent input waits for reply completion');
     }
     const isWeixinMonitor =
-      url.endsWith('/@tencent-weixin/openclaw-weixin/src/monitor/monitor.ts') ||
-      url.endsWith('/@tencent-weixin/openclaw-weixin/dist/src/monitor/monitor.js');
+      cleanUrl.endsWith('/@tencent-weixin/openclaw-weixin/src/monitor/monitor.ts') ||
+      cleanUrl.endsWith('/@tencent-weixin/openclaw-weixin/dist/src/monitor/monitor.js');
     const admissionKind = isWeixinMonitor ? 'weixin'
-      : url.endsWith('/@sliverp/qqbot/src/gateway.ts') ? 'qq' : null;
+      : cleanUrl.endsWith('/@sliverp/qqbot/src/gateway.ts') ? 'qq' : null;
     if (admissionKind) {
       let combined = patchImMonitorAdmissionSource(src, admissionKind);
       if (!combined) {
@@ -227,10 +229,10 @@ registerHooks({
         else console.warn('[plugin-bridge] qq inbound-media-pending patch target not found; coalescer relies on base window');
       }
       if (combined) {
-        return { ...next(url, context), source: url.endsWith('.ts') ? transpilePluginTypeScript(combined, url) : combined, shortCircuit: true };
+        return buildPluginLoadHookResult(cleanUrl, combined, context, next);
       }
     }
-    const isLarkEnrich = url.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/enrich.js');
+    const isLarkEnrich = cleanUrl.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/enrich.js');
     const larkEnrichPatched = isLarkEnrich ? patchInboundMediaPendingSource(src, 'larkEnrich') : null;
     if (isLarkEnrich && !larkEnrichPatched) {
       console.warn('[plugin-bridge] larkEnrich inbound-media-pending patch target not found; coalescer relies on base window');
@@ -244,18 +246,14 @@ registerHooks({
     const needsCjsImportMetaPatch = hasImportMeta && hasCjsExports;
     const needsLarkBufferPatch = LARK_BUFFER_STREAM_RE.test(src);
     LARK_BUFFER_STREAM_RE.lastIndex = 0; // reset between calls (regex has /g flag)
-    const isLarkChatQueue = LARK_CHAT_QUEUE_PATH_RE.test(fileURLToPath(url));
+    const isLarkChatQueue = LARK_CHAT_QUEUE_PATH_RE.test(fileURLToPath(cleanUrl));
     const larkChatQueuePatched = isLarkChatQueue ? patchLarkChatQueueSource(src) : null;
     if (isLarkChatQueue && !larkChatQueuePatched) {
       console.warn('[plugin-bridge] Lark admission patch target not found; retaining upstream queue');
     }
     if (!needsCjsImportMetaPatch && !needsLarkBufferPatch && !larkChatQueuePatched && !larkEnrichPatched) {
-      if (/\.[cm]?ts$/.test(url)) {
-        return {
-          format: 'module',
-          source: transpilePluginTypeScript(src, url),
-          shortCircuit: true,
-        };
+      if (isTypeScriptModuleUrl(cleanUrl)) {
+        return buildPluginLoadHookResult(cleanUrl, src, context, next);
       }
       return next(url, context);
     }
@@ -1435,8 +1433,11 @@ const server = honoServe({
           console.error('[plugin-bridge] Error stopping plugin gateway:', err);
         }
       }
-      // Graceful shutdown
-      setTimeout(() => process.exit(0), 500);
+      // Graceful shutdown: close listener immediately so restarts never collide
+      setTimeout(() => {
+        try { server.close(); } catch { /* ignore */ }
+        process.exit(0);
+      }, 250);
       return Response.json({ ok: true });
     }
 

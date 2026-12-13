@@ -93,5 +93,25 @@ describe('C1 shared plugin-bridge host mode', () => {
     expect(del1).toEqual({ ok: true, botId: 'wx-bot-1', removed: true, remainingBots: 1 });
     expect(terminated).toEqual(['wx-bot-1']);
     expect(host.activeBotIds()).toEqual(['wx-bot-2']);
+
+    // Restarting bot 1 on a fresh port must cleanly spawn a replacement worker.
+    const r1Restart = await fetch(`${baseUrl}/host/bots`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        botId: 'wx-bot-1',
+        port: 41003,
+        rustPort: 31000,
+        pluginDir: '/tmp/openclaw-plugins/openclaw-weixin',
+        configJson: '{"accountId":"wx-1"}',
+        stateDir: '/tmp/agents/a1/openclaw-state',
+        configPath: '/tmp/agents/a1/openclaw-state/openclaw.json',
+        oauthDir: '/tmp/agents/a1/openclaw-state/credentials',
+      }),
+    });
+    expect(r1Restart.status).toBe(200);
+    expect(launched).toHaveLength(3);
+    expect(launched[2].port).toBe(41003);
+    expect(host.activeBotIds().sort()).toEqual(['wx-bot-1', 'wx-bot-2']);
   });
 });
