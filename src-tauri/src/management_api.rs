@@ -7275,10 +7275,10 @@ mod tests {
         assert!(!should_skip_desktop_user_mirror(false, "assistant"));
     }
 
-    async fn spawn_test_management_router() -> (u16, tokio::task::JoinHandle<()>) {
+    async fn spawn_test_management_router() -> (u16, tauri::async_runtime::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let handle = tokio::spawn(async move {
+        let handle = tauri::async_runtime::spawn(async move {
             let _ = axum::serve(listener, build_management_router()).await;
         });
         (port, handle)
