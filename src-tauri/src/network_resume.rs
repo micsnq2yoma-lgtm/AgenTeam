@@ -346,8 +346,7 @@ async fn reconcile_stale_transcripts_after_restart(
         }
     };
 
-    let client = match reqwest::Client::builder()
-        .no_proxy()
+    let client = match crate::local_http::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
     {
