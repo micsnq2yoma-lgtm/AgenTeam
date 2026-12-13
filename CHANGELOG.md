@@ -37,6 +37,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.12] - 2026-12-13
+
+### Added
+
+- **悬浮 ATM 助理升级**：全局悬浮 AI 助理升级为可拖拽的面板内 ATM Assistant（PR `#237`）。
+- **独立自动化任务智能体**：任务中心新增独立自动化任务智能体、卡片墙视图与弹窗对话，并优化窄栏徽章与 Detector 头部布局（PR `#226`）。
+- **高密度智能体名册与推理强度**：支持团队默认设置与单个智能体模型覆盖的推理强度（reasoning effort）配置与行内快改（PR `#230`）。
+- **团队灵魂一键更新默认提示词**：支持自动检测模板差异并通过确认弹窗一键同步默认提示词（PR `#231`）。
+- **顾问团队三轮双盲圆桌模板**：内置「顾问团队」模板默认嵌入三轮双盲圆桌协作流程（PR `#224`）。
+- **macOS 独立构建与发布基建**：落地 `ISS-017` Phase 0A–1 基础设施，包括 macOS 独立配置与更新 Feed、拆分 entitlements、路径过滤 `macos-26` CI 门禁、安全凭据存储及 `release.yml` 独立 macOS ARM64 渠道（PR `#218`、`#219`、`#222`、`#239`）。
+
+### Fixed
+
+- **冷历史只读标签页防误踢回首页**：豁免冷历史 `coldReadOnly` 标签页在后台会话完成时被 `session:sidecar-terminal` 与 `reconcile` 误重置回「新对话」首页（PR `#243`）。
+- **冷历史预览、屏闪与模型选择器**：冷历史预览立即消除启动遮罩并延迟 Sidecar 能力拉取至建连后（PR `#223`）；消除流式输出屏闪与滚动跳回历史位置（PR `#229`）；解锁冷历史模型选择器并修复外部 Runtime 默认模型解析（PR `#236`）。
+- **微信 / IM 桥稳定性**：短路 `node_modules/*.ts` 误加载并清晰上报网关健康检查失败（PR `#234`）。
+- **`employees.json` 防洗库与跨 Runtime 权限继承**：防止 serde 异常导致 `employees.json` 数据清空，净化跨 Runtime 权限继承（PR `#241`）；修复跨 Runtime 续跑时的智能体重绑与切换提示文案（PR `#233`）。
+- **egress 重启本地员工续跑与残留 streaming 收敛**：启动时自动续跑本地 session-inbox 员工并收敛残留的 streaming 转录状态（PR `#242`）。
+- **Managed Codex Windows 打包修复**：隔离生成 Windows PowerShell 5.1 子进程时的 `PSModulePath`（PR `#220`）。
+- **会议室、行业简报、Skill 投影与侧栏 UI 打磨**：修复会议室 `providerEnv`、`@` 键盘导航、未闭合思考标签与自动滚动；支持重启已停止的行业简报主题并本地化任务错误（PR `#228`）；将 `claude-project` 私有投影接入 `builtin` 与 `claude-code` Runtime；像素级对齐侧栏团队负责人状态点/加载环/时间戳与卡片样式、修复悬停激活态与供应商卡片拉伸，统一「团队设置」文案（PR `#221`、`#225`、`#227`、`#232`、`#235`、`#238`）。
+
+---
+
 ## [0.8.0] - 2026-12-07
 
 ### Added
