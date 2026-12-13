@@ -22,6 +22,7 @@ export interface ListedSkillItem {
   systemOwned: boolean;
   required: boolean;
   enabled: boolean;
+  disableModelInvocation?: boolean;
 }
 
 export interface ListSkillsForApiParams {
@@ -110,7 +111,7 @@ export function listSkillsForApi(params: ListSkillsForApiParams): ListedSkillIte
           if (!existsSync(skillMdPath)) continue;
 
           const content = readFileSync(skillMdPath, 'utf-8');
-          const { name, description, author } = parseSkillFrontmatter(content);
+          const { name, description, author, disableModelInvocation } = parseSkillFrontmatter(content);
           const resolvedName = name?.trim() || folder.name;
           rawItems.push({
             name: resolvedName,
@@ -124,6 +125,7 @@ export function listSkillsForApi(params: ListSkillsForApiParams): ListedSkillIte
             systemOwned: false,
             required: false,
             enabled: params.projectCapabilityEnabled.get(folder.name) === true,
+            ...(disableModelInvocation !== undefined ? { disableModelInvocation } : {}),
           });
         }
       } catch (scanError) {
@@ -147,6 +149,7 @@ export function listSkillsForApi(params: ListSkillsForApiParams): ListedSkillIte
         systemOwned: params.isSystemSkill(entry.folderName),
         required: entry.required || isRequiredSystemSkill(entry.folderName),
         enabled: entry.enabledForProjection,
+        disableModelInvocation: entry.disableModelInvocation,
       });
     }
   }

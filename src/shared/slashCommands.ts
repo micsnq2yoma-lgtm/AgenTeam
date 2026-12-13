@@ -271,12 +271,29 @@ export function parseYamlFrontmatter(content: string): { description?: string; a
  *   author: author-name
  * ---
  */
-export function parseSkillFrontmatter(content: string): { name?: string; description?: string; author?: string } {
+function extractDisableModelInvocation(parsed: Record<string, unknown>): boolean | undefined {
+    // Standard kebab-case takes deterministic precedence over camelCase alias.
+    if (typeof parsed['disable-model-invocation'] === 'boolean') {
+        return parsed['disable-model-invocation'];
+    }
+    if (typeof parsed.disableModelInvocation === 'boolean') {
+        return parsed.disableModelInvocation;
+    }
+    return undefined;
+}
+
+export function parseSkillFrontmatter(content: string): {
+    name?: string;
+    description?: string;
+    author?: string;
+    disableModelInvocation?: boolean;
+} {
     try {
         const extracted = extractFrontmatter(content);
         let name: string | undefined;
         let description: string | undefined;
         let author: string | undefined;
+        let disableModelInvocation: boolean | undefined;
 
         if (extracted) {
             const parsed = loadFrontmatterObject(extracted.frontmatterStr, 'Failed to parse skill frontmatter:');
@@ -284,6 +301,7 @@ export function parseSkillFrontmatter(content: string): { name?: string; descrip
                 name = typeof parsed.name === 'string' ? parsed.name : undefined;
                 description = typeof parsed.description === 'string' ? parsed.description : undefined;
                 author = extractAuthor(parsed);
+                disableModelInvocation = extractDisableModelInvocation(parsed);
             }
         }
 
@@ -296,7 +314,12 @@ export function parseSkillFrontmatter(content: string): { name?: string; descrip
             }
         }
 
-        return { name, description, author };
+        return {
+            name,
+            description,
+            author,
+            ...(disableModelInvocation !== undefined ? { disableModelInvocation } : {}),
+        };
     } catch (e) {
         console.warn('Failed to parse skill frontmatter:', e);
         return {};
@@ -342,8 +365,9 @@ export function parseFullSkillContent(content: string): {
         if (metadata) frontmatter.metadata = metadata;
         const author = extractAuthor(parsed);
         if (author) frontmatter.author = author;
-        if (typeof parsed['disable-model-invocation'] === 'boolean') {
-            frontmatter['disable-model-invocation'] = parsed['disable-model-invocation'];
+        const disableModelInvocation = extractDisableModelInvocation(parsed);
+        if (disableModelInvocation !== undefined) {
+            frontmatter['disable-model-invocation'] = disableModelInvocation;
         }
         if (typeof parsed['user-invocable'] === 'boolean') {
             frontmatter['user-invocable'] = parsed['user-invocable'];

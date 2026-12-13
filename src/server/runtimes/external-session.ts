@@ -288,6 +288,7 @@ import type {
   ManagedCodexExtensionSnapshot,
   ManagedCodexExtensionUpdateResult,
 } from './managed-codex/extensions/contracts';
+import { expandManualSkillInvocation } from './product-extensions/compiler';
 import { attachProductHostTools } from './product-extensions/host-dispatcher';
 import {
   getManagedCodexDesiredSnapshot,
@@ -4522,11 +4523,13 @@ async function _doStartExternalSession(options: {
     buildCurrentExternalSkillAdmission(options.workspacePath);
   const antigravitySkillIndex =
     runtimeType === 'antigravity'
-      ? externalSkillAdmission.globalSkillInventory.projectableEntries.map((entry) => ({
-          name: entry.name,
-          description: entry.description,
-          skillMdPath: join(externalSkillAdmission.globalSkillInventory.rootPath, entry.folderName, 'SKILL.md'),
-        }))
+      ? externalSkillAdmission.globalSkillInventory.projectableEntries
+          .filter((entry) => !entry.disableModelInvocation)
+          .map((entry) => ({
+            name: entry.name,
+            description: entry.description,
+            skillMdPath: join(externalSkillAdmission.globalSkillInventory.rootPath, entry.folderName, 'SKILL.md'),
+          }))
       : undefined;
 
   // Cross-runtime workspace protocol (ISS-005 layered soul + Phase 3 dual-dir isolation):
@@ -5796,6 +5799,19 @@ async function dispatchExternalMessageOperation(
         queued: false,
         error: error instanceof Error ? error.message : String(error),
       };
+    }
+  } else if (getCurrentRuntimeType() === 'antigravity') {
+    const manualSkills = skillAdmission.globalSkillInventory.projectableEntries
+      .filter((entry) => entry.disableModelInvocation)
+      .map((entry) => ({
+        name: entry.name,
+        sourceLocalId: entry.folderName,
+        path: entry.skillPath,
+        content: entry.content,
+      }));
+    const expanded = expandManualSkillInvocation(text, manualSkills);
+    if (expanded) {
+      runtimeText = expanded.runtimeText;
     }
   }
 

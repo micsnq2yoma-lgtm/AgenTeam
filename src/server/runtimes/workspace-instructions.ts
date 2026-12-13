@@ -553,6 +553,7 @@ export interface AntigravitySkillIndexEntry {
   name: string;
   description?: string;
   skillMdPath: string;
+  disableModelInvocation?: boolean;
 }
 
 /**
@@ -563,7 +564,10 @@ export function formatAntigravitySkillsIndex(
   skills: readonly AntigravitySkillIndexEntry[],
 ): string {
   const entries = skills.filter(
-    (skill) => skill.name.trim().length > 0 && skill.skillMdPath.trim().length > 0,
+    (skill) =>
+      skill.disableModelInvocation !== true
+      && skill.name.trim().length > 0
+      && skill.skillMdPath.trim().length > 0,
   );
   if (entries.length === 0) return '';
   const lines = entries.map((skill) => {

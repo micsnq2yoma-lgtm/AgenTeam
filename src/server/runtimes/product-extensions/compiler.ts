@@ -309,6 +309,7 @@ function readSkillFolder(
       scope,
       sourceId,
       sourceLocalId: fallbackName,
+      disableModelInvocation: parsed.frontmatter['disable-model-invocation'] === true,
     };
   } catch {
     reports.push(component('skills', 'failed', 'skill_read_failed', `${sourceId}:${fallbackName}`));
@@ -371,16 +372,21 @@ function compileInventorySkill(
     ));
     return null;
   }
+  const effectiveFrontmatter =
+    entry.disableModelInvocation !== entry.frontmatterDisableModelInvocation
+      ? { ...parsed.frontmatter, 'disable-model-invocation': entry.disableModelInvocation }
+      : parsed.frontmatter;
   reports.push(component('skills', 'applied', 'skill_compiled', `global:${name}`));
   return {
     name,
     description,
-    frontmatter: parsed.frontmatter,
+    frontmatter: effectiveFrontmatter,
     contentSha256: createHash('sha256').update(entry.content).digest('hex'),
     path: entry.skillPath,
     scope: 'user',
     sourceId: 'global',
     sourceLocalId: entry.folderName,
+    disableModelInvocation: entry.disableModelInvocation,
   };
 }
 
@@ -1185,27 +1191,90 @@ export function compileProductExtensionSnapshot(
   };
 }
 
+export interface ManualSkillInvocationCandidate {
+  name: string;
+  sourceLocalId?: string;
+  path: string;
+  content?: string;
+}
+
+/**
+ * Expand an explicit `/skill-name [args]` user message into the full SKILL.md
+ * instructions so manual-only (`disableModelInvocation`) skills remain fully
+ * invocable even when omitted from auto-discovery system prompt indexes.
+ */
+export function expandManualSkillInvocation(
+  rawText: string,
+  skills: readonly ManualSkillInvocationCandidate[],
+): { skillName: string; rawText: string; runtimeText: string } | null {
+  const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(rawText);
+  if (!match) return null;
+  const requested = match[1]!;
+  if (isReservedSlashCommandName(requested)) return null;
+  const skill = skills.find(
+    (candidate) => candidate.name === requested || candidate.sourceLocalId === requested,
+  );
+  if (!skill) return null;
+  let rawContent = skill.content;
+  if (rawContent === undefined) {
+    try {
+      rawContent = readFileSync(skill.path, 'utf8');
+    } catch {
+      return null;
+    }
+  }
+  const parsed = parseFullSkillContent(rawContent);
+  const body = parsed.body.trim();
+  if (!body) return null;
+  const args = match[2]?.trim() ?? '';
+  const hasArgumentsPlaceholder = body.includes('$ARGUMENTS');
+  const expanded = body.replaceAll('$ARGUMENTS', args);
+  const runtimeText = args && !hasArgumentsPlaceholder
+    ? `${expanded}\n\nArguments:\n${args}`
+    : expanded;
+  return {
+    skillName: skill.name,
+    rawText,
+    runtimeText,
+  };
+}
+
 export function compileProductCommand(
   rawText: string,
-  snapshot: Pick<ProductExtensionSnapshot, 'revision' | 'commands'>,
+  snapshot: Pick<ProductExtensionSnapshot, 'revision' | 'commands'> & {
+    skills?: readonly ProductSkillSpec[];
+  },
 ): ProductCommandExpansion | null {
   const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(rawText);
   if (!match) return null;
   const commandName = match[1]!;
   if (isReservedSlashCommandName(commandName)) return null;
   const command = snapshot.commands.find(candidate => candidate.name === commandName);
-  if (!command) return null;
-  const args = match[2]?.trim() ?? '';
-  const hasArgumentsPlaceholder = command.body.includes('$ARGUMENTS');
-  const expanded = command.body.replaceAll('$ARGUMENTS', args);
-  return {
-    commandName,
-    rawText,
-    runtimeText: args && !hasArgumentsPlaceholder
-      ? `${expanded}\n\nArguments:\n${args}`
-      : expanded,
-    revision: snapshot.revision,
-  };
+  if (command) {
+    const args = match[2]?.trim() ?? '';
+    const hasArgumentsPlaceholder = command.body.includes('$ARGUMENTS');
+    const expanded = command.body.replaceAll('$ARGUMENTS', args);
+    return {
+      commandName,
+      rawText,
+      runtimeText: args && !hasArgumentsPlaceholder
+        ? `${expanded}\n\nArguments:\n${args}`
+        : expanded,
+      revision: snapshot.revision,
+    };
+  }
+  if (snapshot.skills && snapshot.skills.length > 0) {
+    const expandedSkill = expandManualSkillInvocation(rawText, snapshot.skills);
+    if (expandedSkill) {
+      return {
+        commandName: expandedSkill.skillName,
+        rawText,
+        runtimeText: expandedSkill.runtimeText,
+        revision: snapshot.revision,
+      };
+    }
+  }
+  return null;
 }
 
 export interface UnifiedRuntimeProjectionResult {
@@ -1236,11 +1305,13 @@ export function compileUnifiedRuntimeProjection(
     mcpServers: snapshot.mcpServers,
   });
 
-  const antigravitySkills: AntigravitySkillIndexEntry[] = snapshot.skills.map((skill) => ({
-    name: skill.name,
-    description: skill.description,
-    skillMdPath: skill.path,
-  }));
+  const antigravitySkills: AntigravitySkillIndexEntry[] = snapshot.skills
+    .filter((skill) => !skill.disableModelInvocation)
+    .map((skill) => ({
+      name: skill.name,
+      description: skill.description,
+      skillMdPath: skill.path,
+    }));
 
   const antigravityAddDirs: string[] = [];
   if (projection.skillsDir) antigravityAddDirs.push(projection.skillsDir);

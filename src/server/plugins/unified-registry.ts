@@ -1,7 +1,13 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { McpServerDefinition } from '../../shared/config-types';
+import { parseSkillFrontmatter } from '../../shared/slashCommands';
 import { isRetiredSystemSkill } from '../../shared/systemSkills';
+import {
+  invalidateGlobalSkillInventoryCache,
+  readSkillDisableModelInvocationOverrides,
+} from '../global-skill-inventory';
 import {
   ABSORBED_OFFICIAL_MCP_IDS,
   ABSORBED_OFFICIAL_SKILL_NAMES,
@@ -51,6 +57,8 @@ export interface RegistrySkillRecord {
   teamSlug?: string;
   /** Hub catalog visibility parsed from SKILL.md (`public` = public official Skill). */
   visibility?: 'public' | 'team';
+  /** Effective manual-only invocation flag (`user override > frontmatter > false`). */
+  disableModelInvocation?: boolean;
 }
 
 export interface RegistryCliToolRecord {
@@ -107,11 +115,17 @@ function parseFrontmatterMetadata(skillMdPath: string): {
   isOrgPlugin?: boolean;
   teamSlug?: string;
   visibility?: 'public' | 'team';
+  disableModelInvocation?: boolean;
 } {
   try {
     const raw = readFileSync(skillMdPath, 'utf8');
+    const parsedHead = parseSkillFrontmatter(raw);
     const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-    if (!match) return {};
+    if (!match) {
+      return parsedHead.disableModelInvocation !== undefined
+        ? { disableModelInvocation: parsedHead.disableModelInvocation }
+        : {};
+    }
     const body = match[1];
     const nameMatch = body.match(/^name:\s*(.+)$/m);
     const displayNameMatch = body.match(/^(?:displayName|display_name):\s*(.+)$/m);
@@ -134,6 +148,9 @@ function parseFrontmatterMetadata(skillMdPath: string): {
       ...(isOrgPlugin ? { isOrgPlugin: true } : {}),
       ...(teamSlug ? { teamSlug } : {}),
       ...(hubVisibility ? { visibility: hubVisibility } : {}),
+      ...(parsedHead.disableModelInvocation !== undefined
+        ? { disableModelInvocation: parsedHead.disableModelInvocation }
+        : {}),
     };
   } catch {
     return {};
@@ -163,6 +180,7 @@ function scanSkillDirectory(
   scope: 'global' | 'project',
   disabledSet: ReadonlySet<string>,
   hubInstalledSet?: ReadonlySet<string>,
+  disableModelInvocationOverrides?: ReadonlyMap<string, boolean>,
 ): RegistrySkillRecord[] {
   if (!existsSync(rootDir)) return [];
   const results: RegistrySkillRecord[] = [];
@@ -184,6 +202,11 @@ function scanSkillDirectory(
         (Boolean(meta.isOrgPlugin) ||
           Boolean(hubInstalledSet?.has(canonical)) ||
           Boolean(hubInstalledSet?.has(entry.name)));
+      const overrideVal =
+        disableModelInvocationOverrides?.get(entry.name)
+        ?? disableModelInvocationOverrides?.get(canonical);
+      const effectiveDisableModelInvocation =
+        overrideVal !== undefined ? overrideVal : meta.disableModelInvocation === true;
       results.push({
         name: canonical,
         displayName: meta.displayName,
@@ -196,6 +219,7 @@ function scanSkillDirectory(
         ...(isOrgPlugin ? { isOrgPlugin: true } : {}),
         ...(meta.teamSlug ? { teamSlug: meta.teamSlug } : {}),
         ...(meta.visibility ? { visibility: meta.visibility } : {}),
+        disableModelInvocation: effectiveDisableModelInvocation,
       });
     }
   } catch {
@@ -472,6 +496,9 @@ export class UnifiedPluginRegistry {
         ...(skill.platforms ? { platforms: [...skill.platforms] } : {}),
         enabled: skill.enabled,
         effectiveEnabled,
+        ...(skill.disableModelInvocation !== undefined
+          ? { disableModelInvocation: skill.disableModelInvocation }
+          : {}),
         protected: false,
         projectOverrides: {
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
@@ -627,6 +654,9 @@ export function listLiveUnifiedPlugins(options?: {
   const adminConfig = loadAdminConfig();
   const disabledGlobalSkills = readDisabledGlobalSkills(agenteamDir);
   const disabledSet = new Set(disabledGlobalSkills);
+  const disableModelInvocationOverrides = readSkillDisableModelInvocationOverrides(
+    join(agenteamDir, 'skills'),
+  );
   const hubInstalledSkillNames = readHubInstalledSkillNames(agenteamDir);
   const hubInstalledSet = new Set(hubInstalledSkillNames);
 
@@ -635,12 +665,21 @@ export function listLiveUnifiedPlugins(options?: {
     'global',
     disabledSet,
     hubInstalledSet,
+    disableModelInvocationOverrides,
   );
   const projectSkills: RegistrySkillRecord[] = [];
   if (options?.workspacePath) {
     projectSkills.push(
-      ...scanSkillDirectory(join(options.workspacePath, '.claude', 'skills'), 'project', disabledSet),
-      ...scanSkillDirectory(join(options.workspacePath, '.agents', 'skills'), 'project', disabledSet),
+      ...scanSkillDirectory(
+        join(options.workspacePath, '.claude', 'skills'),
+        'project',
+        disabledSet,
+      ),
+      ...scanSkillDirectory(
+        join(options.workspacePath, '.agents', 'skills'),
+        'project',
+        disabledSet,
+      ),
     );
   }
 
@@ -659,8 +698,16 @@ export function listLiveUnifiedPlugins(options?: {
   }
   if (resolvedWorkspacePath && !options?.workspacePath) {
     projectSkills.push(
-      ...scanSkillDirectory(join(resolvedWorkspacePath, '.claude', 'skills'), 'project', disabledSet),
-      ...scanSkillDirectory(join(resolvedWorkspacePath, '.agents', 'skills'), 'project', disabledSet),
+      ...scanSkillDirectory(
+        join(resolvedWorkspacePath, '.claude', 'skills'),
+        'project',
+        disabledSet,
+      ),
+      ...scanSkillDirectory(
+        join(resolvedWorkspacePath, '.agents', 'skills'),
+        'project',
+        disabledSet,
+      ),
     );
   }
 
@@ -697,6 +744,122 @@ export function listLiveUnifiedPlugins(options?: {
     skills: [...globalSkills, ...projectSkills],
     mcpServers,
   });
+}
+
+export interface SkillInvocationModeMutationResult {
+  success: boolean;
+  pluginId: string;
+  skillName: string;
+  disableModelInvocation: boolean;
+  error?: string;
+}
+
+/**
+ * Persists a user-level `disableModelInvocation` override for a single-skill
+ * plugin in `~/.agenteam/skills-config.json` without mutating source SKILL.md.
+ */
+export function mutateLiveSkillInvocationMode(req: {
+  pluginId: string;
+  disableModelInvocation: boolean;
+}): SkillInvocationModeMutationResult {
+  const pluginId = req.pluginId.trim();
+  if (!pluginId.startsWith('skill:')) {
+    return {
+      success: false,
+      pluginId,
+      skillName: '',
+      disableModelInvocation: req.disableModelInvocation,
+      error: 'Only single-skill plugins (skill:<name>) support manual-only invocation overrides.',
+    };
+  }
+  const skillName = pluginId.slice('skill:'.length).trim();
+  if (!skillName) {
+    return {
+      success: false,
+      pluginId,
+      skillName: '',
+      disableModelInvocation: req.disableModelInvocation,
+      error: 'Skill name is required.',
+    };
+  }
+
+  const agenteamDir = getAgenTeamUserDir();
+  const skillsDir = join(agenteamDir, 'skills');
+  // Require a matching installed global skill under `~/.agenteam/skills`.
+  // Project-local skills are configured via their workspace SKILL.md and must
+  // never fall back to writing a bare name into the global skills-config.json.
+  let overrideKey: string | null = null;
+  if (existsSync(skillsDir)) {
+    if (existsSync(join(skillsDir, skillName, 'SKILL.md'))) {
+      overrideKey = skillName;
+    } else {
+      try {
+        for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+          if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+          const skillMd = join(skillsDir, entry.name, 'SKILL.md');
+          if (!existsSync(skillMd)) continue;
+          const meta = parseFrontmatterMetadata(skillMd);
+          if ((meta.name || entry.name).trim() === skillName) {
+            overrideKey = entry.name;
+            break;
+          }
+        }
+      } catch {
+        overrideKey = null;
+      }
+    }
+  }
+  if (!overrideKey) {
+    return {
+      success: false,
+      pluginId,
+      skillName,
+      disableModelInvocation: req.disableModelInvocation,
+      error: `Global skill '${skillName}' not found under ~/.agenteam/skills.`,
+    };
+  }
+
+  const configPath = join(agenteamDir, 'skills-config.json');
+  let existing: Record<string, unknown> = {};
+  try {
+    if (existsSync(configPath)) {
+      const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    }
+  } catch {
+    existing = {};
+  }
+
+  const rawMap =
+    existing.disableModelInvocation
+    && typeof existing.disableModelInvocation === 'object'
+    && !Array.isArray(existing.disableModelInvocation)
+      ? { ...(existing.disableModelInvocation as Record<string, boolean>) }
+      : {};
+  rawMap[overrideKey] = req.disableModelInvocation;
+  if (overrideKey !== skillName && skillName in rawMap) {
+    delete rawMap[skillName];
+  }
+  existing.disableModelInvocation = rawMap;
+  existing.generation = (typeof existing.generation === 'number' ? existing.generation : 0) + 1;
+  mkdirSync(agenteamDir, { recursive: true });
+  const tmpPath = join(agenteamDir, `.skills-config-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(tmpPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf8');
+    renameSync(tmpPath, configPath);
+  } finally {
+    if (existsSync(tmpPath)) rmSync(tmpPath, { force: true });
+  }
+  invalidateGlobalSkillInventoryCache(skillsDir);
+
+  return {
+    success: true,
+    pluginId,
+    skillName,
+    disableModelInvocation: req.disableModelInvocation,
+  };
 }
 
 /**

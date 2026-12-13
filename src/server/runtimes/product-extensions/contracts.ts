@@ -75,6 +75,8 @@ export interface ProductCommandSpec {
   scope: 'project' | 'user' | 'plugin';
   sourceId: string;
   sourceLocalId?: string;
+  /** Effective manual-only invocation flag (user override > frontmatter > false). */
+  disableModelInvocation?: boolean;
 }
 
 export interface ProductSkillSpec {
@@ -88,6 +90,8 @@ export interface ProductSkillSpec {
   scope: 'project' | 'user' | 'plugin';
   sourceId: string;
   sourceLocalId?: string;
+  /** Effective manual-only invocation flag (user override > frontmatter > false). */
+  disableModelInvocation?: boolean;
 }
 
 export interface ProductAgentRoleSpec {

@@ -25,6 +25,7 @@ import { useConfig } from '@/hooks/useConfig';
 import {
   clearProjectPluginOverride,
   fetchUnifiedPlugins,
+  setSkillDisableModelInvocation,
   toggleUnifiedPlugin,
 } from '@/api/unifiedPlugins';
 import { apiFetch, apiPostJson } from '@/api/apiFetch';
@@ -824,6 +825,28 @@ export function PluginsHubPage({
     [loadPlugins, markBusy, onToggleOfficialTool, refreshConfig, t],
   );
 
+  const handleToggleDisableModelInvocation = useCallback(
+    async (plugin: UnifiedPluginView, disableModelInvocation: boolean) => {
+      markBusy(plugin.id, true);
+      try {
+        const resp = await setSkillDisableModelInvocation({
+          pluginId: plugin.id,
+          disableModelInvocation,
+        });
+        if (!resp.success) {
+          toastRef.current.error(resp.error || t('plugins.errors.toggle'));
+          return;
+        }
+        await loadPlugins();
+      } catch {
+        toastRef.current.error(t('plugins.errors.toggle'));
+      } finally {
+        markBusy(plugin.id, false);
+      }
+    },
+    [loadPlugins, markBusy, t],
+  );
+
   const handleConfigureFeature = useCallback(
     (feature: UnifiedPluginFeature) => {
       if (feature.configKind === 'vision-model' && onOpenOfficialToolSettings) {
@@ -1512,6 +1535,7 @@ export function PluginsHubPage({
           busy={busyIds.has(selectedPlugin.id)}
           onClose={() => setSelectedPluginId(null)}
           onToggleGlobal={handleToggleGlobal}
+          onToggleDisableModelInvocation={handleToggleDisableModelInvocation}
           onToggleFeature={handleToggleFeature}
           onConfigureFeature={handleConfigureFeature}
           onSetWorkspaceOverride={handleSetWorkspaceOverride}
