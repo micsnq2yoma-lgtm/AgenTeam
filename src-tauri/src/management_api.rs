@@ -81,8 +81,14 @@ fn get_sidecar_state() -> Option<&'static crate::sidecar::ManagedSidecarManager>
     SIDECAR_STATE.get()
 }
 
-fn egress_restricted_response() -> Option<Response> {
-    if crate::egress_shell::restarting() || !crate::egress_restriction::is_allowed() {
+async fn egress_restricted_response() -> Option<Response> {
+    if crate::egress_shell::restarting()
+        || crate::egress_restriction::admit_async(
+            crate::egress_restriction::ADMISSION_HOLD_TIMEOUT,
+        )
+        .await
+        .is_err()
+    {
         return Some(
             (
                 StatusCode::FORBIDDEN,
@@ -100,7 +106,7 @@ fn egress_restricted_response() -> Option<Response> {
 
 async fn require_internal_cli_request(request: Request, next: Next) -> Response {
     if crate::external_cli::internal_request_is_valid(request.headers()) {
-        if let Some(blocked) = egress_restricted_response() {
+        if let Some(blocked) = egress_restricted_response().await {
             return blocked;
         }
         return next.run(request).await;
@@ -117,7 +123,7 @@ async fn require_internal_cli_request(request: Request, next: Next) -> Response 
 }
 
 async fn require_egress_allowed(request: Request, next: Next) -> Response {
-    if let Some(blocked) = egress_restricted_response() {
+    if let Some(blocked) = egress_restricted_response().await {
         return blocked;
     }
     next.run(request).await
@@ -233,7 +239,12 @@ async fn model_egress_admission(Query(query): Query<ModelEgressAdmissionQuery>) 
         Some(ms) => {
             crate::egress_restriction::fresh_exit_ip(std::time::Duration::from_millis(ms.min(60_000))).await
         }
-        None => crate::egress_restriction::required_exit_ip(),
+        None => {
+            crate::egress_restriction::admit_async(
+                crate::egress_restriction::ADMISSION_HOLD_TIMEOUT,
+            )
+            .await
+        }
     };
     match verdict {
         Ok(Some(expected_ip)) => Json(serde_json::json!({"ok": true, "expectedIp": expected_ip})),

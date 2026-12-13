@@ -318,6 +318,9 @@ describe('proxy-state provider scope', () => {
     expect(augmentedProcessEnv('antigravity').HTTPS_PROXY).toBe('http://parent.proxy:8080');
     expect(process.env.HTTPS_PROXY).toBe('http://parent.proxy:8080');
     expect(state.getProviderRequestProxyPolicy('codex-sub').httpsProxy).toBe('http://parent.proxy:8080');
+    expect(state.getProxyForRuntimeUrl('codex', 'https://chatgpt.com/')).toBe('http://127.0.0.1:41234');
+    expect(state.getProxyForRuntimeUrl('claude-code', 'https://api.anthropic.com/')).toBe('http://parent.proxy:8080');
+    expect(state.getProxyForRuntimeUrl('antigravity', 'https://api.anthropic.com/')).toBe('http://parent.proxy:8080');
     expect(augmentedProcessEnv('codex', { proxy: 'terminal' }).HTTPS_PROXY).toBeUndefined();
   });
 

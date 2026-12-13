@@ -176,6 +176,7 @@
       "restartHint": "Changing the restriction restarts AgenTeam and can interrupt active work.",
       "retry": "Check again",
       "checking": "Checking this computer’s public IP…",
+      "suspect": "Rechecking public IP…",
       "loading": "Reading network restriction settings…",
       "matched": "This computer’s public IP {{ip}} is verified.",
       "mismatch": "The current public IP is {{ip}}. Switch to the network with exit IP {{expected}} and check again.",

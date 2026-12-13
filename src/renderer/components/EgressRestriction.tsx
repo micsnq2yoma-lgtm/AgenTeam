@@ -7,7 +7,7 @@ interface RestrictionStatus {
   enabled: boolean;
   expectedIp: string;
   observedIp: string | null;
-  state: 'disabled' | 'checking' | 'matched' | 'mismatch' | 'unavailable';
+  state: 'disabled' | 'checking' | 'matched' | 'suspect' | 'mismatch' | 'unavailable';
 }
 
 interface RestrictionControls {
@@ -113,6 +113,7 @@ function RestrictionForm({ status, save, recheck, showModelHint = false }: Restr
       {status.enabled && (
         <p role="status" className="break-words text-xs text-[var(--ink-muted)]">
           {status.state === 'matched' ? t('proxy.restriction.matched', { ip: status.observedIp }) :
+            status.state === 'suspect' ? t('proxy.restriction.suspect') :
             status.state === 'mismatch' ? t('proxy.restriction.mismatch', { ip: status.observedIp, expected: status.expectedIp }) :
             status.state === 'checking' ? t('proxy.restriction.checking') : t('proxy.restriction.unavailable')}
         </p>
@@ -170,8 +171,23 @@ export function EgressRestrictionGate({ children, auxiliary = false, recoveryOnl
     await refresh();
   };
   const admitted = status && ((!status.enabled && status.state === 'disabled') || (status.enabled && status.state === 'matched'));
-  if (admitted && !recoveryOnly) {
-    return <RestrictionContext.Provider value={{ status, save, recheck }}>{children}</RestrictionContext.Provider>;
+  const suspect = status?.enabled === true && status.state === 'suspect';
+  if ((admitted || suspect) && !recoveryOnly) {
+    return (
+      <RestrictionContext.Provider value={{ status, save, recheck }}>
+        {suspect && !auxiliary && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none fixed left-1/2 top-2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--paper-elevated)] px-3 py-1 text-xs text-[var(--ink)] shadow-sm"
+          >
+            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--accent)]" aria-hidden="true" />
+            <span>{t('proxy.restriction.suspect')}</span>
+          </div>
+        )}
+        {children}
+      </RestrictionContext.Provider>
+    );
   }
   if (auxiliary) return null;
   return (
