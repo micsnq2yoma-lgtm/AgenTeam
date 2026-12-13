@@ -523,6 +523,9 @@ fn build_management_router() -> Router {
         .route("/api/record/get", get(record_get_handler))
         .route("/api/record/delete", post(record_delete_handler))
         .route("/api/record/create", post(record_create_handler))
+        // Host-owned Hub team-bundle proxy (ISS-020): signs AT-TB-POP-1 and
+        // streams raw archives without exposing bearer tokens or device keys.
+        .route("/api/hub/team-bundle", post(hub_team_bundle_handler))
         // Session Inbox cross-sidecar delivery (PRD 0.2.18)
         .route("/api/inbox/deliver", post(inbox_deliver_handler))
         .route(
@@ -575,6 +578,15 @@ fn build_management_router() -> Router {
         .layer(middleware::from_fn(require_egress_allowed));
 
     internal_routes.merge(detector_grant_routes)
+}
+
+/// Host-owned proxy for `agenteam hub team-bundle` (ISS-020).
+/// Guarded by `require_internal_cli_request`; never exposes tokens or device keys.
+async fn hub_team_bundle_handler(
+    Json(req): Json<crate::hub_account::team_bundles::TeamBundleProxyRequest>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let (status, body) = crate::hub_account::team_bundles::execute(req).await;
+    (status, Json(body))
 }
 
 /// Fan a disk-backed AppConfig invalidation out to every renderer window.

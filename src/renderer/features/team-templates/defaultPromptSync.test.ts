@@ -11,6 +11,7 @@ import {
   EMPLOYEE_IDENTITY_MAX_BYTES,
   buildSyncedEmployeeIdentityMd,
   buildSyncedTeamMd,
+  canSyncDefaultPromptsForProject,
   clampIdentityPromptToMaxBytes,
   resolveDefaultPromptSyncDefaults,
   syncTeamDefaultPrompts,
@@ -271,5 +272,39 @@ describe('defaultPromptSync', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('hard-blocks overwriting prompts when project templateSource is imported-team-bundle or user', async () => {
+    const writeFile = vi.fn(async () => {});
+    const patchProject = vi.fn(async () => null);
+    const importedProject = makeProject({
+      templateId: 'project-execution',
+      templateSource: 'imported-team-bundle',
+    });
+
+    expect(canSyncDefaultPromptsForProject(importedProject)).toBe(false);
+    expect(canSyncDefaultPromptsForProject(makeProject({ templateSource: 'user' }))).toBe(false);
+    expect(canSyncDefaultPromptsForProject(makeProject({ templateSource: 'builtin' }))).toBe(true);
+    expect(canSyncDefaultPromptsForProject(makeProject({ templateSource: undefined }))).toBe(true);
+
+    expect(resolveDefaultPromptSyncDefaults(importedProject, 'zh-CN').detectedTemplateId).toBeNull();
+
+    await expect(
+      syncTeamDefaultPrompts({
+        workspacePath: importedProject.path,
+        project: importedProject,
+        templateId: 'project-execution',
+        domainMode: 'general',
+        language: 'zh-CN',
+        syncTeamMd: true,
+        syncIdentities: true,
+        employees: [{ id: 'emp-1', name: 'Lead', roleTitle: 'Lead' }],
+        writeFile,
+        patchProject,
+      }),
+    ).rejects.toThrow(/imported-team-bundle/);
+
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(patchProject).not.toHaveBeenCalled();
   });
 });

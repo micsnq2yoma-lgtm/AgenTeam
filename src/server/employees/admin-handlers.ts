@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 
-import { isProjectArchived, isProjectVisibleToUser } from '../../shared/config-types';
+import { isProjectArchived, isProjectVisibleToUser, type WorkspaceTemplateSource } from '../../shared/config-types';
+import { buildProactiveAgentTogglePatch } from '../../shared/proactiveAgentPolicy';
 import {
   executionTargetFromLegacyMetadata,
   legacyMetadataFromExecutionTarget,
@@ -20,9 +23,15 @@ import { resolveEmployeePersona } from '../runtimes/workspace-instructions';
 import { deleteSession, saveSessionMetadata, updateSessionMetadata } from '../SessionStore';
 import {
   agentWorkspaceIdentityFailure,
+  registerWorkspaceAgent,
   resolvePersistedAgentWorkspaceRegistry,
 } from '../utils/agent-workspace-identity';
-import { loadConfig, resolveSessionBirthPermissionPolicy } from '../utils/admin-config';
+import {
+  atomicModifyConfig,
+  atomicModifyProjects,
+  loadConfig,
+  resolveSessionBirthPermissionPolicy,
+} from '../utils/admin-config';
 import { isManagedCodexProviderReady } from '../utils/managed-codex-readiness';
 import { createMaterializedSessionMetadata } from '../utils/session-materialization';
 import {
@@ -38,6 +47,7 @@ import {
   removeEmployeeById,
   renameEmployee,
   resetEmployeeActiveSession,
+  resolveAgenTeamHomeDir,
   upsertEmployee,
   writeEmployeeIdentityFile,
   type EmployeeRecord,
@@ -108,6 +118,184 @@ export async function handleTeamList(
     ...result,
     data: teams,
     teams,
+  };
+}
+
+export interface TeamCreatePayload {
+  name?: unknown;
+  workspacePath?: unknown;
+  icon?: unknown;
+  permissionMode?: unknown;
+  templateSource?: unknown;
+}
+
+export interface TeamCreateDeps extends EmployeeStoreOptions {
+  registerWorkspace?: typeof registerWorkspaceAgent;
+  modifyConfig?: typeof atomicModifyConfig;
+  modifyProjects?: typeof atomicModifyProjects;
+}
+
+const VALID_TEAM_TEMPLATE_SOURCES = new Set<WorkspaceTemplateSource>([
+  'builtin',
+  'user',
+  'imported-team-bundle',
+]);
+
+function sanitizeTeamDirName(rawName: string): string {
+  const cleaned = rawName
+    .trim()
+    .replace(/[<>:"/\\|?*]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned.slice(0, 64) || `team-${randomUUID().slice(0, 8)}`;
+}
+
+function resolveDefaultTeamWorkspacePath(name: string, homeDir?: string): string {
+  const baseDir = join(resolveAgenTeamHomeDir(homeDir), 'projects');
+  mkdirSync(baseDir, { recursive: true });
+  const baseName = sanitizeTeamDirName(name);
+  let candidate = join(baseDir, baseName);
+  let suffix = 2;
+  while (existsSync(candidate)) {
+    candidate = join(baseDir, `${baseName}-${suffix}`);
+    suffix += 1;
+  }
+  return candidate;
+}
+
+/**
+ * Create a Team workspace & AgentConfig via CLI (`agenteam team create`),
+ * explicitly recording `templateSource` (without a built-in `templateId` when
+ * non-builtin), applying explicit `permissionMode`, and keeping background
+ * token-burning features (`heartbeat`, `memoryAutoUpdate`, `memoryEvolution`)
+ * disabled by default.
+ */
+export async function handleTeamCreate(
+  payload: TeamCreatePayload,
+  deps?: TeamCreateDeps,
+): Promise<EmployeeAdminResult> {
+  const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+  if (!name) {
+    return {
+      success: false,
+      code: 'NAME_REQUIRED',
+      error: 'team create requires --name <name>.',
+    };
+  }
+
+  const rawWorkspacePath =
+    typeof payload.workspacePath === 'string' ? payload.workspacePath.trim() : '';
+  if (rawWorkspacePath && !isAbsolute(rawWorkspacePath)) {
+    return {
+      success: false,
+      code: 'WORKSPACE_PATH_INVALID',
+      error: '--workspace-path must be an absolute path.',
+    };
+  }
+
+  const rawTemplateSource =
+    typeof payload.templateSource === 'string' ? payload.templateSource.trim() : '';
+  const templateSource: WorkspaceTemplateSource = rawTemplateSource
+    ? (VALID_TEAM_TEMPLATE_SOURCES.has(rawTemplateSource as WorkspaceTemplateSource)
+        ? (rawTemplateSource as WorkspaceTemplateSource)
+        : ('' as WorkspaceTemplateSource))
+    : 'imported-team-bundle';
+  if (!templateSource) {
+    return {
+      success: false,
+      code: 'TEMPLATE_SOURCE_INVALID',
+      error: `Invalid --template-source '${rawTemplateSource}'. Allowed: builtin, user, imported-team-bundle.`,
+    };
+  }
+
+  const icon = typeof payload.icon === 'string' && payload.icon.trim()
+    ? payload.icon.trim()
+    : undefined;
+  const permissionMode = typeof payload.permissionMode === 'string' && payload.permissionMode.trim()
+    ? payload.permissionMode.trim()
+    : undefined;
+
+  const targetWorkspacePath = rawWorkspacePath
+    ? resolve(rawWorkspacePath)
+    : resolveDefaultTeamWorkspacePath(name, deps?.homeDir);
+  mkdirSync(targetWorkspacePath, { recursive: true });
+
+  let registered: Awaited<ReturnType<typeof registerWorkspaceAgent>>;
+  try {
+    registered = await (deps?.registerWorkspace ?? registerWorkspaceAgent)(targetWorkspacePath);
+  } catch (error) {
+    const failure = agentWorkspaceIdentityFailure(error);
+    return {
+      success: false,
+      code: failure.code ?? 'TEAM_CREATE_FAILED',
+      error: failure.error,
+    };
+  }
+
+  const { agentId, projectId, workspacePath } = registered;
+  const modifyProjects = deps?.modifyProjects ?? atomicModifyProjects;
+  const modifyConfig = deps?.modifyConfig ?? atomicModifyConfig;
+
+  await modifyProjects((projects) =>
+    projects.map((project) => {
+      if (project.id !== projectId && project.agentId !== agentId) return project;
+      const next = {
+        ...project,
+        name,
+        displayName: name,
+        templateSource,
+        ...(icon ? { icon } : {}),
+        ...(permissionMode ? { permissionMode } : {}),
+      };
+      // Imported / user teams must never carry a built-in templateId.
+      if (templateSource !== 'builtin') {
+        delete next.templateId;
+      }
+      return next;
+    }),
+  );
+
+  await modifyConfig((config) => {
+    const agents = Array.isArray(config.agents) ? config.agents : [];
+    const nextAgents = agents.map((agent) => {
+      if (agent.id !== agentId) return agent;
+      return {
+        ...agent,
+        ...buildProactiveAgentTogglePatch(agent, false),
+        name,
+        ...(icon ? { icon } : {}),
+        ...(permissionMode ? { permissionMode } : {}),
+      };
+    });
+    return { ...config, agents: nextAgents };
+  });
+
+  const data = {
+    ok: true,
+    teamId: agentId,
+    agentId,
+    projectId,
+    workspacePath,
+    name,
+    templateSource,
+    ...(icon ? { icon } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
+    heartbeatEnabled: false,
+    memoryAutoUpdateEnabled: false,
+    memoryEvolutionEnabled: false,
+  };
+  return {
+    success: true,
+    ok: true,
+    teamId: agentId,
+    agentId,
+    projectId,
+    workspacePath,
+    name,
+    templateSource,
+    ...(icon ? { icon } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
+    data,
   };
 }
 

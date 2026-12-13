@@ -26,6 +26,18 @@ export function isBuiltinTeamTemplateId(
   return value === 'project-execution' || value === 'advisory-team';
 }
 
+/**
+ * Hard guard: only projects with no explicit `templateSource` (legacy teams) or
+ * `templateSource === 'builtin'` may be overwritten by built-in prompt templates.
+ * Teams created via `imported-team-bundle` or custom `user` templates are protected.
+ */
+export function canSyncDefaultPromptsForProject(
+  project: Pick<Project, 'templateSource'> | null | undefined,
+): boolean {
+  if (!project?.templateSource) return true;
+  return project.templateSource === 'builtin';
+}
+
 export function resolvePrimaryLinkedWorkDir(
   project: Pick<Project, 'workingDirectories'> | null | undefined,
 ): string | undefined {
@@ -54,12 +66,13 @@ export interface DefaultPromptSyncDefaults {
  *   otherwise `'general'`.
  */
 export function resolveDefaultPromptSyncDefaults(
-  project: Pick<Project, 'templateId' | 'workingDirectories'> | null | undefined,
+  project: Pick<Project, 'templateId' | 'templateSource' | 'workingDirectories'> | null | undefined,
   language?: string,
 ): DefaultPromptSyncDefaults {
-  const detectedTemplateId = isBuiltinTeamTemplateId(project?.templateId)
-    ? project.templateId
-    : null;
+  const detectedTemplateId =
+    canSyncDefaultPromptsForProject(project) && isBuiltinTeamTemplateId(project?.templateId)
+      ? project.templateId
+      : null;
   const linkedWorkDir = resolvePrimaryLinkedWorkDir(project);
   const detectedDomainMode: TemplateDomainMode = linkedWorkDir ? 'coding' : 'general';
   return {
@@ -181,6 +194,12 @@ export async function syncTeamDefaultPrompts(
     writeFile = defaultWriteWorkspaceTextFile,
     patchProject = (id, updates) => defaultPatchProject(id, updates),
   } = input;
+
+  if (!canSyncDefaultPromptsForProject(project)) {
+    throw new Error(
+      `Refusing to overwrite default prompts for protected team (templateSource=${String(project?.templateSource)})`,
+    );
+  }
 
   if (!syncTeamMd && !syncIdentities) {
     return {

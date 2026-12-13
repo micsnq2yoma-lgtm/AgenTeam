@@ -69,6 +69,8 @@ export interface EmployeesStoreState {
 export interface EmployeeStoreOptions {
   /** Override `~/.agenteam` root directory (used in tests or custom installations). */
   homeDir?: string;
+  /** Strictly read-only snapshot mode: never performs best-effort write-back heals on read. */
+  readOnly?: boolean;
 }
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -358,7 +360,7 @@ function readVisibleEmployeesFromStore(
     );
   }
   const { employees: deduplicated, renamed } = deduplicateTeamEmployeeNames(visible);
-  if (renamed.length > 0) {
+  if (renamed.length > 0 && !options?.readOnly) {
     try {
       writeEmployees(deduplicated, options);
     } catch {
@@ -490,7 +492,7 @@ export function listEmployees(
   filter?: { teamAgentId?: string },
   options?: EmployeeStoreOptions,
 ): EmployeeRecord[] {
-  const all = readEmployees(options);
+  const all = readEmployees({ ...options, readOnly: options?.readOnly ?? true });
   const teamAgentId = filter?.teamAgentId?.trim();
   if (!teamAgentId) return all;
   return all.filter((employee) => employee.teamAgentId === teamAgentId);

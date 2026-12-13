@@ -135,7 +135,7 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
       // Add any new presence-only flag here.
       if (
         key === 'help' ||
-        key === 'version' ||
+        (key === 'version' && !(positional[0] === 'hub' && positional[1] === 'team-bundle')) ||
         key === 'json' ||
         key === 'dry-run' ||
         key === 'disable-nonessential' ||
@@ -754,6 +754,7 @@ export function cliRequestTimeoutMs(route: string, body: Record<string, unknown>
   const address = networkAddress(route, body);
   if (address) return REMOTE_DEADLINES[address.method].cli;
   if (route === 'session/start' || route === 'employee/hire') return 195_000;
+  if (route === 'hub/team-bundle') return 75_000;
   if (route === 'session/send' || route === 'employee/send') return 40_000;
   if (route === 'session/get') return 20_000;
   if (route === 'session/state') return 22_000;
@@ -3630,7 +3631,8 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'vision/readme', 'vision/models', 'vision/analyze',
   'model/list', 'model/add', 'model/remove', 'model/set-key', 'model/set-default', 'model/verify',
   'agent/list', 'agent/create', 'agent/current', 'agent/show', 'agent/enable', 'agent/disable', 'agent/archive', 'agent/unarchive',
-  'team/list', 'team/show',
+  'team/list', 'team/show', 'team/create',
+  'hub/team-bundle',
   'employee/list', 'employee/show', 'employee/hire', 'employee/send', 'employee/reset', 'employee/rename', 'employee/remove',
   'agent/set', 'agent/channel/list', 'agent/channel/add', 'agent/channel/remove', 'agent/runtime-status',
   'runtime/list', 'runtime/describe', 'runtime/diagnose', 'diagnose/runtime',
@@ -3652,7 +3654,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
 ]);
 
 const PUBLISHED_COMMAND_GROUPS = new Set([
-  'anydoc', 'speech', 'mail', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'team', 'employee', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
+  'anydoc', 'speech', 'mail', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'team', 'employee', 'hub', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
   'plugin', 'im-driver', 'cc-plugin', 'skill', 'config', 'task', 'thought', 'record', 'session',
   'status', 'reload', 'version',
 ]);
@@ -5047,7 +5049,140 @@ export function buildRequestBody(
         ),
       };
     }
+    if (action === 'create') {
+      const name = typeof flags.name === 'string' ? flags.name.trim() : '';
+      if (!name) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'NAME_REQUIRED',
+            error: 'team create requires --name <name>.',
+            suggestedCommand: 'agenteam team create --help',
+          },
+          3,
+        );
+      }
+      return {
+        name,
+        ...(typeof flags.workspacePath === 'string' && flags.workspacePath.trim()
+          ? { workspacePath: flags.workspacePath.trim() }
+          : {}),
+        ...(typeof flags.icon === 'string' && flags.icon.trim()
+          ? { icon: flags.icon.trim() }
+          : {}),
+        ...(typeof flags.permissionMode === 'string' && flags.permissionMode.trim()
+          ? { permissionMode: flags.permissionMode.trim() }
+          : {}),
+        ...(typeof flags.templateSource === 'string' && flags.templateSource.trim()
+          ? { templateSource: flags.templateSource.trim() }
+          : {}),
+      };
+    }
     return {};
+  }
+
+  // Hub team-bundle commands (ISS-020 host-signed proxy)
+  if (group === 'hub' && action === 'team-bundle') {
+    const subAction = (rest[0] ?? '').trim().toLowerCase();
+    const validActions = new Set([
+      'list',
+      'show',
+      'push',
+      'update',
+      'download',
+      'yank',
+      'delete',
+      'claim',
+    ]);
+    if (!validActions.has(subAction)) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ACTION_INVALID',
+          error: 'hub team-bundle requires one of: list, show, push, update, download, yank, delete, claim.',
+          suggestedCommand: 'agenteam hub team-bundle --help',
+        },
+        3,
+      );
+    }
+    const org = typeof flags.org === 'string' ? flags.org.trim() : '';
+    if (!org) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ORG_REQUIRED',
+          error: `hub team-bundle ${subAction} requires --org <slug>.`,
+          suggestedCommand: 'agenteam hub team-bundle --help',
+        },
+        3,
+      );
+    }
+    const parseOptionalInt = (raw: unknown, flagName: string): number | undefined => {
+      if (raw === undefined) return undefined;
+      if (typeof raw === 'boolean') {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: `--${flagName} must be a non-negative integer.`,
+          },
+          3,
+        );
+      }
+      const num = Number(raw);
+      if (!Number.isInteger(num) || num < 0) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: `--${flagName} must be a non-negative integer.`,
+          },
+          3,
+        );
+      }
+      return num;
+    };
+    const version = parseOptionalInt(flags.version, 'version');
+    const limit = parseOptionalInt(flags.limit, 'limit');
+    const offset = parseOptionalInt(flags.offset, 'offset');
+    const rawFile = flags.file;
+    const fileList = rawFile === undefined ? [] : Array.isArray(rawFile) ? rawFile : [rawFile];
+    if (fileList.length > 1) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'FILE_COUNT_INVALID',
+          error: `hub team-bundle ${subAction} accepts at most one --file <path>.`,
+          suggestedCommand: 'agenteam hub team-bundle --help',
+        },
+        3,
+      );
+    }
+    const resolvedFile =
+      typeof fileList[0] === 'string' && fileList[0].trim() ? fileList[0].trim() : undefined;
+    return {
+      action: subAction,
+      org,
+      ...(typeof flags.bundle === 'string' && flags.bundle.trim()
+        ? { bundle: flags.bundle.trim() }
+        : {}),
+      ...(version !== undefined ? { version } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(offset !== undefined ? { offset } : {}),
+      ...(resolvedFile ? { file: resolvedFile } : {}),
+      ...(typeof flags.out === 'string' && flags.out.trim()
+        ? { out: flags.out.trim() }
+        : {}),
+      ...(typeof flags.ifMatch === 'string' && flags.ifMatch.trim()
+        ? { ifMatch: flags.ifMatch.trim() }
+        : {}),
+      ...(typeof flags.idempotencyKey === 'string' && flags.idempotencyKey.trim()
+        ? { idempotencyKey: flags.idempotencyKey.trim() }
+        : {}),
+      ...(typeof flags.reason === 'string' && flags.reason.trim()
+        ? { reason: flags.reason.trim() }
+        : {}),
+    };
   }
 
   // Employee commands (ISS-005 durable employee lifecycle)

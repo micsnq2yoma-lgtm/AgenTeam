@@ -725,7 +725,7 @@ export type ProjectPatch = Partial<Omit<Project, 'id'>>;
 
 // ===== Workspace Template Types =====
 
-export type WorkspaceTemplateSource = 'builtin' | 'user';
+export type WorkspaceTemplateSource = 'builtin' | 'user' | 'imported-team-bundle';
 
 export interface WorkspaceTemplateAgentDefaults {
   /** Whether the created workspace's Agent starts in proactive mode. */
