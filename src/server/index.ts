@@ -178,6 +178,7 @@ import {
 } from './plugins/store';
 import {
   listLiveUnifiedPlugins,
+  mutateLiveSkillInvocationMode,
   mutateLiveUnifiedPlugin,
 } from './plugins/unified-registry';
 import {
@@ -972,6 +973,7 @@ interface SkillsConfig {
   seeded: string[];
   disabled: string[];
   generation: number; // Monotonic counter — incremented on every skill CRUD operation
+  disableModelInvocation?: Record<string, boolean>;
 }
 
 function getSkillsConfigPath(): string {
@@ -985,6 +987,15 @@ function readSkillsConfig(): SkillsConfig {
   try {
     if (existsSync(configPath)) {
       const raw = JSON.parse(readFileSync(configPath, 'utf-8'));
+      const rawOverrides = raw?.disableModelInvocation;
+      let disableModelInvocation: Record<string, boolean> | undefined;
+      if (rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides)) {
+        const cleaned: Record<string, boolean> = {};
+        for (const [k, v] of Object.entries(rawOverrides as Record<string, unknown>)) {
+          if (k.trim() && typeof v === 'boolean') cleaned[k.trim()] = v;
+        }
+        if (Object.keys(cleaned).length > 0) disableModelInvocation = cleaned;
+      }
       return {
         seeded: Array.isArray(raw?.seeded) ? raw.seeded : defaults.seeded,
         // Required product contracts remain exposed even if an older config
@@ -994,6 +1005,7 @@ function readSkillsConfig(): SkillsConfig {
           ? withoutRequiredSystemSkills(raw.disabled)
           : defaults.disabled,
         generation: typeof raw?.generation === 'number' ? raw.generation : 0,
+        ...(disableModelInvocation ? { disableModelInvocation } : {}),
       };
     }
   } catch (err) {
@@ -8352,6 +8364,55 @@ async function main() {
             {
               success: false,
               error: error instanceof Error ? error.message : 'Failed to update unified plugin',
+            },
+            500,
+          );
+        }
+      }
+
+      // POST /api/plugins/unified/skill-invocation - toggle manual-only (disableModelInvocation) override
+      if (pathname === '/api/plugins/unified/skill-invocation' && request.method === 'POST') {
+        try {
+          const body = (await request.json()) as {
+            pluginId?: unknown;
+            disableModelInvocation?: unknown;
+          };
+          if (
+            typeof body.pluginId !== 'string'
+            || typeof body.disableModelInvocation !== 'boolean'
+          ) {
+            return jsonResponse(
+              {
+                success: false,
+                error: 'pluginId (string) and disableModelInvocation (boolean) are required',
+              },
+              400,
+            );
+          }
+          const result = mutateLiveSkillInvocationMode({
+            pluginId: body.pluginId,
+            disableModelInvocation: body.disableModelInvocation,
+          });
+          if (result.success) {
+            if (agentDir) {
+              syncProjectUserConfig(agentDir);
+            }
+            broadcast('plugins:changed', {
+              reason: 'skill-invocation',
+              pluginId: result.pluginId,
+            });
+            await schedulePluginRestartLazy();
+          }
+          return jsonResponse(result, result.success ? 200 : 400);
+        } catch (error) {
+          console.error('[api/plugins/unified/skill-invocation] Error:', error);
+          return jsonResponse(
+            {
+              success: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Failed to update skill invocation mode',
             },
             500,
           );

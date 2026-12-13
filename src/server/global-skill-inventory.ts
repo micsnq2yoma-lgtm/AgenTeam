@@ -114,6 +114,12 @@ export interface GlobalSkillInventoryEntry {
   platforms?: PluginPlatform[];
   required: boolean;
   enabledForProjection: boolean;
+  /** Value declared directly in SKILL.md frontmatter (`false` when absent). */
+  frontmatterDisableModelInvocation: boolean;
+  /** Effective value after applying user override from `skills-config.json`. */
+  disableModelInvocation: boolean;
+  /** Explicit user override stored in `skills-config.json`, when present. */
+  disableModelInvocationOverride?: boolean;
 }
 
 export interface GlobalSkillInventorySnapshot {
@@ -191,6 +197,41 @@ export function readDisabledGlobalSkillNames(rootPath = defaultSkillsRoot()): Se
       error instanceof Error ? error.message : String(error),
     );
     return new Set();
+  }
+}
+
+export function readSkillDisableModelInvocationOverrides(
+  rootPath = defaultSkillsRoot(),
+): Map<string, boolean> {
+  const configPath = join(rootPath, '..', 'skills-config.json');
+  if (!existsSync(configPath)) return new Map();
+  try {
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as {
+      disableModelInvocation?: unknown;
+    };
+    if (parsed.disableModelInvocation === undefined) return new Map();
+    if (
+      !parsed.disableModelInvocation
+      || typeof parsed.disableModelInvocation !== 'object'
+      || Array.isArray(parsed.disableModelInvocation)
+    ) {
+      console.warn('[skill-integrity] Ignoring malformed skills-config.json disableModelInvocation map');
+      return new Map();
+    }
+    const overrides = new Map<string, boolean>();
+    for (const [key, value] of Object.entries(parsed.disableModelInvocation as Record<string, unknown>)) {
+      const trimmed = key.trim();
+      if (trimmed && typeof value === 'boolean') {
+        overrides.set(trimmed, value);
+      }
+    }
+    return overrides;
+  } catch (error) {
+    console.warn(
+      '[skill-integrity] Ignoring unreadable skills-config.json disableModelInvocation map:',
+      error instanceof Error ? error.message : String(error),
+    );
+    return new Map();
   }
 }
 
@@ -281,6 +322,7 @@ export function createGlobalSkillInventorySnapshot(
   }
 
   const disabledSkillNames = options.disabledSkillNames ?? readDisabledGlobalSkillNames(rootPath);
+  const disableModelInvocationOverrides = readSkillDisableModelInvocationOverrides(rootPath);
   const disabledKey = formatDisabledSkillKey(disabledSkillNames);
   const slotMetadata = new Map<string, Stats>();
   const slotFingerprints: CachedSlotFingerprint[] = [];
@@ -397,6 +439,12 @@ export function createGlobalSkillInventorySnapshot(
 
     const name = parsed.frontmatter.name?.trim() || folderName;
     const platforms = parseSkillPlatformsFromContent(content);
+    const frontmatterDisableModelInvocation = parsed.frontmatter['disable-model-invocation'] === true;
+    const overrideValue =
+      disableModelInvocationOverrides.get(folderName)
+      ?? disableModelInvocationOverrides.get(name);
+    const disableModelInvocation =
+      overrideValue !== undefined ? overrideValue : frontmatterDisableModelInvocation;
     entries.push(Object.freeze({
       folderName,
       skillPath,
@@ -411,6 +459,9 @@ export function createGlobalSkillInventorySnapshot(
         (isRequiredSystemSkill(folderName) || !disabledSkillNames.has(folderName))
         && (cliToolRegistryEnabled || folderName !== 'tool-creator')
       ),
+      frontmatterDisableModelInvocation,
+      disableModelInvocation,
+      ...(overrideValue !== undefined ? { disableModelInvocationOverride: overrideValue } : {}),
     }));
   }
 

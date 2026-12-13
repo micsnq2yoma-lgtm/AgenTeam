@@ -671,11 +671,14 @@ export function materializeManagedCodexExtensions(
       );
     }
   }
-  if (snapshot.skills.length > 0) {
+  const autoDiscoverableSkills = snapshot.skills.filter(
+    (skill) => skill.disableModelInvocation !== true,
+  );
+  if (autoDiscoverableSkills.length > 0) {
     try {
       const skillsRoot = join(root, 'skills');
       ensureDirSync(skillsRoot);
-      for (const [index, skill] of snapshot.skills.entries()) {
+      for (const [index, skill] of autoDiscoverableSkills.entries()) {
         try {
           const folderName = String(index).padStart(3, '0');
           symlinkSync(dirname(skill.path), join(skillsRoot, folderName), process.platform === 'win32' ? 'junction' : 'dir');

@@ -5,6 +5,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -14,6 +15,7 @@ import { isAbsolute, join, relative, resolve } from 'path';
 
 import type { McpServerDefinition } from '../../shared/config-types';
 import type { EffectiveProjectCapabilitySnapshot } from '../../shared/projectCapabilities';
+import { parseFullSkillContent, serializeSkillContent } from '../../shared/slashCommands';
 import { workspacePathsEqual } from '../../shared/workspacePath';
 import {
   createGlobalSkillInventorySnapshot,
@@ -196,10 +198,141 @@ export function cleanupLegacyWorkspaceSkillJunctions(
   return { removedCount };
 }
 
+const MATERIALIZED_SKILL_MARKER = '.agenteam-materialized-skill';
+
+interface DesiredProjectionEntry {
+  folderName: string;
+  canonicalName: string;
+  /**
+   * When set, materialize a lightweight proxy folder in the private projection
+   * directory whose `SKILL.md` carries canonical `disable-model-invocation`
+   * frontmatter while symlinking sibling assets (scripts/, references/, etc.)
+   * to the source folder — never mutating the source SKILL.md on disk.
+   */
+  materializedSkillContent?: string;
+}
+
+function buildCanonicalProjectedSkillContent(
+  rawContent: string,
+  disableModelInvocation: boolean,
+): string {
+  const parsed = parseFullSkillContent(rawContent);
+  const frontmatter = { ...parsed.frontmatter };
+  if (disableModelInvocation) {
+    frontmatter['disable-model-invocation'] = true;
+  } else {
+    delete frontmatter['disable-model-invocation'];
+  }
+  return `${serializeSkillContent(frontmatter, parsed.body)}\n`;
+}
+
+function needsMaterializedSkillProjection(entry: {
+  content: string;
+  frontmatterDisableModelInvocation: boolean;
+  disableModelInvocation: boolean;
+  disableModelInvocationOverride?: boolean;
+}): boolean {
+  if (entry.disableModelInvocationOverride !== undefined) {
+    if (entry.disableModelInvocation !== entry.frontmatterDisableModelInvocation) {
+      return true;
+    }
+  }
+  // If source SKILL.md declared camelCase `disableModelInvocation` without
+  // canonical `disable-model-invocation`, materialize canonical kebab-case so
+  // Claude Agent SDK / Claude Code CLI enforce it natively.
+  if (
+    entry.disableModelInvocation
+    && !/^\s*disable-model-invocation\s*:/m.test(entry.content)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function reconcileMaterializedSkillFolder(options: {
+  sourcePath: string;
+  targetPath: string;
+  materializedSkillContent: string;
+  isWin: boolean;
+  logTag: string;
+}): boolean {
+  const { sourcePath, targetPath, materializedSkillContent, isWin, logTag } = options;
+  let changed = false;
+  const meta = lstatIfPresent(targetPath);
+  if (meta?.isSymbolicLink()) {
+    removeSymlinkPath(targetPath);
+    changed = true;
+  }
+  ensureDirSync(targetPath);
+
+  const markerPath = join(targetPath, MATERIALIZED_SKILL_MARKER);
+  if (!existsSync(markerPath)) {
+    writeFileSync(markerPath, '1\n', 'utf8');
+    changed = true;
+  }
+
+  const skillMdPath = join(targetPath, 'SKILL.md');
+  let currentSkillMd: string | null = null;
+  try {
+    currentSkillMd = readFileSync(skillMdPath, 'utf8');
+  } catch {
+    currentSkillMd = null;
+  }
+  if (currentSkillMd !== materializedSkillContent) {
+    writeFileSync(skillMdPath, materializedSkillContent, 'utf8');
+    changed = true;
+  }
+
+  // Symlink sibling assets (scripts/, references/, assets/) from source folder
+  // without copying them.
+  const desiredSiblings = new Set<string>(['SKILL.md', MATERIALIZED_SKILL_MARKER]);
+  try {
+    for (const child of readdirSync(sourcePath, { withFileTypes: true })) {
+      if (child.name === 'SKILL.md' || child.name === MATERIALIZED_SKILL_MARKER) continue;
+      desiredSiblings.add(child.name);
+      const srcChild = join(sourcePath, child.name);
+      const dstChild = join(targetPath, child.name);
+      const dstMeta = lstatIfPresent(dstChild);
+      if (dstMeta) {
+        if (dstMeta.isSymbolicLink() && symlinkPointsTo(dstChild, srcChild)) continue;
+        if (dstMeta.isSymbolicLink()) {
+          removeSymlinkPath(dstChild);
+          changed = true;
+        } else {
+          continue;
+        }
+      }
+      try {
+        symlinkSync(
+          srcChild,
+          dstChild,
+          isWin && child.isDirectory() ? 'junction' : undefined,
+        );
+        changed = true;
+      } catch (err) {
+        handleProjectionFailure(`[${logTag}] Failed to link asset ${child.name}`, err);
+      }
+    }
+    for (const existing of readdirSync(targetPath, { withFileTypes: true })) {
+      if (desiredSiblings.has(existing.name)) continue;
+      const stalePath = join(targetPath, existing.name);
+      const staleMeta = lstatIfPresent(stalePath);
+      if (staleMeta?.isSymbolicLink() && isManagedSymlink(stalePath, sourcePath)) {
+        removeSymlinkPath(stalePath);
+        changed = true;
+      }
+    }
+  } catch (err) {
+    handleProjectionFailure(`[${logTag}] Failed to sync materialized skill assets`, err);
+  }
+
+  return changed;
+}
+
 function reconcileSymlinkDirectory(options: {
   sourceDir: string;
   targetDir: string;
-  desiredEntries: Array<{ folderName: string; canonicalName: string }>;
+  desiredEntries: DesiredProjectionEntry[];
   isWin: boolean;
   linkType?: 'junction';
   unavailableSkillNames: Set<string>;
@@ -213,18 +346,43 @@ function reconcileSymlinkDirectory(options: {
   for (const entry of desiredEntries) {
     const sourcePath = join(sourceDir, entry.folderName);
     const linkPath = join(targetDir, entry.folderName);
+    if (entry.materializedSkillContent !== undefined) {
+      try {
+        const matChanged = reconcileMaterializedSkillFolder({
+          sourcePath,
+          targetPath: linkPath,
+          materializedSkillContent: entry.materializedSkillContent,
+          isWin,
+          logTag,
+        });
+        if (matChanged) changed = true;
+      } catch (error) {
+        handleProjectionFailure(`[${logTag}] Failed to materialize ${entry.folderName}`, error);
+        unavailableSkillNames.add(entry.canonicalName);
+      }
+      continue;
+    }
+
     try {
       const meta = lstatIfPresent(linkPath);
       if (meta) {
-        if (!meta.isSymbolicLink()) continue;
-        if (!isManagedSymlink(linkPath, sourceDir)) {
-          handleProjectionFailure(`[${logTag}] Foreign symlink blocks ${entry.folderName}`);
-          unavailableSkillNames.add(entry.canonicalName);
-          continue;
+        if (!meta.isSymbolicLink()) {
+          if (meta.isDirectory() && existsSync(join(linkPath, MATERIALIZED_SKILL_MARKER))) {
+            rmSync(linkPath, { recursive: true, force: true });
+            changed = true;
+          } else {
+            continue;
+          }
+        } else {
+          if (!isManagedSymlink(linkPath, sourceDir)) {
+            handleProjectionFailure(`[${logTag}] Foreign symlink blocks ${entry.folderName}`);
+            unavailableSkillNames.add(entry.canonicalName);
+            continue;
+          }
+          if (symlinkPointsTo(linkPath, sourcePath)) continue;
+          removeSymlinkPath(linkPath);
+          changed = true;
         }
-        if (symlinkPointsTo(linkPath, sourcePath)) continue;
-        removeSymlinkPath(linkPath);
-        changed = true;
       }
     } catch (error) {
       handleProjectionFailure(`[${logTag}] Failed to prepare link ${entry.folderName}`, error);
@@ -246,10 +404,19 @@ function reconcileSymlinkDirectory(options: {
     for (const entry of readdirSync(targetDir, { withFileTypes: true })) {
       const linkPath = join(targetDir, entry.name);
       try {
-        if (!lstatSync(linkPath).isSymbolicLink()) continue;
-        if (!isManagedSymlink(linkPath, sourceDir)) continue;
-        if (!desiredSet.has(entry.name)) {
-          removeSymlinkPath(linkPath);
+        const meta = lstatSync(linkPath);
+        if (meta.isSymbolicLink()) {
+          if (!isManagedSymlink(linkPath, sourceDir)) continue;
+          if (!desiredSet.has(entry.name)) {
+            removeSymlinkPath(linkPath);
+            changed = true;
+          }
+        } else if (
+          meta.isDirectory()
+          && existsSync(join(linkPath, MATERIALIZED_SKILL_MARKER))
+          && !desiredSet.has(entry.name)
+        ) {
+          rmSync(linkPath, { recursive: true, force: true });
           changed = true;
         }
       } catch (error) {
@@ -331,9 +498,17 @@ export function syncPrivateRuntimeProjection(
   ));
 
   if (existsSync(userSkillsDir) || existsSync(skillsDir) || existsSync(claudeProjectSkillsDir)) {
-    const desiredSkillEntries = projectableGlobalSkills.map((e) => ({
+    const desiredSkillEntries: DesiredProjectionEntry[] = projectableGlobalSkills.map((e) => ({
       folderName: e.folderName,
       canonicalName: e.name,
+      ...(needsMaterializedSkillProjection(e)
+        ? {
+            materializedSkillContent: buildCanonicalProjectedSkillContent(
+              e.content,
+              e.disableModelInvocation,
+            ),
+          }
+        : {}),
     }));
     const skillsChanged = reconcileSymlinkDirectory({
       sourceDir: userSkillsDir,

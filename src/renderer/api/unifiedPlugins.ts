@@ -50,6 +50,14 @@ export async function fetchUnifiedPlugins(params?: {
   return apiGetJson<UnifiedPluginListResponse>(path);
 }
 
+export interface SkillInvocationModeResponse {
+  success: boolean;
+  pluginId?: string;
+  skillName?: string;
+  disableModelInvocation?: boolean;
+  error?: string;
+}
+
 /**
  * Toggle a plugin, an AgenTeam sub-feature, or a workspace-scoped override via
  * `POST /api/plugins/unified/toggle`.
@@ -58,6 +66,17 @@ export async function toggleUnifiedPlugin(
   payload: UnifiedPluginToggleRequest,
 ): Promise<UnifiedPluginToggleResponse> {
   return apiPostJson<UnifiedPluginToggleResponse>('/api/plugins/unified/toggle', payload);
+}
+
+/**
+ * Toggle user-level `disableModelInvocation` (manual-only) override for a
+ * single-skill plugin via `POST /api/plugins/unified/skill-invocation`.
+ */
+export async function setSkillDisableModelInvocation(payload: {
+  pluginId: string;
+  disableModelInvocation: boolean;
+}): Promise<SkillInvocationModeResponse> {
+  return apiPostJson<SkillInvocationModeResponse>('/api/plugins/unified/skill-invocation', payload);
 }
 
 /**

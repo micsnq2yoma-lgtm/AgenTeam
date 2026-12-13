@@ -95,6 +95,8 @@ export interface UnifiedPluginView {
   platforms?: PluginPlatform[];
   enabled: boolean;
   effectiveEnabled: boolean;
+  /** True when a single-skill plugin is in manual-only mode (`disable-model-invocation`). */
+  disableModelInvocation?: boolean;
   protected: boolean;
   projectOverrides?: {
     workspaceId?: string;

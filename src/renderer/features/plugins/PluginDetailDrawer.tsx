@@ -63,6 +63,10 @@ export interface PluginDetailDrawerProps {
   busy?: boolean;
   onClose: () => void;
   onToggleGlobal: (plugin: UnifiedPluginView, enabled: boolean) => void | Promise<void>;
+  onToggleDisableModelInvocation?: (
+    plugin: UnifiedPluginView,
+    disableModelInvocation: boolean,
+  ) => void | Promise<void>;
   onToggleFeature: (feature: UnifiedPluginFeature, enabled: boolean) => void | Promise<void>;
   onConfigureFeature: (feature: UnifiedPluginFeature) => void;
   onSetWorkspaceOverride: (
@@ -85,6 +89,7 @@ export function PluginDetailDrawer({
   busy = false,
   onClose,
   onToggleGlobal,
+  onToggleDisableModelInvocation,
   onToggleFeature,
   onConfigureFeature,
   onSetWorkspaceOverride,
@@ -225,6 +230,14 @@ export function PluginDetailDrawer({
               {plugin.version && (
                 <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
                   v{plugin.version}
+                </span>
+              )}
+              {plugin.disableModelInvocation && (
+                <span
+                  data-plugin-manual-only-badge
+                  className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]"
+                >
+                  {t('plugins.hub.drawer.manualOnlyBadge')}
                 </span>
               )}
             </div>
@@ -510,6 +523,25 @@ export function PluginDetailDrawer({
                 </div>
               </section>
             )}
+
+            {/* Manual-only invocation toggle for single-skill plugins */}
+            {plugin.developerMeta?.wrapperKind === 'single-skill' &&
+              onToggleDisableModelInvocation && (
+                <div
+                  data-skill-manual-only-row
+                  className="flex items-center justify-between gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-2.5"
+                >
+                  <span className="text-sm font-medium text-[var(--ink)]">
+                    {t('plugins.hub.drawer.manualOnly')}
+                  </span>
+                  <PluginSwitch
+                    checked={Boolean(plugin.disableModelInvocation)}
+                    disabled={busy}
+                    ariaLabel={t('plugins.hub.drawer.manualOnlyAria', { name: plugin.name })}
+                    onChange={(next) => void onToggleDisableModelInvocation(plugin, next)}
+                  />
+                </div>
+              )}
 
             {/* Advanced component inventory (collapsed by default) */}
             {(hasCapabilities || plugin.developerMeta?.installPath) && (
