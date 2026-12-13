@@ -2875,6 +2875,44 @@ mod tests {
     }
 
     #[test]
+    fn deserializes_shared_node_written_employees_fixture_without_corrupting() {
+        let dir = tempfile::tempdir().unwrap();
+        // Shared golden fixture asserted byte-for-byte against Node `writeEmployeesStore`
+        // in `src/server/employees/employees.unit.test.ts`.
+        let fixture = include_str!("../../src/server/employees/__fixtures__/node_written_employees.json");
+        fs::write(dir.path().join(EMPLOYEES_FILENAME), fixture).unwrap();
+
+        let listed =
+            list_employees_in_dir(dir.path(), Some("e78afa18-03a5-460b-9925-792f011d2b06")).unwrap();
+        assert!(!dir.path().join("employees.json.corrupt").exists());
+        assert_eq!(listed.len(), 2);
+
+        assert_eq!(listed[0].id, "emp-c40eb81f");
+        assert_eq!(listed[0].name, "音视频管家");
+        assert_eq!(listed[0].role_title.as_deref(), Some("音视频下载与语音转写"));
+        assert_eq!(listed[0].permission_mode.as_deref(), Some("smartAuto"));
+        let t0 = listed[0].default_target.as_ref().expect("default_target must be preserved");
+        assert_eq!(t0.runtime.as_deref(), Some("builtin"));
+        assert_eq!(t0.executor.as_deref(), Some("claude-sdk"));
+        assert_eq!(t0.provider_id.as_deref(), Some("deepseek"));
+        assert_eq!(t0.model.as_deref(), Some("deepseek-flash"));
+        assert_eq!(t0.model_id.as_deref(), Some("deepseek-flash"));
+        assert_eq!(t0.reasoning_effort.as_deref(), Some("medium"));
+
+        assert_eq!(listed[1].id, "emp-a91fd302");
+        assert_eq!(listed[1].permission_mode.as_deref(), Some("dangerously-skip-permissions"));
+        assert_eq!(
+            listed[1].archived_session_ids,
+            vec!["1b33a100-0000-4000-8000-000000000001".to_string()]
+        );
+        let t1 = listed[1].default_target.as_ref().expect("antigravity default_target must be preserved");
+        assert_eq!(t1.runtime.as_deref(), Some("antigravity"));
+        assert_eq!(t1.executor.as_deref(), Some("agy-acp"));
+        assert_eq!(t1.model.as_deref(), Some("gemini-3-pro"));
+        assert_eq!(t1.reasoning_effort.as_deref(), Some("high"));
+    }
+
+    #[test]
     fn deserializes_node_written_employees_json_with_both_version_and_schema_version_and_execution_target() {
         let dir = tempfile::tempdir().unwrap();
         // Exact JSON shape emitted by Node `employee/hire` that previously caused serde

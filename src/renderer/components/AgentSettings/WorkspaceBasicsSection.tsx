@@ -51,7 +51,7 @@ import type { RuntimeType, RuntimeConfig, RuntimeProxyPolicy } from '../../../sh
 import { ANTIGRAVITY_FULL_ACCESS, CC_MODELS, normalizeRuntimeProxyPolicy, getRuntimePermissionModes, isAgentRuntimeSelectorAvailable, projectPermissionModeForRuntime, resolveAgentRuntimeSelection, resolveEffectiveRuntime } from '../../../shared/types/runtime';
 import {
   getDefaultNewSessionPermissionMode,
-  mapPermissionModeAcrossRuntimes,
+  translatePermissionModeBetweenRuntimes,
 } from '../../../shared/runtimeBirthFields';
 import { agentUsesManagedCodexProvider, toProviderExecutionIntent } from '../../../shared/providerExecution';
 import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
@@ -305,7 +305,11 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
 
   const handlePermissionSelect = useCallback((mode: string) => {
     if (mode === ANTIGRAVITY_FULL_ACCESS) toast.warning(tChat('input.antigravityAutonomyWarning'), 5000);
-    const builtinEquivalent = mapPermissionModeAcrossRuntimes(mode, 'builtin') as AgentConfig['permissionMode'] | undefined;
+    const builtinEquivalent = translatePermissionModeBetweenRuntimes(
+      mode,
+      isAntigravity ? 'antigravity' : 'builtin',
+      'builtin',
+    ) as AgentConfig['permissionMode'] | undefined;
     const patch = isAntigravity
       ? {
           ...(builtinEquivalent ? { permissionMode: builtinEquivalent } : {}),

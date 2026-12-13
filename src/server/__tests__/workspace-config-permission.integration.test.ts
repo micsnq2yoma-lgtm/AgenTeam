@@ -646,4 +646,28 @@ describe('resolveWorkspaceConfig runtime-aware model snapshots', () => {
 
     expect(resolved.reasoningEffort).toBe('default');
   });
+
+  it('ignores legacy dirty runtimeConfig.permissionMode="auto" when agent.permissionMode="fullAgency" on external resolveWorkspaceConfig without snapshot', async () => {
+    const workspacePath = join(scratch, 'workspace');
+    writeConfig({
+      defaultPermissionMode: 'auto',
+      agents: [{
+        id: 'agent-1',
+        name: 'Antigravity Team',
+        enabled: true,
+        workspacePath,
+        runtime: 'antigravity',
+        permissionMode: 'fullAgency',
+        runtimeConfig: {
+          model: 'gemini-4-neon-medium',
+          permissionMode: 'auto',
+        },
+      }],
+    });
+    writeProjects([]);
+
+    const { resolveWorkspaceConfig } = await import('../utils/admin-config');
+    const resolved = resolveWorkspaceConfig(workspacePath, null, { includeMcp: false });
+    expect(resolved.permissionMode).toBe('dangerously-skip-permissions');
+  });
 });

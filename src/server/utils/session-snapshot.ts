@@ -11,6 +11,7 @@ import {
 import { coerceReasoningEffortSettingForRuntime } from '../../shared/reasoningEffort';
 import {
   getDefaultNewSessionPermissionMode,
+  isLegacyDirtyRuntimeAutoUnderFullAgency,
   resolveInheritedAgentPermissionMode,
 } from '../../shared/runtimeBirthFields';
 import type { SessionMetadata } from '../types/session';
@@ -316,10 +317,12 @@ export function snapshotForOwnedSession(
       ? coerceReasoningEffortSettingForRuntime(snapshotAgent.runtimeConfig?.reasoningEffort, runtime)
       : snapshotAgent.reasoningEffort,
     permissionMode: isExternal
-      ? (projectPermissionModeForRuntime(snapshotAgent.runtimeConfig?.permissionMode, runtime)
-        ?? (options?.permissionPolicy
-          ? getDefaultNewSessionPermissionMode(runtime, options.permissionPolicy.defaultPermissionMode)
-          : undefined))
+      ? (isLegacyDirtyRuntimeAutoUnderFullAgency(agent)
+          ? resolveInheritedAgentPermissionMode(agent, runtime)
+          : (projectPermissionModeForRuntime(snapshotAgent.runtimeConfig?.permissionMode, runtime)
+            ?? (options?.permissionPolicy
+              ? getDefaultNewSessionPermissionMode(runtime, options.permissionPolicy.defaultPermissionMode)
+              : undefined)))
       : (resolveInheritedAgentPermissionMode(snapshotAgent, 'builtin')
         ?? (options?.permissionPolicy
           ? (projectPermissionModeForRuntime(options.permissionPolicy.projectPermissionMode, 'builtin')

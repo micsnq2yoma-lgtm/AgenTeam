@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,18 +22,23 @@ import {
 import {
   assertUniqueEmployeeNameForSessionRename,
   DuplicateEmployeeNameError,
+  EmployeesStoreReadError,
   findEmployeeBySessionId,
   getEmployeeById,
   isEmployeeDeleted,
   isSessionDeleted,
   readEmployees,
+  readEmployeesStoreStrict,
+  removeEmployee,
   resolveEmployeeIdentityPath,
   resolveEmployeesFilePath,
   syncEmployeeNameForSession,
   tombstoneDeletedSession,
   upsertEmployee,
   writeEmployees,
+  writeEmployeesStore,
 } from './employee-store';
+import { resolveInheritedAgentPermissionMode } from '../../shared/runtimeBirthFields';
 
 const tempDirs: string[] = [];
 
@@ -686,14 +692,14 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       },
     });
 
-    const savedMetaIds: string[] = [];
+    const savedMetas: Array<{ id: string; permissionMode?: string; runtime?: string }> = [];
     const deps = {
       homeDir,
       callerSessionId: 'caller-leader',
       sourceKind: 'internal-session' as const,
       resolveRegistry: vi.fn(async () => dirtyTeamRegistry),
-      saveMetadata: vi.fn(async (meta: { id: string }) => {
-        savedMetaIds.push(meta.id);
+      saveMetadata: vi.fn(async (meta: { id: string; permissionMode?: string; runtime?: string }) => {
+        savedMetas.push(meta);
       }),
     };
 
@@ -722,8 +728,15 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
         deps,
       );
       expect(res.success).toBe(true);
-      const emp = res.employee as { permissionMode?: string; defaultTarget?: Record<string, unknown> };
+      const emp = res.employee as {
+        activeSessionId: string;
+        permissionMode?: string;
+        defaultTarget?: Record<string, unknown>;
+      };
       expect(emp.permissionMode).toBe(item.expectedPerm);
+      const savedMeta = savedMetas.find((m) => m.id === emp.activeSessionId);
+      expect(savedMeta?.runtime).toBe(item.runtime);
+      expect(savedMeta?.permissionMode).toBe(item.expectedPerm);
     }
 
     // Verify on-disk employees.json has canonical `version: 1` (no `schemaVersion` alias conflict)
@@ -740,5 +753,199 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     expect(builtinEmp?.defaultTarget?.runtime).toBe('builtin');
     expect(builtinEmp?.defaultTarget?.model).toBe('deepseek-flash');
     expect(builtinEmp?.defaultTarget?.providerId).toBe('deepseek');
+  });
+
+  it('translates all 4 builtin permission levels (plan / auto=ask / smartAuto / fullAgency) accurately across all 4 runtimes', async () => {
+    const matrix: Array<{
+      builtinMode: 'plan' | 'auto' | 'smartAuto' | 'fullAgency';
+      expected: Record<'builtin' | 'codex' | 'claude-code' | 'antigravity', string>;
+    }> = [
+      {
+        builtinMode: 'plan',
+        expected: {
+          builtin: 'plan',
+          codex: 'suggest',
+          'claude-code': 'plan',
+          antigravity: 'plan',
+        },
+      },
+      {
+        builtinMode: 'auto', // builtin 'auto' = Ask/请求批准 (canonical 'ask'), NOT smart auto-approve
+        expected: {
+          builtin: 'auto',
+          codex: 'auto-edit',
+          'claude-code': 'acceptEdits',
+          antigravity: 'accept-edits',
+        },
+      },
+      {
+        builtinMode: 'smartAuto', // builtin 'smartAuto' = 智能批准 (canonical 'auto')
+        expected: {
+          builtin: 'smartAuto',
+          codex: 'full-auto',
+          'claude-code': 'auto',
+          antigravity: 'auto',
+        },
+      },
+      {
+        builtinMode: 'fullAgency',
+        expected: {
+          builtin: 'fullAgency',
+          codex: 'no-restrictions',
+          'claude-code': 'bypassPermissions',
+          antigravity: 'dangerously-skip-permissions',
+        },
+      },
+    ];
+
+    const runtimes = ['builtin', 'codex', 'claude-code', 'antigravity'] as const;
+    for (const row of matrix) {
+      const homeDir = await mkdtemp(join(tmpdir(), `agenteam-emp-matrix-${row.builtinMode}-`));
+      const workspacePath = await mkdtemp(join(tmpdir(), `agenteam-emp-matrix-ws-${row.builtinMode}-`));
+      tempDirs.push(homeDir, workspacePath);
+
+      const agentForTest = {
+        runtime: 'builtin' as const,
+        permissionMode: row.builtinMode,
+      };
+      for (const rt of runtimes) {
+        expect(resolveInheritedAgentPermissionMode(agentForTest, rt)).toBe(row.expected[rt]);
+      }
+
+      const savedMetas: Array<{ id: string; permissionMode?: string }> = [];
+      const registry = makeRegistry(workspacePath, {
+        runtime: 'builtin',
+        permissionMode: row.builtinMode,
+      });
+      const deps = {
+        homeDir,
+        callerSessionId: 'caller-leader',
+        sourceKind: 'internal-session' as const,
+        resolveRegistry: vi.fn(async () => registry),
+        saveMetadata: vi.fn(async (meta: { id: string; permissionMode?: string }) => {
+          savedMetas.push(meta);
+        }),
+      };
+
+      for (const rt of runtimes) {
+        const res = await handleEmployeeHire(
+          {
+            teamId: 'team-alpha',
+            name: `Agent-${row.builtinMode}-${rt}`,
+            runtime: rt,
+            ...(rt === 'builtin'
+              ? { providerId: 'deepseek', model: 'deepseek-flash' }
+              : rt === 'codex'
+                ? { model: 'gpt-5.3-codex' }
+                : rt === 'claude-code'
+                  ? { model: 'claude-sonnet-4-5' }
+                  : { model: 'gemini-4-neon-medium' }),
+          },
+          deps,
+        );
+        expect(res.success).toBe(true);
+        const emp = res.employee as { activeSessionId: string; permissionMode?: string };
+        expect(emp.permissionMode).toBe(row.expected[rt]);
+        expect(savedMetas.find((m) => m.id === emp.activeSessionId)?.permissionMode).toBe(row.expected[rt]);
+      }
+    }
+  });
+
+  it('writeEmployeesStore output matches shared TS-Rust interop golden fixture byte-for-byte', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-fixture-'));
+    tempDirs.push(homeDir);
+
+    writeEmployeesStore(
+      {
+        version: 1,
+        employees: [
+          {
+            id: 'emp-c40eb81f',
+            teamAgentId: 'e78afa18-03a5-460b-9925-792f011d2b06',
+            name: '音视频管家',
+            roleTitle: '音视频下载与语音转写',
+            defaultTarget: {
+              executor: 'claude-sdk',
+              providerId: 'deepseek',
+              modelId: 'deepseek-flash',
+              reasoningEffort: 'medium',
+            } as unknown as Parameters<typeof upsertEmployee>[0]['defaultTarget'],
+            permissionMode: 'smartAuto',
+            activeSessionId: '5a44deef-1c81-4075-b096-74131fc67199',
+            archivedSessionIds: [],
+            createdAt: '2026-12-12T16:53:05.130Z',
+            updatedAt: '2026-12-12T16:53:05.130Z',
+          },
+          {
+            id: 'emp-a91fd302',
+            teamAgentId: 'e78afa18-03a5-460b-9925-792f011d2b06',
+            name: '全自动研发',
+            roleTitle: '后端工程师',
+            defaultTarget: {
+              executor: 'agy-acp',
+              modelId: 'gemini-3-pro',
+              reasoningEffort: 'high',
+            } as unknown as Parameters<typeof upsertEmployee>[0]['defaultTarget'],
+            permissionMode: 'dangerously-skip-permissions',
+            activeSessionId: '8f22c9a1-7a4b-4e11-8d2e-1a991bc41201',
+            archivedSessionIds: ['1b33a100-0000-4000-8000-000000000001'],
+            createdAt: '2026-12-12T16:54:00.000Z',
+            updatedAt: '2026-12-12T16:54:00.000Z',
+          },
+        ],
+        deletedEmployeeIds: [],
+        deletedSessionIds: [],
+      },
+      { homeDir },
+    );
+
+    const written = readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8').replace(/\r\n/g, '\n');
+    const fixturePath = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__', 'node_written_employees.json');
+    const fixture = readFileSync(fixturePath, 'utf8').replace(/\r\n/g, '\n');
+    expect(written).toBe(fixture);
+  });
+
+  it('refuses to overwrite corrupt employees.json on Node mutations (prevents roster wipe)', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-corrupt-guard-'));
+    tempDirs.push(homeDir);
+    const filePath = resolveEmployeesFilePath({ homeDir });
+    const corruptRaw = '{"version": 1, "employees": [ BROKEN JSON';
+    writeFileSync(filePath, corruptRaw, 'utf8');
+
+    expect(() => readEmployeesStoreStrict({ homeDir })).toThrow(EmployeesStoreReadError);
+    expect(() =>
+      writeEmployees(
+        [
+          {
+            id: 'emp-new',
+            teamAgentId: 'team-alpha',
+            name: '新智能体',
+            activeSessionId: 'sess-new',
+            archivedSessionIds: [],
+            createdAt: '2026-12-12T00:00:00Z',
+            updatedAt: '2026-12-12T00:00:00Z',
+          },
+        ],
+        { homeDir },
+      ),
+    ).toThrow(EmployeesStoreReadError);
+    expect(() =>
+      upsertEmployee(
+        {
+          id: 'emp-new',
+          teamAgentId: 'team-alpha',
+          name: '新智能体',
+          activeSessionId: 'sess-new',
+          archivedSessionIds: [],
+          createdAt: '2026-12-12T00:00:00Z',
+          updatedAt: '2026-12-12T00:00:00Z',
+        },
+        { homeDir },
+      ),
+    ).toThrow(EmployeesStoreReadError);
+    expect(() => removeEmployee('emp-any', { homeDir })).toThrow(EmployeesStoreReadError);
+
+    // Original file on disk must remain untouched (no wipe to empty roster).
+    expect(readFileSync(filePath, 'utf8')).toBe(corruptRaw);
   });
 });

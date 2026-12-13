@@ -102,7 +102,11 @@ import {
 } from '../../shared/providerRoute';
 import { isProviderModelCompatibleWithRuntime } from '../../shared/runtimeProviderProjection';
 import { resolveSessionConfig } from './resolve-session-config';
-import { getDefaultNewSessionPermissionMode } from '../../shared/runtimeBirthFields';
+import {
+  getDefaultNewSessionPermissionMode,
+  isLegacyDirtyRuntimeAutoUnderFullAgency,
+  resolveInheritedAgentPermissionMode,
+} from '../../shared/runtimeBirthFields';
 import { normalizeThemeConfigRecord } from '../../shared/theme';
 import { buildAvailableProvidersJson } from '../../shared/availableProvidersProjection';
 import { resolveAgentWorkspaceProjections } from '../../shared/agentWorkspaceIdentity';
@@ -2251,7 +2255,9 @@ export function resolveWorkspaceConfig(
     const rawPermissionMode = sessionMeta
       ? sessionMeta.permissionMode
       : ((usesManagedCodexExecution ? agentProductPermissionMode : undefined) ??
-        agentRuntimeConfig?.permissionMode);
+        (isLegacyDirtyRuntimeAutoUnderFullAgency(agent)
+          ? resolveInheritedAgentPermissionMode(agent, resolvedRuntime)
+          : agentRuntimeConfig?.permissionMode));
     const coercedPermissionMode = usesManagedCodexExecution
       ? projectManagedCodexPermissionToRuntime(rawPermissionMode)
       : projectPermissionModeForRuntime(rawPermissionMode, resolvedRuntime);
