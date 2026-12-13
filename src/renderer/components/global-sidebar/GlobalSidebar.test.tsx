@@ -2235,6 +2235,107 @@ describe('GlobalSidebar rail flyout', () => {
     expect(idleDot?.className).not.toContain('bg-[var(--success)]');
   });
 
+  it('moves the sidebar IM icon from the old team lead to the target team lead after /team switch even before any new IM message arrives', async () => {
+    const { computeSessionTagsMap } = await import('@/hooks/taskCenterStore');
+    mocks.forcedRail = false;
+    mocks.projects.push(
+      { id: 'team-a', agentId: 'team-a', name: '团队甲', path: '/work/team-a' },
+      { id: 'team-b', agentId: 'team-b', name: '团队乙', path: '/work/team-b' },
+    );
+    const sessions = [
+      {
+        id: 'sess-lead-a',
+        agentDir: '/work/team-a',
+        title: '甲负责人',
+        createdAt: '2026-12-13T00:00:00.000Z',
+        lastActiveAt: '2026-12-13T00:05:00.000Z',
+      },
+      {
+        id: 'sess-lead-b',
+        agentDir: '/work/team-b',
+        title: '乙负责人',
+        createdAt: '2026-12-13T00:00:00.000Z',
+        lastActiveAt: '2026-12-13T00:04:00.000Z',
+      },
+      {
+        id: 'sess-member-b',
+        agentDir: '/work/team-b',
+        title: '乙成员',
+        createdAt: '2026-12-13T00:00:00.000Z',
+        lastActiveAt: '2026-12-13T00:03:00.000Z',
+      },
+    ];
+    mocks.taskData.sessions.push(...sessions);
+
+    // Before /team switch: WeChat is bound and active on Team A's lead.
+    mocks.taskData.sessionTagsMap = computeSessionTagsMap(sessions, [], [], {
+      'team-a': {
+        agentId: 'team-a',
+        agentName: '团队甲',
+        enabled: true,
+        channels: [{
+          channelId: 'ch-wx',
+          channelType: 'openclaw:openclaw-weixin',
+          status: 'online',
+          uptimeSeconds: 60,
+          restartCount: 0,
+          bufferedMessages: 0,
+          defaultSessionId: 'sess-lead-a',
+          activeSessions: [{
+            sessionKey: 'agent:team-a:openclaw-weixin:private:u1',
+            sessionId: 'sess-lead-a',
+            sourceType: 'private',
+            workspacePath: '/work/team-a',
+            messageCount: 2,
+            lastActive: '2026-12-13T00:05:00.000Z',
+          }],
+        }],
+      },
+      'team-b': { agentId: 'team-b', agentName: '团队乙', enabled: true, channels: [] },
+    });
+
+    const view = renderSidebar();
+    // Expand Team B so both teams' sessions are rendered in the sidebar.
+    const teamBHeader = screen.getByRole('button', { name: /团队乙/ });
+    if (teamBHeader.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(teamBHeader);
+    }
+
+    const rowFor = (title: string) =>
+      screen.getByText(title).closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+
+    expect(rowFor('甲负责人').querySelector('[data-session-tag="im"]')).not.toBeNull();
+    expect(rowFor('乙负责人').querySelector('[data-session-tag="im"]')).toBeNull();
+    expect(rowFor('乙成员').querySelector('[data-session-tag="im"]')).toBeNull();
+
+    // After /team switch: Team A has no channel, Team B's WeChat is online with empty activeSessions + defaultSessionId.
+    mocks.taskData.sessionTagsMap = computeSessionTagsMap(sessions, [], [], {
+      'team-a': { agentId: 'team-a', agentName: '团队甲', enabled: true, channels: [] },
+      'team-b': {
+        agentId: 'team-b',
+        agentName: '团队乙',
+        enabled: true,
+        channels: [{
+          channelId: 'ch-wx',
+          channelType: 'openclaw:openclaw-weixin',
+          status: 'online',
+          uptimeSeconds: 1,
+          restartCount: 0,
+          bufferedMessages: 0,
+          activeSessions: [],
+          defaultSessionId: 'sess-lead-b',
+        }],
+      },
+    });
+    view.rerender(sidebar());
+
+    expect(rowFor('甲负责人').querySelector('[data-session-tag="im"]')).toBeNull();
+    const targetBadge = rowFor('乙负责人').querySelector('[data-session-tag="im"]');
+    expect(targetBadge).not.toBeNull();
+    expect(targetBadge?.getAttribute('aria-label')).toBe('微信');
+    expect(rowFor('乙成员').querySelector('[data-session-tag="im"]')).toBeNull();
+  });
+
   it('toggles session favorite from the dedicated star button without opening the session', async () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });

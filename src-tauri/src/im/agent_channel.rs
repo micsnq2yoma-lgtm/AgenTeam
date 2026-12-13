@@ -2916,6 +2916,17 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             .await;
                             continue;
                         }
+                        let binding = match team_commands::default_binding_for_team(&target.agent_id)
+                        {
+                            Some(binding) => config_store::ChannelBindingUpdate::Set {
+                                employee_id: binding.employee_id,
+                                session_id: binding.session_id,
+                            },
+                            // Clear any stale source-scoped employee binding when moving
+                            // across teams so `/project` never leaves the channel bound
+                            // to an employee from the previous team.
+                            None => config_store::ChannelBindingUpdate::Clear,
+                        };
                         let (commit_tx, commit_rx) =
                             tokio::sync::oneshot::channel::<project_commands::SwitchCommitSignal>();
                         let switch_req = project_commands::SwitchRequest {
@@ -2926,7 +2937,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             chat_id: chat_id.clone(),
                             fallback_adapter: Arc::clone(&adapter_for_reply),
                             kind: project_commands::SwitchKind::Project,
-                            binding: config_store::ChannelBindingUpdate::Keep,
+                            binding,
                         };
                         tauri::async_runtime::spawn(async move {
                             project_commands::execute_project_switch(switch_req, commit_tx).await;

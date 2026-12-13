@@ -1132,7 +1132,10 @@ pub(super) async fn start_agent_channel_with_lock_held<R: Runtime>(
                     let health_state = ch.bot_instance.health.get_state().await;
                     let active_sessions = ch.bot_instance.router.lock().await.active_sessions();
                     let default_session_id =
-                        config_store::read_channel_default_session_id(&agentId, &channelId);
+                        config_store::read_channel_effective_default_session_id(
+                            &agentId,
+                            &channelId,
+                        );
                     return Ok(ChannelStatus {
                         channel_id: channelId,
                         channel_type: ch.bot_instance.config.platform.clone(),
@@ -1307,6 +1310,12 @@ pub(super) async fn start_agent_channel_with_lock_held<R: Runtime>(
     drop(agents_guard);
 
     // Convert ImBotStatus to ChannelStatus
+    let employee_sessions = config_store::load_employee_active_session_map();
+    let effective_default_session_id = config_store::resolve_channel_default_session_with_employees(
+        &employee_sessions,
+        channelConfig.bound_employee_id.as_deref(),
+        channelConfig.default_session_id.as_deref(),
+    );
     let channel_status = ChannelStatus {
         channel_id: channelId,
         channel_type: channelConfig.channel_type,
@@ -1321,7 +1330,7 @@ pub(super) async fn start_agent_channel_with_lock_held<R: Runtime>(
         buffered_messages: bot_status.buffered_messages,
         bind_url: bot_status.bind_url,
         bind_code: bot_status.bind_code,
-        default_session_id: channelConfig.default_session_id,
+        default_session_id: effective_default_session_id,
     };
 
     let _ = app_handle.emit(
@@ -1435,11 +1444,12 @@ async fn collect_channel_statuses(refs: Vec<ChannelStatusRef>) -> Vec<ChannelSta
     out
 }
 
-pub(super) fn configured_channel_status_from_state(
+pub(super) fn configured_channel_status_from_state_with_employees(
     agent_cfg: &AgentConfigRust,
     channel_cfg: &ChannelConfigRust,
     health_state: types::ImHealthState,
     workspace_archived: bool,
+    employee_sessions: &HashMap<String, String>,
 ) -> Option<ChannelStatus> {
     if workspace_archived
         || (health_state.active_sessions.is_empty()
@@ -1457,6 +1467,11 @@ pub(super) fn configured_channel_status_from_state(
         types::ImStatus::Stopped
     };
     let is_error = matches!(status, types::ImStatus::Error);
+    let effective_default_session_id = config_store::resolve_channel_default_session_with_employees(
+        employee_sessions,
+        channel_cfg.bound_employee_id.as_deref(),
+        channel_cfg.default_session_id.as_deref(),
+    );
 
     Some(ChannelStatus {
         channel_id: channel_cfg.id.clone(),
@@ -1476,13 +1491,30 @@ pub(super) fn configured_channel_status_from_state(
         buffered_messages: health_state.buffered_messages,
         bind_url: None,
         bind_code: None,
-        default_session_id: channel_cfg.default_session_id.clone(),
+        default_session_id: effective_default_session_id,
     })
+}
+
+#[cfg(test)]
+pub(super) fn configured_channel_status_from_state(
+    agent_cfg: &AgentConfigRust,
+    channel_cfg: &ChannelConfigRust,
+    health_state: types::ImHealthState,
+    workspace_archived: bool,
+) -> Option<ChannelStatus> {
+    configured_channel_status_from_state_with_employees(
+        agent_cfg,
+        channel_cfg,
+        health_state,
+        workspace_archived,
+        &HashMap::new(),
+    )
 }
 
 async fn configured_channel_status_from_disk(
     agent_cfg: &AgentConfigRust,
     channel_cfg: &ChannelConfigRust,
+    employee_sessions: &HashMap<String, String>,
 ) -> Option<ChannelStatus> {
     let workspace_archived = is_agent_workspace_archived(agent_cfg);
     if workspace_archived {
@@ -1492,17 +1524,19 @@ async fn configured_channel_status_from_disk(
         &agent_cfg.id,
         &channel_cfg.id,
     ));
-    configured_channel_status_from_state(
+    configured_channel_status_from_state_with_employees(
         agent_cfg,
         channel_cfg,
         health.get_state().await,
         workspace_archived,
+        employee_sessions,
     )
 }
 
 async fn merge_configured_channel_statuses(
     agent_cfg: &AgentConfigRust,
     runtime_statuses: Vec<ChannelStatus>,
+    employee_sessions: &HashMap<String, String>,
 ) -> Vec<ChannelStatus> {
     let configured_ids: std::collections::HashSet<&str> =
         agent_cfg.channels.iter().map(|ch| ch.id.as_str()).collect();
@@ -1522,7 +1556,7 @@ async fn merge_configured_channel_statuses(
         if let Some(status) = runtime_by_id.remove(&channel_cfg.id) {
             out.push(status);
         } else if let Some(status) =
-            configured_channel_status_from_disk(agent_cfg, channel_cfg).await
+            configured_channel_status_from_disk(agent_cfg, channel_cfg, employee_sessions).await
         {
             out.push(status);
         }
@@ -1539,7 +1573,8 @@ pub async fn cmd_agent_channel_status(
     agentId: String,
     channelId: String,
 ) -> Result<Option<ChannelStatus>, String> {
-    let default_session_id = config_store::read_channel_default_session_id(&agentId, &channelId);
+    let default_session_id =
+        config_store::read_channel_effective_default_session_id(&agentId, &channelId);
     let snapshot = {
         let agents_guard = agentState.lock().await;
         agents_guard.get(&agentId).and_then(|agent| {
@@ -1565,6 +1600,7 @@ pub async fn cmd_agent_channel_status(
         Ok(statuses.into_iter().next())
     } else {
         let agent_configs = read_agent_configs_from_disk();
+        let employee_sessions = config_store::load_employee_active_session_map();
         let disk_channel = agent_configs
             .iter()
             .find(|agent| agent.id == agentId)
@@ -1576,7 +1612,7 @@ pub async fn cmd_agent_channel_status(
                     .map(|channel| (agent, channel))
             });
         if let Some((agent, channel)) = disk_channel {
-            Ok(configured_channel_status_from_disk(agent, channel).await)
+            Ok(configured_channel_status_from_disk(agent, channel, &employee_sessions).await)
         } else {
             Ok(None)
         }
@@ -1591,6 +1627,7 @@ pub async fn cmd_agent_status(
     agentId: String,
 ) -> Result<AgentStatus, String> {
     let agent_configs = read_agent_configs_from_disk();
+    let employee_sessions = config_store::load_employee_active_session_map();
     let disk_agent = agent_configs.iter().find(|agent| agent.id == agentId);
 
     // Clone refs inside lock, then drop lock before any .await work
@@ -1613,7 +1650,13 @@ pub async fn cmd_agent_status(
                         a.channels
                             .iter()
                             .find(|c| c.id == *ch_id)
-                            .and_then(|c| c.default_session_id.clone())
+                            .and_then(|c| {
+                                config_store::resolve_channel_default_session_with_employees(
+                                    &employee_sessions,
+                                    c.bound_employee_id.as_deref(),
+                                    c.default_session_id.as_deref(),
+                                )
+                            })
                     }),
                 })
                 .collect();
@@ -1629,7 +1672,7 @@ pub async fn cmd_agent_status(
     if let Some((aid, aname, enabled, ch_refs)) = snapshot {
         let channels = collect_channel_statuses(ch_refs).await;
         let channels = if let Some(agent_cfg) = disk_agent {
-            merge_configured_channel_statuses(agent_cfg, channels).await
+            merge_configured_channel_statuses(agent_cfg, channels, &employee_sessions).await
         } else {
             channels
         };
@@ -1644,7 +1687,12 @@ pub async fn cmd_agent_status(
             agent_id: agent_cfg.id.clone(),
             agent_name: agent_cfg.name.clone(),
             enabled: agent_cfg.enabled,
-            channels: merge_configured_channel_statuses(agent_cfg, Vec::new()).await,
+            channels: merge_configured_channel_statuses(
+                agent_cfg,
+                Vec::new(),
+                &employee_sessions,
+            )
+            .await,
         })
     } else {
         Ok(AgentStatus {
@@ -1663,6 +1711,7 @@ pub async fn cmd_all_agents_status(
     agentState: tauri::State<'_, ManagedAgents>,
 ) -> Result<HashMap<String, AgentStatus>, String> {
     let agent_configs = read_agent_configs_from_disk();
+    let employee_sessions = config_store::load_employee_active_session_map();
     let agent_config_by_id: HashMap<&str, &AgentConfigRust> = agent_configs
         .iter()
         .map(|agent| (agent.id.as_str(), agent))
@@ -1692,7 +1741,13 @@ pub async fn cmd_all_agents_status(
                                 a.channels
                                     .iter()
                                     .find(|c| c.id == *ch_id)
-                                    .and_then(|c| c.default_session_id.clone())
+                                    .and_then(|c| {
+                                        config_store::resolve_channel_default_session_with_employees(
+                                            &employee_sessions,
+                                            c.bound_employee_id.as_deref(),
+                                            c.default_session_id.as_deref(),
+                                        )
+                                    })
                             }),
                     })
                     .collect();
@@ -1712,7 +1767,7 @@ pub async fn cmd_all_agents_status(
         let channels = collect_channel_statuses(ch_refs).await;
         let disk_agent = agent_config_by_id.get(aid.as_str()).copied();
         let channels = if let Some(agent_cfg) = disk_agent {
-            merge_configured_channel_statuses(agent_cfg, channels).await
+            merge_configured_channel_statuses(agent_cfg, channels, &employee_sessions).await
         } else {
             channels
         };
@@ -1730,7 +1785,8 @@ pub async fn cmd_all_agents_status(
         if result.contains_key(&agent_cfg.id) {
             continue;
         }
-        let channels = merge_configured_channel_statuses(agent_cfg, Vec::new()).await;
+        let channels =
+            merge_configured_channel_statuses(agent_cfg, Vec::new(), &employee_sessions).await;
         if channels.is_empty() {
             continue;
         }
@@ -2251,6 +2307,12 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
     }
 
     let _ = app_handle.emit("agent:config-changed", json!({}));
+    if patch.channels.is_some() {
+        let _ = app_handle.emit(
+            "agent:status-changed",
+            json!({ "agentId": agent_id, "event": "channel_config_updated" }),
+        );
+    }
     Ok(())
 }
 
@@ -2417,5 +2479,72 @@ mod group_access_tests {
             .is_err());
             assert_eq!(read_group(), json!([]));
         }
+    }
+
+    #[test]
+    fn configured_channel_status_resolves_bound_employee_live_active_session_after_team_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("employees.json"),
+            json!({
+                "version": 1,
+                "employees": [
+                    {
+                        "id": "emp-lead-b",
+                        "teamAgentId": "team-b",
+                        "name": "团队负责人",
+                        "roleTitle": "负责人",
+                        "activeSessionId": "sess-lead-b-turn2",
+                        "archivedSessionIds": ["sess-lead-b-turn1"],
+                        "createdAt": "2026-12-01T00:00:00Z",
+                        "updatedAt": "2026-12-13T00:00:00Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let employee_sessions = config_store::load_employee_active_session_map_in_dir(dir.path());
+
+        let agent_cfg: AgentConfigRust = serde_json::from_value(json!({
+            "id": "team-b",
+            "name": "团队乙",
+            "workspacePath": "/ws/team-b",
+            "enabled": true,
+            "channels": [{
+                "id": "ch-wx",
+                "type": "openclaw:openclaw-weixin",
+                "openclawPluginId": "openclaw-weixin",
+                "enabled": true,
+                "setupCompleted": true,
+                "boundEmployeeId": "emp-lead-b",
+                "defaultSessionId": "sess-lead-b-turn1"
+            }]
+        }))
+        .unwrap();
+
+        let status = configured_channel_status_from_state_with_employees(
+            &agent_cfg,
+            &agent_cfg.channels[0],
+            types::ImHealthState::default(),
+            false,
+            &employee_sessions,
+        )
+        .expect("enabled target channel with empty active_sessions must still report status");
+
+        // Live employee activeSessionId supersedes stale static defaultSessionId.
+        assert_eq!(status.default_session_id.as_deref(), Some("sess-lead-b-turn2"));
+        assert!(status.active_sessions.is_empty());
+
+        // Without boundEmployeeId, falls back to static defaultSessionId cleanly.
+        assert_eq!(
+            config_store::resolve_channel_default_session_with_employees(
+                &employee_sessions,
+                None,
+                Some("  sess-direct  "),
+            )
+            .as_deref(),
+            Some("sess-direct")
+        );
     }
 }
