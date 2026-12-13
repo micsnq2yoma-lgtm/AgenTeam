@@ -1235,6 +1235,62 @@ describe('actions.applySessionMetadata', () => {
         }
     });
 
+    it('clears stale WeChat warning badge for passive-only sidebar subscribers when agent:status-changed fires', async () => {
+        browserMocks.isTauri = true;
+        let quotaExhausted = true;
+        tauriCoreMocks.invoke.mockImplementation(async (command: string) => {
+            if (command === 'cmd_all_agents_status') {
+                return {
+                    'agent-1': {
+                        agentId: 'agent-1',
+                        channels: [{
+                            channelId: 'wx-ch-1',
+                            type: 'openclaw:openclaw-weixin',
+                            status: 'online',
+                            activeSessions: [{
+                                sessionKey: 'agent:agent-1:openclaw:openclaw-weixin:private:wxid_1',
+                                sessionId: 'sess-wx-1',
+                                weixinQuotaExhausted: quotaExhausted,
+                            }],
+                        }],
+                    },
+                };
+            }
+            if (command === 'cmd_get_user_scheduler_lifecycle_snapshot') {
+                return { runningTaskCount: 0, deleteProtectedSessionIds: [] };
+            }
+            return {};
+        });
+
+        __setTaskCenterSessionsForTest([{ ...favoriteSession(), id: 'sess-wx-1' }]);
+        // Only passive subscriber (GlobalSidebar), without opening Task Center or useAgentStatuses.
+        const unsubscribePassive = subscribePassive(() => undefined);
+        try {
+            getSnapshot().refresh('agentStatuses', { force: true });
+            await vi.waitFor(() => {
+                const tags = getSnapshot().sessionTagsMap.get('sess-wx-1') ?? [];
+                expect(tags.some((t) => t.type === 'im' && t.warning === true)).toBe(true);
+            });
+
+            // Channel is disabled & re-enabled or receives inbound renewal -> backend emits agent:status-changed
+            quotaExhausted = false;
+            await vi.waitFor(() => {
+                expect(tauriListenMocks.handlers.get('agent:status-changed')?.size).toBeGreaterThan(0);
+            });
+            for (const handler of tauriListenMocks.handlers.get('agent:status-changed') ?? []) {
+                handler({ payload: { channelId: 'wx-ch-1', event: 'weixin_quota_renewed', weixinQuotaExhausted: false } });
+            }
+
+            await vi.waitFor(() => {
+                const tags = getSnapshot().sessionTagsMap.get('sess-wx-1') ?? [];
+                expect(tags.some((t) => t.type === 'im')).toBe(true);
+                expect(tags.some((t) => t.type === 'im' && t.warning === true)).toBe(false);
+            });
+        } finally {
+            unsubscribePassive();
+        }
+    });
+
     it('revalidates owner protection and agent statuses when deletion is refused by a channel blocker', async () => {
         browserMocks.isTauri = true;
         sessionClientMocks.deleteSession.mockResolvedValue({ deleted: false, reason: 'channel' });

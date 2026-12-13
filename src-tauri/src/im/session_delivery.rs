@@ -124,21 +124,119 @@ async fn bound_ids_in_snapshots(snapshots: Vec<ChannelSnapshot>) -> Vec<String> 
     session_ids
 }
 
-fn configured_channel_health_paths() -> Vec<std::path::PathBuf> {
-    let mut paths = super::config_store::read_agent_configs_from_disk()
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PersistedSessionChannelBinding {
+    pub channel_id: String,
+    pub platform: String,
+    pub channel_name: Option<String>,
+    pub source_type: ImSourceType,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PersistedChannelCandidate {
+    pub channel_id: String,
+    pub platform: String,
+    pub channel_name: Option<String>,
+    pub enabled: bool,
+    pub health_path: std::path::PathBuf,
+}
+
+fn configured_channel_candidates() -> Vec<PersistedChannelCandidate> {
+    let mut candidates = super::config_store::read_agent_configs_from_disk()
         .into_iter()
         .flat_map(|agent| {
+            let agent_name = agent.name.clone();
             agent.channels.into_iter().map(move |channel| {
-                super::health::agent_channel_health_path(&agent.id, &channel.id)
+                let channel_name = channel
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        let trimmed = agent_name.trim();
+                        (!trimmed.is_empty()).then(|| trimmed.to_string())
+                    });
+                PersistedChannelCandidate {
+                    channel_id: channel.id.clone(),
+                    platform: channel.channel_type.to_string(),
+                    channel_name,
+                    enabled: channel.enabled,
+                    health_path: super::health::agent_channel_health_path(&agent.id, &channel.id),
+                }
             })
         })
         .collect::<Vec<_>>();
-    paths.extend(
+    candidates.extend(
         super::config_store::read_im_configs_from_disk()
             .into_iter()
-            .map(|(bot_id, _)| super::health::bot_health_path(&bot_id)),
+            .map(|(bot_id, config)| PersistedChannelCandidate {
+                channel_id: bot_id.clone(),
+                platform: config.platform.to_string(),
+                channel_name: config
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                enabled: config.enabled,
+                health_path: super::health::bot_health_path(&bot_id),
+            }),
     );
-    paths
+    candidates
+}
+
+fn configured_channel_health_paths() -> Vec<std::path::PathBuf> {
+    configured_channel_candidates()
+        .into_iter()
+        .map(|candidate| candidate.health_path)
+        .collect()
+}
+
+pub(crate) fn find_persisted_channel_binding_in_candidates(
+    candidates: &[PersistedChannelCandidate],
+    session_id: &str,
+) -> Option<PersistedSessionChannelBinding> {
+    let trimmed_target = session_id.trim();
+    if trimmed_target.is_empty() {
+        return None;
+    }
+    for candidate in candidates {
+        let Ok(content) = std::fs::read_to_string(&candidate.health_path) else {
+            continue;
+        };
+        let Ok(state) = serde_json::from_str::<super::types::ImHealthState>(
+            crate::utils::bom::strip_bom(&content),
+        ) else {
+            continue;
+        };
+        if let Some(active) = state
+            .active_sessions
+            .into_iter()
+            .find(|session| session.session_id.trim() == trimmed_target)
+        {
+            return Some(PersistedSessionChannelBinding {
+                channel_id: candidate.channel_id.clone(),
+                platform: candidate.platform.clone(),
+                channel_name: candidate.channel_name.clone(),
+                source_type: active.source_type,
+                enabled: candidate.enabled,
+            });
+        }
+    }
+    None
+}
+
+/// Resolve the persisted IM channel binding for a session even when the
+/// channel is currently disabled, stopped, or disconnected (absent from live
+/// `ManagedAgents` / `ManagedImBots`). Returns `None` for pure-desktop
+/// sessions that were never bound to any configured IM channel.
+pub(crate) fn find_persisted_channel_binding_for_session(
+    session_id: &str,
+) -> Option<PersistedSessionChannelBinding> {
+    let candidates = configured_channel_candidates();
+    find_persisted_channel_binding_in_candidates(&candidates, session_id)
 }
 
 fn persisted_bound_session_ids(paths: impl IntoIterator<Item = std::path::PathBuf>) -> Vec<String> {
@@ -396,6 +494,57 @@ mod tests {
             persisted_bound_session_ids([path]),
             vec!["detached-session".to_string()]
         );
+    }
+
+    #[test]
+    fn finds_persisted_channel_binding_when_disabled_across_all_platforms_and_returns_none_for_desktop() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let platforms = [
+            ("wx-ch", "openclaw:openclaw-weixin", "微信助手", "sess-wx", false),
+            ("fs-ch", "feishu", "飞书助手", "sess-fs", false),
+            ("dt-ch", "dingtalk", "钉钉助手", "sess-dt", true),
+            ("tg-ch", "telegram", "TG助手", "sess-tg", false),
+        ];
+        let mut candidates = Vec::new();
+        for (channel_id, platform, name, session_id, enabled) in platforms {
+            let path = dir.path().join(format!("{channel_id}.json"));
+            let mut state = super::super::types::ImHealthState::default();
+            state.active_sessions = vec![super::super::types::ImActiveSession {
+                session_key: format!("agent:a:{platform}:private:u1"),
+                session_id: session_id.to_string(),
+                source_type: ImSourceType::Private,
+                source_id: Some("u1".to_string()),
+                source_display_name: None,
+                last_sender_name: None,
+                workspace_path: "/tmp/workspace".to_string(),
+                message_count: 1,
+                metadata_birth_pending: false,
+                metadata_indexed: true,
+                last_active: chrono::Utc::now().to_rfc3339(),
+                weixin_quota_exhausted: false,
+            }];
+            std::fs::write(&path, serde_json::to_vec(&state).expect("serialize"))
+                .expect("write state");
+            candidates.push(PersistedChannelCandidate {
+                channel_id: channel_id.to_string(),
+                platform: platform.to_string(),
+                channel_name: Some(name.to_string()),
+                enabled,
+                health_path: path,
+            });
+        }
+
+        for (channel_id, platform, name, session_id, enabled) in platforms {
+            let found = find_persisted_channel_binding_in_candidates(&candidates, session_id)
+                .expect("bound session must resolve even when channel is stopped/disabled");
+            assert_eq!(found.channel_id, channel_id);
+            assert_eq!(found.platform, platform);
+            assert_eq!(found.channel_name.as_deref(), Some(name));
+            assert_eq!(found.enabled, enabled);
+        }
+
+        // Pure desktop session without any persisted IM binding must return None.
+        assert!(find_persisted_channel_binding_in_candidates(&candidates, "desktop-only").is_none());
     }
 
     #[test]

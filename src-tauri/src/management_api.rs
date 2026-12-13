@@ -5887,6 +5887,69 @@ fn maybe_notify_mirror_failure(notice: MirrorFailureNotice<'_>) {
     crate::notification::show_with_navigation_target(app_handle, title, &body, navigation);
 }
 
+fn is_silent_mirror_reply(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.is_empty() || matches!(trimmed, "<NO_REPLY>" | "NO_REPLY")
+}
+
+/// Decide whether a desktop mirror attempt for a session whose bound IM channel
+/// is currently disabled/offline should persist a `Failed` delivery receipt.
+///
+/// - Skips WeChat user-role mirrors (matching live mirror quota policy).
+/// - Skips silent/empty replies (`<NO_REPLY>`, `NO_REPLY`, whitespace) when no
+///   images are attached so silent replies never surface spurious failure badges.
+fn should_record_offline_channel_failure(
+    is_weixin: bool,
+    role: &str,
+    body: &str,
+    has_images: bool,
+) -> bool {
+    if should_skip_desktop_user_mirror(is_weixin, role) {
+        return false;
+    }
+    if is_silent_mirror_reply(body) && !has_images {
+        return false;
+    }
+    true
+}
+
+fn build_offline_channel_failure_record(
+    session_id: &str,
+    message_id: &str,
+    binding: &im::session_delivery::PersistedSessionChannelBinding,
+    role: &str,
+    body: &str,
+    has_images: bool,
+) -> Option<im::delivery_receipts::DeliveryRecordInput> {
+    let is_weixin = im::weixin_quota::is_weixin_platform_str(&binding.platform);
+    if !should_record_offline_channel_failure(is_weixin, role, body, has_images) {
+        return None;
+    }
+    let error = if !binding.enabled {
+        "渠道已停用"
+    } else {
+        "渠道离线"
+    };
+    Some(im::delivery_receipts::DeliveryRecordInput {
+        session_id: session_id.to_string(),
+        message_id: message_id.to_string(),
+        channel_id: binding.channel_id.clone(),
+        platform: binding.platform.clone(),
+        channel_name: binding
+            .channel_name
+            .clone()
+            .or_else(|| im::delivery_receipts::resolve_channel_display_name(&binding.channel_id)),
+        status: im::delivery_receipts::ImDeliveryStatus::Failed,
+        error: Some(error.to_string()),
+        retry_role: Some(role.to_string()),
+        retry_text: if body.trim().is_empty() {
+            None
+        } else {
+            Some(body.to_string())
+        },
+    })
+}
+
 async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde_json::Value> {
     if !req.channel_delivery_mode.allows_automatic() {
         return Json(serde_json::json!({ "mirrored": false, "reason": "tool_only" }));
@@ -5900,6 +5963,44 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
     {
         Some(t) => t,
         None => {
+            if let Some(binding) =
+                im::session_delivery::find_persisted_channel_binding_for_session(&req.session_id)
+            {
+                let body = req.text.unwrap_or_default();
+                let has_images = req
+                    .images
+                    .as_ref()
+                    .is_some_and(|images| !images.is_empty());
+                let receipt_message_id = req
+                    .message_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string);
+                if let Some(ref msg_id) = receipt_message_id {
+                    if let Some(record) = build_offline_channel_failure_record(
+                        &req.session_id,
+                        msg_id,
+                        &binding,
+                        &req.role,
+                        &body,
+                        has_images,
+                    ) {
+                        im::delivery_receipts::record_and_emit(record);
+                    }
+                }
+                let reason = if !binding.enabled {
+                    "channel_disabled"
+                } else {
+                    "channel_offline"
+                };
+                return Json(serde_json::json!({
+                    "mirrored": false,
+                    "reason": reason,
+                    "channelId": binding.channel_id,
+                    "platform": binding.platform,
+                }));
+            }
             // Session has no channel binding — silent no-op (this is the
             // common case for pure-desktop sessions; we don't want noisy logs).
             return Json(serde_json::json!({ "mirrored": false }));
@@ -7418,6 +7519,115 @@ mod tests {
         assert_eq!(grant_escalation_body["code"], "internal_caller_required");
 
         server.abort();
+    }
+
+    #[test]
+    fn offline_channel_failure_record_covers_all_platforms_and_skips_silent_and_weixin_user() {
+        let wx_disabled = im::session_delivery::PersistedSessionChannelBinding {
+            channel_id: "ch-wx".to_string(),
+            platform: "openclaw:openclaw-weixin".to_string(),
+            channel_name: Some("微信".to_string()),
+            source_type: im::types::ImSourceType::Private,
+            enabled: false,
+        };
+        let fs_offline = im::session_delivery::PersistedSessionChannelBinding {
+            channel_id: "ch-fs".to_string(),
+            platform: "feishu".to_string(),
+            channel_name: Some("飞书".to_string()),
+            source_type: im::types::ImSourceType::Private,
+            enabled: true,
+        };
+        let dt_disabled = im::session_delivery::PersistedSessionChannelBinding {
+            channel_id: "ch-dt".to_string(),
+            platform: "dingtalk".to_string(),
+            channel_name: Some("钉钉".to_string()),
+            source_type: im::types::ImSourceType::Private,
+            enabled: false,
+        };
+        let tg_disabled = im::session_delivery::PersistedSessionChannelBinding {
+            channel_id: "ch-tg".to_string(),
+            platform: "telegram".to_string(),
+            channel_name: Some("Telegram".to_string()),
+            source_type: im::types::ImSourceType::Private,
+            enabled: false,
+        };
+
+        // Substantive assistant replies record retryable Failed receipts on all platforms.
+        let wx_rec = build_offline_channel_failure_record(
+            "sess-1",
+            "msg-1",
+            &wx_disabled,
+            "assistant",
+            "任务已完成",
+            false,
+        )
+        .expect("disabled WeChat channel must emit Failed receipt");
+        assert_eq!(wx_rec.status, im::delivery_receipts::ImDeliveryStatus::Failed);
+        assert_eq!(wx_rec.error.as_deref(), Some("渠道已停用"));
+        assert_eq!(wx_rec.retry_text.as_deref(), Some("任务已完成"));
+        assert_eq!(wx_rec.retry_role.as_deref(), Some("assistant"));
+
+        let fs_rec = build_offline_channel_failure_record(
+            "sess-2",
+            "msg-2",
+            &fs_offline,
+            "assistant",
+            "飞书汇报",
+            false,
+        )
+        .expect("offline Feishu channel must emit Failed receipt");
+        assert_eq!(fs_rec.error.as_deref(), Some("渠道离线"));
+
+        for binding in [&dt_disabled, &tg_disabled] {
+            let rec = build_offline_channel_failure_record(
+                "sess-x",
+                "msg-x",
+                binding,
+                "assistant",
+                "正文",
+                false,
+            )
+            .expect("disabled channel must emit Failed receipt");
+            assert_eq!(rec.error.as_deref(), Some("渠道已停用"));
+            assert_eq!(rec.retry_text.as_deref(), Some("正文"));
+        }
+
+        // Silent / empty replies must NOT record Failed receipts (coordinated with PR #246).
+        for silent in ["", "   ", "<NO_REPLY>", "NO_REPLY", "  <NO_REPLY>  "] {
+            assert!(
+                build_offline_channel_failure_record(
+                    "sess-1",
+                    "msg-silent",
+                    &wx_disabled,
+                    "assistant",
+                    silent,
+                    false,
+                )
+                .is_none(),
+                "silent reply {:?} must not emit Failed receipt",
+                silent
+            );
+        }
+
+        // WeChat keeps skipping user-role desktop mirror, while non-WeChat keeps recording it.
+        assert!(build_offline_channel_failure_record(
+            "sess-1",
+            "msg-u",
+            &wx_disabled,
+            "user",
+            "桌面提问",
+            false,
+        )
+        .is_none());
+        assert!(build_offline_channel_failure_record(
+            "sess-2",
+            "msg-u",
+            &fs_offline,
+            "user",
+            "桌面提问",
+            false,
+        )
+        .is_some());
     }
 
     #[test]

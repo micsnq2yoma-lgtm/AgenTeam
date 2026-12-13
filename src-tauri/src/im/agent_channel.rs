@@ -2123,21 +2123,28 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         // replay any buffered ret=-2 replies as 1 single merged message without
                         // blocking the current turn.
                         if super::weixin_quota::is_weixin_platform(&incoming.platform) {
+                            let quota_peer_chat_id =
+                                super::session_delivery::resolve_delivery_chat_id_for_platform(
+                                    &bot_id_for_loop,
+                                    &incoming.platform,
+                                    &incoming.source_type,
+                                    &incoming.chat_id,
+                                );
                             let renewal = super::weixin_quota::record_inbound(
                                 &bot_id_for_loop,
-                                &incoming.chat_id,
+                                &quota_peer_chat_id,
                             );
                             if renewal.was_exhausted {
                                 super::weixin_quota::emit_quota_status_changed(
                                     &bot_id_for_loop,
-                                    &incoming.chat_id,
+                                    &quota_peer_chat_id,
                                     false,
                                 );
                             }
                             if let Some(replay_text) = renewal.replay_text {
                                 let replay_adapter = Arc::clone(&adapter_for_reply);
                                 let replay_channel_id = bot_id_for_loop.clone();
-                                let replay_chat_id = incoming.chat_id.clone();
+                                let replay_chat_id = quota_peer_chat_id;
                                 let replayed_count = renewal.replayed_count;
                                 tauri::async_runtime::spawn(async move {
                                     ulog_info!(

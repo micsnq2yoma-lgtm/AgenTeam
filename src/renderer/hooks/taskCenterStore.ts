@@ -474,7 +474,7 @@ function syncAgentStatusLifecycle(): void {
     const hasEventDemand = started || agentStatusListeners.size > 0 || passiveListeners.size > 0;
     if (hasEventDemand && !agentStatusAbort && isTauriEnvironment()) {
         agentStatusAbort = new AbortController();
-        void listenWithCleanup('agent:status-changed', () => {
+        const handleStatusChanged = () => {
             refreshAgentStatuses();
             if (started) {
                 debounced('sessions', refreshSessionsNow, 1000);
@@ -482,6 +482,10 @@ function syncAgentStatusLifecycle(): void {
             } else if (passiveListeners.size > 0) {
                 debounced('cron', refreshCronTasksNow, 100);
             }
+        };
+        void listenWithCleanup('agent:status-changed', handleStatusChanged, agentStatusAbort.signal);
+        void listenWithCleanup('im:status-changed', () => {
+            refreshAgentStatuses();
         }, agentStatusAbort.signal);
         void listenWithCleanup('agent:config-changed', () => {
             refreshAgentStatuses();
