@@ -2728,6 +2728,22 @@ impl SidecarManager {
         session_ids
     }
 
+    /// Snapshot all currently tracked (active or recovering) session IDs,
+    /// excluding the global sidecar. Used by startup stale-transcript
+    /// reconciliation so active/recovering sessions are never touched.
+    pub fn all_tracked_session_ids(&self) -> Vec<String> {
+        let mut session_ids = self
+            .sidecars
+            .keys()
+            .chain(self.recovering_sidecars.keys())
+            .filter(|session_id| session_id.as_str() != GLOBAL_SIDECAR_ID)
+            .cloned()
+            .collect::<Vec<_>>();
+        session_ids.sort();
+        session_ids.dedup();
+        session_ids
+    }
+
     /// Check if a session's Sidecar currently has a frontend surface owner.
     ///
     /// IM uses this as a runtime-only config hold signal: while a desktop Tab or

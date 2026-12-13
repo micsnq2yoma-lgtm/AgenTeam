@@ -177,7 +177,7 @@ pub fn network_interrupted(
     };
     let kind = classify(
         owners.iter(),
-        crate::session_visibility::session_born_on_desktop(session_id),
+        crate::session_visibility::session_eligible_for_network_resume(session_id),
     );
     if kind == InterruptedWorkKind::Channel {
         if let Some(app) = app {
@@ -289,13 +289,128 @@ fn resume_event_message(session_id: &str) -> crate::inbox::types::PendingInboxMe
     }
 }
 
+/// Combine live/recovering sidecar session IDs with freshly resumed session IDs
+/// so startup stale-transcript reconciliation never touches an active session.
+pub(crate) fn collect_reconcile_exclude_session_ids(
+    tracked: impl IntoIterator<Item = String>,
+    resumed: impl IntoIterator<Item = String>,
+) -> Vec<String> {
+    let mut set = BTreeSet::new();
+    for id in tracked.into_iter().chain(resumed) {
+        let trimmed = id.trim();
+        if !trimmed.is_empty() {
+            set.insert(trimmed.to_string());
+        }
+    }
+    set.into_iter().collect()
+}
+
+/// Ask the Global Sidecar to finalize any `sessions-v2/<id>.jsonl` files left in
+/// `running` / `streaming` state by a hard kill, skipping every session that
+/// currently has a live/recovering Sidecar or was just resumed.
+async fn reconcile_stale_transcripts_after_restart(
+    app: &AppHandle,
+    sidecars: &crate::sidecar::ManagedSidecarManager,
+    resumed_session_ids: &[String],
+) {
+    let tracked = sidecars
+        .lock()
+        .map(|manager| manager.all_tracked_session_ids())
+        .unwrap_or_default();
+    let exclude_session_ids = collect_reconcile_exclude_session_ids(
+        tracked,
+        resumed_session_ids.iter().cloned(),
+    );
+
+    let app_clone = app.clone();
+    let sidecars_clone = sidecars.clone();
+    let port = match tauri::async_runtime::spawn_blocking(move || {
+        crate::sidecar::start_global_sidecar(&app_clone, &sidecars_clone)
+    })
+    .await
+    {
+        Ok(Ok(port)) => port,
+        Ok(Err(error)) => {
+            ulog_warn!(
+                "[network-resume] skipped stale transcript reconciliation (global sidecar unavailable): {}",
+                error
+            );
+            return;
+        }
+        Err(error) => {
+            ulog_warn!(
+                "[network-resume] skipped stale transcript reconciliation (join error): {}",
+                error
+            );
+            return;
+        }
+    };
+
+    let client = match reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+    {
+        Ok(client) => client,
+        Err(error) => {
+            ulog_warn!(
+                "[network-resume] failed to build HTTP client for stale transcript reconciliation: {}",
+                error
+            );
+            return;
+        }
+    };
+
+    let url = format!("http://127.0.0.1:{}/sessions/reconcile-stale", port);
+    match client
+        .post(&url)
+        .json(&serde_json::json!({ "excludeSessionIds": exclude_session_ids }))
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => {
+            if let Ok(body) = resp.json::<serde_json::Value>().await {
+                let count = body
+                    .get("reconciledSessionIds")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.len())
+                    .unwrap_or(0);
+                if count > 0 {
+                    ulog_info!(
+                        "[network-resume] reconciled {} stale streaming/running transcript(s) to interrupted",
+                        count
+                    );
+                }
+            }
+        }
+        Ok(resp) => {
+            ulog_warn!(
+                "[network-resume] stale transcript reconciliation returned HTTP {}",
+                resp.status()
+            );
+        }
+        Err(error) => {
+            ulog_warn!(
+                "[network-resume] stale transcript reconciliation request failed: {}",
+                error
+            );
+        }
+    }
+}
+
 /// Consume the record after the App came back in full mode. Runs after the
 /// Task scheduler and Goal manager finished their own startup recovery.
 pub async fn resume_after_restart(app: AppHandle) {
+    let sidecars = app
+        .state::<crate::sidecar::ManagedSidecarManager>()
+        .inner()
+        .clone();
     let Some(path) = record_path() else {
+        reconcile_stale_transcripts_after_restart(&app, &sidecars, &[]).await;
         return;
     };
     let Some(work) = take_at(&path, chrono::Utc::now().timestamp_millis()) else {
+        reconcile_stale_transcripts_after_restart(&app, &sidecars, &[]).await;
         return;
     };
     ulog_info!(
@@ -335,11 +450,9 @@ pub async fn resume_after_restart(app: AppHandle) {
         }
     }
 
-    let sidecars = app
-        .state::<crate::sidecar::ManagedSidecarManager>()
-        .inner()
-        .clone();
+    let mut resumed_session_ids = Vec::with_capacity(work.sessions.len());
     for (session_id, workspace) in &work.sessions {
+        resumed_session_ids.push(session_id.clone());
         let outcome = crate::inbox::deliver::deliver_existing_session_with_resume(
             &app,
             &sidecars,
@@ -353,6 +466,8 @@ pub async fn resume_after_restart(app: AppHandle) {
             outcome
         );
     }
+
+    reconcile_stale_transcripts_after_restart(&app, &sidecars, &resumed_session_ids).await;
 
     if let Some((session_id, workspace)) = work.notify.iter().next() {
         let body = if work.notify.len() == 1 {
@@ -475,5 +590,60 @@ mod tests {
         save_at(&path, sample(0)).unwrap();
         assert!(take_at(&path, RECORD_MAX_AGE_MS + 1).is_none());
         assert!(!path.exists(), "a stale record is still consumed");
+    }
+
+    #[test]
+    fn local_session_inbox_employees_classify_as_resumable_while_im_channels_stay_notify_only() {
+        let sessions_json = serde_json::json!([
+            {"id": "emp-inbox", "origin": {"kind": "session-inbox", "surface": "session_send"}, "source": null},
+            {"id": "wechat-im", "origin": {"kind": "agent-channel", "surface": "channel_message"}},
+            {"id": "space-remote", "origin": {"kind": "registered-agent", "surface": "space_issue_delivery"}}
+        ])
+        .to_string();
+
+        assert_eq!(
+            classify(
+                [&SidecarOwner::BackgroundCompletion("bg".into())],
+                crate::session_visibility::session_eligible_for_network_resume_from_json(
+                    "emp-inbox",
+                    &sessions_json
+                ),
+            ),
+            InterruptedWorkKind::Desktop,
+            "local team employee session-inbox must resume after restart"
+        );
+        assert_eq!(
+            classify(
+                [&SidecarOwner::Agent("im-bot".into())],
+                crate::session_visibility::session_eligible_for_network_resume_from_json(
+                    "emp-inbox",
+                    &sessions_json
+                ),
+            ),
+            InterruptedWorkKind::Channel,
+            "any session with an active external Agent/IM owner must stay notify-only"
+        );
+        for external in ["wechat-im", "space-remote"] {
+            assert_eq!(
+                classify(
+                    [&tab()],
+                    crate::session_visibility::session_eligible_for_network_resume_from_json(
+                        external,
+                        &sessions_json
+                    ),
+                ),
+                InterruptedWorkKind::Channel,
+                "{external} must never auto-resume"
+            );
+        }
+    }
+
+    #[test]
+    fn reconcile_exclude_set_protects_active_and_resumed_sessions() {
+        let excluded = collect_reconcile_exclude_session_ids(
+            vec!["active-1".into(), "shared".into(), " ".into()],
+            vec!["resumed-1".into(), "shared".into()],
+        );
+        assert_eq!(excluded, vec!["active-1", "resumed-1", "shared"]);
     }
 }
