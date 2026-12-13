@@ -386,7 +386,7 @@ export default function Settings({
   const {
     apiKeys,
     saveApiKey,
-    deleteApiKey: _deleteApiKeyService,
+    deleteApiKey,
     providerVerifyStatus,
     saveProviderVerifyStatus,
     config,
@@ -2566,10 +2566,15 @@ export default function Settings({
   // Auto-verify when API key changes (with debounce)
   const handleSaveApiKey = useCallback(
     async (provider: Provider, key: string) => {
-      // Snapshot BEFORE the await — saveApiKey eventually swaps apiKeysRef.current
+      // Snapshot BEFORE the await — saveApiKey/deleteApiKey eventually swaps apiKeysRef.current
       // via ConfigProvider's state update. Reading afterwards races that swap.
       const prevKey = apiKeysRef.current[provider.id] ?? '';
-      await saveApiKey(provider.id, key);
+      if (!key.trim()) {
+        // Delete key AND clear any stale persisted/in-memory providerVerifyStatus
+        await deleteApiKey(provider.id);
+      } else {
+        await saveApiKey(provider.id, key);
+      }
 
       // Clear previous timeout for this provider
       if (verifyTimeoutRef.current[provider.id]) {
@@ -2603,7 +2608,7 @@ export default function Settings({
         verifyProvider(provider, key);
       }, 500);
     },
-    [saveApiKey, verifyProvider],
+    [deleteApiKey, saveApiKey, verifyProvider],
   );
 
   // Cleanup timeouts on unmount
@@ -4563,22 +4568,22 @@ export default function Settings({
             } else {
               statusTone = isApiVerifying
                 ? 'running'
-                : verify?.status === 'valid'
-                  ? 'success'
-                  : verify?.status === 'invalid' || Boolean(verifyError[provider.id])
-                    ? 'error'
-                    : hasKey
-                      ? 'warning'
-                      : 'idle';
+                : !hasKey
+                  ? 'idle'
+                  : verify?.status === 'valid'
+                    ? 'success'
+                    : verify?.status === 'invalid' || Boolean(verifyError[provider.id])
+                      ? 'error'
+                      : 'warning';
               statusLabel = isApiVerifying
                 ? tSettings('providers.verifying')
-                : verify?.status === 'valid'
-                  ? tSettings('providers.verified')
-                  : verify?.status === 'invalid' || Boolean(verifyError[provider.id])
-                    ? tSettings('providers.verifyFailed')
-                    : hasKey
-                      ? tSettings('providers.verifyPending')
-                      : tSettings('providers.apiKeyPlaceholder');
+                : !hasKey
+                  ? tSettings('providers.apiKeyPlaceholder')
+                  : verify?.status === 'valid'
+                    ? tSettings('providers.verified')
+                    : verify?.status === 'invalid' || Boolean(verifyError[provider.id])
+                      ? tSettings('providers.verifyFailed')
+                      : tSettings('providers.verifyPending');
             }
 
             const displayTitle =
