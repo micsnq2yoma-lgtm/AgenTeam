@@ -471,6 +471,14 @@ export function getProxyForProviderUrl(providerId: string, url: string): string 
   return proxyForUrlFromEnv(url, source);
 }
 
+/** Proxy URL for an external CLI runtime, matching `getRuntimeProxyEnvironment` / `env-utils.ts`. */
+export function getProxyForRuntimeUrl(runtime: ExternalRuntimeId, url: string): string | undefined {
+  const source = shouldUseAgenTeamProxyForRuntime(currentProxySettings, runtime)
+    ? (appProxyEnvSnapshot ?? {})
+    : inheritedProxySnapshot;
+  return proxyForUrlFromEnv(url, source);
+}
+
 /** General-owner proxy decision for DSH WebFetch, using the same sealed baseline as generic HTTP. */
 export function getProxyForUrl(url: string): string | undefined {
   return proxyForUrlFromEnv(url, generalRequestEnvSnapshot());

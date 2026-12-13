@@ -2802,6 +2802,17 @@ impl SidecarManager {
             )
     }
 
+    /// Runtime identifier (`None` for builtin Claude Agent SDK, `Some(...)` for
+    /// external CLIs such as `claude-code`, `codex`, `antigravity`) of a
+    /// Session's live or recovering Sidecar.
+    pub(crate) fn session_runtime(&self, session_id: &str) -> Option<Option<String>> {
+        let sidecar = self
+            .sidecars
+            .get(session_id)
+            .or_else(|| self.recovering_sidecars.get(session_id).map(|r| &**r))?;
+        Some(sidecar.runtime.clone())
+    }
+
     /// Owners and workspace of a Session's live or recovering Sidecar, for
     /// `network_resume` to classify work interrupted by the network.
     pub(crate) fn session_owners_and_workspace(

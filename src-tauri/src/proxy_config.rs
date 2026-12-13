@@ -452,6 +452,47 @@ pub fn apply_to_subprocess_for_provider(cmd: &mut Command, provider_id: &str) ->
     }
 }
 
+/// Stable fingerprint of the currently effective general-request proxy route
+/// (`"inherited"` or `"agenteam:<url>"`). Callers that keep a pooled HTTP client
+/// (such as `hub_llm_proxy`) compare this fingerprint before forwarding so any
+/// proxy configuration edit rebuilds the client immediately without restart.
+pub fn general_proxy_config_fingerprint() -> Result<String, String> {
+    if let Some(proxy_settings) = read_proxy_settings_for_general_requests() {
+        let proxy_url = get_proxy_url(&proxy_settings)?;
+        Ok(format!("agenteam:{proxy_url}"))
+    } else {
+        Ok("inherited".to_string())
+    }
+}
+
+/// Build an unpooled, redirect-free reqwest client for host egress probes that
+/// honors the same application proxy overlay (`config.json.proxySettings`) as
+/// general/model host traffic. Disabling idle pooling guarantees every probe
+/// opens a fresh TCP/TLS connection and immediately observes proxy node changes.
+pub fn build_egress_probe_client(
+    timeout: std::time::Duration,
+    connect_timeout: std::time::Duration,
+) -> Result<reqwest::Client, String> {
+    #[allow(clippy::disallowed_methods)]
+    let builder = reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .connect_timeout(connect_timeout)
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none());
+    let final_builder = if let Some(proxy_settings) = read_proxy_settings_for_general_requests() {
+        let proxy_url = get_proxy_url(&proxy_settings)?;
+        let proxy = reqwest::Proxy::all(&proxy_url)
+            .map_err(|e| format!("[proxy_config] Failed to create egress probe proxy: {}", e))?
+            .no_proxy(reqwest::NoProxy::from_string(LOCALHOST_NO_PROXY));
+        builder.proxy(proxy)
+    } else {
+        builder
+    };
+    final_builder
+        .build()
+        .map_err(|e| format!("[proxy_config] Failed to build egress probe client: {}", e))
+}
+
 /// Build a reqwest client with user's proxy configuration
 /// - If proxy is enabled in config, use it for external requests (localhost excluded via NO_PROXY)
 /// - If no proxy configured, inherit system network behavior (reqwest default proxy detection)

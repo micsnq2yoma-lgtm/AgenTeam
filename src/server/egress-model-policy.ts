@@ -54,7 +54,7 @@ export async function verifyNativeModelAdmission(
   const { managementApi } = await import('./utils/management-api-client');
   const path = maxAgeMs === undefined ? '/api/model-egress/admission' : `/api/model-egress/admission?maxAgeMs=${Math.max(0, Math.floor(maxAgeMs))}`;
   const response = await managementApi(path, 'GET', undefined, {
-    timeoutMs: maxAgeMs === undefined ? 3_000 : 10_000, parentSignal: signal,
+    timeoutMs: maxAgeMs === undefined ? 8_000 : 10_000, parentSignal: signal,
   });
   signal.throwIfAborted();
   if (response.ok !== true || response.expectedIp !== expectedIp) {

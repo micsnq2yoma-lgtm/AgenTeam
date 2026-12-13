@@ -176,6 +176,7 @@
       "restartHint": "更改限制设置会重启 AgenTeam，可能中断正在运行的任务。",
       "retry": "重新检测",
       "checking": "正在核验电脑的出口 IP…",
+      "suspect": "正在复核出口 IP…",
       "loading": "正在读取网络限制设置…",
       "matched": "电脑的公网出口 {{ip}} 已通过核验。",
       "mismatch": "当前公网出口为 {{ip}}，需要使用 {{expected}}。切换到对应网络后可重新检测。",

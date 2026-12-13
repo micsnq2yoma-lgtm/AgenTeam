@@ -1,8 +1,9 @@
+import type { ExternalRuntimeId } from '../shared/integrated-runtimes/identity';
 import type { RuntimeType } from '../shared/types/runtime';
 import { getRestrictedModelExpectedIp, supportsVerifiedModelProvider, verifyNativeModelAdmission } from './egress-model-policy';
 import { ModelEgressError, probeEdgeEgress } from './openai-bridge/verified-egress';
 import type { ProviderEnv } from './provider-types';
-import { getProxyForProviderUrl } from './proxy-state';
+import { getProxyForProviderUrl, getProxyForRuntimeUrl } from './proxy-state';
 
 /**
  * Restricted-mode admission for model work that is not an official API-key request.
@@ -64,7 +65,7 @@ export async function admitModelAccess(signal?: AbortSignal): Promise<void> {
 
 /** Layers 1 and 2 before a model turn starts. Throws a user-facing error to refuse the turn. */
 export async function admitModelTurn(
-  target: { hosts?: readonly string[]; providerId?: string },
+  target: { hosts?: readonly string[]; providerId?: string; runtimeId?: ExternalRuntimeId },
   signal?: AbortSignal,
 ): Promise<void> {
   const expected = getRestrictedModelExpectedIp();
@@ -73,7 +74,10 @@ export async function admitModelTurn(
   await verifyNativeModelAdmission(expected, effective, FRESH_EVIDENCE_MS);
   for (const host of new Set(target.hosts ?? [])) {
     const official = OFFICIAL_TRACE_HOSTS.has(host);
-    const proxy = getProxyForProviderUrl(target.providerId ?? '', `https://${host}/`);
+    const url = `https://${host}/`;
+    const proxy = target.runtimeId
+      ? getProxyForRuntimeUrl(target.runtimeId, url)
+      : getProxyForProviderUrl(target.providerId ?? '', url);
     const result = await probeEdgeEgress(host, proxy, expected, effective);
     if (result.status === 'mismatch') {
       throw new ModelEgressError(`${host} 看到的出口 IP 是 ${result.observed}，与允许的 ${expected} 不一致，已暂停本轮模型请求。`);

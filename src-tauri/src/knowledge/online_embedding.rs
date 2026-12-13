@@ -327,17 +327,16 @@ impl KnowledgeEmbeddingService {
     }
 
     /// Enforce egress restriction before every online embedding batch (K21 §5.6):
-    /// 1. `proxy_config::ensure_model_egress_admitted()` (current host exit gate)
-    /// 2. `egress_restriction::fresh_exit_ip(3s)` (fresh exit IP evidence <= 3s)
+    /// `egress_restriction::fresh_exit_ip(3s)` holds up to 6s during `Suspect`
+    /// burst re-probing, rejects immediately on hard lock, and requires fresh
+    /// exit IP evidence <= 3s.
     ///
-    /// Note: Rust-side embedding has these two layers only (no Node domain trace layer).
+    /// Note: Rust-side embedding has this host layer only (no Node domain trace layer).
     async fn admit_embedding_egress(&self) -> Result<(), EmbeddingError> {
         #[cfg(test)]
         if self.force_egress_blocked.load(Ordering::Acquire) {
             return Err(EmbeddingError::new(EmbeddingErrorKind::EgressBlocked));
         }
-        crate::proxy_config::ensure_model_egress_admitted()
-            .map_err(|_| EmbeddingError::new(EmbeddingErrorKind::EgressBlocked))?;
         crate::egress_restriction::fresh_exit_ip(Duration::from_secs(3))
             .await
             .map_err(|_| EmbeddingError::new(EmbeddingErrorKind::EgressBlocked))?;

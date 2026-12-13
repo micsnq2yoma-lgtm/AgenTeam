@@ -1,5 +1,11 @@
 // RuntimeFactory — creates and caches AgentRuntime instances (v0.1.59)
 
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from '../../shared/executionTarget';
+import type { ExternalRuntimeId } from '../../shared/integrated-runtimes/identity';
 import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import type { AgentRuntime } from './types';
 import { ClaudeCodeRuntime } from './claude-code';
@@ -14,13 +20,24 @@ const runtimes: Partial<Record<RuntimeType, AgentRuntime>> = {};
 // Runtime types that have actual implementations
 const SUPPORTED_AGENT_RUNTIMES = new Set<RuntimeType>(['claude-code', 'codex', 'antigravity']);
 
+function canonicalProviderIdForExternalRuntime(type: ExternalRuntimeId): string {
+  switch (type) {
+    case 'claude-code':
+      return CLAUDE_CODE_CLI_PROVIDER_ID;
+    case 'codex':
+      return SYSTEM_CODEX_PROVIDER_ID;
+    case 'antigravity':
+      return ANTIGRAVITY_CLI_PROVIDER_ID;
+  }
+}
+
 /**
  * Restricted-mode admission for every external runtime in one place (design: proxy_config.md).
  * A session start needs the host's egress verdict; each turn additionally needs fresh evidence and,
  * where the provider's edge supports it, a matching edge-observed IP. Both are no-ops when no
  * restriction is configured.
  */
-function withModelAdmission(runtime: AgentRuntime, type: RuntimeType): AgentRuntime {
+function withModelAdmission(runtime: AgentRuntime, type: ExternalRuntimeId): AgentRuntime {
   return new Proxy(runtime, {
     get(target, prop) {
       const value: unknown = Reflect.get(target, prop, target);
@@ -34,7 +51,11 @@ function withModelAdmission(runtime: AgentRuntime, type: RuntimeType): AgentRunt
       }
       if (prop === 'sendMessage') {
         return async (...args: unknown[]) => {
-          await admitModelTurn({ hosts: modelEgressHostsForRuntime(type) });
+          await admitModelTurn({
+            hosts: modelEgressHostsForRuntime(type),
+            runtimeId: type,
+            providerId: canonicalProviderIdForExternalRuntime(type),
+          });
           return method.apply(target, args);
         };
       }
@@ -45,20 +66,25 @@ function withModelAdmission(runtime: AgentRuntime, type: RuntimeType): AgentRunt
 
 function ensureRuntime(type: RuntimeType): AgentRuntime {
   if (!runtimes[type]) {
+    let instance: AgentRuntime;
+    let externalType: ExternalRuntimeId;
     switch (type) {
       case 'claude-code':
-        runtimes[type] = new ClaudeCodeRuntime();
+        instance = new ClaudeCodeRuntime();
+        externalType = 'claude-code';
         break;
       case 'antigravity':
-        runtimes[type] = new AntigravityRuntime();
+        instance = new AntigravityRuntime();
+        externalType = 'antigravity';
         break;
       case 'codex':
-        runtimes[type] = new CodexRuntime();
+        instance = new CodexRuntime();
+        externalType = 'codex';
         break;
       default:
         throw new Error(`Runtime "${type}" is not yet supported. Available: ${[...SUPPORTED_AGENT_RUNTIMES].join(', ')}`);
     }
-    runtimes[type] = withModelAdmission(runtimes[type]!, type);
+    runtimes[type] = withModelAdmission(instance, externalType);
   }
   return runtimes[type]!;
 }

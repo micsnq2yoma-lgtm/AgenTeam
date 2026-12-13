@@ -47,7 +47,6 @@ pub struct HostEgress;
 
 impl MailEgress for HostEgress {
     fn admit_session(&self) -> MailResult<()> {
-        crate::proxy_config::ensure_model_egress_admitted().map_err(|_| blocked())?;
         tauri::async_runtime::block_on(crate::egress_restriction::fresh_exit_ip(
             EXIT_EVIDENCE_MAX_AGE,
         ))

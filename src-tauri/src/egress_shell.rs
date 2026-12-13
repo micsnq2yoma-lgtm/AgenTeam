@@ -1,4 +1,6 @@
-use crate::egress_restriction::{self, EgressRestrictionStatus};
+use crate::egress_restriction::{self, CheckState, EgressRestrictionStatus};
+use crate::session_activity::SessionActivity;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{ipc::Invoke, Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::watch;
@@ -105,6 +107,68 @@ async fn retire_business_work(app: &tauri::AppHandle) {
     }
 }
 
+/// Phase 0 safety floor: during `Suspect` (before Phase 1 OS-level process tree
+/// freeze exists), only Idle / Linger / WaitingForUser Sidecars, GlobalSidecar,
+/// and explicitly `VerifyBridge`-isolated sessions may stay alive. Any actively
+/// running turn on an unisolated external CLI (`claude-code` / `codex` /
+/// `antigravity`) or unproven direct-socket runtime must trigger conservative
+/// hard-lock fallback immediately so zero unverified packets can leak during
+/// the 12s burst re-probe window.
+fn has_unisolated_active_work(
+    activity: &HashMap<String, SessionActivity>,
+    runtime_lookup: impl Fn(&str) -> Option<Option<String>>,
+    verified_bridge_isolated: impl Fn(&str) -> bool,
+) -> bool {
+    for (session_id, state) in activity {
+        if *state != SessionActivity::Running {
+            continue;
+        }
+        let Some(runtime) = runtime_lookup(session_id) else {
+            // Running activity with unknown/unindexed sidecar: fail closed.
+            return true;
+        };
+        if runtime.is_some() {
+            // External CLI (`claude-code`, `codex`, `antigravity`) owns direct
+            // OS sockets outside VerifyBridge.
+            return true;
+        }
+        if !verified_bridge_isolated(session_id) {
+            // Builtin turn not proven to be exclusively VerifyBridge-isolated
+            // (e.g. subscription/third-party relay or active bash/tool subprocess).
+            return true;
+        }
+    }
+    false
+}
+
+fn app_has_unisolated_active_work(app: &tauri::AppHandle) -> bool {
+    let activity = app
+        .state::<std::sync::Arc<crate::session_activity::SessionActivityRegistry>>()
+        .snapshot();
+    if !activity
+        .values()
+        .any(|state| *state == SessionActivity::Running)
+    {
+        return false;
+    }
+    let sidecars = app
+        .state::<crate::sidecar::ManagedSidecarManager>()
+        .inner()
+        .clone();
+    let Ok(manager) = sidecars.lock() else {
+        // Lock poisoned: fail closed and fall back to hard lock.
+        return true;
+    };
+    has_unisolated_active_work(
+        &activity,
+        |session_id| manager.session_runtime(session_id),
+        // Phase 0 does not yet track per-turn VerifyBridge exclusivity in Rust;
+        // keep conservative fail-closed for any actively Running turn while
+        // preserving Idle / Linger / WaitingForUser / GlobalSidecar instances.
+        |_session_id| false,
+    )
+}
+
 pub fn monitor(
     app: tauri::AppHandle,
     mut access: watch::Receiver<EgressRestrictionStatus>,
@@ -115,6 +179,13 @@ pub fn monitor(
     tauri::async_runtime::spawn(async move {
         loop {
             let status = access.borrow_and_update().clone();
+            if !recovery_only
+                && status.state == CheckState::Suspect
+                && app_has_unisolated_active_work(&app)
+            {
+                egress_restriction::escalate_suspect_to_unavailable("unisolated_active_turn");
+                continue;
+            }
             if needs_restart(recovery_only, &initial, &status) {
                 RESTART_FOR_RESTRICTION.store(true, Ordering::Release);
                 if !recovery_only {
@@ -187,17 +258,28 @@ mod tests {
             expected_ip: "203.0.113.1".into(),
             observed_ip: Some("203.0.113.1".into()),
             state: CheckState::Matched,
+            admission_epoch: 0,
             lock_epoch: 0,
             policy_epoch: 1,
         };
+        let suspect = EgressRestrictionStatus {
+            state: CheckState::Suspect,
+            admission_epoch: 1,
+            lock_epoch: 0,
+            ..matched.clone()
+        };
         let locked = EgressRestrictionStatus {
             state: CheckState::Mismatch,
+            admission_epoch: 1,
             lock_epoch: 1,
             ..matched.clone()
         };
         assert!(!needs_restart(false, &matched, &matched));
+        // Entering Suspect without lock_epoch change must not restart idle/isolated work.
+        assert!(!needs_restart(false, &matched, &suspect));
         assert!(needs_restart(false, &matched, &locked));
         assert!(!needs_restart(true, &locked, &locked));
+        assert!(!needs_restart(true, &locked, &suspect));
         assert!(needs_restart(true, &locked, &matched));
         assert!(needs_restart(
             false,
@@ -214,6 +296,44 @@ mod tests {
                 policy_epoch: 2,
                 ..matched.clone()
             }
+        ));
+    }
+
+    #[test]
+    fn phase0_keepalive_safety_floor_protects_idle_and_flags_unisolated_active_turns() {
+        // No running sessions (Idle / WaitingForUser / Completed / Error) -> safe to keep alive
+        let mut idle_only = HashMap::new();
+        idle_only.insert("s-wait".to_string(), SessionActivity::WaitingForUser);
+        idle_only.insert("s-done".to_string(), SessionActivity::Completed);
+        assert!(!has_unisolated_active_work(
+            &idle_only,
+            |_| Some(Some("antigravity".to_string())),
+            |_| false,
+        ));
+
+        // Running external CLI (antigravity / codex / claude-code) -> MUST fall back to hard lock
+        let mut active_cli = HashMap::new();
+        active_cli.insert("s-agy".to_string(), SessionActivity::Running);
+        assert!(has_unisolated_active_work(
+            &active_cli,
+            |_| Some(Some("antigravity".to_string())),
+            |_| true,
+        ));
+
+        // Running builtin unproven as VerifyBridge-isolated -> conservative fallback
+        let mut active_builtin = HashMap::new();
+        active_builtin.insert("s-builtin".to_string(), SessionActivity::Running);
+        assert!(has_unisolated_active_work(
+            &active_builtin,
+            |_| Some(None),
+            |_| false,
+        ));
+
+        // Running builtin explicitly proven VerifyBridge-isolated -> safe to keep alive
+        assert!(!has_unisolated_active_work(
+            &active_builtin,
+            |_| Some(None),
+            |id| id == "s-builtin",
         ));
     }
 }

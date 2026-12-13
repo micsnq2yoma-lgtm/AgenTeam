@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({
   expectedIp: '203.0.113.10' as string | null,
   verifyNative: vi.fn(async (_ip: string, _signal: AbortSignal, _maxAge?: number) => {}),
   probe: vi.fn(),
+  getProxyForProviderUrl: vi.fn((_providerId: string, _url: string): string | undefined => undefined),
+  getProxyForRuntimeUrl: vi.fn((_runtimeId: string, _url: string): string | undefined => undefined),
 }));
 
 vi.mock('./egress-model-policy', () => ({
@@ -15,7 +17,10 @@ vi.mock('./openai-bridge/verified-egress', () => ({
   ModelEgressError: class ModelEgressError extends Error {},
   probeEdgeEgress: mocks.probe,
 }));
-vi.mock('./proxy-state', () => ({ getProxyForProviderUrl: () => undefined }));
+vi.mock('./proxy-state', () => ({
+  getProxyForProviderUrl: mocks.getProxyForProviderUrl,
+  getProxyForRuntimeUrl: mocks.getProxyForRuntimeUrl,
+}));
 
 import {
   admitModelAccess,
@@ -30,6 +35,8 @@ describe('restricted-mode model admission', () => {
     mocks.expectedIp = '203.0.113.10';
     mocks.verifyNative.mockReset().mockResolvedValue(undefined);
     mocks.probe.mockReset();
+    mocks.getProxyForProviderUrl.mockReset().mockReturnValue(undefined);
+    mocks.getProxyForRuntimeUrl.mockReset().mockReturnValue(undefined);
   });
 
   it('does nothing when no restriction is configured', async () => {
@@ -87,5 +94,44 @@ describe('restricted-mode model admission', () => {
     expect(builtinTurnNeedsAdmission({ providerId: 'anthropic-sub' })).toBe(true);
     mocks.expectedIp = null;
     expect(builtinTurnNeedsAdmission({ providerId: 'anthropic-sub' })).toBe(false);
+  });
+
+  it('uses runtime proxy scope when runtimeId is supplied and provider scope otherwise', async () => {
+    mocks.getProxyForRuntimeUrl.mockReturnValue('http://runtime.proxy:7890');
+    mocks.getProxyForProviderUrl.mockReturnValue('http://provider.proxy:8080');
+    mocks.probe.mockResolvedValue({ status: 'match', observed: '203.0.113.10' });
+
+    await admitModelTurn({
+      hosts: ['chatgpt.com'],
+      runtimeId: 'codex',
+      providerId: 'codex-system',
+    });
+
+    expect(mocks.getProxyForRuntimeUrl).toHaveBeenCalledWith('codex', 'https://chatgpt.com/');
+    expect(mocks.getProxyForProviderUrl).not.toHaveBeenCalled();
+    expect(mocks.probe).toHaveBeenCalledWith(
+      'chatgpt.com',
+      'http://runtime.proxy:7890',
+      '203.0.113.10',
+      expect.any(AbortSignal),
+    );
+
+    mocks.getProxyForRuntimeUrl.mockClear();
+    mocks.getProxyForProviderUrl.mockClear();
+    mocks.probe.mockClear();
+
+    await admitModelTurn({
+      hosts: ['api.anthropic.com'],
+      providerId: 'anthropic-sub',
+    });
+
+    expect(mocks.getProxyForProviderUrl).toHaveBeenCalledWith('anthropic-sub', 'https://api.anthropic.com/');
+    expect(mocks.getProxyForRuntimeUrl).not.toHaveBeenCalled();
+    expect(mocks.probe).toHaveBeenCalledWith(
+      'api.anthropic.com',
+      'http://provider.proxy:8080',
+      '203.0.113.10',
+      expect.any(AbortSignal),
+    );
   });
 });
