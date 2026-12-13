@@ -69,6 +69,7 @@ const mocks = vi.hoisted(() => {
       updates: { title?: string; titleSource?: 'user' | 'auto' },
     ) => Promise<SessionMetadata | undefined>>(async () => undefined),
     deleteTargetSessionId: null as string | null,
+    isTauriRuntime: false,
     deleteResults: [] as Array<{ deleted: boolean; reason?: string }>,
     startGlobalSidecar: vi.fn(async () => undefined),
     initGlobalSidecarReadyPromise: vi.fn(),
@@ -213,7 +214,7 @@ vi.mock('@/api/tauriClient', () => ({
   getSessionPort: mocks.getSessionPort,
   getTabServerUrl: vi.fn(async () => 'http://127.0.0.1:31417'),
   sessionSidecarFetch: mocks.sessionSidecarFetch,
-  isTauri: () => false,
+  isTauri: () => mocks.isTauriRuntime,
   resetTabServerUrlCache: vi.fn(),
   setActiveCorrelation: vi.fn(),
   hasSessionSidecar: mocks.hasSessionSidecar,
@@ -549,6 +550,7 @@ describe('App helper launch', () => {
     mocks.lastExitWasClean = true;
     mocks.useRealTabProvider = false;
     mocks.tauriEnvironment = false;
+    mocks.isTauriRuntime = false;
     mocks.listeners.clear();
     tauriCoreMocks.invoke.mockImplementation(async () => undefined);
     mocks.sessionSidecarFetch.mockReset();
@@ -2996,6 +2998,119 @@ it('keeps discussion input at its source when durable saving fails', async () =>
     expect(mocks.chatProps.at(-1)?.startupError).toBeTruthy();
     expect(mocks.chatProps.at(-1)?.discussionId).toBe(failed.discussionId);
     expect(mocks.chatProps.at(-1)?.initialMessage).toBeUndefined();
+  });
+
+  it('preserves coldReadOnly ChatTabs on session:sidecar-terminal and session:sidecar-terminal-reconcile while still resetting live ChatTabs', async () => {
+    const coldSessionId = '5e2a9865-28b3-4846-8d50-c3dda95a7a9a';
+    const liveSessionId = '6f3b0976-39c4-4957-9e61-d4eeb06b8b0b';
+    mocks.tauriEnvironment = true;
+    mocks.isTauriRuntime = true;
+    // Cold session probe returns false (no active sidecar) -> opens as coldReadOnly: true.
+    mocks.hasSessionSidecar.mockResolvedValue(false);
+    mocks.getSessionGeneration.mockResolvedValue(null);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(mocks.listeners.has('session:sidecar-terminal')).toBe(true);
+      expect(mocks.listeners.has('session:sidecar-terminal-reconcile')).toBe(true);
+    });
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SESSION_IN_NEW_TAB, {
+        detail: { sessionId: coldSessionId, workspacePath: mocks.project.path, title: '项目负责人' },
+      }));
+    });
+    await waitFor(() => {
+      expect(latestTabbarProps()?.tabs).toContainEqual(expect.objectContaining({
+        view: 'chat',
+        sessionId: coldSessionId,
+        coldReadOnly: true,
+      }));
+    });
+    expect(mocks.ensureSessionSidecar).not.toHaveBeenCalled();
+
+    mocks.getSessionGeneration.mockClear();
+    mocks.hasSessionSidecar.mockResolvedValue(false);
+    const terminalHandler = mocks.listeners.get('session:sidecar-terminal')!;
+    const reconcileHandler = mocks.listeners.get('session:sidecar-terminal-reconcile')!;
+
+    // 1. Background owner finished on the coldReadOnly session -> emits session:sidecar-terminal.
+    //    coldReadOnly Tab must stay intact and not be kicked back to Launcher.
+    await act(async () => {
+      await terminalHandler({ payload: { sessionId: coldSessionId, generation: 1 } });
+    });
+    expect(mocks.getSessionGeneration).not.toHaveBeenCalled();
+    expect(latestTabbarProps()?.tabs).toContainEqual(expect.objectContaining({
+      view: 'chat',
+      sessionId: coldSessionId,
+      coldReadOnly: true,
+    }));
+
+    // 2. Lagged reconcile broadcast omits coldSessionId -> coldReadOnly Tab must remain untouched.
+    await act(async () => {
+      await reconcileHandler({ payload: { liveSessionIds: [liveSessionId] } });
+    });
+    expect(mocks.getSessionGeneration).not.toHaveBeenCalled();
+    expect(latestTabbarProps()?.tabs).toContainEqual(expect.objectContaining({
+      view: 'chat',
+      sessionId: coldSessionId,
+      coldReadOnly: true,
+    }));
+
+    // 3. Open a second session that ALREADY has an active sidecar -> opens as live (non-coldReadOnly),
+    //    then confirm session:sidecar-terminal still resets live ChatTabs to Launcher.
+    mocks.hasSessionSidecar.mockResolvedValueOnce(true);
+    mocks.ensureSessionSidecar.mockResolvedValueOnce({ port: 31425, isNew: false });
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SESSION_IN_NEW_TAB, {
+        detail: { sessionId: liveSessionId, workspacePath: mocks.project.path, title: 'Live Agent' },
+      }));
+    });
+    await waitFor(() => {
+      expect(latestTabbarProps()?.tabs).toContainEqual(expect.objectContaining({
+        view: 'chat',
+        sessionId: liveSessionId,
+        sidecarConfigDisposition: 'adopt',
+      }));
+    });
+
+    mocks.hasSessionSidecar.mockResolvedValue(false);
+    await act(async () => {
+      await terminalHandler({ payload: { sessionId: liveSessionId, generation: 2 } });
+    });
+    await waitFor(() => {
+      const tabs = latestTabbarProps()?.tabs as Array<{ view: string; sessionId?: string }>;
+      expect(tabs.some((tab) => tab.sessionId === liveSessionId)).toBe(false);
+    });
+  });
+
+  it('still resets coldReadOnly ChatTabs to Launcher when the user explicitly deletes the session', async () => {
+    const coldSessionId = '7a4c1087-40d5-4068-af72-e5ffc17c9c1c';
+    mocks.tauriEnvironment = true;
+    mocks.isTauriRuntime = true;
+    mocks.hasSessionSidecar.mockResolvedValue(false);
+    mocks.deleteTargetSessionId = coldSessionId;
+
+    render(<App />);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SESSION_IN_NEW_TAB, {
+        detail: { sessionId: coldSessionId, workspacePath: mocks.project.path, title: 'To Delete' },
+      }));
+    });
+    await waitFor(() => {
+      expect(latestTabbarProps()?.tabs).toContainEqual(expect.objectContaining({
+        view: 'chat',
+        sessionId: coldSessionId,
+        coldReadOnly: true,
+      }));
+    });
+
+    fireEvent.click(screen.getByTestId('app-delete-session'));
+    await waitFor(() => {
+      expect(mocks.deleteSession).toHaveBeenCalledWith(coldSessionId, expect.any(Array));
+      const tabs = latestTabbarProps()?.tabs as Array<{ view: string; sessionId?: string }>;
+      expect(tabs.some((tab) => tab.sessionId === coldSessionId)).toBe(false);
+    });
   });
 
 });

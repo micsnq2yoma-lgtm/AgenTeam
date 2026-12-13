@@ -34,10 +34,37 @@ export function resetTabToLauncher(tab: ChatTab): LauncherTab {
 }
 
 /**
- * Apply a single `session:sidecar-terminal` event: clear any Tab whose
- * `sessionId` matches the gone session. Most events match zero or one Tab
- * (Tab→Session is normally 1:1) but cron-takeover paths can transiently
- * leave two Tabs sharing a session, so this maps over all matches.
+ * Whether a Tab is subject to automatic `session:sidecar-terminal` /
+ * `session:sidecar-terminal-reconcile` cleanup.
+ *
+ * - Non-chat tabs, tabs without a `sessionId`, and `pending-*` tabs do not own
+ *   a live Rust Session Sidecar.
+ * - `coldReadOnly: true` tabs intentionally open persisted history via the warm
+ *   Global Node Sidecar WITHOUT registering a Tab-level Rust Sidecar owner
+ *   (ISS-016 P1-1 A1). When a background owner (e.g. IM/inbox
+ *   `BackgroundCompletion`) finishes on the same `sessionId` and releases the
+ *   last Rust owner, Rust broadcasts `session:sidecar-terminal` / `reconcile`;
+ *   those events are expected and must NOT kick the user's open read-only
+ *   history tab back to Launcher.
+ *
+ * Note: explicit user session deletion (`terminateTabsForSession`) intentionally
+ * bypasses this predicate so deleting a session still closes `coldReadOnly` tabs.
+ */
+export function isTabSubjectToSidecarTermination(
+  tab: Tab,
+): tab is ChatTab & { sessionId: string } {
+  return (
+    tab.view === 'chat' &&
+    Boolean(tab.sessionId) &&
+    !isPendingSessionId(tab.sessionId) &&
+    tab.coldReadOnly !== true
+  );
+}
+
+/**
+ * Apply a single `session:sidecar-terminal` event: clear any live-sidecar Tab
+ * whose `sessionId` matches the gone session (`coldReadOnly: true` tabs are
+ * preserved because they do not depend on a dedicated Session Sidecar).
  *
  * Returns the same array reference if nothing changed — keeps React's
  * `setTabs(prev => …)` no-op-friendly (a referentially-equal next state
@@ -46,7 +73,7 @@ export function resetTabToLauncher(tab: ChatTab): LauncherTab {
 export function applyTerminalSessionToTabs(tabs: readonly Tab[], sessionId: string): Tab[] | readonly Tab[] {
   let changed = false;
   const next = tabs.map((t) => {
-    if (t.view === 'chat' && t.sessionId === sessionId) {
+    if (isTabSubjectToSidecarTermination(t) && t.sessionId === sessionId) {
       changed = true;
       return resetTabToLauncher(t);
     }
@@ -57,12 +84,10 @@ export function applyTerminalSessionToTabs(tabs: readonly Tab[], sessionId: stri
 
 /**
  * Apply a reconcile payload (sent on broadcast `Lagged`): keep any Tab whose
- * sessionId is in the live set, reset everyone else.
+ * sessionId is in the live set, reset every other live-sidecar Tab.
  *
- * Pending session ids (`pending-{tabId}`) live entirely in the renderer
- * before the backend assigns a real id and bypass the live-sidecar set —
- * preserve them so a brand-new Tab mid-launch isn't yanked back to the
- * launcher view by a reconcile event firing during its setup window.
+ * Pending session ids (`pending-{tabId}`) and `coldReadOnly: true` tabs bypass
+ * the live-sidecar set and are always preserved.
  */
 export function reconcileTabsToLiveSessions(
   tabs: readonly Tab[],
@@ -71,12 +96,7 @@ export function reconcileTabsToLiveSessions(
   const live = new Set(liveSessionIds);
   let changed = false;
   const next = tabs.map((t) => {
-    if (t.view !== 'chat' || !t.sessionId) return t;
-    // Use the shared `isPendingSessionId` helper rather than a local
-    // `startsWith('pending-')` — the prefix lives in `../../shared/constants`
-    // and could drift; using the shared predicate keeps it the single
-    // source of truth. (Codex review #AI-1.)
-    if (isPendingSessionId(t.sessionId)) return t;
+    if (!isTabSubjectToSidecarTermination(t)) return t;
     if (live.has(t.sessionId)) return t;
     changed = true;
     return resetTabToLauncher(t);
