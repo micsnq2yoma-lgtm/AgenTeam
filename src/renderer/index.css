@@ -135,6 +135,17 @@ html[data-font-size='xl'] {
   cursor: pointer !important;
 }
 
+/* Plan 1: Subtle warm-paper topbar distinction + 1px inset hairline across the 44px drag band.
+ * Uses background-image overlay + inset box-shadow so 44px (h-11) geometry stays exact. */
+.custom-titlebar.global-titlebar,
+.custom-titlebar[data-global-sidebar-titlebar-spacer] {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--paper-inset) 34%, transparent),
+    color-mix(in srgb, var(--paper-inset) 34%, transparent)
+  );
+  box-shadow: inset 0 -1px 0 var(--line-strong);
+}
+
 /* Overlay entry animations */
 @keyframes overlayFadeIn {
   from { opacity: 0; }

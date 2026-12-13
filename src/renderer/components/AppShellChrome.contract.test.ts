@@ -264,8 +264,12 @@ describe('App Shell chrome contract', () => {
       '[--global-sidebar-surface:var(--global-sidebar-bg)]',
     );
     expect(titlebar).toContain('bg-[var(--global-sidebar-bg)]');
+    expect(titlebar).toContain('global-titlebar');
     expect(titlebar).toContain('h-11');
     expect(titlebar).not.toContain('border-b border-[var(--line)]');
+    expect(styles).toContain('.custom-titlebar.global-titlebar');
+    expect(styles).toContain('.custom-titlebar[data-global-sidebar-titlebar-spacer]');
+    expect(styles).toContain('box-shadow: inset 0 -1px 0 var(--line-strong);');
     // Keep the top drag bar a continuous 44px (h-11) band across sidebar + titlebar on both
     // Windows and macOS so the sidebar brand row and collapse toggle sit cleanly underneath.
     expect(sidebar).toContain('className="custom-titlebar h-11 shrink-0"');
