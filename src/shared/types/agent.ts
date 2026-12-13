@@ -145,6 +145,8 @@ export interface ChannelConfig {
   boundEmployeeId?: string;
   /** Optional existing Product Session ID to bind on a new private peer's first message. */
   defaultSessionId?: string;
+  /** Set true when the user explicitly cleared channel binding so backend leader fallback does not re-bind it. */
+  bindingExplicitlyCleared?: boolean;
 }
 
 /**

@@ -1323,6 +1323,10 @@ pub struct ChannelConfigRust {
     /// Optional existing Product Session ID to bind on a new private peer's first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_session_id: Option<String>,
+
+    /// Set true when the user explicitly cleared channel binding so backend leader fallback does not re-bind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding_explicitly_cleared: Option<bool>,
 }
 
 /// Last active channel tracking for heartbeat/cron routing
@@ -2002,6 +2006,7 @@ mod tests {
             setup_completed: Some(true),
             bound_employee_id: None,
             default_session_id: None,
+            binding_explicitly_cleared: None,
         }
     }
 

@@ -8,19 +8,36 @@ import {
   invokeStartAgentChannel,
   modifyAgentChannelConfig,
   mutateChannelAccess,
+  patchAgentChannelConfig,
 } from '@/config/services/agentConfigService';
 
 const runtime = vi.hoisted(() => ({ tauri: false, invoke: vi.fn() }));
 const toastMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
+const employeeMocks = vi.hoisted(() => ({
+  listEmployees: vi.fn(async (): Promise<Array<{ id: string; teamAgentId: string; name: string; roleTitle?: string; activeSessionId: string; createdAt: string }>> => []),
+}));
+const workspaceSessionsMock = vi.hoisted(() => ({
+  sessions: [] as Array<{ id: string; agentDir: string; title?: string; createdAt?: string; lastActiveAt?: string }>,
+}));
 vi.mock('@tauri-apps/api/core', async original => ({ ...await original<typeof import('@tauri-apps/api/core')>(), invoke: runtime.invoke }));
 vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: vi.fn() }));
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn(async () => 'data:image/png;base64,dGVzdA==') } }));
+vi.mock('@/config/services/employeeService', () => ({
+  listEmployees: (...args: unknown[]) => employeeMocks.listEmployees(...(args as [])),
+}));
+vi.mock('@/hooks/useTaskCenterData', () => ({
+  usePassiveWorkspaceSessions: () => ({ sessions: workspaceSessionsMock.sessions }),
+  usePassiveSessionMetadata: () => undefined,
+}));
 beforeEach(() => {
   runtime.tauri = false;
   runtime.invoke.mockReset();
   toastMocks.success.mockReset();
   toastMocks.error.mockReset();
   toastMocks.info.mockReset();
+  employeeMocks.listEmployees.mockReset();
+  employeeMocks.listEmployees.mockResolvedValue([]);
+  workspaceSessionsMock.sessions = [];
 });
 afterEach(() => { Reflect.deleteProperty(window, '__TAURI_INTERNALS__'); });
 
@@ -59,6 +76,11 @@ vi.mock('@/config/services/agentConfigService', () => ({
   modifyAgentChannelConfig: vi.fn(async (_agentId, _channelId, modify, initialChannel, onPersisted) => {
     savedChannel.current = modify(savedChannel.current ?? initialChannel);
     onPersisted?.();
+    return savedChannel.current;
+  }),
+  patchAgentChannelConfig: vi.fn(async (_agentId, _channelId, patch) => {
+    const base = (savedChannel.current ?? {}) as Record<string, unknown>;
+    savedChannel.current = { ...base, ...patch };
     return savedChannel.current;
   }),
   removeAgentChannelConfig: vi.fn(async () => { savedChannel.current = undefined; }),
@@ -498,5 +520,150 @@ describe('ChannelWizard UX flow, stepper, auto-advance & close guard', () => {
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('尚未完成绑定')).not.toBeInTheDocument();
+  });
+});
+
+describe('ChannelWizard default team leader binding', () => {
+  const TEAM_WORKSPACE = '/workspace/team-a';
+  const LEADER_EMPLOYEE = {
+    id: 'emp-leader',
+    teamAgentId: 'agent-1',
+    name: '项目负责人',
+    roleTitle: '团队负责人',
+    activeSessionId: 'sess-leader',
+    createdAt: '2026-01-02T00:00:00.000Z',
+  };
+  const MEMBER_EMPLOYEE = {
+    id: 'emp-member',
+    teamAgentId: 'agent-1',
+    name: '研发工程师',
+    roleTitle: '前端开发',
+    activeSessionId: 'sess-member',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  it('defaults Feishu channel binding to the team leader employee and respects manual re-selection and explicit clear', async () => {
+    savedChannel.current = undefined;
+    vi.mocked(modifyAgentChannelConfig).mockClear();
+    vi.mocked(patchAgentChannelConfig).mockClear();
+    employeeMocks.listEmployees.mockResolvedValue([MEMBER_EMPLOYEE, LEADER_EMPLOYEE]);
+    workspaceSessionsMock.sessions = [
+      { id: 'sess-member', agentDir: TEAM_WORKSPACE, title: '研发工程师' },
+      { id: 'sess-leader', agentDir: TEAM_WORKSPACE, title: '项目负责人' },
+    ];
+
+    render(
+      <ChannelWizard
+        agent={agent}
+        workspacePath={TEAM_WORKSPACE}
+        platform="feishu"
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('cli_xxxxxxxxxx'), { target: { value: 'cli_leader_app' } });
+    fireEvent.change(screen.getByPlaceholderText('xxxxxxxxxxxxxxxxxxxxxxxx'), { target: { value: 'sec_leader' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /下一步/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /下一步/ }));
+
+    await waitFor(() => expect(vi.mocked(modifyAgentChannelConfig)).toHaveBeenCalledTimes(1));
+    expect(savedChannel.current).toMatchObject({
+      boundEmployeeId: 'emp-leader',
+      defaultSessionId: 'sess-leader',
+    });
+
+    // Step 2 (permissions) -> Step 3 (binding)
+    fireEvent.click(screen.getByRole('button', { name: /下一步/ }));
+    const selector = await screen.findByRole('button', { name: /默认绑定对话/ });
+    expect(selector).toHaveTextContent('项目负责人');
+
+    // User manually switches to another employee -> must update both defaultSessionId and boundEmployeeId.
+    fireEvent.click(selector);
+    fireEvent.click(await screen.findByRole('button', { name: '研发工程师' }));
+    await waitFor(() => {
+      expect(vi.mocked(patchAgentChannelConfig)).toHaveBeenCalledWith(
+        agent.id,
+        expect.any(String),
+        expect.objectContaining({
+          defaultSessionId: 'sess-member',
+          boundEmployeeId: 'emp-member',
+        }),
+      );
+    });
+    expect(savedChannel.current).toMatchObject({
+      boundEmployeeId: 'emp-member',
+      defaultSessionId: 'sess-member',
+    });
+
+    // User explicitly clears binding (empty option) -> must set bindingExplicitlyCleared: true.
+    fireEvent.click(screen.getByRole('button', { name: /默认绑定对话/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '新建对话' }));
+    await waitFor(() => {
+      expect(vi.mocked(patchAgentChannelConfig)).toHaveBeenLastCalledWith(
+        agent.id,
+        expect.any(String),
+        expect.objectContaining({
+          defaultSessionId: undefined,
+          boundEmployeeId: undefined,
+          bindingExplicitlyCleared: true,
+        }),
+      );
+    });
+  });
+
+  it('defaults WeChat QR channel binding to the team leader even when startQrLogin fires immediately on mount', async () => {
+    runtime.tauri = true;
+    savedChannel.current = undefined;
+    vi.mocked(modifyAgentChannelConfig).mockClear();
+    employeeMocks.listEmployees.mockImplementation(
+      () => new Promise(resolve => setTimeout(() => resolve([MEMBER_EMPLOYEE, LEADER_EMPLOYEE]), 25)),
+    );
+    runtime.invoke.mockImplementation(async command => {
+      if (command === 'cmd_plugin_qr_login_start') return { ok: true, qrDataUrl: 'data:image/png;base64,AA==' };
+      if (command === 'cmd_plugin_qr_login_wait') return new Promise(() => {});
+      return null;
+    });
+
+    render(
+      <ChannelWizard
+        agent={agent}
+        workspacePath={TEAM_WORKSPACE}
+        platform="openclaw:openclaw-weixin"
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(vi.mocked(modifyAgentChannelConfig)).toHaveBeenCalledTimes(1));
+    expect(savedChannel.current).toMatchObject({
+      boundEmployeeId: 'emp-leader',
+      defaultSessionId: 'sess-leader',
+    });
+  });
+
+  it('falls back to unbound default when the team has no leader employee', async () => {
+    savedChannel.current = undefined;
+    vi.mocked(modifyAgentChannelConfig).mockClear();
+    employeeMocks.listEmployees.mockResolvedValue([MEMBER_EMPLOYEE]);
+
+    render(
+      <ChannelWizard
+        agent={agent}
+        workspacePath={TEAM_WORKSPACE}
+        platform="feishu"
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('cli_xxxxxxxxxx'), { target: { value: 'cli_noleader_app' } });
+    fireEvent.change(screen.getByPlaceholderText('xxxxxxxxxxxxxxxxxxxxxxxx'), { target: { value: 'sec_noleader' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /下一步/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /下一步/ }));
+
+    await waitFor(() => expect(vi.mocked(modifyAgentChannelConfig)).toHaveBeenCalledTimes(1));
+    expect((savedChannel.current as Record<string, unknown>).boundEmployeeId).toBeUndefined();
+    expect((savedChannel.current as Record<string, unknown>).defaultSessionId).toBeUndefined();
   });
 });

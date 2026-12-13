@@ -18,6 +18,8 @@ import {
   startAndEnableAgentChannel,
   stopAndDisableAgentChannel,
 } from '@/config/services/agentConfigService';
+import { buildChannelBindingPatch } from '@/config/services/channelLeaderBinding';
+import { listEmployees } from '@/config/services/employeeService';
 import ChannelPlatformSelect from '../channels/ChannelPlatformSelect';
 import ChannelWizard from '../channels/ChannelWizard';
 import ChannelDetailView from '../channels/ChannelDetailView';
@@ -261,7 +263,9 @@ export default function AgentChannelsSection({
                       }}
                       onDefaultSessionChange={async (nextSessionId) => {
                         try {
-                          await patchAgentChannelConfig(agent.id, channel.id, { defaultSessionId: nextSessionId });
+                          const employees = await listEmployees(agent.id).catch(() => []);
+                          const bindingPatch = buildChannelBindingPatch(nextSessionId, employees);
+                          await patchAgentChannelConfig(agent.id, channel.id, bindingPatch);
                           onAgentChanged();
                           toast.success?.(t('agentSettings.channelDetail.defaultSessionUpdated'));
                         } catch (e) {
