@@ -96,7 +96,8 @@ describe('GrokSubscriptionProvider', () => {
 
     await waitFor(() => expect(verifyGrokAccount).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('user@example.com')).toBeInTheDocument();
-    expect(screen.getByText('Verified')).toBeInTheDocument();
+    expect(screen.queryByText('Verified')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Log in' })).not.toBeInTheDocument();
     expect(onAuthChanged).toHaveBeenCalled();
   });
 
@@ -194,8 +195,8 @@ describe('GrokSubscriptionProvider', () => {
     await screen.findByText('old@example.com');
     await user.click(screen.getByTitle('Verify again'));
 
-    await waitFor(() => expect(screen.queryByText('Verified')).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Log in' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Log in' })).toBeInTheDocument());
+    expect(screen.queryByText('Verified')).not.toBeInTheDocument();
     expect(screen.getAllByText('Login expired').length).toBeGreaterThan(0);
   });
 });

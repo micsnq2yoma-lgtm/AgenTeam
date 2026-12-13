@@ -1813,7 +1813,7 @@ export const PRESET_PROVIDERS: Provider[] = [
   },
   {
     id: XAI_SUBSCRIPTION_PROVIDER_ID,
-    name: 'Grok（订阅）',
+    name: 'Grok (订阅)',
     subtitle: '使用 Grok 订阅账户额度',
     vendor: 'xAI',
     cloudProvider: '官方',
@@ -1866,7 +1866,7 @@ export const PRESET_PROVIDERS: Provider[] = [
   },
   {
     id: ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID,
-    name: 'Antigravity（订阅）',
+    name: 'Antigravity (订阅)',
     subtitle: '使用 Google Antigravity 订阅账户额度',
     vendor: 'Google',
     cloudProvider: '官方',

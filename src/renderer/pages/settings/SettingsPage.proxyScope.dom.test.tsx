@@ -18,6 +18,9 @@ const settingsMocks = vi.hoisted(() => ({
   statusChanged: undefined as (() => void) | undefined,
   config: {} as AppConfig,
   spaceAvailable: true,
+  apiKeys: { "vision-provider": "configured-key" } as Record<string, string>,
+  providerVerifyStatus: {} as Record<string, { status: 'valid' | 'invalid'; verifiedAt: string }>,
+  deleteApiKey: vi.fn(),
   updateConfig: vi.fn(),
   atomicModifyConfig: vi.fn(),
   patchProxySettings: vi.fn(),
@@ -49,8 +52,6 @@ const stableProviders = [visionProvider,
   { ...visionProvider, id: 'antigravity-sub', name: 'Antigravity' },
 ];
 const stableProjects: Project[] = [];
-const stableApiKeys = { "vision-provider": "configured-key" };
-const stableVerifyStatus = {};
 const configNoop = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: settingsMocks.invoke }));
@@ -73,10 +74,10 @@ vi.mock("@/utils/debug", async () => {
 
 vi.mock("@/hooks/useConfig", () => ({
   useConfig: () => ({
-    apiKeys: stableApiKeys,
+    apiKeys: settingsMocks.apiKeys,
     saveApiKey: configNoop,
-    deleteApiKey: configNoop,
-    providerVerifyStatus: stableVerifyStatus,
+    deleteApiKey: settingsMocks.deleteApiKey,
+    providerVerifyStatus: settingsMocks.providerVerifyStatus,
     saveProviderVerifyStatus: configNoop,
     config: settingsMocks.config,
     updateConfig: settingsMocks.updateConfig,
@@ -285,8 +286,52 @@ describe('proxy scope remains user configuration', () => {
 
     const proxyBtn = await screen.findByRole('button', { name: /Configure proxy|配置代理/ });
     expect(proxyBtn.closest('.line-clamp-2')).toBeNull();
+    const detailBtn = visionCard.querySelector(
+      'button[aria-label="Error details"], button[aria-label="错误详情"]',
+    ) as HTMLButtonElement;
+    expect(detailBtn).not.toBeNull();
+    fireEvent.click(detailBtn);
+    expect(await screen.findByText(/ECONNREFUSED/)).toBeVisible();
     fireEvent.click(proxyBtn);
 
     expect(await screen.findByRole('button', { name: 'Custom' })).toBeVisible();
+  });
+
+  it('never shows a green verified dot when an API key is empty despite stale valid cache, and clears via deleteApiKey on empty input', async () => {
+    settingsMocks.apiKeys = { 'vision-provider': '' };
+    settingsMocks.providerVerifyStatus = {
+      'vision-provider': { status: 'valid', verifiedAt: '2026-12-13T00:00:00Z' },
+    };
+    settingsMocks.deleteApiKey.mockClear();
+
+    const { container, rerender } = render(
+      <ToastProvider>
+        <Settings mode="settings" initialSection="providers" isActive />
+      </ToastProvider>,
+    );
+
+    const visionCard = container.querySelector('[data-provider-card="vision-provider"]') as HTMLElement;
+    expect(visionCard).not.toBeNull();
+    const statusDot = visionCard.querySelector('[role="img"]') as HTMLElement;
+    expect(statusDot).not.toBeNull();
+    expect(statusDot.className).not.toContain('bg-[var(--success)]');
+    expect(statusDot.className).toContain('bg-[var(--ink-subtle)]');
+    expect(statusDot.getAttribute('aria-label')).not.toMatch(/Verified|已验证/);
+
+    // Clearing a non-empty key delegates to deleteApiKey so stale verify status is purged
+    settingsMocks.apiKeys = { 'vision-provider': 'sk-old-key' };
+    rerender(
+      <ToastProvider>
+        <Settings mode="settings" initialSection="providers" isActive />
+      </ToastProvider>,
+    );
+    const keyInput = visionCard.querySelector('input[type="password"]') as HTMLInputElement;
+    expect(keyInput).not.toBeNull();
+    fireEvent.change(keyInput, { target: { value: '' } });
+    await waitFor(() => expect(settingsMocks.deleteApiKey).toHaveBeenCalledWith('vision-provider'));
+
+    // Restore defaults for any subsequent tests
+    settingsMocks.apiKeys = { 'vision-provider': 'configured-key' };
+    settingsMocks.providerVerifyStatus = {};
   });
 });

@@ -72,4 +72,26 @@ describe('OrgLlmProviderCard', () => {
     expect(screen.getByText('今日额度已用完')).toBeVisible();
     expect(container.querySelector('[data-org-quota-state="exhausted"]')).not.toBeNull();
   });
+
+  it('renders multiple models on a single truncated line with count badge and shows — when quota pct is missing', () => {
+    const { container } = render(
+      <OrgLlmProviderCard
+        provider={orgProvider({
+          models: [
+            { model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', modelSeries: 'deepseek' },
+            { model: 'deepseek-v4-pro', modelName: 'DeepSeek V4 Pro', modelSeries: 'deepseek' },
+          ],
+          orgQuota: undefined,
+        })}
+      />,
+    );
+
+    const summary = screen.getByText('DeepSeek V4.1 Flash, DeepSeek V4 Pro');
+    expect(summary).toHaveAttribute('title', 'DeepSeek V4.1 Flash, DeepSeek V4 Pro');
+    expect(summary.className).toContain('truncate');
+    expect(screen.getByText('2 模型')).toBeVisible();
+    expect(screen.getByText('—')).toBeVisible();
+    expect(screen.queryByText('今日已用 0%')).not.toBeInTheDocument();
+    expect(container.querySelector('button')).toBeNull();
+  });
 });

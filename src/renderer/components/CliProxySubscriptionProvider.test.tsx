@@ -63,15 +63,16 @@ it('keeps background update details and actions out of the account card and menu
   expect(screen.getByRole('button', { name: 'providers.cliproxy.disconnect' })).toBeTruthy();
 });
 
-it('keeps the same description and login action while updates run in the background', () => {
+it('keeps login action and active account stable while updates run in the background without description copy', () => {
   const { rerender } = render(<CliProxySubscriptionProvider provider={provider} status={{ ...status(), active: null,
     update: { phase: 'checking' },
   }} refresh={vi.fn()} />);
   expect((screen.getByRole('button', { name: 'providers.login' }) as HTMLButtonElement).disabled).toBe(false);
-  expect(screen.getByText('providers.cliproxy.description')).toBeTruthy();
+  expect(screen.queryByText('providers.cliproxy.description')).toBeNull();
   expect(screen.queryByTitle('providers.cliproxy.moreActions')).toBeNull();
   rerender(<CliProxySubscriptionProvider provider={provider} status={status()} refresh={vi.fn()} />);
-  expect(screen.getByText('providers.cliproxy.description')).toBeTruthy();
+  expect(screen.getByText('active@example.test')).toBeTruthy();
+  expect(screen.queryByText('providers.cliproxy.description')).toBeNull();
 });
 
 it('keeps a Rust-owned candidate on dismissal and never reopens a completed dialog after disconnect', () => {
