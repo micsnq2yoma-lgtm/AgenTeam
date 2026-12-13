@@ -49,6 +49,8 @@ describe('OrgLlmProviderCard', () => {
     // No API-key input and no manage affordance on a read-only organization card.
     expect(container.querySelector('input')).toBeNull();
     expect(container.querySelector('button')).toBeNull();
+    const card = container.querySelector('[data-org-llm-provider="org:eentmzk"]') as HTMLElement;
+    expect(card.className).not.toContain('justify-between');
   });
 
   it('shows the warning state when the organization quota is exhausted', () => {

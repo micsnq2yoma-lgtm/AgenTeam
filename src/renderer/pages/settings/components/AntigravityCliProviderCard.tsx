@@ -69,7 +69,7 @@ export function AntigravityCliProviderCard({
   return (
     <div
       data-provider-card="antigravity-cli"
-      className="group flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
+      className="group flex min-w-0 flex-col gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
     >
       {/* Top row: official brand mark + status dot + refresh */}
       <div className="flex items-start justify-between gap-2">

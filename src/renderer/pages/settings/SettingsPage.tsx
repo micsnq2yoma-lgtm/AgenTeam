@@ -3554,13 +3554,19 @@ export default function Settings({
         error={
           <>
             {isVerifyInvalid && subscriptionStatus?.verifyError && (
-              <p className="break-words text-xs text-[var(--error)]">
+              <p
+                className="line-clamp-2 break-words text-xs text-[var(--error)]"
+                title={subscriptionStatus.verifyError}
+              >
                 {subscriptionStatus.verifyError}
               </p>
             )}
             {subscriptionLoginState.status === 'error' &&
               subscriptionLoginState.error && (
-                <p className="break-words text-xs text-[var(--error)]">
+                <p
+                  className="line-clamp-2 break-words text-xs text-[var(--error)]"
+                  title={subscriptionLoginState.error}
+                >
                   {subscriptionLoginState.error}
                 </p>
               )}
@@ -3646,7 +3652,7 @@ export default function Settings({
       <div
         key={provider.id}
         data-provider-card={provider.id}
-        className="group flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
+        className="group flex min-w-0 flex-col gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
       >
         {/* Top row: official OpenAI icon + status dot + settings */}
         <div className="flex items-start justify-between gap-2">
@@ -3713,7 +3719,12 @@ export default function Settings({
               </button>
             </div>
             {runtimeError && (
-              <p className="text-xs text-[var(--error)]">{runtimeError}</p>
+              <p
+                className="line-clamp-2 break-words text-xs text-[var(--error)]"
+                title={runtimeError}
+              >
+                {runtimeError}
+              </p>
             )}
           </div>
         )}
@@ -3772,7 +3783,10 @@ export default function Settings({
                   })}
                 </p>
                 {runtimeError && (
-                  <p className="break-words text-xs text-[var(--error)]">
+                  <p
+                    className="line-clamp-2 break-words text-xs text-[var(--error)]"
+                    title={runtimeError}
+                  >
                     {runtimeError}
                   </p>
                 )}
@@ -4428,21 +4442,18 @@ export default function Settings({
     return (
       <div className="flex items-start gap-1.5 pt-1.5 text-xs text-[var(--error)]">
         <AlertIcon className="mt-0.5 h-3 w-3 shrink-0" />
-        <span className="min-w-0 break-words">
+        <span className="min-w-0 flex-1 line-clamp-2 break-words" title={errObj.error}>
           {errObj.error}
-          {errObj.action === 'proxy-settings' && (
-            <>
-              <button
-                type="button"
-                onClick={navigateToProxySettings}
-                className="mx-1 font-medium text-[var(--accent)] underline decoration-dotted underline-offset-2 transition-colors hover:text-[var(--accent-warm-hover)]"
-              >
-                {tSettings('providers.verify.configureProxy')}
-              </button>
-              <span>。</span>
-            </>
-          )}
         </span>
+        {errObj.action === 'proxy-settings' && (
+          <button
+            type="button"
+            onClick={navigateToProxySettings}
+            className="shrink-0 whitespace-nowrap font-medium text-[var(--accent)] underline decoration-dotted underline-offset-2 transition-colors hover:text-[var(--accent-warm-hover)]"
+          >
+            {tSettings('providers.verify.configureProxy')}
+          </button>
+        )}
         {errObj.detail && errObj.detail !== errObj.error && (
           <div className="relative shrink-0">
             <button
@@ -4614,7 +4625,7 @@ export default function Settings({
               <div
                 key={provider.id}
                 data-provider-card={provider.id}
-                className="group flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
+                className="group flex min-w-0 flex-col gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 transition-colors hover:border-[var(--line-strong)]"
               >
                 {/* Top row: official brand icon + status dot + manage gear */}
                 <div className="flex items-start justify-between gap-2">
@@ -4775,7 +4786,7 @@ export default function Settings({
                       {1 + subscriptionProviders.length}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3">
                     <AntigravityCliProviderCard
                       catalog={{
                         readiness: antigravityCliCatalog.readiness,
@@ -4806,7 +4817,7 @@ export default function Settings({
                         {orgProviders.length}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3">
                       {orgProviders.map((provider) => (
                         <OrgLlmProviderCard
                           key={provider.id}
@@ -4828,7 +4839,7 @@ export default function Settings({
                     </span>
                   </div>
                   {apiProviders.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3">
                       {apiProviders.map((provider) =>
                         renderStandardMicroCard(provider),
                       )}

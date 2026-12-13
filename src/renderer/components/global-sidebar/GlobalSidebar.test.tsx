@@ -3312,4 +3312,26 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     });
     expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: false });
   });
+
+  it('preserves active nav-card styling on hover/focus and removes dead reduced-motion selectors in index.css', () => {
+    const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8').replace(/\r\n/g, '\n');
+    const activeHoverSelector =
+      ".global-sidebar-nav-card[aria-current='page']:hover:not(:disabled),\n.global-sidebar-nav-card[aria-current='page']:focus-visible:not(:disabled)";
+    const activeHoverIdx = indexCss.indexOf(activeHoverSelector);
+    expect(activeHoverIdx).toBeGreaterThan(-1);
+
+    const activeHoverBlock = indexCss.slice(activeHoverIdx, activeHoverIdx + 360);
+    expect(activeHoverBlock).toContain('background: var(--sidebar-footer-active-bg);');
+    expect(activeHoverBlock).toContain('border-color: var(--sidebar-footer-active-border);');
+    expect(activeHoverBlock).toContain('box-shadow: var(--sidebar-footer-active-shadow);');
+    expect(activeHoverBlock).toContain('color: var(--ink);');
+
+    expect(indexCss).not.toContain('.global-sidebar-nav-card::after');
+
+    const reducedMotionStart = indexCss.indexOf('@media (prefers-reduced-motion: reduce)');
+    expect(reducedMotionStart).toBeGreaterThan(-1);
+    const reducedMotionBlock = indexCss.slice(reducedMotionStart, reducedMotionStart + 800);
+    expect(reducedMotionBlock).not.toContain('.global-sidebar-nav-card:hover:not(:disabled)');
+    expect(reducedMotionBlock).not.toContain('.global-sidebar-nav-card:active:not(:disabled)');
+  });
 });

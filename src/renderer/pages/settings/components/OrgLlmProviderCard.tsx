@@ -20,7 +20,7 @@ export function OrgLlmProviderCard({ provider }: { provider: Provider }) {
 
   return (
     <div
-      className="flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5"
+      className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5"
       data-org-llm-provider={provider.id}
     >
       {/* Top row: official brand icon + quota state dot + org pill */}
