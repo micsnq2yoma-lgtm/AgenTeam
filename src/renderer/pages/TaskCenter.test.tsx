@@ -372,6 +372,27 @@ describe('TaskCenter independent automation task card wall', () => {
         expect(screen.getByText('订阅续费提醒')).toBeInTheDocument();
       });
 
+      // Pause a `todo` scheduled team task via switch -> calls taskUpdateStatus('stopped') cleanly
+      mocks.taskUpdateStatus.mockResolvedValueOnce(
+        makeTask({
+          id: 'task-team-brief',
+          name: '行业简报定时汇总',
+          workspaceId: 'team-steward',
+          workspacePath: '/work/steward-team',
+          status: 'stopped',
+        }),
+      );
+      const pauseTodoToggle = screen.getByRole('switch', { name: '暂停任务 行业简报定时汇总' });
+      fireEvent.click(pauseTodoToggle);
+      await waitFor(() => {
+        expect(mocks.taskUpdateStatus).toHaveBeenCalledWith({
+          id: 'task-team-brief',
+          status: 'stopped',
+          message: 'Paused by user',
+        });
+      });
+      expect(screen.queryByRole('alert')).toBeNull();
+
       // Restart stopped team scheduled task via switch -> calls taskRerun
       const restartToggle = screen.getByRole('switch', { name: '启用任务 订阅续费提醒' });
       fireEvent.click(restartToggle);

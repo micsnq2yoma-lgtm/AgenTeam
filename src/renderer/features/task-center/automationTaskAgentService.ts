@@ -169,9 +169,11 @@ function isActivelyRunningTask(task: Task): boolean {
 /**
  * Determines whether a task should appear in the global Automation Task Center.
  * - Independent automation task agents keep full visibility.
- * - Team workspace tasks appear if they are recurring/scheduled/monitoring tasks
- *   (excluding archived) or currently running, filtering out historical completed
- *   one-shot internal team tasks so they don't flood the card wall.
+ * - Team workspace tasks appear if they are currently active/running OR are
+ *   recurring/scheduled/monitoring tasks that have not reached a terminal state
+ *   (`done`, `archived`, or `stopped` after exhausting `endConditions.maxExecutions`),
+ *   filtering out historical completed/exhausted internal team tasks so they don't
+ *   flood the card wall.
  */
 export function isVisibleInAutomationTaskCenter(
   task: Task,
@@ -181,7 +183,14 @@ export function isVisibleInAutomationTaskCenter(
   if (isManagedScheduledJob(task)) return false;
   if (isIndependentAutomationTask(task, projects)) return true;
   if (isActivelyRunningTask(task)) return true;
-  if (task.status === 'archived') return false;
+  if (task.status === 'archived' || task.status === 'done') return false;
+  if (
+    task.status === 'stopped'
+    && task.endConditions?.maxExecutions != null
+    && (task.executionCount ?? 0) >= task.endConditions.maxExecutions
+  ) {
+    return false;
+  }
   return hasScheduledOrMonitoringTrigger(task);
 }
 
@@ -196,13 +205,12 @@ function extractWorkspaceBasename(workspacePath?: string): string | null {
 export function resolveAutomationTaskSource(
   task: Task,
   projects: readonly Project[],
-  labels?: {
-    independentLabel?: string;
-    fallbackTeamLabel?: string;
+  labels: {
+    independentLabel: string;
+    fallbackTeamLabel: string;
   },
 ): AutomationTaskSource {
-  const independentLabel = labels?.independentLabel ?? '独立智能体';
-  const fallbackTeamLabel = labels?.fallbackTeamLabel ?? '未知团队';
+  const { independentLabel, fallbackTeamLabel } = labels;
   const autoProject = findAutomationTaskProject(task, projects);
   if (autoProject) {
     return {

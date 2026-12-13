@@ -1565,6 +1565,7 @@ pub fn is_transition_legal(from: TaskStatus, to: TaskStatus) -> bool {
         (from, to),
         // Forward progression
         (Todo, Running)
+        | (Todo, Stopped)          // User pauses a scheduled/queued task before its first run
         | (Running, Verifying)
         | (Running, Done)
         | (Running, Blocked)
@@ -6159,12 +6160,97 @@ mod tests {
     #[test]
     fn transition_table_allows_lenient_verifying_to_running() {
         use TaskStatus::*;
+        assert!(is_transition_legal(Todo, Stopped));
+        assert!(is_transition_legal(Stopped, Todo));
         assert!(is_transition_legal(Verifying, Running));
         assert!(is_transition_legal(Running, Verifying));
         assert!(is_transition_legal(Verifying, Done));
         assert!(is_transition_legal(Running, Done));
         assert!(is_transition_legal(Done, Archived));
         assert!(is_transition_legal(Archived, Todo));
+    }
+
+    #[tokio::test]
+    async fn pausing_todo_task_transitions_to_stopped_cancels_pending_and_resumes_cleanly() {
+        ensure_test_docs_root();
+        let dir = tempdir().unwrap();
+        let ws = dir.path().join("workspace");
+        std::fs::create_dir_all(&ws).unwrap();
+        let store = TaskStore::new(dir.path().join("data"));
+        let mut input = sample_direct_input(&ws);
+        input.trigger = Some(crate::task_trigger::TaskTrigger {
+            source: crate::task_trigger::TaskTriggerSource::Time,
+            detector: crate::task_trigger::TaskTriggerDetector::Command {
+                command: crate::task_trigger::TaskTriggerCommand {
+                    executable: "node".to_string(),
+                    args: vec!["detector.mjs".to_string()],
+                    cwd: None,
+                },
+                timeout_ms: None,
+            },
+        });
+        let created = store.create_direct(input).await.unwrap();
+        assert_eq!(created.status, TaskStatus::Todo);
+
+        let trigger_state_path = store.trigger_state_path(&created.id).unwrap();
+        std::fs::create_dir_all(trigger_state_path.parent().unwrap()).unwrap();
+        let mut runtime_state = crate::task_trigger::TaskTriggerRuntimeState::default();
+        runtime_state.pending_activation = Some(crate::task_trigger::PendingTaskActivation {
+            event: crate::task_trigger::TaskActivationEvent {
+                id: "evt-todo-pause-1".to_string(),
+                kind: "command_match".to_string(),
+                occurred_at: "2026-12-13T00:00:00Z".to_string(),
+            },
+            handoff: crate::task_trigger::TaskActivationHandoff {
+                summary: "pending check".to_string(),
+                text: None,
+                data: None,
+            },
+            reason: crate::task_trigger::TaskTriggerReason {
+                code: "matched".to_string(),
+                message: "detector matched".to_string(),
+            },
+            invocation_cause: crate::task_trigger::DetectorInvocationCause::Scheduled,
+            detected_at: 1000,
+            task_updated_at: created.updated_at,
+            delivery_state: crate::task_trigger::TaskActivationDeliveryState::Pending,
+            queue_id: None,
+        });
+        std::fs::write(
+            &trigger_state_path,
+            serde_json::to_vec(&runtime_state).unwrap(),
+        )
+        .unwrap();
+
+        let (stopped, transition) = store
+            .update_status(status_input(
+                &created.id,
+                TaskStatus::Stopped,
+                TransitionActor::User,
+                Some(TransitionSource::Ui),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(stopped.status, TaskStatus::Stopped);
+        assert_eq!(transition.from, Some(TaskStatus::Todo));
+        assert_eq!(transition.to, TaskStatus::Stopped);
+
+        let after_stop: crate::task_trigger::TaskTriggerRuntimeState =
+            serde_json::from_slice(&std::fs::read(&trigger_state_path).unwrap()).unwrap();
+        assert!(after_stop.pending_activation.is_none());
+
+        let (resumed, resume_transition) = store
+            .update_status(status_input(
+                &created.id,
+                TaskStatus::Todo,
+                TransitionActor::User,
+                Some(TransitionSource::Ui),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resumed.status, TaskStatus::Todo);
+        assert_eq!(resume_transition.from, Some(TaskStatus::Stopped));
+        assert_eq!(resume_transition.to, TaskStatus::Todo);
     }
 
     #[test]

@@ -529,6 +529,56 @@ describe('automationTaskAgentService', () => {
       executionMode: 'recurring',
       status: 'archived',
     });
+    const teamDoneRecurringWithMaxExec = makeTask({
+      id: 't-team-ci-watch-done',
+      name: 'Watch AgenTeam 0.7.9 Windows release CI',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: undefined,
+      intervalMinutes: 5,
+      endConditions: { aiCanExit: false, maxExecutions: 1 },
+      executionCount: 1,
+      status: 'done',
+    });
+    const teamDoneRecurringNoMax = makeTask({
+      id: 't-team-recurring-done-no-max',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: '0 9 * * *',
+      status: 'done',
+    });
+    const teamExhaustedStoppedRecurring = makeTask({
+      id: 't-team-ci-watch-exhausted-stopped',
+      name: '盯守 PR #19 CI 终态',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: undefined,
+      intervalMinutes: 5,
+      endConditions: { aiCanExit: false, maxExecutions: 1 },
+      executionCount: 1,
+      status: 'stopped',
+    });
+    const teamUserPausedRecurring = makeTask({
+      id: 't-team-user-paused-brief',
+      name: '行业简报 · 智能体与具身智能',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: '0 8 * * *',
+      status: 'stopped',
+    });
+    const teamActiveRenewal = makeTask({
+      id: 't-team-renewal-reminder',
+      name: '订阅续费提醒',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: '0 9 1 * *',
+      status: 'running',
+    });
     const managedJob = makeTask({
       id: 't-managed',
       workspaceId: 'team-steward',
@@ -541,7 +591,12 @@ describe('automationTaskAgentService', () => {
     expect(isVisibleInAutomationTaskCenter(teamScheduledStopped, projects)).toBe(true);
     expect(isVisibleInAutomationTaskCenter(teamRunningOnce, projects)).toBe(true);
     expect(isVisibleInAutomationTaskCenter(teamDetector, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamUserPausedRecurring, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamActiveRenewal, projects)).toBe(true);
     expect(isVisibleInAutomationTaskCenter(teamDoneOnceNoise, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamDoneRecurringWithMaxExec, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamDoneRecurringNoMax, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamExhaustedStoppedRecurring, projects)).toBe(false);
     expect(isVisibleInAutomationTaskCenter(teamArchivedRecurring, projects)).toBe(false);
     expect(isVisibleInAutomationTaskCenter(managedJob, projects)).toBe(false);
   });
@@ -559,7 +614,16 @@ describe('automationTaskAgentService', () => {
       }),
     ];
 
-    const autoSource = resolveAutomationTaskSource(makeTask({ workspaceId: 'proj-auto-1' }), projects);
+    const sourceLabels = {
+      independentLabel: '独立智能体',
+      fallbackTeamLabel: '未知团队',
+    };
+
+    const autoSource = resolveAutomationTaskSource(
+      makeTask({ workspaceId: 'proj-auto-1' }),
+      projects,
+      sourceLabels,
+    );
     expect(autoSource.kind).toBe('independent');
     expect(autoSource.key).toBe('independent');
     expect(autoSource.label).toBe('独立智能体');
@@ -567,6 +631,7 @@ describe('automationTaskAgentService', () => {
     const teamSource = resolveAutomationTaskSource(
       makeTask({ workspaceId: 'team-steward', workspacePath: '/work/steward' }),
       projects,
+      sourceLabels,
     );
     expect(teamSource.kind).toBe('team');
     expect(teamSource.key).toBe('team:team-steward');
@@ -575,6 +640,7 @@ describe('automationTaskAgentService', () => {
     const orphanedSource = resolveAutomationTaskSource(
       makeTask({ workspaceId: 'deleted-team-id', workspacePath: '/work/archived-team' }),
       projects,
+      sourceLabels,
     );
     expect(orphanedSource.kind).toBe('team');
     expect(orphanedSource.key).toBe('team:deleted-team-id');
@@ -583,6 +649,7 @@ describe('automationTaskAgentService', () => {
     const emptyPathSource = resolveAutomationTaskSource(
       makeTask({ workspaceId: '', workspacePath: '' }),
       projects,
+      sourceLabels,
     );
     expect(emptyPathSource.kind).toBe('team');
     expect(emptyPathSource.key).toBe('team:unknown');
