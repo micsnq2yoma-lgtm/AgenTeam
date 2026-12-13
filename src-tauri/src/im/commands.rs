@@ -1083,6 +1083,9 @@ pub(super) async fn start_agent_channel_with_lock_held<R: Runtime>(
     channelId: String,
     workspacePath: Option<String>,
 ) -> Result<ChannelStatus, String> {
+    if let Ok(true) = config_store::ensure_channel_default_leader_binding(&agentId, &channelId) {
+        let _ = app_handle.emit("app:config-changed", ());
+    }
     let (agentConfig, channelConfig, mut im_config) =
         config_store::current_agent_channel_start_config(&agentId, &channelId)?;
     if workspacePath.as_ref().is_some_and(|path| {

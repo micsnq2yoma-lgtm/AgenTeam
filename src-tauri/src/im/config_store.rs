@@ -523,12 +523,135 @@ pub(crate) fn set_channel_default_session_id_in_value(
                 "defaultSessionId".to_string(),
                 serde_json::Value::String(id.to_string()),
             );
+            obj.remove("bindingExplicitlyCleared");
+            if let Some(data_dir) = crate::app_dirs::agenteam_data_dir() {
+                let matched_employee =
+                    crate::employee_store::list_employees_in_dir(&data_dir, Some(agent_id))
+                        .ok()
+                        .and_then(|employees| {
+                            employees
+                                .into_iter()
+                                .find(|emp| emp.active_session_id.trim() == id)
+                        });
+                match matched_employee {
+                    Some(emp) => {
+                        obj.insert(
+                            "boundEmployeeId".to_string(),
+                            serde_json::Value::String(emp.id),
+                        );
+                    }
+                    None => {
+                        obj.remove("boundEmployeeId");
+                    }
+                }
+            } else {
+                obj.remove("boundEmployeeId");
+            }
         }
         None => {
             obj.remove("defaultSessionId");
+            obj.remove("boundEmployeeId");
+            obj.insert(
+                "bindingExplicitlyCleared".to_string(),
+                serde_json::Value::Bool(true),
+            );
         }
     }
     Ok(())
+}
+
+/// Apply the team's designated leader binding (`boundEmployeeId` + `defaultSessionId`)
+/// to a channel in `config.json` when ALL of the following hold:
+/// 1. Neither `boundEmployeeId` nor `defaultSessionId` is already set (preserves
+///    existing bindings and explicit user selection of another employee/session).
+/// 2. `bindingExplicitlyCleared` is not `true` (respects explicit user clear).
+/// 3. The team has a designated leader employee with a non-empty `activeSessionId`.
+///
+/// Returns `Ok(true)` if the channel was updated, `Ok(false)` if left unchanged.
+pub(crate) fn apply_default_leader_binding_to_channel_in_value(
+    config: &mut serde_json::Value,
+    data_dir: &Path,
+    agent_id: &str,
+    channel_id: &str,
+) -> Result<bool, String> {
+    let Some(agents) = config
+        .get_mut("agents")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return Ok(false);
+    };
+    let Some(agent) = agents
+        .iter_mut()
+        .find(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(agent_id))
+    else {
+        return Ok(false);
+    };
+    let Some(channels) = agent
+        .get_mut("channels")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return Ok(false);
+    };
+    let Some(channel) = channels
+        .iter_mut()
+        .find(|ch| ch.get("id").and_then(serde_json::Value::as_str) == Some(channel_id))
+    else {
+        return Ok(false);
+    };
+    let Some(obj) = channel.as_object_mut() else {
+        return Ok(false);
+    };
+    let has_bound_employee = obj
+        .get("boundEmployeeId")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let has_default_session = obj
+        .get("defaultSessionId")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let explicitly_cleared = obj
+        .get("bindingExplicitlyCleared")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    if has_bound_employee || has_default_session || explicitly_cleared {
+        return Ok(false);
+    }
+    let Some(leader) = super::team_commands::leader_binding_for_team_in_dir(data_dir, agent_id)
+    else {
+        return Ok(false);
+    };
+    obj.insert(
+        "boundEmployeeId".to_string(),
+        serde_json::Value::String(leader.employee_id),
+    );
+    obj.insert(
+        "defaultSessionId".to_string(),
+        serde_json::Value::String(leader.session_id),
+    );
+    Ok(true)
+}
+
+pub(crate) fn ensure_channel_default_leader_binding(
+    agent_id: &str,
+    channel_id: &str,
+) -> Result<bool, String> {
+    let Some(data_dir) = crate::app_dirs::agenteam_data_dir() else {
+        return Ok(false);
+    };
+    let config_path = data_dir.join("config.json");
+    if !config_path.exists() {
+        return Ok(false);
+    }
+    let mut updated = false;
+    with_config_lock(&config_path, true, |config| {
+        updated = apply_default_leader_binding_to_channel_in_value(
+            config, &data_dir, agent_id, channel_id,
+        )?;
+        Ok(())
+    })?;
+    Ok(updated)
 }
 
 pub(crate) fn set_channel_default_session_id(
@@ -5252,6 +5375,166 @@ mod enabled_intent_tests {
         let actual: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn default_leader_binding_applies_only_when_unset_and_respects_overrides_and_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let write_employees = |employees: serde_json::Value| {
+            std::fs::write(
+                dir.path().join("employees.json"),
+                serde_json::json!({ "version": 1, "employees": employees }).to_string(),
+            )
+            .unwrap();
+        };
+        write_employees(serde_json::json!([
+            {
+                "id": "emp-member",
+                "teamAgentId": "team-1",
+                "name": "研发",
+                "roleTitle": "执行智能体",
+                "activeSessionId": "sess-member",
+                "archivedSessionIds": [],
+                "createdAt": "2026-12-01T00:00:00Z",
+                "updatedAt": "2026-12-01T00:00:00Z"
+            },
+            {
+                "id": "emp-leader",
+                "teamAgentId": "team-1",
+                "name": "项目负责人",
+                "roleTitle": "团队负责人",
+                "activeSessionId": "sess-leader",
+                "archivedSessionIds": [],
+                "createdAt": "2026-12-02T00:00:00Z",
+                "updatedAt": "2026-12-02T00:00:00Z"
+            }
+        ]));
+
+        let mut config = serde_json::json!({
+            "agents": [{
+                "id": "team-1",
+                "name": "Team 1",
+                "enabled": true,
+                "channels": [
+                    { "id": "ch-unbound", "type": "openclaw:openclaw-weixin", "enabled": true },
+                    { "id": "ch-explicit-member", "type": "feishu", "enabled": true, "boundEmployeeId": "emp-member", "defaultSessionId": "sess-member" },
+                    { "id": "ch-explicit-session", "type": "telegram", "enabled": true, "defaultSessionId": "sess-custom" },
+                    { "id": "ch-cleared", "type": "dingtalk", "enabled": true, "bindingExplicitlyCleared": true }
+                ]
+            }]
+        });
+
+        // 1. Unbound channel defaults to team leader.
+        let changed = apply_default_leader_binding_to_channel_in_value(
+            &mut config,
+            dir.path(),
+            "team-1",
+            "ch-unbound",
+        )
+        .unwrap();
+        assert!(changed);
+        assert_eq!(
+            config["agents"][0]["channels"][0]["boundEmployeeId"],
+            serde_json::json!("emp-leader")
+        );
+        assert_eq!(
+            config["agents"][0]["channels"][0]["defaultSessionId"],
+            serde_json::json!("sess-leader")
+        );
+
+        // 2. Channel already bound to another employee is untouched.
+        assert!(!apply_default_leader_binding_to_channel_in_value(
+            &mut config,
+            dir.path(),
+            "team-1",
+            "ch-explicit-member",
+        )
+        .unwrap());
+        assert_eq!(
+            config["agents"][0]["channels"][1]["boundEmployeeId"],
+            serde_json::json!("emp-member")
+        );
+        assert_eq!(
+            config["agents"][0]["channels"][1]["defaultSessionId"],
+            serde_json::json!("sess-member")
+        );
+
+        // 3. Channel already bound to a custom session is untouched.
+        assert!(!apply_default_leader_binding_to_channel_in_value(
+            &mut config,
+            dir.path(),
+            "team-1",
+            "ch-explicit-session",
+        )
+        .unwrap());
+        assert!(config["agents"][0]["channels"][2].get("boundEmployeeId").is_none());
+        assert_eq!(
+            config["agents"][0]["channels"][2]["defaultSessionId"],
+            serde_json::json!("sess-custom")
+        );
+
+        // 4. Channel explicitly cleared by user is untouched.
+        assert!(!apply_default_leader_binding_to_channel_in_value(
+            &mut config,
+            dir.path(),
+            "team-1",
+            "ch-cleared",
+        )
+        .unwrap());
+        assert!(config["agents"][0]["channels"][3].get("boundEmployeeId").is_none());
+        assert!(config["agents"][0]["channels"][3].get("defaultSessionId").is_none());
+
+        // 5. Clearing default session via set_channel_default_session_id_in_value sets bindingExplicitlyCleared
+        //    and removes boundEmployeeId so leader fallback does not re-bind it.
+        set_channel_default_session_id_in_value(&mut config, "team-1", "ch-unbound", None).unwrap();
+        assert!(config["agents"][0]["channels"][0].get("defaultSessionId").is_none());
+        assert!(config["agents"][0]["channels"][0].get("boundEmployeeId").is_none());
+        assert_eq!(
+            config["agents"][0]["channels"][0]["bindingExplicitlyCleared"],
+            serde_json::json!(true)
+        );
+        assert!(!apply_default_leader_binding_to_channel_in_value(
+            &mut config,
+            dir.path(),
+            "team-1",
+            "ch-unbound",
+        )
+        .unwrap());
+
+        // 6. Team without leader leaves unbound channel untouched.
+        write_employees(serde_json::json!([
+            {
+                "id": "emp-member",
+                "teamAgentId": "team-1",
+                "name": "研发",
+                "roleTitle": "执行智能体",
+                "activeSessionId": "sess-member",
+                "archivedSessionIds": [],
+                "createdAt": "2026-12-01T00:00:00Z",
+                "updatedAt": "2026-12-01T00:00:00Z"
+            }
+        ]));
+        let mut no_leader_config = serde_json::json!({
+            "agents": [{
+                "id": "team-1",
+                "name": "Team 1",
+                "enabled": true,
+                "channels": [{ "id": "ch-new", "type": "feishu", "enabled": true }]
+            }]
+        });
+        assert!(!apply_default_leader_binding_to_channel_in_value(
+            &mut no_leader_config,
+            dir.path(),
+            "team-1",
+            "ch-new",
+        )
+        .unwrap());
+        assert!(no_leader_config["agents"][0]["channels"][0]
+            .get("boundEmployeeId")
+            .is_none());
+        assert!(no_leader_config["agents"][0]["channels"][0]
+            .get("defaultSessionId")
+            .is_none());
     }
 }
 

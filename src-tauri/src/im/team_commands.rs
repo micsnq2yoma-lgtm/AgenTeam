@@ -98,9 +98,32 @@ fn is_leader_ascii_label(lower: &str) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct TeamLeaderBinding {
+pub(crate) struct TeamLeaderBinding {
     pub employee_id: String,
     pub session_id: String,
+}
+
+/// Resolve the team's designated leader employee ONLY (single source of truth:
+/// `is_leader_employee`). Unlike `default_binding_for_team_in_dir` used by
+/// `/team` switching, this NEVER falls back to a non-leader member: teams
+/// without a leader return `None` so existing unbound fallback behavior stays
+/// intact.
+pub(crate) fn leader_binding_for_team_in_dir(
+    data_dir: &Path,
+    team_agent_id: &str,
+) -> Option<TeamLeaderBinding> {
+    let employees =
+        crate::employee_store::list_employees_in_dir(data_dir, Some(team_agent_id)).ok()?;
+    let mut ordered: Vec<_> = employees.iter().collect();
+    ordered.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
+    let leader = ordered.into_iter().find(|employee| {
+        is_leader_employee(employee.role_title.as_deref(), employee.name.as_str())
+            && !employee.active_session_id.trim().is_empty()
+    })?;
+    Some(TeamLeaderBinding {
+        employee_id: leader.id.clone(),
+        session_id: leader.active_session_id.trim().to_string(),
+    })
 }
 
 /// Resolve the target team's default responsible employee.
@@ -449,6 +472,50 @@ mod tests {
 
         // Employees from another team are ignored.
         assert!(default_binding_for_team_in_dir(dir.path(), "team-other").is_none());
+    }
+
+    #[test]
+    fn leader_binding_returns_only_designated_leader_and_none_without_leader() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |employees: serde_json::Value| {
+            std::fs::write(
+                dir.path().join("employees.json"),
+                serde_json::json!({ "version": 1, "employees": employees }).to_string(),
+            )
+            .unwrap();
+        };
+        let employee = |id: &str, name: &str, role: Option<&str>, session: &str, created: &str| {
+            serde_json::json!({
+                "id": id,
+                "teamAgentId": "team-1",
+                "name": name,
+                "roleTitle": role,
+                "activeSessionId": session,
+                "archivedSessionIds": [],
+                "createdAt": created,
+                "updatedAt": created,
+            })
+        };
+
+        // Without a leader -> must return None (never fall back to a regular member).
+        write(serde_json::json!([
+            employee("emp-a", "甲", Some("执行智能体"), "sess-a", "2026-12-01T00:00:00Z"),
+            employee("emp-b", "乙", Some("顾问专家"), "sess-b", "2026-12-02T00:00:00Z"),
+        ]));
+        assert!(leader_binding_for_team_in_dir(dir.path(), "team-1").is_none());
+
+        // With a leader -> returns leader even when created later.
+        write(serde_json::json!([
+            employee("emp-a", "甲", Some("执行智能体"), "sess-a", "2026-12-01T00:00:00Z"),
+            employee("emp-lead", "项目负责人", Some("负责人"), "sess-lead", "2026-12-02T00:00:00Z"),
+        ]));
+        assert_eq!(
+            leader_binding_for_team_in_dir(dir.path(), "team-1"),
+            Some(TeamLeaderBinding {
+                employee_id: "emp-lead".into(),
+                session_id: "sess-lead".into(),
+            })
+        );
     }
 
     #[test]

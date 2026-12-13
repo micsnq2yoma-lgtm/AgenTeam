@@ -37,6 +37,8 @@ import {
     stopAndDisableAgentChannel,
     type OpenClawPluginConfigMutation,
 } from '@/config/services/agentConfigService';
+import { buildChannelBindingPatch } from '@/config/services/channelLeaderBinding';
+import { listEmployees } from '@/config/services/employeeService';
 import BotTokenInput from '../../ImSettings/components/BotTokenInput';
 import FeishuCredentialInput from '../../ImSettings/components/FeishuCredentialInput';
 import DingtalkCredentialInput from '../../ImSettings/components/DingtalkCredentialInput';
@@ -804,7 +806,9 @@ export default function ChannelDetailView({
                     defaultSessionId={channel.defaultSessionId}
                     onDefaultSessionChange={async nextSessionId => {
                         try {
-                            await patchChannel({ defaultSessionId: nextSessionId });
+                            const employees = await listEmployees(agent.id).catch(() => []);
+                            const bindingPatch = buildChannelBindingPatch(nextSessionId, employees);
+                            await patchChannel(bindingPatch);
                             toastRef.current.success(t('agentSettings.channelDetail.defaultSessionUpdated'));
                         } catch (error) {
                             toastRef.current.error(t('agentSettings.channelDetail.operationFailed', { message: String(error) }));

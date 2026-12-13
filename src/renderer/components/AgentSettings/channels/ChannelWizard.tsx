@@ -29,6 +29,12 @@ import {
     completeChannelQrLogin,
     removeAgentChannelConfig,
 } from '@/config/services/agentConfigService';
+import {
+    buildChannelBindingPatch,
+    resolveTeamLeaderBinding,
+    type ResolvedTeamLeaderBinding,
+} from '@/config/services/channelLeaderBinding';
+import { listEmployees, type EmployeeRecord } from '@/config/services/employeeService';
 import { isDirtyChannelName } from '@/utils/channelDisplayName';
 import BotTokenInput from '../../ImSettings/components/BotTokenInput';
 import FeishuCredentialInput from '../../ImSettings/components/FeishuCredentialInput';
@@ -214,6 +220,33 @@ export default function ChannelWizard({
             .find(item => item.agentId === agent.id)?.workspacePath;
     }, [workspacePath, projects, config.agents, agent.id]);
     const [defaultSessionId, setDefaultSessionId] = useState<string | undefined>(undefined);
+    const [boundEmployeeId, setBoundEmployeeId] = useState<string | undefined>(undefined);
+    const [bindingExplicitlyCleared, setBindingExplicitlyCleared] = useState<boolean | undefined>(undefined);
+    const userEditedBindingRef = useRef(false);
+    const teamEmployeesRef = useRef<EmployeeRecord[]>([]);
+    const leaderBindingRef = useRef<ResolvedTeamLeaderBinding | null>(null);
+    const leaderBindingPromiseRef = useRef<Promise<ResolvedTeamLeaderBinding | null> | null>(null);
+
+    // Resolve team leader employee on mount so all platforms (including QR-auto-start WeChat)
+    // default new channel bindings to the team leader when one exists.
+    useEffect(() => {
+        let cancelled = false;
+        const promise = listEmployees(agent.id)
+            .then((employees) => {
+                if (cancelled) return null;
+                teamEmployeesRef.current = employees;
+                const leader = resolveTeamLeaderBinding(employees);
+                leaderBindingRef.current = leader;
+                if (leader && !userEditedBindingRef.current) {
+                    setBoundEmployeeId(leader.boundEmployeeId);
+                    setDefaultSessionId(leader.defaultSessionId);
+                }
+                return leader;
+            })
+            .catch(() => null);
+        leaderBindingPromiseRef.current = promise;
+        return () => { cancelled = true; };
+    }, [agent.id]);
 
     const isFeishu = platform === 'feishu';
     const isDingtalk = platform === 'dingtalk';
@@ -289,17 +322,36 @@ export default function ChannelWizard({
         // Serialize saves from this wizard. A failed disk write can be retried;
         // once committed, no later attempt may reinsert this ID after deletion.
         if (channelSaveInFlightRef.current) return channelSaveInFlightRef.current;
-        const initialChannel = channelCreatedRef.current ? undefined : channelCfg;
+        let effectiveChannelCfg = channelCfg;
+        if (
+            !channelCreatedRef.current
+            && !userEditedBindingRef.current
+            && !effectiveChannelCfg.boundEmployeeId
+            && !effectiveChannelCfg.defaultSessionId
+            && !effectiveChannelCfg.bindingExplicitlyCleared
+        ) {
+            const leader = leaderBindingRef.current ?? (leaderBindingPromiseRef.current
+                ? await leaderBindingPromiseRef.current.catch(() => null)
+                : null);
+            if (leader && !userEditedBindingRef.current) {
+                effectiveChannelCfg = {
+                    ...effectiveChannelCfg,
+                    boundEmployeeId: leader.boundEmployeeId,
+                    defaultSessionId: leader.defaultSessionId,
+                };
+            }
+        }
+        const initialChannel = channelCreatedRef.current ? undefined : effectiveChannelCfg;
         const onPersisted = () => { channelCreatedRef.current = true; };
         const save = provisioning
             ? applyAgentChannelCredentialProvisioning(
-                agent.id, channelCfg.id, provisioning.configValues,
+                agent.id, effectiveChannelCfg.id, provisioning.configValues,
                 provisioning.allowedUserId, initialChannel,
                 () => !cancelRequestedRef.current, onPersisted,
             )
-            : modifyAgentChannelConfig(agent.id, channelCfg.id, () => {
+            : modifyAgentChannelConfig(agent.id, effectiveChannelCfg.id, () => {
                 if (cancelRequestedRef.current) throw new Error('Channel setup was cancelled');
-                return channelCfg;
+                return effectiveChannelCfg;
             }, initialChannel, onPersisted);
         channelSaveInFlightRef.current = save;
         try {
@@ -621,7 +673,9 @@ export default function ChannelWizard({
                 openclawNpmSpec: installedPlugin?.npmSpec,
                 openclawPluginConfig: Object.keys(mergedConfig).length > 0 ? mergedConfig : undefined,
                 openclawEnabledToolGroups: allToolGroups,
+                ...(boundEmployeeId ? { boundEmployeeId } : {}),
                 ...(defaultSessionId ? { defaultSessionId } : {}),
+                ...(bindingExplicitlyCleared ? { bindingExplicitlyCleared } : {}),
             };
         }
         return {
@@ -637,9 +691,11 @@ export default function ChannelWizard({
             ...(accessMode ? { accessMode } : {}),
             allowedUsers: [],
             setupCompleted: false,
+            ...(boundEmployeeId ? { boundEmployeeId } : {}),
             ...(defaultSessionId ? { defaultSessionId } : {}),
+            ...(bindingExplicitlyCleared ? { bindingExplicitlyCleared } : {}),
         };
-    }, [accessMode, channelId, platform, isFeishu, isDingtalk, isOpenClaw, isDualConfig, dualConfigMode, provisionedConfigValues, provisionedAllowedUserId, botToken, feishuAppId, feishuAppSecret, dingtalkClientId, dingtalkClientSecret, openclawPluginId, promoted, installedPlugin, buildOpenclawConfig, defaultSessionId]);
+    }, [accessMode, channelId, platform, isFeishu, isDingtalk, isOpenClaw, isDualConfig, dualConfigMode, provisionedConfigValues, provisionedAllowedUserId, botToken, feishuAppId, feishuAppSecret, dingtalkClientId, dingtalkClientSecret, openclawPluginId, promoted, installedPlugin, buildOpenclawConfig, boundEmployeeId, defaultSessionId, bindingExplicitlyCleared]);
 
     // Start channel via shared utility (resolves MCP + overrides)
     const startChannel = useCallback(async (channelCfg: ChannelConfig) => {
@@ -2107,10 +2163,14 @@ export default function ChannelWizard({
                             value={defaultSessionId}
                             disabled={accessSaving}
                             onChange={async nextSessionId => {
-                                setDefaultSessionId(nextSessionId);
+                                userEditedBindingRef.current = true;
+                                const bindingPatch = buildChannelBindingPatch(nextSessionId, teamEmployeesRef.current);
+                                setDefaultSessionId(bindingPatch.defaultSessionId);
+                                setBoundEmployeeId(bindingPatch.boundEmployeeId);
+                                setBindingExplicitlyCleared(bindingPatch.bindingExplicitlyCleared);
                                 if (!channelCreatedRef.current) return;
                                 try {
-                                    await patchAgentChannelConfig(agent.id, channelId, { defaultSessionId: nextSessionId });
+                                    await patchAgentChannelConfig(agent.id, channelId, bindingPatch);
                                     await refreshConfig();
                                 } catch (error) {
                                     toastRef.current.error(String(error));
