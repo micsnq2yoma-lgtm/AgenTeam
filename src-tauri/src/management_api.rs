@@ -81,14 +81,27 @@ fn get_sidecar_state() -> Option<&'static crate::sidecar::ManagedSidecarManager>
     SIDECAR_STATE.get()
 }
 
+fn egress_restricted_response() -> Option<Response> {
+    if crate::egress_shell::restarting() || !crate::egress_restriction::is_allowed() {
+        return Some(
+            (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "code": "egress_restricted",
+                    "error": "egress_restriction_locked",
+                })),
+            )
+                .into_response(),
+        );
+    }
+    None
+}
+
 async fn require_internal_cli_request(request: Request, next: Next) -> Response {
     if crate::external_cli::internal_request_is_valid(request.headers()) {
-        if crate::egress_shell::restarting() || !crate::egress_restriction::is_allowed() {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({"ok": false, "code": "egress_restricted", "error": "egress_restriction_locked"})),
-            )
-                .into_response();
+        if let Some(blocked) = egress_restricted_response() {
+            return blocked;
         }
         return next.run(request).await;
     }
@@ -101,6 +114,13 @@ async fn require_internal_cli_request(request: Request, next: Next) -> Response 
         })),
     )
         .into_response()
+}
+
+async fn require_egress_allowed(request: Request, next: Next) -> Response {
+    if let Some(blocked) = egress_restricted_response() {
+        return blocked;
+    }
+    next.run(request).await
 }
 
 #[derive(Deserialize)]
@@ -252,7 +272,20 @@ pub async fn start_management_api() -> Result<u16, String> {
         .set(port)
         .map_err(|_| "Management API already started".to_string())?;
 
-    let app = Router::new()
+    let app = build_management_router();
+
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = axum::serve(listener, app).await {
+            ulog_error!("[management-api] Server error: {}", e);
+        }
+    });
+
+    ulog_info!("[management-api] Started on http://127.0.0.1:{}", port);
+    Ok(port)
+}
+
+fn build_management_router() -> Router {
+    let internal_routes = Router::new()
         .route("/api/model-egress/admission", get(model_egress_admission))
         .route("/api/app/config-changed", post(app_config_changed_handler))
         .route(
@@ -317,7 +350,6 @@ pub async fn start_management_api() -> Result<u16, String> {
             post(sdk_child_settle_handler),
         )
         .route("/api/credentials/mcp/get", post(mcp_credentials_get_handler))
-        .route("/api/brief-sources/fetch", post(brief_sources_fetch_handler))
         .route("/api/credentials/mcp/put", post(mcp_credentials_put_handler))
         .route(
             "/api/credentials/mcp/delete",
@@ -522,14 +554,16 @@ pub async fn start_management_api() -> Result<u16, String> {
         .layer(DefaultBodyLimit::max(50 * 1024 * 1024))
         .layer(middleware::from_fn(require_internal_cli_request));
 
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) = axum::serve(listener, app).await {
-            ulog_error!("[management-api] Server error: {}", e);
-        }
-    });
+    // Command Detector processes run with a cleared environment (`task_trigger`)
+    // and never receive `AGENTEAM_INTERNAL_CLI_TOKEN`. Instead, eligible runs
+    // receive a one-run, auto-revoked `x-agenteam-source-grant` token scoped to
+    // connected read-only brief providers, validated in `brief_sources_fetch_handler`.
+    let detector_grant_routes = Router::new()
+        .route("/api/brief-sources/fetch", post(brief_sources_fetch_handler))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(middleware::from_fn(require_egress_allowed));
 
-    ulog_info!("[management-api] Started on http://127.0.0.1:{}", port);
-    Ok(port)
+    internal_routes.merge(detector_grant_routes)
 }
 
 /// Fan a disk-backed AppConfig invalidation out to every renderer window.
@@ -7239,6 +7273,126 @@ mod tests {
         assert!(!should_skip_desktop_user_mirror(true, "assistant"));
         assert!(!should_skip_desktop_user_mirror(false, "user"));
         assert!(!should_skip_desktop_user_mirror(false, "assistant"));
+    }
+
+    async fn spawn_test_management_router() -> (u16, tauri::async_runtime::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tauri::async_runtime::spawn(async move {
+            let _ = axum::serve(listener, build_management_router()).await;
+        });
+        (port, handle)
+    }
+
+    #[tokio::test]
+    async fn brief_sources_fetch_accepts_detector_grant_without_internal_cli_token() {
+        let (port, server) = spawn_test_management_router().await;
+        let client = crate::local_http::builder().build().unwrap();
+        let url = format!("http://127.0.0.1:{port}/api/brief-sources/fetch");
+
+        // 1. Missing grant without internal token must reach handler and be rejected as 403 forbidden
+        //    (not 401 internal_caller_required).
+        let unauthed = client
+            .post(&url)
+            .json(&serde_json::json!({
+                "provider": "dajiala",
+                "endpoint": "keyword_search",
+                "params": {},
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauthed.status().as_u16(), 403);
+        let unauthed_body: serde_json::Value = unauthed.json().await.unwrap();
+        assert_eq!(unauthed_body["code"], "forbidden");
+
+        // 2. Valid one-run Detector grant without internal token passes router auth and reaches
+        //    brief_sources::proxy_fetch (validated deterministically via endpoint whitelist check).
+        let (grant, guard) = crate::brief_sources::issue_test_grant(
+            port,
+            vec!["dajiala".to_string(), "tikhub".to_string()],
+            5_000,
+        );
+        let authed = client
+            .post(&grant.endpoint)
+            .header(crate::brief_sources::GRANT_HEADER, &grant.token)
+            .json(&serde_json::json!({
+                "provider": "dajiala",
+                "endpoint": "nonexistent_whitelist_probe",
+                "params": {},
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(authed.status().as_u16(), 200);
+        let authed_body: serde_json::Value = authed.json().await.unwrap();
+        assert_eq!(authed_body["ok"], false);
+        assert_eq!(authed_body["code"], "unknown_endpoint");
+
+        // 3. Once the Detector run ends (GrantGuard dropped), the same grant token is revoked.
+        drop(guard);
+        let revoked = client
+            .post(&grant.endpoint)
+            .header(crate::brief_sources::GRANT_HEADER, &grant.token)
+            .json(&serde_json::json!({
+                "provider": "dajiala",
+                "endpoint": "nonexistent_whitelist_probe",
+                "params": {},
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(revoked.status().as_u16(), 403);
+        let revoked_body: serde_json::Value = revoked.json().await.unwrap();
+        assert_eq!(revoked_body["code"], "forbidden");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn internal_management_routes_reject_missing_forged_or_detector_grant_only_requests() {
+        let (port, server) = spawn_test_management_router().await;
+        let client = crate::local_http::builder().build().unwrap();
+        let (grant, _guard) = crate::brief_sources::issue_test_grant(
+            port,
+            vec!["dajiala".to_string()],
+            5_000,
+        );
+
+        // Missing internal token -> 401 internal_caller_required
+        let no_token = client
+            .get(format!("http://127.0.0.1:{port}/api/task/list"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(no_token.status().as_u16(), 401);
+        let no_token_body: serde_json::Value = no_token.json().await.unwrap();
+        assert_eq!(no_token_body["code"], "internal_caller_required");
+
+        // Forged internal token -> 401 internal_caller_required
+        let forged = client
+            .get(format!("http://127.0.0.1:{port}/api/task/list"))
+            .header(crate::external_cli::INTERNAL_TOKEN_HEADER, "forged-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(forged.status().as_u16(), 401);
+        let forged_body: serde_json::Value = forged.json().await.unwrap();
+        assert_eq!(forged_body["code"], "internal_caller_required");
+
+        // Detector sourceGrant must NOT unlock any internal management route (e.g. MCP credentials)
+        let grant_escalation = client
+            .post(format!("http://127.0.0.1:{port}/api/credentials/mcp/get"))
+            .header(crate::brief_sources::GRANT_HEADER, &grant.token)
+            .json(&serde_json::json!({ "key": "test" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(grant_escalation.status().as_u16(), 401);
+        let grant_escalation_body: serde_json::Value = grant_escalation.json().await.unwrap();
+        assert_eq!(grant_escalation_body["code"], "internal_caller_required");
+
+        server.abort();
     }
 
 }
