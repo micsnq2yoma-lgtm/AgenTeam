@@ -569,6 +569,50 @@ describe('automationTaskAgentService', () => {
       executionMode: 'recurring',
       cronExpression: '0 8 * * *',
       status: 'stopped',
+      statusHistory: [
+        {
+          from: 'todo',
+          to: 'stopped',
+          at: 3000,
+          actor: 'user',
+          source: 'ui',
+          message: 'Paused by user',
+        },
+      ],
+    });
+    const teamAgentCliStoppedWatch = makeTask({
+      id: 't-team-agent-cli-stopped-watch',
+      name: 'CI 盯守（CLI 取消）',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: undefined,
+      intervalMinutes: 5,
+      endConditions: { aiCanExit: false, maxExecutions: 1 },
+      executionCount: 0,
+      status: 'stopped',
+      statusHistory: [
+        {
+          from: 'running',
+          to: 'stopped',
+          at: 3000,
+          actor: 'agent',
+          source: 'cli',
+          message: 'Stopped via admin CLI',
+        },
+      ],
+    });
+    const teamExhaustedBlockedWatch = makeTask({
+      id: 't-team-exhausted-blocked-watch',
+      name: '已耗尽次数的阻塞盯守任务',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: undefined,
+      intervalMinutes: 5,
+      endConditions: { aiCanExit: false, maxExecutions: 1 },
+      executionCount: 1,
+      status: 'blocked',
     });
     const teamActiveRenewal = makeTask({
       id: 't-team-renewal-reminder',
@@ -597,6 +641,8 @@ describe('automationTaskAgentService', () => {
     expect(isVisibleInAutomationTaskCenter(teamDoneRecurringWithMaxExec, projects)).toBe(false);
     expect(isVisibleInAutomationTaskCenter(teamDoneRecurringNoMax, projects)).toBe(false);
     expect(isVisibleInAutomationTaskCenter(teamExhaustedStoppedRecurring, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamAgentCliStoppedWatch, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamExhaustedBlockedWatch, projects)).toBe(false);
     expect(isVisibleInAutomationTaskCenter(teamArchivedRecurring, projects)).toBe(false);
     expect(isVisibleInAutomationTaskCenter(managedJob, projects)).toBe(false);
   });

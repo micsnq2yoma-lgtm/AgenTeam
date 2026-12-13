@@ -184,10 +184,17 @@ export function isVisibleInAutomationTaskCenter(
   if (isIndependentAutomationTask(task, projects)) return true;
   if (isActivelyRunningTask(task)) return true;
   if (task.status === 'archived' || task.status === 'done') return false;
+  const maxExecutions = task.endConditions?.maxExecutions;
+  const exhausted =
+    maxExecutions != null && (task.executionCount ?? 0) >= maxExecutions;
+  if ((task.status === 'stopped' || task.status === 'blocked') && exhausted) {
+    return false;
+  }
+  const lastTransition = task.statusHistory?.at(-1);
   if (
     task.status === 'stopped'
-    && task.endConditions?.maxExecutions != null
-    && (task.executionCount ?? 0) >= task.endConditions.maxExecutions
+    && lastTransition
+    && lastTransition.actor !== 'user'
   ) {
     return false;
   }
