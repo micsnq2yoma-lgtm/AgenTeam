@@ -31,8 +31,7 @@ const MISMATCH_UNLOCK_WAVES: u32 = 2;
 const MISMATCH_UNLOCK_MIN_GAP: Duration = Duration::from_secs(3);
 
 const MAX_TRACE_BODY: usize = 4096;
-const MAX_PLAIN_IP_READ: usize = 64;
-const MAX_PLAIN_IP_TRIMMED: usize = 45;
+const MAX_PLAIN_IP_BYTES: usize = 45;
 const EVENT: &str = "egress-restriction-changed";
 
 static WAVE_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -289,21 +288,16 @@ fn endpoints_for_family(expected: IpAddr) -> Vec<ProbeEndpoint> {
 }
 
 fn parse_plain_ip_observation(body: &[u8], content_type: Option<&str>) -> Option<IpAddr> {
-    if body.len() > MAX_PLAIN_IP_READ {
+    if body.len() > MAX_PLAIN_IP_BYTES {
         return None;
     }
-    if let Some(ct) = content_type {
-        let lower = ct.trim().to_ascii_lowercase();
-        if !lower.is_empty() && !lower.starts_with("text/plain") {
-            return None;
-        }
+    let ct = content_type?.trim().to_ascii_lowercase();
+    if ct != "text/plain" && !ct.starts_with("text/plain;") {
+        return None;
     }
     let text = std::str::from_utf8(body).ok()?;
     let trimmed = text.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > MAX_PLAIN_IP_TRIMMED
-        || trimmed.chars().any(char::is_whitespace)
-    {
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return None;
     }
     public_ip(trimmed)
@@ -360,9 +354,10 @@ fn parse_cloudflare_trace(
 ///    same-family IP `!= expected` immediately yields `Mismatch`, regardless of
 ///    response order or another Tier-1 returning `Match`.
 /// 2. Cross-family samples are rejected as `InvalidPayload` and never cross-vote.
-/// 3. Tier-2 endpoints observed returning a different IP while Tier-1 matches
-///    `expected` are calibrated as `SplitRouted` and stripped of `Mismatch` veto
-///    and fallback authority.
+/// 3. Tier-2 fallback authority (both `Matched` and `Mismatch`) is strictly
+///    restricted to endpoints explicitly calibrated as `Aligned` against a
+///    prior `Tier-1` match. `Unknown` and `SplitRouted` Tier-2 endpoints can
+///    never grant `Matched` nor trigger `Mismatch`.
 fn evaluate_wave(
     expected: IpAddr,
     observations: &[EndpointObservation],
@@ -419,15 +414,16 @@ fn evaluate_wave(
         };
     }
 
-    // 3. All Tier-1 endpoints failed/timed out. Inspect Tier-2 endpoints that are
-    //    NOT marked SplitRouted.
+    // 3. All Tier-1 endpoints failed/timed out. Only Tier-2 endpoints explicitly
+    //    calibrated as Aligned against Tier-1 may grant Matched or veto with
+    //    Mismatch; Unknown and SplitRouted endpoints always fail closed here.
     let mut tier2_match: Option<&'static str> = None;
     for obs in observations.iter().filter(|o| o.tier == ProbeTier::Tier2) {
         let cal = calibration
             .get(obs.name)
             .copied()
             .unwrap_or(RouteCalibration::Unknown);
-        if cal == RouteCalibration::SplitRouted {
+        if cal != RouteCalibration::Aligned {
             continue;
         }
         if let Some(ip) = obs.observed {
@@ -435,17 +431,10 @@ fn evaluate_wave(
                 continue;
             }
             if ip != expected {
-                // Only a route-aligned Tier-2 endpoint can veto with Mismatch
-                // when Tier-1 timed out; an uncalibrated Unknown Tier-2 could
-                // belong to a domain-allowlist Clash rule where non-AI domains
-                // go DIRECT, so never false-lock on uncalibrated Tier-2 mismatch.
-                if cal == RouteCalibration::Aligned {
-                    return WaveVerdict::Mismatch {
-                        observed: ip,
-                        source: obs.name,
-                    };
-                }
-                continue;
+                return WaveVerdict::Mismatch {
+                    observed: ip,
+                    source: obs.name,
+                };
             }
             if tier2_match.is_none() {
                 tier2_match = Some(obs.name);
@@ -1035,7 +1024,7 @@ async fn probe_endpoint(
 
     let max_bytes = match endpoint.parser {
         EndpointParser::CloudflareTrace { .. } => MAX_TRACE_BODY,
-        EndpointParser::PlainTextIp => MAX_PLAIN_IP_READ,
+        EndpointParser::PlainTextIp => MAX_PLAIN_IP_BYTES,
     };
 
     let mut body = Vec::new();
@@ -1241,6 +1230,20 @@ async fn observe_wave(
                     break;
                 }
             }
+        }
+    }
+    // Drain any tasks that already completed right before the deadline/break
+    // so a landed Tier-1 Mismatch is never dropped in favor of an earlier Match.
+    while let Some(res) = set.try_join_next() {
+        match res {
+            Ok(obs) => observations.push(obs),
+            Err(_) => observations.push(EndpointObservation {
+                name: "probe-task",
+                tier: ProbeTier::Tier2,
+                kind: ProbeErrorKind::WorkerBusy,
+                observed: None,
+                elapsed_ms: 0,
+            }),
         }
     }
     set.abort_all();
@@ -1593,15 +1596,38 @@ mod tests {
             Some(ip)
         );
         assert_eq!(
+            parse_plain_ip_observation(b"1.1.1.1", Some("text/plain")),
+            Some(ip)
+        );
+        // Exact 45-byte body boundary passes; 46 bytes is rejected as InvalidPayload.
+        let exact_45 = format!("1.1.1.1{}", " ".repeat(MAX_PLAIN_IP_BYTES - 7));
+        assert_eq!(exact_45.len(), MAX_PLAIN_IP_BYTES);
+        assert_eq!(
+            parse_plain_ip_observation(exact_45.as_bytes(), Some("text/plain")),
+            Some(ip)
+        );
+        let over_45 = format!("1.1.1.1{}", " ".repeat(MAX_PLAIN_IP_BYTES - 6));
+        assert_eq!(over_45.len(), MAX_PLAIN_IP_BYTES + 1);
+        assert_eq!(
+            parse_plain_ip_observation(over_45.as_bytes(), Some("text/plain")),
+            None
+        );
+        // Missing, empty, or non-text/plain Content-Type must be rejected.
+        assert_eq!(parse_plain_ip_observation(b"1.1.1.1\n", None), None);
+        assert_eq!(parse_plain_ip_observation(b"1.1.1.1\n", Some("")), None);
+        assert_eq!(
             parse_plain_ip_observation(b"1.1.1.1\n", Some("text/html")),
+            None
+        );
+        assert_eq!(
+            parse_plain_ip_observation(b"1.1.1.1\n", Some("text/plaintext")),
             None
         );
         for body in [
             b"" as &[u8],
             b"1.1.1.1\n9.9.9.9",
             b"<html>login</html>",
-            &[b'1'; MAX_PLAIN_IP_TRIMMED + 1],
-            &[b' '; MAX_PLAIN_IP_READ + 1],
+            &[b'1'; MAX_PLAIN_IP_BYTES + 1],
         ] {
             assert_eq!(parse_plain_ip_observation(body, Some("text/plain")), None);
         }
@@ -1691,6 +1717,84 @@ mod tests {
             evaluate_wave(expected, &wave3, &mut cal),
             WaveVerdict::Unavailable {
                 reason: ProbeErrorKind::Timeout,
+            }
+        );
+    }
+
+    #[test]
+    fn uncalibrated_unknown_tier2_cannot_grant_match_or_mismatch_until_calibrated_aligned() {
+        let expected: IpAddr = "1.1.1.1".parse().unwrap();
+        let other: IpAddr = "9.9.9.9".parse().unwrap();
+        let mut cal = HashMap::new();
+
+        // 1. Tier-1 both timeout + uncalibrated Unknown Tier-2 returning expected_ip
+        //    MUST fail closed as Unavailable (never grant Matched).
+        let wave_unknown_match = vec![
+            obs("anthropic-trace", ProbeTier::Tier1, ProbeErrorKind::Timeout, None),
+            obs("chatgpt-trace", ProbeTier::Tier1, ProbeErrorKind::Timeout, None),
+            obs("ipify-v4", ProbeTier::Tier2, ProbeErrorKind::Match, Some(expected)),
+        ];
+        assert_eq!(
+            evaluate_wave(expected, &wave_unknown_match, &mut cal),
+            WaveVerdict::Unavailable {
+                reason: ProbeErrorKind::Timeout,
+            }
+        );
+        assert_eq!(cal.get("ipify-v4"), None);
+
+        // 2. Tier-1 both timeout + uncalibrated Unknown Tier-2 returning a different IP
+        //    MUST also return Unavailable (never false-lock as Mismatch).
+        let wave_unknown_diff = vec![
+            obs("anthropic-trace", ProbeTier::Tier1, ProbeErrorKind::Timeout, None),
+            obs("chatgpt-trace", ProbeTier::Tier1, ProbeErrorKind::Timeout, None),
+            obs("ipify-v4", ProbeTier::Tier2, ProbeErrorKind::Mismatch, Some(other)),
+        ];
+        assert_eq!(
+            evaluate_wave(expected, &wave_unknown_diff, &mut cal),
+            WaveVerdict::Unavailable {
+                reason: ProbeErrorKind::Timeout,
+            }
+        );
+
+        // 3. Calibrate ipify-v4 as Aligned via a Tier-1 Matched wave.
+        let wave_calibrate = vec![
+            obs("anthropic-trace", ProbeTier::Tier1, ProbeErrorKind::Match, Some(expected)),
+            obs("ipify-v4", ProbeTier::Tier2, ProbeErrorKind::Match, Some(expected)),
+        ];
+        assert_eq!(
+            evaluate_wave(expected, &wave_calibrate, &mut cal),
+            WaveVerdict::Matched {
+                observed: expected,
+                source: "anthropic-trace",
+            }
+        );
+        assert_eq!(cal.get("ipify-v4"), Some(&RouteCalibration::Aligned));
+
+        // 4. Now that ipify-v4 is Aligned, it can rescue Tier-1 timeout as Matched...
+        let wave_aligned_match = vec![
+            obs("anthropic-trace", ProbeTier::Tier1, ProbeErrorKind::Timeout, None),
+            obs("chatgpt-trace", ProbeTier::Tier1, ProbeErrorKind::Timeout, None),
+            obs("ipify-v4", ProbeTier::Tier2, ProbeErrorKind::Match, Some(expected)),
+        ];
+        assert_eq!(
+            evaluate_wave(expected, &wave_aligned_match, &mut cal),
+            WaveVerdict::Matched {
+                observed: expected,
+                source: "ipify-v4",
+            }
+        );
+
+        // ...and can veto as Mismatch if its observed IP diverges.
+        let wave_aligned_mismatch = vec![
+            obs("anthropic-trace", ProbeTier::Tier1, ProbeErrorKind::Timeout, None),
+            obs("chatgpt-trace", ProbeTier::Tier1, ProbeErrorKind::Timeout, None),
+            obs("ipify-v4", ProbeTier::Tier2, ProbeErrorKind::Mismatch, Some(other)),
+        ];
+        assert_eq!(
+            evaluate_wave(expected, &wave_aligned_mismatch, &mut cal),
+            WaveVerdict::Mismatch {
+                observed: other,
+                source: "ipify-v4",
             }
         );
     }
@@ -1946,6 +2050,77 @@ mod tests {
         );
         assert_eq!(gate.status.state, CheckState::Matched);
         assert!(gate.status.is_allowed());
+    }
+
+    #[test]
+    fn suspect_to_mismatch_locks_immediately_and_increments_lock_epoch() {
+        let ip: IpAddr = "1.1.1.1".parse().unwrap();
+        let bad: IpAddr = "9.9.9.9".parse().unwrap();
+        let mut gate = Gate::new(Ok(policy("1.1.1.1")));
+        let epoch = gate.status.policy_epoch;
+        let t0 = SampleTime::now();
+
+        gate.finish_wave(
+            epoch,
+            WaveVerdict::Matched {
+                observed: ip,
+                source: "anthropic-trace",
+            },
+            t0,
+            t0,
+            ProbeMode::StartupOrManual,
+        );
+        let lock_before = gate.status.lock_epoch;
+        let adm_before = gate.status.admission_epoch;
+
+        // Patrol timeout enters Suspect: admission_epoch++, lock_epoch unchanged
+        let t1 = after(t0, 15);
+        gate.finish_wave(
+            epoch,
+            WaveVerdict::Unavailable {
+                reason: ProbeErrorKind::Timeout,
+            },
+            t1,
+            after(t1, 3),
+            ProbeMode::Patrol,
+        );
+        assert_eq!(gate.status.state, CheckState::Suspect);
+        assert!(!gate.status.is_allowed());
+        assert!(!gate.status.must_lock());
+        assert_eq!(gate.status.lock_epoch, lock_before);
+        assert_eq!(gate.status.admission_epoch, adm_before + 1);
+
+        // SuspectBurst detects Mismatch -> 0ms hard lock, lock_epoch++, observed_ip updated
+        let t2 = after(t1, 4);
+        gate.finish_wave(
+            epoch,
+            WaveVerdict::Mismatch {
+                observed: bad,
+                source: "anthropic-trace",
+            },
+            t2,
+            t2,
+            ProbeMode::SuspectBurst,
+        );
+        assert_eq!(gate.status.state, CheckState::Mismatch);
+        assert!(gate.status.must_lock());
+        assert!(!gate.status.is_allowed());
+        assert_eq!(gate.status.lock_epoch, lock_before + 1);
+        assert_eq!(gate.status.observed_ip.as_deref(), Some("9.9.9.9"));
+
+        // Single subsequent Matched wave must not immediately unlock Mismatch
+        let t3 = after(t2, 1);
+        gate.finish_wave(
+            epoch,
+            WaveVerdict::Matched {
+                observed: ip,
+                source: "anthropic-trace",
+            },
+            t3,
+            t3,
+            ProbeMode::Patrol,
+        );
+        assert_eq!(gate.status.state, CheckState::Mismatch);
     }
 
     #[test]
