@@ -293,6 +293,239 @@ describe('computeSessionTagsMap', () => {
         expect(m.get('wx-warn')).toEqual([{ type: 'im', platform: '微信', icon: expect.any(String), warning: true }]);
         expect(m.get('wx-ok')).toEqual([{ type: 'im', platform: '微信', icon: expect.any(String) }]);
     });
+
+    it('tags defaultSessionId when an online/connecting channel has no activeSessions yet (e.g. immediately after /team switch)', () => {
+        const statuses: AgentStatusMap = {
+            'team-a': {
+                agentId: 'team-a',
+                agentName: 'Team A',
+                enabled: true,
+                channels: [],
+            },
+            'team-b': {
+                agentId: 'team-b',
+                agentName: 'Team B',
+                enabled: true,
+                channels: [
+                    {
+                        channelId: 'ch-wx',
+                        channelType: 'openclaw:openclaw-weixin',
+                        status: 'online',
+                        uptimeSeconds: 1,
+                        restartCount: 0,
+                        bufferedMessages: 0,
+                        activeSessions: [],
+                        defaultSessionId: 'sess-lead-b',
+                    },
+                ],
+            },
+        };
+        const m = computeSessionTagsMap(
+            [sess('sess-lead-a', 'x'), sess('sess-lead-b', 'y'), sess('sess-member-b', 'z')],
+            [],
+            [],
+            statuses,
+        );
+        expect(m.has('sess-lead-a')).toBe(false);
+        expect(m.get('sess-lead-b')).toEqual([{ type: 'im', platform: '微信', icon: expect.any(String) }]);
+        expect(m.has('sess-member-b')).toBe(false);
+    });
+
+    it('resolves defaultSessionId platform brands across WeChat, Feishu, DingTalk, Telegram, and OpenClaw channels and ignores stopped/error channels', () => {
+        const cases: Array<{ channelType: string; expectedPlatform: string; expectIcon: boolean }> = [
+            { channelType: 'openclaw:openclaw-weixin', expectedPlatform: '微信', expectIcon: true },
+            { channelType: 'openclaw:weixin', expectedPlatform: '微信', expectIcon: true },
+            { channelType: 'feishu', expectedPlatform: '飞书', expectIcon: true },
+            { channelType: 'openclaw:openclaw-lark', expectedPlatform: '飞书', expectIcon: true },
+            { channelType: 'dingtalk', expectedPlatform: '钉钉', expectIcon: true },
+            { channelType: 'telegram', expectedPlatform: 'Telegram', expectIcon: true },
+            { channelType: 'openclaw:wecom', expectedPlatform: '企业微信', expectIcon: true },
+            { channelType: 'openclaw:qqbot', expectedPlatform: 'QQ', expectIcon: true },
+        ];
+        for (const [idx, item] of cases.entries()) {
+            const sid = `sess-${idx}`;
+            const statuses: AgentStatusMap = {
+                a: {
+                    agentId: 'a',
+                    agentName: 'A',
+                    enabled: true,
+                    channels: [{
+                        channelId: `ch-${idx}`,
+                        channelType: item.channelType,
+                        status: idx % 2 === 0 ? 'online' : 'connecting',
+                        uptimeSeconds: 1,
+                        restartCount: 0,
+                        bufferedMessages: 0,
+                        activeSessions: [],
+                        defaultSessionId: sid,
+                    }],
+                },
+            };
+            const m = computeSessionTagsMap([sess(sid, 'x')], [], [], statuses);
+            expect(m.get(sid)).toEqual([{
+                type: 'im',
+                platform: item.expectedPlatform,
+                ...(item.expectIcon ? { icon: expect.any(String) } : {}),
+            }]);
+        }
+
+        // Stopped / error channels with defaultSessionId must NOT render IM badges.
+        const inactiveStatuses: AgentStatusMap = {
+            a: {
+                agentId: 'a',
+                agentName: 'A',
+                enabled: true,
+                channels: [
+                    {
+                        channelId: 'ch-stop',
+                        channelType: 'openclaw:openclaw-weixin',
+                        status: 'stopped',
+                        uptimeSeconds: 0,
+                        restartCount: 0,
+                        bufferedMessages: 0,
+                        activeSessions: [],
+                        defaultSessionId: 'sess-stop',
+                    },
+                    {
+                        channelId: 'ch-err',
+                        channelType: 'feishu',
+                        status: 'error',
+                        uptimeSeconds: 0,
+                        restartCount: 0,
+                        bufferedMessages: 0,
+                        activeSessions: [],
+                        defaultSessionId: 'sess-err',
+                    },
+                ],
+            },
+        };
+        const inactiveMap = computeSessionTagsMap([sess('sess-stop', 'x'), sess('sess-err', 'y')], [], [], inactiveStatuses);
+        expect(inactiveMap.has('sess-stop')).toBe(false);
+        expect(inactiveMap.has('sess-err')).toBe(false);
+    });
+
+    it('does not duplicate IM badge onto defaultSessionId when activeSessions already routes to another session (e.g. after /session switch)', () => {
+        const statuses: AgentStatusMap = {
+            'team-b': {
+                agentId: 'team-b',
+                agentName: 'Team B',
+                enabled: true,
+                channels: [
+                    {
+                        channelId: 'ch-wx',
+                        channelType: 'openclaw:openclaw-weixin',
+                        status: 'online',
+                        uptimeSeconds: 10,
+                        restartCount: 0,
+                        bufferedMessages: 0,
+                        defaultSessionId: 'sess-lead-b',
+                        activeSessions: [
+                            {
+                                sessionKey: 'agent:team-b:openclaw-weixin:private:u1',
+                                sessionId: 'sess-member-b',
+                                sourceType: 'private',
+                                workspacePath: '/ws-b',
+                                messageCount: 3,
+                                lastActive: '2026-12-13T00:00:00Z',
+                            },
+                        ],
+                    },
+                ],
+            },
+        };
+        const m = computeSessionTagsMap([sess('sess-lead-b', 'x'), sess('sess-member-b', 'y')], [], [], statuses);
+        expect(m.has('sess-lead-b')).toBe(false);
+        expect(m.get('sess-member-b')).toEqual([{ type: 'im', platform: '微信', icon: expect.any(String) }]);
+    });
+
+    it('refreshes passive sidebar IM badges immediately on /team switch events without an active Chat tab', async () => {
+        browserMocks.isTauri = true;
+        const sessionsByDir: Record<string, SessionMetadata[]> = {
+            '/ws-a': [{ ...favoriteSession(false), id: 'sess-lead-a', agentDir: '/ws-a' }],
+            '/ws-b': [{ ...favoriteSession(false), id: 'sess-lead-b', agentDir: '/ws-b' }],
+        };
+        sessionClientMocks.getSessions.mockImplementation(async (dir?: string) => (dir ? (sessionsByDir[dir] ?? []) : []));
+
+        let currentStatuses: AgentStatusMap = {
+            'team-a': {
+                agentId: 'team-a',
+                agentName: 'Team A',
+                enabled: true,
+                channels: [{
+                    channelId: 'ch-wx',
+                    channelType: 'openclaw:openclaw-weixin',
+                    status: 'online',
+                    uptimeSeconds: 10,
+                    restartCount: 0,
+                    bufferedMessages: 0,
+                    defaultSessionId: 'sess-lead-a',
+                    activeSessions: [{
+                        sessionKey: 'agent:team-a:openclaw-weixin:private:u1',
+                        sessionId: 'sess-lead-a',
+                        sourceType: 'private',
+                        workspacePath: '/ws-a',
+                        messageCount: 1,
+                        lastActive: '2026-12-13T00:00:00Z',
+                    }],
+                }],
+            },
+            'team-b': { agentId: 'team-b', agentName: 'Team B', enabled: true, channels: [] },
+        };
+        tauriCoreMocks.invoke.mockImplementation(async (command: string) => {
+            if (command === 'cmd_all_agents_status') return currentStatuses;
+            if (command === 'cmd_get_user_scheduler_lifecycle_snapshot') {
+                return { runningTaskCount: 0, deleteProtectedSessionIds: [] };
+            }
+            throw new Error(`Unexpected command: ${command}`);
+        });
+
+        const unsubscribe = subscribePassive(() => undefined);
+        try {
+            setSidebarWorkspaceSessionDemand(['/ws-a', '/ws-b']);
+            await vi.waitFor(() => {
+                expect(getSnapshot().sessionTagsMap.get('sess-lead-a')).toEqual([
+                    { type: 'im', platform: '微信', icon: expect.any(String) },
+                ]);
+                expect(getSnapshot().sessionTagsMap.has('sess-lead-b')).toBe(false);
+            });
+
+            // Simulate /team switch to Team B: Team A channel removed, Team B channel online with empty activeSessions & defaultSessionId.
+            currentStatuses = {
+                'team-a': { agentId: 'team-a', agentName: 'Team A', enabled: true, channels: [] },
+                'team-b': {
+                    agentId: 'team-b',
+                    agentName: 'Team B',
+                    enabled: true,
+                    channels: [{
+                        channelId: 'ch-wx',
+                        channelType: 'openclaw:openclaw-weixin',
+                        status: 'online',
+                        uptimeSeconds: 1,
+                        restartCount: 0,
+                        bufferedMessages: 0,
+                        activeSessions: [],
+                        defaultSessionId: 'sess-lead-b',
+                    }],
+                },
+            };
+
+            const statusHandlers = tauriListenMocks.handlers.get('agent:status-changed');
+            expect(statusHandlers?.size ?? 0).toBeGreaterThan(0);
+            for (const handler of statusHandlers ?? []) {
+                handler({ payload: { agentId: 'team-b', event: 'channel_started' } });
+            }
+
+            await vi.waitFor(() => {
+                expect(getSnapshot().sessionTagsMap.has('sess-lead-a')).toBe(false);
+                expect(getSnapshot().sessionTagsMap.get('sess-lead-b')).toEqual([
+                    { type: 'im', platform: '微信', icon: expect.any(String) },
+                ]);
+            });
+        } finally {
+            setSidebarWorkspaceSessionDemand([]);
+            unsubscribe();
+        }
+    });
 });
 
 describe('store snapshot', () => {
@@ -531,24 +764,31 @@ describe('store snapshot', () => {
     it('retries a failed metadata-listener registration while subscribers remain', async () => {
         vi.useFakeTimers();
         browserMocks.isTauri = true;
-        tauriListenMocks.listenWithCleanup
-            .mockResolvedValueOnce({
-                unlisten: () => undefined,
-                isRegistered: () => false,
-            })
-            .mockResolvedValueOnce({
+        let metadataAttempts = 0;
+        tauriListenMocks.listenWithCleanup.mockImplementation(async (event: string) => {
+            if (event === 'session:metadata-changed') {
+                metadataAttempts += 1;
+                return {
+                    unlisten: () => undefined,
+                    isRegistered: () => metadataAttempts >= 2,
+                };
+            }
+            return {
                 unlisten: () => undefined,
                 isRegistered: () => true,
-            });
+            };
+        });
+        const metadataListenCount = () =>
+            tauriListenMocks.listenWithCleanup.mock.calls.filter(([event]) => event === 'session:metadata-changed').length;
 
         const unsubscribe = subscribePassive(() => undefined);
         try {
             await Promise.resolve();
             await Promise.resolve();
-            expect(tauriListenMocks.listenWithCleanup).toHaveBeenCalledTimes(1);
+            expect(metadataListenCount()).toBe(1);
 
             await vi.advanceTimersByTimeAsync(2_000);
-            expect(tauriListenMocks.listenWithCleanup).toHaveBeenCalledTimes(2);
+            expect(metadataListenCount()).toBe(2);
         } finally {
             unsubscribe();
             vi.useRealTimers();
@@ -562,16 +802,18 @@ describe('store snapshot', () => {
             unlisten: () => undefined,
             isRegistered: () => false,
         });
+        const metadataListenCount = () =>
+            tauriListenMocks.listenWithCleanup.mock.calls.filter(([event]) => event === 'session:metadata-changed').length;
 
         const unsubscribe = subscribePassive(() => undefined);
         try {
             await Promise.resolve();
             await Promise.resolve();
-            expect(tauriListenMocks.listenWithCleanup).toHaveBeenCalledTimes(1);
+            expect(metadataListenCount()).toBe(1);
 
             unsubscribe();
             await vi.advanceTimersByTimeAsync(2_000);
-            expect(tauriListenMocks.listenWithCleanup).toHaveBeenCalledTimes(1);
+            expect(metadataListenCount()).toBe(1);
         } finally {
             vi.useRealTimers();
         }

@@ -433,6 +433,43 @@ pub(crate) fn resolve_channel_target_session_id_with_store(
         .map(str::to_string)
 }
 
+pub(crate) fn resolve_channel_default_session_with_employees(
+    employee_active_sessions: &HashMap<String, String>,
+    bound_employee_id: Option<&str>,
+    default_session_id: Option<&str>,
+) -> Option<String> {
+    if let Some(active_session_id) = bound_employee_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|employee_id| employee_active_sessions.get(employee_id))
+        .map(|id| id.trim())
+        .filter(|id| !id.is_empty())
+    {
+        return Some(active_session_id.to_string());
+    }
+    default_session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn load_employee_active_session_map_in_dir(data_dir: &Path) -> HashMap<String, String> {
+    crate::employee_store::list_employees_in_dir(data_dir, None)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|emp| {
+            let sid = emp.active_session_id.trim().to_string();
+            (!sid.is_empty()).then_some((emp.id, sid))
+        })
+        .collect()
+}
+
+pub(crate) fn load_employee_active_session_map() -> HashMap<String, String> {
+    crate::app_dirs::agenteam_data_dir()
+        .map(|dir| load_employee_active_session_map_in_dir(&dir))
+        .unwrap_or_default()
+}
+
 pub(crate) fn read_channel_effective_default_session_id(
     agent_id: &str,
     channel_id: &str,
@@ -453,21 +490,6 @@ pub(crate) fn read_channel_effective_default_session_id(
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty())
     }
-}
-
-pub(crate) fn read_channel_default_session_id(agent_id: &str, channel_id: &str) -> Option<String> {
-    read_agent_configs_from_disk()
-        .into_iter()
-        .find(|agent| agent.id == agent_id)
-        .and_then(|agent| {
-            agent
-                .channels
-                .into_iter()
-                .find(|ch| ch.id == channel_id)
-                .and_then(|ch| ch.default_session_id)
-        })
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
 }
 
 pub(crate) fn set_channel_default_session_id_in_value(
@@ -615,13 +637,13 @@ pub(super) fn channels_share_credentials(
 
 /// Channel-level target binding to apply after a cross-Agent channel move.
 ///
-/// `/project` keeps the historical behavior (`Keep`), while `/team <序号>`
-/// binds the moved channel to the target team's leader (`Set`) or explicitly
-/// clears stale source-scoped bindings when the target team has no employees
-/// (`Clear`).
+/// Both `/team <序号>` and its `/project <序号>` alias bind the moved channel
+/// to the target team's leader (`Set`) or explicitly clear stale source-scoped
+/// bindings when the target team has no employees (`Clear`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum ChannelBindingUpdate {
     #[default]
+    #[allow(dead_code)]
     Keep,
     Clear,
     Set {

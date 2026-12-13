@@ -73,7 +73,7 @@ export interface PlatformBrand {
 function resolvePlatformBrand(id: string): PlatformBrand {
     const builtin = BUILTIN_PLATFORMS[id];
     if (builtin) return builtin;
-    const promoted = findPromotedPlugin(id); // matches pluginId OR channelBrand
+    const promoted = findPromotedPlugin(id === 'weixin' ? 'openclaw-weixin' : id); // matches pluginId OR channelBrand
     if (promoted) return { label: promoted.name, icon: promoted.icon };
     return { label: id.charAt(0).toUpperCase() + id.slice(1) };
 }

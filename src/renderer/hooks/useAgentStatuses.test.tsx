@@ -204,7 +204,8 @@ describe('useAgentStatuses', () => {
     });
     expect(invokeMock).toHaveBeenCalledTimes(1);
     chat.unmount();
-    expect(dataMocks.listeners.get('agent:status-changed')?.size).toBe(0);
+    // Passive sidebar keeps event-driven status invalidation alive (zero polling) until unsubscribed.
+    expect(dataMocks.listeners.get('agent:status-changed')?.size).toBe(1);
     const online = status('online');
     online.agent.channels = [{
       channelId: 'channel', channelType: 'telegram', status: 'online',
@@ -222,6 +223,7 @@ describe('useAgentStatuses', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(invokeMock).not.toHaveBeenCalled();
     act(() => { setSidebarWorkspaceSessionDemand([]); stopSidebar(); });
+    expect(dataMocks.listeners.get('agent:status-changed')?.size).toBe(0);
   });
 
   it('disabled consumers own no polling or refresh work', async () => {
