@@ -415,12 +415,12 @@ async function postAdmin<T = unknown>(
 
 /** Dispatch task execution (PRD §11.1 unified primitive). */
 export function taskRun(id: string): Promise<TaskRunResult> {
-  return postAdmin('/api/admin/task/run', { id });
+  return postAdmin('/api/admin/task/run', { id, source: 'ui' });
 }
 
 /** Reset status → todo, then dispatch (PRD §10.2.2 row "rerun"). */
 export function taskRerun(id: string): Promise<TaskRunResult> {
-  return postAdmin('/api/admin/task/rerun', { id });
+  return postAdmin('/api/admin/task/rerun', { id, source: 'ui' });
 }
 
 /** True if the current environment exposes Task Center commands (Tauri-only). */

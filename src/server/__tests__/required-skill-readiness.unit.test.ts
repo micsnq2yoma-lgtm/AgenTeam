@@ -39,4 +39,42 @@ describe('required builtin Skill readiness', () => {
       'builtin Runtime did not load required system skill agenteam-task-alignment',
     );
   });
+
+  it('rejects plugin-prefixed names because required system skills must load under their exact canonical name', async () => {
+    const query = {
+      initializationResult: vi.fn(async () => ({})),
+      reloadSkills: vi.fn(async () => ({
+        skills: [
+          { name: 'agenteam-runtime-projection:agenteam-task-alignment' },
+          { name: 'agenteam-runtime-projection:agenteam-memory-update' },
+        ],
+      })),
+    };
+    setQuerySession(query as never);
+    setSdkControlReady(true);
+
+    await expect(requireCurrentBuiltinSkill('agenteam-task-alignment')).rejects.toThrow(
+      'builtin Runtime did not load required system skill agenteam-task-alignment',
+    );
+    await expect(requireCurrentBuiltinSkill('agenteam-memory-update')).rejects.toThrow(
+      'builtin Runtime did not load required system skill agenteam-memory-update',
+    );
+  });
+
+  it('accepts canonical skill names loaded from the private claude-project projection', async () => {
+    const query = {
+      initializationResult: vi.fn(async () => ({})),
+      reloadSkills: vi.fn(async () => ({
+        skills: [
+          { name: 'agenteam-task-alignment' },
+          { name: 'agenteam-memory-update' },
+        ],
+      })),
+    };
+    setQuerySession(query as never);
+    setSdkControlReady(true);
+
+    await expect(requireCurrentBuiltinSkill('agenteam-task-alignment')).resolves.toBeUndefined();
+    await expect(requireCurrentBuiltinSkill('agenteam-memory-update')).resolves.toBeUndefined();
+  });
 });

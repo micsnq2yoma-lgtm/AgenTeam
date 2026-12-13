@@ -457,24 +457,19 @@ fn write_store_file_unlocked(data_dir: &Path, store: &EmployeeStoreFile) -> Resu
     Ok(())
 }
 
-fn read_workspace_to_agent_map(data_dir: &Path) -> HashMap<String, String> {
+fn read_workspace_to_agent_map(data_dir: &Path) -> (HashMap<String, String>, HashSet<String>) {
     let mut map = HashMap::new();
+    let mut hidden_agent_ids = HashSet::new();
     let projects_path = data_dir.join("projects.json");
     let Ok(content) = fs::read_to_string(&projects_path) else {
-        return map;
+        return (map, hidden_agent_ids);
     };
     let Ok(Value::Array(projects)) = serde_json::from_str::<Value>(strip_bom(&content)) else {
-        return map;
+        return (map, hidden_agent_ids);
     };
     for project in projects {
-        let Some(path) = project
-            .get("path")
-            .and_then(Value::as_str)
-            .map(crate::cron_task::normalize_path)
-            .filter(|p| !p.is_empty())
-        else {
-            continue;
-        };
+        let is_internal_or_hidden = project.get("internal").and_then(Value::as_bool) == Some(true)
+            || project.get("hidden").and_then(Value::as_bool) == Some(true);
         let agent_id = project
             .get("agentId")
             .and_then(Value::as_str)
@@ -487,11 +482,25 @@ fn read_workspace_to_agent_map(data_dir: &Path) -> HashMap<String, String> {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
             });
+        if is_internal_or_hidden {
+            if let Some(agent_id) = agent_id {
+                hidden_agent_ids.insert(agent_id.to_string());
+            }
+            continue;
+        }
+        let Some(path) = project
+            .get("path")
+            .and_then(Value::as_str)
+            .map(crate::cron_task::normalize_path)
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
         if let Some(agent_id) = agent_id {
             map.entry(path).or_insert_with(|| agent_id.to_string());
         }
     }
-    map
+    (map, hidden_agent_ids)
 }
 
 fn read_sessions_array(data_dir: &Path) -> Vec<Value> {
@@ -516,10 +525,245 @@ fn is_hidden_or_unmigratable_session(session: &Value) -> bool {
     if session.get("hidden").and_then(Value::as_bool) == Some(true) {
         return true;
     }
+    if matches!(
+        session.get("sessionKind").and_then(Value::as_str),
+        Some("meeting") | Some("assistant")
+    ) {
+        return true;
+    }
     if crate::im::session_commands::is_automation_or_maintenance_session(session) {
         return true;
     }
     false
+}
+
+fn session_continuation_predecessor(session: &Value) -> Option<&str> {
+    let self_id = session
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    session
+        .get("continuationOf")
+        .and_then(|v| v.get("sessionId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|pred| !pred.is_empty() && *pred != self_id)
+}
+
+fn is_auto_suffixed_duplicate_name(base_name: &str, candidate_name: &str) -> bool {
+    let base = base_name.trim();
+    let cand = candidate_name.trim();
+    if base.is_empty() || cand.len() <= base.len() + 3 {
+        return false;
+    }
+    let Some(rest) = cand.strip_prefix(base) else {
+        return false;
+    };
+    let Some(inner) = rest.strip_prefix(" (").and_then(|s| s.strip_suffix(')')) else {
+        return false;
+    };
+    !inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit())
+}
+
+fn collect_continuation_predecessors(
+    sessions_by_id: &HashMap<&str, &Value>,
+    tail_id: &str,
+) -> Vec<String> {
+    let mut predecessors = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    seen.insert(tail_id);
+    let mut current = sessions_by_id
+        .get(tail_id)
+        .and_then(|s| session_continuation_predecessor(s));
+    while let Some(pred_id) = current {
+        if !seen.insert(pred_id) {
+            break;
+        }
+        predecessors.push(pred_id.to_string());
+        current = sessions_by_id
+            .get(pred_id)
+            .and_then(|s| session_continuation_predecessor(s));
+    }
+    predecessors
+}
+
+/// Rebind existing `EmployeeRecord`s along cross-Runtime continuation chains so
+/// the chain tail inherits the original employee (same id, name, persona, IM
+/// bindings) instead of being promoted into a duplicate `Name (2)` employee.
+/// Also self-heals legacy data where a continuation tail was previously promoted.
+fn rebind_continuation_employees(
+    store: &mut EmployeeStoreFile,
+    sessions: &[Value],
+    sessions_by_id: &HashMap<&str, &Value>,
+    continued_ids: &HashSet<&str>,
+    deleted_emp_set: &HashSet<String>,
+    deleted_sess_set: &HashSet<String>,
+    session_title_renames: &mut Vec<(String, String)>,
+) -> usize {
+    let mut repaired = 0usize;
+
+    for session in sessions {
+        let Some(tail_id) = session
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+
+        // Only process chain tails (sessions with a predecessor that are not
+        // themselves continued by a newer session).
+        if continued_ids.contains(tail_id) || session_continuation_predecessor(session).is_none() {
+            continue;
+        }
+        if deleted_sess_set.contains(tail_id) || is_hidden_or_unmigratable_session(session) {
+            continue;
+        }
+
+        let predecessors = collect_continuation_predecessors(sessions_by_id, tail_id);
+        if predecessors.is_empty() {
+            continue;
+        }
+
+        // Walk oldest -> newest to locate the original surviving employee owner
+        // bound to any predecessor in the chain.
+        let owner_idx = predecessors
+            .iter()
+            .rev()
+            .find_map(|pred| {
+                store.employees.iter().position(|emp| {
+                    !deleted_emp_set.contains(&emp.id)
+                        && emp.id != tail_id
+                        && (emp.active_session_id == *pred || emp.id == *pred)
+                })
+            })
+            .or_else(|| {
+                store.employees.iter().position(|emp| {
+                    !deleted_emp_set.contains(&emp.id)
+                        && predecessors
+                            .iter()
+                            .any(|pred| emp.archived_session_ids.iter().any(|a| a == pred))
+                })
+            });
+
+        let Some(owner_idx) = owner_idx else {
+            continue;
+        };
+
+        let owner_id = store.employees[owner_idx].id.clone();
+        let owner_team_id = store.employees[owner_idx].team_agent_id.clone();
+        let orig_name = store.employees[owner_idx].name.clone();
+
+        // Collect any legacy promotion-shaped duplicate records (`D.id == D.active_session_id`)
+        // created for this chain's tail or intermediate nodes.
+        let mut dup_ids: HashSet<String> = HashSet::new();
+        let mut tail_dup_name: Option<String> = None;
+        let mut extra_archived: Vec<String> = Vec::new();
+        for emp in &store.employees {
+            if emp.id == owner_id || emp.id != emp.active_session_id {
+                continue;
+            }
+            let is_tail = emp.id == tail_id;
+            let is_chain_node = is_tail || predecessors.iter().any(|pred| pred == &emp.id);
+            if is_chain_node {
+                if is_tail {
+                    tail_dup_name = Some(emp.name.clone());
+                }
+                extra_archived.extend(emp.archived_session_ids.iter().cloned());
+                dup_ids.insert(emp.id.clone());
+            }
+        }
+
+        let mut changed = false;
+        if !dup_ids.is_empty() {
+            // Never record tombstones for merged duplicates: `deleted_employee_ids`
+            // shares the same ID space as `tail_id` and would hide the chain tail.
+            store.employees.retain(|emp| !dup_ids.contains(&emp.id));
+            changed = true;
+        }
+
+        // Decide whether the owner keeps its original name or adopts a user-edited
+        // tail name (when the duplicate was renamed to something other than `orig (N)`).
+        let mut next_owner_name: Option<String> = None;
+        if let Some(dup_name) = tail_dup_name.as_deref() {
+            if is_auto_suffixed_duplicate_name(&orig_name, dup_name) {
+                let tail_title = session
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                if tail_title == dup_name {
+                    session_title_renames.push((tail_id.to_string(), orig_name.clone()));
+                    changed = true;
+                }
+            } else {
+                let trimmed_dup = dup_name.trim();
+                if !trimmed_dup.is_empty()
+                    && trimmed_dup != orig_name
+                    && !has_duplicate_name_in_team(
+                        &store.employees,
+                        &owner_team_id,
+                        trimmed_dup,
+                        Some(&owner_id),
+                    )
+                {
+                    next_owner_name = Some(trimmed_dup.to_string());
+                }
+            }
+        }
+
+        let Some(owner) = store.employees.iter_mut().find(|e| e.id == owner_id) else {
+            continue;
+        };
+
+        if let Some(next_name) = next_owner_name.filter(|name| name != &owner.name) {
+            owner.name = next_name;
+            changed = true;
+        }
+
+        if owner.active_session_id != tail_id {
+            let old_active = owner.active_session_id.clone();
+            if !old_active.is_empty()
+                && old_active != tail_id
+                && !owner.archived_session_ids.contains(&old_active)
+            {
+                owner.archived_session_ids.push(old_active);
+            }
+            owner.active_session_id = tail_id.to_string();
+            changed = true;
+        }
+
+        for pred in &predecessors {
+            if !pred.is_empty() && pred != tail_id && !owner.archived_session_ids.contains(pred) {
+                owner.archived_session_ids.push(pred.clone());
+                changed = true;
+            }
+        }
+        for archived in &extra_archived {
+            if !archived.is_empty()
+                && archived != tail_id
+                && !owner.archived_session_ids.contains(archived)
+            {
+                owner.archived_session_ids.push(archived.clone());
+                changed = true;
+            }
+        }
+
+        let before_archive_len = owner.archived_session_ids.len();
+        owner.archived_session_ids.retain(|id| id != tail_id);
+        if owner.archived_session_ids.len() != before_archive_len {
+            changed = true;
+        }
+
+        if changed {
+            owner.updated_at = now_rfc3339();
+            repaired += 1;
+        }
+    }
+
+    repaired
 }
 
 /// Idempotently promote eligible active sessions in `sessions.json` into
@@ -544,11 +788,12 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
     let sessions = read_sessions_array(data_dir);
 
     let mut healed = 0usize;
+    let mut repaired = 0usize;
     let mut promoted = 0usize;
     let mut session_title_renames: Vec<(String, String)> = Vec::new();
 
     if !sessions.is_empty() {
-        let workspace_to_agent = read_workspace_to_agent_map(data_dir);
+        let (workspace_to_agent, hidden_agent_ids) = read_workspace_to_agent_map(data_dir);
         let mut sessions_by_id: HashMap<&str, &Value> = HashMap::new();
         for session in &sessions {
             if let Some(session_id) = session
@@ -610,6 +855,23 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
             }
         }
 
+        let mut continued_ids: HashSet<&str> = HashSet::new();
+        for session in &sessions {
+            if let Some(pred_id) = session_continuation_predecessor(session) {
+                continued_ids.insert(pred_id);
+            }
+        }
+
+        repaired = rebind_continuation_employees(
+            &mut store,
+            &sessions,
+            &sessions_by_id,
+            &continued_ids,
+            &deleted_emp_set,
+            &deleted_sess_set,
+            &mut session_title_renames,
+        );
+
         let mut known_employee_ids: HashSet<String> = deleted_emp_set;
         let mut known_session_ids: HashSet<String> = deleted_sess_set;
         let mut team_used_names: HashMap<String, HashSet<String>> = HashMap::new();
@@ -638,6 +900,10 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
             };
 
             if is_hidden_or_unmigratable_session(session) {
+                continue;
+            }
+
+            if continued_ids.contains(session_id) {
                 continue;
             }
 
@@ -675,6 +941,9 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
             let Some(team_agent_id) = team_agent_id else {
                 continue;
             };
+            if hidden_agent_ids.contains(&team_agent_id) {
+                continue;
+            }
 
             let raw_name = session
                 .get("title")
@@ -728,7 +997,7 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
     let deduplicated = dedup_renames.len();
     session_title_renames.extend(dedup_renames);
 
-    if promoted > 0 || healed > 0 || deduplicated > 0 || pruned > 0 {
+    if promoted > 0 || healed > 0 || repaired > 0 || deduplicated > 0 || pruned > 0 {
         write_store_file_unlocked(data_dir, &store)?;
         sync_renamed_session_titles_unlocked(data_dir, &session_title_renames);
         if promoted > 0 {
@@ -741,6 +1010,12 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
             ulog_info!(
                 "[employee-store] Synced {} existing EmployeeRecord name(s) from user-renamed session titles",
                 healed
+            );
+        }
+        if repaired > 0 {
+            ulog_info!(
+                "[employee-store] Rebound {} continuation chain EmployeeRecord(s)",
+                repaired
             );
         }
         if deduplicated > 0 {
@@ -1985,5 +2260,461 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].active_session_id, "sess-new");
         assert!(remaining[0].archived_session_ids.is_empty());
+    }
+
+    #[test]
+    fn continuation_rebinds_bound_employee_instead_of_promoting() {
+        let dir = tempfile::tempdir().unwrap();
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-gpt".to_string()),
+                team_agent_id: "team-advisory".to_string(),
+                name: "GPT 高级顾问".to_string(),
+                role_title: Some("首席架构顾问".to_string()),
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-1".to_string(),
+            },
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "id": "sess-1",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "GPT 高级顾问",
+                    "titleSource": "user",
+                    "lastActiveAt": "2026-12-12T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-2",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "GPT 高级顾问",
+                    "titleSource": "user",
+                    "continuationOf": {
+                        "sessionId": "sess-1",
+                        "at": "2026-12-12T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-12T10:05:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 0);
+
+        let employees = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
+        assert_eq!(employees.len(), 1);
+        assert_eq!(employees[0].id, "emp-gpt");
+        assert_eq!(employees[0].name, "GPT 高级顾问");
+        assert_eq!(employees[0].role_title.as_deref(), Some("首席架构顾问"));
+        assert_eq!(employees[0].active_session_id, "sess-2");
+        assert_eq!(employees[0].archived_session_ids, vec!["sess-1".to_string()]);
+        assert!(!is_employee_deleted_in_dir(dir.path(), "sess-2"));
+        assert!(!is_session_deleted_in_dir(dir.path(), "sess-2"));
+
+        let sessions: Value =
+            serde_json::from_str(&fs::read_to_string(dir.path().join("sessions.json")).unwrap())
+                .unwrap();
+        assert_eq!(sessions[1]["title"].as_str(), Some("GPT 高级顾问"));
+    }
+
+    #[test]
+    fn repairs_already_promoted_continuation_duplicate() {
+        let dir = tempfile::tempdir().unwrap();
+        let corrupt_store = EmployeeStoreFile {
+            version: STORE_VERSION,
+            employees: vec![
+                EmployeeRecord {
+                    id: "emp-1".to_string(),
+                    team_agent_id: "team-advisory".to_string(),
+                    name: "GPT 高级顾问".to_string(),
+                    role_title: Some("战略顾问".to_string()),
+                    default_target: None,
+                    permission_mode: None,
+                    workdir_id: None,
+                    active_session_id: "sess-1".to_string(),
+                    archived_session_ids: Vec::new(),
+                    created_at: "2026-12-12T09:00:00.000Z".to_string(),
+                    updated_at: "2026-12-12T09:00:00.000Z".to_string(),
+                },
+                EmployeeRecord {
+                    id: "sess-2".to_string(),
+                    team_agent_id: "team-advisory".to_string(),
+                    name: "GPT 高级顾问 (2)".to_string(),
+                    role_title: None,
+                    default_target: None,
+                    permission_mode: None,
+                    workdir_id: None,
+                    active_session_id: "sess-2".to_string(),
+                    archived_session_ids: Vec::new(),
+                    created_at: "2026-12-12T10:05:00.000Z".to_string(),
+                    updated_at: "2026-12-12T10:05:00.000Z".to_string(),
+                },
+            ],
+            deleted_employee_ids: Vec::new(),
+            deleted_session_ids: Vec::new(),
+        };
+        fs::write(
+            dir.path().join(EMPLOYEES_FILENAME),
+            serde_json::to_string_pretty(&corrupt_store).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "id": "sess-1",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "GPT 高级顾问",
+                    "titleSource": "user",
+                    "lastActiveAt": "2026-12-12T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-2",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "GPT 高级顾问 (2)",
+                    "titleSource": "user",
+                    "continuationOf": {
+                        "sessionId": "sess-1",
+                        "at": "2026-12-12T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-12T10:05:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let employees = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
+        assert_eq!(employees.len(), 1);
+        assert_eq!(employees[0].id, "emp-1");
+        assert_eq!(employees[0].name, "GPT 高级顾问");
+        assert_eq!(employees[0].role_title.as_deref(), Some("战略顾问"));
+        assert_eq!(employees[0].active_session_id, "sess-2");
+        assert_eq!(employees[0].archived_session_ids, vec!["sess-1".to_string()]);
+        // Critical: no tombstone may be written for the removed duplicate `sess-2`.
+        assert!(!is_employee_deleted_in_dir(dir.path(), "sess-2"));
+        assert!(!is_session_deleted_in_dir(dir.path(), "sess-2"));
+
+        let sessions: Value =
+            serde_json::from_str(&fs::read_to_string(dir.path().join("sessions.json")).unwrap())
+                .unwrap();
+        assert_eq!(sessions[1]["title"].as_str(), Some("GPT 高级顾问"));
+    }
+
+    #[test]
+    fn continuation_of_unbound_session_is_promoted_normally() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "id": "sess-orphan-1",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "独立会话",
+                    "titleSource": "auto",
+                    "lastActiveAt": "2026-12-12T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-orphan-2",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "独立会话",
+                    "titleSource": "auto",
+                    "continuationOf": {
+                        "sessionId": "sess-orphan-1",
+                        "at": "2026-12-12T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-12T10:05:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 1);
+
+        let employees = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
+        assert_eq!(employees.len(), 1);
+        assert_eq!(employees[0].id, "sess-orphan-2");
+        assert_eq!(employees[0].active_session_id, "sess-orphan-2");
+        assert_eq!(employees[0].name, "独立会话");
+    }
+
+    #[test]
+    fn continuation_chain_multi_hop_rebinds_only_the_tail_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-chain".to_string()),
+                team_agent_id: "team-advisory".to_string(),
+                name: "多段顾问".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-1".to_string(),
+            },
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "id": "sess-1",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "多段顾问",
+                    "lastActiveAt": "2026-12-12T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-2",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "多段顾问",
+                    "continuationOf": {
+                        "sessionId": "sess-1",
+                        "at": "2026-12-12T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-12T10:05:00.000Z"
+                },
+                {
+                    "id": "sess-3",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "多段顾问",
+                    "continuationOf": {
+                        "sessionId": "sess-2",
+                        "at": "2026-12-12T10:10:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-12T10:10:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let employees = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
+        assert_eq!(employees.len(), 1);
+        assert_eq!(employees[0].id, "emp-chain");
+        assert_eq!(employees[0].name, "多段顾问");
+        assert_eq!(employees[0].active_session_id, "sess-3");
+        assert!(employees[0].archived_session_ids.contains(&"sess-1".to_string()));
+        assert!(employees[0].archived_session_ids.contains(&"sess-2".to_string()));
+        assert!(!employees[0].archived_session_ids.contains(&"sess-3".to_string()));
+    }
+
+    #[test]
+    fn continuation_migration_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-idem".to_string()),
+                team_agent_id: "team-advisory".to_string(),
+                name: "幂等顾问".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-1".to_string(),
+            },
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "id": "sess-1",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "幂等顾问",
+                    "lastActiveAt": "2026-12-12T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-2",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "幂等顾问",
+                    "continuationOf": {
+                        "sessionId": "sess-1",
+                        "at": "2026-12-12T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-12T10:05:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        ensure_migrated_in_dir(dir.path()).unwrap();
+        let after_first = fs::read(dir.path().join(EMPLOYEES_FILENAME)).unwrap();
+
+        let promoted_second = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted_second, 0);
+        let after_second = fs::read(dir.path().join(EMPLOYEES_FILENAME)).unwrap();
+        assert_eq!(after_first, after_second);
+    }
+
+    #[test]
+    fn user_renamed_tail_name_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let corrupt_store = EmployeeStoreFile {
+            version: STORE_VERSION,
+            employees: vec![
+                EmployeeRecord {
+                    id: "emp-1".to_string(),
+                    team_agent_id: "team-advisory".to_string(),
+                    name: "GPT 高级顾问".to_string(),
+                    role_title: None,
+                    default_target: None,
+                    permission_mode: None,
+                    workdir_id: None,
+                    active_session_id: "sess-1".to_string(),
+                    archived_session_ids: Vec::new(),
+                    created_at: "2026-12-12T09:00:00.000Z".to_string(),
+                    updated_at: "2026-12-12T09:00:00.000Z".to_string(),
+                },
+                EmployeeRecord {
+                    id: "sess-2".to_string(),
+                    team_agent_id: "team-advisory".to_string(),
+                    name: "Codex 专项专家".to_string(),
+                    role_title: None,
+                    default_target: None,
+                    permission_mode: None,
+                    workdir_id: None,
+                    active_session_id: "sess-2".to_string(),
+                    archived_session_ids: Vec::new(),
+                    created_at: "2026-12-12T10:05:00.000Z".to_string(),
+                    updated_at: "2026-12-12T10:05:00.000Z".to_string(),
+                },
+            ],
+            deleted_employee_ids: Vec::new(),
+            deleted_session_ids: Vec::new(),
+        };
+        fs::write(
+            dir.path().join(EMPLOYEES_FILENAME),
+            serde_json::to_string_pretty(&corrupt_store).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "id": "sess-1",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "GPT 高级顾问",
+                    "titleSource": "user",
+                    "lastActiveAt": "2026-12-12T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-2",
+                    "agentId": "team-advisory",
+                    "agentDir": "/work/advisory",
+                    "title": "Codex 专项专家",
+                    "titleSource": "user",
+                    "continuationOf": {
+                        "sessionId": "sess-1",
+                        "at": "2026-12-12T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-12T10:05:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let employees = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
+        assert_eq!(employees.len(), 1);
+        assert_eq!(employees[0].id, "emp-1");
+        assert_eq!(employees[0].name, "Codex 专项专家");
+        assert_eq!(employees[0].active_session_id, "sess-2");
+
+        let sessions: Value =
+            serde_json::from_str(&fs::read_to_string(dir.path().join("sessions.json")).unwrap())
+                .unwrap();
+        assert_eq!(sessions[1]["title"].as_str(), Some("Codex 专项专家"));
+    }
+
+    #[test]
+    fn does_not_promote_internal_workspace_or_assistant_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "id": "proj-internal",
+                    "agentId": "agent-internal",
+                    "path": "/home/user/.agenteam",
+                    "internal": true
+                },
+                {
+                    "id": "proj-visible",
+                    "agentId": "team-visible",
+                    "path": "/work/team-a"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "id": "sess-atm-by-dir",
+                    "agentDir": "/home/user/.agenteam",
+                    "title": "ATM Assistant",
+                    "lastActiveAt": "2026-12-12T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-atm-by-agent",
+                    "agentId": "agent-internal",
+                    "agentDir": "/home/user/.agenteam",
+                    "title": "ATM Assistant 2",
+                    "lastActiveAt": "2026-12-12T10:01:00.000Z"
+                },
+                {
+                    "id": "sess-assistant-kind",
+                    "agentId": "team-visible",
+                    "agentDir": "/work/team-a",
+                    "sessionKind": "assistant",
+                    "title": "Hidden assistant",
+                    "lastActiveAt": "2026-12-12T10:02:00.000Z"
+                },
+                {
+                    "id": "sess-normal",
+                    "agentId": "team-visible",
+                    "agentDir": "/work/team-a",
+                    "title": "Normal Agent",
+                    "lastActiveAt": "2026-12-12T10:03:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 1);
+
+        let all = list_employees_in_dir(dir.path(), None).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].id, "sess-normal");
+        assert_eq!(all[0].team_agent_id, "team-visible");
     }
 }

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { getWorkspaceCronTasks, deleteCronTask, startCronTask, stopCronTask } from '@/api/cronTaskClient';
 import type { CronTask } from '@/types/cronTask';
 import { useToast } from '@/components/Toast';
+import { extractErrorMessage } from '@/components/task-center/errors';
 import CronTaskDetailPanel from '@/components/CronTaskDetailPanel';
 import { currentSupportedLocale, formatPastRelativeTime } from '@/i18n/format';
 import { formatCronIntervalLabel, formatCronStatusText } from '@/utils/cronTaskI18n';
@@ -87,7 +88,7 @@ export default function AgentTasksSection({ workspacePath }: AgentTasksSectionPr
       void loadTasks();
     } catch (err) {
       if (!isMountedRef.current) return;
-      toastRef.current.error(t('agentSettings.tasks.deleteFailed', { message: err instanceof Error ? err.message : String(err) }));
+      toastRef.current.error(t('agentSettings.tasks.deleteFailed', { message: extractErrorMessage(err) }));
     }
   }, [loadTasks, t]);
 
@@ -100,13 +101,13 @@ export default function AgentTasksSection({ workspacePath }: AgentTasksSectionPr
       void loadTasks();
     } catch (err) {
       if (!isMountedRef.current) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('not found')) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (raw.includes('not found')) {
         setSelectedTask(null);
         void loadTasks();
         return;
       }
-      toastRef.current.error(t('agentSettings.tasks.resumeFailed', { message: msg }));
+      toastRef.current.error(t('agentSettings.tasks.resumeFailed', { message: extractErrorMessage(err) }));
     }
   }, [loadTasks, t]);
 
@@ -119,13 +120,13 @@ export default function AgentTasksSection({ workspacePath }: AgentTasksSectionPr
       void loadTasks();
     } catch (err) {
       if (!isMountedRef.current) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('not found')) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (raw.includes('not found')) {
         setSelectedTask(null);
         void loadTasks();
         return;
       }
-      toastRef.current.error(t('agentSettings.tasks.stopFailed', { message: msg }));
+      toastRef.current.error(t('agentSettings.tasks.stopFailed', { message: extractErrorMessage(err) }));
     }
   }, [loadTasks, t]);
 

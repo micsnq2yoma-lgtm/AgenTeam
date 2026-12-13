@@ -62,6 +62,15 @@ export interface ProjectUserConfigSyncResult {
   projectionDir?: string;
   /** Claude plugin bundle directory (`--plugin-dir` / SDK local plugin). */
   claudeBundleDir?: string;
+  /**
+   * Clean Claude project directory (`<projectionDir>/claude-project/`) containing
+   * only `.claude/skills` and `.claude/commands` so Builtin Claude SDK
+   * (`additionalDirectories`) and Claude Code CLI (`--add-dir`) discover global
+   * Skills/Commands under their exact canonical names (without a plugin
+   * namespace prefix) while keeping user workspaces 100% unpolluted and
+   * keeping `mcp.json` outside the added directory.
+   */
+  claudeProjectDir?: string;
   /** Projected global skills directory (Codex `extraRoots` / `agy` `--add-dir`). */
   skillsDir?: string;
   /** Projected commands directory. */
@@ -280,8 +289,12 @@ export function syncPrivateRuntimeProjection(
   const pluginManifestDir = join(claudeBundleDir, '.claude-plugin');
   const skillsDir = join(claudeBundleDir, 'skills');
   const commandsDir = join(claudeBundleDir, 'commands');
+  const claudeProjectDir = join(projectionDir, 'claude-project');
+  const claudeProjectSkillsDir = join(claudeProjectDir, '.claude', 'skills');
+  const claudeProjectCommandsDir = join(claudeProjectDir, '.claude', 'commands');
 
   ensureDirSync(pluginManifestDir);
+  ensureDirSync(claudeProjectDir);
   const manifestPath = join(pluginManifestDir, 'plugin.json');
   const expectedManifest = `${JSON.stringify(
     {
@@ -317,23 +330,33 @@ export function syncPrivateRuntimeProjection(
     !admittedGlobalSkillFolders || admittedGlobalSkillFolders.has(entry.folderName)
   ));
 
-  if (existsSync(userSkillsDir) || existsSync(skillsDir)) {
+  if (existsSync(userSkillsDir) || existsSync(skillsDir) || existsSync(claudeProjectSkillsDir)) {
+    const desiredSkillEntries = projectableGlobalSkills.map((e) => ({
+      folderName: e.folderName,
+      canonicalName: e.name,
+    }));
     const skillsChanged = reconcileSymlinkDirectory({
       sourceDir: userSkillsDir,
       targetDir: skillsDir,
-      desiredEntries: projectableGlobalSkills.map((e) => ({
-        folderName: e.folderName,
-        canonicalName: e.name,
-      })),
+      desiredEntries: desiredSkillEntries,
       isWin,
       linkType: 'junction',
       unavailableSkillNames,
       logTag: 'private-skill-projection',
     });
-    if (skillsChanged) changed = true;
+    const claudeProjectSkillsChanged = reconcileSymlinkDirectory({
+      sourceDir: userSkillsDir,
+      targetDir: claudeProjectSkillsDir,
+      desiredEntries: desiredSkillEntries,
+      isWin,
+      linkType: 'junction',
+      unavailableSkillNames,
+      logTag: 'private-claude-project-skill-projection',
+    });
+    if (skillsChanged || claudeProjectSkillsChanged) changed = true;
   }
 
-  if (existsSync(userCommandsDir) || existsSync(commandsDir)) {
+  if (existsSync(userCommandsDir) || existsSync(commandsDir) || existsSync(claudeProjectCommandsDir)) {
     const commandEntries: Array<{ folderName: string; canonicalName: string }> = [];
     if (existsSync(userCommandsDir)) {
       try {
@@ -353,7 +376,15 @@ export function syncPrivateRuntimeProjection(
       unavailableSkillNames,
       logTag: 'private-command-projection',
     });
-    if (commandsChanged) changed = true;
+    const claudeProjectCommandsChanged = reconcileSymlinkDirectory({
+      sourceDir: userCommandsDir,
+      targetDir: claudeProjectCommandsDir,
+      desiredEntries: commandEntries,
+      isWin,
+      unavailableSkillNames,
+      logTag: 'private-claude-project-command-projection',
+    });
+    if (commandsChanged || claudeProjectCommandsChanged) changed = true;
   }
 
   let mcpConfigPath: string | undefined;
@@ -397,6 +428,7 @@ export function syncPrivateRuntimeProjection(
     unavailableSkillNames: [...unavailableSkillNames].sort(),
     projectionDir,
     claudeBundleDir,
+    claudeProjectDir,
     skillsDir,
     commandsDir,
     ...(mcpConfigPath ? { mcpConfigPath } : {}),

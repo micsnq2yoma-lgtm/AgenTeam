@@ -144,6 +144,7 @@ import { recordGet } from '@/api/taskCenter';
 import { createSession, ensureMeetingSession, getSessionDetails, getSessions, updateSession } from '@/api/sessionClient';
 import { collectContinuationChainIds } from '../shared/sessionContinuation';
 import { listEmployees, updateEmployee } from '@/config/services/employeeService';
+import { rebindEmployeeForContinuationSession } from '@/features/chat/providerSwitchContinuation';
 import { dismissTopmost } from '@/utils/closeLayer';
 import { dispatchAppShortcut } from '@/utils/appShortcuts';
 import { handleSelectAllKeydown } from '@/utils/selectAllRouter';
@@ -419,6 +420,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     projects: configProjects,
     addProject: configAddProject,
     patchProject: configPatchProject,
+    updateConfig: configUpdateConfig,
   } = useConfig();
   const [windowPresentation, setWindowPresentation] = useState(() =>
     createInitialMainWindowPresentation(
@@ -2735,6 +2737,10 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           await releaseTabSession(targetSessionId, tabId).catch(() => {});
           return false;
         }
+        // Rebind any employee bound to the source session before switching the Tab
+        // so Chat's mount-time `refreshEmployees()` sees the rebound owner instead
+        // of triggering duplicate `(2)` promotion.
+        await rebindEmployeeForContinuationSession(sourceSessionId, targetSessionId);
         await stopSseProxy(tabId);
         // A persisted target enters TabProvider's REST restore lifecycle.
         tabWorkspaceController.update(tabId, 'chat', (tab) => ({
@@ -3955,6 +3961,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     (options?: {
       autofocusSearch?: boolean;
       clearSearchIntent?: boolean;
+      openCreateModal?: boolean;
       routeIntent?: PendingAppRoute;
     }): boolean => {
       const currentTabs = tabWorkspaceController.getSnapshot().tabs;
@@ -3984,6 +3991,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             }
           : {}),
         clearSearchIntent: options?.clearSearchIntent,
+        ...(options?.openCreateModal
+          ? {
+              createIntent: {
+                generation: tabWorkspaceController.nextIntentGeneration(),
+                openCreateModal: true as const,
+              },
+            }
+          : {}),
         routeIntent: options?.routeIntent,
         updateCurrentSession,
         currentSessionId,
@@ -4030,12 +4045,19 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         return;
       if (!['sidebar', 'task-center', 'thought'].includes(request.source))
         return;
+      if (request.source === 'sidebar' || request.source === 'task-center') {
+        handleOpenTaskCenter({
+          clearSearchIntent: true,
+          openCreateModal: true,
+        });
+        return;
+      }
       handleOpenTaskCreate(request);
     };
     window.addEventListener(CUSTOM_EVENTS.OPEN_TASK_CREATE, handler);
     return () =>
       window.removeEventListener(CUSTOM_EVENTS.OPEN_TASK_CREATE, handler);
-  }, [handleOpenTaskCreate]);
+  }, [handleOpenTaskCenter, handleOpenTaskCreate]);
 
   const lastNativeAppRouteGenerationRef = useRef(0);
   const handleOpenAppRoute = useCallback(
@@ -4702,6 +4724,20 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [tabWorkspaceController],
   );
 
+  const handleTaskCreateIntentConsumed = useCallback(
+    (tabId: string, generation: number) => {
+      tabWorkspaceController.update(tabId, 'taskcenter', (tab) =>
+        tab.createIntent?.generation === generation
+          ? {
+              ...tab,
+              createIntent: { ...tab.createIntent, consumed: true },
+            }
+          : tab,
+      );
+    },
+    [tabWorkspaceController],
+  );
+
 
   const handleOpenSidebarSession = useCallback(
     (session: SessionMetadata, project: Project) =>
@@ -5136,9 +5172,11 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   const taskCenterBinding = useMemo<BuiltinTabBindings['taskcenter']>(
     () => ({
       onSearchIntentConsumed: handleTaskSearchIntentConsumed,
+      onCreateIntentConsumed: handleTaskCreateIntentConsumed,
       onRouteConsumed: handleTaskRouteConsumed,
     }),
     [
+      handleTaskCreateIntentConsumed,
       handleTaskRouteConsumed,
       handleTaskSearchIntentConsumed,
     ],
@@ -5377,6 +5415,8 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           )}
 
           <FloatingAssistant
+            visible={config.showFloatingAssistant !== false}
+            onHide={() => configUpdateConfig?.({ showFloatingAssistant: false })}
             onNavigateToProviders={() => handleOpenSettings('providers')}
           />
 

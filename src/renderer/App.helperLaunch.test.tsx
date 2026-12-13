@@ -2919,7 +2919,9 @@ it('keeps discussion input at its source when durable saving fails', async () =>
       return undefined;
     });
     render(<App />);
-    act(() => window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_TASK_CREATE, { detail: { initialMode: 'smart', source: 'sidebar', defaultWorkspacePath: mocks.project.path } })));
+    // sidebar/task-center OPEN_TASK_CREATE now routes to TaskCenter's independent automation task modal;
+    // thought source still opens the smart-create AI discussion modal tested here.
+    act(() => window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_TASK_CREATE, { detail: { initialMode: 'smart', source: 'thought', defaultWorkspacePath: mocks.project.path } })));
     const input = await screen.findByPlaceholderText('请输入您希望创建或推进任务的大致目标与需求。接下来会与 AI 多轮讨论完成需求澄清；如需创建 Task，AI 会在你确认最终文档和参数后完成创建。');
     fireEvent.change(input, { target: { value: 'Keep my complete requirement' } });
     fireEvent.click(screen.getByRole('button', { name: '与 AI 讨论' }));

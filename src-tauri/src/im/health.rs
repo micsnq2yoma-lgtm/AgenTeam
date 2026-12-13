@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 use tokio::time::{interval, Duration};
 
 use super::router::SessionRouter;
-use super::types::{ImActiveSession, ImHealthState, ImStatus};
+use super::types::{ImActiveSession, ImErrorKind, ImHealthState, ImStatus};
 use crate::utils::bom::strip_bom;
 use crate::{ulog_info, ulog_warn};
 
@@ -68,7 +68,11 @@ impl HealthManager {
 
     /// Update status
     pub async fn set_status(&self, status: ImStatus) {
-        self.state.lock().await.status = status;
+        let mut state = self.state.lock().await;
+        if status != ImStatus::Error {
+            state.error_kind = None;
+        }
+        state.status = status;
     }
 
     /// Set bot username
@@ -78,7 +82,45 @@ impl HealthManager {
 
     /// Set error message
     pub async fn set_error(&self, message: Option<String>) {
-        self.state.lock().await.error_message = message;
+        let mut state = self.state.lock().await;
+        if message.is_none() {
+            state.error_kind = None;
+        }
+        state.error_message = message;
+    }
+
+    /// Mark the live channel as functionally degraded (UI surfaces error,
+    /// while process-death monitors keep the live bridge/backoff state intact).
+    pub async fn set_functional_degraded(&self, message: String) {
+        let mut state = self.state.lock().await;
+        state.status = ImStatus::Error;
+        state.error_message = Some(message);
+        state.error_kind = Some(ImErrorKind::FunctionalDegradation);
+    }
+
+    /// Clear functional degradation back to `recovered_status` only if the
+    /// current error is a functional degradation (never overwriting a terminal
+    /// process-death error or manual stop).
+    pub async fn clear_functional_degraded(&self, recovered_status: ImStatus) -> bool {
+        let mut state = self.state.lock().await;
+        if state.status == ImStatus::Error
+            && state.error_kind == Some(ImErrorKind::FunctionalDegradation)
+        {
+            state.status = recovered_status;
+            state.error_message = None;
+            state.error_kind = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Mark the channel as dead due to process/connection failure.
+    pub async fn set_process_error(&self, message: String) {
+        let mut state = self.state.lock().await;
+        state.status = ImStatus::Error;
+        state.error_message = Some(message);
+        state.error_kind = Some(ImErrorKind::ProcessDeath);
     }
 
     /// Increment restart count

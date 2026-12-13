@@ -46,7 +46,7 @@
     "knowledge": "Knowledge",
     "createTask": "Create task",
     "capabilities": "Plugins",
-    "helper": "AI Helper",
+    "helper": "ATM Assistant",
     "settings": "Settings",
     "workspaces": "Teams",
     "workspaceSection": "Teams",
@@ -69,7 +69,7 @@
     "dragPopoutKeepDragging": "Drag outside to pop out"
   },
   "titlebar": {
-    "helper": "AI Helper",
+    "helper": "ATM Assistant",
     "feedbackTitle": "Help & feedback",
     "helperDescription": "Ask the helper for product help, issue reports, or suggestions.",
     "task": "Tasks",

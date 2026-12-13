@@ -635,6 +635,7 @@ import {
   handleGoalExecuteSyncRoute,
   handleTaskExecuteSyncRoute,
 } from './routes/scheduled-turns';
+import { shouldBroadcastSessionConfigChanged } from './routes/session-config-patch';
 import { installAutoTitleHook } from './session-title-service';
 import type { ImagePayload } from './runtimes/types';
 import { rehomeImagePayloadsForSession } from './runtimes/image-payload';
@@ -4664,6 +4665,10 @@ async function main() {
           } catch (syncError) {
             console.warn('[PATCH /sessions] Failed to sync employee name for renamed session:', syncError);
           }
+        }
+
+        if (shouldBroadcastSessionConfigChanged(payload as Record<string, unknown>)) {
+          broadcast('chat:session-config-changed', { sessionId: updated.id });
         }
 
         // Zero-trust: redact credential-bearing fields from the echo payload.

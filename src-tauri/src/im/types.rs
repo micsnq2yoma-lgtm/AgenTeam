@@ -140,6 +140,19 @@ pub enum ImStatus {
     Stopped,
 }
 
+/// Classifies why an IM channel entered `ImStatus::Error`.
+///
+/// `FunctionalDegradation` means the live bridge/adapter process is still up
+/// while its functional health probe (e.g. gateway monitor) has degraded; the
+/// UI should surface the error instead of showing a false green dot, without
+/// triggering process-death auto-restart loops in `monitor_agent_channels`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ImErrorKind {
+    ProcessDeath,
+    FunctionalDegradation,
+}
+
 /// IM source type (private chat vs group)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -867,6 +880,8 @@ pub struct ImHealthState {
     #[serde(default)]
     pub peer_session_history: Vec<PeerSessionHistory>,
     pub error_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<ImErrorKind>,
     pub restart_count: u32,
     pub buffered_messages: usize,
     pub last_persisted: String,
@@ -882,6 +897,7 @@ impl Default for ImHealthState {
             active_sessions: Vec::new(),
             peer_session_history: Vec::new(),
             error_message: None,
+            error_kind: None,
             restart_count: 0,
             buffered_messages: 0,
             last_persisted: chrono::Utc::now().to_rfc3339(),

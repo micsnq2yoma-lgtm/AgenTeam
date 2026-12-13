@@ -70,6 +70,9 @@
     "minimizeToTrayTitle": "Minimize to tray",
     "minimizeToTrayEnabled": "Minimize to tray enabled",
     "minimizeToTrayDisabled": "Minimize to tray disabled",
+    "showFloatingAssistantTitle": "Show floating ATM Assistant",
+    "showFloatingAssistantEnabled": "Floating ATM Assistant shown",
+    "showFloatingAssistantDisabled": "Floating ATM Assistant hidden",
     "taskResultPushBackTitle": "Report finished tasks in the chat",
     "taskResultPushBackEnabled": "Task results will be reported in the chat",
     "taskResultPushBackDisabled": "Task results will only show a desktop notification",
@@ -926,6 +929,29 @@
         "team": "TEAM.md",
         "soul": "SOUL.md",
         "memory": "MEMORY.md"
+      },
+      "syncDefaultPromptsButton": "Sync default prompts",
+      "syncDefaultPromptsSuccess": "Default prompts synced",
+      "syncDialog": {
+        "title": "Sync default prompts",
+        "templateLabel": "Team type",
+        "autoDetected": "Auto-detected",
+        "selectTemplateRequired": "Select a template",
+        "templates": {
+          "projectExecution": "Project Execution Team",
+          "advisoryTeam": "Advisory Team"
+        },
+        "modeLabel": "Mode",
+        "modes": {
+          "general": "General",
+          "coding": "Coding"
+        },
+        "scopeLabel": "Sync scope",
+        "scopeTeamMd": "Team rules (TEAM.md)",
+        "preserveWorkDir": "Keep working dir",
+        "scopeIdentities": "Default agent IDENTITY.md",
+        "safetyNote": "SOUL.md, MEMORY.md, memory/, and USER.md will not be modified",
+        "confirm": "Sync now"
       },
       "ownerProfileButton": "User Profile (USER.md)",
       "backToSoul": "Back to Team Soul",
@@ -1963,7 +1989,7 @@
         "descriptionPrefix": "This MCP service requires",
         "descriptionSuffix": "to run. Install it before enabling the service.",
         "downloadOfficial": "Download from official site",
-        "askHelperInstall": "Ask AI Helper to install"
+        "askHelperInstall": "Ask ATM Assistant to install"
       }
     },
     "cliTools": {
@@ -2402,9 +2428,15 @@
     }
   },
   "helper": {
-    "title": "AI Helper",
+    "title": "ATM Assistant",
     "history": "History",
-    "placeholder": "Tell the AI Helper what you want: configure models, add MCP, troubleshoot issues, send feedback, or attach a web link or screenshot. The helper can handle it for you.",
+    "newChat": "New chat",
+    "stop": "Stop",
+    "hideAction": "Hide ATM Assistant",
+    "hiddenToast": "ATM Assistant hidden. Re-enable it in Settings → General.",
+    "starting": "Starting ATM Assistant…",
+    "emptyHint": "How can I help?",
+    "placeholder": "Tell ATM Assistant what you want — models, MCP, troubleshooting, or feedback…",
     "emptyTip": "Enter what you want or attach an image",
     "configureModelTip": "Configure a model first",
     "send": "Send",
@@ -2435,7 +2467,7 @@
     "cliRegistryTitle": "CLI Tool Registry",
     "enableAction": "enable",
     "disableAction": "disable",
-    "helperTitle": "AI Helper",
+    "helperTitle": "ATM Assistant",
     "feedback": "Report Issue",
     "developerSection": "Developer",
     "developer": {

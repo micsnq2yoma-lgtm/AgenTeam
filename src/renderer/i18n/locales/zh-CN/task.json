@@ -240,6 +240,12 @@
     "autoUpgradeSuccess": "已自动升级 {{count}} 个旧定时任务为新版任务",
     "autoUpgradeFailed": "{{count}} 个遗留任务自动升级失败：{{message}}。可在详情面板点击「升级为新版任务」手动重试。",
     "actionFailed": "{{action}}失败：{{message}}",
+    "errors": {
+      "invalidState": "任务当前处于「{{state}}」状态，无法直接启动，请刷新后重试",
+      "rerunInvalidState": "任务当前处于「{{state}}」状态，无法重新执行，请刷新后重试",
+      "busy": "任务正在切换状态，请稍后再试",
+      "unresolvedExecution": "任务上一次执行尚未结束，请先停止后再试"
+    },
     "deleteConfirm": "确认删除任务「{{name}}」？此操作不可恢复。",
     "upgraded": "「{{name}}」已升级为新版任务",
     "created": "「{{name}}」已创建",

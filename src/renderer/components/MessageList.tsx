@@ -352,6 +352,8 @@ type FooterProps = {
  * stale for rows rendered in that commit).
  */
 interface MessageRowContext {
+  /** Session identity for scoping StreamingMessageRow retained state without cross-session bleed. */
+  sessionId: string | null | undefined;
   /** Id rather than the object: the streaming message changes every reveal tick. */
   streamingMessageId: string | null;
   /** External store subscribed only by the leaf streaming row so MessageList stays memoized. */
@@ -368,7 +370,103 @@ interface MessageRowContext {
 const noopStreamingSubscribe = () => () => {};
 const getNullLiveStreamingMessage = (): MessageType | null => null;
 
-const StreamingMessageRow = memo(function StreamingMessageRow({
+function hasRenderableStreamingContent(message: MessageType | null | undefined): boolean {
+  if (!message) return false;
+  if (typeof message.content === 'string') return message.content.length > 0;
+  if (Array.isArray(message.content)) return message.content.length > 0;
+  return false;
+}
+
+function createRetainedStreamingSelector(sessionScope?: string | null) {
+  let lastNonEmpty: MessageType | null = null;
+  return (liveMessage: MessageType | null, fallbackMessage: MessageType): MessageType => {
+    void sessionScope;
+    if (liveMessage && liveMessage.id === fallbackMessage.id) {
+      if (hasRenderableStreamingContent(liveMessage)) {
+        lastNonEmpty = liveMessage;
+      }
+      return liveMessage;
+    }
+    // Transition window (e.g. turn/tool segment boundary): streamingStore already
+    // holds a live snapshot while fallbackMessage is still an empty placeholder.
+    // Never collapse the rendered streaming row back to empty content.
+    if (
+      liveMessage &&
+      hasRenderableStreamingContent(liveMessage) &&
+      !hasRenderableStreamingContent(fallbackMessage)
+    ) {
+      lastNonEmpty = liveMessage;
+      return liveMessage;
+    }
+    if (
+      liveMessage !== null &&
+      lastNonEmpty &&
+      !hasRenderableStreamingContent(fallbackMessage)
+    ) {
+      return lastNonEmpty;
+    }
+    lastNonEmpty = null;
+    return fallbackMessage;
+  };
+}
+
+function createStableStreamingCitationSelector(sessionScope?: string | null) {
+  let previousHistoryScope: CitationSources | undefined;
+  let previousFingerprint = '';
+  let previousResult: CitationSources | undefined;
+
+  return (
+    historyScope: CitationSources | undefined,
+    tailScope: CitationSources | undefined,
+  ): CitationSources | undefined => {
+    void sessionScope;
+    if (!tailScope || !tailScope.size) {
+      previousHistoryScope = historyScope;
+      previousFingerprint = '';
+      previousResult = historyScope;
+      return historyScope;
+    }
+
+    let fingerprint = '';
+    for (const [id, source] of tailScope) {
+      fingerprint += `${id}\0${source?.url ?? ''}\0${source?.title ?? ''}\n`;
+    }
+
+    if (
+      previousHistoryScope === historyScope &&
+      previousFingerprint === fingerprint &&
+      previousResult !== undefined
+    ) {
+      return previousResult;
+    }
+
+    let next: CitationSources;
+    if (!historyScope) {
+      next = tailScope;
+    } else {
+      const merged = new Map(historyScope);
+      for (const [id, source] of tailScope) {
+        const prior = historyScope.get(id);
+        merged.set(
+          id,
+          !historyScope.has(id) ||
+            (prior && source && prior.url === source.url && prior.title === source.title)
+            ? source
+            : null,
+        );
+      }
+      next = merged;
+    }
+
+    previousHistoryScope = historyScope;
+    previousFingerprint = fingerprint;
+    previousResult = next;
+    return next;
+  };
+}
+
+export const StreamingMessageRow = memo(function StreamingMessageRow({
+  sessionId,
   fallbackMessage,
   streamingStore,
   historyCitationSources,
@@ -387,6 +485,7 @@ const StreamingMessageRow = memo(function StreamingMessageRow({
   exitPlanModeSlot,
   initialUserCollapsed,
 }: {
+  sessionId?: string | null;
   fallbackMessage: MessageType;
   streamingStore: TabStreamingStore;
   historyCitationSources: ReadonlyMap<string, CitationSources>;
@@ -410,32 +509,26 @@ const StreamingMessageRow = memo(function StreamingMessageRow({
     streamingStore ? streamingStore.getSnapshot : getNullLiveStreamingMessage,
     streamingStore ? streamingStore.getSnapshot : getNullLiveStreamingMessage,
   );
-  const resolvedMessage =
-    liveMessage && liveMessage.id === fallbackMessage.id
-      ? liveMessage
-      : fallbackMessage;
+  // Session-scoped selector prevents height collapse across liveMessage/fallback
+  // id transition windows while guaranteeing zero cross-session bleed on switch.
+  const selectResolvedMessage = useMemo(
+    () => createRetainedStreamingSelector(sessionId),
+    [sessionId],
+  );
+  const resolvedMessage = selectResolvedMessage(liveMessage, fallbackMessage);
 
   const indexRowCitations = useMemo(() => createWebSearchCitationIndex(), []);
+  const selectStableCitations = useMemo(
+    () => createStableStreamingCitationSelector(sessionId),
+    [sessionId],
+  );
   const resolvedCitationSources = useMemo(() => {
     const scope = citationScope(resolvedMessage);
     const historyScope = historyCitationSources.get(scope);
     const tailMap = indexRowCitations([resolvedMessage]);
     const tailScope = tailMap.get(scope);
-    if (!tailScope || !tailScope.size) return historyScope;
-    if (!historyScope) return tailScope;
-    const merged = new Map(historyScope);
-    for (const [id, source] of tailScope) {
-      const prior = historyScope.get(id);
-      merged.set(
-        id,
-        !historyScope.has(id) ||
-          (prior && source && prior.url === source.url && prior.title === source.title)
-          ? source
-          : null,
-      );
-    }
-    return merged;
-  }, [historyCitationSources, indexRowCitations, resolvedMessage]);
+    return selectStableCitations(historyScope, tailScope);
+  }, [historyCitationSources, indexRowCitations, resolvedMessage, selectStableCitations]);
 
   const showExitPlanModeSlot =
     resolvedMessage.id === exitPlanModeAnchorId ||
@@ -956,6 +1049,7 @@ const MessageList = memo(function MessageList({
             >
               {isStreamingMsg && row.streamingStore ? (
                 <StreamingMessageRow
+                  sessionId={row.sessionId}
                   fallbackMessage={message}
                   streamingStore={row.streamingStore}
                   historyCitationSources={actionContext.citationSources}
@@ -1022,6 +1116,7 @@ const MessageList = memo(function MessageList({
   const hasPendingExitPlanMode = Boolean(pendingExitPlanMode);
   const rowContext = useMemo<MessageRowContext>(
     () => ({
+      sessionId,
       streamingMessageId,
       streamingStore: effectiveStreamingStore,
       hasPendingExitPlanMode,
@@ -1033,6 +1128,7 @@ const MessageList = memo(function MessageList({
       onRetryImDelivery: retryImDelivery,
     }),
     [
+      sessionId,
       streamingMessageId,
       effectiveStreamingStore,
       hasPendingExitPlanMode,
@@ -1199,7 +1295,8 @@ const MessageList = memo(function MessageList({
         Synchronous ResizeObserver delivery keeps expansions visually anchored,
         but a large one-commit collapse needs the normal animation-frame boundary
         so WebKit can publish the shorter overflow and hit-test geometry together.
-        `overflowAnchor` leaves scroll anchoring to Virtuoso instead of the browser.
+        Browser scroll anchoring stays enabled as a second line of defense against
+        upward viewport jumps when content height fluctuates.
       */}
       <Virtuoso
         ref={virtuosoRef}
@@ -1229,7 +1326,6 @@ const MessageList = memo(function MessageList({
         style={{
           overscrollBehavior: 'none',
           scrollbarGutter: 'stable',
-          overflowAnchor: 'none',
         }}
         components={VIRTUOSO_COMPONENTS}
         itemContent={renderItem}

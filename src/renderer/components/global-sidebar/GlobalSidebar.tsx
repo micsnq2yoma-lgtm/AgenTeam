@@ -1965,7 +1965,7 @@ function WorkspaceSessionBranch({
         {rendered && (
           leaderContent ? (
             <>
-              <div className="ml-2 mr-0.5 space-y-1 pt-0.5" data-global-sidebar-leader-section>
+              <div className="ml-2 space-y-1 pt-0.5" data-global-sidebar-leader-section>
                 {leaderContent}
               </div>
               {hasTreeContent && (
@@ -2845,7 +2845,7 @@ function SessionRow({
       aria-current={active ? 'page' : undefined}
       className={
         isLeader
-          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-[33px] select-none items-center gap-1.5 pl-[7px] pr-1 text-[var(--ink)]'
+          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-[33px] select-none items-center gap-1.5 pl-[7px] pr-[3px] text-[var(--ink)]'
           : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center pl-3 pr-1 transition-colors ${
               active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
             }`

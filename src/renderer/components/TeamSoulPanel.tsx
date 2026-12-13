@@ -9,12 +9,25 @@ import {
   EditIcon,
   FolderOpenIcon,
   LoaderIcon,
+  RefreshIcon,
   SaveIcon,
   TeamIcon,
 } from '@/components/icons';
 import Markdown from '@/components/Markdown';
+import SyncDefaultPromptsDialog, {
+  type SyncDefaultPromptsConfirmPayload,
+} from '@/components/SyncDefaultPromptsDialog';
 import { useToast } from '@/components/Toast';
+import { listEmployees, type EmployeeRecord } from '@/config/services/employeeService';
+import { loadProjects } from '@/config/services/projectService';
+import type { Project } from '@/config/types';
+import {
+  resolveDefaultPromptSyncDefaults,
+  syncTeamDefaultPrompts,
+  type DefaultPromptSyncDefaults,
+} from '@/features/team-templates/defaultPromptSync';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
+import { workspacePathsEqual } from '../../shared/workspacePath';
 
 export type TeamSoulDocKey = 'team' | 'soul' | 'memory';
 
@@ -25,6 +38,8 @@ export interface TeamSoulPanelRef {
 interface TeamSoulPanelProps {
   agentDir: string;
   initialDoc?: TeamSoulDocKey;
+  /** Optional pre-resolved Project record (falls back to loadProjects lookup). */
+  project?: Project | null;
 }
 
 type PathCheckMap = Record<string, { exists: boolean; type?: string } | undefined>;
@@ -59,8 +74,8 @@ export function resolveTeamSoulPath(docKey: TeamSoulDocKey, checked: PathCheckMa
 }
 
 const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
-  function TeamSoulPanel({ agentDir, initialDoc = 'team' }, ref) {
-    const { t } = useTranslation('settings');
+  function TeamSoulPanel({ agentDir, initialDoc = 'team', project: projectProp }, ref) {
+    const { t, i18n } = useTranslation('settings');
     const toast = useToast();
     const toastRef = useRef(toast);
     useEffect(() => { toastRef.current = toast; }, [toast]);
@@ -96,6 +111,15 @@ const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
     const [ownerProfileLoading, setOwnerProfileLoading] = useState(false);
     const [ownerProfilePath, setOwnerProfilePath] = useState<string | null>(null);
     const [ownerProfileContent, setOwnerProfileContent] = useState('');
+
+    // One-click "Sync default prompts" dialog state
+    const [syncDialogState, setSyncDialogState] = useState<{
+      project: Project | null;
+      employees: EmployeeRecord[];
+      defaults: DefaultPromptSyncDefaults;
+    } | null>(null);
+    const [syncPreparing, setSyncPreparing] = useState(false);
+    const [syncSubmitting, setSyncSubmitting] = useState(false);
 
     useImperativeHandle(ref, () => ({
       isEditing: () => isEditing,
@@ -252,6 +276,88 @@ const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
       });
     }, [ownerProfilePath]);
 
+    const handleOpenSyncDialog = useCallback(async () => {
+      if (syncPreparing) return;
+      setSyncPreparing(true);
+      try {
+        let resolvedProject: Project | null = projectProp ?? null;
+        if (!resolvedProject) {
+          try {
+            const projects = await loadProjects();
+            resolvedProject =
+              projects.find((item) => workspacePathsEqual(item.path, agentDir)) ?? null;
+          } catch {
+            resolvedProject = null;
+          }
+        }
+        let employees: EmployeeRecord[] = [];
+        const teamAgentId = resolvedProject?.agentId ?? resolvedProject?.id;
+        if (teamAgentId) {
+          try {
+            employees = await listEmployees(teamAgentId);
+          } catch {
+            employees = [];
+          }
+        }
+        if (!isMountedRef.current) return;
+        const defaults = resolveDefaultPromptSyncDefaults(resolvedProject, i18n.language);
+        setSyncDialogState({
+          project: resolvedProject,
+          employees,
+          defaults,
+        });
+      } finally {
+        if (isMountedRef.current) setSyncPreparing(false);
+      }
+    }, [agentDir, i18n.language, projectProp, syncPreparing]);
+
+    const handleConfirmSyncPrompts = useCallback(
+      async (payload: SyncDefaultPromptsConfirmPayload) => {
+        if (!syncDialogState) return;
+        setSyncSubmitting(true);
+        try {
+          const result = await syncTeamDefaultPrompts({
+            workspacePath: agentDir,
+            project: syncDialogState.project,
+            templateId: payload.templateId,
+            domainMode: payload.domainMode,
+            language: i18n.language,
+            syncTeamMd: payload.syncTeamMd,
+            syncIdentities: payload.syncIdentities,
+            employees: syncDialogState.employees,
+          });
+          if (!isMountedRef.current) return;
+          setSyncDialogState(null);
+          if (result.teamMd !== null) {
+            setResolvedPaths((prev) => ({ ...prev, team: 'TEAM.md' }));
+            if (ownerProfileOpen) {
+              setOwnerProfileOpen(false);
+            }
+            if (activeDoc === 'team') {
+              setIsEditing(false);
+              setContent(result.teamMd);
+              setEditContent(result.teamMd);
+              setExists(true);
+              setError(null);
+            }
+          }
+          toastRef.current.success(
+            tRef.current('agentSettings.teamSoul.syncDefaultPromptsSuccess'),
+          );
+        } catch (err) {
+          if (!isMountedRef.current) return;
+          toastRef.current.error(
+            err instanceof Error
+              ? err.message
+              : tRef.current('agentSettings.common.operationFailed'),
+          );
+        } finally {
+          if (isMountedRef.current) setSyncSubmitting(false);
+        }
+      },
+      [activeDoc, agentDir, i18n.language, ownerProfileOpen, syncDialogState],
+    );
+
     const activePath = resolvedPaths[activeDoc];
 
     return (
@@ -280,18 +386,33 @@ const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleOpenOwnerProfile()}
-            className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-              ownerProfileOpen
-                ? 'border-[var(--accent)] bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
-                : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
-            }`}
-          >
-            <TeamIcon className="h-3.5 w-3.5" />
-            <span>{t('agentSettings.teamSoul.ownerProfileButton')}</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleOpenSyncDialog()}
+              disabled={syncPreparing || saving}
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:border-[var(--line-strong)] hover:text-[var(--ink)] disabled:opacity-50"
+            >
+              {syncPreparing ? (
+                <LoaderIcon className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              ) : (
+                <RefreshIcon className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>{t('agentSettings.teamSoul.syncDefaultPromptsButton')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenOwnerProfile()}
+              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                ownerProfileOpen
+                  ? 'border-[var(--accent)] bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
+                  : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <TeamIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>{t('agentSettings.teamSoul.ownerProfileButton')}</span>
+            </button>
+          </div>
         </div>
 
         {ownerProfileOpen ? (
@@ -419,6 +540,20 @@ const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
               )}
             </div>
           </div>
+        )}
+
+        {syncDialogState && (
+          <SyncDefaultPromptsDialog
+            detectedTemplateId={syncDialogState.defaults.detectedTemplateId}
+            detectedDomainMode={syncDialogState.defaults.detectedDomainMode}
+            hasLinkedWorkDir={Boolean(syncDialogState.defaults.linkedWorkDir)}
+            employeeCount={syncDialogState.employees.length}
+            submitting={syncSubmitting}
+            onConfirm={(payload) => void handleConfirmSyncPrompts(payload)}
+            onCancel={() => {
+              if (!syncSubmitting) setSyncDialogState(null);
+            }}
+          />
         )}
       </div>
     );

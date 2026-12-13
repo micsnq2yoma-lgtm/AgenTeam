@@ -12,6 +12,7 @@ import {
 const mocks = vi.hoisted(() => ({
   taskList: vi.fn(),
   taskRun: vi.fn(),
+  taskRerun: vi.fn(),
   taskUpdateStatus: vi.fn(),
   taskDelete: vi.fn(),
   toastError: vi.fn(),
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/api/taskCenter', () => ({
   taskList: (...args: unknown[]) => mocks.taskList(...args),
   taskRun: (...args: unknown[]) => mocks.taskRun(...args),
+  taskRerun: (...args: unknown[]) => mocks.taskRerun(...args),
   taskUpdateStatus: (...args: unknown[]) => mocks.taskUpdateStatus(...args),
   taskDelete: (...args: unknown[]) => mocks.taskDelete(...args),
 }));
@@ -55,6 +57,7 @@ function task(overrides: Partial<Task>): Task {
 beforeEach(() => {
   for (const fn of Object.values(mocks)) fn.mockReset();
   mocks.taskRun.mockResolvedValue({});
+  mocks.taskRerun.mockResolvedValue({});
   mocks.taskUpdateStatus.mockResolvedValue({});
   mocks.taskDelete.mockResolvedValue(undefined);
 });
@@ -90,20 +93,47 @@ describe('IndustryBriefTopicsSection', () => {
     expect(mocks.taskList).toHaveBeenCalledTimes(1);
   });
 
-  it('stops a running topic and resumes a stopped one through Task authority', async () => {
+  it('stops a running topic, reruns stopped/blocked topics, and runs todo topics through Task authority', async () => {
     mocks.taskList.mockResolvedValue([
-      task({ id: 'a', name: '行业简报 · 具身智能' }),
+      task({ id: 'a', name: '行业简报 · 具身智能', status: 'running', createdAt: 1 }),
       task({ id: 'b', name: '行业简报 · 新能源', status: 'stopped', createdAt: 2 }),
+      task({ id: 'c', name: '行业简报 · 半导体', status: 'blocked', createdAt: 3 }),
+      task({ id: 'd', name: '行业简报 · 商业航天', status: 'todo', createdAt: 4 }),
     ]);
     render(<IndustryBriefTopicsSection />);
     const switches = await screen.findAllByRole('switch');
-    expect(switches.map((s) => s.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    expect(switches.map((s) => s.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false']);
 
     fireEvent.click(switches[0]);
     await waitFor(() => expect(mocks.taskUpdateStatus).toHaveBeenCalledWith({ id: 'a', status: 'stopped' }));
 
     fireEvent.click(screen.getAllByRole('switch')[1]);
-    await waitFor(() => expect(mocks.taskRun).toHaveBeenCalledWith('b'));
+    await waitFor(() => expect(mocks.taskRerun).toHaveBeenCalledWith('b'));
+    expect(mocks.taskRun).not.toHaveBeenCalledWith('b');
+
+    fireEvent.click(screen.getAllByRole('switch')[2]);
+    await waitFor(() => expect(mocks.taskRerun).toHaveBeenCalledWith('c'));
+
+    fireEvent.click(screen.getAllByRole('switch')[3]);
+    await waitFor(() => expect(mocks.taskRun).toHaveBeenCalledWith('d'));
+  });
+
+  it('surfaces a friendly localized error without raw CLI hints when toggling fails', async () => {
+    mocks.taskList.mockResolvedValue([
+      task({ id: 'b', name: '行业简报 · 新能源', status: 'stopped' }),
+    ]);
+    mocks.taskRerun.mockRejectedValueOnce(
+      new Error(
+        "task is in state 'stopped'; inspect it before choosing 'agenteam task start 30ad2253-8218-4781-b0cb-4a7a234bf5d8' or 'agenteam task rerun 30ad2253-8218-4781-b0cb-4a7a234bf5d8'",
+      ),
+    );
+    render(<IndustryBriefTopicsSection />);
+    const toggleSwitch = await screen.findByRole('switch');
+    fireEvent.click(toggleSwitch);
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledTimes(1));
+    const shown = String(mocks.toastError.mock.calls[0][0]);
+    expect(shown).not.toContain('agenteam task');
+    expect(shown).not.toContain('30ad2253-8218-4781-b0cb-4a7a234bf5d8');
   });
 
   it('deletes only after confirmation', async () => {

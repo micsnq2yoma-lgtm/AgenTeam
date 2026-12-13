@@ -9,11 +9,13 @@ function source(relativePath: string): string {
 }
 
 describe('Task Center layout contract', () => {
-  it('renders the task list panel in a full-width single-column layout without the thought column', () => {
+  it('renders the independent automation task card wall in a full-width layout without the thought column', () => {
     const taskCenter = source('src/renderer/pages/TaskCenter.tsx');
 
-    expect(taskCenter).toContain('flex min-w-0 flex-1 flex-col overflow-hidden');
-    expect(taskCenter).toContain('<TaskListPanel');
+    expect(taskCenter).toContain('data-automation-task-wall');
+    expect(taskCenter).toContain('<AutomationTaskCard');
+    expect(taskCenter).toContain('<AutomationTaskChatModal');
+    expect(taskCenter).toContain('<CreateAutomationTaskModal');
     expect(taskCenter).not.toContain('ThoughtPanel');
     expect(taskCenter).not.toContain('RecordingSourceDialog');
     expect(taskCenter).not.toContain('w-[480px]');
