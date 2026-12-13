@@ -61,9 +61,12 @@ import {
   formatAutomationScheduleLabel,
   GLOBAL_DEFAULT_MODEL_VALUE,
   isIndependentAutomationTask,
+  isVisibleInAutomationTaskCenter,
   parseTaskScheduleForEditor,
   resolveAutomationModelOptions,
+  resolveAutomationTaskSource,
   resolveAutomationTaskStatusBucket,
+  resolveTaskNavigationSessionId,
   updateAutomationTaskModel,
 } from './automationTaskAgentService';
 
@@ -457,5 +460,274 @@ describe('automationTaskAgentService', () => {
       removeProject,
     });
     expect(removeProject).not.toHaveBeenCalled();
+  });
+
+  it('includes team scheduled/recurring/active tasks in Automation Task Center while filtering historical one-shot noise', () => {
+    const projects = [
+      makeProject({ id: 'proj-auto-1', automationTaskAgent: true, hidden: true }),
+      makeProject({
+        id: 'team-steward',
+        name: 'steward',
+        displayName: '管家团队',
+        path: '/work/steward',
+        automationTaskAgent: undefined,
+        hidden: false,
+      }),
+    ];
+
+    const independent = makeTask({ id: 't-auto', workspaceId: 'proj-auto-1' });
+    const teamRecurring = makeTask({
+      id: 't-team-recurring',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      status: 'todo',
+    });
+    const teamScheduledStopped = makeTask({
+      id: 't-team-scheduled',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'scheduled',
+      cronExpression: undefined,
+      dispatchAt: Date.parse('2026-12-20T09:00:00Z'),
+      status: 'stopped',
+    });
+    const teamRunningOnce = makeTask({
+      id: 't-team-running-once',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'once',
+      cronExpression: undefined,
+      status: 'running',
+    });
+    const teamDetector = makeTask({
+      id: 't-team-detector',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'once',
+      cronExpression: undefined,
+      status: 'todo',
+      trigger: {
+        source: { type: 'time' },
+        detector: { type: 'command', command: { executable: 'node', args: ['check.mjs'] } },
+      },
+    });
+    const teamDoneOnceNoise = makeTask({
+      id: 't-team-done-once',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'once',
+      cronExpression: undefined,
+      intervalMinutes: undefined,
+      dispatchAt: undefined,
+      status: 'done',
+    });
+    const teamArchivedRecurring = makeTask({
+      id: 't-team-archived',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      status: 'archived',
+    });
+    const teamDoneRecurringWithMaxExec = makeTask({
+      id: 't-team-ci-watch-done',
+      name: 'Watch AgenTeam 0.7.9 Windows release CI',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: undefined,
+      intervalMinutes: 5,
+      endConditions: { aiCanExit: false, maxExecutions: 1 },
+      executionCount: 1,
+      status: 'done',
+    });
+    const teamDoneRecurringNoMax = makeTask({
+      id: 't-team-recurring-done-no-max',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: '0 9 * * *',
+      status: 'done',
+    });
+    const teamExhaustedStoppedRecurring = makeTask({
+      id: 't-team-ci-watch-exhausted-stopped',
+      name: '盯守 PR #19 CI 终态',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: undefined,
+      intervalMinutes: 5,
+      endConditions: { aiCanExit: false, maxExecutions: 1 },
+      executionCount: 1,
+      status: 'stopped',
+    });
+    const teamUserPausedRecurring = makeTask({
+      id: 't-team-user-paused-brief',
+      name: '行业简报 · 智能体与具身智能',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: '0 8 * * *',
+      status: 'stopped',
+      statusHistory: [
+        {
+          from: 'todo',
+          to: 'stopped',
+          at: 3000,
+          actor: 'user',
+          source: 'ui',
+          message: 'Paused by user',
+        },
+      ],
+    });
+    const teamAgentCliStoppedWatch = makeTask({
+      id: 't-team-agent-cli-stopped-watch',
+      name: 'CI 盯守（CLI 取消）',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: undefined,
+      intervalMinutes: 5,
+      endConditions: { aiCanExit: false, maxExecutions: 1 },
+      executionCount: 0,
+      status: 'stopped',
+      statusHistory: [
+        {
+          from: 'running',
+          to: 'stopped',
+          at: 3000,
+          actor: 'agent',
+          source: 'cli',
+          message: 'Stopped via admin CLI',
+        },
+      ],
+    });
+    const teamExhaustedBlockedWatch = makeTask({
+      id: 't-team-exhausted-blocked-watch',
+      name: '已耗尽次数的阻塞盯守任务',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: undefined,
+      intervalMinutes: 5,
+      endConditions: { aiCanExit: false, maxExecutions: 1 },
+      executionCount: 1,
+      status: 'blocked',
+    });
+    const teamActiveRenewal = makeTask({
+      id: 't-team-renewal-reminder',
+      name: '订阅续费提醒',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      executionMode: 'recurring',
+      cronExpression: '0 9 1 * *',
+      status: 'running',
+    });
+    const managedJob = makeTask({
+      id: 't-managed',
+      workspaceId: 'team-steward',
+      workspacePath: '/work/steward',
+      managedKind: 'memory_gardener',
+    });
+
+    expect(isVisibleInAutomationTaskCenter(independent, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamRecurring, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamScheduledStopped, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamRunningOnce, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamDetector, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamUserPausedRecurring, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamActiveRenewal, projects)).toBe(true);
+    expect(isVisibleInAutomationTaskCenter(teamDoneOnceNoise, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamDoneRecurringWithMaxExec, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamDoneRecurringNoMax, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamExhaustedStoppedRecurring, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamAgentCliStoppedWatch, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamExhaustedBlockedWatch, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(teamArchivedRecurring, projects)).toBe(false);
+    expect(isVisibleInAutomationTaskCenter(managedJob, projects)).toBe(false);
+  });
+
+  it('resolves source attribution for independent, known team, and missing-project fallback safely', () => {
+    const projects = [
+      makeProject({ id: 'proj-auto-1', automationTaskAgent: true, hidden: true }),
+      makeProject({
+        id: 'team-steward',
+        name: 'steward',
+        displayName: '管家团队',
+        path: '/work/steward',
+        automationTaskAgent: undefined,
+        hidden: false,
+      }),
+    ];
+
+    const sourceLabels = {
+      independentLabel: '独立智能体',
+      fallbackTeamLabel: '未知团队',
+    };
+
+    const autoSource = resolveAutomationTaskSource(
+      makeTask({ workspaceId: 'proj-auto-1' }),
+      projects,
+      sourceLabels,
+    );
+    expect(autoSource.kind).toBe('independent');
+    expect(autoSource.key).toBe('independent');
+    expect(autoSource.label).toBe('独立智能体');
+
+    const teamSource = resolveAutomationTaskSource(
+      makeTask({ workspaceId: 'team-steward', workspacePath: '/work/steward' }),
+      projects,
+      sourceLabels,
+    );
+    expect(teamSource.kind).toBe('team');
+    expect(teamSource.key).toBe('team:team-steward');
+    expect(teamSource.label).toBe('管家团队');
+
+    const orphanedSource = resolveAutomationTaskSource(
+      makeTask({ workspaceId: 'deleted-team-id', workspacePath: '/work/archived-team' }),
+      projects,
+      sourceLabels,
+    );
+    expect(orphanedSource.kind).toBe('team');
+    expect(orphanedSource.key).toBe('team:deleted-team-id');
+    expect(orphanedSource.label).toBe('archived-team');
+
+    const emptyPathSource = resolveAutomationTaskSource(
+      makeTask({ workspaceId: '', workspacePath: '' }),
+      projects,
+      sourceLabels,
+    );
+    expect(emptyPathSource.kind).toBe('team');
+    expect(emptyPathSource.key).toBe('team:unknown');
+    expect(emptyPathSource.label).toBe('未知团队');
+
+    expect(
+      resolveTaskNavigationSessionId({
+        lastExecution: { at: 1000, trigger: 'scheduled', success: true, durationMs: 10, sessionId: 'sess-active' },
+        preselectedSessionId: 'sess-pre',
+        sessionIds: ['sess-1', 'sess-2'],
+      }),
+    ).toBe('sess-active');
+    expect(
+      resolveTaskNavigationSessionId({
+        lastExecution: undefined,
+        preselectedSessionId: 'sess-pre',
+        sessionIds: ['sess-1', 'sess-2'],
+      }),
+    ).toBe('sess-2');
+    expect(
+      resolveTaskNavigationSessionId({
+        lastExecution: undefined,
+        preselectedSessionId: 'sess-pre',
+        sessionIds: [],
+      }),
+    ).toBe('sess-pre');
+    expect(
+      resolveTaskNavigationSessionId({
+        lastExecution: undefined,
+        preselectedSessionId: undefined,
+        sessionIds: [],
+      }),
+    ).toBeNull();
   });
 });

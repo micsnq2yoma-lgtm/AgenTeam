@@ -46,10 +46,20 @@ import { workspacePathsEqual } from '../../../shared/workspacePath';
 
 export const GLOBAL_DEFAULT_MODEL_VALUE = '__global_default__';
 export const AUTOMATION_TASK_AGENT_TAG = 'automation-agent';
+export const AUTOMATION_SOURCE_ALL = 'all';
+export const AUTOMATION_SOURCE_INDEPENDENT = 'independent';
 
 export type AutomationScheduleKind = 'daily' | 'interval' | 'condition' | 'once';
 export type AutomationStatusFilter = 'all' | 'running' | 'scheduled' | 'paused';
 export type AutomationStatusBucket = 'running' | 'scheduled' | 'paused';
+export type AutomationTaskSourceKind = 'independent' | 'team';
+
+export interface AutomationTaskSource {
+  kind: AutomationTaskSourceKind;
+  key: string;
+  label: string;
+  project?: Project;
+}
 
 export interface AutomationModelOption {
   value: string;
@@ -89,6 +99,20 @@ export interface CreateIndependentAutomationTaskDeps {
   createWorkspaceDir?: (slug: string) => Promise<string>;
 }
 
+export function findTaskOwnerProject(
+  task: Pick<Task, 'workspaceId' | 'workspacePath'>,
+  projects: readonly Project[],
+): Project | undefined {
+  if (task.workspaceId) {
+    const byId = projects.find((project) => project.id === task.workspaceId);
+    if (byId) return byId;
+  }
+  if (task.workspacePath) {
+    return projects.find((project) => workspacePathsEqual(project.path, task.workspacePath));
+  }
+  return undefined;
+}
+
 export function findAutomationTaskProject(
   task: Pick<Task, 'workspaceId' | 'workspacePath'>,
   projects: readonly Project[],
@@ -110,6 +134,120 @@ export function isIndependentAutomationTask(
   return Boolean(findAutomationTaskProject(task, projects));
 }
 
+function hasScheduledOrMonitoringTrigger(task: Task): boolean {
+  if (
+    task.executionMode === 'recurring'
+    || task.executionMode === 'scheduled'
+    || task.executionMode === 'loop'
+  ) {
+    return true;
+  }
+  if (typeof task.cronExpression === 'string' && task.cronExpression.trim().length > 0) {
+    return true;
+  }
+  if (typeof task.intervalMinutes === 'number' && task.intervalMinutes > 0) {
+    return true;
+  }
+  if (typeof task.dispatchAt === 'number' && Number.isFinite(task.dispatchAt) && task.dispatchAt > 0) {
+    return true;
+  }
+  if (task.trigger?.detector?.type === 'command') {
+    return true;
+  }
+  return false;
+}
+
+function isActivelyRunningTask(task: Task): boolean {
+  return (
+    task.status === 'running'
+    || task.status === 'verifying'
+    || task.executionState === 'running'
+    || task.executionState === 'checking'
+  );
+}
+
+/**
+ * Determines whether a task should appear in the global Automation Task Center.
+ * - Independent automation task agents keep full visibility.
+ * - Team workspace tasks appear if they are currently active/running OR are
+ *   recurring/scheduled/monitoring tasks that have not reached a terminal state
+ *   (`done`, `archived`, or `stopped` after exhausting `endConditions.maxExecutions`),
+ *   filtering out historical completed/exhausted internal team tasks so they don't
+ *   flood the card wall.
+ */
+export function isVisibleInAutomationTaskCenter(
+  task: Task,
+  projects: readonly Project[],
+): boolean {
+  if (task.deleted) return false;
+  if (isManagedScheduledJob(task)) return false;
+  if (isIndependentAutomationTask(task, projects)) return true;
+  if (isActivelyRunningTask(task)) return true;
+  if (task.status === 'archived' || task.status === 'done') return false;
+  const maxExecutions = task.endConditions?.maxExecutions;
+  const exhausted =
+    maxExecutions != null && (task.executionCount ?? 0) >= maxExecutions;
+  if ((task.status === 'stopped' || task.status === 'blocked') && exhausted) {
+    return false;
+  }
+  const lastTransition = task.statusHistory?.at(-1);
+  if (
+    task.status === 'stopped'
+    && lastTransition
+    && lastTransition.actor !== 'user'
+  ) {
+    return false;
+  }
+  return hasScheduledOrMonitoringTrigger(task);
+}
+
+function extractWorkspaceBasename(workspacePath?: string): string | null {
+  if (!workspacePath) return null;
+  const trimmed = workspacePath.trim().replace(/[\\/]+$/, '');
+  if (!trimmed) return null;
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : null;
+}
+
+export function resolveAutomationTaskSource(
+  task: Task,
+  projects: readonly Project[],
+  labels: {
+    independentLabel: string;
+    fallbackTeamLabel: string;
+  },
+): AutomationTaskSource {
+  const { independentLabel, fallbackTeamLabel } = labels;
+  const autoProject = findAutomationTaskProject(task, projects);
+  if (autoProject) {
+    return {
+      kind: 'independent',
+      key: AUTOMATION_SOURCE_INDEPENDENT,
+      label: independentLabel,
+      project: autoProject,
+    };
+  }
+  const teamProject = findTaskOwnerProject(task, projects);
+  const label =
+    teamProject?.displayName?.trim()
+    || teamProject?.name?.trim()
+    || extractWorkspaceBasename(task.workspacePath)
+    || fallbackTeamLabel;
+  const key = teamProject
+    ? `team:${teamProject.id}`
+    : task.workspaceId?.trim()
+      ? `team:${task.workspaceId.trim()}`
+      : task.workspacePath?.trim()
+        ? `team:path:${task.workspacePath.trim().toLowerCase()}`
+        : 'team:unknown';
+  return {
+    kind: 'team',
+    key,
+    label,
+    project: teamProject,
+  };
+}
+
 export function resolveAutomationTaskSessionId(
   task: Pick<Task, 'preselectedSessionId' | 'sessionIds'>,
 ): string | null {
@@ -117,6 +255,23 @@ export function resolveAutomationTaskSessionId(
   if (preselected) return preselected;
   const first = task.sessionIds?.find((id) => typeof id === 'string' && id.trim().length > 0);
   return first?.trim() ?? null;
+}
+
+export function resolveTaskNavigationSessionId(
+  task: Pick<Task, 'lastExecution' | 'preselectedSessionId' | 'sessionIds'>,
+): string | null {
+  const lastExecSession = task.lastExecution?.sessionId?.trim();
+  if (lastExecSession) return lastExecSession;
+  if (Array.isArray(task.sessionIds)) {
+    for (let i = task.sessionIds.length - 1; i >= 0; i -= 1) {
+      const candidate = task.sessionIds[i];
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate.trim();
+      }
+    }
+  }
+  const preselected = task.preselectedSessionId?.trim();
+  return preselected || null;
 }
 
 export function resolveAutomationTaskStatusBucket(
