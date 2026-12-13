@@ -426,4 +426,32 @@ describe('MeetingView', () => {
     );
     expect(screen.queryByTestId('meeting-error-banner')).toBeNull();
   });
+
+  it('renders static emperor plaque (YOU) and clickable eunuch plaque (公公 (会议助理)) in the court stage', () => {
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+
+    const emperorPlaque = screen.getByTestId('court-plaque-emperor');
+    expect(emperorPlaque).toHaveTextContent('YOU');
+    expect(emperorPlaque.tagName).toBe('DIV');
+    expect(emperorPlaque).toHaveClass('meeting-court-plaque', 'meeting-court-plaque--static');
+
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    fireEvent.click(emperorPlaque);
+    expect(input.value).toBe('');
+
+    const eunuchPlaque = screen.getByTestId('court-plaque-eunuch');
+    expect(eunuchPlaque).toHaveTextContent('公公 (会议助理)');
+    expect(eunuchPlaque.tagName).toBe('BUTTON');
+    expect(eunuchPlaque).toHaveClass('meeting-court-plaque');
+
+    fireEvent.click(eunuchPlaque);
+    expect(input.value).toContain('@公公（会议助理）');
+  });
 });

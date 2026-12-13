@@ -128,21 +128,29 @@ function drawSpeechBubble(
   }
 }
 
-interface MinisterPlaqueProps {
-  minister: CourtMinisterLayout;
+interface CourtPlaqueProps {
+  label: string;
+  cx: number;
+  topY: number;
   sw: number;
   sh: number;
-  hasMentionableMembers: boolean;
-  onSelect: (team: MeetingTeamDirectoryEntry) => void;
+  testId: string;
+  title?: string;
+  ariaLabel?: string;
+  onClick?: () => void;
 }
 
-const MinisterPlaque = memo(function MinisterPlaque({
-  minister,
+const CourtPlaque = memo(function CourtPlaque({
+  label,
+  cx,
+  topY,
   sw,
   sh,
-  hasMentionableMembers,
-  onSelect,
-}: MinisterPlaqueProps) {
+  testId,
+  title,
+  ariaLabel,
+  onClick,
+}: CourtPlaqueProps) {
   const vpRef = useRef<HTMLSpanElement | null>(null);
   const trackRef = useRef<HTMLSpanElement | null>(null);
   const [marquee, setMarquee] = useState<{ overflowing: boolean; shift: string; dur: string }>({
@@ -181,35 +189,50 @@ const MinisterPlaque = memo(function MinisterPlaque({
       window.removeEventListener('resize', measure);
       ro?.disconnect();
     };
-  }, [minister.team.name]);
+  }, [label]);
 
-  const leftPct = `${(((minister.x + minister.w / 2) / sw) * 100).toFixed(3)}%`;
-  const topPct = `${(((minister.y + minister.h + 2) / sh) * 100).toFixed(3)}%`;
+  const leftPct = `${((cx / sw) * 100).toFixed(3)}%`;
+  const topPct = `${((topY / sh) * 100).toFixed(3)}%`;
+  const style = {
+    left: leftPct,
+    top: topPct,
+    ['--marquee-shift' as string]: marquee.shift,
+    ['--marquee-dur' as string]: marquee.dur,
+  };
+
+  const inner = (
+    <span ref={vpRef} className="meeting-court-plaque-vp">
+      <span ref={trackRef} className="meeting-court-plaque-track">
+        {label}
+      </span>
+    </span>
+  );
+
+  if (!onClick) {
+    return (
+      <div
+        title={title}
+        aria-label={ariaLabel ?? label}
+        data-testid={testId}
+        className={`meeting-court-plaque meeting-court-plaque--static${marquee.overflowing ? ' is-overflowing' : ''}`}
+        style={style}
+      >
+        {inner}
+      </div>
+    );
+  }
 
   return (
     <button
       type="button"
-      onClick={() => onSelect(minister.team)}
-      title={
-        hasMentionableMembers
-          ? `${minister.team.name}（点击 @ 负责人）`
-          : `${minister.team.name}（暂无可 @ 成员）`
-      }
-      aria-label={`@${minister.team.name}`}
-      data-testid={`court-plaque-${minister.team.agentId}`}
+      onClick={onClick}
+      title={title}
+      aria-label={ariaLabel ?? label}
+      data-testid={testId}
       className={`meeting-court-plaque${marquee.overflowing ? ' is-overflowing' : ''}`}
-      style={{
-        left: leftPct,
-        top: topPct,
-        ['--marquee-shift' as string]: marquee.shift,
-        ['--marquee-dur' as string]: marquee.dur,
-      }}
+      style={style}
     >
-      <span ref={vpRef} className="meeting-court-plaque-vp">
-        <span ref={trackRef} className="meeting-court-plaque-track">
-          {minister.team.name}
-        </span>
-      </span>
+      {inner}
     </button>
   );
 });
@@ -426,18 +449,49 @@ export const CourtMeetingStage = memo(function CourtMeetingStage({
             data-testid="court-stage-canvas"
           />
           <div className="meeting-stage-plaque-layer" data-testid="court-plaque-layer">
-            {layout.ministers.map((minister) => (
-              <MinisterPlaque
-                key={minister.team.agentId}
-                minister={minister}
-                sw={layout.sw}
-                sh={layout.sh}
-                hasMentionableMembers={
-                  !mentionableTeamIds || mentionableTeamIds.has(minister.team.agentId)
-                }
-                onSelect={onSelectMinister}
-              />
-            ))}
+            <CourtPlaque
+              label="YOU"
+              cx={layout.emperor.x + layout.emperor.w / 2}
+              topY={layout.emperor.y + layout.emperor.h + 2}
+              sw={layout.sw}
+              sh={layout.sh}
+              testId="court-plaque-emperor"
+              title="YOU"
+              ariaLabel="YOU"
+            />
+            <CourtPlaque
+              label="公公 (会议助理)"
+              cx={layout.eunuch.x + layout.eunuch.w / 2}
+              topY={layout.eunuch.y + layout.eunuch.h + 2}
+              sw={layout.sw}
+              sh={layout.sh}
+              testId="court-plaque-eunuch"
+              title="公公 (会议助理)（点击 @ 会议助理）"
+              ariaLabel="@公公（会议助理）"
+              onClick={onSelectEunuch}
+            />
+            {layout.ministers.map((minister) => {
+              const hasMentionableMembers =
+                !mentionableTeamIds || mentionableTeamIds.has(minister.team.agentId);
+              return (
+                <CourtPlaque
+                  key={minister.team.agentId}
+                  label={minister.team.name}
+                  cx={minister.x + minister.w / 2}
+                  topY={minister.y + minister.h + 2}
+                  sw={layout.sw}
+                  sh={layout.sh}
+                  testId={`court-plaque-${minister.team.agentId}`}
+                  title={
+                    hasMentionableMembers
+                      ? `${minister.team.name}（点击 @ 负责人）`
+                      : `${minister.team.name}（暂无可 @ 成员）`
+                  }
+                  ariaLabel={`@${minister.team.name}`}
+                  onClick={() => onSelectMinister(minister.team)}
+                />
+              );
+            })}
           </div>
         </div>
       </section>
