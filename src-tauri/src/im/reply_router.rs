@@ -67,7 +67,7 @@ pub fn split_context_banner(text: &str) -> Option<(&str, &str)> {
 }
 
 fn is_no_reply_text(text: &str) -> bool {
-    matches!(text.trim(), "NO_REPLY" | "<NO_REPLY>")
+    super::session_delivery::is_silent_assistant_reply_text(text)
 }
 
 fn is_silent_or_empty_reply_text(text: &str) -> bool {

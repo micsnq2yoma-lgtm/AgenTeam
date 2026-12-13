@@ -81,8 +81,14 @@ fn get_sidecar_state() -> Option<&'static crate::sidecar::ManagedSidecarManager>
     SIDECAR_STATE.get()
 }
 
-fn egress_restricted_response() -> Option<Response> {
-    if crate::egress_shell::restarting() || !crate::egress_restriction::is_allowed() {
+async fn egress_restricted_response() -> Option<Response> {
+    if crate::egress_shell::restarting()
+        || crate::egress_restriction::admit_async(
+            crate::egress_restriction::ADMISSION_HOLD_TIMEOUT,
+        )
+        .await
+        .is_err()
+    {
         return Some(
             (
                 StatusCode::FORBIDDEN,
@@ -100,7 +106,7 @@ fn egress_restricted_response() -> Option<Response> {
 
 async fn require_internal_cli_request(request: Request, next: Next) -> Response {
     if crate::external_cli::internal_request_is_valid(request.headers()) {
-        if let Some(blocked) = egress_restricted_response() {
+        if let Some(blocked) = egress_restricted_response().await {
             return blocked;
         }
         return next.run(request).await;
@@ -117,7 +123,7 @@ async fn require_internal_cli_request(request: Request, next: Next) -> Response 
 }
 
 async fn require_egress_allowed(request: Request, next: Next) -> Response {
-    if let Some(blocked) = egress_restricted_response() {
+    if let Some(blocked) = egress_restricted_response().await {
         return blocked;
     }
     next.run(request).await
@@ -233,7 +239,12 @@ async fn model_egress_admission(Query(query): Query<ModelEgressAdmissionQuery>) 
         Some(ms) => {
             crate::egress_restriction::fresh_exit_ip(std::time::Duration::from_millis(ms.min(60_000))).await
         }
-        None => crate::egress_restriction::required_exit_ip(),
+        None => {
+            crate::egress_restriction::admit_async(
+                crate::egress_restriction::ADMISSION_HOLD_TIMEOUT,
+            )
+            .await
+        }
     };
     match verdict {
         Ok(Some(expected_ip)) => Json(serde_json::json!({"ok": true, "expectedIp": expected_ip})),
@@ -6040,6 +6051,16 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
     //     (confirmed by dogfood: the user said the user-mirror bubble was
     //     correct, only the assistant-mirror needed CardKit treatment).
     let body = req.text.unwrap_or_default();
+    let has_images = req.images.as_ref().is_some_and(|imgs| !imgs.is_empty());
+    if should_skip_silent_assistant_mirror(&req.role, &body, has_images) {
+        return Json(serde_json::json!({
+            "mirrored": false,
+            "skipped": true,
+            "reason": "silent_reply_suppressed",
+            "channelId": channel_id,
+            "platform": platform_label,
+        }));
+    }
     let receipt_message_id = req
         .message_id
         .as_deref()
@@ -6314,6 +6335,10 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
 /// `context_token` quota is preserved for assistant replies and notifications.
 fn should_skip_desktop_user_mirror(is_weixin: bool, role: &str) -> bool {
     is_weixin && role == "user"
+}
+
+fn should_skip_silent_assistant_mirror(role: &str, text: &str, has_images: bool) -> bool {
+    role == "assistant" && !has_images && im::session_delivery::is_silent_assistant_reply_text(text)
 }
 
 /// Standalone base64 decoder — keeps mirror handler dependency-free of any
@@ -7603,6 +7628,35 @@ mod tests {
             false,
         )
         .is_some());
+    }
+
+    #[test]
+    fn silent_assistant_mirror_is_skipped_before_receipt_or_send() {
+        assert!(should_skip_silent_assistant_mirror(
+            "assistant",
+            "<NO_REPLY>",
+            false
+        ));
+        assert!(should_skip_silent_assistant_mirror(
+            "assistant",
+            "  NO_REPLY\n",
+            false
+        ));
+        assert!(!should_skip_silent_assistant_mirror(
+            "assistant",
+            "<NO_REPLY>",
+            true
+        ));
+        assert!(!should_skip_silent_assistant_mirror(
+            "user",
+            "<NO_REPLY>",
+            false
+        ));
+        assert!(!should_skip_silent_assistant_mirror(
+            "assistant",
+            "不要显示 <NO_REPLY>",
+            false
+        ));
     }
 
 }

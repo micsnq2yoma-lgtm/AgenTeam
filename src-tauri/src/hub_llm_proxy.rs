@@ -14,7 +14,7 @@
 //!
 //! The Hub bearer lives only in this process for the duration of the forward.
 
-use std::sync::OnceLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
@@ -99,25 +99,60 @@ fn hub_error_response(error: &HubAccountError) -> Response {
     }
 }
 
-/// One shared client: Hub traffic follows the user's general proxy, keeps a
-/// 10 s connect budget and a 90 s idle budget, and has **no total timeout** so
-/// long reasoning streams can finish.
-fn gateway_client() -> Result<&'static reqwest::Client, String> {
-    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            #[allow(clippy::disallowed_methods)]
-            // External host (not a local Sidecar): the localhost builder rule
-            // does not apply; this follows the user's general proxy settings.
-            let builder = reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(10))
-                .read_timeout(Duration::from_secs(90))
-                .tcp_nodelay(true)
-                .redirect(reqwest::redirect::Policy::none());
-            crate::proxy_config::build_client_with_proxy(builder)
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+static GATEWAY_CLIENT: LazyLock<Mutex<Option<(String, reqwest::Client)>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+fn resolve_cached_client<T: Clone>(
+    cache: &Mutex<Option<(String, T)>>,
+    fingerprint: &str,
+    build: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, cached_val)) = guard.as_ref().filter(|(fp, _)| fp == fingerprint) {
+        return Ok(cached_val.clone());
+    }
+    let built = build()?;
+    *guard = Some((fingerprint.to_string(), built.clone()));
+    Ok(built)
+}
+
+/// Dynamic proxy-aware client: Hub traffic follows the user's current general
+/// proxy configuration and automatically rebuilds whenever `proxySettings`
+/// changes, keeping a 10 s connect budget, a 90 s read budget, and **no total
+/// timeout** so long reasoning streams can finish.
+fn gateway_client() -> Result<reqwest::Client, String> {
+    let fingerprint = crate::proxy_config::general_proxy_config_fingerprint()?;
+    resolve_cached_client(&GATEWAY_CLIENT, &fingerprint, || {
+        #[allow(clippy::disallowed_methods)]
+        // External host (not a local Sidecar): the localhost builder rule
+        // does not apply; this follows the user's general proxy settings.
+        let builder = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(90))
+            .tcp_nodelay(true)
+            .redirect(reqwest::redirect::Policy::none());
+        crate::proxy_config::build_client_with_proxy(builder)
+    })
+}
+
+fn check_egress_admission_result(verdict: Result<Option<std::net::IpAddr>, String>) -> Result<(), Response> {
+    match verdict {
+        Ok(_) => Ok(()),
+        Err(_) => Err(anthropic_error(
+            StatusCode::FORBIDDEN,
+            "egress_restricted",
+            crate::proxy_config::MODEL_EGRESS_LOCKED,
+        )),
+    }
+}
+
+async fn admit_hub_llm_egress() -> Result<(), Response> {
+    let verdict =
+        crate::egress_restriction::admit_async(crate::egress_restriction::ADMISSION_HOLD_TIMEOUT)
+            .await;
+    check_egress_admission_result(verdict)
 }
 
 struct ForwardRequest<'a> {
@@ -134,6 +169,7 @@ async fn forward(
     token: &str,
     request: ForwardRequest<'_>,
 ) -> Result<reqwest::Response, Response> {
+    admit_hub_llm_egress().await?;
     let client = gateway_client().map_err(|message| {
         crate::ulog_warn!("[hub-llm-proxy] gateway client unavailable: {}", message);
         anthropic_error(
@@ -344,5 +380,48 @@ mod tests {
         assert!(!slug_is_safe("../etc"));
         assert!(!slug_is_safe("org/other"));
         assert!(!slug_is_safe(""));
+    }
+
+    #[test]
+    fn gateway_client_rebuilds_when_proxy_fingerprint_changes() {
+        let cache: Mutex<Option<(String, usize)>> = Mutex::new(None);
+        let mut builds = 0usize;
+
+        let c1 = resolve_cached_client(&cache, "inherited", || {
+            builds += 1;
+            Ok(builds)
+        })
+        .unwrap();
+        let c2 = resolve_cached_client(&cache, "inherited", || {
+            builds += 1;
+            Ok(builds)
+        })
+        .unwrap();
+        assert_eq!(c1, 1);
+        assert_eq!(c2, 1);
+
+        // Changing proxy configuration must rebuild instead of serving a stale client.
+        let c3 = resolve_cached_client(&cache, "agenteam:http://127.0.0.1:7890", || {
+            builds += 1;
+            Ok(builds)
+        })
+        .unwrap();
+        assert_eq!(c3, 2);
+
+        let c4 = resolve_cached_client(&cache, "agenteam:socks5://127.0.0.1:1080", || {
+            builds += 1;
+            Ok(builds)
+        })
+        .unwrap();
+        assert_eq!(c4, 3);
+    }
+
+    #[test]
+    fn egress_admission_rejection_returns_403_egress_restricted() {
+        assert!(check_egress_admission_result(Ok(None)).is_ok());
+        assert!(check_egress_admission_result(Ok(Some("1.1.1.1".parse().unwrap()))).is_ok());
+        let resp = check_egress_admission_result(Err("egress_restriction_locked".into()))
+            .expect_err("locked egress must refuse hub llm forwarding");
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 }

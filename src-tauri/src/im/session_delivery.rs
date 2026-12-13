@@ -440,8 +440,12 @@ pub(crate) async fn push_assistant_text(
     })
 }
 
-fn should_suppress_silent_reply(source_type: &ImSourceType, text: &str) -> bool {
-    matches!(source_type, ImSourceType::Group) && matches!(text.trim(), "<NO_REPLY>" | "NO_REPLY")
+pub(crate) fn is_silent_assistant_reply_text(text: &str) -> bool {
+    matches!(text.trim(), "<NO_REPLY>" | "NO_REPLY")
+}
+
+fn should_suppress_silent_reply(_source_type: &ImSourceType, text: &str) -> bool {
+    is_silent_assistant_reply_text(text)
 }
 
 #[cfg(test)]
@@ -449,19 +453,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn group_silent_reply_is_not_delivered() {
-        assert!(should_suppress_silent_reply(
-            &ImSourceType::Group,
-            " <NO_REPLY> "
-        ));
-        assert!(!should_suppress_silent_reply(
-            &ImSourceType::Private,
-            "<NO_REPLY>"
-        ));
-        assert!(!should_suppress_silent_reply(
-            &ImSourceType::Group,
-            "Progress update"
-        ));
+    fn silent_reply_is_not_delivered_in_group_or_private_chats() {
+        for source_type in [&ImSourceType::Group, &ImSourceType::Private] {
+            assert!(should_suppress_silent_reply(source_type, " <NO_REPLY> "));
+            assert!(should_suppress_silent_reply(source_type, "NO_REPLY"));
+            assert!(!should_suppress_silent_reply(
+                source_type,
+                "Progress update"
+            ));
+            assert!(!should_suppress_silent_reply(
+                source_type,
+                "不要显示 <NO_REPLY>"
+            ));
+        }
     }
 
     #[test]

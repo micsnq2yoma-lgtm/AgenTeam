@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
@@ -15,6 +16,7 @@ vi.mock('@/utils/tauriListen', () => ({
 const disabled = { enabled: false, expectedIp: '', observedIp: null, state: 'disabled' };
 const mismatched = { enabled: true, expectedIp: '203.0.113.9', observedIp: '198.51.100.7', state: 'mismatch' };
 const matched = { ...mismatched, observedIp: mismatched.expectedIp, state: 'matched' };
+const suspect = { ...matched, state: 'suspect' };
 
 beforeEach(async () => {
   native.invoke.mockReset();
@@ -115,5 +117,54 @@ describe('egress restriction window admission', () => {
     await act(async () => native.changed?.());
     await screen.findByText('Workspace');
     expect(screen.getAllByText(hintText)).toHaveLength(1);
+  });
+
+  it('keeps business content mounted without losing drafts during suspect recheck and locks on mismatch', async () => {
+    let mounts = 0;
+    function DraftEditor() {
+      const [draft, setDraft] = useState('');
+      useEffect(() => {
+        mounts += 1;
+      }, []);
+      return (
+        <input
+          aria-label="Draft composer"
+          value={draft}
+          onChange={event => setDraft(event.target.value)}
+        />
+      );
+    }
+
+    let status: typeof matched | typeof suspect | typeof mismatched = matched;
+    native.invoke.mockImplementation(async () => status);
+    render(<EgressRestrictionGate><DraftEditor /></EgressRestrictionGate>);
+
+    const editor = await screen.findByLabelText('Draft composer');
+    fireEvent.change(editor, { target: { value: 'unsent draft text' } });
+    expect(mounts).toBe(1);
+
+    status = suspect;
+    await act(async () => native.changed?.());
+    expect(screen.getByRole('status').textContent).toContain('Rechecking public IP');
+    expect(screen.getByLabelText('Draft composer')).toHaveProperty('value', 'unsent draft text');
+    expect(mounts).toBe(1);
+
+    status = matched;
+    await act(async () => native.changed?.());
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByLabelText('Draft composer')).toHaveProperty('value', 'unsent draft text');
+    expect(mounts).toBe(1);
+
+    status = mismatched;
+    await act(async () => native.changed?.());
+    expect(screen.queryByLabelText('Draft composer')).toBeNull();
+    await screen.findByRole('heading', { name: 'AgenTeam is locked' });
+  });
+
+  it('does not mount business content in recovery-only mode during suspect state', async () => {
+    native.invoke.mockResolvedValue(suspect);
+    render(<EgressRestrictionGate recoveryOnly>Workspace</EgressRestrictionGate>);
+    await screen.findByRole('heading', { name: 'AgenTeam is locked' });
+    expect(screen.queryByText('Workspace')).toBeNull();
   });
 });

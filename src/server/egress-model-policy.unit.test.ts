@@ -75,9 +75,23 @@ describe('model egress admission', () => {
     }
     managementApi.mockResolvedValueOnce({ ok: true, expectedIp: ip });
     await expect(verifyNativeModelAdmission(ip, controller.signal)).resolves.toBeUndefined();
+    expect(managementApi).toHaveBeenLastCalledWith(
+      '/api/model-egress/admission',
+      'GET',
+      undefined,
+      { timeoutMs: 8_000, parentSignal: controller.signal },
+    );
+    managementApi.mockResolvedValueOnce({ ok: true, expectedIp: ip });
+    await expect(verifyNativeModelAdmission(ip, controller.signal, 3_000)).resolves.toBeUndefined();
+    expect(managementApi).toHaveBeenLastCalledWith(
+      '/api/model-egress/admission?maxAgeMs=3000',
+      'GET',
+      undefined,
+      { timeoutMs: 10_000, parentSignal: controller.signal },
+    );
     controller.abort();
     await expect(verifyNativeModelAdmission(ip, controller.signal)).rejects.toThrow();
-    expect(managementApi).toHaveBeenCalledTimes(4);
+    expect(managementApi).toHaveBeenCalledTimes(5);
   });
 
   it('overrides cloud backends, mixed-case inherited routes and upstream credentials in SDK children', () => {

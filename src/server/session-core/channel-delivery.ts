@@ -1,3 +1,5 @@
+import { isSilentAssistantReplyText } from '../../shared/silentReply';
+
 /**
  * Per-turn ownership of user/assistant delivery to a Session's bound IM channel.
  *
@@ -52,9 +54,7 @@ export function injectedTurnChannelDelivery(
 }
 
 /** Explicit model-level silence tokens are transport control, never content. */
-export function isSilentAssistantChannelText(text: string): boolean {
-  return text.trim() === 'NO_REPLY' || text.trim() === '<NO_REPLY>';
-}
+export const isSilentAssistantChannelText = isSilentAssistantReplyText;
 
 /**
  * A realtime message joins an already-running turn. A new request/caller owner

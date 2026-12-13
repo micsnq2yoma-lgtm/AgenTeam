@@ -118,7 +118,7 @@ enum SameSessionNotificationPlan {
 
 fn same_session_notification_plan(
     mode: ChannelDeliveryMode,
-    source_type: &ImSourceType,
+    _source_type: &ImSourceType,
     title: &str,
     result: &str,
     status_only: bool,
@@ -129,8 +129,8 @@ fn same_session_notification_plan(
         );
     }
     let trimmed = result.trim();
-    if matches!(source_type, ImSourceType::Group) && matches!(trimmed, "<NO_REPLY>" | "NO_REPLY") {
-        return SameSessionNotificationPlan::Suppress("Group silent reply token suppressed".into());
+    if super::session_delivery::is_silent_assistant_reply_text(trimmed) {
+        return SameSessionNotificationPlan::Suppress("Silent reply token suppressed".into());
     }
     let text = if status_only {
         if trimmed.is_empty() {
@@ -1077,27 +1077,29 @@ mod tests {
             ),
             SameSessionNotificationPlan::Send("任务「巡检」done".into())
         );
-        for token in ["NO_REPLY", " <NO_REPLY> "] {
-            assert_eq!(
-                same_session_notification_plan(
-                    ChannelDeliveryMode::Auto,
-                    &ImSourceType::Group,
-                    "任务「群巡检」执行结束",
-                    token,
-                    false,
-                ),
-                SameSessionNotificationPlan::Suppress("Group silent reply token suppressed".into())
-            );
+        for source_type in [&ImSourceType::Group, &ImSourceType::Private] {
+            for token in ["NO_REPLY", " <NO_REPLY> "] {
+                assert_eq!(
+                    same_session_notification_plan(
+                        ChannelDeliveryMode::Auto,
+                        source_type,
+                        "任务「巡检」执行结束",
+                        token,
+                        false,
+                    ),
+                    SameSessionNotificationPlan::Suppress("Silent reply token suppressed".into())
+                );
+            }
         }
         assert_eq!(
             same_session_notification_plan(
                 ChannelDeliveryMode::Auto,
                 &ImSourceType::Private,
                 "任务「私聊巡检」执行结束",
-                "NO_REPLY",
+                "不要显示 <NO_REPLY>",
                 false,
             ),
-            SameSessionNotificationPlan::Send("NO_REPLY".into())
+            SameSessionNotificationPlan::Send("不要显示 <NO_REPLY>".into())
         );
         assert_eq!(
             same_session_notification_plan(
