@@ -5939,6 +5939,16 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
     //     (confirmed by dogfood: the user said the user-mirror bubble was
     //     correct, only the assistant-mirror needed CardKit treatment).
     let body = req.text.unwrap_or_default();
+    let has_images = req.images.as_ref().is_some_and(|imgs| !imgs.is_empty());
+    if should_skip_silent_assistant_mirror(&req.role, &body, has_images) {
+        return Json(serde_json::json!({
+            "mirrored": false,
+            "skipped": true,
+            "reason": "silent_reply_suppressed",
+            "channelId": channel_id,
+            "platform": platform_label,
+        }));
+    }
     let receipt_message_id = req
         .message_id
         .as_deref()
@@ -6213,6 +6223,10 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
 /// `context_token` quota is preserved for assistant replies and notifications.
 fn should_skip_desktop_user_mirror(is_weixin: bool, role: &str) -> bool {
     is_weixin && role == "user"
+}
+
+fn should_skip_silent_assistant_mirror(role: &str, text: &str, has_images: bool) -> bool {
+    role == "assistant" && !has_images && im::session_delivery::is_silent_assistant_reply_text(text)
 }
 
 /// Standalone base64 decoder — keeps mirror handler dependency-free of any
@@ -7393,6 +7407,35 @@ mod tests {
         assert_eq!(grant_escalation_body["code"], "internal_caller_required");
 
         server.abort();
+    }
+
+    #[test]
+    fn silent_assistant_mirror_is_skipped_before_receipt_or_send() {
+        assert!(should_skip_silent_assistant_mirror(
+            "assistant",
+            "<NO_REPLY>",
+            false
+        ));
+        assert!(should_skip_silent_assistant_mirror(
+            "assistant",
+            "  NO_REPLY\n",
+            false
+        ));
+        assert!(!should_skip_silent_assistant_mirror(
+            "assistant",
+            "<NO_REPLY>",
+            true
+        ));
+        assert!(!should_skip_silent_assistant_mirror(
+            "user",
+            "<NO_REPLY>",
+            false
+        ));
+        assert!(!should_skip_silent_assistant_mirror(
+            "assistant",
+            "不要显示 <NO_REPLY>",
+            false
+        ));
     }
 
 }

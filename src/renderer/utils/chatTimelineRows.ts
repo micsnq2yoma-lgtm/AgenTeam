@@ -1,5 +1,9 @@
 import type { Message } from '@/types/chat';
 import { parseBackgroundTaskNotificationMessage } from '@/utils/backgroundTaskStatus';
+import {
+  isSilentAssistantReplyPrefix,
+  isSilentAssistantReplyText,
+} from '../../shared/silentReply';
 
 /** Pending sends are a presentation overlay, never a V2 content baseline. */
 export function projectOptimisticUserMessages(
@@ -23,12 +27,50 @@ export function projectOptimisticUserMessages(
 }
 
 /**
- * Persisted background-task notifications are session state, not visual chat rows.
- * Keep the parser as the authority so malformed or merely similarly-named user
- * messages are never silently removed from the timeline.
+ * True when an assistant message carries no user-facing substance (no tools,
+ * no async questions, no attachments) and its combined visible text is solely
+ * the explicit `<NO_REPLY>` / `NO_REPLY` silence sentinel (or, during active
+ * streaming, a strict prefix of that sentinel).
+ */
+export function isSilentAssistantSentinelMessage(
+  message: Message,
+  options?: { allowStreamingPrefix?: boolean },
+): boolean {
+  if (message.role !== 'assistant') return false;
+  if (message.attachments && message.attachments.length > 0) return false;
+
+  const matcher = options?.allowStreamingPrefix
+    ? isSilentAssistantReplyPrefix
+    : isSilentAssistantReplyText;
+
+  if (typeof message.content === 'string') {
+    return matcher(message.content);
+  }
+
+  let combinedText = '';
+  for (const block of message.content) {
+    if (
+      block.type === 'tool_use' ||
+      block.type === 'server_tool_use' ||
+      block.asyncQuestions
+    ) {
+      return false;
+    }
+    if (block.type === 'text' && block.text) {
+      combinedText += block.text;
+    }
+  }
+  return matcher(combinedText);
+}
+
+/**
+ * Persisted background-task notifications and pure `<NO_REPLY>` assistant
+ * sentinels are transport/session control, not visual chat rows.
  */
 export function isVisibleChatTimelineRow(message: Message): boolean {
-  return parseBackgroundTaskNotificationMessage(message) === null;
+  if (parseBackgroundTaskNotificationMessage(message) !== null) return false;
+  if (isSilentAssistantSentinelMessage(message)) return false;
+  return true;
 }
 
 export function projectVisibleChatTimelineRows(
