@@ -1683,7 +1683,7 @@ fn source_original_path_resolves_managed_and_linked_files_and_rejects_missing_or
     assert_eq!(resolved_linked, fs::canonicalize(&linked_file).unwrap());
 
     // Outside folder_root must be rejected
-    linked_json["source"]["facts"]["currentPath"] = json!(outside_file);
+    linked_json["facts"]["currentPath"] = json!(outside_file);
     fs::write(
         &linked_json_path,
         serde_json::to_vec_pretty(&linked_json).unwrap(),

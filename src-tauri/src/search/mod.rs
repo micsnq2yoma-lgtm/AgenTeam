@@ -50,12 +50,8 @@ where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
     tauri::async_runtime::spawn(async move {
-        if let Err(err) = tokio::task::spawn(future).await {
-            if err.is_panic() {
-                ulog_error!("[search] Background task '{}' panicked: {}", name, err);
-            } else {
-                ulog_warn!("[search] Background task '{}' cancelled: {}", name, err);
-            }
+        if let Err(err) = tauri::async_runtime::spawn(future).await {
+            ulog_error!("[search] Background task '{}' failed: {}", name, err);
         }
     });
 }
