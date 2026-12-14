@@ -290,11 +290,10 @@ import type {
 } from './managed-codex/extensions/contracts';
 import { expandManualSkillInvocation } from './product-extensions/compiler';
 import { attachProductHostTools } from './product-extensions/host-dispatcher';
-import { getImCronContext } from '../tools/im-cron-tool';
 import {
   createControlledHttpMcpGatewayForServer,
-  isExternalImGroupScenario,
   projectGatewayAsManagedCodexDefinition,
+  resolveExternalImGroupChat,
   shouldProxyServerThroughLoopbackGateway,
   writeClaudeCodeGatewayMcpConfigFile,
 } from '../mcp-host/plaud-gateway-projection';
@@ -4724,8 +4723,7 @@ async function _doStartExternalSession(options: {
       : undefined;
   let claudeCodeMcpConfigPath: string | undefined;
 
-  const resolveExternalImGroupChat = (): boolean =>
-    isExternalImGroupScenario(options.scenario) || getImCronContext()?.sourceType === 'group';
+  const isExternalImGroupChat = (): boolean => resolveExternalImGroupChat(options.scenario);
 
   if (runtimeType === 'claude-code') {
     await closeExternalControlledGateways();
@@ -4739,7 +4737,7 @@ async function _doStartExternalSession(options: {
         const gw = await createControlledHttpMcpGatewayForServer(srv, {
           sessionId: options.sessionId,
           workspacePath: soulHomeDir,
-          isExternalImGroupChat: resolveExternalImGroupChat,
+          isExternalImGroupChat,
         });
         startedGateways.push(gw);
       }
@@ -4759,7 +4757,7 @@ async function _doStartExternalSession(options: {
           const gw = await createControlledHttpMcpGatewayForServer(srv, {
             sessionId: options.sessionId,
             workspacePath: soulHomeDir,
-            isExternalImGroupChat: resolveExternalImGroupChat,
+            isExternalImGroupChat,
           });
           startedGateways.push(gw);
           rewritten.push(projectGatewayAsManagedCodexDefinition(srv, gw));

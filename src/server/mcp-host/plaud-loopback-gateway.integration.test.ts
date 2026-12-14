@@ -24,6 +24,7 @@ import {
   projectGatewayAsAntigravityAcpConfig,
   projectGatewayAsBuiltinSdkConfig,
   projectGatewayAsManagedCodexDefinition,
+  resolveExternalImGroupChat,
   shouldProxyServerThroughLoopbackGateway,
   writeClaudeCodeGatewayMcpConfigFile,
 } from './plaud-gateway-projection';
@@ -502,9 +503,11 @@ describe('ISS-019 Phase 1 Plaud LoopbackHttpMcpGateway & 4-runtime projection', 
     }
   });
 
-  it('B1: wires real IM group scenario & ImCronContext.sourceType across runtimes to block group turns with 0 upstream calls', async () => {
+  it('B1: wires real IM group scenario (im & agent-channel) & ImCronContext.sourceType across runtimes to block group turns with 0 upstream calls', async () => {
     expect(isExternalImGroupScenario({ type: 'im', sourceType: 'private' })).toBe(false);
     expect(isExternalImGroupScenario({ type: 'im', sourceType: 'group' })).toBe(true);
+    expect(isExternalImGroupScenario({ type: 'agent-channel', sourceType: 'private' })).toBe(false);
+    expect(isExternalImGroupScenario({ type: 'agent-channel', sourceType: 'group' })).toBe(true);
     expect(isExternalImGroupScenario({ type: 'desktop' })).toBe(false);
     expect(isExternalImGroupScenario(undefined)).toBe(false);
 
@@ -523,15 +526,15 @@ describe('ISS-019 Phase 1 Plaud LoopbackHttpMcpGateway & 4-runtime projection', 
     const upstream = await startMockPlaudUpstreamServer({ validTokens: new Set([realToken]) });
     closers.push(upstream.close);
 
-    // Simulate external runtime (e.g. antigravity / claude-code / codex) started in IM group scenario
-    const groupScenario = { type: 'im', sourceType: 'group' } as const;
+    // Simulate external runtime (antigravity / claude-code / codex) started in real agent-channel group scenario with ImCronContext === null
+    const agentChannelGroupScenario = { type: 'agent-channel', sourceType: 'group' } as const;
+    expect(getImCronContext()).toBeNull();
     const gateway = await createControlledHttpMcpGatewayForServer(
       { id: PLAUD_SERVER_IDS.ai, name: 'Plaud', type: 'http', url: upstream.url, isBuiltin: false },
       {
         sessionId: 'sess-external-im-group',
         workspacePath: process.cwd(),
-        isExternalImGroupChat: () =>
-          isExternalImGroupScenario(groupScenario) || getImCronContext()?.sourceType === 'group',
+        isExternalImGroupChat: () => resolveExternalImGroupChat(agentChannelGroupScenario),
         egressAdmitter: async () => {},
         authHeaderResolver: async () => ({ Authorization: `Bearer ${realToken}` }),
         forceRefreshAuthHeadersFn: async () => ({ Authorization: `Bearer ${realToken}` }),

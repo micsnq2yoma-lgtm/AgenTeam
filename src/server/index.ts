@@ -10408,7 +10408,7 @@ async function main() {
                 usesProductProviderConfiguration(effectiveRuntime);
               const imCronModel = snapshotResolvedConfig.model;
               const imProviderId = snapshotMetaForConfig?.providerId ?? snapshotResolvedConfig.providerEnv?.providerId;
-              const parsedImSourceType = payload.source.split('_')[1] === 'group' ? 'group' : 'private';
+              const parsedImSourceType = payload.source.endsWith('_group') ? 'group' : 'private';
               setImCronContext({
                 botId: payload.botId,
                 chatId: payload.sourceId,

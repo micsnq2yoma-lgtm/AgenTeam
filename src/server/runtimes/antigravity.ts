@@ -43,11 +43,10 @@ import {
   createLoopbackHttpMcpGateway,
   type LoopbackHttpMcpGateway,
 } from "../mcp-host/loopback-http-gateway";
-import { getImCronContext } from "../tools/im-cron-tool";
 import {
   createControlledHttpMcpGatewayForServer,
-  isExternalImGroupScenario,
   projectGatewayAsAntigravityAcpConfig,
+  resolveExternalImGroupChat,
   shouldProxyServerThroughLoopbackGateway,
 } from "../mcp-host/plaud-gateway-projection";
 import { getImBridgeToolServer } from "../tools/im-bridge-tools";
@@ -1696,9 +1695,7 @@ export class AntigravityRuntime implements AgentRuntime {
               {
                 sessionId: options.sessionId,
                 workspacePath: options.workspacePath,
-                isExternalImGroupChat: () =>
-                  isExternalImGroupScenario(options.scenario) ||
-                  getImCronContext()?.sourceType === "group",
+                isExternalImGroupChat: () => resolveExternalImGroupChat(options.scenario),
               },
             );
             s.controlledGateways.push(controlledGateway);

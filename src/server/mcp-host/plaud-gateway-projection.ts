@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpServerDefinition } from '../../shared/config-types';
 import { isReservedPlaudServerId } from '../../shared/plaudConnector';
+import { getImCronContext } from '../tools/im-cron-tool';
 import {
   createLoopbackHttpMcpGateway,
   type AcpHttpMcpServerConfig,
@@ -29,7 +30,21 @@ import {
 export function isExternalImGroupScenario(
   scenario: { type?: string; sourceType?: string } | undefined | null,
 ): boolean {
-  return scenario?.type === 'im' && scenario.sourceType === 'group';
+  return (
+    (scenario?.type === 'im' || scenario?.type === 'agent-channel') &&
+    scenario.sourceType === 'group'
+  );
+}
+
+/**
+ * Unified runtime check for external IM group chats across all external runtimes
+ * (`antigravity`, `claude-code`, `codex`): combines the session InteractionScenario
+ * with the live `ImCronContext` fallback.
+ */
+export function resolveExternalImGroupChat(
+  scenario: { type?: string; sourceType?: string } | undefined | null,
+): boolean {
+  return isExternalImGroupScenario(scenario) || getImCronContext()?.sourceType === 'group';
 }
 
 /**
