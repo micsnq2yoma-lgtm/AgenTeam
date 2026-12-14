@@ -8,7 +8,7 @@
 // the parent can pull any detail with `read_file` without losing content.
 
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { resolveAgenteamDataPath } from '../utils/data-root';
 import { dirname, join, resolve } from 'node:path';
 
 /// Optional payload pieces to combine into reply text. Caller (turn-end hook)
@@ -112,8 +112,7 @@ export function buildReplyRefSummary(
 /// which workspace produced the result.
 export function resolveReplyRefDir(context: ReplyRefContext): string {
   if (context.refDir) return resolve(context.refDir);
-  const home = process.env.AGENTEAM_HOME?.trim() || join(homedir(), '.agenteam');
-  return resolve(join(home, 'inbox-refs'));
+  return resolve(resolveAgenteamDataPath('inbox-refs'));
 }
 
 /// Inline small replies; externalize oversized ones into a read-only ref file.

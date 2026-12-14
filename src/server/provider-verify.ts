@@ -23,6 +23,7 @@ import { SUBSCRIPTION_PROVIDER_ID } from '../shared/config-types';
 import type { Provider } from '../shared/config-types';
 import { isPerModelProtocolProvider, resolveProviderForModel } from '../shared/provider-model-routing';
 import { findEffectiveProvider, loadConfig as loadProviderConfig } from './utils/admin-config';
+import { resolveAgenteamDataPath } from './utils/data-root';
 import {
   classifySubscriptionVerifyFailureKind,
   type SubscriptionStatus,
@@ -216,9 +217,9 @@ async function verifyViaSdk(
 
   try {
     const cliPath = resolveClaudeCodeCli();
-    // Use ~/.agenteam/projects/ as cwd — a dedicated app directory with guaranteed permissions.
+    // Use ~/.agenteam/projects/ (or AGENTEAM_DATA_DIR/projects/) as cwd — a dedicated app directory with guaranteed permissions.
     // Avoids potential permission or .claude/ config issues in home directory.
-    const cwd = join(homedir(), '.agenteam', 'projects');
+    const cwd = resolveAgenteamDataPath('projects');
     ensureDirSync(cwd);
 
     async function* simplePrompt() {
@@ -577,7 +578,7 @@ export async function fetchSdkSupportedModels(): Promise<Array<{ value: string; 
   // is needed. `buildClaudeSessionEnv()` is now a pure function — no global
   // state pollution to clean up.
   const cliPath = resolveClaudeCodeCli();
-  const cwd = join(homedir(), '.agenteam', 'projects');
+  const cwd = resolveAgenteamDataPath('projects');
   ensureDirSync(cwd);
 
   const officialSubscriptionProvider: ProviderEnv = { providerId: SUBSCRIPTION_PROVIDER_ID };

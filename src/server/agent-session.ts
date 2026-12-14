@@ -43,6 +43,7 @@ import { buildMcpStdioLaunchConfig } from './utils/mcp-command';
 import { McpTemplateResolutionError, resolveRemoteMcpTransportConfig } from './session-core/mcp-template-resolution';
 import { getCrossPlatformEnv } from './utils/platform';
 import { ensureDirSync } from './utils/fs-utils';
+import { resolveAgenteamDataDir } from './utils/data-root';
 import { resolveAncestorClaudeMdExcludes } from './utils/claude-md-scope';
 import { getAgenTeamNpmGlobalBinDir, getAgenTeamNpmGlobalPrefix, scrubAgenTeamNpmPrefixEnv } from './utils/npm-prefix-env';
 import { buildSessionExecutablePath } from './utils/session-executable-path';
@@ -6410,9 +6411,11 @@ const WINDOWS_UTF8_BASH_ENV_CONTENT = [
   '',
 ].join('\n');
 
-function ensureWindowsUtf8BashEnvScript(home: string): string | undefined {
-  if (!home) return undefined;
-  const scriptDir = resolve(home, '.agenteam', 'runtime');
+function ensureWindowsUtf8BashEnvScript(dataDirOrHome: string, isDataDir: boolean): string | undefined {
+  if (!dataDirOrHome) return undefined;
+  const scriptDir = isDataDir
+    ? resolve(dataDirOrHome, 'runtime')
+    : resolve(dataDirOrHome, '.agenteam', 'runtime');
   const scriptPath = resolve(scriptDir, WINDOWS_UTF8_BASH_ENV_FILENAME);
   try {
     ensureDirSync(scriptDir);
@@ -6432,7 +6435,7 @@ function toGitBashEnvPath(path: string): string {
 
 export function applyWindowsUtf8SubprocessEnv(
   env: NodeJS.ProcessEnv,
-  options: { platform?: NodeJS.Platform; useBashEnvPrelude?: boolean; home?: string } = {},
+  options: { platform?: NodeJS.Platform; useBashEnvPrelude?: boolean; home?: string; dataDir?: string } = {},
 ): void {
   const platform = options.platform ?? process.platform;
   if (platform !== 'win32') return;
@@ -6448,7 +6451,11 @@ export function applyWindowsUtf8SubprocessEnv(
 
   if (!options.useBashEnvPrelude) return;
 
-  const bashEnvScript = ensureWindowsUtf8BashEnvScript(options.home ?? '');
+  const bashEnvScript = options.dataDir
+    ? ensureWindowsUtf8BashEnvScript(options.dataDir, true)
+    : options.home
+      ? ensureWindowsUtf8BashEnvScript(options.home, false)
+      : ensureWindowsUtf8BashEnvScript(resolveAgenteamDataDir(), true);
   if (!bashEnvScript) return;
 
   const bashEnvScriptForShell = toGitBashEnvPath(bashEnvScript);
@@ -6497,9 +6504,10 @@ export function buildClaudeSessionEnv(
   const { home } = getCrossPlatformEnv();
   const isDebug = process.env.DEBUG === '1' || process.env.NODE_ENV === 'development';
   const isWindows = process.platform === 'win32';
+  const dataDir = resolveAgenteamDataDir();
   const executablePath = buildSessionExecutablePath();
-  const agenTeamNpmGlobalPrefix = getAgenTeamNpmGlobalPrefix(home);
-  const agenTeamNpmGlobalBinDir = getAgenTeamNpmGlobalBinDir(home);
+  const agenTeamNpmGlobalPrefix = getAgenTeamNpmGlobalPrefix(home, process.platform, dataDir);
+  const agenTeamNpmGlobalBinDir = getAgenTeamNpmGlobalBinDir(home, process.platform, dataDir);
 
   // Windows directory env vars — hoisted for reuse across essentialPaths + git-bash detection
   const winProgramFiles = isWindows ? (process.env.PROGRAMFILES || 'C:\\Program Files') : '';
@@ -6671,6 +6679,7 @@ export function buildClaudeSessionEnv(
     platform: process.platform,
     useBashEnvPrelude: isWindows,
     home,
+    dataDir: resolveAgenteamDataDir(),
   });
 
   if (!effectiveProviderId) {

@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { Agent, Dispatcher, ProxyAgent } from 'undici';
+import { resolveAgenteamDataPath } from './utils/data-root';
 
 import { EXTERNAL_RUNTIME_IDS, type ExternalRuntimeId } from '../shared/integrated-runtimes/identity';
 import type { ProxySettings } from '../shared/config-types';
@@ -130,7 +129,7 @@ function readInheritedProxySnapshot(): Record<string, string | undefined> {
 
 function readInitialProxySettings(): ProxySettings | null {
   try {
-    const raw = readFileSync(join(homedir(), '.agenteam', 'config.json'), 'utf8');
+    const raw = readFileSync(resolveAgenteamDataPath('config.json'), 'utf8');
     const parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as { proxySettings?: unknown };
     return coerceProxySettings(parsed.proxySettings);
   } catch {

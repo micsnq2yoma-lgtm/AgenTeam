@@ -41,8 +41,7 @@ import {
 import type { McpEffectiveServerSnapshot } from "../../shared/mcpEffectiveState";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { resolveAgenteamDataPath } from "../utils/data-root";
 import type { McpServerDefinition } from "../../shared/config-types";
 import {
   createLoopbackHttpMcpGateway,
@@ -71,7 +70,7 @@ import {
   splitAntigravityModelSlug,
   type AntigravityModelProbeFailure,
 } from "../../shared/antigravityModels";
-import { DEFAULT_RUNTIME_MODEL_CATALOG_CACHE_PATH } from "./runtime-model-catalog-cache";
+import { getDefaultRuntimeModelCatalogCachePath } from "./runtime-model-catalog-cache";
 import type { AskUserQuestionAnswers } from "../../shared/types/askUserQuestion";
 import { ensureShellPath } from "../utils/shell";
 import { normalizeImageMimeType } from "../utils/image-mime";
@@ -1413,7 +1412,7 @@ export function isLikelyValidAntigravityModel(
 function readCachedAntigravityModelIds(): string[] {
   try {
     const parsed = JSON.parse(
-      readFileSync(DEFAULT_RUNTIME_MODEL_CATALOG_CACHE_PATH, "utf8"),
+      readFileSync(getDefaultRuntimeModelCatalogCachePath(), "utf8"),
     ) as { entries?: Record<string, { models?: unknown[] }> };
     if (!parsed?.entries || typeof parsed.entries !== "object") return [];
     const ids: string[] = [];
@@ -1589,7 +1588,7 @@ export class AntigravityRuntime implements AgentRuntime {
     const skipPermissions = false;
     const trustedAdditionalDirs = [
       ...(options.additionalDirectories ?? []),
-      join(homedir(), ".agenteam", "skills"),
+      resolveAgenteamDataPath("skills"),
     ];
     const args = buildAntigravitySpawnArgs(path, trustedAdditionalDirs);
     const child = spawn(args, {

@@ -7,7 +7,7 @@ import {
   renameSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { resolveAgenteamDataDir } from '../utils/data-root';
 import { dirname, join, resolve } from 'node:path';
 
 import type { ExecutionTarget } from '../../shared/executionTarget';
@@ -81,14 +81,12 @@ export function isSafeEmployeeIdentifier(value: unknown): value is string {
 
 /**
  * Resolve the AgenTeam home directory (`~/.agenteam` by default).
- * Respects explicit option override first, then `AGENTEAM_HOME` env var.
+ * Respects explicit option override first, then unified data-root resolution.
  */
 export function resolveAgenTeamHomeDir(homeDirOverride?: string): string {
   const explicit = homeDirOverride?.trim();
   if (explicit) return resolve(explicit);
-  const envHome = process.env.AGENTEAM_HOME?.trim();
-  if (envHome) return resolve(envHome);
-  return join(homedir(), '.agenteam');
+  return resolveAgenteamDataDir();
 }
 
 export function resolveEmployeesFilePath(options?: EmployeeStoreOptions): string {

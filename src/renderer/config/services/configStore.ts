@@ -9,8 +9,9 @@ import {
     rename,
     stat,
 } from '@tauri-apps/plugin-fs';
-import { homeDir, join, dirname } from '@tauri-apps/api/path';
+import { join, dirname } from '@tauri-apps/api/path';
 import { invoke } from '@tauri-apps/api/core';
+import { getAgenteamDataDir } from '@/utils/appDataDir';
 import { isBrowserDevMode } from '@/utils/browserMock';
 import { stripBom } from '../../../shared/utils';
 
@@ -237,15 +238,15 @@ export async function safeLoadJson<T>(
 
 // ============= Config Directory =============
 
-let configDirPath: string | null = null;
+let lastLoggedConfigDir: string | null = null;
 
 export async function getConfigDir(): Promise<string> {
-    if (configDirPath) return configDirPath;
-
-    const home = await homeDir();
-    configDirPath = await join(home, CONFIG_DIR_NAME);
-    console.log('[configStore] Config directory:', configDirPath);
-    return configDirPath;
+    const dir = await getAgenteamDataDir();
+    if (lastLoggedConfigDir !== dir) {
+        lastLoggedConfigDir = dir;
+        console.log('[configStore] Config directory:', dir);
+    }
+    return dir;
 }
 
 export async function ensureConfigDir(): Promise<void> {

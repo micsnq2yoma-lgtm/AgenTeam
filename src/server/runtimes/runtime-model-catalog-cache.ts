@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
+import { resolveAgenteamDataPath } from '../utils/data-root';
 
 import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import type { RuntimeModelCacheIdentity } from './runtime-model-singleflight';
@@ -11,12 +11,9 @@ const MAX_ENTRIES = 32;
 /** How often an unchanged catalogue is re-persisted so its freshness survives. */
 const UNCHANGED_PERSIST_INTERVAL_MS = 60_000;
 
-export const DEFAULT_RUNTIME_MODEL_CATALOG_CACHE_PATH = join(
-  homedir(),
-  '.agenteam',
-  'cache',
-  'runtime-model-catalogs.json',
-);
+export function getDefaultRuntimeModelCatalogCachePath(): string {
+  return resolveAgenteamDataPath('cache', 'runtime-model-catalogs.json');
+}
 
 /**
  * A durable entry is served *without* probing when it is at most this old: a
@@ -93,19 +90,23 @@ export interface RuntimeModelCatalogCache {
  * atomic. A missing, corrupt, or unreadable file simply degrades to probing.
  */
 export function createRuntimeModelCatalogCache(
-  filePath = DEFAULT_RUNTIME_MODEL_CATALOG_CACHE_PATH,
+  filePath?: string,
   now: () => number = Date.now,
 ): RuntimeModelCatalogCache {
   const entries = new Map<string, RuntimeModelCatalogCacheEntry>();
-  let loaded = false;
+  let loadedPath: string | null = null;
   let writeChain: Promise<void> = Promise.resolve();
   let lastPersistAt = 0;
 
+  const resolveFilePath = () => filePath ?? getDefaultRuntimeModelCatalogCachePath();
+
   const load = () => {
-    if (loaded) return;
-    loaded = true;
+    const targetPath = resolveFilePath();
+    if (loadedPath === targetPath) return;
+    loadedPath = targetPath;
+    entries.clear();
     try {
-      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
+      const parsed = JSON.parse(readFileSync(targetPath, 'utf8')) as {
         version?: unknown;
         entries?: unknown;
       };
@@ -137,10 +138,11 @@ export function createRuntimeModelCatalogCache(
           version: CACHE_VERSION,
           entries: Object.fromEntries(entries),
         };
-        const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-        await mkdir(dirname(filePath), { recursive: true });
+        const targetPath = resolveFilePath();
+        const temp = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+        await mkdir(dirname(targetPath), { recursive: true });
         await writeFile(temp, JSON.stringify(payload), 'utf8');
-        await rename(temp, filePath);
+        await rename(temp, targetPath);
       })
       .catch(() => {
         // Persisting is an optimization; never fail a model query over it.

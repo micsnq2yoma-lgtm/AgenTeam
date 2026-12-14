@@ -32,6 +32,7 @@ import { realpathSync, existsSync } from 'fs';
 import { resolve, sep } from 'path';
 import { tmpdir } from 'os';
 import { getHomeDirOrNull } from './platform';
+import { resolveAgenteamDataPath } from './data-root';
 
 export interface SafeFilePathOptions {
   /** Workspace directory — AI's own project root. Required. */
@@ -83,7 +84,7 @@ export function assertSafeFilePath(filePath: string, options: SafeFilePathOption
   try { roots.push(realpathSync(resolve(options.workspacePath))); }
   catch { /* workspace root must exist; if not, we'll reject below */ }
 
-  const extra = options.extraRoots ?? defaultExtraRoots(home);
+  const extra = options.extraRoots ?? defaultExtraRoots();
   for (const r of extra) {
     try { if (existsSync(r)) roots.push(realpathSync(r)); }
     catch { /* skip unresolvable roots — they simply aren't allowed */ }
@@ -103,10 +104,12 @@ export function assertSafeFilePath(filePath: string, options: SafeFilePathOption
   return realPath;
 }
 
-function defaultExtraRoots(home: string | null): string[] {
+function defaultExtraRoots(): string[] {
   const roots = [tmpdir()];
-  if (home) {
-    roots.push(resolve(home, '.agenteam', 'tmp'));
+  try {
+    roots.push(resolveAgenteamDataPath('tmp'));
+  } catch {
+    // Ignore when data root cannot be resolved.
   }
   return roots;
 }

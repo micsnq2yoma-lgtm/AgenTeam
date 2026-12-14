@@ -15,7 +15,8 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
-import { basename, dirname, homeDir, join } from '@tauri-apps/api/path';
+import { basename, dirname, join } from '@tauri-apps/api/path';
+import { getAgenteamDataDir } from '@/utils/appDataDir';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { exists } from '@tauri-apps/plugin-fs';
 
@@ -156,7 +157,7 @@ async function findAvailablePath(dir: string, name: string): Promise<string> {
 
 async function resolveDefaultParentDir(): Promise<string> {
   try {
-    return await join(await homeDir(), '.agenteam', 'projects');
+    return await join(await getAgenteamDataDir(), 'projects');
   } catch {
     return '';
   }

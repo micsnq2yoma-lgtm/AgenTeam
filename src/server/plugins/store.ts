@@ -24,7 +24,7 @@ import {
   loadConfig,
   type AdminAppConfig,
 } from '../utils/admin-config';
-import { getHomeDirOrNull } from '../utils/platform';
+import { resolveAgenteamDataDir, resolveAgenteamDataPath } from '../utils/data-root';
 import {
   makePluginId,
   sanitizePluginIdForPath,
@@ -91,9 +91,11 @@ function assertNameNotReserved(name: string): void {
 
 /** Resolved plugins root: ~/.agenteam/plugins/ */
 export function getPluginsRoot(): string {
-  const home = getHomeDirOrNull();
-  if (!home) throw new PluginStoreError('Cannot determine home directory', 'NO_HOME', 500);
-  return join(home, '.agenteam', 'plugins');
+  try {
+    return resolveAgenteamDataPath('plugins');
+  } catch {
+    throw new PluginStoreError('Cannot determine home directory', 'NO_HOME', 500);
+  }
 }
 
 /** ~/.agenteam/plugins/data/ (parent for ${CLAUDE_PLUGIN_DATA}) */
@@ -720,9 +722,12 @@ function resolveWorkspacePluginSelection(workspacePath: string): {
   if (!workspacePath) return { enabled: [], disabled: [] };
   try {
     const cfg = loadConfig();
-    const home = getHomeDirOrNull();
-    if (!home) return { enabled: [], disabled: [] };
-    const projectsPath = resolve(home, '.agenteam', 'projects.json');
+    let projectsPath: string;
+    try {
+      projectsPath = resolve(resolveAgenteamDataDir(), 'projects.json');
+    } catch {
+      return { enabled: [], disabled: [] };
+    }
     let project: { agentId?: string; path?: string; enabledPluginIds?: string[] } | undefined;
     if (existsSync(projectsPath)) {
       const projects = JSON.parse(stripBom(readFileSync(projectsPath, 'utf-8'))) as Array<{

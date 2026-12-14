@@ -29,6 +29,7 @@ import {
   validateTrustedAttachmentRoot,
   getToolAttachmentRoot,
 } from '../utils/path-safety';
+import { resolveAgenteamDataDir } from '../utils/data-root';
 import {
   type ToolAttachment,
   type ToolAttachmentKind,
@@ -205,20 +206,19 @@ async function saveBase64Source(
  * the blacklist (cc-C4: don't broadcast bytes from ~/Documents/secrets.docx
  * just because nothing's stopping it).
  */
-const HOME = homedir() || '';
-
 export function isAllowedExternalAttachmentPrefix(canonical: string): boolean {
-  if (!HOME) return false;
+  const home = homedir() || '';
+  if (!home) return false;
   const allowedPrefixes = [
     getToolAttachmentRoot(),
-    path.join(HOME, '.codex'),
-    path.join(HOME, '.agenteam'),
+    path.join(home, '.codex'),
+    resolveAgenteamDataDir(),
     // Codex can also save into the project workspace; the workspacePath isn't
     // known here, so we allow ~/Documents and ~/Desktop as a pragmatic default.
     // These are still subject to blacklist (no credential paths etc.).
-    path.join(HOME, 'Documents'),
-    path.join(HOME, 'Desktop'),
-    path.join(HOME, 'Downloads'),
+    path.join(home, 'Documents'),
+    path.join(home, 'Desktop'),
+    path.join(home, 'Downloads'),
   ];
   for (const prefix of allowedPrefixes) {
     const norm = path.normalize(prefix);

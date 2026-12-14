@@ -4,8 +4,11 @@ import {
   composeSidecarRequestHandler,
   resolveSidecarComposition,
 } from '../sidecar-composition';
-import { handleReconcileStaleSessionsRequest } from '../sessions/reconcile-stale-handler';
-import { MAX_RECONCILE_STALE_BATCH } from '../SessionStore';
+import {
+  handleReconcileStaleSessionsRequest,
+  type ReconcileStaleHandlerDeps,
+} from '../sessions/reconcile-stale-handler';
+import { MAX_RECONCILE_STALE_BATCH, type StaleReconcileDisposition } from '../SessionStore';
 
 describe('POST /sessions/reconcile-stale sidecar route ownership & validation', () => {
   it('routes POST /sessions/reconcile-stale exclusively to global role and returns 404 for session role or other methods', async () => {
@@ -45,7 +48,7 @@ describe('POST /sessions/reconcile-stale sidecar route ownership & validation', 
   });
 
   it('enforces internal token, bootId, generation, strict JSON body, batch <= 64, and per-session dispositions through composeSidecarRequestHandler', async () => {
-    const deps = {
+    const deps: ReconcileStaleHandlerDeps = {
       expectedInternalToken: 'tok-secret-123',
       expectedBootId: 'boot-uuid-1',
       expectedGeneration: '7',
@@ -54,11 +57,17 @@ describe('POST /sessions/reconcile-stale sidecar route ownership & validation', 
         if (sid === 'sess-linger') return 'skipped_leased' as const;
         return 'not_found' as const;
       },
-      reconcileScan: async () => ({
-        reconciledSessionIds: ['sess-scan-1'],
-        dispositions: { 'sess-scan-1': 'reconciled' as const },
-        truncated: false,
-      }),
+      reconcileScan: async (_exclude, _maxBatch, cursor) => {
+        const dispositions: Record<string, StaleReconcileDisposition> = cursor === 0
+          ? { 'sess-scan-1': 'reconciled' }
+          : { 'sess-scan-2': 'reconciled' };
+        return {
+          reconciledSessionIds: cursor === 0 ? ['sess-scan-1'] : ['sess-scan-2'],
+          dispositions,
+          truncated: cursor === 0,
+          nextCursor: cursor === 0 ? 64 : null,
+        };
+      },
     };
 
     const handler = composeSidecarRequestHandler(
@@ -142,6 +151,7 @@ describe('POST /sessions/reconcile-stale sidecar route ownership & validation', 
       reconciledSessionIds: string[];
       dispositions: Record<string, string>;
       truncated: boolean;
+      nextCursor: number | null;
     };
     expect(body).toEqual({
       success: true,
@@ -153,6 +163,52 @@ describe('POST /sessions/reconcile-stale sidecar route ownership & validation', 
         'sess-missing': 'not_found',
       },
       truncated: false,
+      nextCursor: null,
+    });
+
+    // 7. Invalid cursor values -> 400 Bad Request
+    for (const invalidCursor of [-1, 1.5, '64', null, NaN]) {
+      const badCursorResp = await handler(
+        new Request('http://127.0.0.1:31415/sessions/reconcile-stale', {
+          method: 'POST',
+          headers: validHeaders,
+          body: JSON.stringify({ cursor: invalidCursor }),
+        }),
+      );
+      expect(badCursorResp.status).toBe(400);
+    }
+
+    // 8. Scan pagination: default cursor=0 returns truncated: true + nextCursor: 64; cursor=64 returns truncated: false + nextCursor: null
+    const page1Resp = await handler(
+      new Request('http://127.0.0.1:31415/sessions/reconcile-stale', {
+        method: 'POST',
+        headers: validHeaders,
+        body: JSON.stringify({}),
+      }),
+    );
+    expect(page1Resp.status).toBe(200);
+    expect(await page1Resp.json()).toEqual({
+      success: true,
+      reconciledSessionIds: ['sess-scan-1'],
+      dispositions: { 'sess-scan-1': 'reconciled' },
+      truncated: true,
+      nextCursor: 64,
+    });
+
+    const page2Resp = await handler(
+      new Request('http://127.0.0.1:31415/sessions/reconcile-stale', {
+        method: 'POST',
+        headers: validHeaders,
+        body: JSON.stringify({ cursor: 64 }),
+      }),
+    );
+    expect(page2Resp.status).toBe(200);
+    expect(await page2Resp.json()).toEqual({
+      success: true,
+      reconciledSessionIds: ['sess-scan-2'],
+      dispositions: { 'sess-scan-2': 'reconciled' },
+      truncated: false,
+      nextCursor: null,
     });
   });
 });

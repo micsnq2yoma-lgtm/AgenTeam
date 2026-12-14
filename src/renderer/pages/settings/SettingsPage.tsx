@@ -40,7 +40,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { emit } from '@tauri-apps/api/event';
 import { listenWithCleanup } from '@/utils/tauriListen';
-import { homeDir, join } from '@tauri-apps/api/path';
+import { expandAgenteamUserPath } from '@/utils/appDataDir';
 
 import { track } from '@/analytics';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
@@ -1596,12 +1596,7 @@ export default function Settings({
     try {
       const args: string[] = [];
       if (playwrightSettings.mode === 'persistent') {
-        let userDataDir = playwrightSettings.userDataDir.trim();
-        if (userDataDir.startsWith('~/') || userDataDir === '~') {
-          const home = await homeDir();
-          userDataDir =
-            userDataDir === '~' ? home : await join(home, userDataDir.slice(2));
-        }
+        const userDataDir = await expandAgenteamUserPath(playwrightSettings.userDataDir);
         args.push(
           ...standardPlaywrightProfileArgs(
             playwrightSettings.mode,

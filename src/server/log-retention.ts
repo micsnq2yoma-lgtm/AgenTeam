@@ -67,7 +67,7 @@
 
 import { readdirSync, statSync, unlinkSync } from 'fs';
 import { join } from 'path';
-import { LOGS_DIR, ensureLogsDir } from './logUtils';
+import { getLogsDir, ensureLogsDir } from './logUtils';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const GB = 1024 * 1024 * 1024;
@@ -172,8 +172,9 @@ export interface SweepOptions {
  * what happened.
  */
 export function runLogRetentionSweep(opts: SweepOptions = {}): LogRetentionResult {
-  const dir = opts.logsDir ?? LOGS_DIR;
-  if (dir === LOGS_DIR) ensureLogsDir();
+  const defaultLogsDir = getLogsDir();
+  const dir = opts.logsDir ?? defaultLogsDir;
+  if (dir === defaultLogsDir) ensureLogsDir();
   const wallStart = Date.now();
   const refTime = opts.now ?? wallStart;
   const activePaths = opts.activeFilePaths ?? EMPTY_SET;

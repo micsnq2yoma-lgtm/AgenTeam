@@ -31,8 +31,8 @@
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../../shared/workspaceFilesDir';
 import { randomUUID } from 'node:crypto';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import path from 'node:path';
+import { resolveAgenteamDataPath } from '../utils/data-root';
 
 import { mimeToExt, saveToolAttachment } from './tool-attachments';
 import { parseBuiltinMediaToolResult } from '../../shared/builtinMediaResult';
@@ -77,7 +77,7 @@ function toolDirName(toolName: string): string {
 function ensureToolGeneratedDir(toolName: string, workspace?: string): string {
   const dir = workspace
     ? path.join(workspace, WORKSPACE_FILES_DIR, toolDirName(toolName))
-    : path.join(homedir(), '.agenteam', 'generated', toolDirName(toolName));
+    : resolveAgenteamDataPath('generated', toolDirName(toolName));
   ensureDirSync(dir);
   if (workspace) ensureGitignorePattern(workspace, WORKSPACE_FILES_GITIGNORE_PATTERN);
   return dir;

@@ -11,6 +11,7 @@ import { parseAsyncQuestionSet } from '../../shared/asyncUserQuestions';
 import { randomUUID } from 'node:crypto';
 import { readCodexModels, resolveManagedCodexEffort } from './codex-models';
 import { tmpdir } from 'node:os';
+import { resolveAgenteamDataPath } from '../utils/data-root';
 import { spawn, type Subprocess, type SubprocessStdin } from '../utils/subprocess';
 import { registerExternalCliProcessOrTerminate, reportExternalCliProcess } from '../session-engine/activity-reporter';
 import { writeFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, statSync } from 'fs';
@@ -1130,25 +1131,25 @@ export function buildCodexCompletedFileChangeInput(
 }
 
 // ─── Temp image directory for Codex (which requires file paths, not base64) ───
-const TEMP_IMG_DIR = join(
-  process.env.HOME || process.env.USERPROFILE || '/tmp',
-  '.agenteam', 'tmp', 'codex-images',
-);
+function getTempImgDir(): string {
+  return resolveAgenteamDataPath('tmp', 'codex-images');
+}
 
 /**
  * Write base64 image to a temp file and return its path.
  * Codex CLI accepts `localImage` input with file paths.
  */
 function writeImageToTempFile(img: ResolvedImagePayload): string {
-  if (!existsSync(TEMP_IMG_DIR)) {
-    ensureDirSync(TEMP_IMG_DIR);
+  const tempImgDir = getTempImgDir();
+  if (!existsSync(tempImgDir)) {
+    ensureDirSync(tempImgDir);
   }
   const buf = Buffer.from(img.data, 'base64');
   if (buf.length === 0) throw new Error('Empty image data');
   const subtype = img.mimeType.split('/')[1]?.split('+')[0] || 'png';  // 'jpeg' from 'image/jpeg', 'svg' from 'image/svg+xml'
   const ext = subtype === 'jpeg' ? 'jpg' : subtype;
   const filename = `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const filepath = join(TEMP_IMG_DIR, filename);
+  const filepath = join(tempImgDir, filename);
   writeFileSync(filepath, buf);
   return filepath;
 }
@@ -1159,10 +1160,11 @@ function writeImageToTempFile(img: ResolvedImagePayload): string {
  */
 function cleanupStaleTempImages(): void {
   try {
-    if (!existsSync(TEMP_IMG_DIR)) return;
+    const tempImgDir = getTempImgDir();
+    if (!existsSync(tempImgDir)) return;
     const cutoff = Date.now() - 60 * 60 * 1000; // 1 hour
-    for (const file of readdirSync(TEMP_IMG_DIR)) {
-      const filepath = join(TEMP_IMG_DIR, file);
+    for (const file of readdirSync(tempImgDir)) {
+      const filepath = join(tempImgDir, file);
       try {
         if (statSync(filepath).mtimeMs < cutoff) unlinkSync(filepath);
       } catch { /* ignore individual file errors */ }

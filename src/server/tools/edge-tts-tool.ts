@@ -9,10 +9,10 @@ import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../../sh
 import { existsSync , writeFileSync } from 'fs';
 import { ensureGitignorePattern } from '../utils/gitignore';
 import { join } from 'path';
-import { homedir } from 'os';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import * as tls from 'tls';
 import { ensureDirSync } from '../utils/fs-utils';
+import { resolveAgenteamDataPath } from '../utils/data-root';
 import { cancellableFetch } from '../utils/cancellation';
 import { getCurrentTurnSignal } from '../utils/turn-abort';
 
@@ -72,7 +72,7 @@ function getGeneratedAudioDir(): string {
   const workspace = edgeTtsConfig?.workspace;
   const dir = workspace
     ? join(workspace, WORKSPACE_FILES_DIR, 'generated_audio')
-    : join(homedir(), '.agenteam', 'generated_audio');
+    : resolveAgenteamDataPath('generated_audio');
   if (!existsSync(dir)) {
     ensureDirSync(dir);
     if (workspace) ensureGitignorePattern(workspace, WORKSPACE_FILES_GITIGNORE_PATTERN);

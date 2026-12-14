@@ -14,7 +14,7 @@
 import { createWriteStream, type WriteStream } from 'fs';
 import { join } from 'path';
 
-import { LOGS_DIR, ensureLogsDir } from './logUtils';
+import { getLogsDir, ensureLogsDir } from './logUtils';
 import { localDate } from '../shared/logTime';
 
 // In-memory log buffer for UI display
@@ -31,7 +31,7 @@ let currentLogFilePath: string | null = null;
  * Format: {YYYY-MM-DD}-{sessionId}.log
  */
 function getLogFilePath(sessionId: string): string {
-  return join(LOGS_DIR, `${localDate()}-${sessionId}.log`);
+  return join(getLogsDir(), `${localDate()}-${sessionId}.log`);
 }
 
 /**

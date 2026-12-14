@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 
 import { BUNDLED_PLAYWRIGHT_MCP_COMMAND } from '../../shared/mcpPackages';
+import { resolveAgenteamDataPath } from './data-root';
 import { spawn as defaultSpawn } from './subprocess';
 
 type Spawn = typeof defaultSpawn;
@@ -47,12 +47,9 @@ const WARMUP_CACHE_VERSION = 1;
 export const MCP_WARMUP_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_WARMUP_CACHE_ENTRIES = 200;
 
-export const DEFAULT_MCP_WARMUP_CACHE_PATH = join(
-  homedir(),
-  '.agenteam',
-  'cache',
-  'mcp-warmup.json',
-);
+export function getDefaultMcpWarmupCachePath(): string {
+  return resolveAgenteamDataPath('cache', 'mcp-warmup.json');
+}
 
 /**
  * Cross-process memory of npx MCP packages this machine has already warmed.
@@ -70,19 +67,23 @@ export interface McpWarmupCache {
 }
 
 export function createFileMcpWarmupCache(
-  filePath = DEFAULT_MCP_WARMUP_CACHE_PATH,
+  filePath?: string,
   now: () => number = Date.now,
 ): McpWarmupCache {
   const entries = new Map<string, number>();
-  let loaded = false;
+  let loadedPath: string | null = null;
   let writeChain: Promise<void> = Promise.resolve();
   let writeSeq = 0;
 
+  const resolveFilePath = () => filePath ?? getDefaultMcpWarmupCachePath();
+
   const ensureLoaded = () => {
-    if (loaded) return;
-    loaded = true;
+    const targetPath = resolveFilePath();
+    if (loadedPath === targetPath) return;
+    loadedPath = targetPath;
+    entries.clear();
     try {
-      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
+      const parsed = JSON.parse(readFileSync(targetPath, 'utf8')) as {
         version?: unknown;
         entries?: unknown;
       };
@@ -113,13 +114,14 @@ export function createFileMcpWarmupCache(
       version: WARMUP_CACHE_VERSION,
       entries: Object.fromEntries(entries),
     });
-    const tmp = `${filePath}.${process.pid}.${writeSeq++}.tmp`;
+    const targetPath = resolveFilePath();
+    const tmp = `${targetPath}.${process.pid}.${writeSeq++}.tmp`;
     // Serialize writes so the last payload (which contains every entry known at
     // that point) always wins the rename.
     writeChain = writeChain
-      .then(() => mkdir(dirname(filePath), { recursive: true }))
+      .then(() => mkdir(dirname(targetPath), { recursive: true }))
       .then(() => writeFile(tmp, payload, 'utf8'))
-      .then(() => rename(tmp, filePath))
+      .then(() => rename(tmp, targetPath))
       .catch(() => {
         // A read-only home or a lost rename race must not fail a warmup.
       });

@@ -36,7 +36,7 @@ import {
 import { join } from 'path';
 
 import type { LogEntry } from '../shared/types/log';
-import { LOGS_DIR, ensureLogsDir } from './logUtils';
+import { getLogsDir, ensureLogsDir } from './logUtils';
 import { localDate } from '../shared/logTime';
 import { runLogRetentionSweep } from './log-retention';
 import { getActiveSessionLogPath } from './AgentLogger';
@@ -73,10 +73,11 @@ const recentLines: string[] = [];
 // ── Date / path resolution ─────────────────────────────────────────────
 function getLogFilePath(): string {
   const today = localDate();
-  if (currentDate !== today) {
+  const expectedPath = join(getLogsDir(), `unified-${today}.log`);
+  if (currentDate !== today || currentFilePath !== expectedPath) {
     currentDate = today;
-    currentFilePath = join(LOGS_DIR, `unified-${today}.log`);
-    // Refresh size cache on day rollover.
+    currentFilePath = expectedPath;
+    // Refresh size cache on day rollover or data-root switch.
     try {
       currentFileSize = existsSync(currentFilePath) ? statSync(currentFilePath).size : 0;
     } catch {

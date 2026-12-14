@@ -1,7 +1,7 @@
-import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { isDefaultAssistantWorkspacePath } from '../../shared/config-types';
+import { resolveAgenteamDataDir } from './data-root';
 
 /**
  * Managed project workspaces live under `~/.agenteam/projects/<name>`.
@@ -26,13 +26,16 @@ import { isDefaultAssistantWorkspacePath } from '../../shared/config-types';
  */
 export function resolveAncestorClaudeMdExcludes(
   cwd: string | null | undefined,
-  homeDir: string = homedir(),
+  homeDir?: string,
 ): string[] {
   const trimmedCwd = cwd?.trim();
   if (!trimmedCwd) return [];
 
   const resolvedCwd = resolve(trimmedCwd);
-  const projectsRoot = resolve(homeDir, '.agenteam', 'projects');
+  const dataRoot = homeDir !== undefined
+    ? resolve(homeDir, '.agenteam')
+    : resolveAgenteamDataDir();
+  const projectsRoot = resolve(dataRoot, 'projects');
   const relativeToProjects = relative(projectsRoot, resolvedCwd);
   const isManagedProjectPath = relativeToProjects === ''
     || (relativeToProjects !== '..'
@@ -43,6 +46,6 @@ export function resolveAncestorClaudeMdExcludes(
   // The assistant's own workspace must keep loading its operator CLAUDE.md.
   if (isDefaultAssistantWorkspacePath(resolvedCwd)) return [];
 
-  const assistantClaudeMd = join(homeDir, '.agenteam', 'CLAUDE.md');
+  const assistantClaudeMd = join(dataRoot, 'CLAUDE.md');
   return [assistantClaudeMd.replace(/\\/g, '/')];
 }

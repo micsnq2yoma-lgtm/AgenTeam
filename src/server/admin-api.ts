@@ -1,4 +1,5 @@
 import { purgeSkillDataDir, skillDataDirExists, skillDataDirFor } from './session-core/skill-data-env';
+import { resolveAgenteamDataPath } from './utils/data-root';
 import { readChannelIdentities, projectConfiguredChannel, projectScopedChannels } from './utils/channel-discovery';
 import { nextAgentNetworkExposureRevision } from "../shared/config-types";
 import { MODEL_ADD_OPTIONS_HELP } from '../shared/modelAddOptions';
@@ -147,7 +148,6 @@ import {
   getSidecarPort,
 } from './agent-session';
 import { loadEnabledAgents } from './agents/agent-loader';
-import { getHomeDirOrNull } from './utils/platform';
 import { join } from 'path';
 import { broadcastAppConfigChanged } from './utils/app-config-events';
 import {
@@ -2864,8 +2864,7 @@ export async function handleReload(workspacePath?: string): Promise<AdminRespons
   // We read BOTH sources of truth (MCP from config.json + agents from .md files)
   // before mutating any in-memory state, so a scan failure doesn't leave the
   // caller with a half-applied reload (MCP pushed but agents stale).
-  const home = getHomeDirOrNull();
-  const userAgentsBaseDir = home ? join(home, '.agenteam', 'agents') : '';
+  const userAgentsBaseDir = resolveAgenteamDataPath('agents');
   const projAgentsDir = effectiveWorkspace
     ? join(effectiveWorkspace, '.claude', 'agents')
     : '';

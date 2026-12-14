@@ -27,15 +27,13 @@ import {
   type CliToolRegistryFile,
 } from '../../shared/types/cliTools';
 import { withFileLock } from './file-lock';
-import { getHomeDirOrNull } from './platform';
+import { resolveAgenteamDataDir } from './data-root';
 import { getBundledNodePath } from './runtime';
 
 // ===== 路径 =====
 
 function getAgenTeamDir(): string {
-  const home = getHomeDirOrNull();
-  if (!home) throw new Error('Cannot determine home directory');
-  return resolve(home, '.agenteam');
+  return resolveAgenteamDataDir();
 }
 
 export function getCliToolsDir(): string {
@@ -236,7 +234,12 @@ const ENTRY = ${JSON.stringify(entryPath)};
 
 let toolEnv = {};
 try {
-  const cfg = JSON.parse(readFileSync(join(homedir(), '.agenteam', 'config.json'), 'utf8'));
+  const dataDir =
+    (process.env.AGENTEAM_DATA_DIR && process.env.AGENTEAM_DATA_DIR.trim()) ||
+    (process.env.AGENTEAM_CONFIG_DIR && process.env.AGENTEAM_CONFIG_DIR.trim()) ||
+    (process.env.AGENTEAM_HOME && process.env.AGENTEAM_HOME.trim()) ||
+    join(homedir(), '.agenteam');
+  const cfg = JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8'));
   if (cfg && cfg.cliToolEnv && cfg.cliToolEnv[TOOL_NAME]) toolEnv = cfg.cliToolEnv[TOOL_NAME];
 } catch {
   // config 缺失/损坏：不带注入 env 直接跑（工具自己会对缺 key 给出退出码 3 + remediation）

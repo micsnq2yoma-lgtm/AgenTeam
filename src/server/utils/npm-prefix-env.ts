@@ -13,7 +13,14 @@ function isWindowsPlatform(platform = process.platform): boolean {
 export function getAgenTeamNpmGlobalPrefix(
   home: string,
   platform = process.platform,
+  dataDir?: string | null,
 ): string | null {
+  const explicitDataDir = dataDir?.trim();
+  if (explicitDataDir) {
+    return isWindowsPlatform(platform)
+      ? pathWin32.resolve(explicitDataDir, 'npm-global')
+      : `${explicitDataDir.replace(/\/+$/, '')}/npm-global`;
+  }
   if (!home) return null;
   return isWindowsPlatform(platform)
     ? pathWin32.resolve(home, '.agenteam', 'npm-global')
@@ -23,8 +30,9 @@ export function getAgenTeamNpmGlobalPrefix(
 export function getAgenTeamNpmGlobalBinDir(
   home: string,
   platform = process.platform,
+  dataDir?: string | null,
 ): string | null {
-  const prefix = getAgenTeamNpmGlobalPrefix(home, platform);
+  const prefix = getAgenTeamNpmGlobalPrefix(home, platform, dataDir);
   if (!prefix) return null;
   // npm on Windows puts command shims under prefix root, not prefix/bin.
   return isWindowsPlatform(platform) ? prefix : `${prefix}/bin`;

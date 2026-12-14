@@ -1,9 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
-import { join } from 'node:path';
 import { stripBom } from '../shared/utils';
 import type { ProviderEnv } from './provider-types';
-import { getHomeDirOrNull } from './utils/platform';
+import { resolveAgenteamDataPath } from './utils/data-root';
 
 const UNKNOWN_POLICY = '无法确认限制模式配置，已暂停模型请求。';
 const PROCESS_POLICY_CHANGED = '限制模式配置已变更，请等待客户端重新启动。';
@@ -39,9 +38,14 @@ export function readModelEgressPolicy(path: string, birthIp: string | undefined)
 }
 
 export function getRestrictedModelExpectedIp(): string | null {
-  const home = getHomeDirOrNull();
-  if (!home) throw new Error(UNKNOWN_POLICY);
-  return readModelEgressPolicy(join(home, '.agenteam', 'config.json'), birthExpectedIp);
+  try {
+    return readModelEgressPolicy(resolveAgenteamDataPath('config.json'), birthExpectedIp);
+  } catch (error) {
+    if (error instanceof Error && (error.message === UNKNOWN_POLICY || error.message === PROCESS_POLICY_CHANGED)) {
+      throw error;
+    }
+    throw new Error(UNKNOWN_POLICY);
+  }
 }
 
 export async function verifyNativeModelAdmission(

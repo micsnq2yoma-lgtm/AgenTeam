@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 
 import { getAgenTeamNpmGlobalBinDir } from './npm-prefix-env';
 import { getCrossPlatformEnv } from './platform';
+import { resolveAgenteamDataDir } from './data-root';
 import { getBundledNodeDir, getSystemNodeDirs } from './runtime';
 
 export interface SessionExecutablePath {
@@ -27,12 +28,25 @@ export function buildSessionExecutablePath(
   const bundledNodeDir = getBundledNodeDir();
   const essentialPaths: string[] = [];
 
+  const explicitDataDir =
+    parentEnv.AGENTEAM_DATA_DIR?.trim()
+    || parentEnv.AGENTEAM_CONFIG_DIR?.trim()
+    || parentEnv.AGENTEAM_HOME?.trim()
+    || null;
+  const resolvedDataDir = explicitDataDir ?? (() => {
+    try {
+      return resolveAgenteamDataDir(parentEnv);
+    } catch {
+      return null;
+    }
+  })();
+
   // Product-owned launchers and registered tool shims are authoritative over
   // stale npm/AppData/inherited commands with the same name.
-  if (home) {
+  if (resolvedDataDir) {
     essentialPaths.push(isWindows
-      ? resolve(home, '.agenteam', 'bin')
-      : `${home}/.agenteam/bin`);
+      ? resolve(resolvedDataDir, 'bin')
+      : `${resolvedDataDir.replace(/\/+$/, '')}/bin`);
   }
 
   for (const dir of getSystemNodeDirs()) {
@@ -40,7 +54,7 @@ export function buildSessionExecutablePath(
   }
   if (bundledNodeDir) essentialPaths.push(bundledNodeDir);
 
-  const npmGlobalBinDir = getAgenTeamNpmGlobalBinDir(home);
+  const npmGlobalBinDir = getAgenTeamNpmGlobalBinDir(home, process.platform, resolvedDataDir);
   if (npmGlobalBinDir) essentialPaths.push(npmGlobalBinDir);
 
   if (isWindows) {
