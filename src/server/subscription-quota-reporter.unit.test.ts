@@ -34,4 +34,17 @@ describe('subscription quota reporter', () => {
     report([{ ...base, observedAt: 2 }]);
     expect(send).toHaveBeenCalledTimes(2);
   });
+
+  it('re-reports an unchanged reading after the observedAt heartbeat window so the UI freshness clock updates', () => {
+    const send = vi.fn(async (_readings: SubscriptionQuotaReading[]) => ({ ok: true }));
+    const report = createSubscriptionQuotaReporter(send);
+    report([{ ...base, observedAt: 1_000_000 }]);
+    // Immediate repeat stays deduped
+    report([{ ...base, observedAt: 1_005_000 }]);
+    expect(send).toHaveBeenCalledTimes(1);
+    // After 60s heartbeat, same utilization still refreshes observedAt
+    report([{ ...base, observedAt: 1_061_000 }]);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0]).toEqual([expect.objectContaining({ observedAt: 1_061_000 })]);
+  });
 });

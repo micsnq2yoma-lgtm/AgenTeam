@@ -286,8 +286,8 @@ function UnifiedUsageRingView({
     });
   }, [cancelClose]);
   useEffect(() => cancelClose, [cancelClose]);
-  // Read the quota live while the card is open (see subscription_quota.md).
-  const liveQuota = useLiveQuotaRefresh(open && !!quotaProvider);
+  // Read the quota live on session entry/switch and while the card is open (see subscription_quota.md).
+  const liveQuota = useLiveQuotaRefresh(open && !!quotaProvider, quotaProvider);
 
   const cleanReadings = readings.map(sanitizeQuotaReading);
   const tightestQuota = quotaProvider ? tightestQuotaReading(cleanReadings, quotaProvider, now) : null;

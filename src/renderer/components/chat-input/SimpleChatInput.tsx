@@ -276,9 +276,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // `provider?.id` so explicit external runtimes always win over a stale
   // builtin default provider.
   const explicitActiveGroupId = activeProviderGroupId?.trim() || undefined;
+  const resolvedProviderQuota = subscriptionQuotaProviderFor({ runtime, providerId: provider?.id });
   const quotaProvider = explicitActiveGroupId
-    ? subscriptionQuotaProviderFor({ providerId: explicitActiveGroupId })
-    : subscriptionQuotaProviderFor({ runtime, providerId: provider?.id });
+    ? ((!runtime || runtime === 'builtin')
+        && provider?.id
+        && resolvedProviderQuota === null
+        && explicitActiveGroupId === 'anthropic-sub'
+        ? null
+        : subscriptionQuotaProviderFor({ providerId: explicitActiveGroupId }))
+    : resolvedProviderQuota;
   const isAntigravityActive =
     runtime === 'antigravity' || activeProviderGroupId === ANTIGRAVITY_CLI_PROVIDER_ID;
   // Launcher-vs-Chat minimum row count, referenced by both the auto-resize

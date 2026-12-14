@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isOfficialClaudeSubscriptionProviderEnv,
   quotaProvidersByPressure,
   quotaSeverity,
   readingFromClaudeRateLimit,
@@ -283,5 +284,43 @@ describe('readingsFromClaudeUsage', () => {
     expect(readingsFromClaudeUsage({ rate_limits: null }, 'claude-sdk', 1)).toEqual([]);
     expect(readingsFromClaudeUsage({ rate_limits: { five_hour: { utilization: null, resets_at: null } } }, 'claude-sdk', 1)).toEqual([]);
     expect(readingsFromClaudeUsage(null, 'claude-sdk', 1)).toEqual([]);
+  });
+});
+
+describe('isOfficialClaudeSubscriptionProviderEnv', () => {
+  it('allows only official Claude subscription env and rejects DeepSeek, org gateways, API keys, and custom baseUrls', () => {
+    expect(isOfficialClaudeSubscriptionProviderEnv(undefined)).toBe(true);
+    expect(isOfficialClaudeSubscriptionProviderEnv(null)).toBe(true);
+    expect(isOfficialClaudeSubscriptionProviderEnv({ providerId: 'anthropic-sub' })).toBe(true);
+    expect(
+      isOfficialClaudeSubscriptionProviderEnv({
+        providerId: 'anthropic-sub',
+        baseUrl: 'https://api.anthropic.com',
+      }),
+    ).toBe(true);
+
+    expect(isOfficialClaudeSubscriptionProviderEnv({ providerId: 'deepseek' })).toBe(false);
+    expect(
+      isOfficialClaudeSubscriptionProviderEnv({
+        baseUrl: 'https://api.deepseek.com/anthropic',
+      }),
+    ).toBe(false);
+    expect(
+      isOfficialClaudeSubscriptionProviderEnv({
+        providerId: 'org:eentmzk',
+        endpointSource: { kind: 'org-hub', slug: 'eentmzk' },
+      }),
+    ).toBe(false);
+    expect(
+      isOfficialClaudeSubscriptionProviderEnv({
+        providerId: 'anthropic-sub',
+        apiKey: 'sk-ant-api03-test',
+      }),
+    ).toBe(false);
+    expect(
+      isOfficialClaudeSubscriptionProviderEnv({
+        baseUrl: 'https://proxy.example.com/anthropic',
+      }),
+    ).toBe(false);
   });
 });

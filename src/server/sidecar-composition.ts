@@ -92,6 +92,7 @@ const SESSION_EXACT_PATHS = new Set([
   '/api/session-watch/manage',
   '/api/session-watch/network-remove',
   '/api/session-watch/register',
+  '/api/subscription-quota/refresh',
   '/api/task/poll-background',
   '/cron/execute-sync',
   '/hook/session-start',

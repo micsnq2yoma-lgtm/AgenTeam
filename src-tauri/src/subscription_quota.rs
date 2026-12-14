@@ -23,6 +23,10 @@ const MAX_READINGS_PER_REPORT: usize = 16;
 const MAX_KEY_CHARS: usize = 64;
 /// Codex may report more than 100%; anything beyond this is not a reading.
 const MAX_UTILIZATION: f64 = 1000.0;
+/// Two readings whose `resets_at` timestamps are within 60s belong to the same reset window.
+const SAME_RESET_WINDOW_TOLERANCE_MS: i64 = 60_000;
+/// Minimum elapsed time before an unchanged reading refreshes `observed_at` on disk and in the UI.
+const OBSERVED_AT_HEARTBEAT_MS: i64 = 60_000;
 /// `agy usage --json` returns `1970-01-01T00:00:00Z` when a bucket is full/untouched.
 const ANTIGRAVITY_SENTINEL_RESET_MAX_MS: i64 = 86_400_000;
 const ANTIGRAVITY_WARNING_REMAINING_FRACTION: f64 = 0.15;
@@ -91,6 +95,64 @@ fn sanitize(reading: QuotaReading) -> Option<QuotaReading> {
     .then_some(reading)
 }
 
+/// Merge an incoming reading into an existing one for the same `(provider, window_key)`.
+///
+/// Preserves valid fields (notably `utilization` and `resets_at`) when a passive
+/// vendor event arrives within the same reset window without those fields (e.g.
+/// Claude SDK `rate_limit_event` frequently omits `utilization` while `status == "allowed"`).
+/// Returns `None` when the incoming reading is older or carries no meaningful change.
+fn merge_reading(current: &QuotaReading, incoming: QuotaReading) -> Option<QuotaReading> {
+    if incoming.observed_at < current.observed_at {
+        return None;
+    }
+
+    let same_reset_window = match (current.resets_at, incoming.resets_at) {
+        (Some(a), Some(b)) => a.abs_diff(b) <= SAME_RESET_WINDOW_TOLERANCE_MS as u64,
+        (Some(_), None) | (None, None) => true,
+        (None, Some(_)) => false,
+    };
+    let incoming_rejected_without_util =
+        incoming.status.as_deref() == Some("rejected") && incoming.utilization.is_none();
+
+    let merged = if same_reset_window && !incoming_rejected_without_util {
+        QuotaReading {
+            provider: incoming.provider,
+            window_key: incoming.window_key,
+            utilization: incoming.utilization.or(current.utilization),
+            resets_at: current.resets_at.or(incoming.resets_at),
+            status: incoming.status.or_else(|| {
+                if incoming.utilization.is_none() {
+                    current.status.clone()
+                } else {
+                    None
+                }
+            }),
+            window_minutes: incoming.window_minutes.or(current.window_minutes),
+            observed_at: incoming.observed_at,
+            source: incoming.source,
+        }
+    } else {
+        QuotaReading {
+            window_minutes: incoming.window_minutes.or(current.window_minutes),
+            ..incoming
+        }
+    };
+
+    let content_changed = merged.utilization != current.utilization
+        || merged.resets_at != current.resets_at
+        || merged.status != current.status
+        || merged.window_minutes != current.window_minutes
+        || merged.source != current.source;
+    let heartbeat_due =
+        merged.observed_at.saturating_sub(current.observed_at) >= OBSERVED_AT_HEARTBEAT_MS;
+
+    if content_changed || heartbeat_due {
+        Some(merged)
+    } else {
+        None
+    }
+}
+
 pub struct QuotaStore {
     path: Option<PathBuf>,
     readings: Mutex<BTreeMap<(String, String), QuotaReading>>,
@@ -131,11 +193,12 @@ impl QuotaStore {
             .filter_map(sanitize)
         {
             let key = (reading.provider.clone(), reading.window_key.clone());
-            let newer = readings.get(&key).is_none_or(|current| {
-                reading.observed_at >= current.observed_at && *current != reading
-            });
-            if newer {
-                readings.insert(key, reading);
+            let next = match readings.get(&key) {
+                None => Some(reading),
+                Some(current) => merge_reading(current, reading),
+            };
+            if let Some(updated) = next {
+                readings.insert(key, updated);
                 changed = true;
             }
         }
@@ -569,5 +632,89 @@ mod tests {
         .unwrap();
         assert!(err_status.is_empty());
         assert!(parse_antigravity_usage_json("{bad json", 1).is_err());
+    }
+
+    #[test]
+    fn preserves_valid_utilization_across_partial_events_in_same_window() {
+        let store = QuotaStore::load(None);
+        let reset_t1 = 1_900_000_000_000_i64;
+        // 1. Live get_usage reports 62% for five_hour
+        assert!(store
+            .record(vec![QuotaReading {
+                provider: "claude".into(),
+                window_key: "five_hour".into(),
+                utilization: Some(62.0),
+                resets_at: Some(reset_t1),
+                status: Some("allowed".into()),
+                window_minutes: Some(300),
+                observed_at: 1_000_000,
+                source: "claude-sdk".into(),
+            }])
+            .is_some());
+
+        // 2. Passive rate_limit_event arrives in the SAME window with utilization: None
+        //    -> must NOT wipe out 62.0 to None, and short duplicate emits no churn
+        assert!(store
+            .record(vec![QuotaReading {
+                provider: "claude".into(),
+                window_key: "five_hour".into(),
+                utilization: None,
+                resets_at: Some(reset_t1 + 500),
+                status: Some("allowed".into()),
+                window_minutes: Some(300),
+                observed_at: 1_005_000,
+                source: "claude-sdk".into(),
+            }])
+            .is_none());
+        let saved = store.state().readings.into_iter().next().unwrap();
+        assert_eq!(saved.utilization, Some(62.0));
+
+        // 3. After heartbeat interval (>= 60s), unchanged reading refreshes observed_at while keeping 62.0
+        let refreshed = store
+            .record(vec![QuotaReading {
+                provider: "claude".into(),
+                window_key: "five_hour".into(),
+                utilization: None,
+                resets_at: Some(reset_t1),
+                status: Some("allowed".into()),
+                window_minutes: Some(300),
+                observed_at: 1_065_000,
+                source: "claude-sdk".into(),
+            }])
+            .unwrap();
+        assert_eq!(refreshed.readings[0].utilization, Some(62.0));
+        assert_eq!(refreshed.readings[0].observed_at, 1_065_000);
+
+        // 4. Rejected event without utilization does NOT inherit the old 62% figure
+        let rejected = store
+            .record(vec![QuotaReading {
+                provider: "claude".into(),
+                window_key: "five_hour".into(),
+                utilization: None,
+                resets_at: Some(reset_t1),
+                status: Some("rejected".into()),
+                window_minutes: Some(300),
+                observed_at: 1_070_000,
+                source: "claude-sdk".into(),
+            }])
+            .unwrap();
+        assert_eq!(rejected.readings[0].status.as_deref(), Some("rejected"));
+        assert_eq!(rejected.readings[0].utilization, None);
+
+        // 5. New reset window without utilization does NOT carry over old window utilization
+        let next_window = store
+            .record(vec![QuotaReading {
+                provider: "claude".into(),
+                window_key: "five_hour".into(),
+                utilization: None,
+                resets_at: Some(reset_t1 + 18_000_000),
+                status: Some("allowed".into()),
+                window_minutes: Some(300),
+                observed_at: 1_080_000,
+                source: "claude-sdk".into(),
+            }])
+            .unwrap();
+        assert_eq!(next_window.readings[0].utilization, None);
+        assert_eq!(next_window.readings[0].status.as_deref(), Some("allowed"));
     }
 }
