@@ -278,7 +278,9 @@ describe('proxy scope remains user configuration', () => {
   it('keeps the Configure proxy button outside line-clamp-2 and navigates to proxy settings on click', async () => {
     const existing = settingsMocks.invoke.getMockImplementation()!;
     settingsMocks.invoke.mockImplementation(async (command, ...args) =>
-      command === 'cmd_probe_provider_network'
+      command === 'cmd_get_egress_restriction'
+        ? { enabled: false, expectedIp: '', observedIp: null, state: 'disabled' }
+        : command === 'cmd_probe_provider_network'
         ? {
             ok: false,
             stage: 'network',
@@ -290,10 +292,13 @@ describe('proxy scope remains user configuration', () => {
         : existing(command, ...args),
     );
     const { container } = render(
-      <ToastProvider>
-        <Settings mode="settings" initialSection="providers" isActive />
-      </ToastProvider>,
+      <EgressRestrictionGate>
+        <ToastProvider>
+          <Settings mode="settings" initialSection="providers" isActive />
+        </ToastProvider>
+      </EgressRestrictionGate>,
     );
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     const visionCard = container.querySelector('[data-provider-card="vision-provider"]') as HTMLElement;
     expect(visionCard).not.toBeNull();
     const verifyBtn = visionCard.querySelector('button[title="Verify again"]') as HTMLButtonElement;
