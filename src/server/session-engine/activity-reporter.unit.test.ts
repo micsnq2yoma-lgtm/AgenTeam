@@ -39,7 +39,7 @@ describe('SessionEngine activity reporting', () => {
       origin: UNKNOWN_SESSION_ORIGIN,
     };
     await publish({ isBusy: false, sessionState: 'error' }, 4);
-    expect(send.mock.calls).toEqual([['running'], ['waiting_for_user'], ['running'], ['error']]);
+    expect(send.mock.calls).toEqual([['running'], ['waiting_for_user'], ['running'], ['error', undefined, { turnId: 'turn' }]]);
   });
 
   it('keeps an old queued terminal on the old proof after a conversation rebind', async () => {
@@ -90,6 +90,95 @@ describe('SessionEngine activity reporting', () => {
       ['waiting_for_user', nextToken],
       ['error', oldToken],
     ]);
+  });
+
+  it('reports active turnId and queued work together, and wakes on queued-work changes', async () => {
+    const queued = vi.fn(() => [{ queueId: 'q-1', runtimeQueue: 'builtin' as const, preview: 'first', payload: { text: 'first' } }]);
+    const send = vi.fn(async () => undefined);
+    const notify = createSessionActivityReporter(() => ({
+      getLiveSessionState: () => ({ isBusy: true, sessionState: 'running' }),
+      getSessionCompletionTerminal: () => null,
+      getExecutionTurnId: () => 'turn-active',
+      getQueuedWorkSnapshot: queued,
+    }), send);
+
+    notify();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenLastCalledWith('running', undefined, {
+      turnId: 'turn-active',
+      queuedMessages: [{ queueId: 'q-1', runtimeQueue: 'builtin', preview: 'first', payload: { text: 'first' } }],
+    });
+
+    // Same activity/turn but queue changed must trigger a new durable snapshot report.
+    queued.mockReturnValue([
+      { queueId: 'q-1', runtimeQueue: 'builtin' as const, preview: 'first', payload: { text: 'first' } },
+      { queueId: 'q-2', runtimeQueue: 'builtin' as const, preview: 'second', payload: { text: 'second' } },
+    ]);
+    notify();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send).toHaveBeenLastCalledWith('running', undefined, {
+      turnId: 'turn-active',
+      queuedMessages: [
+        { queueId: 'q-1', runtimeQueue: 'builtin', preview: 'first', payload: { text: 'first' } },
+        { queueId: 'q-2', runtimeQueue: 'builtin', preview: 'second', payload: { text: 'second' } },
+      ],
+    });
+  });
+
+  it('carries queuedMessages alongside turnId in the wired management-api body', async () => {
+    const token = '44444444-4444-4444-8444-444444444444';
+    vi.stubEnv('AGENTEAM_SESSION_ACTIVITY_TOKEN', token);
+    vi.resetModules();
+    const reporter = await import('./activity-reporter');
+    management.mockResolvedValue({ ok: true });
+    const queuedMessages = [
+      { queueId: 'q-wired', runtimeQueue: 'external' as const, preview: 'queued text', payload: { text: 'queued text' } },
+    ];
+    reporter.startSessionActivityReporting(() => ({
+      getLiveSessionState: () => ({ isBusy: true, sessionState: 'running' }),
+      getSessionCompletionTerminal: () => null,
+      getExecutionTurnId: () => 'turn-wired',
+      getQueuedWorkSnapshot: () => queuedMessages,
+    } as unknown as SessionEngine));
+
+    await vi.waitFor(() => expect(management).toHaveBeenCalledTimes(1));
+    expect(management.mock.calls[0]?.[0]).toBe('/api/session/activity');
+    expect(management.mock.calls[0]?.[2]).toEqual({
+      activity: 'running',
+      turnId: 'turn-wired',
+      queuedMessages,
+    });
+    expect(management.mock.calls[0]?.[3]).toMatchObject({ sessionActivityToken: token });
+  });
+
+  it('awaits external CLI registration, retries, and fails closed by terminating after exhaustion', async () => {
+    const token = '55555555-5555-4555-8555-555555555555';
+    vi.stubEnv('AGENTEAM_SESSION_ACTIVITY_TOKEN', token);
+    vi.resetModules();
+    const reporter = await import('./activity-reporter');
+
+    management
+      .mockRejectedValueOnce(new Error('transient'))
+      .mockResolvedValueOnce({ ok: false })
+      .mockResolvedValueOnce({ ok: true });
+    const terminate = vi.fn();
+    await expect(reporter.registerExternalCliProcessOrTerminate(4242, terminate, 'fixture-cli')).resolves.toBe(true);
+    expect(terminate).not.toHaveBeenCalled();
+    expect(management).toHaveBeenCalledTimes(3);
+    expect(management).toHaveBeenNthCalledWith(
+      3,
+      '/api/session/runtime-process',
+      'POST',
+      { pid: 4242, action: 'register' },
+      { timeoutMs: 1_500, sessionActivityToken: token },
+    );
+
+    management.mockReset();
+    management.mockResolvedValue({ ok: false, code: 'egress_restricted' });
+    const terminateOnFailure = vi.fn();
+    await expect(reporter.registerExternalCliProcessOrTerminate(4343, terminateOnFailure, 'fixture-cli')).resolves.toBe(false);
+    expect(management).toHaveBeenCalledTimes(3);
+    expect(terminateOnFailure).toHaveBeenCalledOnce();
   });
 
   it('keeps sending after the preceding report rejects', async () => {

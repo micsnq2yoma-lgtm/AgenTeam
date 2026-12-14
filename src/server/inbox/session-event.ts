@@ -16,7 +16,8 @@ export type SessionEventType =
   | 'task.comment'
   | 'task.result'
   | 'network.return_unavailable'
-  | 'network.resume';
+  | 'network.resume'
+  | 'queued.message';
 
 export type SourceNotification = 'auto' | 'none';
 export type SessionEventStatus = 'ok' | 'error';
@@ -146,8 +147,14 @@ export interface NetworkResumeEvent extends SessionEventBase {
   reason: 'restricted_mode_restart';
 }
 
-export type SessionEvent = TaskResultEvent | NetworkReturnUnavailableEvent | NetworkResumeEvent | SendRequestEvent | SendResultEvent | WatchEvent | SpaceIssueDeliveryEvent | TaskCommentEvent;
-type RenderableSessionEvent = Exclude<SessionEvent, SpaceIssueDeliveryEvent | TaskCommentEvent | NetworkResumeEvent>;
+export interface QueuedMessageEvent extends SessionEventBase {
+  type: 'queued.message';
+  targetSessionId: string;
+  reason?: string;
+}
+
+export type SessionEvent = TaskResultEvent | NetworkReturnUnavailableEvent | NetworkResumeEvent | QueuedMessageEvent | SendRequestEvent | SendResultEvent | WatchEvent | SpaceIssueDeliveryEvent | TaskCommentEvent;
+type RenderableSessionEvent = Exclude<SessionEvent, SpaceIssueDeliveryEvent | TaskCommentEvent | NetworkResumeEvent | QueuedMessageEvent>;
 
 const HTML_ESCAPE_MAP: Record<string, string> = {
   '<': '&lt;',

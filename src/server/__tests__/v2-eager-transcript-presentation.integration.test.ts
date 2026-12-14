@@ -127,4 +127,87 @@ describe('V2 TranscriptPresentation eager subscription before first broadcast', 
       ]),
     );
   });
+
+  it('external admission binds V2 turn.id to the queue id while rootUserMessageId stays the user message id', async () => {
+    vi.stubEnv('AGENTEAM_RUNTIME', 'antigravity');
+    const store = await import('../SessionStore');
+    const externalSession = await import('../runtimes/external-session');
+    const externalTranscript = await import('../runtimes/external-session/transcript-persistence');
+
+    const created = await store.createSession(workspaceDir, { runtime: 'antigravity' });
+    await store.getActiveSessionTranscript(created.id)?.writer.flush();
+    await externalSession.restoreExternalSessionState(created.id, workspaceDir, {
+      type: 'agent-channel',
+      platform: 'openclaw-weixin' as never,
+      sourceType: 'private',
+    });
+    const transcript = store.getActiveSessionTranscript(created.id)!;
+
+    externalTranscript.pushExternalSessionMessage({
+      id: 'u-ext-1',
+      role: 'user',
+      content: 'external queue identity',
+      timestamp: '2026-12-14T04:00:02.000Z',
+    }, 'q-ext-1');
+
+    const projection = transcript.writer.projection;
+    expect(projection.turns.get('q-ext-1')).toMatchObject({
+      id: 'q-ext-1',
+      rootUserMessageId: 'u-ext-1',
+      status: 'running',
+    });
+    expect(projection.turns.has('u-ext-1')).toBe(false);
+    expect(projection.messages.get('u-ext-1')?.turnId).toBe('q-ext-1');
+
+    // A mid-turn message admitted without a queue id joins the running turn.
+    externalTranscript.pushExternalSessionMessage({
+      id: 'u-ext-2',
+      role: 'user',
+      content: 'external mid-turn steer',
+      timestamp: '2026-12-14T04:00:03.000Z',
+    });
+    expect(projection.turns.size).toBe(1);
+    expect(projection.messages.get('u-ext-2')?.turnId).toBe('q-ext-1');
+    await transcript.writer.flush();
+  });
+
+  it('builtin admission binds V2 turn.id to the queue id while rootUserMessageId stays the user message id', async () => {
+    vi.stubEnv('AGENTEAM_RUNTIME', 'builtin');
+    const store = await import('../SessionStore');
+    const agentSession = await import('../agent-session');
+    const builtinTranscript = await import('../builtin-session/transcript');
+
+    const created = await store.createSession(workspaceDir, { runtime: 'builtin' });
+    await store.getActiveSessionTranscript(created.id)?.writer.flush();
+    await agentSession.initializeAgent(workspaceDir, null, created.id, { preWarmDisabled: true });
+    await store.activateSessionTranscript(created.id);
+    const transcript = store.getActiveSessionTranscript(created.id)!;
+
+    builtinTranscript.appendMessage({
+      id: 'u-builtin-1',
+      role: 'user',
+      content: 'builtin queue identity',
+      timestamp: '2026-12-14T04:00:04.000Z',
+    }, 'q-builtin-1');
+
+    const projection = transcript.writer.projection;
+    expect(projection.turns.get('q-builtin-1')).toMatchObject({
+      id: 'q-builtin-1',
+      rootUserMessageId: 'u-builtin-1',
+      status: 'running',
+    });
+    expect(projection.turns.has('u-builtin-1')).toBe(false);
+    expect(projection.messages.get('u-builtin-1')?.turnId).toBe('q-builtin-1');
+
+    // A mid-turn message admitted without a queue id joins the running turn.
+    builtinTranscript.appendMessage({
+      id: 'u-builtin-2',
+      role: 'user',
+      content: 'builtin mid-turn steer',
+      timestamp: '2026-12-14T04:00:05.000Z',
+    });
+    expect(projection.turns.size).toBe(1);
+    expect(projection.messages.get('u-builtin-2')?.turnId).toBe('q-builtin-1');
+    await transcript.writer.flush();
+  });
 });

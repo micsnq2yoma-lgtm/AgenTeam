@@ -81,6 +81,9 @@ import type {
   SessionEngine,
   SessionEngineReplayMessage,
 } from './types';
+import { getExternalQueuedWorkSnapshot } from '../runtimes/external-session';
+import { currentSessionActivityToken } from './activity-reporter';
+import { persistQueuedAdmissionOrRollback } from './queued-work-report';
 import { decideExternalInjectedTurnResult } from '../session-core/turn-result-policy';
 import type { TurnTerminalOutcome } from '../session-core/turn-queue';
 import {
@@ -413,6 +416,8 @@ export function createExternalSessionEngine(): SessionEngine {
 
     getExecutionTurnId() { return getExternalExecutionTurnId(); },
 
+    getQueuedWorkSnapshot() { return getExternalQueuedWorkSnapshot(); },
+
     getActiveImBridgeTurnContext() {
       return getActiveExternalImBridgeTurnContext();
     },
@@ -468,6 +473,15 @@ export function createExternalSessionEngine(): SessionEngine {
           channelDelivery: DESKTOP_CHANNEL_DELIVERY,
         },
       );
+      if (!(await persistQueuedAdmissionOrRollback(
+        sent.queued,
+        sent.queueId,
+        getExternalQueuedWorkSnapshot,
+        currentSessionActivityToken(),
+        cancelExternalQueueItem,
+      ))) {
+        return { success: false, error: 'Failed to persist queued message', status: 503 };
+      }
       const dispatchAcceptance = observeExternalDispatch(
         sent.dispatch,
         request.queueId,
@@ -532,6 +546,20 @@ export function createExternalSessionEngine(): SessionEngine {
       // queueing or steering. Return admission immediately; native consumption
       // and the request-scoped terminal are observed independently of ingress.
       if (sent.queueId) {
+        if (!(await persistQueuedAdmissionOrRollback(
+          sent.queued,
+          sent.queueId,
+          getExternalQueuedWorkSnapshot,
+          currentSessionActivityToken(),
+          cancelExternalQueueItem,
+        ))) {
+          return {
+            success: false,
+            error: 'Failed to persist queued message',
+            status: 503,
+            dispatchAcceptance,
+          };
+        }
         return {
           success: true,
           queued: true,
@@ -591,6 +619,15 @@ export function createExternalSessionEngine(): SessionEngine {
         },
         request.images,
       );
+      if (!(await persistQueuedAdmissionOrRollback(
+        result.queued,
+        result.queueId,
+        getExternalQueuedWorkSnapshot,
+        currentSessionActivityToken(),
+        cancelExternalQueueItem,
+      ))) {
+        return { queued: false, error: 'Failed to persist queued message' };
+      }
       const dispatchAcceptance = result.dispatch.then(
         dispatched => ({ accepted: dispatched.queued && !dispatched.error, error: dispatched.error }),
         () => ({ accepted: false, error: 'external runtime dispatch failed' }),

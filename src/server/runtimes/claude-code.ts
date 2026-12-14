@@ -19,6 +19,7 @@ import { augmentedProcessEnv, resolveCommand, stripAnsi } from './env-utils';
 import { ensureDirSync } from '../utils/fs-utils';
 import { ensureShellPath } from '../utils/shell';
 import { killWithEscalation } from './utils/kill-with-escalation';
+import { registerExternalCliProcessOrTerminate, reportExternalCliProcess } from '../session-engine/activity-reporter';
 import { withLogContext } from '../logger-context';
 
 /**
@@ -584,6 +585,22 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       detached: process.platform !== 'win32',
       windowsHide: true,
     });
+    if (proc.pid) {
+      const pid = proc.pid;
+      const registered = await registerExternalCliProcessOrTerminate(pid, () => {
+        try {
+          proc.kill();
+        } catch {
+          // best-effort termination; startup aborts below
+        }
+      }, 'claude-code');
+      if (!registered) {
+        throw new Error('Claude Code process could not be registered with the egress guard');
+      }
+      void proc.exited.finally(() => {
+        void reportExternalCliProcess(pid, 'unregister');
+      });
+    }
 
     const handle = new ClaudeCodeProcess(proc);
 

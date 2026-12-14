@@ -1,7 +1,7 @@
 import { desktopContextOf } from '../../shared/agentMentions';
 import { stripLeadingSystemReminder } from "../../shared/systemReminder";
 import { findQueueLocation, moveQueueIndexToFront } from '../session-core/turn-queue';
-import type { QueueStatusImage, QueueStatusItem, TurnIdentity, TurnOwner } from '../session-core/turn-queue';
+import type { QueueStatusImage, QueueStatusItem, QueuedWorkAttachment, QueuedWorkSnapshot, TurnIdentity, TurnOwner } from '../session-core/turn-queue';
 import type {
   InFlightMetadata,
   MessageWire,
@@ -564,6 +564,73 @@ export function getQueueStatus(): QueueStatusItem[] {
     });
   }
 
+  return items;
+}
+
+function queuedWorkAttachments(
+  attachments: MessageWire['attachments'] | undefined,
+): QueuedWorkAttachment[] | undefined {
+  if (!attachments || attachments.length === 0) return undefined;
+  return attachments.map(att => ({
+    id: att.id,
+    name: att.name,
+    ...(att.mimeType ? { mimeType: att.mimeType } : {}),
+    ...(typeof att.size === 'number' ? { sizeBytes: att.size } : {}),
+    ...(att.relativePath || att.savedPath ? { relativePath: att.relativePath ?? att.savedPath } : {}),
+    ...(typeof att.isImage === 'boolean'
+      ? { isImage: att.isImage }
+      : att.mimeType.startsWith('image/')
+        ? { isImage: true }
+        : {}),
+  }));
+}
+
+export function getBuiltinQueuedWorkSnapshot(): QueuedWorkSnapshot[] {
+  const items: QueuedWorkSnapshot[] = [];
+  const seen = new Set<string>();
+  const append = (
+    queueId: string,
+    rawText: string,
+    attachments?: MessageWire['attachments'],
+  ): void => {
+    if (!queueId || seen.has(queueId)) return;
+    const queuedAttachments = queuedWorkAttachments(attachments);
+    if (!rawText && !queuedAttachments) return;
+    seen.add(queueId);
+    const preview = stripLeadingSystemReminder(rawText).slice(0, 100)
+      || queuedAttachments?.map(att => att.name).join(', ').slice(0, 100)
+      || '';
+    items.push({
+      queueId,
+      runtimeQueue: 'builtin',
+      preview,
+      payload: {
+        text: rawText,
+        ...(queuedAttachments ? { attachments: queuedAttachments } : {}),
+      },
+    });
+  };
+  if (promotedItem) {
+    append(promotedItem.sourceItem.id, promotedItem.sourceItem.messageText, promotedItem.sourceItem.attachments);
+  }
+  for (const item of messageQueue) {
+    if (item.surfacedUserMessageId) continue;
+    append(item.id, item.messageText, item.attachments);
+  }
+  for (const item of pendingMidTurnQueue) {
+    append(
+      item.queueId,
+      item.sourceItem.messageText,
+      item.userMessage.attachments ?? item.sourceItem.attachments,
+    );
+  }
+  for (const item of turnBoundaryQueue) {
+    append(
+      item.queueId,
+      item.messageText || item.sourceItem?.messageText || '',
+      item.attachments ?? item.sourceItem?.attachments,
+    );
+  }
   return items;
 }
 

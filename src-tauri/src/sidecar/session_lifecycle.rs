@@ -2487,6 +2487,21 @@ pub async fn cmd_delete_session_if_unowned(
         // The lease ends at response-body materialization, before any later
         // owner release or Tauri/WebKit IPC delivery.
         drop(delete_dispatch);
+        if status.is_success() || status.as_u16() == 404 {
+            if let Some(ledger) = crate::work_ledger::global_work_ledger() {
+                let settled = ledger.settle_session_deleted(
+                    &sessionId,
+                    chrono::Utc::now().timestamp_millis(),
+                );
+                if settled > 0 {
+                    crate::ulog_info!(
+                        "[work-ledger] settled {} active ledger item(s) for deleted session {}",
+                        settled,
+                        sessionId
+                    );
+                }
+            }
+        }
         let result = if status.is_success() {
             SessionDeleteCommandResult::deleted()
         } else {

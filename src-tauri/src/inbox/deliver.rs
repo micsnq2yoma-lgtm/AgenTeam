@@ -24,7 +24,7 @@ use tauri::AppHandle;
 use crate::sidecar::{ManagedSidecarManager, SidecarOwner};
 use crate::{ulog_error, ulog_info, ulog_warn};
 
-use super::types::{InboxSourceKind, PendingInboxMessage};
+use super::types::{InboxMessageKind, InboxSourceKind, PendingInboxMessage};
 
 /// Drain handler 投递结果(对应 sidecar /api/inbox/drain 的响应)
 #[derive(Debug, Serialize, Deserialize)]
@@ -528,13 +528,113 @@ pub(crate) async fn prepare_fresh_session(
 /// Healthy reuse and dead-session resume share one transient Agent owner path.
 /// The lifecycle fence covers lookup/ensure, delivery, BackgroundCompletion
 /// handoff, and owner release so deletion cannot cross the delivery.
+fn record_inbox_work_before_dispatch(
+    message: &PendingInboxMessage,
+    resume_workspace_path: Option<&std::path::PathBuf>,
+) -> Option<(String, InboxMessageKind)> {
+    let ledger = crate::work_ledger::global_work_ledger()?;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let workspace_str = resume_workspace_path
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match message.kind {
+        InboxMessageKind::Request => {
+            let id = format!("inbox:{}", message.message_id);
+            // Persist the complete original PendingInboxMessage payload so a
+            // crash before ACK can redeliver the exact request, never a
+            // synthetic network.resume event that loses the inbox request.
+            let payload_json = serde_json::to_string(message).ok();
+            let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
+                id: id.clone(),
+                origin: crate::work_ledger::WorkOrigin::SessionInbox,
+                item: crate::work_ledger::WorkItemKind::SessionInbox {
+                    session_id: message.to_session_id.clone(),
+                    workspace: workspace_str,
+                    event_id: message.message_id.clone(),
+                    turn_id: None,
+                    payload_json,
+                },
+                state: crate::work_ledger::WorkItemState::Received,
+                created_at_ms: now_ms,
+                updated_at_ms: now_ms,
+            });
+            Some((id, InboxMessageKind::Request))
+        }
+        InboxMessageKind::Reply => {
+            let original_id = message
+                .in_reply_to
+                .clone()
+                .unwrap_or_else(|| message.message_id.clone());
+            let id = format!("outbox:{}:{}", original_id, message.message_id);
+            let session_event_json = message
+                .session_event
+                .as_ref()
+                .and_then(|v| serde_json::to_string(v).ok());
+            let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
+                id: id.clone(),
+                origin: crate::work_ledger::WorkOrigin::SessionInbox,
+                item: crate::work_ledger::WorkItemKind::InboxOutbox {
+                    from_session_id: message.from_session_id.clone().unwrap_or_default(),
+                    to_session_id: message.to_session_id.clone(),
+                    original_message_id: original_id,
+                    turn_id: None,
+                    reply_text: Some(message.text.clone()),
+                    from_label: (!message.from_label.is_empty())
+                        .then(|| message.from_label.clone()),
+                    workspace: (!workspace_str.is_empty()).then_some(workspace_str),
+                    session_event_json,
+                },
+                state: crate::work_ledger::WorkItemState::ResultCommitted { turn_id: None },
+                created_at_ms: now_ms,
+                updated_at_ms: now_ms,
+            });
+            Some((id, InboxMessageKind::Reply))
+        }
+        InboxMessageKind::Event => None,
+    }
+}
+
+fn reconcile_inbox_work_after_dispatch(
+    tracked: Option<(String, InboxMessageKind)>,
+    outcome: &DeliverOutcome,
+) {
+    let Some((id, kind)) = tracked else {
+        return;
+    };
+    let Some(ledger) = crate::work_ledger::global_work_ledger() else {
+        return;
+    };
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    match (kind, outcome) {
+        (InboxMessageKind::Request, DeliverOutcome::Delivered { .. }) => {
+            let _ = ledger.mark_dispatched(&id, now_ms);
+        }
+        (
+            InboxMessageKind::Request,
+            DeliverOutcome::SessionNotFound | DeliverOutcome::Rejected { .. },
+        ) => {
+            let _ = ledger.mark_settled(&id, now_ms);
+        }
+        (InboxMessageKind::Reply, DeliverOutcome::Delivered { .. }) => {
+            let _ = ledger.mark_delivered(&id, now_ms);
+            let _ = ledger.mark_settled(&id, now_ms);
+        }
+        (InboxMessageKind::Reply, DeliverOutcome::SessionNotFound) => {
+            let _ = ledger.mark_settled(&id, now_ms);
+        }
+        // Transient failures keep the durable ledger item for recovery retry.
+        _ => {}
+    }
+}
+
 pub async fn deliver_with_resume(
     app_handle: &AppHandle,
     manager: &ManagedSidecarManager,
     message: PendingInboxMessage,
     resume_workspace_path: Option<std::path::PathBuf>,
 ) -> DeliverOutcome {
-    deliver_with_resume_policy(
+    let tracked = record_inbox_work_before_dispatch(&message, resume_workspace_path.as_ref());
+    let outcome = deliver_with_resume_policy(
         app_handle,
         manager,
         message,
@@ -542,7 +642,9 @@ pub async fn deliver_with_resume(
         SessionBirthPolicy::AllowBirth,
         |_| true,
     )
-    .await
+    .await;
+    reconcile_inbox_work_after_dispatch(tracked, &outcome);
+    outcome
 }
 
 /// Deliver to an already-durable Product Session. A frozen routing reference

@@ -9,6 +9,21 @@ export const ADMIN_LOOPBACK_TIMEOUT_MS = 10_000;
 
 const MGMT_PORT = process.env.AGENTEAM_MANAGEMENT_PORT;
 const SIDECAR_GENERATION = process.env.AGENTEAM_SIDECAR_GENERATION;
+let sidecarMainActive = false;
+
+/**
+ * Marks this process as the real Sidecar entrypoint. Merely inheriting
+ * AGENTEAM_MANAGEMENT_PORT (for example a test runner launched from a desktop
+ * Session) is not a Rust-hosted Sidecar with a work ledger.
+ */
+export function markManagementHostActive(): void {
+  sidecarMainActive = true;
+}
+
+/** True when this process was launched by the Rust host with a management API. */
+export function isManagementHostAvailable(): boolean {
+  return Boolean(MGMT_PORT) && sidecarMainActive;
+}
 
 export function managementRequestHeaders(): Record<string, string> {
   const internalToken = process.env[INTERNAL_CLI_TOKEN_ENV]?.trim();

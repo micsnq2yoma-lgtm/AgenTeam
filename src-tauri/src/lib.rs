@@ -17,6 +17,7 @@ mod commands;
 pub mod config_io;
 pub mod egress_restriction;
 mod egress_shell;
+mod work_ledger;
 mod crash_artifact_retention;
 pub mod cron_task;
 mod cuse_skill;
@@ -457,7 +458,10 @@ pub fn run() {
     let restriction_access = egress_restriction::subscribe_access();
     let boot_restriction = restriction_access.borrow().clone();
     if !admitted {
-        return egress_shell::run_recovery(restriction_access, boot_restriction);
+        // ISS-021 P0-1: Stay in the single main window and park business work
+        // reversibly instead of launching a second `run_recovery` Builder or
+        // restarting the host process.
+        egress_shell::park_business("startup_egress_unverified");
     }
 
     // NOTE: cleanup_stale_sidecars() was moved into .setup() callback below.
@@ -1082,7 +1086,7 @@ pub fn run() {
             wake_lock::cmd_set_force_wake_lock,
         ]))
         .setup(move |app| {
-            egress_shell::monitor(app.handle().clone(), restriction_access, false, boot_restriction);
+            egress_shell::monitor(app.handle().clone(), restriction_access, boot_restriction);
             // Initialize logging before acquire_lock() and cleanup_stale_sidecars()
             // because those paths need a logger backend for log::warn!/info! calls.
             use tauri_plugin_log::{Target, TargetKind};

@@ -513,6 +513,11 @@ pub struct SidecarManager {
     /// Capacity 64 mirrors `stop_events` — same burst envelope, same lag
     /// recovery story (subscribers reconcile against `live_sidecar_set()`).
     pub(super) terminal_events: tokio::sync::broadcast::Sender<(String, u64)>,
+    /// Detached external CLI process group IDs (`-cli_pgid` on POSIX) reported
+    /// by active SessionSidecars, each paired with the process start identity
+    /// captured at registration so egress retirement never kills a recycled PID.
+    pub(super) external_cli_pgids:
+        HashMap<String, std::collections::BTreeMap<i32, Option<String>>>,
 }
 
 impl SidecarManager {
@@ -541,6 +546,30 @@ impl SidecarManager {
             recovery_counter: AtomicU64::new(1),
             stop_events,
             terminal_events,
+            external_cli_pgids: HashMap::new(),
+        }
+    }
+
+    /// Record a detached external CLI child process group ID for `session_id`
+    /// so egress retirement can SIGKILL `-pgid` directly on Unix/macOS.
+    pub(crate) fn register_external_cli_pgid(&mut self, session_id: &str, pgid: i32) {
+        if pgid <= 0 {
+            return;
+        }
+        let identity = crate::process_cmd::detached_process_identity(pgid);
+        self.external_cli_pgids
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(pgid, identity);
+    }
+
+    /// Remove a previously registered detached external CLI process group ID.
+    pub(crate) fn unregister_external_cli_pgid(&mut self, session_id: &str, pgid: i32) {
+        if let Some(set) = self.external_cli_pgids.get_mut(session_id) {
+            set.remove(&pgid);
+            if set.is_empty() {
+                self.external_cli_pgids.remove(session_id);
+            }
         }
     }
 
@@ -1239,6 +1268,68 @@ impl SidecarManager {
         Arc::clone(&self.global_start_single_flight)
     }
 
+    /// ISS-021 1A: Surgically retire only the specified active unisolated
+    /// session sidecars on egress park/lock without touching Global Sidecar,
+    /// idle/waiting sessions, or lingering sessions — and without waiting for
+    /// the 5500ms global graceful-shutdown checkpoint.
+    pub(crate) fn retire_active_sessions_for_egress(
+        &mut self,
+        session_ids: &[String],
+        reason: &str,
+    ) -> SidecarRetirement {
+        let mut retired = Vec::new();
+        let mut external_cli_pgids = Vec::new();
+        for sid in session_ids {
+            if let Some(pgids) = self.external_cli_pgids.remove(sid) {
+                for (pgid, identity) in pgids {
+                    if crate::process_cmd::detached_process_identity_matches(
+                        pgid,
+                        identity.as_deref(),
+                    ) {
+                        external_cli_pgids.push(pgid);
+                    } else {
+                        ulog_warn!(
+                            "[sidecar] Skipping stale detached external CLI pgid {} for session {} during egress retirement",
+                            pgid,
+                            sid
+                        );
+                    }
+                }
+            }
+            let generation = self.sidecar_generations.get(sid).copied().unwrap_or(0);
+            let mut removed = false;
+            if let Some(sidecar) = self.sidecars.remove(sid) {
+                DispatchGate::close(&sidecar.dispatch_gate);
+                self.session_activity.retire(sid, generation);
+                retired.push(sidecar);
+                removed = true;
+            }
+            if let Some(recovery) = self.recovering_sidecars.remove(sid) {
+                DispatchGate::close(&recovery.dispatch_gate);
+                retired.push(recovery.sidecar);
+                removed = true;
+            }
+            if removed {
+                self.sidecar_generations.remove(sid);
+                let _ = self.stop_events.send((sid.clone(), generation));
+                let _ = self.terminal_events.send((sid.clone(), generation));
+                ulog_info!(
+                    "[sidecar] Retired active session {} for egress ({})",
+                    sid,
+                    reason
+                );
+            }
+        }
+        if !retired.is_empty() && tokio::runtime::Handle::try_current().is_ok() {
+            tauri::async_runtime::spawn(crate::cliproxy::reconcile_sidecar_deaths());
+        }
+        SidecarRetirement {
+            sessions: retired,
+            globals: Vec::new(),
+            external_cli_pgids,
+        }
+    }
+
     /// Stop all instances (session sidecars and global sidecar)
     pub(crate) fn stop_all(&mut self) -> SidecarRetirement {
         ulog_info!(
@@ -1310,7 +1401,20 @@ impl SidecarManager {
             .collect::<Vec<_>>();
         self.sidecar_generations.clear();
         tauri::async_runtime::spawn(crate::cliproxy::reconcile_sidecar_deaths());
-        SidecarRetirement { sessions, globals }
+        let external_cli_pgids: Vec<i32> = self
+            .external_cli_pgids
+            .drain()
+            .flat_map(|(_, pgids)| pgids)
+            .filter_map(|(pgid, identity)| {
+                crate::process_cmd::detached_process_identity_matches(pgid, identity.as_deref())
+                    .then_some(pgid)
+            })
+            .collect();
+        SidecarRetirement {
+            sessions,
+            globals,
+            external_cli_pgids,
+        }
     }
 
     /// Verify that an already-ensured Tab owns the current Session generation

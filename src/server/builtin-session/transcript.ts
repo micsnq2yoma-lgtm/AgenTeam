@@ -112,12 +112,20 @@ export function getLastAssistantMessageId(): string | null {
   return null;
 }
 
-export function appendMessage(message: MessageWire): void {
+/**
+ * `turnId` is the execution queue identity for a user message that starts a new
+ * turn. Omit it for a mid-turn message that joins the current running turn.
+ * V2 `turn.id` owns execution identity while `rootUserMessageId` stays the
+ * user message id, so rewind/presentation consumers retain their anchor.
+ */
+export function appendMessage(message: MessageWire, turnId?: string): void {
   const product = getBuiltinProductContent();
   if (product) {
     const stored = messageWireToSessionMessage(message);
-    if (message.role === 'user') product.admitUser(stored);
-    else {
+    if (message.role === 'user') {
+      if (turnId) product.admitUser(stored, turnId);
+      else product.admitUser(stored);
+    } else {
       const assistant = product.assistant(message.id);
       const content = fromStoredTranscriptMessage(stored).content;
       if (typeof content === 'string') {
@@ -129,6 +137,7 @@ export function appendMessage(message: MessageWire): void {
     }
     return;
   }
+  if (turnId) message.turnId = turnId;
   messages.push(message);
 }
 

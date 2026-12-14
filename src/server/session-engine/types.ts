@@ -31,6 +31,7 @@ import type {
   QueueCancelResult,
   QueueStatusImage,
   QueueStatusItem,
+  QueuedWorkSnapshot,
   TurnIdentity,
   ManualTurnContract,
   TurnOwner,
@@ -239,7 +240,7 @@ export type ScheduledTurnPreparationResult = {
   status?: number;
 };
 
-export type { QueueStatusImage, QueueStatusItem };
+export type { QueueStatusImage, QueueStatusItem, QueuedWorkSnapshot };
 
 export type SessionEngineRuntimeIdentity = {
   kind: SessionEngineKind;
@@ -444,6 +445,8 @@ export interface SessionEngine {
   cancelQueuedMessage(queueId: string): Promise<QueueCancelResult>;
   forceQueuedMessage(queueId: string): Promise<boolean>;
   getQueueStatus(): QueueStatusItem[];
+  /** Durable queued-work snapshot reported alongside activity for crash recovery. */
+  getQueuedWorkSnapshot?(): import('../session-core/turn-queue').QueuedWorkSnapshot[];
   waitIdle(timeoutMs: number, pollMs?: number): Promise<boolean>;
   applyModelSelection(input: { model: string; providerEnv?: ProviderEnv; reasoningEffort?: string }): Promise<{ success: boolean; status?: string; error?: string }>;
   updateModel(model: string, opts?: { imConfigSync?: boolean }): Promise<{ success: boolean; error?: string }>;

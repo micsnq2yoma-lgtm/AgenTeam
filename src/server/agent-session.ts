@@ -1113,7 +1113,10 @@ async function surfaceBuiltinUserMessage(
   phase: 'pre-admission' | 'admission',
   lastActiveAt?: string,
 ): Promise<boolean> {
-  appendMessage(surface.message);
+  const userTurnId = surface.event === 'queue-started'
+    ? surface.queueId
+    : (surface.message.turnId ?? surface.message.sdkInputUuid);
+  appendMessage(surface.message, userTurnId);
   if (surface.event === 'message-replay') {
     broadcast('chat:message-replay', createLiveUserMessageReplay(sessionId, surface.message));
   } else {
@@ -1205,7 +1208,7 @@ async function surfaceInFlightQueueItem(
     sdkInputUuid: queueId,
     metadata: meta?.metadata ?? (meta?.source ? { source: meta.source } : undefined),
   };
-  appendMessage(userMessage);
+  appendMessage(userMessage, options.joinsCurrentTurn === true ? undefined : queueId);
   if (options.sdkUuid) {
     addCurrentSessionUuid(options.sdkUuid);
     addLiveSessionUuid(options.sdkUuid);
@@ -8180,6 +8183,7 @@ export function getCurrentTurnIdentity(): TurnIdentity | null {
 }
 
 export { getCurrentTurnOrigin } from './builtin-session/turn';
+export { getBuiltinQueuedWorkSnapshot } from './builtin-session/queue';
 
 /**
  * Turn ownership that has crossed the last cancellable boundary.
@@ -9189,13 +9193,15 @@ async function enqueueWatchdogResumeReminderAtQueueFront(
   resetTurnUsage();
   setCurrentTurnStartTime(Date.now());
 
+  const queueId = randomUUID();
   const userMessage: MessageWire = {
     id: allocateMessageId(),
     role: 'user',
     content: trimmed,
+    sdkInputUuid: queueId,
     timestamp: new Date().toISOString(),
   };
-  appendMessage(userMessage);
+  appendMessage(userMessage, queueId);
   broadcast('chat:message-replay', createLiveUserMessageReplay(sessionId, userMessage));
   await persistMessagesToStorage();
 
@@ -9216,7 +9222,7 @@ async function enqueueWatchdogResumeReminderAtQueueFront(
   clearChannelDeliveryState();
 
   const queueItem: MessageQueueItem = {
-    id: randomUUID(),
+    id: queueId,
     message: { role: 'user', content: [{ type: 'text', text: trimmed }] },
     messageText: trimmed,
     wasQueued: false,

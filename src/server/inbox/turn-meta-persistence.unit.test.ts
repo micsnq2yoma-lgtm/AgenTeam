@@ -282,4 +282,62 @@ describe('InboxTurnMeta atomic persistence across restart', () => {
     expect(existsSync(activeTmp)).toBe(true);
     expect(existsSync(staleTmp)).toBe(false);
   });
+
+  it('retains persisted InboxTurnMeta on transient delivery failure and only settles on delivered or session_not_found', async () => {
+    const targetSessionId = 'sess-reply-fail-retain';
+    process.env.AGENTEAM_SESSION_ID = targetSessionId;
+    const meta: InboxTurnMeta = {
+      fromSessionId: 'sess-caller-retry',
+      fromLabel: 'Caller',
+      replyBack: true,
+      originalMessageId: 'evt-retry-1',
+      originalSnippet: 'must survive transient HTTP 500',
+    };
+    persistInboxTurnMeta(meta, targetSessionId);
+
+    // 1. Transient HTTP 500 -> must NOT delete persisted InboxTurnMeta
+    let mode: '500' | 'delivery_failed' | 'session_not_found' = '500';
+    const server = createServer((_req, res) => {
+      if (mode === '500') {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'temporary overload' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (mode === 'delivery_failed') {
+        res.end(JSON.stringify({ ok: true, outcome: { status: 'delivery_failed', reason: 'locked' } }));
+        return;
+      }
+      res.end(JSON.stringify({ ok: true, outcome: { status: 'session_not_found' } }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      process.env.AGENTEAM_MANAGEMENT_PORT = String(port);
+
+      const res1 = await deliverInboxReply(targetSessionId, meta, {
+        text: 'final answer',
+      });
+      expect(res1).toBe(false);
+      expect(loadPersistedInboxTurnMetas(targetSessionId)).toHaveLength(1);
+
+      // 2. Transient delivery_failed -> still retained for retry
+      mode = 'delivery_failed';
+      const res2 = await deliverInboxReply(targetSessionId, meta, {
+        text: 'final answer',
+      });
+      expect(res2).toBe(false);
+      expect(loadPersistedInboxTurnMetas(targetSessionId)).toHaveLength(1);
+
+      // 3. Permanent session_not_found -> now settled and removed
+      mode = 'session_not_found';
+      const res3 = await deliverInboxReply(targetSessionId, meta, {
+        text: 'final answer',
+      });
+      expect(res3).toBe(false);
+      expect(loadPersistedInboxTurnMetas(targetSessionId)).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

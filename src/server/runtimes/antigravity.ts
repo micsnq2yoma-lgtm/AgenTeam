@@ -20,6 +20,7 @@ import {
   type AntigravityChildSnapshot,
 } from "./antigravity-children";
 import { AntigravityChildTrace } from "./antigravity-child-trace";
+import { registerExternalCliProcessOrTerminate, reportExternalCliProcess } from "../session-engine/activity-reporter";
 import { fingerprintSessionMcp } from "../session-core/mcp-sync-policy";
 import { resolveRemoteMcpTransportConfig } from "../session-core/mcp-template-resolution";
 import { buildMcpStdioLaunchConfig } from "../utils/mcp-command";
@@ -1599,6 +1600,22 @@ export class AntigravityRuntime implements AgentRuntime {
       stderr: "ignore",
       detached: process.platform !== "win32",
     });
+    if (child.pid) {
+      const pid = child.pid;
+      const registered = await registerExternalCliProcessOrTerminate(pid, () => {
+        try {
+          child.kill();
+        } catch {
+          // best-effort termination; startup aborts below
+        }
+      }, "antigravity-cli");
+      if (!registered) {
+        throw new Error("Antigravity CLI 未能完成网络限制注册，已终止进程");
+      }
+      void child.exited.finally(() => {
+        void reportExternalCliProcess(pid, "unregister");
+      });
+    }
     const s = new AntigravitySession(
       child,
       emit,

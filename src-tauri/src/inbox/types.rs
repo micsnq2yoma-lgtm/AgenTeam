@@ -43,6 +43,23 @@ pub enum InboxSourceKind {
     ExternalCli,
 }
 
+/// Durable attachment reference carried by a recovered queued user message.
+/// Mirrors the Sidecar `QueuedWorkAttachment` shape (`session-core/turn-queue.ts`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingInboxAttachment {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_image: Option<bool>,
+}
+
 /// 待投递的 inbox message——挂在 target sidecar 的 `pending_inbox_messages` 队列
 /// 上,Rust 端 push,sidecar drain handler 取出后用
 /// `<agenteam-session-event>` 注入 enqueueUserMessage / sendExternalMessage。
@@ -78,6 +95,11 @@ pub struct PendingInboxMessage {
     /// Rust transport-level 通用命名(对齐 `PendingCronEvent.content` 风格),后者是
     /// CLI 用户面命名(对齐 `cron add --prompt`)。两个层次解耦。
     pub text: String,
+
+    /// Durable attachment refs restored alongside `text` for a recovered
+    /// queued user message (work-ledger `payload_json.attachments`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<PendingInboxAttachment>>,
 
     /// 是否期待 target turn-end 后反向推 reply 回 caller。
     /// `true`(send 模式) / `false`(notify 模式,对应 CLI `--no-reply`)。
@@ -123,6 +145,7 @@ impl PendingInboxMessage {
             from_label,
             to_session_id,
             text,
+            attachments: None,
             reply_back,
             timestamp_ms: chrono::Utc::now().timestamp_millis(),
             kind: InboxMessageKind::Request,
@@ -147,6 +170,7 @@ impl PendingInboxMessage {
             from_label,
             to_session_id,
             text,
+            attachments: None,
             // Reply 的 reply_back 恒为 false——避免 reply 的 reply 的 reply ……
             // 形成无限往返;多轮对话由 caller AI 显式发起新 send 驱动。
             reply_back: false,
@@ -166,6 +190,7 @@ impl PendingInboxMessage {
             from_label: "External CLI".to_string(),
             to_session_id,
             text,
+            attachments: None,
             reply_back: false,
             timestamp_ms: chrono::Utc::now().timestamp_millis(),
             kind: InboxMessageKind::Request,

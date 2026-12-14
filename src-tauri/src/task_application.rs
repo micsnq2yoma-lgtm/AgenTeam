@@ -370,6 +370,7 @@ impl<'a> TaskApplication<'a> {
             from_label: "Task comment".to_string(),
             to_session_id: target_session_id,
             text: comment.body.clone(),
+            attachments: None,
             reply_back: false,
             timestamp_ms: comment.created_at,
             kind: crate::inbox::InboxMessageKind::Event,

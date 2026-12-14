@@ -3,7 +3,7 @@ import type { SessionCompletionStatus } from '../../shared/sessionCompletion';
 import { managementApi } from '../utils/management-api-client';
 import { projectSessionActivity } from './observation';
 import { memoryRefreshTracker } from './memory-refresh';
-import type { ActiveTurnOriginKind, SessionEngine } from './types';
+import type { ActiveTurnOriginKind, QueuedWorkSnapshot, SessionEngine } from './types';
 import { createProductionNetworkResume, messageErrorText } from './network-resume';
 
 type ActivityReport = 'running' | 'waiting_for_user' | 'idle' | SessionCompletionStatus;
@@ -11,6 +11,64 @@ type ActivityReport = 'running' | 'waiting_for_user' | 'idle' | SessionCompletio
 export interface SessionActivityPayload {
   activity: ActivityReport;
   turnOrigin?: ActiveTurnOriginKind;
+  turnId?: string;
+  queuedMessages?: QueuedWorkSnapshot[];
+}
+
+export interface SessionActivityDetails {
+  turnId?: string;
+  queuedMessages?: QueuedWorkSnapshot[];
+}
+
+/**
+ * Report a detached external CLI child process (`-cli_pgid` on POSIX) to Rust
+ * so ISS-021 1A egress retirement can directly SIGKILL the independent process
+ * group without leaving escaped children. Fire-and-forget; never blocks turns.
+ */
+export async function reportExternalCliProcess(
+  pid: number | undefined,
+  action: 'register' | 'unregister',
+): Promise<boolean> {
+  if (!pid || pid <= 0) return true;
+  const token = activityToken;
+  if (!token) return true;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const result = await managementApi('/api/session/runtime-process', 'POST', { pid, action }, {
+        timeoutMs: 1_500,
+        sessionActivityToken: token,
+      });
+      if (result.ok === true) return true;
+    } catch {
+      // retry below
+    }
+  }
+  console.warn(`[session-activity] Rust did not accept runtime-process ${action} for pid ${pid}`);
+  return false;
+}
+
+/**
+ * Register a freshly spawned detached external CLI child before the caller may
+ * proceed with its session handshake. Registration is awaited and retried; if
+ * Rust still refuses (e.g. egress park raced the spawn), the child is killed
+ * synchronously and the caller must abort startup. This closes the old
+ * fire-and-forget window where a late child escaped egress retirement.
+ */
+export async function registerExternalCliProcessOrTerminate(
+  pid: number | undefined,
+  terminate: () => void,
+  label = 'external CLI',
+): Promise<boolean> {
+  if (!pid || pid <= 0) return true;
+  const registered = await reportExternalCliProcess(pid, 'register');
+  if (registered) return true;
+  console.warn(`[session-activity] Terminating ${label} pid ${pid}: runtime-process registration failed`);
+  try {
+    terminate();
+  } catch (error) {
+    console.warn(`[session-activity] Failed to terminate unregistered ${label} pid ${pid}`, error);
+  }
+  return false;
 }
 
 let activityToken = process.env.AGENTEAM_SESSION_ACTIVITY_TOKEN;
@@ -32,13 +90,16 @@ export function currentSessionActivityToken(): string | undefined {
 const TRANSITION_EVENTS = /^(?:chat:(?:status|message-complete|message-stopped|message-error)|(?:permission|ask-user-question|enter-plan-mode|exit-plan-mode):(?:request|expired))$/;
 
 export function createSessionActivityReporter(
-  getEngine: () => Pick<SessionEngine, 'getLiveSessionState' | 'getSessionCompletionTerminal'> & Partial<Pick<SessionEngine, 'getCurrentTurnOrigin'>>,
-  send: (activity: ActivityReport, turnOrigin?: ActiveTurnOriginKind) => Promise<void>,
+  getEngine: () => Pick<SessionEngine, 'getLiveSessionState' | 'getSessionCompletionTerminal'>
+    & Partial<Pick<SessionEngine, 'getCurrentTurnOrigin' | 'getExecutionTurnId' | 'getCurrentTurnIdentity' | 'getQueuedWorkSnapshot'>>,
+  send: (activity: ActivityReport, turnOrigin?: ActiveTurnOriginKind, details?: SessionActivityDetails) => Promise<void>,
   options?: { canSample: () => boolean; previousTerminalId?: string },
 ): (() => void) & { flush: () => Promise<void> } {
   let lastTerminalTurnId = options?.previousTerminalId;
   let lastReport: ActivityReport = 'idle';
   let lastTurnOrigin: ActiveTurnOriginKind | undefined;
+  let lastTurnId: string | undefined;
+  let lastQueuedKey: string | undefined;
   let scheduled = false;
   let inFlight = Promise.resolve();
 
@@ -50,26 +111,44 @@ export function createSessionActivityReporter(
       const live = projectSessionActivity(liveState);
       const terminal = engine.getSessionCompletionTerminal();
       let report: ActivityReport;
+      let terminalTurnId: string | undefined;
       if (live === 'waiting_user_action') report = 'waiting_for_user';
       else if (live === 'running') report = 'running';
       else if (terminal && terminal.turnId !== lastTerminalTurnId) {
         lastTerminalTurnId = terminal.turnId;
+        terminalTurnId = terminal.turnId;
         report = terminal.status;
       } else {
         report = 'idle';
       }
+      const active = report === 'running' || report === 'waiting_for_user';
       const turnOrigin: ActiveTurnOriginKind | undefined =
-        report === 'running' || report === 'waiting_for_user'
-          ? (engine.getCurrentTurnOrigin?.() ?? undefined)
-          : undefined;
-      if (report === lastReport && turnOrigin === lastTurnOrigin) return;
+        active ? (engine.getCurrentTurnOrigin?.() ?? undefined) : undefined;
+      const turnId: string | undefined = active
+        ? (engine.getExecutionTurnId?.() ?? engine.getCurrentTurnIdentity?.()?.queueId ?? undefined)
+        : terminalTurnId;
+      const queuedMessages = engine.getQueuedWorkSnapshot?.();
+      const queuedKey = queuedMessages === undefined ? undefined : JSON.stringify(queuedMessages);
+      if (
+        report === lastReport
+        && turnOrigin === lastTurnOrigin
+        && turnId === lastTurnId
+        && queuedKey === lastQueuedKey
+      ) return;
       lastReport = report;
       lastTurnOrigin = turnOrigin;
+      lastTurnId = turnId;
+      lastQueuedKey = queuedKey;
+      const details: SessionActivityDetails = {};
+      if (turnId !== undefined) details.turnId = turnId;
+      if (queuedMessages !== undefined) details.queuedMessages = queuedMessages;
+      const hasDetails = turnId !== undefined || queuedMessages !== undefined;
       // Serialize reports so an older request cannot arrive after a newer
       // state for this same generation. Failure never gates a turn.
-      inFlight = inFlight.then(() => (
-        turnOrigin !== undefined ? send(report, turnOrigin) : send(report)
-      )).catch((error: unknown) => {
+      inFlight = inFlight.then(() => {
+        if (hasDetails) return send(report, turnOrigin, details);
+        return turnOrigin !== undefined ? send(report, turnOrigin) : send(report);
+      }).catch((error: unknown) => {
         console.warn('[session-activity] Could not report an activity transition', error);
       });
     } catch (error) {
@@ -115,11 +194,18 @@ function installActivityReporter(
   token: string,
   previousTerminalId?: string,
 ): void {
-  sampleActivity = createSessionActivityReporter(getEngine, async (activity, turnOrigin) => {
+  sampleActivity = createSessionActivityReporter(getEngine, async (activity, turnOrigin, details) => {
     // Queued reports retain the credential active when they were sampled.
-    const body: Record<string, unknown> = turnOrigin
-      ? { activity, turnOrigin }
-      : { activity };
+    const body: Record<string, unknown> = { activity };
+    if (turnOrigin) body.turnOrigin = turnOrigin;
+    if (details?.turnId) body.turnId = details.turnId;
+    if (details?.queuedMessages !== undefined) body.queuedMessages = details.queuedMessages;
+    if (!details?.turnId && (activity === 'complete' || activity === 'stopped' || activity === 'error')) {
+      const terminalTurnId = getEngine().getSessionCompletionTerminal()?.turnId;
+      if (terminalTurnId) {
+        body.turnId = terminalTurnId;
+      }
+    }
     const result = await managementApi('/api/session/activity', 'POST', body, {
       timeoutMs: 1_000,
       sessionActivityToken: token,
@@ -189,5 +275,5 @@ export function notifySessionActivityTransition(event?: string, data?: unknown):
   // back; any other terminal resets that allowance.
   if (event === 'chat:message-error') observeNetworkTurn?.(messageErrorText(data));
   else if (event === 'chat:message-complete') observeNetworkTurn?.(null);
-  if (event === undefined || TRANSITION_EVENTS.test(event)) sampleActivity?.();
+  if (event === undefined || TRANSITION_EVENTS.test(event) || event.startsWith('queue:')) sampleActivity?.();
 }

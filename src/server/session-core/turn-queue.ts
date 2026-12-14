@@ -36,6 +36,27 @@ export type QueueStatusItem = {
   canForceExecute?: boolean;
 };
 
+export type QueuedWorkAttachment = {
+  id: string;
+  name: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  relativePath?: string;
+  isImage?: boolean;
+};
+
+export type QueuedWorkPayload = {
+  text: string;
+  attachments?: QueuedWorkAttachment[];
+};
+
+export type QueuedWorkSnapshot = {
+  queueId: string;
+  runtimeQueue: 'builtin' | 'external';
+  preview: string;
+  payload: QueuedWorkPayload;
+};
+
 export type QueueCancelResult =
   | { status: 'cancelled'; cancelledText: string }
   | { status: 'not_found' | 'not_cancelled' | 'unavailable' | 'error' };

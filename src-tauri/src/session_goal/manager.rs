@@ -329,6 +329,7 @@ impl SessionGoalManager {
         let current = state.ready_mut().map_err(|error| error.to_string())?;
         let mut next = current.clone();
         let mut paused = Vec::new();
+        let mut paused_revisions: Vec<(String, u64)> = Vec::new();
         let now = Utc::now();
         for goal in next
             .values_mut()
@@ -339,6 +340,7 @@ impl SessionGoalManager {
             goal.bump_control_revision();
             goal.bump_revision();
             paused.push(goal.id.clone());
+            paused_revisions.push((goal.id.clone(), goal.control_revision));
         }
         if paused.is_empty() {
             return Ok(paused);
@@ -348,6 +350,23 @@ impl SessionGoalManager {
             .map_err(|error| error.to_string())?;
         *current = next;
         drop(state);
+        if let Some(ledger) = crate::work_ledger::global_work_ledger() {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            for (goal_id, control_revision) in &paused_revisions {
+                let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
+                    id: format!("goal:{goal_id}"),
+                    origin: crate::work_ledger::WorkOrigin::Automation,
+                    item: crate::work_ledger::WorkItemKind::GoalRun {
+                        goal_id: goal_id.clone(),
+                        control_revision: *control_revision,
+                        pause_cause: "egress_restriction".to_string(),
+                    },
+                    state: crate::work_ledger::WorkItemState::Queued,
+                    created_at_ms: now_ms,
+                    updated_at_ms: now_ms,
+                });
+            }
+        }
         for id in &paused {
             self.cancel_continuation(id).await;
         }
@@ -678,6 +697,21 @@ impl SessionGoalManager {
             ));
         }
         self.cancel_continuation(goal_id).await;
+        if let Some(ledger) = crate::work_ledger::global_work_ledger() {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
+                id: format!("goal:{}", updated.id),
+                origin: crate::work_ledger::WorkOrigin::Automation,
+                item: crate::work_ledger::WorkItemKind::GoalRun {
+                    goal_id: updated.id.clone(),
+                    control_revision: updated.control_revision,
+                    pause_cause: String::new(),
+                },
+                state: crate::work_ledger::WorkItemState::Running,
+                created_at_ms: now_ms,
+                updated_at_ms: now_ms,
+            });
+        }
         if changed {
             self.emit_changed(&updated).await;
         }
@@ -948,6 +982,10 @@ impl SessionGoalManager {
             && updated.current_turn.is_none()
         {
             let _ = self.release_goal_owner(&updated).await;
+            if let Some(ledger) = crate::work_ledger::global_work_ledger() {
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                let _ = ledger.mark_settled(&format!("goal:{goal_id}"), now_ms);
+            }
         }
         if became_terminal {
             self.cancel_deadline(goal_id).await;

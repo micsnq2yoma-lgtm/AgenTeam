@@ -1,7 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const management = vi.hoisted(() => vi.fn());
+vi.mock('../utils/management-api-client', () => ({ managementApi: management }));
+
+afterEach(() => management.mockReset());
 
 import { NETWORK_RESUME_VISIBLE_MESSAGE } from '../../shared/systemReminder';
-import { createNetworkResume, isNetworkErrorText, messageErrorText } from './network-resume';
+import { createNetworkResume, createProductionNetworkResume, isNetworkErrorText, messageErrorText } from './network-resume';
 
 describe('network error detection', () => {
   it.each([
@@ -91,5 +96,48 @@ describe('createNetworkResume', () => {
     resume('API Error: 429 rate limit exceeded');
     await settle();
     expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('createProductionNetworkResume never self-injects from Node and reports terminal turnId to host coordinator', async () => {
+    management.mockResolvedValue({ ok: true });
+    const enqueue = vi.fn(async () => ({ accepted: true, queued: true }));
+    const observe = createProductionNetworkResume(
+      () => ({
+        getCurrentSessionContext: () => ({
+          runtime: 'builtin' as const,
+          sessionId: 's-prod-1',
+          workspacePath: '/w',
+          sessionMeta: null,
+        }),
+        getSessionCompletionTerminal: () => ({
+          sessionId: 's-prod-1',
+          workspacePath: '/w',
+          turnId: 't-prod-1',
+          origin: { kind: 'desktop' as const, surface: 'launcher_input' as const },
+          status: 'error' as const,
+        }),
+        isBusy: () => false,
+        enqueueInboxMessage: enqueue,
+      }),
+      () => 'token-prod-1',
+    );
+    observe('Connection error.');
+    await settle();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(management).toHaveBeenCalledTimes(1);
+    expect(management).toHaveBeenCalledWith(
+      '/api/session/network-interrupted',
+      'POST',
+      { turnId: 't-prod-1' },
+      { timeoutMs: 2_000, sessionActivityToken: 'token-prod-1' },
+    );
+    // The same interrupted terminal is reported once until a non-network end resets it.
+    observe('Connection error.');
+    await settle();
+    expect(management).toHaveBeenCalledTimes(1);
+    observe(null);
+    observe('Connection error.');
+    await settle();
+    expect(management).toHaveBeenCalledTimes(2);
   });
 });

@@ -994,7 +994,7 @@ async function admitExternalAsyncQuestionReply(
     operation.userProjection.retracted
   )
     return;
-  pushExternalSessionMessage(operation.userProjection.message);
+  pushExternalSessionMessage(operation.userProjection.message, getExternalExecutionTurnId() ?? operation.queueId);
   markExternalUserMessageInTranscript(operation);
   notifyExternalMessageDispatchAccepted(
     operation,
@@ -1193,7 +1193,7 @@ function surfaceRealtimeSteeredUserMessage(
   const admissionActivityAt = shouldRecordAdmissionActivity(entry.activityFacts)
     ? new Date().toISOString()
     : undefined;
-  pushExternalSessionMessage(userMsg);
+  pushExternalSessionMessage(userMsg, getExternalExecutionTurnId() ?? entry.executionTurnId);
   markExternalUserMessageInTranscript(entry.operation);
   const persistence = persistExternalUserMessageAppend(
     entry.sessionId,
@@ -4907,7 +4907,7 @@ async function _doStartExternalSession(options: {
     const userMsg = messageOperation.userProjection.message;
     userMsg.content = decoratePreparedExternalChannelInput(String(userMsg.content), messageOperation.context);
     if (!messageOperation.context.asyncQuestionReply) {
-    pushExternalSessionMessage(userMsg);
+    pushExternalSessionMessage(userMsg, options.turnBinding?.queueId ?? messageOperation.queueId);
     markExternalUserMessageInTranscript(messageOperation);
     }
     resetTurnAccumulators();
@@ -6373,7 +6373,7 @@ async function dispatchExternalMessageOperation(
       ? new Date().toISOString()
       : undefined;
     if (!operation.context.asyncQuestionReply) {
-    pushExternalSessionMessage(userMsg);
+    pushExternalSessionMessage(userMsg, context?.queueId ?? operation.queueId);
     markExternalUserMessageInTranscript(operation);
     }
     setExternalTurnCompleted(false);
@@ -11723,4 +11723,5 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
 
 // Frozen current-turn projection exposed through the runtime facade.
 export { getExternalChannelSnapshot } from './external-session/turn-lifecycle';
+export { getExternalQueuedWorkSnapshot } from './external-session/operation-queue';
 export { persistTurnResult as __persistTurnResultForTest };

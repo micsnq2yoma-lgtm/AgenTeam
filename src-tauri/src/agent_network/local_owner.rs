@@ -386,6 +386,7 @@ pub(crate) async fn deliver_return(
         from_label,
         to_session_id: intent.source_session,
         text,
+        attachments: None,
         reply_back: false,
         timestamp_ms: chrono::Utc::now().timestamp_millis(),
         kind: if event["type"] != "network.return_unavailable"
