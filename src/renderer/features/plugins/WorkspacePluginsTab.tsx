@@ -9,6 +9,8 @@ import {
 } from '@/components/icons';
 import { Popover } from '@/components/ui/Popover';
 import { useToast } from '@/components/Toast';
+import { apiPostJson } from '@/api/apiFetch';
+import { useTabApiOptional } from '@/context/TabContext';
 import { useConfig } from '@/hooks/useConfig';
 import {
   clearProjectPluginOverride,
@@ -54,6 +56,8 @@ export function WorkspacePluginsTab({
   }, [toast]);
 
   const { config, projects, refreshConfig } = useConfig();
+  const tabApi = useTabApiOptional();
+  const postJson = tabApi?.apiPost ?? apiPostJson;
 
   const workspaceAgent = useMemo(() => {
     const normalizedDir = normalizeWorkspacePathIdentity(agentDir);
@@ -67,6 +71,7 @@ export function WorkspacePluginsTab({
   const [loading, setLoading] = useState(true);
   const [plugins, setPlugins] = useState<UnifiedPluginView[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [creatingLocalSkill, setCreatingLocalSkill] = useState(false);
   const [showAddOverride, setShowAddOverride] = useState(false);
   const addOverrideBtnRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
@@ -175,6 +180,42 @@ export function WorkspacePluginsTab({
     [loadWorkspacePlugins, refreshConfig, t, workspaceAgent?.id],
   );
 
+  const handleCreateLocalSkill = useCallback(async () => {
+    if (!onSelectLocalSkill || creatingLocalSkill) return;
+    setCreatingLocalSkill(true);
+    try {
+      const tempName = `new-skill-${Date.now()}`;
+      const payload = {
+        name: tempName,
+        scope: 'project' as const,
+        description: '',
+        ...(agentDir ? { agentDir } : {}),
+      };
+      const response = await postJson<{
+        success: boolean;
+        error?: string;
+        folderName?: string;
+      }>('/api/skill/create', payload);
+      if (!mountedRef.current) return;
+      if (response.success) {
+        const folderName = response.folderName || tempName;
+        void loadWorkspacePlugins();
+        window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.PROJECT_CAPABILITIES_CHANGED));
+        onSelectLocalSkill(folderName, 'project', true);
+      } else {
+        toastRef.current.error(response.error || t('agentSettings.common.createFailed'));
+      }
+    } catch {
+      if (mountedRef.current) {
+        toastRef.current.error(t('agentSettings.common.createFailed'));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setCreatingLocalSkill(false);
+      }
+    }
+  }, [agentDir, creatingLocalSkill, loadWorkspacePlugins, onSelectLocalSkill, postJson, t]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12 text-[var(--ink-muted)]">
@@ -200,10 +241,15 @@ export function WorkspacePluginsTab({
           {onSelectLocalSkill && (
             <button
               type="button"
-              onClick={() => onSelectLocalSkill('', 'project', true)}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--paper-inset)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--line)]"
+              disabled={creatingLocalSkill}
+              onClick={() => void handleCreateLocalSkill()}
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--paper-inset)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--line)] disabled:opacity-50"
             >
-              <PlusIcon className="h-3.5 w-3.5" />
+              {creatingLocalSkill ? (
+                <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <PlusIcon className="h-3.5 w-3.5" />
+              )}
               {t('plugins.workspace.addLocal')}
             </button>
           )}

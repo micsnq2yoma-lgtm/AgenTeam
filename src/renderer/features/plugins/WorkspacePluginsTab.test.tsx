@@ -11,8 +11,13 @@ const mocks = vi.hoisted(() => ({
   toggleUnifiedPlugin: vi.fn(),
   clearProjectPluginOverride: vi.fn(),
   refreshConfig: vi.fn(),
+  apiPostJson: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+}));
+
+vi.mock('@/api/apiFetch', () => ({
+  apiPostJson: (...args: unknown[]) => mocks.apiPostJson(...args),
 }));
 
 vi.mock('@/api/unifiedPlugins', () => ({
@@ -164,5 +169,69 @@ describe('WorkspacePluginsTab', () => {
       scope: 'project',
       agentId: 'agent-1',
     });
+  });
+
+  it('creates a project-scoped local skill via POST /api/skill/create before opening detail view (never empty name)', async () => {
+    const user = userEvent.setup();
+    const onSelectLocalSkill = vi.fn();
+    mocks.apiPostJson.mockResolvedValue({
+      success: true,
+      folderName: 'new-skill-1700000000000',
+      path: '/work/one/.claude/skills/new-skill-1700000000000/SKILL.md',
+    });
+
+    render(
+      <WorkspacePluginsTab
+        agentDir="/work/one"
+        onSelectLocalSkill={onSelectLocalSkill}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '新建本地技能' })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: '新建本地技能' }));
+
+    await waitFor(() => {
+      expect(mocks.apiPostJson).toHaveBeenCalledWith(
+        '/api/skill/create',
+        expect.objectContaining({
+          scope: 'project',
+          agentDir: '/work/one',
+          description: '',
+          name: expect.stringMatching(/^new-skill-\d+$/),
+        }),
+      );
+    });
+    expect(onSelectLocalSkill).toHaveBeenCalledWith('new-skill-1700000000000', 'project', true);
+    expect(onSelectLocalSkill).not.toHaveBeenCalledWith('', 'project', true);
+  });
+
+  it('shows error toast and does not open SkillDetailPanel when creating a local skill fails', async () => {
+    const user = userEvent.setup();
+    const onSelectLocalSkill = vi.fn();
+    mocks.apiPostJson.mockResolvedValue({
+      success: false,
+      error: 'Workspace is unavailable',
+    });
+
+    render(
+      <WorkspacePluginsTab
+        agentDir="/work/one"
+        onSelectLocalSkill={onSelectLocalSkill}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '新建本地技能' })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: '新建本地技能' }));
+
+    await waitFor(() => {
+      expect(mocks.toastError).toHaveBeenCalledWith('Workspace is unavailable');
+    });
+    expect(onSelectLocalSkill).not.toHaveBeenCalled();
   });
 });

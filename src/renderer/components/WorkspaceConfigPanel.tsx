@@ -20,7 +20,6 @@ import SkillDetailPanel from './SkillDetailPanel';
 import type { SkillDetailPanelRef } from './SkillDetailPanel';
 import CommandDetailPanel from './CommandDetailPanel';
 import type { CommandDetailPanelRef } from './CommandDetailPanel';
-import WorkspaceAgentsList from './WorkspaceAgentsList';
 import AgentDetailPanel from './AgentDetailPanel';
 import type { AgentDetailPanelRef } from './AgentDetailPanel';
 import { WorkspaceGeneralTab } from './AgentSettings';
@@ -187,10 +186,6 @@ export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: ex
         setDetailView({ type: 'skill', name, scope, isNewSkill });
     }, []);
 
-    const handleSelectAgent = useCallback((name: string, scope: 'user' | 'project', isNewAgent?: boolean) => {
-        setDetailView({ type: 'agent', name, scope, isNewAgent });
-    }, []);
-
     const handleItemSaved = useCallback((autoClose?: boolean) => {
         setInternalRefreshKey(k => k + 1);
         if (autoClose) {
@@ -308,13 +303,6 @@ export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: ex
                                         agentDir={agentDir}
                                         refreshKey={refreshKey}
                                         onSelectLocalSkill={handleSelectSkill}
-                                    />
-                                    <WorkspaceAgentsList
-                                        scope="project"
-                                        agentDir={agentDir}
-                                        onSelectAgent={handleSelectAgent}
-                                        refreshKey={refreshKey}
-                                        onClose={onClose}
                                     />
                                 </div>
                             )}
