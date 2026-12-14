@@ -59,4 +59,12 @@ describe('useSettingsNavigation', () => {
     screen.getByRole('button', { name: 'proxy' }).click();
     await waitFor(() => expect(screen.getByTestId('section')).toHaveTextContent('proxy'));
   });
+
+  it('routes legacy shortcuts deep links to general and notifies host', async () => {
+    const onSectionChange = vi.fn();
+    render(<Probe initialSection="shortcuts" onSectionChange={onSectionChange} />);
+
+    await waitFor(() => expect(screen.getByTestId('section')).toHaveTextContent('general'));
+    expect(onSectionChange).toHaveBeenCalledTimes(1);
+  });
 });

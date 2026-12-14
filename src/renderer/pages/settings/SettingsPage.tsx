@@ -120,7 +120,6 @@ import { AntigravityCliSettingsDialog } from './components/AntigravityCliSetting
 import { OrgLlmProviderCard } from './components/OrgLlmProviderCard';
 import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
 import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
-import { useHelperAgentModelDefaults } from '@/hooks/useHelperAgentModelDefaults';
 import { useAutostart } from '@/hooks/useAutostart';
 import { useBrowserResourceInstall } from '@/hooks/useBrowserResourceInstall';
 import { getBuildVersions } from '@/utils/debug';
@@ -132,7 +131,6 @@ import {
 } from '@/utils/developerMode';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
-import BugReportOverlay from '@/components/BugReportOverlay';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { DefaultModelSetting } from './sections/DefaultModelSetting';
 import {
@@ -750,8 +748,17 @@ export default function Settings({
   }, [mode]);
 
   const [logExporting, setLogExporting] = useState(false);
-  const [showBugReport, setShowBugReport] = useState(false);
-  const helperAgentDefaults = useHelperAgentModelDefaults();
+  // Smoothly scroll to the embedded shortcuts card when routed via legacy `initialSection="shortcuts"`.
+  useEffect(() => {
+    if (initialSection !== 'shortcuts' || activeSection !== 'general') return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById('settings-general-shortcuts')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialSection, navigationNonce, activeSection]);
 
   // Developer section unlock state
   const [devSectionVisible, setDevSectionVisible] = useState(
@@ -4822,175 +4829,6 @@ export default function Settings({
         <div
           className={`mx-auto max-w-xl px-8 py-8 ${mode === 'capabilities' || ['skills', 'agents', 'plugins', 'providers', 'mcp', 'desktop-pet', 'external-cli', 'agent-network'].includes(activeSection) ? 'hidden' : ''}`}
         >
-          {activeSection === 'shortcuts' && (
-            <div className="space-y-6">
-              <h2 className="text-lg font-semibold text-[var(--ink)]">
-                {tSettings('shortcuts.title')}
-              </h2>
-
-              {/* 消息发送 — applies to every "AI conversation" composer:
-                                主对话框 / AI 小助理 / 问题反馈 (shared via utils/chatSendKey). */}
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-                <h3 className="text-base font-medium text-[var(--ink)]">
-                  {tSettings('shortcuts.messageSend.title')}
-                </h3>
-                <div className="mt-4 flex items-center justify-between">
-                  <div className="flex-1 pr-4">
-                    <p className="text-sm font-medium text-[var(--ink)]">
-                      {tSettings('shortcuts.messageSend.shortcutTitle')}
-                    </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {(config.chatSendShortcut ?? 'enter') === 'modEnter'
-                        ? tSettings('shortcuts.messageSend.modEnterSummary', {
-                            mod: isMac ? '⌘' : 'Ctrl',
-                          })
-                        : tSettings('shortcuts.messageSend.enterSummary')}
-                    </p>
-                  </div>
-                  <div className="flex gap-0.5 rounded-full bg-[var(--paper-inset)] p-0.5">
-                    {(
-                      [
-                        { value: 'enter', label: 'Enter' },
-                        {
-                          value: 'modEnter',
-                          label: `${isMac ? '⌘' : 'Ctrl'} + Enter`,
-                        },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.value}
-                        onClick={() =>
-                          void updateConfig({ chatSendShortcut: opt.value })
-                        }
-                        className={`rounded-full px-3 py-1 text-xs font-medium transition-all ${
-                          (config.chatSendShortcut ?? 'enter') === opt.value
-                            ? 'bg-[var(--paper-elevated)] text-[var(--ink)] shadow-sm'
-                            : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Global Summon Shortcut (PRD 0.2.16) — relocated here from
-                                通用设置 in 0.2.29 so all keyboard shortcuts live together. */}
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-                <h3 className="text-base font-medium text-[var(--ink)]">
-                  {tSettings('shortcuts.summon.title')}
-                </h3>
-
-                {/* Enable toggle */}
-                <div className="mt-4 flex items-center justify-between">
-                  <div className="flex-1 pr-4">
-                    <p className="text-sm font-medium text-[var(--ink)]">
-                      {tSettings('shortcuts.summon.enableTitle')}
-                    </p>
-                    {!isTauriEnvironment() && (
-                      <p className="text-xs text-[var(--ink-muted)]">
-                        {tSettings('shortcuts.desktopOnly')}
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    onClick={() =>
-                      void applySummonShortcut({
-                        enabled: !summonEnabled,
-                        accelerator: summonAccelerator,
-                      })
-                    }
-                    disabled={!isTauriEnvironment()}
-                    className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
-                      !isTauriEnvironment()
-                        ? 'opacity-50 cursor-not-allowed'
-                        : 'cursor-pointer'
-                    } ${
-                      summonEnabled
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--line-strong)]'
-                    }`}
-                  >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                        summonEnabled ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {/* Shortcut recorder + reset */}
-                <div className="mt-4 flex items-center justify-between">
-                  <div className="flex-1 pr-4">
-                    <p className="text-sm font-medium text-[var(--ink)]">
-                      {tSettings('shortcuts.summon.currentTitle')}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <ShortcutRecorder
-                      value={summonAccelerator}
-                      onChange={(accel) =>
-                        void applySummonShortcut({
-                          enabled: summonEnabled,
-                          accelerator: accel,
-                        })
-                      }
-                      disabled={!isTauriEnvironment() || !summonEnabled}
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void applySummonShortcut({
-                          enabled: summonEnabled,
-                          accelerator: DEFAULT_SUMMON_ACCELERATOR,
-                        })
-                      }
-                      disabled={
-                        !isTauriEnvironment() ||
-                        !summonEnabled ||
-                        summonAccelerator === DEFAULT_SUMMON_ACCELERATOR
-                      }
-                      className={`text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] transition-colors ${
-                        !isTauriEnvironment() ||
-                        !summonEnabled ||
-                        summonAccelerator === DEFAULT_SUMMON_ACCELERATOR
-                          ? 'opacity-40 cursor-not-allowed'
-                          : 'cursor-pointer'
-                      }`}
-                      title={tSettings('shortcuts.summon.resetTitle')}
-                    >
-                      {tSettings('shortcuts.summon.resetDefault')}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* 应用快捷键 reference — read-only, sourced from the same
-                                APP_SHORTCUTS table App.tsx dispatches from (no drift). */}
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-                <h3 className="text-base font-medium text-[var(--ink)]">
-                  {tSettings('shortcuts.app.title')}
-                </h3>
-                <div className="mt-4 space-y-2.5">
-                  {VISIBLE_APP_SHORTCUTS.map((s) => (
-                    <div
-                      key={s.id}
-                      className="flex items-center justify-between gap-4"
-                    >
-                      <p className="text-sm text-[var(--ink-secondary)]">
-                        {tSettings(`shortcuts.app.items.${s.id}`)}
-                      </p>
-                      <kbd className="shrink-0 rounded-md border border-[var(--line)] bg-[var(--paper-inset)] px-2 py-0.5 font-mono text-xs text-[var(--ink-muted)]">
-                        {s.keys?.(isMac)}
-                      </kbd>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
           {activeSection === 'general' && (
             <div className="space-y-6">
               <h2 className="text-lg font-semibold text-[var(--ink)]">
@@ -5410,6 +5248,148 @@ export default function Settings({
                   </>
                 )}
               </div>
+
+              {/* Compact Keyboard Shortcuts — consolidated at the bottom of General */}
+              <section
+                id="settings-general-shortcuts"
+                aria-label={tSettings('shortcuts.title')}
+                className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-4"
+              >
+                <h3 className="text-base font-medium text-[var(--ink)]">
+                  {tSettings('shortcuts.title')}
+                </h3>
+
+                <div className="mt-3 divide-y divide-[var(--line-subtle)]">
+                  {/* Message send shortcut */}
+                  <div className="flex items-center justify-between gap-4 py-2.5 first:pt-0">
+                    <span className="text-sm font-medium text-[var(--ink)]">
+                      {tSettings('shortcuts.messageSend.shortcutTitle')}
+                    </span>
+                    <div className="flex gap-0.5 rounded-full bg-[var(--paper-inset)] p-0.5">
+                      {(
+                        [
+                          { value: 'enter', label: 'Enter' },
+                          {
+                            value: 'modEnter',
+                            label: `${isMac ? '⌘' : 'Ctrl'} + Enter`,
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = (config.chatSendShortcut ?? 'enter') === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              void updateConfig({ chatSendShortcut: opt.value })
+                            }
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-all ${
+                              selected
+                                ? 'bg-[var(--paper-elevated)] text-[var(--ink)] shadow-sm'
+                                : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Global summon shortcut (toggle + recorder + reset in one compact row) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-sm font-medium text-[var(--ink)]">
+                        {tSettings('shortcuts.summon.title')}
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={summonEnabled}
+                        aria-label={tSettings('shortcuts.summon.enableTitle')}
+                        onClick={() =>
+                          void applySummonShortcut({
+                            enabled: !summonEnabled,
+                            accelerator: summonAccelerator,
+                          })
+                        }
+                        disabled={!isTauriEnvironment()}
+                        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                          !isTauriEnvironment()
+                            ? 'cursor-not-allowed opacity-50'
+                            : 'cursor-pointer'
+                        } ${
+                          summonEnabled
+                            ? 'bg-[var(--accent)]'
+                            : 'bg-[var(--line-strong)]'
+                        }`}
+                      >
+                        <span
+                          className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
+                            summonEnabled ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <ShortcutRecorder
+                        value={summonAccelerator}
+                        onChange={(accel) =>
+                          void applySummonShortcut({
+                            enabled: summonEnabled,
+                            accelerator: accel,
+                          })
+                        }
+                        disabled={!isTauriEnvironment() || !summonEnabled}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void applySummonShortcut({
+                            enabled: summonEnabled,
+                            accelerator: DEFAULT_SUMMON_ACCELERATOR,
+                          })
+                        }
+                        disabled={
+                          !isTauriEnvironment() ||
+                          !summonEnabled ||
+                          summonAccelerator === DEFAULT_SUMMON_ACCELERATOR
+                        }
+                        className={`text-xs text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)] ${
+                          !isTauriEnvironment() ||
+                          !summonEnabled ||
+                          summonAccelerator === DEFAULT_SUMMON_ACCELERATOR
+                            ? 'cursor-not-allowed opacity-40'
+                            : 'cursor-pointer'
+                        }`}
+                        title={tSettings('shortcuts.summon.resetTitle')}
+                      >
+                        {tSettings('shortcuts.summon.resetDefault')}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* App shortcuts compact 2-column reference */}
+                  <div className="pt-2.5">
+                    <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
+                      {VISIBLE_APP_SHORTCUTS.map((s) => (
+                        <div
+                          key={s.id}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span className="truncate text-xs text-[var(--ink-secondary)]">
+                            {tSettings(`shortcuts.app.items.${s.id}`)}
+                          </span>
+                          <kbd className="shrink-0 rounded border border-[var(--line)] bg-[var(--paper-inset)] px-1.5 py-0.5 font-mono text-xs text-[var(--ink-muted)]">
+                            {s.keys?.(isMac)}
+                          </kbd>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </section>
             </div>
           )}
 
@@ -5819,21 +5799,6 @@ export default function Settings({
                           : 'translate-x-0'
                       }`}
                     />
-                  </button>
-                </div>
-              </div>
-
-              {/* AI Feedback */}
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-medium text-[var(--ink)]">
-                    {tSettings('about.helperTitle')}
-                  </h3>
-                  <button
-                    onClick={() => setShowBugReport(true)}
-                    className="rounded-lg bg-[var(--paper-inset)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--paper-elevated)]"
-                  >
-                    {tSettings('about.feedback')}
                   </button>
                 </div>
               </div>
@@ -9286,25 +9251,6 @@ export default function Settings({
             </div>
           </div>
         </OverlayBackdrop>
-      )}
-
-      {/* Bug Report Overlay */}
-      {showBugReport && (
-        <BugReportOverlay
-          onClose={() => setShowBugReport(false)}
-          onNavigateToProviders={() => {
-            setShowBugReport(false);
-            setActiveSection('providers');
-          }}
-          appVersion={appVersion}
-          providers={providers}
-          apiKeys={apiKeys}
-          providerVerifyStatus={providerVerifyStatus}
-          initialProviderId={helperAgentDefaults.initialProviderId}
-          initialModel={helperAgentDefaults.initialModel}
-          onModelChange={helperAgentDefaults.onModelChange}
-          assistantEntry="settings"
-        />
       )}
 
     </div>

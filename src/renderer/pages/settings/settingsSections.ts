@@ -3,7 +3,6 @@ export type SettingsSection =
   | 'proxy'
   | 'agent-network'
   | 'external-cli'
-  | 'shortcuts'
   | 'providers'
   | 'mcp'
   | 'skills'
@@ -19,7 +18,6 @@ export const VALID_SECTIONS: SettingsSection[] = [
   'proxy',
   'agent-network',
   'external-cli',
-  'shortcuts',
   'providers',
   'mcp',
   'skills',

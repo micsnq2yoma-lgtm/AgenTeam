@@ -14,6 +14,20 @@ interface UseSettingsNavigationParams {
   onSectionChange?: () => void;
 }
 
+const LEGACY_SECTION_ALIASES: Record<string, SettingsSection> = {
+  shortcuts: 'general',
+};
+
+function resolveRequestedSection(section?: string): SettingsSection | null {
+  if (!section) return null;
+  const mapped = LEGACY_SECTION_ALIASES[section] ?? section;
+  if (!VALID_SECTIONS.includes(mapped as SettingsSection)) return null;
+  if (mapped === 'developer' && !isDeveloperSectionUnlocked()) {
+    return 'about';
+  }
+  return mapped as SettingsSection;
+}
+
 export function useSettingsNavigation({
   initialSection,
   defaultSection = 'providers',
@@ -26,15 +40,8 @@ export function useSettingsNavigation({
     onSectionChangeRef.current = onSectionChange;
   }, [onSectionChange]);
 
-  const getInitialSection = (): SettingsSection => {
-    if (initialSection && VALID_SECTIONS.includes(initialSection as SettingsSection)) {
-      if (initialSection === 'developer' && !isDeveloperSectionUnlocked()) {
-        return 'about';
-      }
-      return initialSection as SettingsSection;
-    }
-    return defaultSection;
-  };
+  const getInitialSection = (): SettingsSection =>
+    resolveRequestedSection(initialSection) ?? defaultSection;
 
   const [activeSection, setActiveSection] = useState<SettingsSection>(getInitialSection);
 
@@ -43,14 +50,10 @@ export function useSettingsNavigation({
   }, []);
 
   useEffect(() => {
-    if (initialSection && VALID_SECTIONS.includes(initialSection as SettingsSection)) {
+    const resolved = resolveRequestedSection(initialSection);
+    if (resolved) {
       const timer = window.setTimeout(() => {
-        if (initialSection === 'developer' && !isDeveloperSectionUnlocked()) {
-          setActiveSection('about');
-          notifySectionChange();
-          return;
-        }
-        setActiveSection(initialSection as SettingsSection);
+        setActiveSection(resolved);
         notifySectionChange();
       }, 0);
 
