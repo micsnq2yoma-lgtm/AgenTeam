@@ -44,7 +44,11 @@ const RestrictionContext = createContext<RestrictionControls | null>(null);
 const actionClass = 'rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)] disabled:opacity-50';
 
 export function useEgressRestrictionEnabled(): boolean {
-  return useContext(RestrictionContext)?.status?.enabled === true;
+  const ctx = useContext(RestrictionContext);
+  if (!ctx) return false;
+  // While the gate's initial status read is pending (or failed), keep treating
+  // egress as restricted so callers never fall back to unverified probes.
+  return ctx.status === null || ctx.status.enabled;
 }
 
 export function useEgressSendBlocked(): boolean {

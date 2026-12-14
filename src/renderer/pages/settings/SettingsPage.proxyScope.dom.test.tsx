@@ -259,6 +259,22 @@ describe('proxy scope remains user configuration', () => {
     expect(settingsMocks.invoke).not.toHaveBeenCalledWith('cmd_probe_provider_network', expect.anything());
   });
 
+  it('does not fall back to the unverified probe while the initial restriction read is pending', async () => {
+    let finishRestrictionRead!: (value: { enabled: boolean; expectedIp: string; observedIp: string; state: string }) => void;
+    const existing = settingsMocks.invoke.getMockImplementation()!;
+    settingsMocks.invoke.mockImplementation((command, ...args) => command === 'cmd_get_egress_restriction'
+      ? new Promise(resolve => { finishRestrictionRead = resolve; })
+      : existing(command, ...args));
+    render(<EgressRestrictionGate><ToastProvider><Settings mode="settings" initialSection="providers" isActive /></ToastProvider></EgressRestrictionGate>);
+    fireEvent.click(await screen.findByTitle('Verify again'));
+    await waitFor(() => expect(settingsMocks.apiPostJson).toHaveBeenCalledWith('/api/provider/verify',
+      expect.objectContaining({ providerId: visionProvider.id })));
+    expect(settingsMocks.invoke).not.toHaveBeenCalledWith('cmd_probe_provider_network', expect.anything());
+    await act(async () => {
+      finishRestrictionRead({ enabled: true, expectedIp: '203.0.113.4', observedIp: '203.0.113.4', state: 'matched' });
+    });
+  });
+
   it('keeps the Configure proxy button outside line-clamp-2 and navigates to proxy settings on click', async () => {
     const existing = settingsMocks.invoke.getMockImplementation()!;
     settingsMocks.invoke.mockImplementation(async (command, ...args) =>
