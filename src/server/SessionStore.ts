@@ -54,7 +54,7 @@ import { withFileLock } from './utils/file-lock';
 import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
 import { normalizeSessionRuntimeIdentity, resolveBuiltinSdkSessionId } from './utils/session-runtime-identity';
 import { resolveLastVisibleTurnPreview } from './utils/session-message-preview';
-import { resolveAgenteamDataDir } from './utils/data-root';
+import { assertNotRealUserDataDir, resolveAgenteamDataDir } from './utils/data-root';
 
 function getAgenteamDir(): string {
     return resolveAgenteamDataDir();
@@ -109,7 +109,9 @@ export function subscribeTranscriptSaveStatus(listener: (status: TranscriptSaveS
 
 function getV2SessionFilePath(sessionId: string): string {
     if (!isValidProductSessionId(sessionId)) throw new Error('Invalid product Session ID');
-    return join(getSessionsV2Dir(), `${sessionId}.jsonl`);
+    const filePath = join(getSessionsV2Dir(), `${sessionId}.jsonl`);
+    assertNotRealUserDataDir(filePath);
+    return filePath;
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -150,12 +152,18 @@ async function publishV2Metadata(
         // V2 never writes a cached full row over another owner's unrelated fields.
         const updated = existing ? { ...existing, ...patch } : metadata;
         if (index < 0) all.push(updated); else all[index] = updated;
-        await asyncFs.mkdir(getAgenteamDir(), { recursive: true });
-        const file = await asyncFs.open(getSessionsTmpFile(), 'w');
+        const dataDir = getAgenteamDir();
+        const tmpFile = getSessionsTmpFile();
+        const sessionsFile = getSessionsFile();
+        assertNotRealUserDataDir(dataDir);
+        assertNotRealUserDataDir(tmpFile);
+        assertNotRealUserDataDir(sessionsFile);
+        await asyncFs.mkdir(dataDir, { recursive: true });
+        const file = await asyncFs.open(tmpFile, 'w');
         try { await file.writeFile(JSON.stringify(all, null, 2), 'utf8'); await file.sync(); }
         finally { await file.close(); }
-        await asyncFs.rename(getSessionsTmpFile(), getSessionsFile());
-        await syncTranscriptDirectory(getAgenteamDir());
+        await asyncFs.rename(tmpFile, sessionsFile);
+        await syncTranscriptDirectory(dataDir);
         return updated;
     });
 }
@@ -219,12 +227,15 @@ export function acquireCrossProcessSessionWriteLease(
     ownerPid: number = process.pid,
 ): boolean {
     if (!isValidProductSessionId(sessionId)) return false;
+    const sessionsV2Dir = getSessionsV2Dir();
+    const lockPath = getSessionWriteLeasePath(sessionId);
+    assertNotRealUserDataDir(sessionsV2Dir);
+    assertNotRealUserDataDir(lockPath);
     try {
-        mkdirSync(getSessionsV2Dir(), { recursive: true });
+        mkdirSync(sessionsV2Dir, { recursive: true });
     } catch {
         return false;
     }
-    const lockPath = getSessionWriteLeasePath(sessionId);
     const payload = JSON.stringify({ pid: ownerPid, createdAtMs: Date.now() });
     for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
@@ -695,8 +706,12 @@ async function withSessionFileLocks<T>(sessionIds: string[], fn: () => Promise<T
  */
 function atomicWriteSessionsFile(content: string): void {
     const start = nowMs();
-    writeFileSync(getSessionsTmpFile(), content, 'utf-8');
-    renameSync(getSessionsTmpFile(), getSessionsFile());
+    const tmpFile = getSessionsTmpFile();
+    const sessionsFile = getSessionsFile();
+    assertNotRealUserDataDir(tmpFile);
+    assertNotRealUserDataDir(sessionsFile);
+    writeFileSync(tmpFile, content, 'utf-8');
+    renameSync(tmpFile, sessionsFile);
     emitPerfTrace({
         trace: 'storage_io',
         phase: 'sessions_metadata_write',
@@ -897,14 +912,20 @@ function readSessionsIndexForWrite(): SessionMetadata[] {
  * Ensure storage directories exist
  */
 function ensureStorageDir(): void {
-    if (!existsSync(getAgenteamDir())) {
-        ensureDirSync(getAgenteamDir());
+    const dataDir = getAgenteamDir();
+    const sessionsDir = getSessionsDir();
+    const attachmentsDir = getAttachmentsDir();
+    assertNotRealUserDataDir(dataDir);
+    assertNotRealUserDataDir(sessionsDir);
+    assertNotRealUserDataDir(attachmentsDir);
+    if (!existsSync(dataDir)) {
+        ensureDirSync(dataDir);
     }
-    if (!existsSync(getSessionsDir())) {
-        ensureDirSync(getSessionsDir());
+    if (!existsSync(sessionsDir)) {
+        ensureDirSync(sessionsDir);
     }
-    if (!existsSync(getAttachmentsDir())) {
-        ensureDirSync(getAttachmentsDir());
+    if (!existsSync(attachmentsDir)) {
+        ensureDirSync(attachmentsDir);
     }
 }
 

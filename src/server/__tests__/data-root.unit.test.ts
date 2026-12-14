@@ -1,4 +1,13 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,12 +15,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   assertNotRealUserDataDir,
+  DataRootConfigError,
   getRealUserAgenteamDataDir,
   isQaSandboxMode,
   resolveAgenteamDataDir,
   resolveAgenteamDataPath,
 } from '../utils/data-root';
 import {
+  acquireCrossProcessSessionWriteLease,
   activateSessionTranscript,
   createSession,
   getAllSessionMetadata,
@@ -23,6 +34,8 @@ const DATA_ROOT_ENV_KEYS = [
   'AGENTEAM_CONFIG_DIR',
   'AGENTEAM_HOME',
   'AGENTEAM_QA_SANDBOX',
+  'HOME',
+  'USERPROFILE',
 ] as const;
 
 function collectSourceFiles(rootDir: string): string[] {
@@ -46,6 +59,7 @@ function collectSourceFiles(rootDir: string): string[] {
 
 describe('data-root single source of truth (ISS-022 Q-03)', () => {
   const tempDirs: string[] = [];
+  const tempLinks: string[] = [];
   const savedEnv: Record<string, string | undefined> = {};
 
   for (const key of DATA_ROOT_ENV_KEYS) {
@@ -60,6 +74,14 @@ describe('data-root single source of truth (ISS-022 Q-03)', () => {
         process.env[key] = savedEnv[key];
       }
     }
+    while (tempLinks.length > 0) {
+      const link = tempLinks.pop()!;
+      try {
+        unlinkSync(link);
+      } catch {
+        // Already removed or cleaned with parent directory.
+      }
+    }
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop()!;
       rmSync(dir, { recursive: true, force: true });
@@ -70,6 +92,11 @@ describe('data-root single source of truth (ISS-022 Q-03)', () => {
     const dir = mkdtempSync(join(tmpdir(), prefix));
     tempDirs.push(dir);
     return dir;
+  }
+
+  function createDirLink(targetDir: string, linkPath: string): void {
+    symlinkSync(targetDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    tempLinks.push(linkPath);
   }
 
   it('resolves env precedence (AGENTEAM_DATA_DIR > AGENTEAM_CONFIG_DIR > AGENTEAM_HOME) and allows identical values', () => {
@@ -179,6 +206,83 @@ describe('data-root single source of truth (ISS-022 Q-03)', () => {
     expect(() => assertNotRealUserDataDir(join(realDataDir, 'sessions.json'), { env })).toThrow(
       /Blocked access to real user AgenTeam data directory/i,
     );
+  });
+
+  it('blocks nonexistent subdirectories behind a symlink/junction pointing at real ~/.agenteam (ancestor realpath guard)', () => {
+    const fakeHome = makeTempDir('agenteam-fake-home-');
+    const fakeRealAgenteam = join(fakeHome, '.agenteam');
+    mkdirSync(fakeRealAgenteam, { recursive: true });
+
+    const linkParent = makeTempDir('agenteam-link-parent-');
+    const linkToReal = join(linkParent, 'alias-agenteam');
+    createDirLink(fakeRealAgenteam, linkToReal);
+
+    const validSandbox = makeTempDir('agenteam-valid-sandbox-');
+
+    // Point HOME/USERPROFILE at our synthetic home so real ~/.agenteam is never touched.
+    process.env.HOME = fakeHome;
+    process.env.USERPROFILE = fakeHome;
+    expect(getRealUserAgenteamDataDir()).toBe(resolve(fakeRealAgenteam));
+
+    // AGENTEAM_DATA_DIR pointing at a nonexistent child under a symlink to real ~/.agenteam MUST fail closed.
+    const nonexistentChild = join(linkToReal, 'nonexistent-child');
+    expect(existsSync(nonexistentChild)).toBe(false);
+    expect(() =>
+      resolveAgenteamDataDir({
+        AGENTEAM_QA_SANDBOX: '1',
+        AGENTEAM_DATA_DIR: nonexistentChild,
+      }),
+    ).toThrow(DataRootConfigError);
+    expect(() =>
+      resolveAgenteamDataDir({
+        AGENTEAM_QA_SANDBOX: '1',
+        AGENTEAM_DATA_DIR: join(nonexistentChild, 'nested-deeper'),
+      }),
+    ).toThrow(/must not overlap real user data directory/i);
+
+    // assertNotRealUserDataDir on a nonexistent file under the symlink MUST also fail closed.
+    const nonexistentFile = join(linkToReal, 'nonexistent-file.json');
+    expect(existsSync(nonexistentFile)).toBe(false);
+    expect(() =>
+      assertNotRealUserDataDir(nonexistentFile, {
+        env: { AGENTEAM_QA_SANDBOX: '1', AGENTEAM_DATA_DIR: validSandbox },
+      }),
+    ).toThrow(DataRootConfigError);
+    expect(() =>
+      assertNotRealUserDataDir(nonexistentFile, {
+        env: { AGENTEAM_QA_SANDBOX: '1', AGENTEAM_DATA_DIR: validSandbox },
+      }),
+    ).toThrow(/Blocked access to real user AgenTeam data directory/i);
+  });
+
+  it('enforces assertNotRealUserDataDir along production write paths (resolveAgenteamDataPath and SessionStore)', async () => {
+    const fakeHome = makeTempDir('agenteam-prod-home-');
+    const fakeRealAgenteam = join(fakeHome, '.agenteam');
+    const fakeRealSessionsV2 = join(fakeRealAgenteam, 'sessions-v2');
+    mkdirSync(fakeRealSessionsV2, { recursive: true });
+
+    const sandboxDir = makeTempDir('agenteam-prod-sandbox-');
+    // Plant a symlinked sessions-v2 inside the otherwise valid sandbox pointing at real ~/.agenteam/sessions-v2.
+    createDirLink(fakeRealSessionsV2, join(sandboxDir, 'sessions-v2'));
+
+    process.env.HOME = fakeHome;
+    process.env.USERPROFILE = fakeHome;
+    delete process.env.AGENTEAM_CONFIG_DIR;
+    delete process.env.AGENTEAM_HOME;
+    process.env.AGENTEAM_QA_SANDBOX = '1';
+    process.env.AGENTEAM_DATA_DIR = sandboxDir;
+
+    // 1. Production helper resolveAgenteamDataPath rejects sandbox escape into real ~/.agenteam.
+    expect(() => resolveAgenteamDataPath('sessions-v2', 'escaped.jsonl')).toThrow(DataRootConfigError);
+
+    // 2. SessionStore cross-process write lease fails closed before touching real ~/.agenteam/sessions-v2.
+    const leaseSessionId = '11111111-1111-4111-8111-111111111111';
+    expect(() => acquireCrossProcessSessionWriteLease(leaseSessionId)).toThrow(DataRootConfigError);
+    expect(readdirSync(fakeRealSessionsV2)).toEqual([]);
+
+    // 3. SessionStore V2 session creation/write path fails closed before creating any JSONL in real ~/.agenteam.
+    await expect(createSession('/work/sandbox-escape-test')).rejects.toThrow(DataRootConfigError);
+    expect(readdirSync(fakeRealSessionsV2)).toEqual([]);
   });
 
   it('switches SessionStore disk location dynamically when AGENTEAM_DATA_DIR changes after import', async () => {

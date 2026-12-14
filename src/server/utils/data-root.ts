@@ -15,9 +15,20 @@
  *    no code path can ever touch the real user's `~/.agenteam` directory.
  */
 
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'os';
-import { isAbsolute, join, normalize, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
+
+/**
+ * Raised when AgenTeam data-root environment configuration is conflicting or
+ * violates QA sandbox isolation invariants. Callers MUST NOT swallow this error.
+ */
+export class DataRootConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DataRootConfigError';
+  }
+}
 
 const DATA_ROOT_ENV_KEYS = [
   'AGENTEAM_DATA_DIR',
@@ -52,10 +63,30 @@ function tryRealpath(pathValue: string): string | null {
   }
 }
 
+/**
+ * Resolve symlinks/junctions on the nearest existing ancestor of `pathValue`
+ * and re-append any non-existent trailing path segments. Prevents bypassing
+ * realpath checks with `<symlink-to-real-data-dir>/nonexistent-child`.
+ */
+function canonicalizeExistingPrefix(pathValue: string): string | null {
+  const resolved = resolve(pathValue);
+  const suffix: string[] = [];
+  let cursor = resolved;
+  while (!existsSync(cursor)) {
+    const parent = dirname(cursor);
+    if (parent === cursor) return null;
+    suffix.unshift(basename(cursor));
+    cursor = parent;
+  }
+  const realPrefix = tryRealpath(cursor);
+  if (!realPrefix) return null;
+  return suffix.length > 0 ? resolve(realPrefix, ...suffix) : realPrefix;
+}
+
 function comparableCandidates(pathValue: string): string[] {
   const resolved = resolve(pathValue);
   const candidates = new Set<string>([normalizeComparablePath(resolved)]);
-  const real = tryRealpath(resolved);
+  const real = tryRealpath(resolved) ?? canonicalizeExistingPrefix(resolved);
   if (real) {
     candidates.add(normalizeComparablePath(real));
   }
@@ -106,12 +137,12 @@ export function isQaSandboxMode(env: NodeJS.ProcessEnv = process.env): boolean {
 function validateSandboxRoot(resolvedDir: string, rawDataDir: string | undefined): void {
   const trimmed = rawDataDir?.trim() ?? '';
   if (!trimmed) {
-    throw new Error(
+    throw new DataRootConfigError(
       'QA sandbox mode (AGENTEAM_QA_SANDBOX=1) requires AGENTEAM_DATA_DIR to be set to an absolute path',
     );
   }
   if (!isAbsolute(trimmed)) {
-    throw new Error(
+    throw new DataRootConfigError(
       `QA sandbox mode requires an absolute AGENTEAM_DATA_DIR path, got: ${JSON.stringify(trimmed)}`,
     );
   }
@@ -120,7 +151,7 @@ function validateSandboxRoot(resolvedDir: string, rawDataDir: string | undefined
     isPathEqualOrInside(resolvedDir, realUserDataDir) ||
     isPathEqualOrInside(realUserDataDir, resolvedDir)
   ) {
-    throw new Error(
+    throw new DataRootConfigError(
       `QA sandbox AGENTEAM_DATA_DIR (${resolvedDir}) must not overlap real user data directory (${realUserDataDir})`,
     );
   }
@@ -151,7 +182,7 @@ export function resolveAgenteamDataDir(env: NodeJS.ProcessEnv = process.env): st
     const first = configured[0];
     const conflict = configured.find((entry) => entry.comparable !== first.comparable);
     if (conflict) {
-      throw new Error(
+      throw new DataRootConfigError(
         `Conflicting AgenTeam data directory environment variables: ${first.key}=${first.resolved} vs ${conflict.key}=${conflict.resolved}`,
       );
     }
@@ -171,15 +202,24 @@ export function resolveAgenteamDataDir(env: NodeJS.ProcessEnv = process.env): st
   return getRealUserAgenteamDataDir();
 }
 
-/** Join path segments beneath the lazily resolved AgenTeam data root. */
+/**
+ * Join path segments beneath the lazily resolved AgenTeam data root.
+ * In QA sandbox mode, enforces `assertNotRealUserDataDir` on the joined target
+ * so traversal segments or symlinked subdirectories cannot escape into real
+ * `~/.agenteam`.
+ */
 export function resolveAgenteamDataPath(...segments: string[]): string {
-  return join(resolveAgenteamDataDir(), ...segments);
+  const targetPath = join(resolveAgenteamDataDir(), ...segments);
+  if (isQaSandboxMode()) {
+    assertNotRealUserDataDir(targetPath);
+  }
+  return targetPath;
 }
 
 /**
  * Write-guard helper: throws immediately if `targetPath` equals or falls inside
  * the real user's `~/.agenteam` directory (checked both lexically and via
- * realpath, case-insensitive on Windows).
+ * realpath / nearest existing ancestor prefix, case-insensitive on Windows).
  *
  * By default this guard enforces strictly when `AGENTEAM_QA_SANDBOX=1` or when
  * the active data root has been redirected away from the real `~/.agenteam`
@@ -201,7 +241,7 @@ export function assertNotRealUserDataDir(
   }
 
   if (isPathEqualOrInside(targetPath, realUserDataDir)) {
-    throw new Error(
+    throw new DataRootConfigError(
       `Blocked access to real user AgenTeam data directory (${realUserDataDir}) from isolated path: ${targetPath}`,
     );
   }

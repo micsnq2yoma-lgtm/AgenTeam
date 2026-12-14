@@ -677,7 +677,7 @@ import {
 } from './utils/cron-event-relay';
 import { stripHeartbeatToken } from './utils/heartbeat-response';
 import { readProactiveHeartbeatNotice } from './utils/proactive-heartbeat';
-import { resolveAgenteamDataPath } from './utils/data-root';
+import { DataRootConfigError, resolveAgenteamDataPath } from './utils/data-root';
 
 // Node v24 V8 compile cache. `server-dist.js` is a multi-megabyte bundle, so
 // caching compiled modules removes repeat parse/compile work from Sidecar
@@ -692,7 +692,10 @@ try {
     }).enableCompileCache;
     enableCompileCache?.(compileCacheDir);
   }
-} catch {
+} catch (err) {
+  if (err instanceof DataRootConfigError) {
+    throw err;
+  }
   // Compile cache is an optimization; a broken cache dir must not fail boot.
 }
 
