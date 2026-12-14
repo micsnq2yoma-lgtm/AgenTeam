@@ -7,10 +7,10 @@ import type * as PathSafety from './path-safety';
 
 const isWin = process.platform === 'win32';
 
-// path-safety captures homedir() at import, so the module is imported only
-// after HOME points at an isolated directory. Tests must not touch the real
-// user profile (D5), and a real HOME inside a blacklisted tree (e.g. /root when
-// running as root) would make every HOME-relative assertion meaningless.
+// path-safety resolves homedir() and AGENTEAM_DATA_DIR lazily at call time, so
+// keep HOME/USERPROFILE stubbed for the lifetime of this test file so tests
+// never touch the real user profile (D5), and a real HOME inside a blacklisted
+// tree (e.g. /root when running as root) cannot mask HOME-relative assertions.
 // macOS tmpdir lives under /var (blacklisted), so use the gitignored
 // node_modules cache there; elsewhere the OS temp directory is outside the
 // system blacklist.
@@ -19,6 +19,7 @@ const scratchBase = process.platform === 'darwin'
   : tmpdir();
 let fakeHome: string;
 let validateExternalReadPathNode: typeof PathSafety.validateExternalReadPathNode;
+let getToolAttachmentRoot: typeof PathSafety.getToolAttachmentRoot;
 const homedir = () => fakeHome;
 
 beforeAll(async () => {
@@ -27,11 +28,11 @@ beforeAll(async () => {
   vi.stubEnv('HOME', fakeHome);
   vi.stubEnv('USERPROFILE', fakeHome);
   vi.resetModules();
-  ({ validateExternalReadPathNode } = await import('./path-safety'));
-  vi.unstubAllEnvs();
+  ({ validateExternalReadPathNode, getToolAttachmentRoot } = await import('./path-safety'));
 });
 
 afterAll(() => {
+  vi.unstubAllEnvs();
   rmSync(fakeHome, { recursive: true, force: true });
 });
 
@@ -74,6 +75,21 @@ describe('validateExternalReadPathNode — blacklist (lexical, no fs)', () => {
   it('allows an ordinary file under HOME/Documents', () => {
     const ok = lexical(path.join(homedir(), 'Documents', 'notes.txt'));
     expect(ok.ok).toBe(true);
+  });
+
+  it('protects credential paths and resolves tool attachment root inside redirected AGENTEAM_DATA_DIR', () => {
+    const sandboxDir = path.join(homedir(), 'qa-sandbox-data');
+    const prevDataDir = process.env.AGENTEAM_DATA_DIR;
+    process.env.AGENTEAM_DATA_DIR = sandboxDir;
+    try {
+      expect(getToolAttachmentRoot()).toBe(path.join(sandboxDir, 'generated', 'tool-attachments'));
+      expect(lexical(path.join(sandboxDir, 'codex', 'auth.json')).ok).toBe(false);
+      expect(lexical(path.join(sandboxDir, 'credentials', 'oauth.json')).ok).toBe(false);
+      expect(lexical(path.join(sandboxDir, 'codex', 'config.toml')).ok).toBe(true);
+    } finally {
+      if (prevDataDir === undefined) delete process.env.AGENTEAM_DATA_DIR;
+      else process.env.AGENTEAM_DATA_DIR = prevDataDir;
+    }
   });
 });
 
