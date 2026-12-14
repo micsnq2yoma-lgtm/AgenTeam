@@ -1,5 +1,10 @@
 import { getExternalExecutionTurnId } from './turn-lifecycle';
 import { trackInboxDelivery } from '../../inbox/delivery-tracker';
+import {
+  loadPersistedInboxTurnMetas,
+  persistInboxTurnMeta,
+  resolveEffectiveInboxSessionId,
+} from '../../inbox/turn-meta-store';
 import type { InboxTurnMeta } from '../../inbox/types';
 import { imEventBus, type ImEventType } from '../../utils/im-event-bus';
 import { imRequestRegistry } from '../../utils/im-request-registry';
@@ -12,6 +17,7 @@ let activeRequestId: string | null = null;
 // request keeps response transport; every joined request still needs a terminal.
 const activeRequestIds = new Set<string>();
 const currentTurnInboxMetas: InboxTurnMeta[] = [];
+let hydratedExternalInboxMetaSessionId: string | null = null;
 
 const currentTurnAttachmentHints: string[] = [];
 const pendingPermissionSuggestions = new Map<string, unknown[] | undefined>();
@@ -22,6 +28,7 @@ export function resetExternalInteractiveState(): void {
   activeRequestId = null;
   activeRequestIds.clear();
   currentTurnInboxMetas.length = 0;
+  hydratedExternalInboxMetaSessionId = null;
   currentTurnAttachmentHints.length = 0;
   pendingPermissionSuggestions.clear();
   pendingExternalAskUserQuestions.clear();
@@ -110,15 +117,37 @@ export function finalizeExternalQueuedImRequest(
   imRequestRegistry.unregister(requestId);
 }
 
-export function setExternalTurnInboxMeta(meta: InboxTurnMeta | null): void {
+function pushUniqueExternalInboxMeta(meta: InboxTurnMeta | null | undefined): void {
+  if (meta && !currentTurnInboxMetas.some(item => item.originalMessageId === meta.originalMessageId && item.fromSessionId === meta.fromSessionId)) {
+    currentTurnInboxMetas.push(meta);
+  }
+}
+
+function hydrateExternalPersistedInboxMetasOnce(sessionId?: string | null): void {
+  const effectiveSessionId = resolveEffectiveInboxSessionId(sessionId);
+  if (!effectiveSessionId || hydratedExternalInboxMetaSessionId === effectiveSessionId) return;
+  hydratedExternalInboxMetaSessionId = effectiveSessionId;
+  for (const persisted of loadPersistedInboxTurnMetas(effectiveSessionId)) {
+    pushUniqueExternalInboxMeta(persisted);
+  }
+}
+
+function takeExternalTurnInboxMetas(sessionId?: string | null): InboxTurnMeta[] {
+  hydrateExternalPersistedInboxMetasOnce(sessionId);
+  return currentTurnInboxMetas.splice(0);
+}
+
+export function setExternalTurnInboxMeta(meta: InboxTurnMeta | null, sessionId?: string | null): void {
   currentTurnInboxMetas.length = 0;
-  appendExternalTurnInboxMeta(meta);
+  hydrateExternalPersistedInboxMetasOnce(sessionId);
+  appendExternalTurnInboxMeta(meta, sessionId);
 }
 
 /** Join only after the native input consumption receipt, never at HTTP admission. */
-export function appendExternalTurnInboxMeta(meta: InboxTurnMeta | null | undefined): void {
-  if (meta && !currentTurnInboxMetas.some(item => item.originalMessageId === meta.originalMessageId && item.fromSessionId === meta.fromSessionId))
-    currentTurnInboxMetas.push(meta);
+export function appendExternalTurnInboxMeta(meta: InboxTurnMeta | null | undefined, sessionId?: string | null): void {
+  if (!meta) return;
+  pushUniqueExternalInboxMeta(meta);
+  persistInboxTurnMeta(meta, sessionId);
 }
 
 export function getExternalTurnInboxMeta(): InboxTurnMeta | null {
@@ -141,11 +170,11 @@ export function getExternalTurnAttachmentHintsSnapshot(): string[] {
   return [...currentTurnAttachmentHints];
 }
 
-export function snapshotExternalTurnReplyState(): {
+export function snapshotExternalTurnReplyState(sessionId?: string | null): {
   inboxMetas: InboxTurnMeta[];
   attachmentHints: string[];
 } {
-  const inboxMetas = currentTurnInboxMetas.splice(0);
+  const inboxMetas = takeExternalTurnInboxMetas(sessionId);
   const attachmentHints = currentTurnAttachmentHints.splice(0);
   return { inboxMetas, attachmentHints };
 }
@@ -159,7 +188,7 @@ export function deliverExternalWatchError(input: {
 }): void {
   if (!input.sessionId) return;
   const turnId = input.turnId ?? getExternalExecutionTurnId() ?? undefined;
-  const inboxMetas = currentTurnInboxMetas.splice(0);
+  const inboxMetas = takeExternalTurnInboxMetas(input.sessionId);
   const requestEventIds = inboxMetas.map(meta => meta.originalMessageId);
   const attachmentHintSnapshot = getExternalTurnAttachmentHintsSnapshot();
   const attachmentHints = attachmentHintSnapshot.length > 0
@@ -190,7 +219,7 @@ export function clearExternalInboxMetaOnRejection(input: {
   errorCode: string;
   errorMessage: string;
 }): void {
-  const metas = currentTurnInboxMetas.splice(0);
+  const metas = takeExternalTurnInboxMetas(input.sessionId);
   resetExternalTurnAttachmentHints();
   if (metas.length === 0 || !input.sessionId) return;
   void trackInboxDelivery(() => import('../../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>

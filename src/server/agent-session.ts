@@ -15379,7 +15379,7 @@ async function* messageGenerator(
 
     // Queued Inbox inputs may join the running SDK turn. Bind them at the
     // native replay/assistant-start receipt, never merely at stdin yield.
-    if (!item.wasQueued && !item.transientProviderRetry) setCurrentTurnInboxMeta(item.inboxMeta);
+    if (!item.wasQueued && !item.transientProviderRetry) setCurrentTurnInboxMeta(item.inboxMeta, getSessionId());
 
     // Modality re-check at dequeue (see prior comment in pre-fix file).
     const yieldedMessage = stripUnsupportedModalityBlocks(item.message, configState.currentModel);

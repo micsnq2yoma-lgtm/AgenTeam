@@ -49,6 +49,8 @@ export interface InboxTurnMeta {
   /** Original request snippet (前 40 字) for `in_reply_to` attribute */
   originalSnippet: string;
   networkReturn?: NetworkReturnReference;
+  /** Epoch ms when the request was admitted/persisted (used for 24h TTL pruning) */
+  createdAtMs?: number;
 }
 
 /// `POST /api/inbox/drain` response shape — informs Rust whether the sidecar

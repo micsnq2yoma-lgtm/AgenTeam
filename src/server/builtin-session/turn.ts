@@ -1,4 +1,9 @@
 import type { ImEventType } from '../utils/im-event-bus';
+import {
+  loadPersistedInboxTurnMetas,
+  persistInboxTurnMeta,
+  resolveEffectiveInboxSessionId,
+} from '../inbox/turn-meta-store';
 import type {
   BuiltinTurnStartContext,
   BuiltinTurnUsage,
@@ -398,17 +403,44 @@ export function setSubstantiveActivity(value: boolean): void {
   turnHadSubstantiveActivity = value;
 }
 
-export function setCurrentTurnInboxMeta(meta: import('../inbox/types').InboxTurnMeta | undefined): void {
-  currentTurnInboxMetas.length = 0;
-  appendCurrentTurnInboxMeta(meta);
-}
+let hydratedInboxMetaSessionId: string | null = null;
 
-export function appendCurrentTurnInboxMeta(meta: import('../inbox/types').InboxTurnMeta | undefined): void {
+function pushUniqueInMemoryInboxMeta(meta: import('../inbox/types').InboxTurnMeta | undefined): void {
   if (meta && !currentTurnInboxMetas.some(item => item.originalMessageId === meta.originalMessageId
-    && item.fromSessionId === meta.fromSessionId)) currentTurnInboxMetas.push(meta);
+    && item.fromSessionId === meta.fromSessionId)) {
+    currentTurnInboxMetas.push(meta);
+  }
 }
 
-export function takeCurrentTurnInboxMetas(): import('../inbox/types').InboxTurnMeta[] {
+function hydratePersistedInboxMetasOnce(sessionId?: string | null): void {
+  const effectiveSessionId = resolveEffectiveInboxSessionId(sessionId);
+  if (!effectiveSessionId || hydratedInboxMetaSessionId === effectiveSessionId) return;
+  hydratedInboxMetaSessionId = effectiveSessionId;
+  for (const persisted of loadPersistedInboxTurnMetas(effectiveSessionId)) {
+    pushUniqueInMemoryInboxMeta(persisted);
+  }
+}
+
+export function setCurrentTurnInboxMeta(
+  meta: import('../inbox/types').InboxTurnMeta | undefined,
+  sessionId?: string | null,
+): void {
+  currentTurnInboxMetas.length = 0;
+  hydratePersistedInboxMetasOnce(sessionId);
+  appendCurrentTurnInboxMeta(meta, sessionId);
+}
+
+export function appendCurrentTurnInboxMeta(
+  meta: import('../inbox/types').InboxTurnMeta | undefined,
+  sessionId?: string | null,
+): void {
+  if (!meta) return;
+  pushUniqueInMemoryInboxMeta(meta);
+  persistInboxTurnMeta(meta, sessionId);
+}
+
+export function takeCurrentTurnInboxMetas(sessionId?: string | null): import('../inbox/types').InboxTurnMeta[] {
+  hydratePersistedInboxMetasOnce(sessionId);
   return currentTurnInboxMetas.splice(0);
 }
 
@@ -701,6 +733,7 @@ export function resetTurnForTest(): void {
   currentTurnAssistantMessagePresent = false;
   turnHadSubstantiveActivity = false;
   currentTurnInboxMetas.length = 0;
+  hydratedInboxMetaSessionId = null;
   currentTurnTextBlocks.length = 0;
   pendingOutputOwners.length = 0;
   currentTurnImTerminalEmitted = false;

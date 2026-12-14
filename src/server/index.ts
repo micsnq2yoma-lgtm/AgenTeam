@@ -3930,6 +3930,8 @@ async function main() {
           } else {
             reconciledSessionIds = await finalizeStaleStreamingTranscripts(excludeSet);
           }
+          const { pruneExpiredPersistedInboxTurnMetas } = await import('./inbox/turn-meta-store');
+          pruneExpiredPersistedInboxTurnMetas();
           return jsonResponse({ success: true, reconciledSessionIds });
         } catch (error) {
           console.error('[sessions] Error in POST /sessions/reconcile-stale:', error);
