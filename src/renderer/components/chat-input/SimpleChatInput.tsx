@@ -81,6 +81,10 @@ import { retainFocusOnMouseDown } from '@/utils/focusRetention';
 import { detectExcessiveRepetition } from '@/utils/excessiveRepetition';
 import { isProviderAvailable } from '@/config/configService';
 import { modelSupportsModality } from '@/config/services/providerService';
+import {
+  focusAndRevealTextareaCaret,
+  syncTextareaBackdropScroll,
+} from './textareaScrollSync';
 import { Popover } from '@/components/ui/Popover';
 import type {
   ImageAttachment,
@@ -555,6 +559,35 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // area); the four toolbar menus anchor to their own trigger buttons.
   const textareaWrapperRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
+  const caretRevealRafRef = useRef<number | null>(null);
+  const scheduleCaretReveal = useCallback(
+    (caretPos: number, options?: { respectExternalFocus?: boolean }) => {
+      if (typeof window === 'undefined') return;
+      if (caretRevealRafRef.current !== null) {
+        window.cancelAnimationFrame(caretRevealRafRef.current);
+      }
+      caretRevealRafRef.current = window.requestAnimationFrame(() => {
+        caretRevealRafRef.current = null;
+        focusAndRevealTextareaCaret(
+          textareaRef.current,
+          backdropRef.current,
+          caretPos,
+          LINE_HEIGHT,
+          {
+            respectExternalFocus: options?.respectExternalFocus,
+            allowedFocusRoot: overlayRootRef.current,
+          },
+        );
+      });
+    },
+    [textareaRef],
+  );
+  useEffect(() => () => {
+    if (caretRevealRafRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(caretRevealRafRef.current);
+      caretRevealRafRef.current = null;
+    }
+  }, []);
   const [knownReferenceKinds, setKnownReferenceKinds] = useState<Record<string, FileMentionKind>>({});
   const registerReferenceKinds = useCallback((entries: Array<{ path: string; kind: FileMentionKind }>) => {
     if (entries.length === 0) return;
@@ -771,7 +804,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const next = `${text.slice(0, atPosition)}${token} ${text.slice(end)}`;
     setInputValue(next); setShowFileSearch(false); setAtPosition(null);
     const caret = atPosition + token.length + 1;
-    requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(caret, caret); });
+    scheduleCaretReveal(caret);
   };
 
   // /slash command search
@@ -838,7 +871,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // macOS Tauri WebView with WeChat IME voice input duplicating recognized
   // text dozens of times. Resize once after compositionend via resizeBump.
   const isComposingRef = useRef(false);
-  const [isComposing, setIsComposing] = useState(false);
   const [resizeBump, setResizeBump] = useState(0);
 
   // Bug #123: pending excessive-repetition confirmation. When non-null, a
@@ -906,12 +938,18 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     // shrinks the draft below the threshold falls back to the measuring path.
     if (inputValue.length > COMPOSER_HEAVY_DRAFT_CHARS) {
       textarea.style.height = `${maxHeight}px`;
+      syncTextareaBackdropScroll(textarea, backdropRef.current);
       return;
     }
 
+    const prevScrollTop = textarea.scrollTop;
     textarea.style.height = 'auto';
     const scrollHeight = textarea.scrollHeight;
     textarea.style.height = `${Math.max(minHeight, Math.min(scrollHeight, maxHeight))}px`;
+    if (textarea.scrollTop !== prevScrollTop) {
+      textarea.scrollTop = prevScrollTop;
+    }
+    syncTextareaBackdropScroll(textarea, backdropRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- textareaRef is stable
   }, [inputValue, resizeBump]);
 
@@ -921,11 +959,9 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // IME doesn't emit a follow-up input event.
   const handleCompositionStart = useCallback(() => {
     isComposingRef.current = true;
-    setIsComposing(true);
   }, []);
   const handleCompositionEnd = useCallback(() => {
     isComposingRef.current = false;
-    setIsComposing(false);
     setResizeBump((b) => b + 1);
     const textarea = textareaRef.current;
     if (textarea && showFileSearch && atPosition !== null && textarea.value[atPosition] === '@') {
@@ -1024,6 +1060,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     notifyUnsupportedImageFallback,
     onWorkspaceRefresh,
     onReferencesInserted: registerReferenceKinds,
+    onCaretMoved: scheduleCaretReveal,
     initialImages: restoredImages,
   });
   useLayoutEffect(() => {
@@ -1053,13 +1090,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const newValue = `${before}${needsSpaceBefore ? ' ' : ''}${references}${needsSpaceAfter ? ' ' : ''}${after}`;
     setInputValue(newValue);
 
-    // Focus textarea and set cursor after the inserted references
+    // Focus textarea, move caret after inserted references, scroll into view, and sync backdrop
     const newCursorPos = cursorPos + (needsSpaceBefore ? 1 : 0) + references.length + (needsSpaceAfter ? 1 : 0);
-    setTimeout(() => {
-      textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(newCursorPos, newCursorPos);
-    }, 0);
-  }, [textareaRef]);
+    scheduleCaretReveal(newCursorPos);
+  }, [scheduleCaretReveal, textareaRef]);
 
   // Append a reference token to the END of input with leading-space padding and
   // guaranteed trailing space. Used by file-preview 「引用文件」/ 「引用」 selection.
@@ -1073,14 +1107,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const needsSpaceBefore = currentInput.length > 0 && !/\s$/.test(currentInput);
     const newValue = `${currentInput}${needsSpaceBefore ? ' ' : ''}${formatted} `;
     setInputValue(newValue);
-    setTimeout(() => {
-      const ta = textareaRef.current;
-      if (!ta) return;
-      ta.focus();
-      ta.setSelectionRange(newValue.length, newValue.length);
-      ta.scrollTop = ta.scrollHeight;
-    }, 0);
-  }, [textareaRef]);
+    scheduleCaretReveal(newValue.length);
+  }, [scheduleCaretReveal]);
 
   // Insert /slash-command at cursor position or end of input
   const insertSlashCommand = useCallback((command: string) => {
@@ -1095,11 +1123,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const newValue = `${before}${needsSpaceBefore ? ' ' : ''}${slashCmd}${needsSpaceAfter ? ' ' : ''}${after}`;
     setInputValue(newValue);
     const newCursorPos = cursorPos + (needsSpaceBefore ? 1 : 0) + slashCmd.length + (needsSpaceAfter ? 1 : 0);
-    setTimeout(() => {
-      textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(newCursorPos, newCursorPos);
-    }, 0);
-  }, [textareaRef]);
+    scheduleCaretReveal(newCursorPos);
+  }, [scheduleCaretReveal, textareaRef]);
 
   // Set input value directly (for restoring content after cron stop or "Continue in new conversation")
   const setValue = useCallback((value: string, context?: QueryMentionContext) => {
@@ -1707,35 +1732,26 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // attached mentions. See COMPOSER_HEAVY_DRAFT_CHARS.
   const showInlineFileHighlight =
     (fileMentions.length > 0 || inputSessionMentions.length > 0)
-    && !isComposing
     && inputValue.length <= COMPOSER_HEAVY_DRAFT_CHARS;
+
+  useLayoutEffect(() => {
+    syncTextareaBackdropScroll(textareaRef.current, backdropRef.current);
+  }, [inputValue, showInlineFileHighlight, resizeBump, textareaRef]);
 
   const handleRemoveFileMention = useCallback((mention: ParsedFileMention) => {
     const { nextValue, nextCaret } = removeFileMentionSpan(inputValueRef.current, mention);
     setInputValue(nextValue);
-    requestAnimationFrame(() => {
-      const textarea = textareaRef.current;
-      if (!textarea) return;
-      textarea.focus();
-      textarea.setSelectionRange(nextCaret, nextCaret);
-    });
-  }, [textareaRef]);
+    scheduleCaretReveal(nextCaret);
+  }, [scheduleCaretReveal]);
 
   const handleRemoveAgentMention = useCallback((mention: ParsedInputSessionMention) => {
     const { nextValue, nextCaret } = removeFileMentionSpan(inputValueRef.current, mention);
     setInputValue(nextValue);
-    requestAnimationFrame(() => {
-      const textarea = textareaRef.current;
-      if (!textarea) return;
-      textarea.focus();
-      textarea.setSelectionRange(nextCaret, nextCaret);
-    });
-  }, [textareaRef]);
+    scheduleCaretReveal(nextCaret);
+  }, [scheduleCaretReveal]);
 
   const handleTextareaScroll = useCallback((e: React.UIEvent<HTMLTextAreaElement>) => {
-    if (!backdropRef.current) return;
-    backdropRef.current.scrollTop = e.currentTarget.scrollTop;
-    backdropRef.current.scrollLeft = e.currentTarget.scrollLeft;
+    syncTextareaBackdropScroll(e.currentTarget, backdropRef.current);
   }, []);
 
   const visibleGoal = !isLauncherMode ? sessionGoal : null;

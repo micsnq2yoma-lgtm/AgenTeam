@@ -136,22 +136,36 @@ describe('SimpleChatInput file & folder mention visual distinction', () => {
     expect(chips.querySelectorAll('[data-mention-kind="folder"]')).toHaveLength(1);
   });
 
-  it('pauses transparent backdrop overlay during IME composition and restores it on compositionEnd', () => {
+  it('keeps inline highlight backdrop visible and scroll-synced during IME composition', () => {
     renderComposer();
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, get: () => 420 });
+    Object.defineProperty(textarea, 'clientHeight', { configurable: true, get: () => 192 });
 
-    const text = '请看 @src/App.tsx ';
+    const text = '请看 @agenteam_files/ICRA27_Commitment_2254.pdf @agenteam_files/IROS2026_Final.pdf ';
     fireEvent.change(textarea, { target: { value: text, selectionStart: text.length } });
-    expect(screen.getByTestId('chat-input-mention-backdrop')).toBeTruthy();
+    const backdrop = screen.getByTestId('chat-input-mention-backdrop');
+    expect(backdrop.querySelectorAll('mark[data-mention-kind="file"]')).toHaveLength(2);
     expect(textarea.className).toContain('text-transparent');
+
+    textarea.scrollTop = 180;
+    fireEvent.scroll(textarea);
+    expect(backdrop.scrollTop).toBe(180);
 
     fireEvent.compositionStart(textarea);
-    expect(screen.queryByTestId('chat-input-mention-backdrop')).toBeNull();
-    expect(textarea.className).not.toContain('text-transparent');
+    const composingText = `${text}撒s`;
+    textarea.scrollTop = 228;
+    fireEvent.change(textarea, { target: { value: composingText, selectionStart: composingText.length } });
+
+    const backdropDuringIme = screen.getByTestId('chat-input-mention-backdrop');
+    expect(backdropDuringIme.querySelectorAll('mark[data-mention-kind="file"]')).toHaveLength(2);
+    expect(textarea.className).toContain('text-transparent');
+    expect(backdropDuringIme.scrollTop).toBe(228);
 
     fireEvent.compositionEnd(textarea);
-    expect(screen.getByTestId('chat-input-mention-backdrop')).toBeTruthy();
-    expect(textarea.className).toContain('text-transparent');
+    const backdropAfterIme = screen.getByTestId('chat-input-mention-backdrop');
+    expect(backdropAfterIme.querySelectorAll('mark[data-mention-kind="file"]')).toHaveLength(2);
+    expect(backdropAfterIme.scrollTop).toBe(228);
   });
 
   it('drops the inline backdrop and skips height measuring for heavy drafts', () => {
@@ -207,5 +221,122 @@ describe('SimpleChatInput file & folder mention visual distinction', () => {
     const fileChips = chips.querySelectorAll('[data-mention-kind="file"]');
     expect(fileChips).toHaveLength(1);
     expect(fileChips[0]).toHaveTextContent('课题四结项科技报告大纲（新分工稿）.docx');
+  });
+
+  it('focuses caret at end, scrolls overflowing textarea to bottom, and syncs backdrop after uploading a second PDF', async () => {
+    fileServiceMocks.copyPaths.mockResolvedValueOnce({
+      success: true,
+      copiedFiles: [{ targetPath: 'agenteam_files/IROS2026_Final.pdf' }],
+    });
+    const { ref } = renderComposer();
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    Object.defineProperty(textarea, 'offsetParent', { configurable: true, get: () => document.body });
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, get: () => 420 });
+    Object.defineProperty(textarea, 'clientHeight', { configurable: true, get: () => 192 });
+
+    const initialText = `${'长文本上下文\n'.repeat(12)}@agenteam_files/ICRA27_Commitment_2254.pdf `;
+    fireEvent.change(textarea, { target: { value: initialText, selectionStart: initialText.length } });
+    textarea.setSelectionRange(initialText.length, initialText.length);
+    textarea.scrollTop = 0;
+
+    // Simulate focus returning to body after native file picker closes
+    textarea.blur();
+    expect(document.activeElement).not.toBe(textarea);
+
+    await act(async () => {
+      await ref.current?.processDroppedFilePaths?.(['C:\\tmp\\IROS2026_Final.pdf']);
+    });
+
+    const expected = `${initialText}@agenteam_files/IROS2026_Final.pdf `;
+    expect(textarea.value).toBe(expected);
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(textarea);
+      expect(textarea.selectionStart).toBe(expected.length);
+      expect(textarea.selectionEnd).toBe(expected.length);
+      expect(textarea.scrollTop).toBe(420);
+      expect(screen.getByTestId('chat-input-mention-backdrop').scrollTop).toBe(420);
+    });
+  });
+
+  it('syncs caret scroll and backdrop across consecutive uploads and preserves Ctrl+Z undo', async () => {
+    fileServiceMocks.copyPaths
+      .mockResolvedValueOnce({
+        success: true,
+        copiedFiles: [{ targetPath: 'agenteam_files/first.pdf' }],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        copiedFiles: [{ targetPath: 'agenteam_files/second.pdf' }],
+      });
+
+    const { ref } = renderComposer();
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, get: () => 360 });
+    Object.defineProperty(textarea, 'clientHeight', { configurable: true, get: () => 160 });
+
+    const base = '请对比以下两篇论文：\n';
+    fireEvent.change(textarea, { target: { value: base, selectionStart: base.length } });
+    textarea.setSelectionRange(base.length, base.length);
+    textarea.scrollTop = 0;
+
+    await act(async () => {
+      await ref.current?.processDroppedFilePaths?.(['C:\\tmp\\first.pdf']);
+    });
+    const afterFirst = `${base}@agenteam_files/first.pdf `;
+    await waitFor(() => {
+      expect(textarea.selectionStart).toBe(afterFirst.length);
+      expect(textarea.scrollTop).toBe(360);
+      expect(screen.getByTestId('chat-input-mention-backdrop').scrollTop).toBe(360);
+    });
+
+    textarea.scrollTop = 40;
+    await act(async () => {
+      await ref.current?.processDroppedFilePaths?.(['C:\\tmp\\second.pdf']);
+    });
+    const afterSecond = `${afterFirst}@agenteam_files/second.pdf `;
+    await waitFor(() => {
+      expect(textarea.value).toBe(afterSecond);
+      expect(textarea.selectionStart).toBe(afterSecond.length);
+      expect(textarea.scrollTop).toBe(360);
+      expect(screen.getByTestId('chat-input-mention-backdrop').scrollTop).toBe(360);
+    });
+
+    // Ctrl+Z undoes the second uploaded reference cleanly
+    fireEvent.keyDown(textarea, { key: 'z', ctrlKey: true });
+    await waitFor(() => {
+      expect(textarea.value).toBe(afterFirst);
+    });
+  });
+
+  it('syncs backdrop scroll when inserting or appending references into an overflowing textarea', async () => {
+    const { ref } = renderComposer();
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    Object.defineProperty(textarea, 'scrollHeight', { configurable: true, get: () => 400 });
+    Object.defineProperty(textarea, 'clientHeight', { configurable: true, get: () => 180 });
+
+    const initial = `${'历史说明\n'.repeat(10)}`;
+    fireEvent.change(textarea, { target: { value: initial, selectionStart: initial.length } });
+    textarea.setSelectionRange(initial.length, initial.length);
+    textarea.scrollTop = 0;
+
+    await act(async () => {
+      ref.current?.appendReferenceToken('@src/App.tsx');
+    });
+
+    await waitFor(() => {
+      expect(textarea.scrollTop).toBe(400);
+      expect(screen.getByTestId('chat-input-mention-backdrop').scrollTop).toBe(400);
+    });
+
+    textarea.scrollTop = 20;
+    await act(async () => {
+      ref.current?.insertReferences(['agenteam_files/spec.pdf']);
+    });
+
+    await waitFor(() => {
+      expect(textarea.scrollTop).toBe(400);
+      expect(screen.getByTestId('chat-input-mention-backdrop').scrollTop).toBe(400);
+    });
   });
 });

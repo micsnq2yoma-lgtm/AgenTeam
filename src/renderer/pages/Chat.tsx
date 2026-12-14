@@ -6251,14 +6251,15 @@ export default function Chat({
       const appended = currentValue + quote;
       chatInputRef.current?.setValue(appended);
       // Move cursor to end + scroll textarea to bottom so user sees the appended quote
-      setTimeout(() => {
+      requestAnimationFrame(() => {
         const textarea = inputRef.current;
         if (textarea) {
+          textarea.focus();
           textarea.setSelectionRange(appended.length, appended.length);
           textarea.scrollTop = textarea.scrollHeight;
-          textarea.focus();
+          textarea.dispatchEvent(new Event('scroll'));
         }
-      }, 0);
+      });
     },
     [inputRef, formatQuote, t],
   );
