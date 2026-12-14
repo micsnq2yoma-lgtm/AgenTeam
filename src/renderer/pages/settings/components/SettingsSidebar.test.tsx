@@ -21,5 +21,7 @@ describe('SettingsSidebar', () => {
 
     expect(screen.queryByRole('button', { name: '邮箱账号' })).not.toBeInTheDocument();
     expect(VALID_SECTIONS as string[]).not.toContain('mail-accounts');
+    expect(screen.queryByRole('button', { name: '快捷按键' })).not.toBeInTheDocument();
+    expect(VALID_SECTIONS as string[]).not.toContain('shortcuts');
   });
 });

@@ -58,7 +58,6 @@ describe('SettingsSidebar i18n', () => {
       'Network Proxy',
       'Device Network',
       'External Calls',
-      'Shortcut keys',
       'Version',
     ]);
   });
