@@ -831,6 +831,9 @@ async fn refresh_all() {
 /// Background loop: one check shortly after startup, then every 24h. Spawned
 /// from `lib.rs` setup via `tauri::async_runtime::spawn`.
 pub async fn start_periodic_refresh() {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return;
+    }
     tokio::time::sleep(Duration::from_secs(STARTUP_DELAY_SECS)).await;
     loop {
         refresh_all().await;

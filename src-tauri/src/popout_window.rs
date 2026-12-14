@@ -234,9 +234,11 @@ pub async fn cmd_open_session_window(
     let label = build_popout_window_label(&trimmed_session_id)?;
 
     if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.unminimize();
         let _ = existing.show();
-        let _ = existing.set_focus();
+        if !crate::qa_sandbox::no_focus() {
+            let _ = existing.unminimize();
+            let _ = existing.set_focus();
+        }
         ulog_info!(
             "[popout] Reused existing session window label={} session_id={}",
             label,
@@ -357,7 +359,9 @@ pub async fn cmd_open_session_window(
     emit_popout_state_changed(&app, registry.inner());
 
     let _ = popout_window.show();
-    let _ = popout_window.set_focus();
+    if !crate::qa_sandbox::no_focus() {
+        let _ = popout_window.set_focus();
+    }
 
     ulog_info!(
         "[popout] Opened session window label={} session_id={}",

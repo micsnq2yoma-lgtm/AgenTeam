@@ -79,10 +79,6 @@ pub(crate) fn parse_and_validate_args(
     real_home_agenteam: Option<&Path>,
 ) -> Result<Option<QaSandboxConfig>, String> {
     let mut sandbox_raw: Option<String> = None;
-    let mut cdp_port_raw: Option<String> = None;
-    let mut no_focus = false;
-    let mut mock_hub_raw: Option<String> = None;
-
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
@@ -96,6 +92,31 @@ pub(crate) fn parse_and_validate_args(
         }
         if let Some(val) = arg.strip_prefix("--qa-sandbox=") {
             sandbox_raw = Some(val.to_string());
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+
+    // Fail-closed production invariant: without `--qa-sandbox`, ALL other
+    // `--qa-*` options (even malformed/valueless trailing ones) are physically
+    // ignored so production launches have zero behavior change.
+    let Some(raw_dir) = sandbox_raw else {
+        return Ok(None);
+    };
+
+    let mut cdp_port_raw: Option<String> = None;
+    let mut no_focus = false;
+    let mut mock_hub_raw: Option<String> = None;
+
+    i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--qa-sandbox" {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with("--qa-sandbox=") {
             i += 1;
             continue;
         }
@@ -132,12 +153,6 @@ pub(crate) fn parse_and_validate_args(
         }
         i += 1;
     }
-
-    // Fail-closed production invariant: without `--qa-sandbox`, ALL other
-    // `--qa-*` options are physically inactive.
-    let Some(raw_dir) = sandbox_raw else {
-        return Ok(None);
-    };
 
     let data_dir = validate_and_prepare_sandbox_dir(&raw_dir, real_home_agenteam)?;
 
@@ -207,14 +222,34 @@ pub(crate) fn validate_and_prepare_sandbox_dir(
         ));
     }
 
-    // Reject symlinks / NTFS junctions on any existing prefix of the path.
+    // Fail-closed: real `~/.agenteam` must be resolvable so overlap protection
+    // can never degrade to fail-open.
+    let real_dir = real_home_agenteam.ok_or_else(|| {
+        "--qa-sandbox cannot verify isolation because real user home directory is unavailable"
+            .to_string()
+    })?;
+
+    // Reject symlinks / NTFS junctions on any existing prefix of the path BEFORE
+    // creating any directory on disk.
     check_no_symlink_or_reparse_ancestors(&candidate)?;
 
-    // Ensure the sandbox root exists before canonicalizing.
+    // Resolve nearest existing ancestor via canonicalize + append remaining
+    // segments and verify non-overlap BEFORE touching disk (zero side effects
+    // inside real `~/.agenteam` on rejection).
+    let canonical_real = resolve_canonical_with_missing_tail(real_dir)?;
+    let preflight_candidate = resolve_canonical_with_missing_tail(&candidate)?;
+    if paths_overlap(&preflight_candidate, &canonical_real) {
+        return Err(format!(
+            "--qa-sandbox directory '{}' overlaps real AgenTeam data directory '{}'",
+            preflight_candidate.display(),
+            canonical_real.display()
+        ));
+    }
+
+    // Only after all safety checks pass, create the sandbox root and re-verify
+    // canonicalized paths against TOCTOU symlink swaps.
     fs::create_dir_all(&candidate)
         .map_err(|e| format!("Failed to create --qa-sandbox directory '{trimmed}': {e}"))?;
-
-    // Re-check after creation in case the target itself was a symlink/junction.
     check_no_symlink_or_reparse_ancestors(&candidate)?;
 
     let canonical_sandbox = fs::canonicalize(&candidate).map_err(|e| {
@@ -223,20 +258,44 @@ pub(crate) fn validate_and_prepare_sandbox_dir(
             candidate.display()
         )
     })?;
-
-    if let Some(real_dir) = real_home_agenteam {
-        let canonical_real = fs::canonicalize(real_dir)
-            .unwrap_or_else(|_| lexical_normalize(real_dir));
-        if paths_overlap(&canonical_sandbox, &canonical_real) {
-            return Err(format!(
-                "--qa-sandbox directory '{}' overlaps real AgenTeam data directory '{}'",
-                canonical_sandbox.display(),
-                canonical_real.display()
-            ));
-        }
+    if paths_overlap(&canonical_sandbox, &canonical_real) {
+        return Err(format!(
+            "--qa-sandbox directory '{}' overlaps real AgenTeam data directory '{}'",
+            canonical_sandbox.display(),
+            canonical_real.display()
+        ));
     }
 
     Ok(strip_verbatim_prefix(&canonical_sandbox))
+}
+
+/// Canonicalize the nearest existing ancestor of `path` and re-append any
+/// non-existent tail segments (lexically normalized). Allows overlap checks
+/// BEFORE creating directories on disk.
+fn resolve_canonical_with_missing_tail(path: &Path) -> Result<PathBuf, String> {
+    let normalized = lexical_normalize(path);
+    let mut existing = normalized.as_path();
+    let mut missing_tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            return Ok(normalized);
+        };
+        missing_tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            return Ok(normalized);
+        };
+        existing = parent;
+    }
+    let mut resolved = fs::canonicalize(existing).map_err(|e| {
+        format!(
+            "Failed to canonicalize ancestor '{}': {e}",
+            existing.display()
+        )
+    })?;
+    for seg in missing_tail.into_iter().rev() {
+        resolved.push(seg);
+    }
+    Ok(resolved)
 }
 
 fn check_no_symlink_or_reparse_ancestors(path: &Path) -> Result<(), String> {
@@ -481,6 +540,13 @@ mod tests {
             parsed.is_none(),
             "without --qa-sandbox, all other --qa-* flags MUST be physically ignored"
         );
+
+        // Even a trailing valueless --qa-cdp-port / --qa-mock-hub-url must be
+        // ignored without failing production startup when --qa-sandbox is absent.
+        let malformed_prod_args: Vec<String> = vec!["--qa-cdp-port".into()];
+        assert!(parse_and_validate_args(&malformed_prod_args, None)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -521,13 +587,22 @@ mod tests {
         )
         .is_err());
 
-        // Child of real .agenteam
+        // Child of real .agenteam — must fail AND never create the directory on disk
         let child = fake_real_agenteam.join("sub-sandbox");
         assert!(validate_and_prepare_sandbox_dir(
             &child.to_string_lossy(),
             Some(&fake_real_agenteam)
         )
         .is_err());
+        assert!(
+            !child.exists(),
+            "rejected sandbox path inside real .agenteam must NEVER be created on disk"
+        );
+
+        // Missing real home dir must fail-closed (never skip overlap check)
+        let sibling_when_no_home = temp.path().join("no-home-sandbox");
+        assert!(validate_and_prepare_sandbox_dir(&sibling_when_no_home.to_string_lossy(), None).is_err());
+        assert!(!sibling_when_no_home.exists());
 
         // Ancestor of real .agenteam
         assert!(validate_and_prepare_sandbox_dir(
@@ -557,14 +632,24 @@ mod tests {
     #[test]
     fn sandbox_path_validation_rejects_symlinks() {
         let temp = tempfile::tempdir().unwrap();
+        let fake_real_agenteam = temp.path().join("fake-home").join(".agenteam");
+        fs::create_dir_all(&fake_real_agenteam).unwrap();
         let target = temp.path().join("real-target");
         fs::create_dir_all(&target).unwrap();
         let link = temp.path().join("symlink-sandbox");
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
-        assert!(validate_and_prepare_sandbox_dir(&link.to_string_lossy(), None).is_err());
+        assert!(validate_and_prepare_sandbox_dir(
+            &link.to_string_lossy(),
+            Some(&fake_real_agenteam)
+        )
+        .is_err());
         let nested = link.join("nested");
-        assert!(validate_and_prepare_sandbox_dir(&nested.to_string_lossy(), None).is_err());
+        assert!(validate_and_prepare_sandbox_dir(
+            &nested.to_string_lossy(),
+            Some(&fake_real_agenteam)
+        )
+        .is_err());
     }
 
     #[test]

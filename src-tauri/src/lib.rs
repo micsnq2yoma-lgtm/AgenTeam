@@ -286,7 +286,13 @@ pub fn init_qa_sandbox_from_args(args: &[String]) -> Result<(), String> {
 fn cmd_get_app_data_dir() -> Result<String, String> {
     let dir = app_dirs::agenteam_data_dir()
         .ok_or_else(|| "Failed to determine AgenTeam data directory".to_string())?;
-    Ok(dir.to_string_lossy().into_owned())
+    let resolved = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let raw = resolved.to_string_lossy();
+    #[cfg(windows)]
+    let normalized = raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string();
+    #[cfg(not(windows))]
+    let normalized = raw.into_owned();
+    Ok(normalized)
 }
 
 /// In Windows release GUI builds (`windows_subsystem = "windows"`), there is no
@@ -1144,11 +1150,14 @@ pub fn run() {
             // calls (extremely early startup) fall back to a synchronous
             // append protected by a mutex.
             logger::init_buffered_writer();
-            // Team Skills from AgenTeam Hub: periodic check while signed in (lazy,
-            // never blocks startup).
-            hub_account::start_background_skill_sync();
-            // Organization model catalogue → local `org:<slug>` provider projection.
-            hub_account::start_background_llm_catalog_sync();
+            let qa_sandbox_mode = qa_sandbox::is_qa_sandbox();
+            if !qa_sandbox_mode {
+                // Team Skills from AgenTeam Hub: periodic check while signed in (lazy,
+                // never blocks startup).
+                hub_account::start_background_skill_sync();
+                // Organization model catalogue → local `org:<slug>` provider projection.
+                hub_account::start_background_llm_catalog_sync();
+            }
             let analytics_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut milestones = record_analytics::subscribe();
@@ -1236,7 +1245,6 @@ pub fn run() {
                     error
                 );
             }
-            let qa_sandbox_mode = qa_sandbox::is_qa_sandbox();
             if qa_sandbox_mode {
                 // ISS-022 Q-05: In QA sandbox mode, grant Tauri fs/asset scope
                 // to the validated sandbox directory and explicitly forbid the
@@ -1244,21 +1252,39 @@ pub fn run() {
                 if let Some(sandbox_dir) = qa_sandbox::data_dir() {
                     use tauri_plugin_fs::FsExt;
                     let fs_scope = app.fs_scope();
-                    if let Err(err) = fs_scope.allow_directory(sandbox_dir, true) {
-                        ulog_warn!("[qa-sandbox] failed to allow sandbox in fs scope: {}", err);
-                    }
+                    fs_scope.allow_directory(sandbox_dir, true).map_err(|err| {
+                        ulog_error!("[qa-sandbox] failed to allow sandbox in fs scope: {}", err);
+                        err
+                    })?;
                     let asset_scope = app.asset_protocol_scope();
-                    if let Err(err) = asset_scope.allow_directory(sandbox_dir, true) {
-                        ulog_warn!("[qa-sandbox] failed to allow sandbox in asset scope: {}", err);
-                    }
-                    if let Some(real_agenteam) = app_dirs::user_home_dir().map(|h| h.join(".agenteam")) {
-                        if let Err(err) = fs_scope.forbid_directory(&real_agenteam, true) {
-                            ulog_warn!("[qa-sandbox] failed to forbid real .agenteam in fs scope: {}", err);
-                        }
-                        if let Err(err) = asset_scope.forbid_directory(&real_agenteam, true) {
-                            ulog_warn!("[qa-sandbox] failed to forbid real .agenteam in asset scope: {}", err);
-                        }
-                    }
+                    asset_scope.allow_directory(sandbox_dir, true).map_err(|err| {
+                        ulog_error!("[qa-sandbox] failed to allow sandbox in asset scope: {}", err);
+                        err
+                    })?;
+                    let real_agenteam = app_dirs::user_home_dir()
+                        .map(|h| h.join(".agenteam"))
+                        .ok_or_else(|| {
+                            std::io::Error::new(
+                                std::io::ErrorKind::NotFound,
+                                "Cannot resolve real ~/.agenteam for QA scope forbid",
+                            )
+                        })?;
+                    fs_scope.forbid_directory(&real_agenteam, true).map_err(|err| {
+                        ulog_error!(
+                            "[qa-sandbox] failed to forbid real .agenteam in fs scope: {}",
+                            err
+                        );
+                        err
+                    })?;
+                    asset_scope
+                        .forbid_directory(&real_agenteam, true)
+                        .map_err(|err| {
+                            ulog_error!(
+                                "[qa-sandbox] failed to forbid real .agenteam in asset scope: {}",
+                                err
+                            );
+                            err
+                        })?;
                 }
             } else {
                 let deep_link_queue = app.state::<app_route::ManagedAppRouteQueue>().inner().clone();
@@ -2081,15 +2107,17 @@ pub fn run() {
                 ulog_info!("[App] Background update task spawned successfully");
             }
 
-            // Model catalog cache (models.dev + LiteLLM): startup conditional
-            // check + 24h interval (gated by config.modelCatalogRefresh, legacy
-            // liteLLMModelDataRefresh, default on). Single owner lives in the
-            // Tauri process; the sidecar reads the cached files. See
-            // model_catalog_cache.rs.
-            tauri::async_runtime::spawn(async move {
-                model_catalog_cache::start_periodic_refresh().await;
-            });
-            ulog_info!("[App] Model catalog refresh task spawned");
+            if !qa_sandbox_mode {
+                // Model catalog cache (models.dev + LiteLLM): startup conditional
+                // check + 24h interval (gated by config.modelCatalogRefresh, legacy
+                // liteLLMModelDataRefresh, default on). Single owner lives in the
+                // Tauri process; the sidecar reads the cached files. See
+                // model_catalog_cache.rs.
+                tauri::async_runtime::spawn(async move {
+                    model_catalog_cache::start_periodic_refresh().await;
+                });
+                ulog_info!("[App] Model catalog refresh task spawned");
+            }
 
             Ok(())
         })

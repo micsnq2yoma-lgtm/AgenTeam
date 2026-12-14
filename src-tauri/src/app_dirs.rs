@@ -481,6 +481,14 @@ pub fn acquire_lock() -> LockAcquireResult {
                     }
                 }
                 Err(err) => {
+                    if qa_mode {
+                        ulog_error!(
+                            "[app-lock] QA sandbox OS lock failed (PID {}): {}; exiting fail-closed",
+                            current_pid,
+                            err
+                        );
+                        std::process::exit(2);
+                    }
                     ulog_warn!("[app-lock] Failed to acquire OS instance lock: {}", err);
                     break;
                 }

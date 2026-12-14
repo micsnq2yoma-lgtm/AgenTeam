@@ -421,8 +421,11 @@ pub fn show_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
             before_focused
         );
         let show_result = window.show();
-        let unminimize_result = window.unminimize();
-        let focus_result = window.set_focus();
+        let (unminimize_result, focus_result) = if crate::qa_sandbox::no_focus() {
+            (Ok(()), Ok(()))
+        } else {
+            (window.unminimize(), window.set_focus())
+        };
         let surface_available =
             window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
         emit_main_window_presentation(&window, surface_available);

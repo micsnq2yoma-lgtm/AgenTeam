@@ -17,15 +17,29 @@ pub(crate) fn scroll_bar_style() -> ScrollBarStyle {
     }
 }
 
-/// ISS-022 Q-05: Apply QA sandbox isolation (WebView data directory, optional
-/// loopback-only WebView2 CDP port, no-focus window mode, and `[QA]` title
-/// prefix) to every production `WebviewWindowBuilder`. No-op in production.
+#[cfg(target_os = "macos")]
+fn qa_webview_data_store_id(webview_dir: &std::path::Path) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(webview_dir.to_string_lossy().as_bytes());
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    id
+}
+
+/// ISS-022 Q-05: Apply QA sandbox isolation (WebView data directory, macOS
+/// WKWebView `data_store_identifier`, optional loopback-only WebView2 CDP port,
+/// no-focus window mode, and `[QA]` title prefix) to every production
+/// `WebviewWindowBuilder`. No-op in production.
 pub(crate) fn apply_qa_sandbox_window_builder<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
     mut builder: tauri::WebviewWindowBuilder<'a, R, M>,
     title: Option<&str>,
 ) -> tauri::WebviewWindowBuilder<'a, R, M> {
     if let Some(cfg) = crate::qa_sandbox::config() {
         builder = builder.data_directory(cfg.webview_dir.clone());
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.data_store_identifier(qa_webview_data_store_id(&cfg.webview_dir));
+        }
         #[cfg(target_os = "windows")]
         if let Some(port) = cfg.cdp_port {
             let args = format!("--remote-debugging-port={port} --remote-debugging-address=127.0.0.1");
@@ -46,14 +60,18 @@ pub(crate) fn apply_qa_sandbox_window_builder<'a, R: tauri::Runtime, M: tauri::M
     builder
 }
 
-/// ISS-022 Q-05: Apply QA sandbox isolation (`data_directory` and optional
-/// loopback-only WebView2 CDP args) to every production `WebviewBuilder`.
-/// No-op in production.
+/// ISS-022 Q-05: Apply QA sandbox isolation (`data_directory`, macOS WKWebView
+/// `data_store_identifier`, and optional loopback-only WebView2 CDP args) to
+/// every production `WebviewBuilder`. No-op in production.
 pub(crate) fn apply_qa_sandbox_webview_builder<R: tauri::Runtime>(
     mut builder: tauri::webview::WebviewBuilder<R>,
 ) -> tauri::webview::WebviewBuilder<R> {
     if let Some(cfg) = crate::qa_sandbox::config() {
         builder = builder.data_directory(cfg.webview_dir.clone());
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.data_store_identifier(qa_webview_data_store_id(&cfg.webview_dir));
+        }
         #[cfg(target_os = "windows")]
         if let Some(port) = cfg.cdp_port {
             let args = format!("--remote-debugging-port={port} --remote-debugging-address=127.0.0.1");

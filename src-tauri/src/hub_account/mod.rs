@@ -355,12 +355,18 @@ async fn sync_required_skills() {
 /// Periodic organization model catalogue refresh (today's quota percentages
 /// live in the catalogue, so it follows a short cadence).
 pub fn start_background_llm_catalog_sync() {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return;
+    }
     llm::start_background_sync();
 }
 
 /// Periodic catalog check while the app runs (first run shortly after start,
 /// so startup never waits on the network or the keychain).
 pub fn start_background_skill_sync() {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return;
+    }
     tauri::async_runtime::spawn(async {
         tokio::time::sleep(Duration::from_secs(30)).await;
         loop {
