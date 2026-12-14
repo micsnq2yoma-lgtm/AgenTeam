@@ -225,6 +225,9 @@ function startsWithAny(pathname: string, prefixes: readonly string[]): boolean {
 
 function classifySessionsRoute(pathname: string, method: string): SidecarCapability | null {
   if (pathname === '/sessions/fork') return 'session';
+  if (pathname === '/sessions/reconcile-stale') {
+    return method === 'POST' ? 'global' : null;
+  }
   if (pathname === '/sessions') {
     return method === 'GET' || method === 'POST' ? 'global' : null;
   }

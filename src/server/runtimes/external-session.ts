@@ -20,6 +20,7 @@ import {
   type AsyncQuestionReply,
 } from '../../shared/asyncUserQuestions';
 import { getExternalPendingMessageOperations } from './external-session/operation-queue';
+import { detectAdapterExecutorFailure } from './runtime-terminal-guard';
 // External Runtime Session Handler (v0.1.59)
 //
 // Manages the lifecycle of an external CLI runtime session (Claude Code, Codex).
@@ -9235,6 +9236,7 @@ async function persistTurnResult(
   const persistTraceStarted = nowMs();
   let persistFailed = false;
   let persistFailureReason: string | undefined;
+  let adapterFailureReason: string | undefined;
   let settledTurnDurationMs: number | undefined;
   let activityOwnedByTranscriptPersist = false;
   let assistantChannelDeliveryBatch: ReturnType<
@@ -9324,6 +9326,20 @@ async function persistTurnResult(
         resetTurnAccumulators();
     };
 
+    const adapterFailure = turnSucceededAtTerminal
+      ? detectAdapterExecutorFailure({
+          text: capturedReplyText,
+          toolCount: turnToolCount,
+        })
+      : null;
+    if (adapterFailure) {
+      adapterFailureReason = `模型不可用 · 请重试：${adapterFailure.reason}`;
+    }
+    const effectiveTurnSucceeded = turnSucceededAtTerminal && !adapterFailure;
+    if (adapterFailure && isExternalTurnGenerationCurrent(terminalGeneration)) {
+      setExternalLastTurnSucceeded(false);
+    }
+
     const persistedContent = productTranscript
       ? null
       : getExternalTurnContentSnapshotPersistedContent(turnContentSnapshot);
@@ -9332,7 +9348,7 @@ async function persistTurnResult(
       sessionId: lifecycleSessionId,
       content: persistedContent,
       durationMs: turnDurationMs,
-      completedAt,
+      completedAt: effectiveTurnSucceeded ? completedAt : undefined,
       usage: usageData,
       toolCount: turnToolCount,
       // PRD 0.2.32 — persist this turn's context snapshot only when the runtime
@@ -9343,7 +9359,7 @@ async function persistTurnResult(
         getCurrentRuntimeType() === 'codex'
           ? (runtimeTurnAnchor ?? undefined)
           : undefined,
-      terminalStatus: turnSucceededAtTerminal ? 'complete' : 'error',
+      terminalStatus: effectiveTurnSucceeded ? 'complete' : 'error',
     });
     if (persistResult.appendedAssistant) {
       resetIfStillOurs();
@@ -9356,7 +9372,7 @@ async function persistTurnResult(
       );
     }
     if (
-      turnSucceededAtTerminal &&
+      effectiveTurnSucceeded &&
       persistResult.ok &&
       assistantChannelDeliveryBatch
     ) {
@@ -9364,16 +9380,17 @@ async function persistTurnResult(
     }
     emitExternalTurnTrace('persist_done', {
       durationMs: elapsedMs(persistTraceStarted),
-      status: persistFailed ? 'error' : 'ok',
+      status: persistFailed || adapterFailure ? 'error' : 'ok',
       count: persistResult.messageCount,
       detail: {
         toolCount: turnToolCount,
         ...(persistFailureReason ? { reason: persistFailureReason } : {}),
+        ...(adapterFailure ? { adapterFailure: adapterFailure.kind } : {}),
       },
     });
 
     const completionStatus =
-      turnSucceededAtTerminal && !persistFailed ? 'complete' : 'error';
+      effectiveTurnSucceeded && !persistFailed ? 'complete' : 'error';
     const completionTerminal =
       recordExternalCompletionTerminal(completionStatus);
     if (persistFailed) {
@@ -9384,6 +9401,17 @@ async function persistTurnResult(
         ? `Failed to persist external runtime turn: ${persistFailureReason}`
         : 'Failed to persist external runtime turn';
       broadcast('chat:agent-error', { message });
+      broadcast(
+        'chat:message-error',
+        withSessionCompletionTerminal(message, completionTerminal),
+      );
+    } else if (adapterFailure) {
+      const message = `模型不可用 · 请重试：${adapterFailure.reason}`;
+      console.warn(
+        `[assistant-output] runtime=${runtimeType} status=error adapterFailure=${adapterFailure.kind} ` +
+          formatTextPreviewForLog(capturedReplyText),
+      );
+      broadcast('chat:agent-error', { message, code: 'MODEL_BLOCKED' });
       broadcast(
         'chat:message-error',
         withSessionCompletionTerminal(message, completionTerminal),
@@ -9431,7 +9459,7 @@ async function persistTurnResult(
     // not expose a distinct abort terminal here, so non-success is `failed`;
     // the row still records the tokens instead of dropping them silently.
     reportTurnUsage(terminalTurnUsageReport({
-      status: turnSucceededAtTerminal && !persistFailed ? 'completed' : 'failed',
+      status: effectiveTurnSucceeded && !persistFailed ? 'completed' : 'failed',
       completedAt: completedAt ?? new Date().toISOString(),
       turnId: completionTerminal?.turnId,
       runtime: runtimeType,
@@ -9440,7 +9468,7 @@ async function persistTurnResult(
       usage: usageData,
       fallbackModel: turnModel,
     }));
-    if (turnSucceededAtTerminal && !persistFailed) {
+    if (effectiveTurnSucceeded && !persistFailed) {
       trackServer('ai_turn_complete', {
         source: turnAnalyticsSource,
         ...originAnalyticsFields(turnAnalyticsOrigin),
@@ -9465,7 +9493,7 @@ async function persistTurnResult(
     // Fired through the `turn-hooks` leaf slot (dependency inversion) — see
     // turn-hooks.ts. Non-blocking + best-effort. External runtimes use CLI-owned
     // auth, so no providerEnv is passed.
-    if (turnSucceededAtTerminal && !persistFailed && lifecycleSessionId) {
+    if (effectiveTurnSucceeded && !persistFailed && lifecycleSessionId) {
       firePostTurnTitleHook(
         lifecycleSessionId,
         runtimeType,
@@ -9501,7 +9529,8 @@ async function persistTurnResult(
         );
       }
     }
-    const finalizedTurnSucceeded = turnSucceededAtTerminal && !persistFailed;
+    const finalizedTurnSucceeded =
+      turnSucceededAtTerminal && !persistFailed && !adapterFailureReason;
     // PRD 0.2.18 Session Inbox — reply pushback for external runtime.
     // Use the meta/hints snapshotted at entry (NOT module-level slots, which
     // may have been overwritten by a concurrent sendExternalMessage during
@@ -9512,8 +9541,9 @@ async function persistTurnResult(
       const watchError = finalizedTurnSucceeded
         ? undefined
         : {
-            code: 'turn_failed',
+            code: adapterFailureReason ? 'model_blocked' : 'turn_failed',
             message:
+              adapterFailureReason ??
               persistFailureReason ??
               'external runtime turn did not complete successfully',
           };

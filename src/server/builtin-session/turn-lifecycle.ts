@@ -19,6 +19,7 @@ import {
   type TransientProviderTextRetryDecision,
 } from '../session-core/turn-result-policy';
 import { decideInFlightActionOnResult } from '../utils/inflight-terminal';
+import { detectAdapterExecutorFailure } from '../runtimes/runtime-terminal-guard';
 import type { ProviderEnv } from '../provider-types';
 import type { InFlightMetadata, TurnProviderAnalytics } from './types';
 import {
@@ -863,26 +864,37 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
       // midTurnBreak split owns the old-turn teardown), so only a plain stop
       // broadcasts message-stopped. The stopped terminal is still recorded in
       // both cases.
+      const adapterFailure = !isAbortResult && !terminalError
+        ? detectAdapterExecutorFailure({
+            text: composedAssistantText,
+            toolCount: getCurrentTurnToolCount(),
+          })
+        : null;
+      const effectiveTerminalError = terminalError ?? (
+        adapterFailure ? `模型不可用 · 请重试：${adapterFailure.reason}` : undefined
+      );
+      const effectiveCompletedAt = effectiveTerminalError ? undefined : completedAt;
+
       let forceSurfaced = false;
       // Logical settlement owns the terminal for V1 and V2 alike. Waiting for
       // legacy persistence leaves a Stop→Query-exit race, and a late callback
       // can otherwise overwrite a successor's terminal.
       const capturedCompletionTerminal = recordCompletionTerminal(
-        isAbortResult ? 'stopped' : terminalError ? 'error' : 'complete',
+        isAbortResult ? 'stopped' : effectiveTerminalError ? 'error' : 'complete',
       );
       // Usage ledger: every terminal consumes tokens. Successful/compaction
       // turns keep their old aggregate path; stopped/error turns are recorded
       // with an explicit status instead of being silently dropped.
       const ledgerStatus: UsageTurnStatus = successfulCompactControlTurn
         ? 'compaction'
-        : terminalDisposition === 'complete' && !isAbortResult && !terminalError
+        : terminalDisposition === 'complete' && !isAbortResult && !effectiveTerminalError
           ? 'completed'
           : isAbortResult
             ? 'aborted'
             : 'failed';
       reportTurnUsage(terminalTurnUsageReport({
         status: ledgerStatus,
-        completedAt: completedAt ?? new Date().toISOString(),
+        completedAt: effectiveCompletedAt ?? new Date().toISOString(),
         turnId: capturedCompletionTerminal?.turnId,
         runtime: 'builtin',
         providerId: providerAnalytics.provider_id,
@@ -892,7 +904,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
       }));
       forceSurfaced = completeTurn(
         durationMs,
-        terminalError,
+        effectiveTerminalError,
         () => {
           if (isAbortResult) {
             const completionTerminal = capturedCompletionTerminal;
@@ -902,9 +914,21 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
                 withSessionCompletionTerminal(null, completionTerminal),
               );
             }
+          } else if (adapterFailure) {
+            const completionTerminal = capturedCompletionTerminal;
+            const message = effectiveTerminalError ?? adapterFailure.reason;
+            console.warn(
+              `[assistant-output] runtime=builtin status=error adapterFailure=${adapterFailure.kind} `
+                + formatTextPreviewForLog(composedAssistantText),
+            );
+            deps.broadcast('chat:agent-error', { message, code: 'MODEL_BLOCKED' });
+            deps.broadcast(
+              'chat:message-error',
+              withSessionCompletionTerminal(message, completionTerminal),
+            );
           } else {
             console.log('[agent][sdk] Broadcasting chat:message-complete');
-            const completionStatus = terminalError ? 'error' : 'complete';
+            const completionStatus = effectiveTerminalError ? 'error' : 'complete';
             const completionTerminal = capturedCompletionTerminal;
             if (composedAssistantText.trim()) {
               console.log(
@@ -920,10 +944,10 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
           }
         },
         isAbortResult ? 'cancelled' : 'complete',
-        completedAt,
+        effectiveCompletedAt,
       );
 
-      if (terminalDisposition === 'complete' && !isAbortResult
+      if (terminalDisposition === 'complete' && !isAbortResult && !effectiveTerminalError
         && shouldTitleCompletedTurn(resultMessage.is_error === true, resultMessage.terminal_reason)) {
         const titleSid = deps.getSessionId();
         const titleModel = deps.getCurrentModel();

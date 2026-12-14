@@ -534,9 +534,8 @@ import {
   mutateSessionUserTag,
   updateSessionMetadata,
   getAttachmentPath,
-  finalizeStaleStreamingTranscript,
-  finalizeStaleStreamingTranscripts,
 } from './SessionStore';
+import { handleReconcileStaleSessionsRequest } from './sessions/reconcile-stale-handler';
 import { deleteProductSessionWithRuntime } from './session-engine/session-delete';
 import { sessionUserTagFailureStatus } from './session-user-tag-http';
 import { validateChatSendRuntimeCompatibility } from '../shared/runtimeModelGuard';
@@ -3905,47 +3904,9 @@ async function main() {
       }
 
       // POST /sessions/reconcile-stale - Cold-finalize V2 sessions left in
-      // running/streaming state after a hard Sidecar kill, skipping active ones.
+      // running/streaming state after a hard Sidecar kill, skipping active/lingering ones.
       if (pathname === '/sessions/reconcile-stale' && request.method === 'POST') {
-        try {
-          const body = await request.json().catch(() => ({})) as {
-            excludeSessionIds?: unknown;
-            sessionIds?: unknown;
-          };
-          const exclude = Array.isArray(body.excludeSessionIds)
-            ? body.excludeSessionIds.filter((id): id is string => typeof id === 'string')
-            : [];
-          const excludeSet = new Set(exclude.map((id) => id.trim()).filter(Boolean));
-          let reconciledSessionIds: string[];
-          if (Array.isArray(body.sessionIds)) {
-            reconciledSessionIds = [];
-            for (const rawId of body.sessionIds) {
-              if (typeof rawId !== 'string') continue;
-              const sid = rawId.trim();
-              if (!sid || excludeSet.has(sid)) continue;
-              if (await finalizeStaleStreamingTranscript(sid)) {
-                reconciledSessionIds.push(sid);
-              }
-            }
-          } else {
-            reconciledSessionIds = await finalizeStaleStreamingTranscripts(excludeSet);
-          }
-          const { pruneExpiredPersistedInboxTurnMetas } = await import('./inbox/turn-meta-store');
-          pruneExpiredPersistedInboxTurnMetas();
-          return jsonResponse({ success: true, reconciledSessionIds });
-        } catch (error) {
-          console.error('[sessions] Error in POST /sessions/reconcile-stale:', error);
-          return jsonResponse(
-            {
-              success: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Failed to reconcile stale transcripts',
-            },
-            500,
-          );
-        }
+        return handleReconcileStaleSessionsRequest(request);
       }
 
       // GET /sessions - List all sessions or filter by agentDir

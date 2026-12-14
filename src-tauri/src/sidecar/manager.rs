@@ -33,6 +33,160 @@ pub(super) struct LingeringSessionSidecar {
     pub(super) expires_at: std::time::Instant,
 }
 
+#[derive(Debug, Clone)]
+enum GlobalStartPhase {
+    Idle,
+    Starting {
+        attempt_id: u64,
+    },
+    Ready {
+        attempt_id: u64,
+        port: u16,
+        generation: u64,
+    },
+    Failed {
+        attempt_id: u64,
+        error: String,
+    },
+}
+
+/// Lock-free (outside `SidecarManager` mutex) single-flight coordinator for
+/// concurrent Global Sidecar startup requests. When a second caller arrives
+/// while a candidate is already starting, it waits for the in-flight readiness
+/// result instead of failing with `already starting`.
+pub(crate) struct GlobalStartSingleFlight {
+    state: Mutex<(u64, GlobalStartPhase)>,
+    cv: Condvar,
+}
+
+pub(crate) struct GlobalStartAttemptGuard {
+    single_flight: Arc<GlobalStartSingleFlight>,
+    attempt_id: u64,
+    settled: bool,
+}
+
+impl GlobalStartSingleFlight {
+    pub(crate) fn new() -> Self {
+        Self {
+            state: Mutex::new((0, GlobalStartPhase::Idle)),
+            cv: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn begin_attempt(self: &Arc<Self>) -> GlobalStartAttemptGuard {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.0 = guard.0.saturating_add(1);
+        let attempt_id = guard.0;
+        guard.1 = GlobalStartPhase::Starting { attempt_id };
+        drop(guard);
+        GlobalStartAttemptGuard {
+            single_flight: Arc::clone(self),
+            attempt_id,
+            settled: false,
+        }
+    }
+
+    pub(crate) fn wait_for_ready(&self, timeout: Duration) -> Result<(u16, u64), String> {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        loop {
+            match &guard.1 {
+                GlobalStartPhase::Ready {
+                    port, generation, ..
+                } => return Ok((*port, *generation)),
+                GlobalStartPhase::Failed { error, .. } => return Err(error.clone()),
+                GlobalStartPhase::Idle => {
+                    return Err("Global Sidecar startup is not in progress".to_string());
+                }
+                GlobalStartPhase::Starting { .. } => {
+                    let now = std::time::Instant::now();
+                    if now >= deadline {
+                        return Err("Timed out waiting for Global Sidecar readiness".to_string());
+                    }
+                    let remaining = deadline.saturating_duration_since(now);
+                    let (next_guard, wait_res) = self
+                        .cv
+                        .wait_timeout(guard, remaining)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    guard = next_guard;
+                    if wait_res.timed_out() && matches!(guard.1, GlobalStartPhase::Starting { .. })
+                    {
+                        return Err("Timed out waiting for Global Sidecar readiness".to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    fn settle_ready(&self, attempt_id: u64, port: u16, generation: u64) {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if matches!(guard.1, GlobalStartPhase::Starting { attempt_id: cur } if cur == attempt_id) {
+            guard.1 = GlobalStartPhase::Ready {
+                attempt_id,
+                port,
+                generation,
+            };
+            self.cv.notify_all();
+        }
+    }
+
+    fn settle_failed(&self, attempt_id: u64, error: String) {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if matches!(guard.1, GlobalStartPhase::Starting { attempt_id: cur } if cur == attempt_id) {
+            guard.1 = GlobalStartPhase::Failed { attempt_id, error };
+            self.cv.notify_all();
+        }
+    }
+}
+
+impl GlobalStartAttemptGuard {
+    pub(crate) fn finish_ready(mut self, port: u16, generation: u64) {
+        self.settled = true;
+        self.single_flight
+            .settle_ready(self.attempt_id, port, generation);
+    }
+
+    pub(crate) fn finish_failed(mut self, error: String) {
+        self.settled = true;
+        self.single_flight.settle_failed(self.attempt_id, error);
+    }
+}
+
+impl Drop for GlobalStartAttemptGuard {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.single_flight.settle_failed(
+                self.attempt_id,
+                "Global Sidecar startup canceled".to_string(),
+            );
+        }
+    }
+}
+
+pub(crate) fn format_stop_all_summary(
+    active: usize,
+    recovering: usize,
+    lingering: usize,
+    global: usize,
+) -> String {
+    format!(
+        "Stopping all instances (active: {}, recovering: {}, lingering: {}, global: {})",
+        active, recovering, lingering, global
+    )
+}
+
 pub(super) enum LingeringClaimOutcome {
     Claimed {
         port: u16,
@@ -304,6 +458,8 @@ pub struct SidecarManager {
     /// Standing lifecycle demand for the canonical Global Sidecar. Candidate
     /// insertion/removal must not mutate this authority.
     global_sidecar_intent: GlobalSidecarIntent,
+    /// Shared single-flight readiness coordinator for concurrent Global starts.
+    global_start_single_flight: Arc<GlobalStartSingleFlight>,
     /// Port counter for allocation (starts from BASE_PORT)
     pub(super) port_counter: Arc<AtomicU16>,
     /// Session ID -> generation counter. The generation is the unique instance
@@ -375,6 +531,7 @@ impl SidecarManager {
             linger_capacity: configured_sidecar_linger_capacity(),
             instances: HashMap::new(),
             global_sidecar_intent: GlobalSidecarIntent::Stopped,
+            global_start_single_flight: Arc::new(GlobalStartSingleFlight::new()),
             port_counter: Arc::new(AtomicU16::new(BASE_PORT)),
             sidecar_generations: HashMap::new(),
             // Start at 1 so callers using `0` as an "unknown / not present"
@@ -1078,12 +1235,20 @@ impl SidecarManager {
         SidecarShutdownPreparation { drains, globals }
     }
 
+    pub(crate) fn global_start_single_flight(&self) -> Arc<GlobalStartSingleFlight> {
+        Arc::clone(&self.global_start_single_flight)
+    }
+
     /// Stop all instances (session sidecars and global sidecar)
     pub(crate) fn stop_all(&mut self) -> SidecarRetirement {
         ulog_info!(
-            "[sidecar] Stopping all instances (sessions: {}, global: {})",
-            self.sidecars.len(),
-            self.instances.len()
+            "[sidecar] {}",
+            format_stop_all_summary(
+                self.sidecars.len(),
+                self.recovering_sidecars.len(),
+                self.lingering_sidecars.len(),
+                self.instances.len(),
+            )
         );
         // Broadcast stop for each live sidecar before clearing — covers callers
         // that invoke stop_all while IM bots are still running (e.g. exposed
@@ -2744,6 +2909,25 @@ impl SidecarManager {
         session_ids
     }
 
+    /// Snapshot active, recovering, AND lingering session IDs (excluding the
+    /// global sidecar). Used as the exclusion set for `POST /sessions/reconcile-stale`
+    /// so the Global Sidecar never mutates a transcript owned by a live lingering
+    /// SessionSidecar (ISS-021 Redline 5: exclusion/accounting only, never
+    /// re-injected as `<NETWORK_RESUME>`).
+    pub fn all_tracked_and_lingering_ids(&self) -> Vec<String> {
+        let mut session_ids = self
+            .sidecars
+            .keys()
+            .chain(self.recovering_sidecars.keys())
+            .chain(self.lingering_sidecars.keys())
+            .filter(|session_id| session_id.as_str() != GLOBAL_SIDECAR_ID)
+            .cloned()
+            .collect::<Vec<_>>();
+        session_ids.sort();
+        session_ids.dedup();
+        session_ids
+    }
+
     /// Check if a session's Sidecar currently has a frontend surface owner.
     ///
     /// IM uses this as a runtime-only config hold signal: while a desktop Tab or
@@ -3666,6 +3850,65 @@ mod completion_claim_tests {
             IdleTabHibernateAttempt::Refused("tab-not-owner")
         ));
         drop(manager.remove_sidecar("session-wrong-tab"));
+    }
+
+    #[test]
+    fn all_tracked_and_lingering_ids_includes_lingering_pool() {
+        let mut manager = SidecarManager::new();
+        manager.insert_test_ready_frontend_sidecar(
+            "session-active",
+            33201,
+            SidecarOwner::Tab("tab-1".to_string()),
+        );
+        manager.insert_test_ready_frontend_sidecar(
+            "session-linger",
+            33202,
+            SidecarOwner::Tab("tab-2".to_string()),
+        );
+        let release = manager
+            .remove_session_owner("session-linger", &SidecarOwner::Tab("tab-2".to_string()));
+        assert!(release.drain.is_none());
+        assert!(manager.lingering_sidecars.contains_key("session-linger"));
+
+        let tracked_only = manager.all_tracked_session_ids();
+        assert_eq!(tracked_only, vec!["session-active".to_string()]);
+
+        let tracked_and_lingering = manager.all_tracked_and_lingering_ids();
+        assert_eq!(
+            tracked_and_lingering,
+            vec!["session-active".to_string(), "session-linger".to_string()]
+        );
+
+        let _ = manager.stop_all();
+    }
+
+    #[test]
+    fn format_stop_all_summary_reports_all_four_buckets() {
+        assert_eq!(
+            format_stop_all_summary(2, 1, 3, 1),
+            "Stopping all instances (active: 2, recovering: 1, lingering: 3, global: 1)"
+        );
+    }
+
+    #[test]
+    fn global_start_single_flight_shares_readiness_across_concurrent_waiters() {
+        let sf = Arc::new(GlobalStartSingleFlight::new());
+        let attempt = sf.begin_attempt();
+
+        let waiter1 = {
+            let sf = Arc::clone(&sf);
+            std::thread::spawn(move || sf.wait_for_ready(Duration::from_secs(5)))
+        };
+        let waiter2 = {
+            let sf = Arc::clone(&sf);
+            std::thread::spawn(move || sf.wait_for_ready(Duration::from_secs(5)))
+        };
+
+        std::thread::sleep(Duration::from_millis(20));
+        attempt.finish_ready(31415, 42);
+
+        assert_eq!(waiter1.join().expect("waiter1 join"), Ok((31415, 42)));
+        assert_eq!(waiter2.join().expect("waiter2 join"), Ok((31415, 42)));
     }
 }
 

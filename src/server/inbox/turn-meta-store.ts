@@ -16,6 +16,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'fs';
@@ -24,6 +25,8 @@ import { join } from 'path';
 import type { InboxTurnMeta } from './types';
 
 export const INBOX_TURN_META_TTL_MS = 24 * 60 * 60 * 1000;
+/** Minimum age (5 min) before an orphan `.tmp` file may be removed during sweep. */
+export const INBOX_TURN_META_ORPHAN_TMP_TTL_MS = 5 * 60 * 1000;
 const STORE_VERSION = 1;
 const STORE_SUBDIR = 'inbox-turn-meta';
 const SAFE_SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
@@ -313,6 +316,14 @@ export function pruneExpiredPersistedInboxTurnMetas(nowMs: number = Date.now()):
   for (const name of entries) {
     const fullPath = join(dir, name);
     if (name.endsWith('.tmp')) {
+      try {
+        const stat = statSync(fullPath);
+        if (nowMs - stat.mtimeMs <= INBOX_TURN_META_ORPHAN_TMP_TTL_MS) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
       unlinkQuietly(fullPath);
       removedCount += 1;
       continue;

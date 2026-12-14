@@ -114,4 +114,30 @@ describe('SessionStore cold stale-streaming reconciliation', () => {
       'streaming',
     );
   });
+
+  it('skips transcripts held by an active cross-process write lease (lingering SessionSidecar protection)', async () => {
+    const leased = await seedStaleV2Session();
+    const {
+      acquireCrossProcessSessionWriteLease,
+      releaseCrossProcessSessionWriteLease,
+      finalizeStaleStreamingTranscriptWithDisposition,
+    } = await import('../SessionStore');
+    const { readTranscriptFile } = await import('../session-transcript/file');
+
+    // Simulate a live lingering SessionSidecar process holding the write lease.
+    expect(acquireCrossProcessSessionWriteLease(leased.sessionId, process.pid)).toBe(true);
+    try {
+      const disposition = await finalizeStaleStreamingTranscriptWithDisposition(leased.sessionId);
+      expect(disposition).toBe('skipped_leased');
+
+      const untouched = await readTranscriptFile(leased.filePath, leased.sessionId);
+      expect(untouched.projection.turns.get('turn-1')?.status).toBe('running');
+    } finally {
+      releaseCrossProcessSessionWriteLease(leased.sessionId, process.pid);
+    }
+
+    // Once the lingering process releases its lease, reconciliation proceeds cleanly.
+    const afterRelease = await finalizeStaleStreamingTranscriptWithDisposition(leased.sessionId);
+    expect(afterRelease).toBe('reconciled');
+  });
 });
