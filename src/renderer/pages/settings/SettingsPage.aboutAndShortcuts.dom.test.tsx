@@ -78,11 +78,14 @@ vi.mock('@/api/apiFetch', () => ({
   apiPostJson: vi.fn().mockResolvedValue({ success: true }),
 }));
 
-function renderSettings(initialSection?: string) {
+function renderSettings(
+  initialSection?: string,
+  onSectionChange?: () => void,
+) {
   return render(
     <ThemeRuntimeProvider selection={null}>
       <ToastProvider>
-        <Settings initialSection={initialSection} />
+        <Settings initialSection={initialSection} onSectionChange={onSectionChange} />
       </ToastProvider>
     </ThemeRuntimeProvider>,
   );
@@ -147,5 +150,46 @@ describe('SettingsPage About ATM Assistant removal & compact General shortcuts',
     const shortcutsSection = document.getElementById('settings-general-shortcuts');
     expect(shortcutsSection).not.toBeNull();
     expect(within(shortcutsSection!).getByText('快捷按键')).toBeInTheDocument();
+  });
+
+  it('scrolls to #settings-general-shortcuts exactly once even when host clears initialSection on onSectionChange', async () => {
+    const scrollIntoViewSpy = vi.fn();
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy;
+
+    try {
+      let rerenderFn: ((ui: React.ReactElement) => void) | null = null;
+      const handleSectionChange = vi.fn(() => {
+        // Mirror App.tsx consuming navigationIntent by clearing initialSection to undefined
+        rerenderFn?.(
+          <ThemeRuntimeProvider selection={null}>
+            <ToastProvider>
+              <Settings initialSection={undefined} onSectionChange={handleSectionChange} />
+            </ToastProvider>
+          </ThemeRuntimeProvider>,
+        );
+      });
+
+      const { rerender } = renderSettings('shortcuts', handleSectionChange);
+      rerenderFn = rerender;
+
+      await waitFor(() => {
+        expect(handleSectionChange).toHaveBeenCalledTimes(1);
+      });
+
+      await waitFor(() => {
+        expect(scrollIntoViewSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(scrollIntoViewSpy).toHaveBeenCalledWith({
+        behavior: 'smooth',
+        block: 'start',
+      });
+
+      // Ensure no duplicate scroll fires on a subsequent frame
+      await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+      expect(scrollIntoViewSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
   });
 });

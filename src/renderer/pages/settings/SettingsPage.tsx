@@ -749,16 +749,37 @@ export default function Settings({
 
   const [logExporting, setLogExporting] = useState(false);
   // Smoothly scroll to the embedded shortcuts card when routed via legacy `initialSection="shortcuts"`.
+  // Track the pending scroll via refs so clearing `initialSection` on host `onSectionChange`
+  // does not cancel the scheduled animation frame before it runs.
+  const pendingShortcutsScrollRef = useRef(false);
+  const shortcutsScrollFrameRef = useRef<number | null>(null);
+
   useEffect(() => {
-    if (initialSection !== 'shortcuts' || activeSection !== 'general') return;
-    const frame = window.requestAnimationFrame(() => {
+    if (initialSection === 'shortcuts') {
+      pendingShortcutsScrollRef.current = true;
+    }
+    if (!pendingShortcutsScrollRef.current || activeSection !== 'general') return;
+    if (shortcutsScrollFrameRef.current !== null) return;
+
+    shortcutsScrollFrameRef.current = window.requestAnimationFrame(() => {
+      shortcutsScrollFrameRef.current = null;
+      pendingShortcutsScrollRef.current = false;
       document.getElementById('settings-general-shortcuts')?.scrollIntoView({
         behavior: 'smooth',
         block: 'start',
       });
     });
-    return () => window.cancelAnimationFrame(frame);
   }, [initialSection, navigationNonce, activeSection]);
+
+  useEffect(() => {
+    return () => {
+      if (shortcutsScrollFrameRef.current !== null) {
+        window.cancelAnimationFrame(shortcutsScrollFrameRef.current);
+        shortcutsScrollFrameRef.current = null;
+      }
+      pendingShortcutsScrollRef.current = false;
+    };
+  }, []);
 
   // Developer section unlock state
   const [devSectionVisible, setDevSectionVisible] = useState(
