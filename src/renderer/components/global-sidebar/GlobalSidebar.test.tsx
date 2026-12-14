@@ -3741,4 +3741,94 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     fireEvent.click(teamCard.querySelector<HTMLButtonElement>('[data-global-sidebar-team-toggle]')!);
     expect(teamCard).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('preserves managed-provider identity when creating a member with global default on a managed Codex (codex-sub) team', async () => {
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    const onOpenSession = vi.fn(async () => true);
+
+    mocks.config.agents = [
+      {
+        id: 'agent-codex-managed',
+        name: 'Codex 托管团队',
+        workspacePath: '/work/codex-managed',
+        runtime: 'codex',
+        providerId: 'codex-sub',
+        model: 'gpt-5.3-codex',
+        runtimeConfig: { source: 'managed-provider', model: 'gpt-5.3-codex' },
+      } as never,
+    ];
+    mocks.projects.push({
+      id: 'team-codex-managed',
+      agentId: 'agent-codex-managed',
+      name: 'Codex 托管团队',
+      path: '/work/codex-managed',
+    });
+
+    const createdSession = {
+      id: 'sess-codex-managed-1',
+      agentDir: '/work/codex-managed',
+      title: 'New Chat',
+      createdAt: '2026-12-14T11:00:00.000Z',
+      lastActiveAt: '2026-12-14T11:00:00.000Z',
+    };
+    mocks.createSession.mockResolvedValue(createdSession);
+    mocks.updateSession.mockResolvedValue({ ...createdSession, title: '云韵', titleSource: 'user' });
+    mocks.invoke.mockImplementation(async (cmd: string, args?: unknown): Promise<unknown> => {
+      if (cmd === 'cmd_list_employees') return [];
+      if (cmd === 'cmd_create_employee') {
+        const input = (args as { input: Record<string, unknown> }).input;
+        return {
+          id: 'emp-codex-managed-1',
+          teamAgentId: input.teamAgentId,
+          name: input.name,
+          roleTitle: input.roleTitle,
+          permissionMode: input.permissionMode,
+          activeSessionId: input.activeSessionId,
+          archivedSessionIds: [],
+          createdAt: '2026-12-14T11:00:00.000Z',
+          updatedAt: '2026-12-14T11:00:00.000Z',
+        };
+      }
+      return undefined;
+    });
+
+    renderSidebar({ onOpenSession });
+
+    await waitFor(() => {
+      expect(screen.getByText('Codex 托管团队')).toBeInTheDocument();
+    });
+
+    const teamCard = screen.getByText('Codex 托管团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    fireEvent.click(teamCard.querySelector<HTMLButtonElement>('[data-global-sidebar-team-add-member]')!);
+    fireEvent.change(screen.getByLabelText(/成员名称/), { target: { value: '云韵' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '创建并对话' }));
+    });
+
+    await waitFor(() => {
+      expect(mocks.createSession).toHaveBeenCalledWith('/work/codex-managed', 'codex', expect.objectContaining({
+        runtimeSource: 'managed-provider',
+        providerId: 'codex-sub',
+        model: 'gpt-5.3-codex',
+        providerExecutionIdentity: {
+          kind: 'runtime-backed-provider',
+          providerId: 'codex-sub',
+          runtime: 'codex',
+          runtimeSource: 'managed-provider',
+          model: 'gpt-5.3-codex',
+        },
+        permissionMode: 'no-restrictions',
+      }));
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_create_employee', {
+      input: expect.objectContaining({
+        teamAgentId: 'agent-codex-managed',
+        name: '云韵',
+        permissionMode: 'no-restrictions',
+        activeSessionId: 'sess-codex-managed-1',
+      }),
+    });
+  });
 });

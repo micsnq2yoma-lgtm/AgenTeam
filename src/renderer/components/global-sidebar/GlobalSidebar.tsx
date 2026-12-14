@@ -1218,6 +1218,8 @@ export default memo(function GlobalSidebar({
 
     let effectiveRuntime: RuntimeType = 'builtin';
     let effectiveRuntimeSource: RuntimeSource | undefined;
+    let effectiveProviderId = payload.defaultTarget?.providerId;
+    let effectiveModel = payload.defaultTarget?.model;
 
     if (rawTargetRuntime === 'antigravity' || rawTargetProviderId === ANTIGRAVITY_CLI_PROVIDER_ID) {
       effectiveRuntime = 'antigravity';
@@ -1234,15 +1236,20 @@ export default memo(function GlobalSidebar({
     } else if (!payload.defaultTarget) {
       const agentRuntime = teamAgent?.runtime;
       const agentProviderId = teamAgent?.providerId?.trim() ?? '';
+      const agentManagedCodex =
+        agentProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID
+        || (agentRuntime === 'codex' && teamAgent?.runtimeConfig?.source === 'managed-provider');
       if (agentRuntime === 'antigravity' || agentProviderId === ANTIGRAVITY_CLI_PROVIDER_ID) {
         effectiveRuntime = 'antigravity';
         effectiveRuntimeSource = 'system-cli';
       } else if (agentRuntime === 'claude-code' || agentProviderId === CLAUDE_CODE_CLI_PROVIDER_ID) {
         effectiveRuntime = 'claude-code';
         effectiveRuntimeSource = 'system-cli';
-      } else if (agentProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+      } else if (agentManagedCodex) {
         effectiveRuntime = 'codex';
         effectiveRuntimeSource = 'managed-provider';
+        effectiveProviderId = agentProviderId || CODEX_SUBSCRIPTION_PROVIDER_ID;
+        effectiveModel = teamAgent?.model?.trim() || teamAgent?.runtimeConfig?.model?.trim() || undefined;
       } else if (agentRuntime === 'codex' || agentProviderId === SYSTEM_CODEX_PROVIDER_ID) {
         effectiveRuntime = 'codex';
         effectiveRuntimeSource = 'system-cli';
@@ -1259,8 +1266,8 @@ export default memo(function GlobalSidebar({
       agentDir: project.path,
       name: trimmedName,
       runtime: effectiveRuntime,
-      providerId: payload.defaultTarget?.providerId,
-      model: payload.defaultTarget?.model,
+      providerId: effectiveProviderId,
+      model: effectiveModel,
       permissionMode: payload.permissionMode,
     });
 
@@ -2943,9 +2950,9 @@ function WorkspaceRow({
         }}
         anchorRef={menuRef}
         placement="bottom-end"
-        className="global-sidebar-nested-layer w-44 py-1"
+        className="global-sidebar-nested-layer w-44"
       >
-        <div onClick={(event) => event.stopPropagation()}>
+        <div className="py-1" onClick={(event) => event.stopPropagation()}>
           <MenuItem icon={<SlidersIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.agentSettings')} onClick={() => { setMenu(false); onAgentSettings(menuRef.current); }} />
           <MenuItem icon={<FolderOpenIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.openFolder')} onClick={() => { setMenu(false); onOpenFolder(); }} />
           <MenuItem
