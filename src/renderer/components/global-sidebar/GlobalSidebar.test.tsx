@@ -689,11 +689,12 @@ describe('GlobalSidebar rail flyout', () => {
     expect(search).toHaveAttribute('title', String(i18n.t('settings:about.desktopOnly')));
   });
 
-  it('renders the redesigned C3 primary nav (meeting hero + tasks/knowledge cards) without teamOffice and adapts cleanly to rail mode', () => {
+  it('renders the redesigned C3 primary nav (meeting hero + tasks/knowledge cards + Plan A project management card) without teamOffice and adapts cleanly to rail mode', () => {
     mocks.forcedRail = false;
     const onOpenMeeting = vi.fn();
     const onOpenTaskCenter = vi.fn();
     const onOpenKnowledge = vi.fn();
+    const onOpenProjectManagement = vi.fn();
     const onOpenTeamOffice = vi.fn();
 
     const { container, rerender } = renderSidebar({
@@ -701,6 +702,8 @@ describe('GlobalSidebar rail flyout', () => {
       onOpenMeeting,
       onOpenTaskCenter,
       onOpenKnowledge,
+      onOpenProjectManagement,
+      projectManagementAlertCount: 3,
       onOpenTeamOffice,
     });
 
@@ -731,14 +734,39 @@ describe('GlobalSidebar rail flyout', () => {
     fireEvent.click(knowledgeCard);
     expect(onOpenKnowledge).toHaveBeenCalledTimes(1);
 
+    // Row 3: Morandi warm-clay Project Management card + dynamic alert badge.
+    const pmCard = within(primaryNav).getByRole('button', {
+      name: String(i18n.t('app:globalSidebar.projectManagement')),
+    });
+    expect(pmCard).toHaveClass('global-sidebar-pm-card');
+    expect(pmCard.querySelector('[data-global-sidebar-pm-badge]')?.textContent).toBe('3');
+    fireEvent.click(pmCard);
+    expect(onOpenProjectManagement).toHaveBeenCalledTimes(1);
+
     // Active state on taskcenter highlights the tasks card.
     rerender(sidebar({
       activeTab: { id: 'tc-tab', view: 'taskcenter', title: 'Tasks' } as Tab,
       onOpenMeeting,
       onOpenTaskCenter,
       onOpenKnowledge,
+      onOpenProjectManagement,
+      projectManagementAlertCount: 0,
     }));
     expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) }))
+      .toHaveAttribute('aria-current', 'page');
+    // Badge hides when count is 0.
+    expect(primaryNav.querySelector('[data-global-sidebar-pm-badge]')).toBeNull();
+
+    // Active state on projectmanagement highlights the Plan A card.
+    rerender(sidebar({
+      activeTab: { id: 'pm-tab', view: 'projectmanagement', title: 'Projects' } as Tab,
+      onOpenMeeting,
+      onOpenTaskCenter,
+      onOpenKnowledge,
+      onOpenProjectManagement,
+      projectManagementAlertCount: 2,
+    }));
+    expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.projectManagement')) }))
       .toHaveAttribute('aria-current', 'page');
 
     // Active state on launcher knowledge mode highlights the knowledge card even after navigationIntent is consumed.
@@ -747,11 +775,12 @@ describe('GlobalSidebar rail flyout', () => {
       onOpenMeeting,
       onOpenTaskCenter,
       onOpenKnowledge,
+      onOpenProjectManagement,
     }));
     expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) }))
       .toHaveAttribute('aria-current', 'page');
 
-    // Collapsed rail mode cancels the tray and renders 3 compact icon buttons.
+    // Collapsed rail mode cancels the tray and renders 4 compact icon buttons.
     fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     expect(primaryNav.querySelector('[data-global-sidebar-nav-tray]')).toBeNull();
     expect(primaryNav).toHaveClass('global-sidebar-rail-stack');
@@ -760,9 +789,12 @@ describe('GlobalSidebar rail flyout', () => {
       String(i18n.t('app:globalSidebar.meeting')),
       String(i18n.t('app:globalSidebar.tasks')),
       String(i18n.t('app:globalSidebar.knowledge')),
+      String(i18n.t('app:globalSidebar.projectManagement')),
     ]);
     fireEvent.click(railButtons[2]);
     expect(onOpenKnowledge).toHaveBeenCalledTimes(2);
+    fireEvent.click(railButtons[3]);
+    expect(onOpenProjectManagement).toHaveBeenCalledTimes(2);
   });
 
   it('uses instant portaled tooltips for workspace header and row actions', () => {

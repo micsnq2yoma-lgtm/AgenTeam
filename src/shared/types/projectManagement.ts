@@ -1,0 +1,230 @@
+/**
+ * Shared types and pure domain helpers for Project Management
+ * (Gantt / Kanban board + anti-forgetting reminder scheduling).
+ */
+
+export type ProjectItemStatus =
+  | 'waiting_user'
+  | 'in_progress'
+  | 'due_soon'
+  | 'paused'
+  | 'done';
+
+export const PROJECT_ITEM_STATUSES: readonly ProjectItemStatus[] = [
+  'waiting_user',
+  'in_progress',
+  'due_soon',
+  'paused',
+  'done',
+] as const;
+
+export interface ProjectItemUpdate {
+  id: string;
+  text: string;
+  createdAt: string;
+  author?: string;
+}
+
+export interface ProjectItem {
+  id: string;
+  title: string;
+  teamAgentId?: string;
+  teamName: string;
+  workspacePath?: string;
+  targetSessionId?: string;
+  status: ProjectItemStatus;
+  blockerNote?: string;
+  /** Inclusive start date in YYYY-MM-DD format. */
+  startDate: string;
+  /** Target due date in YYYY-MM-DD format. */
+  dueDate: string;
+  reminderEnabled: boolean;
+  /** Hours of inactivity / waiting before desktop reminder triggers. */
+  remindAfterHours: number;
+  /** ISO timestamp until which desktop reminders are snoozed. */
+  snoozedUntil?: string | null;
+  /** ISO timestamp of the last fired desktop reminder for deduplication. */
+  lastNotifiedAt?: string | null;
+  artifactPath?: string;
+  progressPercent: number;
+  updates: ProjectItemUpdate[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectManagementDocument {
+  version: 1;
+  updatedAt: string;
+  items: ProjectItem[];
+}
+
+export interface CreateProjectItemInput {
+  title: string;
+  teamAgentId?: string;
+  teamName: string;
+  workspacePath?: string;
+  targetSessionId?: string;
+  status?: ProjectItemStatus;
+  blockerNote?: string;
+  startDate: string;
+  dueDate: string;
+  reminderEnabled?: boolean;
+  remindAfterHours?: number;
+  artifactPath?: string;
+  progressPercent?: number;
+  initialUpdateText?: string;
+}
+
+export interface UpdateProjectItemInput {
+  title?: string;
+  teamAgentId?: string | null;
+  teamName?: string;
+  workspacePath?: string | null;
+  targetSessionId?: string | null;
+  status?: ProjectItemStatus;
+  blockerNote?: string | null;
+  startDate?: string;
+  dueDate?: string;
+  reminderEnabled?: boolean;
+  remindAfterHours?: number;
+  snoozedUntil?: string | null;
+  lastNotifiedAt?: string | null;
+  artifactPath?: string | null;
+  progressPercent?: number;
+  appendUpdate?: { text: string; author?: string };
+}
+
+/** Format a local Date as YYYY-MM-DD. */
+export function formatLocalDateIso(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/** Parse YYYY-MM-DD into a local midnight timestamp, or null if malformed. */
+export function parseLocalDateMs(dateStr?: string | null): number | null {
+  if (!dateStr) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const parsed = new Date(year, month, day);
+  if (
+    parsed.getFullYear() !== year
+    || parsed.getMonth() !== month
+    || parsed.getDate() !== day
+  ) {
+    return null;
+  }
+  return parsed.getTime();
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Difference in whole calendar days: target - base. */
+export function diffCalendarDays(targetDate: string, baseDate: string): number {
+  const targetMs = parseLocalDateMs(targetDate);
+  const baseMs = parseLocalDateMs(baseDate);
+  if (targetMs === null || baseMs === null) return 0;
+  return Math.round((targetMs - baseMs) / DAY_MS);
+}
+
+/** Add `days` calendar days to a YYYY-MM-DD string. */
+export function addCalendarDays(dateStr: string, days: number): string {
+  const ms = parseLocalDateMs(dateStr);
+  if (ms === null) return formatLocalDateIso();
+  const next = new Date(ms + days * DAY_MS);
+  return formatLocalDateIso(next);
+}
+
+/** True when a non-done item's dueDate is strictly before today. */
+export function isProjectItemOverdue(item: ProjectItem, now: Date = new Date()): boolean {
+  if (item.status === 'done') return false;
+  const today = formatLocalDateIso(now);
+  return diffCalendarDays(item.dueDate, today) < 0;
+}
+
+/** True when a non-done item is due today or tomorrow (0..1 days left) or explicitly `due_soon`. */
+export function isProjectItemDueSoon(item: ProjectItem, now: Date = new Date()): boolean {
+  if (item.status === 'done') return false;
+  if (item.status === 'due_soon') return true;
+  const today = formatLocalDateIso(now);
+  const delta = diffCalendarDays(item.dueDate, today);
+  return delta >= 0 && delta <= 1;
+}
+
+/**
+ * True when an item requires user attention (feeds the sidebar alert badge and
+ * the "只看待我处理" quick filter):
+ * - status is `waiting_user` or `due_soon`, OR
+ * - item is overdue and not `done`.
+ */
+export function isProjectItemAlertable(item: ProjectItem, now: Date = new Date()): boolean {
+  if (item.status === 'done') return false;
+  return (
+    item.status === 'waiting_user'
+    || item.status === 'due_soon'
+    || isProjectItemOverdue(item, now)
+  );
+}
+
+export function countProjectManagementAlerts(items: readonly ProjectItem[], now: Date = new Date()): number {
+  let count = 0;
+  for (const item of items) {
+    if (isProjectItemAlertable(item, now)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * Determine whether an item should fire a Windows/OS desktop reminder right now.
+ * Respects `reminderEnabled`, `snoozedUntil`, and `lastNotifiedAt` deduplication
+ * using `remindAfterHours` (minimum 30-minute cooldown between repeat alerts).
+ */
+export function isProjectItemReminderDue(item: ProjectItem, nowMs: number = Date.now()): boolean {
+  if (!item.reminderEnabled) return false;
+  if (item.status === 'done' || item.status === 'paused') return false;
+
+  const nowDate = new Date(nowMs);
+  const needsAttention =
+    item.status === 'waiting_user'
+    || item.status === 'due_soon'
+    || isProjectItemOverdue(item, nowDate)
+    || isProjectItemDueSoon(item, nowDate);
+  if (!needsAttention) return false;
+
+  if (item.snoozedUntil) {
+    const snoozeMs = Date.parse(item.snoozedUntil);
+    if (!Number.isNaN(snoozeMs) && nowMs < snoozeMs) {
+      return false;
+    }
+  }
+
+  const remindHours = Number.isFinite(item.remindAfterHours) && item.remindAfterHours > 0
+    ? item.remindAfterHours
+    : 2;
+  const cooldownMs = Math.max(30 * 60 * 1000, remindHours * 60 * 60 * 1000);
+
+  if (item.lastNotifiedAt) {
+    const lastMs = Date.parse(item.lastNotifiedAt);
+    if (!Number.isNaN(lastMs) && nowMs - lastMs < cooldownMs) {
+      return false;
+    }
+  }
+
+  // Overdue or due-soon items trigger as soon as not snoozed / past cooldown;
+  // waiting_user items trigger after waiting at least `remindAfterHours` since updatedAt
+  // (or immediately if due_soon / overdue).
+  if (item.status === 'waiting_user' && !isProjectItemOverdue(item, nowDate) && !isProjectItemDueSoon(item, nowDate)) {
+    const updatedMs = Date.parse(item.updatedAt);
+    if (!Number.isNaN(updatedMs) && nowMs - updatedMs < remindHours * 60 * 60 * 1000) {
+      return false;
+    }
+  }
+
+  return true;
+}

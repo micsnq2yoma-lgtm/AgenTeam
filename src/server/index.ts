@@ -1348,6 +1348,11 @@ async function routeAdminApi(
     payload = taskNotificationContext(getSessionEngine(), payload, caller);
   }
 
+  if (route.startsWith('project-management/')) {
+    const { routeProjectManagementAdmin } = await import('./project-management/store');
+    return await routeProjectManagementAdmin(route, payload);
+  }
+
   // Lazy-load admin-api (~150ms on first hit, cached thereafter)
   const api = await getAdminApi();
 

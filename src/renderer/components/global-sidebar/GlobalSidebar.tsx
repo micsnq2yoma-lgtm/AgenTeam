@@ -276,6 +276,25 @@ export function partitionWorkspaceSessions(
   return { recent, earlier };
 }
 
+function ProjectManagementGanttIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect x="2" y="2.5" width="6.5" height="2.6" rx="1.2" />
+      <rect x="5.5" y="6.7" width="8.5" height="2.6" rx="1.2" />
+      <rect x="3.5" y="10.9" width="6.5" height="2.6" rx="1.2" />
+    </svg>
+  );
+}
+
 export type CapabilitySection = 'skills' | 'plugins' | 'mcp';
 
 interface GlobalSidebarProps {
@@ -291,6 +310,10 @@ interface GlobalSidebarProps {
   onOpenMeeting?: () => void;
   /** 知识库: Launcher knowledge manager surface. */
   onOpenKnowledge?: () => void;
+  /** 项目管理: Gantt / Kanban board & reminder workspace. */
+  onOpenProjectManagement?: () => void;
+  /** Dynamic badge count of waiting_user / due_soon / overdue project items. */
+  projectManagementAlertCount?: number;
   onOpenCapabilities: (section?: CapabilitySection) => void;
   onOpenSettings: () => void;
   /** 聊天机器人: its own page, not a Settings section. */
@@ -525,6 +548,8 @@ export default memo(function GlobalSidebar({
   onOpenTaskCenter,
   onOpenMeeting,
   onOpenKnowledge,
+  onOpenProjectManagement,
+  projectManagementAlertCount = 0,
   onOpenCapabilities,
   onOpenSettings,
   onNewTaskInWorkspace,
@@ -1425,6 +1450,7 @@ export default memo(function GlobalSidebar({
   const activeView = activeTab?.view;
   const isKnowledgeActive = activeTab?.view === 'launcher'
     && (activeTab.launcherMode === 'knowledge' || activeTab.navigationIntent?.mode === 'knowledge');
+  const isProjectManagementActive = activeView === 'projectmanagement';
   const searchAvailable = isTauriEnvironment();
   const isWindows = typeof navigator !== 'undefined'
     && navigator.platform.toLowerCase().includes('win');
@@ -1661,6 +1687,32 @@ export default memo(function GlobalSidebar({
                   <span className="min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => onOpenProjectManagement?.()}
+                disabled={!onOpenProjectManagement}
+                aria-current={isProjectManagementActive ? 'page' : undefined}
+                aria-label={t('globalSidebar.projectManagement')}
+                data-global-sidebar-nav-button
+                data-global-sidebar-nav-card="project-management"
+                className={`global-sidebar-pm-card flex w-full items-center justify-between gap-2 pl-3 pr-2.5 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  !onOpenProjectManagement ? 'cursor-not-allowed opacity-45' : ''
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <ProjectManagementGanttIcon className="global-sidebar-pm-icon h-3.5 w-3.5 shrink-0" />
+                  <span className="min-w-0 truncate">{t('globalSidebar.projectManagement')}</span>
+                </span>
+                {projectManagementAlertCount > 0 && (
+                  <span
+                    className="global-sidebar-pm-badge shrink-0"
+                    data-global-sidebar-pm-badge
+                  >
+                    {projectManagementAlertCount > 99 ? '99+' : projectManagementAlertCount}
+                  </span>
+                )}
+              </button>
             </div>
           ) : (
             <>
@@ -1686,6 +1738,14 @@ export default memo(function GlobalSidebar({
                 icon={<BookIcon className="h-4 w-4" />}
                 label={t('globalSidebar.knowledge')}
                 onClick={() => onOpenKnowledge?.()}
+              />
+              <SidebarNavButton
+                expanded={false}
+                active={isProjectManagementActive}
+                disabled={!onOpenProjectManagement}
+                icon={<ProjectManagementGanttIcon className="h-4 w-4" />}
+                label={t('globalSidebar.projectManagement')}
+                onClick={() => onOpenProjectManagement?.()}
               />
             </>
           )}

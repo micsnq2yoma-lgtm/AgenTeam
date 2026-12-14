@@ -2,6 +2,7 @@ import { agentNetworkTabModule } from '@/features/agent-network/tabModule';
 import { teamOfficeTabModule } from '@/features/team-office/tabModule';
 import { botsTabModule } from '@/features/bots/tabModule';
 import { meetingTabModule } from '@/features/meeting/tabModule';
+import { projectManagementTabModule } from '@/features/project-management/tabModule';
 import { createNewTab, type Tab } from '@/types/tab';
 import type { ModuleBinding, ModuleTab } from '@/tab-workspace/contracts';
 import { defineTabModules } from '@/tab-workspace/registry';
@@ -26,6 +27,7 @@ export const builtinTabModules = defineTabModules<Tab>()({
   bots: botsTabModule,
   meeting: meetingTabModule,
   record: recordTabModule,
+  projectmanagement: projectManagementTabModule,
 });
 
 export type BuiltinTabModules = typeof builtinTabModules;

@@ -1,0 +1,237 @@
+import { memo, useState } from 'react';
+import CustomSelect from '@/components/CustomSelect';
+import {
+  isProjectItemAlertable,
+  isProjectItemOverdue,
+  type ProjectItem,
+  type ProjectItemStatus,
+} from '../../../shared/types/projectManagement';
+import { getStatusMeta } from './ProjectGanttView';
+
+export interface ProjectDetailDrawerProps {
+  item: ProjectItem;
+  busy: boolean;
+  canJumpToLeader: boolean;
+  onClose: () => void;
+  onJumpToLeader: (item: ProjectItem) => void;
+  onAcknowledge: (item: ProjectItem) => void;
+  onSnooze: (item: ProjectItem, minutes: number) => void;
+  onChangeStatus: (item: ProjectItem, nextStatus: ProjectItemStatus) => void;
+  onToggleReminder: (item: ProjectItem, enabled: boolean) => void;
+  onDelete: (item: ProjectItem) => void;
+}
+
+const STATUS_OPTIONS: readonly { value: ProjectItemStatus; label: string }[] = [
+  { value: 'waiting_user', label: '待我处理' },
+  { value: 'in_progress', label: '进行中' },
+  { value: 'due_soon', label: '临期' },
+  { value: 'paused', label: '暂缓' },
+  { value: 'done', label: '已完成' },
+];
+
+export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
+  item,
+  busy,
+  canJumpToLeader,
+  onClose,
+  onJumpToLeader,
+  onAcknowledge,
+  onSnooze,
+  onChangeStatus,
+  onToggleReminder,
+  onDelete,
+}: ProjectDetailDrawerProps) {
+  const [renderedAtMs] = useState(() => Date.now());
+  const overdue = isProjectItemOverdue(item);
+  const meta = getStatusMeta(item.status, overdue);
+  const needsAck = isProjectItemAlertable(item);
+
+  return (
+    <aside
+      data-project-detail-drawer={item.id}
+      aria-label="项目事项详情"
+      className="flex h-full w-[356px] shrink-0 flex-col border-l border-[var(--line)] bg-[var(--paper-elevated)] shadow-lg"
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-3 border-b border-[var(--line-subtle)] px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <div className="mb-1.5 flex items-center gap-2">
+            <span className="truncate rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
+              {item.teamName}
+            </span>
+            <span
+              className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+            >
+              {meta.label}
+            </span>
+          </div>
+          <h2 className="text-sm font-bold leading-snug text-[var(--ink)]">
+            {item.title}
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="关闭详情"
+          className="rounded-lg p-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+        >
+          ✕
+        </button>
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4 text-xs">
+        {/* Blocker callout */}
+        {item.blockerNote && (
+          <div className="rounded-xl border border-[#E9C2AC] bg-[#FCF2EB] p-3 dark:border-[#E07E58]/40 dark:bg-[#E07E58]/15">
+            <div className="mb-1 text-xs font-bold text-[#B85C38] dark:text-[#F4A98B]">
+              当前卡点 / 待确认说明
+            </div>
+            <p className="leading-relaxed text-[var(--ink)]">{item.blockerNote}</p>
+          </div>
+        )}
+
+        {/* Quick Status + Schedule Grid */}
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--line-subtle)] bg-[var(--paper)] p-3">
+          <div>
+            <div className="mb-1 text-xs text-[var(--ink-muted)]">当前状态</div>
+            <CustomSelect
+              value={item.status}
+              options={STATUS_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
+              disabled={busy}
+              onChange={(val) => onChangeStatus(item, val as ProjectItemStatus)}
+              size="sm"
+            />
+          </div>
+          <div>
+            <div className="mb-1 text-xs text-[var(--ink-muted)]">完成进度</div>
+            <div className="flex h-[28px] items-center gap-2">
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--paper-inset)]">
+                <div
+                  className="h-full rounded-full bg-[var(--accent)]"
+                  style={{ width: `${item.progressPercent}%` }}
+                />
+              </div>
+              <span className="font-semibold text-[var(--ink)]">{item.progressPercent}%</span>
+            </div>
+          </div>
+          <div>
+            <div className="mb-0.5 text-xs text-[var(--ink-muted)]">开始日期</div>
+            <div className="font-medium text-[var(--ink)]">{item.startDate}</div>
+          </div>
+          <div>
+            <div className="mb-0.5 text-xs text-[var(--ink-muted)]">截止日期</div>
+            <div className={`font-semibold ${overdue ? 'text-[#B85C38]' : 'text-[var(--ink)]'}`}>
+              {item.dueDate}
+              {overdue ? '（已超期）' : ''}
+            </div>
+          </div>
+        </div>
+
+        {/* Desktop Reminder Switch */}
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--line-subtle)] bg-[var(--paper)] px-3.5 py-2.5">
+          <div>
+            <div className="font-semibold text-[var(--ink)]">自动桌面弹窗提醒</div>
+            <div className="text-xs text-[var(--ink-muted)]">
+              待处理超 {item.remindAfterHours} 小时或临期时系统弹窗提醒
+            </div>
+            {item.snoozedUntil && Date.parse(item.snoozedUntil) > renderedAtMs && (
+              <div className="mt-1 text-xs font-medium text-[var(--accent)]">
+                已延后至 {new Date(item.snoozedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </div>
+            )}
+          </div>
+          <input
+            type="checkbox"
+            aria-label="自动桌面弹窗提醒"
+            checked={item.reminderEnabled}
+            disabled={busy}
+            onChange={(e) => onToggleReminder(item, e.target.checked)}
+            className="h-4 w-4 accent-[var(--accent)]"
+          />
+        </div>
+
+        {/* Artifact Path */}
+        {item.artifactPath && (
+          <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--paper)] p-3">
+            <div className="mb-1 text-xs text-[var(--ink-muted)]">关联产物</div>
+            <div className="break-all font-mono text-xs text-[var(--ink-secondary)]">
+              {item.artifactPath}
+            </div>
+          </div>
+        )}
+
+        {/* Recent Updates */}
+        <div className="flex flex-col gap-2">
+          <div className="text-xs font-semibold text-[var(--ink-secondary)]">
+            最近进展（{item.updates.length}）
+          </div>
+          {item.updates.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[var(--line)] p-3 text-center text-xs text-[var(--ink-muted)]">
+              暂无进展记录
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {item.updates.slice(0, 8).map((upd) => (
+                <li
+                  key={upd.id}
+                  className="rounded-lg border border-[var(--line-subtle)] bg-[var(--paper)] px-3 py-2"
+                >
+                  <div className="text-xs text-[var(--ink)]">{upd.text}</div>
+                  <div className="mt-1 text-xs text-[var(--ink-muted)]">
+                    {upd.author ? `${upd.author} · ` : ''}
+                    {new Date(upd.createdAt).toLocaleString()}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      {/* Action Footer */}
+      <div className="flex flex-col gap-2 border-t border-[var(--line-subtle)] bg-[var(--paper)] px-5 py-3.5">
+        <button
+          type="button"
+          disabled={busy || !canJumpToLeader}
+          onClick={() => onJumpToLeader(item)}
+          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ink)] px-3 text-xs font-semibold text-[var(--paper)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          <span>跳去负责人对话 →</span>
+        </button>
+
+        <div className="grid grid-cols-2 gap-2">
+          {needsAck && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onAcknowledge(item)}
+              className="flex h-8 items-center justify-center rounded-lg border border-[#B85C38]/40 bg-[#FCE9DD] px-2.5 text-xs font-semibold text-[#A84E2B] hover:brightness-97 disabled:opacity-45 dark:bg-[#B85C38]/25 dark:text-[#F4A98B]"
+            >
+              标记已确认
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={busy || item.status === 'done'}
+            onClick={() => onSnooze(item, 30)}
+            className={`flex h-8 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--ink)] disabled:opacity-45 ${
+              needsAck ? '' : 'col-span-2'
+            }`}
+          >
+            延后提醒（30 分钟）
+          </button>
+        </div>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onDelete(item)}
+          className="mt-0.5 text-center text-xs font-medium text-[var(--ink-muted)] hover:text-red-600 disabled:opacity-45"
+        >
+          删除事项
+        </button>
+      </div>
+    </aside>
+  );
+});

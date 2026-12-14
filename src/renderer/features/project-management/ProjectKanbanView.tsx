@@ -1,0 +1,159 @@
+import { memo } from 'react';
+import {
+  isProjectItemOverdue,
+  type ProjectItem,
+  type ProjectItemStatus,
+} from '../../../shared/types/projectManagement';
+import { getStatusMeta } from './ProjectGanttView';
+
+export interface ProjectKanbanViewProps {
+  items: readonly ProjectItem[];
+  selectedItemId: string | null;
+  onSelectItem: (item: ProjectItem) => void;
+  onChangeStatus: (item: ProjectItem, nextStatus: ProjectItemStatus) => void;
+}
+
+interface KanbanColumnDef {
+  id: string;
+  title: string;
+  targetStatus: ProjectItemStatus;
+  match: (item: ProjectItem) => boolean;
+}
+
+const KANBAN_COLUMNS: readonly KanbanColumnDef[] = [
+  {
+    id: 'waiting',
+    title: '⏳ 待我处理',
+    targetStatus: 'waiting_user',
+    match: (item) =>
+      item.status === 'waiting_user'
+      || item.status === 'due_soon'
+      || (item.status !== 'done' && isProjectItemOverdue(item)),
+  },
+  {
+    id: 'in_progress',
+    title: '🔥 进行中',
+    targetStatus: 'in_progress',
+    match: (item) => item.status === 'in_progress' && !isProjectItemOverdue(item),
+  },
+  {
+    id: 'paused',
+    title: '⏸ 暂缓',
+    targetStatus: 'paused',
+    match: (item) => item.status === 'paused' && !isProjectItemOverdue(item),
+  },
+  {
+    id: 'done',
+    title: '✅ 已完成',
+    targetStatus: 'done',
+    match: (item) => item.status === 'done',
+  },
+];
+
+export const ProjectKanbanView = memo(function ProjectKanbanView({
+  items,
+  selectedItemId,
+  onSelectItem,
+  onChangeStatus,
+}: ProjectKanbanViewProps) {
+  return (
+    <div
+      className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-auto p-5 md:grid-cols-2 xl:grid-cols-4"
+      data-project-kanban-view
+    >
+      {KANBAN_COLUMNS.map((column) => {
+        const colItems = items.filter(column.match);
+        return (
+          <section
+            key={column.id}
+            data-kanban-column={column.id}
+            className="flex min-h-[240px] flex-col rounded-xl border border-[var(--line-subtle)] bg-[var(--paper-inset)]/50 p-3"
+          >
+            <header className="mb-2.5 flex items-center justify-between px-1">
+              <h3 className="text-xs font-bold text-[var(--ink)]">{column.title}</h3>
+              <span className="rounded-full bg-[var(--paper-elevated)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-muted)]">
+                {colItems.length}
+              </span>
+            </header>
+
+            <div className="flex flex-1 flex-col gap-2">
+              {colItems.length === 0 ? (
+                <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-[var(--line)] p-4 text-xs text-[var(--ink-muted)]">
+                  暂无事项
+                </div>
+              ) : (
+                colItems.map((item) => {
+                  const overdue = isProjectItemOverdue(item);
+                  const meta = getStatusMeta(item.status, overdue);
+                  const isSelected = selectedItemId === item.id;
+                  return (
+                    <article
+                      key={item.id}
+                      data-kanban-card={item.id}
+                      className={`flex flex-col gap-2 rounded-xl border bg-[var(--paper-elevated)] p-3 shadow-xs transition-all ${
+                        isSelected
+                          ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
+                          : 'border-[var(--line-subtle)] hover:border-[var(--line)]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectItem(item)}
+                        className="flex flex-col gap-1.5 text-left"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate rounded-md bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
+                            {item.teamName}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+                          >
+                            {meta.label}
+                          </span>
+                        </div>
+                        <div className="text-xs font-semibold leading-snug text-[var(--ink)]">
+                          {item.title}
+                        </div>
+                        {item.blockerNote && (
+                          <p className="line-clamp-2 text-xs text-[var(--ink-secondary)]">
+                            {item.blockerNote}
+                          </p>
+                        )}
+                      </button>
+
+                      <div className="flex items-center justify-between gap-2 border-t border-[var(--line-subtle)] pt-2 text-xs text-[var(--ink-muted)]">
+                        <span className={overdue ? 'font-semibold text-[#B85C38]' : ''}>
+                          截止 {item.dueDate}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {item.status !== 'in_progress' && item.status !== 'done' && (
+                            <button
+                              type="button"
+                              onClick={() => onChangeStatus(item, 'in_progress')}
+                              className="rounded-md border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                            >
+                              推进
+                            </button>
+                          )}
+                          {item.status !== 'done' && (
+                            <button
+                              type="button"
+                              onClick={() => onChangeStatus(item, 'done')}
+                              className="rounded-md border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] hover:border-[#3D8E5E] hover:text-[#2B6F47]"
+                            >
+                              完成
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+});

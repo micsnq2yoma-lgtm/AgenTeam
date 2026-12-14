@@ -1,0 +1,191 @@
+/**
+ * App-level resident Project Management state + anti-forgetting desktop reminder scheduler.
+ *
+ * Mounted at the top-level App so that:
+ * 1. The GlobalSidebar badge (`alertCount`) stays up to date even when the user
+ *    is on another tab.
+ * 2. Due / waiting-for-user items fire native OS desktop notifications via Rust
+ *    `invoke('cmd_show_notification', ...)` (never `@tauri-apps/plugin-notification`
+ *    JS shim) with paired `sessionId + workspacePath` deep-link targets.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+
+import {
+  listProjectManagementItems,
+  markProjectManagementItemNotified,
+  subscribeProjectManagementChanged,
+} from '@/api/projectManagement';
+import { isTauriEnvironment } from '@/utils/browserMock';
+import {
+  countProjectManagementAlerts,
+  isProjectItemOverdue,
+  isProjectItemReminderDue,
+  type ProjectItem,
+} from '../../../shared/types/projectManagement';
+
+const REMINDER_POLL_INTERVAL_MS = 60_000;
+const LOCAL_DEDUP_COOLDOWN_MS = 30 * 60 * 1000;
+
+export interface DispatchProjectRemindersOptions {
+  items: readonly ProjectItem[];
+  osNotificationsEnabled: boolean;
+  activeProjectManagementTabId?: string | null;
+  nowMs?: number;
+  inMemoryLastFired?: Map<string, number>;
+  isTauri?: boolean;
+  invokeFn?: typeof invoke;
+  markNotifiedFn?: (id: string, notifiedAt: string) => Promise<unknown>;
+}
+
+/**
+ * Pure-friendly dispatcher for due project reminders.
+ * Fires at most one OS notification per eligible item per cooldown window,
+ * pairing `sessionId + workspacePath` when both exist (matching Rust
+ * `NotificationNavigation::new` contract) and falling back to an already-open
+ * `projectmanagement` `tabId`.
+ */
+export async function dispatchProjectManagementReminders({
+  items,
+  osNotificationsEnabled,
+  activeProjectManagementTabId = null,
+  nowMs = Date.now(),
+  inMemoryLastFired,
+  isTauri = isTauriEnvironment(),
+  invokeFn = invoke,
+  markNotifiedFn = markProjectManagementItemNotified,
+}: DispatchProjectRemindersOptions): Promise<string[]> {
+  if (!osNotificationsEnabled || !isTauri) {
+    return [];
+  }
+
+  const firedIds: string[] = [];
+  const nowIso = new Date(nowMs).toISOString();
+
+  for (const item of items) {
+    if (!isProjectItemReminderDue(item, nowMs)) {
+      continue;
+    }
+    const lastLocal = inMemoryLastFired?.get(item.id);
+    if (lastLocal !== undefined && nowMs - lastLocal < LOCAL_DEDUP_COOLDOWN_MS) {
+      continue;
+    }
+
+    const hasPairedSession = Boolean(item.targetSessionId?.trim() && item.workspacePath?.trim());
+    const sessionId = hasPairedSession ? item.targetSessionId!.trim() : null;
+    const workspacePath = hasPairedSession ? item.workspacePath!.trim() : null;
+    const tabId = !hasPairedSession ? (activeProjectManagementTabId ?? null) : null;
+
+    const overdue = isProjectItemOverdue(item, new Date(nowMs));
+    const title = overdue
+      ? `项目管理 · 已超期：${item.title}`
+      : item.status === 'waiting_user'
+        ? `项目管理 · 待你确认：${item.title}`
+        : `项目管理 · 临期提醒：${item.title}`;
+    const body = item.blockerNote?.trim()
+      ? `${item.teamName}｜${item.blockerNote.trim()}`
+      : `${item.teamName}｜截止日期 ${item.dueDate}，点击前往处理`;
+
+    // Record local dedup before awaiting IPC to prevent overlapping poll sweeps.
+    inMemoryLastFired?.set(item.id, nowMs);
+
+    try {
+      await invokeFn('cmd_show_notification', {
+        title,
+        body,
+        tabId,
+        sessionId,
+        workspacePath,
+      });
+      firedIds.push(item.id);
+      try {
+        await markNotifiedFn(item.id, nowIso);
+      } catch (markErr) {
+        console.warn('[ProjectManagement] Failed to persist lastNotifiedAt:', markErr);
+      }
+    } catch (error) {
+      // Allow retry on next sweep if OS notification invocation itself failed.
+      inMemoryLastFired?.delete(item.id);
+      console.warn('[ProjectManagement] cmd_show_notification failed:', error);
+    }
+  }
+
+  return firedIds;
+}
+
+export interface UseProjectManagementRemindersOptions {
+  osNotificationsEnabled: boolean;
+  projectManagementTabId: string | null;
+}
+
+export function useProjectManagementReminders({
+  osNotificationsEnabled,
+  projectManagementTabId,
+}: UseProjectManagementRemindersOptions): {
+  items: ProjectItem[];
+  alertCount: number;
+  refresh: () => Promise<void>;
+} {
+  const [items, setItems] = useState<ProjectItem[]>([]);
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const lastFiredRef = useRef<Map<string, number>>(new Map());
+  const osNotificationsRef = useRef(osNotificationsEnabled);
+  const tabIdRef = useRef(projectManagementTabId);
+
+  osNotificationsRef.current = osNotificationsEnabled;
+  tabIdRef.current = projectManagementTabId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    try {
+      const doc = await listProjectManagementItems();
+      if (!mountedRef.current) return;
+      const nextItems = Array.isArray(doc?.items) ? doc.items : [];
+      setItems(nextItems);
+      await dispatchProjectManagementReminders({
+        items: nextItems,
+        osNotificationsEnabled: osNotificationsRef.current,
+        activeProjectManagementTabId: tabIdRef.current,
+        inMemoryLastFired: lastFiredRef.current,
+      });
+    } catch {
+      // Sidecar may not be ready yet during early app boot; ignore silently until next tick.
+    } finally {
+      inFlightRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const unsubscribe = subscribeProjectManagementChanged(() => {
+      void refresh();
+    });
+    const handleFocus = () => {
+      void refresh();
+    };
+    window.addEventListener('focus', handleFocus);
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, REMINDER_POLL_INTERVAL_MS);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', handleFocus);
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+
+  const alertCount = useMemo(() => countProjectManagementAlerts(items), [items]);
+
+  return { items, alertCount, refresh };
+}

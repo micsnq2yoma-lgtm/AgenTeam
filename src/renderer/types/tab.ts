@@ -2,6 +2,7 @@ import type { AgentNetworkTab } from '@/features/agent-network/tabContract';
 import type { TeamOfficeTab } from '@/features/team-office/tabContract';
 import type { BotsTab } from '@/features/bots/tabContract';
 import type { MeetingTab } from '@/features/meeting/tabContract';
+import type { ProjectManagementTab } from '@/features/project-management/tabContract';
 // Builtin-edition Tab model and shared constructors.
 
 import type { ChatTab, InitialMessage, SidecarConfigDisposition } from '@/features/chat/tabContract';
@@ -29,10 +30,11 @@ export type {
 } from '@/features/capabilities/tabContract';
 export type { TaskCenterSearchIntent, TaskCenterTab } from '@/features/task-center/tabContract';
 export type { RecordTab } from '@/features/record/tabContract';
+export type { ProjectManagementTab } from '@/features/project-management/tabContract';
 
 /** Closed union for the builtin AgenTeam edition. Downstream editions extend
  * their own closed union and composition explicitly. */
-export type Tab = LauncherTab | ChatTab | SettingsTab | CapabilitiesTab | TaskCenterTab | RecordTab | AgentNetworkTab | TeamOfficeTab | BotsTab | MeetingTab;
+export type Tab = LauncherTab | ChatTab | SettingsTab | CapabilitiesTab | TaskCenterTab | RecordTab | AgentNetworkTab | TeamOfficeTab | BotsTab | MeetingTab | ProjectManagementTab;
 
 export type TabKind = Tab['view'];
 export type TabOf<K extends TabKind> = Extract<Tab, { view: K }>;

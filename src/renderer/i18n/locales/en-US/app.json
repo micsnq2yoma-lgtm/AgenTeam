@@ -17,6 +17,7 @@
     "agentNetwork": "Device Network",
     "teamOffice": "Agent Overview",
     "meeting": "Agent Meeting",
+    "projectManagement": "Project Management",
     "bots": "Chat bots"
   },
   "globalSidebar": {
@@ -44,6 +45,7 @@
     "searchBarPlaceholder": "Search agents or chats",
     "tasks": "Automations",
     "knowledge": "Knowledge",
+    "projectManagement": "Projects",
     "createTask": "Create task",
     "capabilities": "Plugins",
     "helper": "ATM Assistant",

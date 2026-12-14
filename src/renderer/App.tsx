@@ -1,4 +1,5 @@
 import { startAgentNetworkStore } from '@/features/agent-network/store';
+import { useProjectManagementReminders } from '@/features/project-management/useProjectManagementReminders';
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -4048,6 +4049,21 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [acknowledgeNotificationTarget, t, tabWorkspaceController],
   );
 
+  const handleOpenProjectManagement = useCallback(() => {
+    tabWorkspaceController.open('projectmanagement', {
+      title: t('tabs.projectManagement'),
+    });
+  }, [t, tabWorkspaceController]);
+
+  const projectManagementTabId = useMemo(
+    () => tabs.find((tab) => tab.view === 'projectmanagement')?.id ?? null,
+    [tabs],
+  );
+  const { alertCount: projectManagementAlertCount } = useProjectManagementReminders({
+    osNotificationsEnabled: config.osNotifications !== false,
+    projectManagementTabId,
+  });
+
   const [taskCreateIntent, setTaskCreateIntent] =
     useState<TaskCreateIntent | null>(null);
 
@@ -5248,6 +5264,10 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       meeting: {
         onOpenSession: handleOpenMeetingTargetSession,
       },
+      projectmanagement: {
+        onOpenSession: handleOpenMeetingTargetSession,
+        onOpenWorkspace: (project) => handleOpenWorkspaceFromSidebar(project),
+      },
     }),
     [
       capabilitiesBinding,
@@ -5309,6 +5329,8 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onOpenTeamOffice={() => tabWorkspaceController.open('teamoffice', { title: t('tabs.teamOffice') })}
             onOpenMeeting={() => void handleOpenMeeting()}
             onOpenKnowledge={handleOpenKnowledgeManager}
+            onOpenProjectManagement={handleOpenProjectManagement}
+            projectManagementAlertCount={projectManagementAlertCount}
             onOpenBots={handleOpenBots}
             onOpenCapabilities={handleOpenCapabilities}
             onOpenSettings={handleOpenSettings}

@@ -919,6 +919,89 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   color: var(--ink);
 }
 
+/* Plan A Row 3: Morandi warm-clay full-width Project Management entry */
+.global-sidebar-pm-card {
+  --sidebar-pm-bg: #F0D6C5;
+  --sidebar-pm-hover: #E9C9B4;
+  --sidebar-pm-border: #DFC0AC;
+  --sidebar-pm-ink: #4A2B1B;
+  --sidebar-pm-icon: #B85C38;
+  --sidebar-pm-badge-bg: #B85C38;
+  --sidebar-pm-badge-ink: #FFFBF7;
+  --sidebar-pm-bar: #B85C38;
+
+  position: relative;
+  overflow: hidden;
+  height: 2.25rem;
+  border-radius: 10px;
+  background-color: var(--sidebar-pm-bg);
+  border: 1px solid var(--sidebar-pm-border);
+  color: var(--sidebar-pm-ink);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    transform 160ms var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.global-sidebar-pm-card::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 3px;
+  background-color: var(--sidebar-pm-bar);
+}
+
+.global-sidebar-pm-card:hover:not(:disabled),
+.global-sidebar-pm-card:focus-visible:not(:disabled) {
+  background-color: var(--sidebar-pm-hover);
+  border-color: color-mix(in srgb, var(--sidebar-pm-icon) 45%, var(--sidebar-pm-border));
+}
+
+.global-sidebar-pm-card:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.global-sidebar-pm-card[aria-current='page'] {
+  background-color: var(--sidebar-pm-hover);
+  border-color: var(--sidebar-pm-icon);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sidebar-pm-icon) 36%, transparent);
+}
+
+.global-sidebar-pm-icon {
+  color: var(--sidebar-pm-icon);
+}
+
+.global-sidebar-pm-badge {
+  min-width: 1.25rem;
+  height: 1.1875rem;
+  padding: 0 0.375rem;
+  border-radius: 999px;
+  background-color: var(--sidebar-pm-badge-bg);
+  color: var(--sidebar-pm-badge-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 180ms var(--ease-default), opacity 180ms var(--ease-default);
+}
+
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-pm-card {
+  --sidebar-pm-bg: #3D2B22;
+  --sidebar-pm-hover: #493328;
+  --sidebar-pm-border: #6B4736;
+  --sidebar-pm-ink: #F6DFD2;
+  --sidebar-pm-icon: #E89674;
+  --sidebar-pm-badge-bg: #D9724B;
+  --sidebar-pm-badge-ink: #FFFBF7;
+  --sidebar-pm-bar: #E07E58;
+}
+
 /* A workspace just created from the New Agent panel flashes once, then
    settles back to its normal row surface. */
 .global-sidebar-resource-row[data-recently-created] {
@@ -1319,13 +1402,16 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
   .global-sidebar-meeting-btn::after,
   .global-sidebar-meeting-badge,
   .global-sidebar-nav-card,
-  .global-sidebar-nav-card-icon {
+  .global-sidebar-nav-card-icon,
+  .global-sidebar-pm-card,
+  .global-sidebar-pm-badge {
     transition: none;
   }
 
   .global-sidebar-meeting-btn:hover:not(:disabled),
   .global-sidebar-meeting-btn:active:not(:disabled),
-  .global-sidebar-meeting-btn:hover:not(:disabled) .global-sidebar-meeting-badge {
+  .global-sidebar-meeting-btn:hover:not(:disabled) .global-sidebar-meeting-badge,
+  .global-sidebar-pm-card:active:not(:disabled) {
     transform: none;
   }
 

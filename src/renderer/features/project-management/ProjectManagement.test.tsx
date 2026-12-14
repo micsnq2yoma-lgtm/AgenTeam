@@ -1,0 +1,295 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+import type { ProjectItem } from '../../../shared/types/projectManagement';
+import ProjectManagementPage from './ProjectManagementPage';
+import { dispatchProjectManagementReminders } from './useProjectManagementReminders';
+
+const mocks = vi.hoisted(() => ({
+  items: [] as ProjectItem[],
+  listProjectManagementItems: vi.fn(),
+  createProjectManagementItem: vi.fn(),
+  updateProjectManagementItem: vi.fn(),
+  deleteProjectManagementItem: vi.fn(),
+  acknowledgeProjectManagementItem: vi.fn(),
+  snoozeProjectManagementItem: vi.fn(),
+  subscribeProjectManagementChanged: vi.fn(() => () => {}),
+}));
+
+vi.mock('@/api/projectManagement', () => ({
+  listProjectManagementItems: mocks.listProjectManagementItems,
+  createProjectManagementItem: mocks.createProjectManagementItem,
+  updateProjectManagementItem: mocks.updateProjectManagementItem,
+  deleteProjectManagementItem: mocks.deleteProjectManagementItem,
+  acknowledgeProjectManagementItem: mocks.acknowledgeProjectManagementItem,
+  snoozeProjectManagementItem: mocks.snoozeProjectManagementItem,
+  subscribeProjectManagementChanged: mocks.subscribeProjectManagementChanged,
+}));
+
+vi.mock('@/hooks/useConfig', () => ({
+  useConfig: () => ({
+    projects: [
+      {
+        id: 'proj-atm',
+        name: 'ATM修改',
+        path: '/work/atm',
+        agentId: 'agent-atm',
+      },
+      {
+        id: 'proj-course',
+        name: 'AI教学课',
+        path: '/work/course',
+        agentId: 'agent-course',
+      },
+    ],
+  }),
+}));
+
+vi.mock('@/hooks/useEmployees', () => ({
+  useEmployees: () => [
+    {
+      id: 'emp-1',
+      teamAgentId: 'agent-atm',
+      name: '项目负责人',
+      roleTitle: '项目负责人',
+      activeSessionId: 'sess-atm-leader',
+      archivedSessionIds: [],
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    },
+  ],
+}));
+
+function makeItem(overrides: Partial<ProjectItem> = {}): ProjectItem {
+  return {
+    id: 'pm-1',
+    title: '审批侧栏暖陶方案',
+    teamAgentId: 'agent-atm',
+    teamName: 'ATM修改',
+    workspacePath: '/work/atm',
+    targetSessionId: 'sess-atm-leader',
+    status: 'waiting_user',
+    blockerNote: '需要你拍板最终色值',
+    startDate: '2026-12-13',
+    dueDate: '2026-12-20',
+    reminderEnabled: true,
+    remindAfterHours: 2,
+    snoozedUntil: null,
+    lastNotifiedAt: null,
+    progressPercent: 40,
+    updates: [],
+    createdAt: '2026-12-13T01:00:00.000Z',
+    updatedAt: '2026-12-13T01:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('ProjectManagementPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.items = [
+      makeItem({
+        id: 'pm-waiting',
+        title: '审批侧栏暖陶方案',
+        status: 'waiting_user',
+      }),
+      makeItem({
+        id: 'pm-progress',
+        title: '接入甘特图时间轴',
+        teamAgentId: 'agent-course',
+        teamName: 'AI教学课',
+        workspacePath: '/work/course',
+        targetSessionId: undefined,
+        status: 'in_progress',
+        blockerNote: undefined,
+        dueDate: '2099-12-30',
+      }),
+    ];
+
+    mocks.listProjectManagementItems.mockImplementation(async () => ({
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      items: mocks.items,
+    }));
+    mocks.acknowledgeProjectManagementItem.mockImplementation(async (id: string) => {
+      const target = mocks.items.find((i) => i.id === id)!;
+      const updated: ProjectItem = {
+        ...target,
+        status: 'in_progress',
+        blockerNote: undefined,
+        snoozedUntil: null,
+      };
+      mocks.items = mocks.items.map((i) => (i.id === id ? updated : i));
+      return updated;
+    });
+    mocks.createProjectManagementItem.mockImplementation(async (input) => {
+      const created = makeItem({
+        id: 'pm-created',
+        title: input.title,
+        teamName: input.teamName,
+        status: input.status ?? 'waiting_user',
+      });
+      mocks.items = [created, ...mocks.items];
+      return created;
+    });
+    mocks.snoozeProjectManagementItem.mockImplementation(async (id: string) => {
+      const target = mocks.items.find((i) => i.id === id)!;
+      const updated = {
+        ...target,
+        snoozedUntil: new Date(Date.now() + 30 * 60_000).toISOString(),
+      };
+      mocks.items = mocks.items.map((i) => (i.id === id ? updated : i));
+      return updated;
+    });
+  });
+
+  it('defaults to Gantt view, switches to Kanban board, and filters by waiting_user', async () => {
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-view]')).not.toBeNull();
+    });
+    expect(screen.getAllByText('审批侧栏暖陶方案').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('接入甘特图时间轴').length).toBeGreaterThan(0);
+    expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
+
+    // Toggle "只看待我处理"
+    fireEvent.click(screen.getByRole('button', { name: /只看待我处理/ }));
+    expect(screen.getAllByText('审批侧栏暖陶方案').length).toBeGreaterThan(0);
+    expect(screen.queryByText('接入甘特图时间轴')).toBeNull();
+
+    // Turn off filter & switch to Kanban board
+    fireEvent.click(screen.getByRole('button', { name: /只看待我处理/ }));
+    fireEvent.click(screen.getByRole('tab', { name: '状态看板' }));
+    expect(container.querySelector('[data-project-kanban-view]')).not.toBeNull();
+    expect(container.querySelector('[data-kanban-column="waiting"]')).not.toBeNull();
+    expect(container.querySelector('[data-kanban-column="in_progress"]')).not.toBeNull();
+    expect(container.querySelector('[data-kanban-column="paused"]')).not.toBeNull();
+    expect(container.querySelector('[data-kanban-column="done"]')).not.toBeNull();
+  });
+
+  it('opens detail drawer, jumps to leader session, and decrements alert badge on acknowledge', async () => {
+    const onOpenSession = vi.fn();
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={onOpenSession} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-bar="pm-waiting"]')).not.toBeNull();
+    });
+
+    fireEvent.click(container.querySelector('[data-project-gantt-bar="pm-waiting"]')!);
+    const drawer = container.querySelector('[data-project-detail-drawer="pm-waiting"]') as HTMLElement;
+    expect(drawer).not.toBeNull();
+
+    fireEvent.click(within(drawer).getByRole('button', { name: /跳去负责人对话/ }));
+    expect(onOpenSession).toHaveBeenCalledWith('sess-atm-leader');
+
+    fireEvent.click(within(drawer).getByRole('button', { name: '标记已确认' }));
+    await waitFor(() => {
+      expect(mocks.acknowledgeProjectManagementItem).toHaveBeenCalledWith('pm-waiting', 'in_progress');
+      expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('0');
+      expect(container.querySelector('[data-pm-reminder-banner="clear"]')).not.toBeNull();
+    });
+  });
+
+  it('anchors create modal inside right main pane (absolute inset-0) and creates a new item', async () => {
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-view]')).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '+ 新建事项' }));
+    const modal = container.querySelector('[data-create-project-item-modal]') as HTMLElement;
+    expect(modal).not.toBeNull();
+    expect(modal).toHaveClass('absolute', 'inset-0');
+    expect(modal).not.toHaveClass('fixed');
+
+    fireEvent.change(screen.getByPlaceholderText('例如：评审 V2 首页交互方案'), {
+      target: { value: '上线前最终走查' },
+    });
+    fireEvent.click(within(modal).getByRole('button', { name: '创建事项' }));
+
+    await waitFor(() => {
+      expect(mocks.createProjectManagementItem).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByText('上线前最终走查').length).toBeGreaterThan(0);
+    });
+  });
+});
+
+describe('dispatchProjectManagementReminders', () => {
+  it('fires cmd_show_notification with paired sessionId+workspacePath and deduplicates repeat sweeps', async () => {
+    const invokeFn = vi.fn(async () => undefined);
+    const markNotifiedFn = vi.fn(async () => undefined);
+    const dedup = new Map<string, number>();
+    const nowMs = Date.parse('2026-12-14T12:00:00.000Z');
+
+    const dueItem = makeItem({
+      id: 'pm-due',
+      status: 'waiting_user',
+      updatedAt: '2026-12-14T08:00:00.000Z',
+      remindAfterHours: 2,
+      targetSessionId: 'sess-atm-leader',
+      workspacePath: '/work/atm',
+    });
+    const snoozedItem = makeItem({
+      id: 'pm-snoozed',
+      status: 'waiting_user',
+      updatedAt: '2026-12-14T08:00:00.000Z',
+      snoozedUntil: '2026-12-14T13:00:00.000Z',
+    });
+
+    // Disabled osNotifications must not fire.
+    const disabled = await dispatchProjectManagementReminders({
+      items: [dueItem],
+      osNotificationsEnabled: false,
+      nowMs,
+      inMemoryLastFired: dedup,
+      isTauri: true,
+      invokeFn: invokeFn as never,
+      markNotifiedFn,
+    });
+    expect(disabled).toEqual([]);
+    expect(invokeFn).not.toHaveBeenCalled();
+
+    // Enabled osNotifications fires once with paired sessionId + workspacePath, skips snoozed item.
+    const fired = await dispatchProjectManagementReminders({
+      items: [dueItem, snoozedItem],
+      osNotificationsEnabled: true,
+      nowMs,
+      inMemoryLastFired: dedup,
+      isTauri: true,
+      invokeFn: invokeFn as never,
+      markNotifiedFn,
+    });
+    expect(fired).toEqual(['pm-due']);
+    expect(invokeFn).toHaveBeenCalledTimes(1);
+    expect(invokeFn).toHaveBeenCalledWith(
+      'cmd_show_notification',
+      expect.objectContaining({
+        sessionId: 'sess-atm-leader',
+        workspacePath: '/work/atm',
+        tabId: null,
+      }),
+    );
+    expect(markNotifiedFn).toHaveBeenCalledTimes(1);
+
+    // Immediate second sweep within 30-min cooldown is deduplicated.
+    const repeat = await dispatchProjectManagementReminders({
+      items: [dueItem],
+      osNotificationsEnabled: true,
+      nowMs: nowMs + 5 * 60_000,
+      inMemoryLastFired: dedup,
+      isTauri: true,
+      invokeFn: invokeFn as never,
+      markNotifiedFn,
+    });
+    expect(repeat).toEqual([]);
+    expect(invokeFn).toHaveBeenCalledTimes(1);
+  });
+});
