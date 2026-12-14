@@ -43,6 +43,23 @@ pub use searcher::{
     SessionSearchRequest, SessionSearchResult,
 };
 
+/// Spawn a background search task and log loudly if it panics instead of
+/// silently swallowing the panic on a detached `JoinHandle`.
+fn spawn_monitored_task<F>(name: &'static str, future: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = tokio::task::spawn(future).await {
+            if err.is_panic() {
+                ulog_error!("[search] Background task '{}' panicked: {}", name, err);
+            } else {
+                ulog_warn!("[search] Background task '{}' cancelled: {}", name, err);
+            }
+        }
+    });
+}
+
 /// The main search engine singleton.
 ///
 /// Holds Tantivy indices for sessions (global) and workspace files (per-workspace).
@@ -135,13 +152,13 @@ impl SearchEngine {
             let store = Arc::clone(store.inner());
             let changes = store.subscribe_changes();
             let index = Arc::clone(&self.knowledge_index);
-            tauri::async_runtime::spawn(index.observe(store, changes));
+            spawn_monitored_task("knowledge_index_observer", index.observe(store, changes));
         }
 
         if let Some(store) = crate::record::get_record_store().cloned() {
             let mut changes = store.subscribe_changes();
             let record_index = self.record_index.clone();
-            tauri::async_runtime::spawn(async move {
+            spawn_monitored_task("record_index_observer", async move {
                 let baseline = store.all_search_documents().await;
                 match record_index.rebuild(&baseline) {
                     Ok(()) => {
@@ -203,7 +220,7 @@ impl SearchEngine {
             ulog_error!("[search] RecordStore unavailable; Record index observer not started");
         }
 
-        tauri::async_runtime::spawn(async move {
+        spawn_monitored_task("session_index_background", async move {
             ulog_info!("[search] Starting background session indexing...");
             let start = std::time::Instant::now();
 

@@ -10,7 +10,7 @@ use std::sync::{Mutex as StdMutex, RwLock};
 
 use crate::perf_trace::{elapsed_ms, emit_perf_trace, trace_start, PerfTrace, PerfTraceName};
 use crate::session_transcript::{self, Transcript, TranscriptFormat};
-use crate::ulog_warn;
+use crate::{ulog_info, ulog_warn};
 use crate::utils::bom::strip_bom;
 use crate::utils::system_reminder::strip_leading_system_reminder;
 
@@ -34,6 +34,121 @@ const TRANSCRIPT_CACHE_MAX_SESSIONS: usize = 32;
 /// Aggregate source-log budget for warm fold cursors. Keeps multi-tab usage
 /// from pinning unbounded memory while still covering the common tab spread.
 const TRANSCRIPT_CACHE_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Hard per-message text cap before feeding Tantivy's `IndexWriter`.
+/// Mirrors `file_indexer::MAX_FILE_SIZE` style guardrails so a single giant
+/// tool output or paste cannot exhaust Tantivy's `MemoryArena` page table and
+/// trigger an unrecoverable allocation `abort()` (`0xc0000409`).
+pub(crate) const MAX_SESSION_MESSAGE_CONTENT_BYTES: usize = 64 * 1024;
+
+/// Incremental mid-batch commit thresholds. Flushing the writer whenever
+/// accumulated indexed text or document count reaches either bound releases
+/// Tantivy's `IndexingContext` / `MemoryArena` buffers so large cold-start or
+/// multi-session batches never grow unbounded in RAM.
+pub(crate) const BATCH_COMMIT_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const BATCH_COMMIT_MAX_DOCS: usize = 500;
+
+/// Truncate `text` to at most `max_bytes` UTF-8 bytes without splitting a
+/// multi-byte codepoint.
+pub(crate) fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let end = floor_char_boundary(text, max_bytes);
+    &text[..end]
+}
+
+fn truncate_utf8_string(mut text: String, max_bytes: usize) -> String {
+    if text.len() > max_bytes {
+        let end = floor_char_boundary(&text, max_bytes);
+        text.truncate(end);
+        text.shrink_to_fit();
+    }
+    text
+}
+
+fn join_text_blocks_bounded(blocks: &[serde_json::Value], max_bytes: usize) -> String {
+    let mut out = String::new();
+    for block in blocks {
+        if block.get("type").and_then(|t| t.as_str()) != Some("text") {
+            continue;
+        }
+        let Some(text) = block.get("text").and_then(|t| t.as_str()) else {
+            continue;
+        };
+        if text.is_empty() {
+            continue;
+        }
+        if out.len() >= max_bytes {
+            break;
+        }
+        if !out.is_empty() {
+            if out.len() + 1 > max_bytes {
+                break;
+            }
+            out.push(' ');
+        }
+        let remaining = max_bytes - out.len();
+        out.push_str(truncate_utf8_bytes(text, remaining));
+    }
+    out
+}
+
+/// Counts documents and text bytes queued into `IndexWriter` since the last
+/// commit so callers can flush periodically mid-batch.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BatchCommitTracker {
+    pending_bytes: usize,
+    pending_docs: usize,
+    uncommitted_changes: bool,
+    total_commits: usize,
+}
+
+impl BatchCommitTracker {
+    pub(crate) fn record_mutation(&mut self) {
+        self.uncommitted_changes = true;
+    }
+
+    pub(crate) fn record_doc(&mut self, bytes: usize) -> bool {
+        self.uncommitted_changes = true;
+        self.pending_bytes = self.pending_bytes.saturating_add(bytes);
+        self.pending_docs = self.pending_docs.saturating_add(1);
+        self.should_commit()
+    }
+
+    pub(crate) fn should_commit(&self) -> bool {
+        self.pending_bytes >= BATCH_COMMIT_MAX_BYTES
+            || self.pending_docs >= BATCH_COMMIT_MAX_DOCS
+    }
+
+    pub(crate) fn has_uncommitted(&self) -> bool {
+        self.uncommitted_changes
+    }
+
+    pub(crate) fn mark_committed(&mut self) {
+        self.pending_bytes = 0;
+        self.pending_docs = 0;
+        self.uncommitted_changes = false;
+        self.total_commits = self.total_commits.saturating_add(1);
+    }
+
+    pub(crate) fn total_commits(&self) -> usize {
+        self.total_commits
+    }
+}
+
+fn maybe_commit_batch_chunk(
+    writer: &mut IndexWriter,
+    tracker: &mut BatchCommitTracker,
+) -> Result<(), String> {
+    if tracker.should_commit() {
+        writer
+            .commit()
+            .map_err(|e| tantivy_error("mid-batch commit session index", e))?;
+        tracker.mark_committed();
+    }
+    Ok(())
+}
 
 /// Directories a batch needs while resolving per-session transcripts.
 #[derive(Clone, Copy)]
@@ -430,7 +545,7 @@ impl SessionIndexState {
             .map_err(|e| format!("writer mutex poisoned: {}", e))?;
 
         let mut count = 0;
-        let mut changed = false;
+        let mut tracker = BatchCommitTracker::default();
         let mut versioned = Vec::new();
         for session in &sessions {
             let session_id = match session.get("id").and_then(|v| v.as_str()) {
@@ -455,7 +570,7 @@ impl SessionIndexState {
             {
                 writer.delete_term(Term::from_field_text(self.fields.session_id, session_id));
                 self.drop_session_offset(session_id);
-                changed = true;
+                tracker.record_mutation();
                 continue;
             }
 
@@ -465,13 +580,18 @@ impl SessionIndexState {
             }
 
             // Index this session
-            if let Err(e) = index_single_session(&mut writer, &self.fields, session, &sessions_dir)
-            {
+            if let Err(e) = index_single_session(
+                &mut writer,
+                &self.fields,
+                session,
+                &sessions_dir,
+                &mut tracker,
+            ) {
                 ulog_warn!("[search] Failed to index session {}: {}", session_id, e);
                 continue;
             }
             count += 1;
-            changed = true;
+            tracker.record_mutation();
             // Pattern 3 §D.4 — record the byte offset reached so subsequent
             // watcher-triggered reindex calls can take the incremental path.
             let jsonl_path = sessions_dir.join(format!("{}.jsonl", session_id));
@@ -480,10 +600,13 @@ impl SessionIndexState {
             }
         }
 
-        if changed {
+        if tracker.has_uncommitted() {
             writer
                 .commit()
                 .map_err(|e| tantivy_error("Failed to commit session index", e))?;
+            tracker.mark_committed();
+        }
+        if tracker.total_commits() > 0 {
             self.reader
                 .reload()
                 .map_err(|e| tantivy_error("Failed to reload reader", e))?;
@@ -537,6 +660,33 @@ impl SessionIndexState {
             data_dir,
             sessions_dir,
         };
+        let estimated_bytes: u64 = changed
+            .iter()
+            .map(|session_id| {
+                let v2_path = data_dir
+                    .join("sessions-v2")
+                    .join(format!("{session_id}.jsonl"));
+                let legacy_path = sessions_dir.join(format!("{session_id}.jsonl"));
+                fs::metadata(&v2_path)
+                    .or_else(|_| fs::metadata(&legacy_path))
+                    .map(|m| m.len())
+                    .unwrap_or(0)
+            })
+            .sum();
+        ulog_info!(
+            "[search] Reindex batch begin: deleted={}, changed={}, estimated_bytes={}",
+            deleted.len(),
+            changed.len(),
+            estimated_bytes
+        );
+        emit_perf_trace(
+            PerfTrace::new(PerfTraceName::BackgroundJob, "search_reindex_batch_begin")
+                .count((deleted.len() + changed.len()) as u64)
+                .size_bytes(estimated_bytes)
+                .status("started")
+                .detail("deleted", deleted.len())
+                .detail("changed", changed.len()),
+        );
 
         // One parse per batch. Delete-only batches never need metadata.
         let metadata_started = trace_start();
@@ -568,12 +718,14 @@ impl SessionIndexState {
         let mut cursors = self.transcripts.lock().map_err(|e| e.to_string())?;
         let work_started = trace_start();
         let mut staging = BatchStaging::default();
-        let mut dirty = false;
+        let mut tracker = BatchCommitTracker::default();
 
         for session_id in deleted {
             match self.delete_into(&mut writer, &mut cursors, session_id) {
                 Ok(changed_docs) => {
-                    dirty |= changed_docs;
+                    if changed_docs {
+                        tracker.record_mutation();
+                    }
                     outcome.deleted += 1;
                 }
                 // Recoverable corruption must unwind so `with_recovery` can
@@ -582,7 +734,7 @@ impl SessionIndexState {
                 Err(error) => {
                     // The delete term is already queued; commit it so the
                     // stale session cannot survive in the index.
-                    dirty = true;
+                    tracker.record_mutation();
                     outcome.errors.push((session_id.clone(), error));
                 }
             }
@@ -593,12 +745,15 @@ impl SessionIndexState {
                 &mut writer,
                 &mut cursors,
                 &mut staging,
+                &mut tracker,
                 session_id,
                 target,
                 by_id.get(session_id.as_str()).copied(),
             ) {
                 Ok(changed_docs) => {
-                    dirty |= changed_docs;
+                    if changed_docs {
+                        tracker.record_mutation();
+                    }
                     outcome.reindexed += 1;
                 }
                 Err(error) if is_recoverable_index_error(&error) => return Err(error),
@@ -606,7 +761,7 @@ impl SessionIndexState {
                     // A failed V2 fold may already have queued the delete that
                     // revokes a different/invalid generation's docs. Commit it,
                     // matching the single-session contract.
-                    dirty = true;
+                    tracker.record_mutation();
                     outcome.errors.push((session_id.clone(), error));
                 }
             }
@@ -615,11 +770,14 @@ impl SessionIndexState {
 
         let commit_started = trace_start();
         let mut commit_ms = 0.0;
-        if dirty {
+        if tracker.has_uncommitted() {
             writer
                 .commit()
                 .map_err(|e| tantivy_error("commit session index batch", e))?;
-            drop(writer);
+            tracker.mark_committed();
+        }
+        drop(writer);
+        if tracker.total_commits() > 0 {
             self.reader
                 .reload()
                 .map_err(|e| tantivy_error("reload session index batch", e))?;
@@ -650,6 +808,7 @@ impl SessionIndexState {
                 .detail("lockWaitMs", lock_wait_ms)
                 .detail("workMs", work_ms)
                 .detail("commitMs", commit_ms)
+                .detail("commits", tracker.total_commits())
                 .detail("deleted", outcome.deleted)
                 .detail("reindexed", outcome.reindexed)
                 .detail("committed", outcome.committed)
@@ -666,6 +825,7 @@ impl SessionIndexState {
         writer: &mut IndexWriter,
         cursors: &mut VecDeque<(String, Transcript, u64)>,
         staging: &mut BatchStaging,
+        tracker: &mut BatchCommitTracker,
         session_id: &str,
         target: ReindexTarget<'_>,
         meta: Option<&serde_json::Value>,
@@ -682,12 +842,14 @@ impl SessionIndexState {
                 writer,
                 cursors,
                 staging,
+                tracker,
                 session_id,
                 target,
                 meta.ok_or("Missing metadata")?,
             ),
             TranscriptFormat::Legacy => self.reindex_legacy_into(
                 writer,
+                tracker,
                 session_id,
                 target,
                 meta.ok_or("Missing metadata")?,
@@ -709,6 +871,7 @@ impl SessionIndexState {
     fn reindex_legacy_into(
         &self,
         writer: &mut IndexWriter,
+        tracker: &mut BatchCommitTracker,
         session_id: &str,
         target: ReindexTarget<'_>,
         meta: &serde_json::Value,
@@ -729,6 +892,7 @@ impl SessionIndexState {
             }
             let offset = self.append_session_messages_into(
                 writer,
+                tracker,
                 session_id,
                 target,
                 meta,
@@ -745,7 +909,14 @@ impl SessionIndexState {
 
         // Fall back to full rebuild (corrupt offset, rewind, first index).
         self.drop_session_offset(session_id);
-        self.full_reindex_session_into(writer, session_id, target, meta, "cold_or_rewind")?;
+        self.full_reindex_session_into(
+            writer,
+            tracker,
+            session_id,
+            target,
+            meta,
+            "cold_or_rewind",
+        )?;
         if current_size > 0 {
             staging.offsets.push((session_id.to_owned(), current_size));
         }
@@ -781,6 +952,7 @@ impl SessionIndexState {
         writer: &mut IndexWriter,
         cursors: &mut VecDeque<(String, Transcript, u64)>,
         staging: &mut BatchStaging,
+        tracker: &mut BatchCommitTracker,
         session_id: &str,
         target: ReindexTarget<'_>,
         meta: &serde_json::Value,
@@ -887,18 +1059,21 @@ impl SessionIndexState {
         };
         if full {
             writer.delete_term(Term::from_field_text(self.fields.session_id, session_id));
+            tracker.record_mutation();
         }
         let touched =
             changed.unwrap_or_else(|| transcript.projection.messages.keys().cloned().collect());
         let title_id = format!("{session_id}_title");
         delete_message(writer, &self.fields, session_id, &title_id)?;
-        index_v2_message(writer, &self.fields, meta, None)?;
+        tracker.record_mutation();
+        index_v2_message(writer, &self.fields, meta, None, tracker)?;
         for id in &touched {
             if !full {
                 delete_message(writer, &self.fields, session_id, id)?;
+                tracker.record_mutation();
             }
             if let Some(message) = transcript.projection.messages.get(id) {
-                index_v2_message(writer, &self.fields, meta, Some(message))?;
+                index_v2_message(writer, &self.fields, meta, Some(message), tracker)?;
             }
         }
         let bytes = transcript.valid_bytes;
@@ -939,6 +1114,7 @@ impl SessionIndexState {
     fn full_reindex_session_into(
         &self,
         writer: &mut IndexWriter,
+        tracker: &mut BatchCommitTracker,
         session_id: &str,
         target: ReindexTarget<'_>,
         meta: &serde_json::Value,
@@ -947,7 +1123,8 @@ impl SessionIndexState {
         let trace_started = trace_start();
         // Delete existing docs for this session, then rebuild from disk.
         writer.delete_term(Term::from_field_text(self.fields.session_id, session_id));
-        index_single_session(writer, &self.fields, meta, target.sessions_dir)?;
+        tracker.record_mutation();
+        index_single_session(writer, &self.fields, meta, target.sessions_dir, tracker)?;
         emit_perf_trace(
             PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_full")
                 .duration_ms(elapsed_ms(trace_started))
@@ -970,6 +1147,7 @@ impl SessionIndexState {
     fn append_session_messages_into(
         &self,
         writer: &mut IndexWriter,
+        tracker: &mut BatchCommitTracker,
         session_id: &str,
         target: ReindexTarget<'_>,
         meta: &serde_json::Value,
@@ -990,6 +1168,7 @@ impl SessionIndexState {
                 self.drop_session_offset(session_id);
                 self.full_reindex_session_into(
                     writer,
+                    tracker,
                     session_id,
                     target,
                     meta,
@@ -1032,7 +1211,14 @@ impl SessionIndexState {
             .is_some_and(|indexed_title| indexed_title != title)
         {
             self.drop_session_offset(session_id);
-            self.full_reindex_session_into(writer, session_id, target, meta, "title_changed")?;
+            self.full_reindex_session_into(
+                writer,
+                tracker,
+                session_id,
+                target,
+                meta,
+                "title_changed",
+            )?;
             emit_perf_trace(
                 PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_incremental")
                     .duration_ms(elapsed_ms(trace_started))
@@ -1101,6 +1287,7 @@ impl SessionIndexState {
                 next_offset = line_end_offset;
                 continue;
             }
+            let text_len = text.len();
             let _ = writer.add_document(doc!(
                 f.session_id => session_id,
                 f.message_id => msg_id,
@@ -1113,6 +1300,8 @@ impl SessionIndexState {
                 f.source => source,
                 f.message_count => message_count,
             ));
+            tracker.record_doc(text_len);
+            maybe_commit_batch_chunk(writer, tracker)?;
             indexed_count += 1;
             next_offset = line_end_offset;
         }
@@ -1320,15 +1509,17 @@ fn index_v2_message(
     f: &SessionFields,
     meta: &serde_json::Value,
     message: Option<&serde_json::Value>,
+    tracker: &mut BatchCommitTracker,
 ) -> Result<(), String> {
     let session_id = meta["id"].as_str().ok_or("Missing session ID")?;
     let title = meta["title"].as_str().unwrap_or("New Chat");
     let text = message
         .map(extract_text_content)
-        .unwrap_or_else(|| title.to_owned());
+        .unwrap_or_else(|| truncate_utf8_bytes(title, MAX_SESSION_MESSAGE_CONTENT_BYTES).to_owned());
     if text.is_empty() {
         return Ok(());
     }
+    let text_len = text.len();
     let title_id = format!("{session_id}_title");
     let active = meta["lastActiveAt"].as_str().unwrap_or("");
     writer
@@ -1345,6 +1536,8 @@ fn index_v2_message(
             f.message_count => meta["stats"]["messageCount"].as_u64().unwrap_or(0),
         ))
         .map_err(|e| tantivy_error("index product message", e))?;
+    tracker.record_doc(text_len);
+    maybe_commit_batch_chunk(writer, tracker)?;
     Ok(())
 }
 
@@ -1409,6 +1602,7 @@ fn index_single_session(
     f: &SessionFields,
     session_meta: &serde_json::Value,
     sessions_dir: &Path,
+    tracker: &mut BatchCommitTracker,
 ) -> Result<(), String> {
     let session_id = session_meta
         .get("id")
@@ -1418,6 +1612,7 @@ fn index_single_session(
         || crate::session_visibility::is_meeting_session(session_meta)
     {
         writer.delete_term(Term::from_field_text(f.session_id, session_id));
+        tracker.record_mutation();
         return Ok(());
     }
     let title = session_meta
@@ -1443,6 +1638,7 @@ fn index_single_session(
         .unwrap_or(0);
 
     // Add title document
+    let bounded_title = truncate_utf8_bytes(title, MAX_SESSION_MESSAGE_CONTENT_BYTES);
     writer
         .add_document(doc!(
             f.session_id => session_id,
@@ -1450,13 +1646,15 @@ fn index_single_session(
             f.agent_dir => agent_dir,
             f.role => "title",
             f.title => title,
-            f.content => title,
+            f.content => bounded_title,
             f.timestamp => last_active_at,
             f.last_active_at => last_active_at,
             f.source => source,
             f.message_count => message_count,
         ))
         .map_err(|e| format!("Failed to add title doc: {}", e))?;
+    tracker.record_doc(bounded_title.len());
+    maybe_commit_batch_chunk(writer, tracker)?;
 
     // Read and index JSONL messages
     let jsonl_path = sessions_dir.join(format!("{}.jsonl", session_id));
@@ -1477,6 +1675,7 @@ fn index_single_session(
                         continue;
                     }
 
+                    let text_len = text.len();
                     let _ = writer.add_document(doc!(
                         f.session_id => session_id,
                         f.message_id => msg_id,
@@ -1489,6 +1688,8 @@ fn index_single_session(
                         f.source => source,
                         f.message_count => message_count,
                     ));
+                    tracker.record_doc(text_len);
+                    maybe_commit_batch_chunk(writer, tracker)?;
                 }
             }
         }
@@ -1516,26 +1717,19 @@ fn extract_text_content(msg: &serde_json::Value) -> String {
     if let Some(s) = content.as_str() {
         // Try to parse as a stringified JSON array first (assistant path).
         if let Ok(blocks) = serde_json::from_str::<Vec<serde_json::Value>>(s) {
-            return blocks
-                .iter()
-                .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
-                .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
-                .collect::<Vec<_>>()
-                .join(" ");
+            return join_text_blocks_bounded(&blocks, MAX_SESSION_MESSAGE_CONTENT_BYTES);
         }
         // Plain user message string. Hidden system-reminder payload is model
         // context, not user-visible/searchable history.
-        return strip_leading_system_reminder(s);
+        return truncate_utf8_string(
+            strip_leading_system_reminder(s),
+            MAX_SESSION_MESSAGE_CONTENT_BYTES,
+        );
     }
 
     // Legacy / raw array content.
     if let Some(arr) = content.as_array() {
-        return arr
-            .iter()
-            .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
-            .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
-            .collect::<Vec<_>>()
-            .join(" ");
+        return join_text_blocks_bounded(arr, MAX_SESSION_MESSAGE_CONTENT_BYTES);
     }
 
     String::new()
@@ -2406,5 +2600,98 @@ mod tests {
 
         assert!(error.contains("Field does not exist"));
         assert!(marker.exists(), "query errors must not reset the index");
+    }
+
+    #[test]
+    fn truncate_utf8_bytes_respects_multibyte_boundaries() {
+        // ASCII exact and over-limit
+        let ascii = "a".repeat(MAX_SESSION_MESSAGE_CONTENT_BYTES + 128);
+        let truncated_ascii = truncate_utf8_bytes(&ascii, MAX_SESSION_MESSAGE_CONTENT_BYTES);
+        assert_eq!(truncated_ascii.len(), MAX_SESSION_MESSAGE_CONTENT_BYTES);
+
+        // 3-byte Chinese characters straddling the 64 KB boundary
+        // 65536 % 3 == 1, so max valid boundary is 65535 (21845 chars * 3 bytes).
+        let cjk = "汉".repeat(25_000);
+        let truncated_cjk = truncate_utf8_bytes(&cjk, MAX_SESSION_MESSAGE_CONTENT_BYTES);
+        assert!(truncated_cjk.len() <= MAX_SESSION_MESSAGE_CONTENT_BYTES);
+        assert_eq!(truncated_cjk.len(), 65_535);
+        assert!(truncated_cjk.is_char_boundary(truncated_cjk.len()));
+
+        // 4-byte emoji with 1-byte ASCII prefix straddling 64 KB boundary
+        // 1 + 16383 * 4 = 65533 <= 65536, 1 + 16384 * 4 = 65537 > 65536.
+        let mut emoji = String::from("x");
+        emoji.push_str(&"🚀".repeat(17_000));
+        let truncated_emoji = truncate_utf8_bytes(&emoji, MAX_SESSION_MESSAGE_CONTENT_BYTES);
+        assert!(truncated_emoji.len() <= MAX_SESSION_MESSAGE_CONTENT_BYTES);
+        assert_eq!(truncated_emoji.len(), 65_533);
+        assert!(truncated_emoji.ends_with('🚀'));
+    }
+
+    #[test]
+    fn extract_text_content_caps_plain_and_block_messages_at_64kb() {
+        let huge_plain = json!({
+            "role": "user",
+            "content": "中".repeat(30_000),
+        });
+        let plain_out = extract_text_content(&huge_plain);
+        assert!(plain_out.len() <= MAX_SESSION_MESSAGE_CONTENT_BYTES);
+        assert_eq!(plain_out.len(), 65_535);
+
+        let blocks = json!([
+            { "type": "text", "text": "A".repeat(40_000) },
+            { "type": "tool_use", "text": "ignored" },
+            { "type": "text", "text": "🚀".repeat(10_000) }
+        ]);
+        let huge_assistant_stringified = json!({
+            "role": "assistant",
+            "content": blocks.to_string(),
+        });
+        let assistant_out = extract_text_content(&huge_assistant_stringified);
+        assert!(assistant_out.len() <= MAX_SESSION_MESSAGE_CONTENT_BYTES);
+        assert!(assistant_out.starts_with(&"A".repeat(100)));
+        assert!(assistant_out.contains('🚀'));
+
+        let huge_legacy_array = json!({
+            "role": "assistant",
+            "content": blocks,
+        });
+        let legacy_out = extract_text_content(&huge_legacy_array);
+        assert_eq!(legacy_out, assistant_out);
+    }
+
+    #[test]
+    fn batch_commit_tracker_triggers_on_bytes_and_doc_count_and_resets() {
+        let mut tracker = BatchCommitTracker::default();
+        assert!(!tracker.has_uncommitted());
+        assert!(!tracker.should_commit());
+        assert_eq!(tracker.total_commits(), 0);
+
+        // Delete-only mutation marks uncommitted without triggering mid-batch threshold
+        tracker.record_mutation();
+        assert!(tracker.has_uncommitted());
+        assert!(!tracker.should_commit());
+        tracker.mark_committed();
+        assert!(!tracker.has_uncommitted());
+        assert_eq!(tracker.total_commits(), 1);
+
+        // Doc-count threshold (500 docs)
+        for i in 0..BATCH_COMMIT_MAX_DOCS {
+            let hit = tracker.record_doc(16);
+            assert_eq!(hit, i + 1 == BATCH_COMMIT_MAX_DOCS);
+        }
+        assert!(tracker.should_commit());
+        tracker.mark_committed();
+        assert!(!tracker.has_uncommitted());
+        assert!(!tracker.should_commit());
+        assert_eq!(tracker.total_commits(), 2);
+
+        // Byte-size threshold (8 MB)
+        let chunk = BATCH_COMMIT_MAX_BYTES / 2;
+        assert!(!tracker.record_doc(chunk - 1));
+        assert!(tracker.record_doc(chunk + 1));
+        assert!(tracker.should_commit());
+        tracker.mark_committed();
+        assert!(!tracker.has_uncommitted());
+        assert_eq!(tracker.total_commits(), 3);
     }
 }

@@ -13,5 +13,7 @@ fn main() {
     }
 
     // GUI mode: normal Tauri app
+    #[cfg(all(windows, not(debug_assertions)))]
+    app_lib::init_windows_gui_stderr_redirect();
     app_lib::run();
 }

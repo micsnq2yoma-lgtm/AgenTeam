@@ -272,37 +272,169 @@ fn app_context() -> tauri::Context<tauri::Wry> {
     context
 }
 
+/// In Windows release GUI builds (`windows_subsystem = "windows"`), there is no
+/// attached console so `STD_ERROR_HANDLE` is null and low-level stderr output
+/// (including Rust's `memory allocation of N bytes failed` abort message) is
+/// silently dropped. Redirect `STD_ERROR_HANDLE` to
+/// `~/.agenteam/logs/stderr-{pid}.log` before starting the Tauri runtime.
+#[cfg(all(windows, not(debug_assertions)))]
+pub fn init_windows_gui_stderr_redirect() {
+    use std::os::windows::io::IntoRawHandle;
+    use windows_sys::Win32::System::Console::{SetStdHandle, STD_ERROR_HANDLE};
+
+    let Some(data_dir) = app_dirs::agenteam_data_dir() else {
+        return;
+    };
+    let log_dir = data_dir.join("logs");
+    if std::fs::create_dir_all(&log_dir).is_err() {
+        return;
+    }
+
+    // Prune old stderr-*.log files, keeping the 5 most recently modified.
+    if let Ok(entries) = std::fs::read_dir(&log_dir) {
+        let mut stderr_logs: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let name = name.to_str()?;
+                if name.starts_with("stderr-") && name.ends_with(".log") {
+                    let modified = entry
+                        .metadata()
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .unwrap_or(std::time::UNIX_EPOCH);
+                    Some((modified, entry.path()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if stderr_logs.len() > 5 {
+            stderr_logs.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, old_path) in stderr_logs.into_iter().skip(5) {
+                let _ = std::fs::remove_file(old_path);
+            }
+        }
+    }
+
+    let pid = std::process::id();
+    let path = log_dir.join(format!("stderr-{}.log", pid));
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    else {
+        return;
+    };
+    let raw_handle = file.into_raw_handle();
+    // SAFETY: `raw_handle` is a valid, intentionally leaked OS file handle
+    // that stays open for the lifetime of the GUI process so `STD_ERROR_HANDLE`
+    // never points to a closed handle.
+    unsafe {
+        let _ = SetStdHandle(STD_ERROR_HANDLE, raw_handle);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // ── DIAGNOSTIC PANIC HOOK (April 2026 crash investigation) ─────────────
+    // ── DIAGNOSTIC PANIC HOOK (two-phase low-allocation crash logging) ────
     // Install BEFORE any other init so we capture every panic, including
     // setup-time / did_finish_launching ones that don't reach the unified
-    // logger. Writes to ~/.agenteam/logs/panic-{pid}-{timestamp}.log so a
-    // post-mortem has the actual panic message even when the app aborts
-    // before normal log flush.
+    // logger. Phase 1 writes a minimal header (pid, thread, location, first
+    // 512 bytes of payload) without `chrono` or `Backtrace::force_capture()`
+    // so even memory-starved panics leave a durable breadcrumb on disk;
+    // Phase 2 appends the full backtrace inside `catch_unwind`.
     {
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            use std::io::Write;
+
             let log_dir = app_dirs::agenteam_data_dir()
                 .map(|d| d.join("logs"))
                 .unwrap_or_else(|| std::path::PathBuf::from("."));
             let _ = std::fs::create_dir_all(&log_dir);
             let pid = std::process::id();
-            let ts = chrono::Local::now().format("%Y%m%d-%H%M%S%.3f");
-            let path = log_dir.join(format!("panic-{}-{}.log", pid, ts));
-            let backtrace = std::backtrace::Backtrace::force_capture();
-            let payload = format!(
-                "TIME: {}\nPID: {}\nINFO: {}\nLOCATION: {:?}\n\nBACKTRACE:\n{}\n",
-                chrono::Local::now().to_rfc3339(),
+            let unix_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let path = log_dir.join(format!("panic-{}-{}.log", pid, unix_secs));
+
+            let thread = std::thread::current();
+            let thread_name = thread.name().unwrap_or("<unnamed>");
+            let raw_payload: &str = if let Some(s) = info.payload().downcast_ref::<&str>() {
+                s
+            } else if let Some(s) = info.payload().downcast_ref::<String>() {
+                s.as_str()
+            } else {
+                "<non-string panic payload>"
+            };
+            let payload_preview = {
+                const MAX_PREVIEW: usize = 512;
+                if raw_payload.len() <= MAX_PREVIEW {
+                    raw_payload
+                } else {
+                    let mut end = MAX_PREVIEW;
+                    while end > 0 && !raw_payload.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    &raw_payload[..end]
+                }
+            };
+
+            // Phase 1: low-allocation direct write (no Backtrace, no chrono).
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                let _ = writeln!(file, "UNIX_SECS: {}", unix_secs);
+                let _ = writeln!(file, "PID: {}", pid);
+                let _ = writeln!(file, "THREAD: {}", thread_name);
+                if let Some(loc) = info.location() {
+                    let _ = writeln!(
+                        file,
+                        "LOCATION: {}:{}:{}",
+                        loc.file(),
+                        loc.line(),
+                        loc.column()
+                    );
+                } else {
+                    let _ = writeln!(file, "LOCATION: <unknown>");
+                }
+                let _ = file.write_all(b"PAYLOAD: ");
+                let _ = file.write_all(payload_preview.as_bytes());
+                let _ = file.write_all(b"\n");
+                let _ = file.flush();
+            }
+
+            // Phase 2: best-effort RFC3339 timestamp + full backtrace.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let backtrace = std::backtrace::Backtrace::force_capture();
+                if let Ok(mut file) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
+                {
+                    let _ = writeln!(
+                        file,
+                        "TIME: {}\n\nBACKTRACE:\n{}\n",
+                        chrono::Local::now().to_rfc3339(),
+                        backtrace
+                    );
+                    let _ = file.flush();
+                }
+            }));
+
+            // Also print a compact breadcrumb to stderr (captured by stderr-{pid}.log
+            // in Windows release GUI builds).
+            eprintln!(
+                "[PANIC-HOOK] pid={} thread={} wrote {} ({})",
                 pid,
-                info,
-                info.location(),
-                backtrace,
+                thread_name,
+                path.display(),
+                payload_preview
             );
-            let _ = std::fs::write(&path, &payload);
-            // Also try to print to stderr as a fallback
-            eprintln!("[PANIC-HOOK] wrote {}", path.display());
-            eprintln!("{}", payload);
             prev(info);
         }));
     }
