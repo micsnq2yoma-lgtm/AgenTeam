@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   updateEmployee: vi.fn(),
   deleteEmployee: vi.fn(),
   createSession: vi.fn(),
+  getSessions: vi.fn(),
   updateSession: vi.fn(),
   refreshSessions: vi.fn(),
   toastSuccess: vi.fn(),
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   toastInfo: vi.fn(),
   invoke: vi.fn(),
   apiFetch: vi.fn(),
+  teamAgentConfig: null as Record<string, unknown> | null,
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -39,6 +41,7 @@ vi.mock('@/config/services/employeeService', () => ({
 
 vi.mock('@/api/sessionClient', () => ({
   createSession: (...args: unknown[]) => mocks.createSession(...args),
+  getSessions: (...args: unknown[]) => mocks.getSessions(...args),
   updateSession: (...args: unknown[]) => mocks.updateSession(...args),
 }));
 
@@ -50,17 +53,25 @@ vi.mock('@/hooks/taskCenterStore', () => ({
 
 vi.mock('@/hooks/useConfig', () => ({
   useConfig: () => ({
+    config: mocks.teamAgentConfig ? { agents: [mocks.teamAgentConfig] } : undefined,
     projects: [{
       id: 'proj-1',
       agentId: 'team-agent-1',
       name: 'AgenTeam',
       path: '/Users/boss/.agenteam/projects/AgenTeam',
     }],
-    providers: [{
-      id: 'anthropic',
-      name: 'Anthropic',
-      models: [{ model: 'claude-sonnet-4-5' }],
-    }],
+    providers: [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        models: [{ model: 'claude-sonnet-4-5' }],
+      },
+      {
+        id: 'deepseek',
+        name: 'DeepSeek',
+        models: [{ model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', supportsThinking: true }],
+      },
+    ],
   }),
 }));
 
@@ -91,8 +102,10 @@ const INITIAL_EMPLOYEES: EmployeeRecord[] = [
 describe('TeamEmployeesTab', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    mocks.teamAgentConfig = null;
     await i18n.changeLanguage('zh-CN');
     mocks.listEmployees.mockResolvedValue([...INITIAL_EMPLOYEES]);
+    mocks.getSessions.mockResolvedValue([]);
     mocks.createSession.mockImplementation(async (agentDir: string) => ({
       id: 'sess-created-2',
       agentDir,
@@ -556,5 +569,247 @@ describe('TeamEmployeesTab', () => {
     await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledWith('智能体已保存，但主会话同步失败，请稍后重试'));
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
     warnSpy.mockRestore();
+  });
+
+  it('displays actual active session models across all 4 runtimes instead of falling back to team default', async () => {
+    mocks.teamAgentConfig = {
+      id: 'team-agent-1',
+      name: 'AgenTeam',
+      workspacePath: '/Users/boss/.agenteam/projects/AgenTeam',
+      runtime: 'antigravity',
+      runtimeConfig: {
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      },
+    };
+    mocks.listEmployees.mockResolvedValue([
+      {
+        id: 'emp-agy',
+        teamAgentId: 'team-agent-1',
+        name: 'Gemini 员工',
+        activeSessionId: 'sess-agy',
+        archivedSessionIds: [],
+        createdAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'emp-ds',
+        teamAgentId: 'team-agent-1',
+        name: 'DeepSeek 员工',
+        activeSessionId: 'sess-ds',
+        archivedSessionIds: [],
+        createdAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'emp-cc',
+        teamAgentId: 'team-agent-1',
+        name: 'Claude Code 员工',
+        activeSessionId: 'sess-cc',
+        archivedSessionIds: [],
+        createdAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'emp-codex',
+        teamAgentId: 'team-agent-1',
+        name: 'Codex 员工',
+        activeSessionId: 'sess-codex',
+        archivedSessionIds: [],
+        createdAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'emp-default',
+        teamAgentId: 'team-agent-1',
+        name: '默认配置员工',
+        activeSessionId: 'sess-default',
+        archivedSessionIds: [],
+        createdAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      },
+    ]);
+    mocks.getSessions.mockResolvedValue([
+      {
+        id: 'sess-agy',
+        agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+        title: 'Gemini 员工',
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'medium',
+        createdAt: '2026-12-06T00:00:00Z',
+        lastActiveAt: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'sess-ds',
+        agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+        title: 'DeepSeek 员工',
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        model: 'deepseek-flash',
+        reasoningEffort: 'high',
+        createdAt: '2026-12-06T00:00:00Z',
+        lastActiveAt: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'sess-cc',
+        agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+        title: 'Claude Code 员工',
+        runtime: 'claude-code',
+        model: 'claude-sonnet-4-5',
+        createdAt: '2026-12-06T00:00:00Z',
+        lastActiveAt: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'sess-codex',
+        agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+        title: 'Codex 员工',
+        runtime: 'codex',
+        model: 'gpt-5.3-codex',
+        reasoningEffort: 'low',
+        createdAt: '2026-12-06T00:00:00Z',
+        lastActiveAt: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'sess-default',
+        agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+        title: '默认配置员工',
+        runtime: 'builtin',
+        createdAt: '2026-12-06T00:00:00Z',
+        lastActiveAt: '2026-12-06T00:00:00Z',
+      },
+    ]);
+
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+    expect(await screen.findByText('Gemini 员工')).toBeInTheDocument();
+
+    const agyPill = document.querySelector('[data-employee-row-model-trigger="emp-agy"]');
+    expect(agyPill).toHaveTextContent('Gemini 4 Neon · 中');
+    expect(agyPill).not.toHaveTextContent('沿用');
+
+    const dsPill = document.querySelector('[data-employee-row-model-trigger="emp-ds"]');
+    expect(dsPill).toHaveTextContent('DeepSeek V4.1 Flash · 高');
+    expect(dsPill).not.toHaveTextContent('Gemini 4 Neon');
+
+    const ccPill = document.querySelector('[data-employee-row-model-trigger="emp-cc"]');
+    expect(ccPill).toHaveTextContent('Claude Sonnet 4.5');
+    expect(ccPill).not.toHaveTextContent('Gemini 4 Neon');
+
+    const codexPill = document.querySelector('[data-employee-row-model-trigger="emp-codex"]');
+    expect(codexPill).toHaveTextContent('GPT-5.3-Codex · 低');
+
+    const defaultPill = document.querySelector('[data-employee-row-model-trigger="emp-default"]');
+    expect(defaultPill).toHaveTextContent('Gemini 4 Neon · 高');
+  });
+
+  it('hydrates edit form & inline picker from active session and syncs bidirectional updates without stale fallback', async () => {
+    mocks.teamAgentConfig = {
+      id: 'team-agent-1',
+      name: 'AgenTeam',
+      workspacePath: '/Users/boss/.agenteam/projects/AgenTeam',
+      runtime: 'antigravity',
+      runtimeConfig: {
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      },
+    };
+    mocks.listEmployees.mockResolvedValue([
+      {
+        id: 'emp-ds-only-session',
+        teamAgentId: 'team-agent-1',
+        name: 'DeepSeek 会话员工',
+        activeSessionId: 'sess-ds-live',
+        archivedSessionIds: [],
+        createdAt: '2026-12-06T00:00:00Z',
+        updatedAt: '2026-12-06T00:00:00Z',
+      },
+    ]);
+    mocks.getSessions.mockResolvedValue([
+      {
+        id: 'sess-ds-live',
+        agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+        title: 'DeepSeek 会话员工',
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        model: 'deepseek-flash',
+        reasoningEffort: 'medium',
+        createdAt: '2026-12-06T00:00:00Z',
+        lastActiveAt: '2026-12-06T00:00:00Z',
+      },
+    ]);
+    mocks.updateEmployee.mockImplementation(async (id, patch) => ({
+      id,
+      teamAgentId: 'team-agent-1',
+      name: 'DeepSeek 会话员工',
+      defaultTarget: patch.defaultTarget ?? undefined,
+      activeSessionId: 'sess-ds-live',
+      archivedSessionIds: [],
+      createdAt: '2026-12-06T00:00:00Z',
+      updatedAt: '2026-12-06T00:01:00Z',
+    }));
+    mocks.updateSession.mockImplementation(async (sessionId: string, patch: Record<string, unknown>) => ({
+      id: sessionId,
+      agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+      title: 'DeepSeek 会话员工',
+      runtime: (patch.runtime as string | undefined) ?? 'builtin',
+      providerId: (patch.providerId as string | undefined) ?? undefined,
+      model: (patch.model as string | undefined) ?? undefined,
+      reasoningEffort: (patch.reasoningEffort as string | undefined) ?? undefined,
+      createdAt: '2026-12-06T00:00:00Z',
+      lastActiveAt: '2026-12-06T00:01:00Z',
+    }));
+
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+    expect(await screen.findByText('DeepSeek 会话员工')).toBeInTheDocument();
+
+    // 1. Edit form hydrates actual session model instead of "跟随团队默认"
+    fireEvent.click(screen.getByRole('button', { name: '编辑 DeepSeek 会话员工' }));
+    const formTrigger = document.querySelector('[data-employee-model-trigger]');
+    expect(formTrigger).toHaveTextContent('DeepSeek V4.1 Flash');
+    expect(formTrigger).toHaveTextContent('中');
+    fireEvent.click(screen.getAllByRole('button', { name: '取消' })[0]!);
+
+    // 2. Inline picker hydrates actual model and updating effort syncs both employee & activeSession
+    const rowPill = document.querySelector('[data-employee-row-model-trigger="emp-ds-only-session"]');
+    expect(rowPill).toHaveTextContent('DeepSeek V4.1 Flash · 中');
+    fireEvent.click(rowPill!);
+    fireEvent.click(await screen.findByRole('button', { name: '高' }));
+
+    await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-ds-only-session', {
+      defaultTarget: expect.objectContaining({
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        model: 'deepseek-flash',
+        reasoningEffort: 'high',
+      }),
+    }));
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-ds-live', expect.objectContaining({
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-flash',
+      reasoningEffort: 'high',
+    })));
+    await waitFor(() => expect(rowPill).toHaveTextContent('DeepSeek V4.1 Flash · 高'));
+
+    // 3. External SESSION_CONFIG_CHANGED (from Chat bottom picker) immediately refreshes roster display
+    window.dispatchEvent(
+      new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
+        detail: {
+          sessionId: 'sess-ds-live',
+          source: 'chat-tab',
+          metadata: {
+            id: 'sess-ds-live',
+            agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+            title: 'DeepSeek 会话员工',
+            runtime: 'antigravity',
+            model: 'gemini-4-neon',
+            reasoningEffort: 'low',
+            createdAt: '2026-12-06T00:00:00Z',
+            lastActiveAt: '2026-12-06T00:02:00Z',
+          },
+        },
+      }),
+    );
+    await waitFor(() => expect(rowPill).toHaveTextContent('Gemini 4 Neon · 低'));
   });
 });
