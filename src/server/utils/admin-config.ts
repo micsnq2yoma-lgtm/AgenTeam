@@ -78,6 +78,7 @@ import {
 } from '../../shared/unifiedPlugin';
 import { applyMcpServerConfigAdditions } from '../../shared/mcpConfig';
 import { isReservedBuiltinBrowserMcpId } from '../../shared/browserTools';
+import { isReservedPlaudServerId } from '../../shared/plaudConnector';
 import {
   coerceModelForRuntime,
   getDefaultRuntimePermissionMode,
@@ -581,7 +582,7 @@ export function getAllMcpServers(
   const c = config ?? loadConfig();
   const presets = getPresetMcpServers();
   const custom = (c.mcpServers ?? []).filter(
-    (server) => !isReservedBuiltinBrowserMcpId(server.id),
+    (server) => !isReservedBuiltinBrowserMcpId(server.id) && !isReservedPlaudServerId(server.id),
   );
 
   // Custom servers can override ordinary presets, but not the two exact

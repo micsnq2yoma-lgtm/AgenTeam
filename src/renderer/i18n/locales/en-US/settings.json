@@ -2807,5 +2807,43 @@
       "openLoginFailed": "Could not open the sign-in window. Check the institution URL and try again.",
       "openLoginInvalidUrl": "Invalid institution URL. Enter a full address starting with https://"
     }
+  },
+  "plaudConnector": {
+    "regionLabel": "Region",
+    "connectionLabel": "Authorization",
+    "readonlyBadge": "Read-only · Text only",
+    "regions": {
+      "ai": "Global (mcp.plaud.ai)",
+      "cn": "China Mainland (mcp.plaud.cn)"
+    },
+    "status": {
+      "connected": "Connected",
+      "connecting": "Authorizing...",
+      "expired": "Authorization expired",
+      "disconnected": "Not connected"
+    },
+    "storage": {
+      "keychain": "OS Keychain",
+      "localVault": "Local Encrypted Vault"
+    },
+    "actions": {
+      "connect": "Connect",
+      "reconnect": "Reconnect",
+      "disconnect": "Disconnect",
+      "cancel": "Cancel",
+      "disconnectAndSwitch": "Disconnect & switch",
+      "openAccountSettings": "Plaud account settings"
+    },
+    "switchRegionRequiresReconnect": "Switching regions requires disconnecting and reconnecting.",
+    "disconnectNotice": "Local authorization removed. To revoke cloud access, visit Plaud account settings.",
+    "pcsEmptyHint": "If recordings appear empty, verify Cloud Sync (PCS) is enabled in the Plaud app.",
+    "toasts": {
+      "oauthOpened": "Opened Plaud authorization in your browser",
+      "connected": "Plaud connected"
+    },
+    "errors": {
+      "connectFailed": "Failed to start Plaud authorization",
+      "disconnectFailed": "Failed to disconnect Plaud authorization"
+    }
   }
 }

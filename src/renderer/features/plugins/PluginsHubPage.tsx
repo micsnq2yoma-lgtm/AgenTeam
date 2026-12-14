@@ -1548,6 +1548,10 @@ export function PluginsHubPage({
             void refreshConfig();
             void loadPlugins();
           }}
+          onPlaudConnectionChanged={() => {
+            void refreshConfig();
+            void loadPlugins();
+          }}
           onEditMcp={onEditMcp}
           onUninstall={handleUninstall}
         />

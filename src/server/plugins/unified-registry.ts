@@ -16,6 +16,7 @@ import {
   AGENTEAM_OPTIONAL_FEATURE_SPECS,
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_MAIL_PLUGIN_ID,
+  OFFICIAL_PLAUD_PLUGIN_ID,
   OFFICIAL_PLUGIN_SPECS,
   isPluginSupportedOnPlatform,
   normalizeAgentPluginOverrides,
@@ -38,6 +39,8 @@ import {
   isManagedSymlink,
 } from '../utils/project-user-config-sync';
 import { isOfficialToolId, normalizeOfficialToolIds } from '../../shared/official-tools';
+import { PLAUD_SERVER_IDS } from '../../shared/plaudConnector';
+import { getOAuthStatus } from '../mcp-oauth';
 import { listInstalledPlugins, togglePlugin } from './store';
 
 export type InstalledPluginItem = ReturnType<typeof listInstalledPlugins>[number];
@@ -80,7 +83,7 @@ export interface UnifiedPluginRegistryInput {
   hubInstalledSkillNames?: readonly string[];
   enabledMcpServerIds?: readonly string[];
   enabledOfficialToolIds?: readonly string[];
-  configuredOfficialFeatures?: Partial<Record<'vision' | 'speech' | 'knowledge' | 'mail', boolean>>;
+  configuredOfficialFeatures?: Partial<Record<'vision' | 'speech' | 'knowledge' | 'mail' | 'plaud', boolean>>;
   installedPlugins?: readonly InstalledPluginItem[];
   skills?: readonly RegistrySkillRecord[];
   mcpServers?: readonly McpServerDefinition[];
@@ -379,7 +382,9 @@ export class UnifiedPluginRegistry {
         ? 'disabled'
         : spec.id === OFFICIAL_MAIL_PLUGIN_ID && configuredFeatures.mail === false
           ? 'needs_config'
-          : 'ready';
+          : spec.id === OFFICIAL_PLAUD_PLUGIN_ID && configuredFeatures.plaud === false
+            ? 'needs_config'
+            : 'ready';
 
       views.push({
         id: spec.id,
@@ -726,6 +731,9 @@ export function listLiveUnifiedPlugins(options?: {
   const rawMailAccounts = (adminConfig as Record<string, unknown>).mailAccounts;
   const hasEnabledMailAccount = Array.isArray(rawMailAccounts)
     && rawMailAccounts.some((acc) => acc && typeof acc === 'object' && (acc as { enabled?: boolean }).enabled !== false);
+  const hasConnectedPlaud =
+    getOAuthStatus(PLAUD_SERVER_IDS.ai).status === 'connected'
+    || getOAuthStatus(PLAUD_SERVER_IDS.cn).status === 'connected';
 
   return unifiedPluginRegistry.build({
     platform: options?.platform,
@@ -739,6 +747,7 @@ export function listLiveUnifiedPlugins(options?: {
     enabledOfficialToolIds: adminConfig.enabledOfficialToolIds,
     configuredOfficialFeatures: {
       mail: hasEnabledMailAccount,
+      plaud: hasConnectedPlaud,
     },
     installedPlugins,
     skills: [...globalSkills, ...projectSkills],
@@ -1101,12 +1110,24 @@ export async function mutateLiveUnifiedPlugin(
       await atomicModifyConfig((cfg) => {
         const enabledMcp = new Set(cfg.mcpEnabledServers ?? []);
         if (req.enabled) {
-          enabledMcp.add(officialSpec.mcpServerIds[0]);
+          const alreadyHasMember = officialSpec.mcpServerIds.some((id) => enabledMcp.has(id));
+          if (!alreadyHasMember) {
+            enabledMcp.add(officialSpec.mcpServerIds[0]);
+          }
         } else {
           for (const mcpId of officialSpec.mcpServerIds) enabledMcp.delete(mcpId);
         }
         return { ...cfg, mcpEnabledServers: [...enabledMcp] };
       });
+      if (officialSpec.skills.length > 0) {
+        const agenteamDir = getAgenTeamUserDir();
+        const disabled = new Set(readDisabledGlobalSkills(agenteamDir));
+        for (const skillName of officialSpec.skills) {
+          if (req.enabled) disabled.delete(skillName);
+          else disabled.add(skillName);
+        }
+        writeDisabledGlobalSkills(agenteamDir, [...disabled]);
+      }
       return { success: true, pluginId, scope, enabled: req.enabled };
     }
     if (officialSpec.skills.length > 0) {

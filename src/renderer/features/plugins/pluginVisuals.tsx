@@ -38,6 +38,7 @@ import {
   OFFICIAL_MAIL_PLUGIN_ID,
   OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
   OFFICIAL_OFFICE_PLUGIN_ID,
+  OFFICIAL_PLAUD_PLUGIN_ID,
   type PluginStatus,
   type UnifiedPluginView,
 } from '../../../shared/unifiedPlugin';
@@ -144,6 +145,7 @@ export function OfficialPluginIcon({
   size?: 'xs' | 'sm' | 'lg';
 }) {
   const isCore = pluginId === AGENTEAM_SYSTEM_PLUGIN_ID;
+  const isPlaudTextTile = pluginId === OFFICIAL_PLAUD_PLUGIN_ID;
   const tileClass = size === 'lg'
     ? 'h-12 w-12 rounded-xl'
     : size === 'xs'
@@ -204,7 +206,18 @@ export function OfficialPluginIcon({
         <AgenTeamBrandMarkIcon className={markClass} />
       ) : (
         <>
-          <Glyph className={`${glyphClass}${fallbackColor ? ` ${fallbackColor}` : ''}`} />
+          {isPlaudTextTile ? (
+            <span
+              data-plaud-text-tile="PL"
+              className={`font-semibold tracking-tight text-[#C26D3A] dark:text-[#E3876A] ${
+                size === 'lg' ? 'text-base' : size === 'xs' ? 'text-xs' : 'text-sm'
+              }`}
+            >
+              PL
+            </span>
+          ) : (
+            <Glyph className={`${glyphClass}${fallbackColor ? ` ${fallbackColor}` : ''}`} />
+          )}
           <span
             data-official-stamp=""
             className={`absolute flex items-center justify-center rounded-full border-[1.5px] border-[#C26D3A]/30 bg-[#FFFCF8] shadow-[0_1px_3px_rgba(28,22,18,0.14)] dark:border-[#E3876A]/40 dark:bg-[#231C18] ${stampWrapClass}`}
