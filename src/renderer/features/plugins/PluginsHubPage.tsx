@@ -1514,6 +1514,7 @@ export function PluginsHubPage({
             installedPlugins={enrichedPlugins}
             busyIds={busyIds}
             onTogglePlugin={handleToggleGlobal}
+            onSelectPlugin={(plugin) => setSelectedPluginId(plugin.id)}
             onPluginCatalogChanged={() => {
               void refreshConfig();
               void loadPlugins();

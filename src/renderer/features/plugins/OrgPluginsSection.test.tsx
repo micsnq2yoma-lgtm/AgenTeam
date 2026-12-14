@@ -483,4 +483,115 @@ describe('OrgPluginsSection', () => {
     expect(screen.getByText('麻醉科排班系统')).toBeInTheDocument();
     expect(screen.queryByText('legacy-slug-skill')).not.toBeInTheDocument();
   });
+
+  it('uses unified 3-column compact h-[68px] card layout without verbose description prose or redundant installed badge', async () => {
+    const installedLocal: UnifiedPluginView[] = [
+      {
+        id: 'skill:术前评估助手',
+        name: '术前评估助手',
+        description: '科室内部标准流程与检验解读',
+        category: 'custom',
+        origin: 'organization',
+        enabled: true,
+        effectiveEnabled: true,
+        protected: false,
+        status: 'ready',
+        capabilities: {
+          skills: ['术前评估助手'],
+          commands: [],
+          mcpServers: [],
+          cliTools: [],
+          hooks: [],
+        },
+        developerMeta: { wrapperKind: 'single-skill', source: 'hub-org' },
+      },
+    ];
+
+    mocks.getHubAccountStatus.mockResolvedValue(SIGNED_IN_MULTI_TEAMS);
+    mocks.getHubSkillsState.mockResolvedValue(buildCatalogWithPublicAndOrgSkills());
+
+    render(<OrgPluginsSection installedPlugins={installedLocal} onTogglePlugin={vi.fn()} />);
+
+    expect(await screen.findByText('术前评估助手')).toBeInTheDocument();
+
+    // 1. Unified 3-column responsive grid matching Team Plugins
+    const list = document.querySelector('[data-org-plugins-list]') as HTMLElement;
+    expect(list).toHaveClass('grid', 'grid-cols-1', 'md:grid-cols-2', 'lg:grid-cols-3');
+
+    // 2. Unified h-[68px] card height, 38px icon slot, and hover title tooltip
+    const installedCard = document.querySelector('[data-org-plugin-card="术前评估助手"]') as HTMLElement;
+    expect(installedCard).toHaveClass('h-[68px]');
+    expect(installedCard).toHaveAttribute('title', '科室内部标准流程与检验解读');
+    const iconSlot = installedCard.querySelector('[data-org-plugin-badge="术前评估助手"]') as HTMLElement;
+    expect(iconSlot).toHaveClass('h-[38px]', 'w-[38px]');
+
+    // 3. No verbose description / version prose plastered on card face, no redundant "已安装" badge
+    expect(within(installedCard).queryByText(/科室内部标准流程与检验解读/)).toBeNull();
+    expect(within(installedCard).queryByText(/v1\.2\.0/)).toBeNull();
+    expect(within(installedCard).queryByText('已安装')).toBeNull();
+
+    // 4. Unified semantic status dot + concise status word
+    expect(installedCard.querySelector('[data-org-plugin-status-dot="ready"]')).toBeInTheDocument();
+    expect(within(installedCard).getByText(/已启用/)).toBeInTheDocument();
+
+    const notInstalledCard = document.querySelector('[data-org-plugin-card="手术排班与交班摘要"]') as HTMLElement;
+    expect(within(notInstalledCard).queryByText(/组织专属技能包/)).toBeNull();
+    expect(notInstalledCard.querySelector('[data-org-plugin-status-dot="disabled"]')).toBeInTheDocument();
+    expect(within(notInstalledCard).getByText(/未安装/)).toBeInTheDocument();
+  });
+
+  it('opens detail drawer when clicking installed org card, without triggering when clicking switch or update button', async () => {
+    const user = userEvent.setup();
+    const onSelectPlugin = vi.fn();
+    const onTogglePlugin = vi.fn();
+    const installedLocal: UnifiedPluginView[] = [
+      {
+        id: 'skill:内部发版巡检包',
+        name: '内部发版巡检包',
+        description: '核心团队专属工作流',
+        category: 'custom',
+        origin: 'organization',
+        enabled: true,
+        effectiveEnabled: true,
+        protected: false,
+        status: 'ready',
+        capabilities: {
+          skills: ['内部发版巡检包'],
+          commands: [],
+          mcpServers: [],
+          cliTools: [],
+          hooks: [],
+        },
+        developerMeta: { wrapperKind: 'single-skill', source: 'hub-org' },
+      },
+    ];
+
+    mocks.getHubAccountStatus.mockResolvedValue(SIGNED_IN_MULTI_TEAMS);
+    mocks.getHubSkillsState.mockResolvedValue(buildCatalogWithPublicAndOrgSkills());
+    mocks.installHubSkill.mockResolvedValue(buildCatalogWithPublicAndOrgSkills());
+
+    render(
+      <OrgPluginsSection
+        installedPlugins={installedLocal}
+        onTogglePlugin={onTogglePlugin}
+        onSelectPlugin={onSelectPlugin}
+      />,
+    );
+
+    const card = (await screen.findByText('内部发版巡检包')).closest('[data-org-plugin-card]') as HTMLElement;
+
+    // Clicking switch or update button must NOT trigger card click (onSelectPlugin)
+    await user.click(within(card).getByRole('switch', { name: '切换 内部发版巡检包' }));
+    expect(onTogglePlugin).toHaveBeenCalledWith(installedLocal[0], false);
+    expect(onSelectPlugin).not.toHaveBeenCalled();
+
+    await user.click(within(card).getByRole('button', { name: '更新 内部发版巡检包' }));
+    expect(mocks.installHubSkill).toHaveBeenCalledWith('内部发版巡检包');
+    expect(onSelectPlugin).not.toHaveBeenCalled();
+
+    // Clicking the card body opens detail drawer
+    await user.click(card);
+    expect(onSelectPlugin).toHaveBeenCalledTimes(1);
+    expect(onSelectPlugin).toHaveBeenCalledWith(installedLocal[0]);
+  });
 });
