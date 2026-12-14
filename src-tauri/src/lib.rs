@@ -426,6 +426,17 @@ pub fn run() {
                 }
             }));
 
+            // Persist synchronous lifecycle breadcrumb and flush buffered unified
+            // logs to disk before chaining to the default panic hook so panics
+            // leave a complete, synced on-disk trail (ISS-021 P0-6).
+            app_dirs::record_lifecycle_breadcrumb(
+                "panic",
+                thread_name,
+                Some(egress_restriction::current_wave_id()),
+                Some(egress_restriction::current_lock_epoch()),
+            );
+            logger::flush_and_switch_to_sync(logger::EXIT_FLUSH_TIMEOUT);
+
             // Also print a compact breadcrumb to stderr (captured by stderr-{pid}.log
             // in Windows release GUI builds).
             eprintln!(
@@ -1413,6 +1424,12 @@ pub fn run() {
             // The single-instance plugin handles the "user double-clicked" case via IPC;
             // this lock handles the "build script killed + macOS restarted" case via PID.
             let lock_state = app_dirs::acquire_lock();
+            app_dirs::record_lifecycle_breadcrumb(
+                "boot",
+                &format!("{:?}", lock_state),
+                Some(egress_restriction::current_wave_id()),
+                Some(egress_restriction::current_lock_epoch()),
+            );
             let had_prior_instance = lock_state.had_prior_instance();
             cliproxy::initialize(app.handle().clone(), had_prior_instance);
             let spill_manager = app
@@ -2101,6 +2118,17 @@ pub fn run() {
                     } else {
                         "app-exit"
                     };
+                    // Record a durable synchronous breadcrumb and flush the
+                    // buffered logger into sync mode BEFORE emitting any exit
+                    // logs so `exit_requested`, `Lock released`, and
+                    // `cleanup_complete` are guaranteed on disk (ISS-021 P0-6).
+                    app_dirs::record_lifecycle_breadcrumb(
+                        "exit_requested",
+                        shutdown_reason,
+                        Some(egress_restriction::current_wave_id()),
+                        Some(egress_restriction::current_lock_epoch()),
+                    );
+                    logger::flush_and_switch_to_sync(logger::EXIT_FLUSH_TIMEOUT);
                     ulog_info!(
                         "[App] app_lifecycle event=exit_requested code={:?} reason={} app_cleanup=begin",
                         code,
@@ -2192,6 +2220,12 @@ pub fn run() {
                         shutdown_reason,
                         creation_gate_ok,
                         sidecar_cleanup_ok
+                    );
+                    app_dirs::record_lifecycle_breadcrumb(
+                        "cleanup_complete",
+                        shutdown_reason,
+                        Some(egress_restriction::current_wave_id()),
+                        Some(egress_restriction::current_lock_epoch()),
                     );
                 }
             }
@@ -2400,6 +2434,8 @@ mod nav_guard_tests {
         assert!(exit_handler.contains("begin_app_exit_shutdown()"));
         assert!(exit_handler.contains("process_cmd::settle_pending_tree_terminations()"));
         assert!(exit_handler.contains("app_dirs::release_lock()"));
+        assert!(exit_handler.contains("logger::flush_and_switch_to_sync("));
+        assert!(exit_handler.contains("app_dirs::record_lifecycle_breadcrumb("));
 
         let updater = include_str!("updater.rs");
         let restart_command = updater

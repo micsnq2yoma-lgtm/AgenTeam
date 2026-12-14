@@ -1,40 +1,53 @@
-//! Host egress admission (ISS-018 Phase 0).
+//! Host egress admission (ISS-018 Phase 0 + ISS-021 P0-2).
 //!
-//! Only the policy is persisted; a previous process's successful check is never
-//! evidence for a new launch. Host probes use an unpooled, proxy-aware async
-//! HTTP client across a Tier-1 (AI target-domain `/cdn-cgi/trace`) + Tier-2
-//! (heterogeneous cloud echo) matrix with `SplitRouted` calibration and a
-//! fail-closed `Suspect` burst re-probe state machine.
+//! Policy and route-bound Tier-2 calibration are persisted atomically; a
+//! previous process's successful check is never evidence for a new launch.
+//! Host probes use an unpooled, proxy-aware async HTTP client across a Tier-1
+//! (AI target-domain `/cdn-cgi/trace`) + Tier-2 (heterogeneous cloud echo)
+//! matrix with `SplitRouted` calibration, tiered connect budgets, full-entry
+//! Single-Flight coalescing, and a fail-closed `Suspect` burst state machine.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinSet;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(15);
 const PATROL_WAVE_TIMEOUT: Duration = Duration::from_millis(3_500);
+const PATROL_CONNECT_TIMEOUT: Duration = Duration::from_millis(2_000);
 const SUSPECT_WAVE_TIMEOUT: Duration = Duration::from_millis(3_000);
+const SUSPECT_CONNECT_TIMEOUT: Duration = Duration::from_millis(2_500);
+const STARTUP_WAVE_TIMEOUT: Duration = Duration::from_millis(3_500);
+const STARTUP_CONNECT_TIMEOUT: Duration = Duration::from_millis(2_800);
 const SUSPECT_WAVE_BACKOFF: Duration = Duration::from_millis(500);
 const SUSPECT_MAX_WAVES: u32 = 3;
 const SUSPECT_MAX_GRACE: Duration = Duration::from_secs(12);
 const TIER2_STAGGER_DELAY: Duration = Duration::from_millis(150);
-const PROBE_CONNECT_TIMEOUT: Duration = Duration::from_millis(2_000);
 const EVIDENCE_TTL: Duration = Duration::from_secs(45);
 pub const ADMISSION_HOLD_TIMEOUT: Duration = Duration::from_secs(6);
 const MISMATCH_UNLOCK_WAVES: u32 = 2;
 const MISMATCH_UNLOCK_MIN_GAP: Duration = Duration::from_secs(3);
+
+const CALIBRATION_FILE_NAME: &str = "egress-calibration.json";
+const CALIBRATION_SCHEMA_VERSION: u32 = 1;
 
 const MAX_TRACE_BODY: usize = 4096;
 const MAX_PLAIN_IP_BYTES: usize = 45;
 const EVENT: &str = "egress-restriction-changed";
 
 static WAVE_COUNTER: AtomicU64 = AtomicU64::new(1);
+static FLIGHT_COUNTER: AtomicU64 = AtomicU64::new(1);
+static CALIBRATION_TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+static LAST_WAVE_ID: AtomicU64 = AtomicU64::new(0);
+static LAST_LOCK_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -110,6 +123,169 @@ fn config_path() -> Result<PathBuf, String> {
     crate::app_dirs::agenteam_data_dir()
         .map(|dir| dir.join("config.json"))
         .ok_or_else(|| "egress_config_unavailable".into())
+}
+
+#[cfg(not(test))]
+fn calibration_path() -> Option<PathBuf> {
+    crate::app_dirs::agenteam_data_dir().map(|dir| dir.join(CALIBRATION_FILE_NAME))
+}
+
+/// Stable redacted fingerprint of the active network/proxy routing context.
+/// Never logs or persists raw proxy credentials/URLs — only their SHA-256 hash.
+fn current_network_fingerprint() -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"egress-route-fp-v1\n");
+    hasher.update(std::env::consts::OS.as_bytes());
+    hasher.update(b"\n");
+
+    if let Some(settings) = crate::proxy_config::read_raw_proxy_settings() {
+        let general_enabled = crate::proxy_config::proxy_enabled_for_general_requests(&settings);
+        hasher.update(if general_enabled {
+            b"app-proxy:on\n".as_slice()
+        } else {
+            b"app-proxy:off\n".as_slice()
+        });
+        if general_enabled {
+            let url = crate::proxy_config::get_proxy_url(&settings).unwrap_or_default();
+            hasher.update(url.as_bytes());
+            hasher.update(b"\n");
+        }
+    } else {
+        hasher.update(b"app-proxy:none\n");
+    }
+
+    for key in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ] {
+        hasher.update(key.as_bytes());
+        hasher.update(b"=");
+        if let Ok(val) = std::env::var(key) {
+            hasher.update(val.as_bytes());
+        }
+        hasher.update(b"\n");
+    }
+
+    format!("{:x}", hasher.finalize())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct PersistedCalibration {
+    version: u32,
+    network_fingerprint: String,
+    expected_ip: String,
+    endpoints: HashMap<String, RouteCalibration>,
+    updated_at_unix_ms: u64,
+}
+
+fn canonical_tier2_endpoint_name(name: &str) -> Option<&'static str> {
+    match name {
+        "aws-checkip" => Some("aws-checkip"),
+        "ipify-v4" => Some("ipify-v4"),
+        "ipify-v6" => Some("ipify-v6"),
+        _ => None,
+    }
+}
+
+fn load_persisted_calibration(
+    path: &Path,
+    expected_fingerprint: &str,
+    expected_ip: &str,
+) -> HashMap<&'static str, RouteCalibration> {
+    if expected_fingerprint.is_empty() || expected_ip.is_empty() {
+        return HashMap::new();
+    }
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<PersistedCalibration>(&raw) else {
+        return HashMap::new();
+    };
+    if parsed.version != CALIBRATION_SCHEMA_VERSION
+        || parsed.network_fingerprint != expected_fingerprint
+        || parsed.expected_ip != expected_ip
+    {
+        return HashMap::new();
+    }
+    let mut loaded = HashMap::new();
+    for (name, cal) in parsed.endpoints {
+        if matches!(cal, RouteCalibration::Aligned | RouteCalibration::SplitRouted) {
+            if let Some(static_name) = canonical_tier2_endpoint_name(&name) {
+                loaded.insert(static_name, cal);
+            }
+        }
+    }
+    loaded
+}
+
+fn save_persisted_calibration(
+    path: &Path,
+    network_fingerprint: &str,
+    expected_ip: &str,
+    calibration: &HashMap<&'static str, RouteCalibration>,
+) -> std::io::Result<()> {
+    let endpoints: HashMap<String, RouteCalibration> = calibration
+        .iter()
+        .filter(|(_, cal)| matches!(cal, RouteCalibration::Aligned | RouteCalibration::SplitRouted))
+        .map(|(k, v)| ((*k).to_string(), *v))
+        .collect();
+    if expected_ip.is_empty() || network_fingerprint.is_empty() || endpoints.is_empty() {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let payload = PersistedCalibration {
+        version: CALIBRATION_SCHEMA_VERSION,
+        network_fingerprint: network_fingerprint.to_string(),
+        expected_ip: expected_ip.to_string(),
+        endpoints,
+        updated_at_unix_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    };
+    let serialized = serde_json::to_string_pretty(&payload)
+        .map_err(|e| std::io::Error::other(format!("serialize calibration failed: {e}")))?;
+
+    let seq = CALIBRATION_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(
+        "{}.tmp.{}.{}",
+        CALIBRATION_FILE_NAME,
+        std::process::id(),
+        seq
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&tmp_path)?;
+        file.write_all(serialized.as_bytes())?;
+        file.sync_all()?;
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        let _ = crate::durable_fs::sync_directory(parent);
+    }
+    Ok(())
 }
 
 fn load_policy(path: &Path) -> Result<Policy, String> {
@@ -206,7 +382,8 @@ struct ProbeEndpoint {
     parser: EndpointParser,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 enum RouteCalibration {
     Unknown,
     Aligned,
@@ -220,6 +397,8 @@ struct EndpointObservation {
     kind: ProbeErrorKind,
     observed: Option<IpAddr>,
     elapsed_ms: u64,
+    connect_budget_ms: u64,
+    stage: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,6 +421,19 @@ enum ProbeMode {
     StartupOrManual,
     Patrol,
     SuspectBurst,
+}
+
+/// Tiered wave & connect timeout budgets (ISS-021 P0-2 / 2A):
+/// - `Patrol` retains the fast 2.0s connect budget for early anomaly detection.
+/// - `SuspectBurst` relaxes connect budget to 2.5s within a 3.0s wave budget
+///   so 3 waves + 2×500ms backoff = 10.0s < 12s `SUSPECT_MAX_GRACE`.
+/// - `StartupOrManual` allows 2.8s connect within 3.5s wave for cold proxies.
+const fn wave_budgets(mode: ProbeMode) -> (Duration, Duration) {
+    match mode {
+        ProbeMode::Patrol => (PATROL_WAVE_TIMEOUT, PATROL_CONNECT_TIMEOUT),
+        ProbeMode::SuspectBurst => (SUSPECT_WAVE_TIMEOUT, SUSPECT_CONNECT_TIMEOUT),
+        ProbeMode::StartupOrManual => (STARTUP_WAVE_TIMEOUT, STARTUP_CONNECT_TIMEOUT),
+    }
 }
 
 fn endpoints_for_family(expected: IpAddr) -> Vec<ProbeEndpoint> {
@@ -506,10 +698,19 @@ struct Gate {
     mismatch_unlock_streak: u32,
     mismatch_unlock_first: Option<SampleTime>,
     tier2_calibration: HashMap<&'static str, RouteCalibration>,
+    route_fingerprint: String,
 }
 
 impl Gate {
     fn new(policy: Result<Policy, String>) -> Self {
+        Self::new_with_calibration(policy, String::new(), HashMap::new())
+    }
+
+    fn new_with_calibration(
+        policy: Result<Policy, String>,
+        route_fingerprint: String,
+        initial_calibration: HashMap<&'static str, RouteCalibration>,
+    ) -> Self {
         let mut gate = Self {
             status: EgressRestrictionStatus {
                 enabled: false,
@@ -527,9 +728,32 @@ impl Gate {
             mismatch_unlock_streak: 0,
             mismatch_unlock_first: None,
             tier2_calibration: HashMap::new(),
+            route_fingerprint,
         };
         gate.replace(policy);
+        if gate.status.enabled && !gate.status.expected_ip.is_empty() && !initial_calibration.is_empty() {
+            gate.tier2_calibration = initial_calibration;
+        }
         gate
+    }
+
+    /// Synchronize the active route/proxy fingerprint. Whenever the network
+    /// routing environment changes, invalidate persisted/in-memory Tier-2
+    /// calibration so stale `Aligned` entries cannot grant fallback authority
+    /// across a proxy switch.
+    fn sync_route_fingerprint(&mut self, fingerprint: &str) -> bool {
+        if self.route_fingerprint == fingerprint {
+            return false;
+        }
+        let had_calibration = !self.tier2_calibration.is_empty();
+        self.route_fingerprint = fingerprint.to_string();
+        self.tier2_calibration.clear();
+        if had_calibration {
+            crate::ulog_info!(
+                "[egress] calibration invalidated reason=route_fingerprint_changed"
+            );
+        }
+        had_calibration
     }
 
     fn replace(&mut self, policy: Result<Policy, String>) {
@@ -572,6 +796,7 @@ impl Gate {
         if self.status.must_lock() && !was_locked {
             self.status.lock_epoch += 1;
         }
+        LAST_LOCK_EPOCH.store(self.status.lock_epoch, Ordering::Release);
         if prev != next {
             crate::ulog_info!(
                 "[egress] transition prev={:?} next={:?} reason={:?} policy_epoch={} admission_epoch={} lock_epoch={} observed={}",
@@ -768,28 +993,159 @@ impl Gate {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FlightKey {
+    policy_epoch: u64,
+    route_fingerprint: String,
+}
+
+struct ActiveFlight {
+    id: u64,
+    key: FlightKey,
+    started_at: Instant,
+    done_rx: watch::Receiver<Option<u64>>,
+}
+
+enum FlightAcquire<'a> {
+    Leader(FlightSlotGuard<'a>),
+    Join(watch::Receiver<Option<u64>>),
+    WaitDifferent(watch::Receiver<Option<u64>>),
+}
+
+struct ProbeFlightCoordinator {
+    active: Mutex<Option<ActiveFlight>>,
+}
+
+impl ProbeFlightCoordinator {
+    const fn new() -> Self {
+        Self {
+            active: Mutex::new(None),
+        }
+    }
+
+    fn try_acquire_or_join(
+        &self,
+        key: FlightKey,
+        require_started_after: Option<Instant>,
+    ) -> FlightAcquire<'_> {
+        let mut slot = lock(&self.active);
+        if let Some(flight) = slot.as_ref() {
+            let rx = flight.done_rx.clone();
+            if flight.key == key {
+                let fresh_enough = match require_started_after {
+                    None => true,
+                    Some(req) => flight.started_at >= req,
+                };
+                if fresh_enough {
+                    return FlightAcquire::Join(rx);
+                }
+                return FlightAcquire::WaitDifferent(rx);
+            }
+            return FlightAcquire::WaitDifferent(rx);
+        }
+        let id = FLIGHT_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let (done_tx, done_rx) = watch::channel(None);
+        *slot = Some(ActiveFlight {
+            id,
+            key,
+            started_at: Instant::now(),
+            done_rx,
+        });
+        FlightAcquire::Leader(FlightSlotGuard {
+            coordinator: self,
+            id,
+            done_tx: Some(done_tx),
+        })
+    }
+}
+
+struct FlightSlotGuard<'a> {
+    coordinator: &'a ProbeFlightCoordinator,
+    id: u64,
+    done_tx: Option<watch::Sender<Option<u64>>>,
+}
+
+impl FlightSlotGuard<'_> {
+    fn complete(mut self, wave_id: u64) {
+        {
+            let mut slot = lock(&self.coordinator.active);
+            if slot.as_ref().is_some_and(|flight| flight.id == self.id) {
+                *slot = None;
+            }
+        }
+        if let Some(tx) = self.done_tx.take() {
+            let _ = tx.send_replace(Some(wave_id));
+        }
+    }
+}
+
+impl Drop for FlightSlotGuard<'_> {
+    fn drop(&mut self) {
+        let mut slot = lock(&self.coordinator.active);
+        if slot.as_ref().is_some_and(|flight| flight.id == self.id) {
+            *slot = None;
+        }
+        // Dropping `done_tx` wakes any waiters if the leader was cancelled
+        // before calling `complete()`.
+    }
+}
+
+async fn wait_flight_rx(mut rx: watch::Receiver<Option<u64>>) -> Option<u64> {
+    loop {
+        if let Some(wave_id) = *rx.borrow_and_update() {
+            return Some(wave_id);
+        }
+        if rx.changed().await.is_err() {
+            return *rx.borrow();
+        }
+    }
+}
+
 struct Authority {
     gate: Mutex<Gate>,
     changed: watch::Sender<EgressRestrictionStatus>,
     suspect_wakeup: Notify,
+    flight: ProbeFlightCoordinator,
 }
 
 static AUTHORITY: LazyLock<Authority> = LazyLock::new(|| {
     #[cfg(not(test))]
-    let gate = Gate::new(config_path().and_then(|path| load_policy(&path)));
+    let gate = {
+        let policy_res = config_path().and_then(|path| load_policy(&path));
+        let fingerprint = current_network_fingerprint();
+        let initial_calibration = match (&policy_res, calibration_path()) {
+            (Ok(policy), Some(path)) if policy.enabled && !policy.expected_ip.is_empty() => {
+                load_persisted_calibration(&path, &fingerprint, &policy.expected_ip)
+            }
+            _ => HashMap::new(),
+        };
+        Gate::new_with_calibration(policy_res, fingerprint, initial_calibration)
+    };
     // Unit/integration test binaries must not inherit the developer's private
     // egress configuration. Disk bootstrap is covered with temporary fixtures.
     #[cfg(test)]
     let gate = Gate::new(Ok(Policy::default()));
+    LAST_LOCK_EPOCH.store(gate.status.lock_epoch, Ordering::Release);
     let (changed, _) = watch::channel(gate.status.clone());
     Authority {
         gate: Mutex::new(gate),
         changed,
         suspect_wakeup: Notify::new(),
+        flight: ProbeFlightCoordinator::new(),
     }
 });
-static PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static SETTINGS_WRITER: Mutex<()> = Mutex::new(());
+
+/// Lock-free snapshot of the latest egress lock epoch (safe inside panic hooks
+/// and lifecycle breadcrumbs without acquiring `AUTHORITY.gate`).
+pub fn current_lock_epoch() -> u64 {
+    LAST_LOCK_EPOCH.load(Ordering::Acquire)
+}
+
+/// Lock-free snapshot of the most recent probe wave ID (`0` if no wave has run).
+pub fn current_wave_id() -> u64 {
+    LAST_WAVE_ID.load(Ordering::Acquire)
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -914,7 +1270,8 @@ pub async fn fresh_exit_ip(max_age: Duration) -> Result<Option<IpAddr>, String> 
         return Ok(ip);
     }
 
-    let after_refresh = refresh(true, ProbeMode::StartupOrManual).await;
+    let after_refresh =
+        refresh_coalesced(true, ProbeMode::StartupOrManual, Some(max_age), None).await;
     if !after_refresh.enabled {
         return Ok(None);
     }
@@ -949,17 +1306,18 @@ async fn probe_endpoint(
     endpoint: ProbeEndpoint,
     expected: IpAddr,
     timeout: Duration,
+    connect_timeout: Duration,
 ) -> EndpointObservation {
     let started = Instant::now();
-    let client = match crate::proxy_config::build_egress_probe_client(
-        timeout,
-        PROBE_CONNECT_TIMEOUT.min(timeout),
-    ) {
+    let effective_connect = connect_timeout.min(timeout);
+    let connect_budget_ms = effective_connect.as_millis() as u64;
+    let client = match crate::proxy_config::build_egress_probe_client(timeout, effective_connect) {
         Ok(client) => client,
         Err(error) => {
             crate::ulog_warn!(
-                "[egress] probe client build failed endpoint={} err={}",
+                "[egress] probe client build failed endpoint={} connect_budget_ms={} err={}",
                 endpoint.name,
+                connect_budget_ms,
                 error
             );
             return EndpointObservation {
@@ -968,6 +1326,8 @@ async fn probe_endpoint(
                 kind: ProbeErrorKind::NetworkError,
                 observed: None,
                 elapsed_ms: started.elapsed().as_millis() as u64,
+                connect_budget_ms,
+                stage: "client_build",
             };
         }
     };
@@ -993,6 +1353,8 @@ async fn probe_endpoint(
                 kind,
                 observed: None,
                 elapsed_ms: started.elapsed().as_millis() as u64,
+                connect_budget_ms,
+                stage: "connect_headers",
             };
         }
         Err(_) => {
@@ -1002,6 +1364,8 @@ async fn probe_endpoint(
                 kind: ProbeErrorKind::Timeout,
                 observed: None,
                 elapsed_ms: started.elapsed().as_millis() as u64,
+                connect_budget_ms,
+                stage: "connect_headers",
             };
         }
     };
@@ -1013,6 +1377,8 @@ async fn probe_endpoint(
             kind: ProbeErrorKind::InvalidPayload,
             observed: None,
             elapsed_ms: started.elapsed().as_millis() as u64,
+            connect_budget_ms,
+            stage: "http_status",
         };
     }
 
@@ -1061,6 +1427,8 @@ async fn probe_endpoint(
             kind,
             observed: None,
             elapsed_ms: started.elapsed().as_millis() as u64,
+            connect_budget_ms,
+            stage: "body_read",
         };
     }
 
@@ -1084,6 +1452,8 @@ async fn probe_endpoint(
             },
             observed: Some(ip),
             elapsed_ms,
+            connect_budget_ms,
+            stage: "ok",
         },
         None => EndpointObservation {
             name: endpoint.name,
@@ -1091,6 +1461,8 @@ async fn probe_endpoint(
             kind: ProbeErrorKind::InvalidPayload,
             observed: None,
             elapsed_ms,
+            connect_budget_ms,
+            stage: "parse",
         },
     }
 }
@@ -1099,9 +1471,10 @@ async fn probe_endpoint(
 /// - Tier-1 (`api.anthropic.com/cdn-cgi/trace`, `chatgpt.com/cdn-cgi/trace`)
 ///   launch immediately at `t=0`.
 /// - Tier-2 (`checkip.amazonaws.com`, `api.ipify.org` / `api6.ipify.org`)
-///   launch staggered by `+150ms` during normal patrol (or immediately at `t=0`
-///   on `SuspectBurst` / `StartupOrManual` so calibration and burst recovery
-///   complete quickly).
+///   launch staggered by `+150ms` across ALL modes (`Patrol`, `SuspectBurst`,
+///   `StartupOrManual`) once calibrated so cold proxy handshakes are not
+///   saturated by a 4-way `t=0` burst; uncalibrated Tier-2 launches at `t=0`
+///   to complete initial calibration promptly.
 /// - Same-wave Tier-1 conflict rule: a Tier-1 `Mismatch` short-circuits
 ///   immediately; a Tier-1 `Match` waits for all remaining Tier-1 tasks to
 ///   settle before returning so a concurrent Tier-1 `Mismatch` is never masked.
@@ -1111,10 +1484,9 @@ async fn observe_wave(
     calibration: &HashMap<&'static str, RouteCalibration>,
 ) -> (u64, Vec<EndpointObservation>) {
     let wave_id = WAVE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let timeout = match mode {
-        ProbeMode::SuspectBurst => SUSPECT_WAVE_TIMEOUT,
-        ProbeMode::Patrol | ProbeMode::StartupOrManual => PATROL_WAVE_TIMEOUT,
-    };
+    LAST_WAVE_ID.store(wave_id, Ordering::Release);
+    let (timeout, connect_timeout) = wave_budgets(mode);
+    let connect_budget_ms = connect_timeout.min(timeout).as_millis() as u64;
     let all = endpoints_for_family(expected);
     let tier1: Vec<ProbeEndpoint> = all
         .iter()
@@ -1130,7 +1502,7 @@ async fn observe_wave(
     let mut set = JoinSet::new();
     for ep in &tier1 {
         let ep = *ep;
-        set.spawn(async move { probe_endpoint(ep, expected, timeout).await });
+        set.spawn(async move { probe_endpoint(ep, expected, timeout, connect_timeout).await });
     }
 
     let need_initial_calibration = tier2.iter().any(|ep| {
@@ -1140,12 +1512,12 @@ async fn observe_wave(
             .unwrap_or(RouteCalibration::Unknown)
             == RouteCalibration::Unknown
     });
-    let stagger_tier2 = mode == ProbeMode::Patrol && !need_initial_calibration;
+    let stagger_tier2 = !need_initial_calibration;
     let mut tier2_launched = false;
     if !stagger_tier2 {
         for ep in &tier2 {
             let ep = *ep;
-            set.spawn(async move { probe_endpoint(ep, expected, timeout).await });
+            set.spawn(async move { probe_endpoint(ep, expected, timeout, connect_timeout).await });
         }
         tier2_launched = true;
     }
@@ -1168,7 +1540,9 @@ async fn observe_wave(
         if !tier2_launched && now >= stagger_deadline {
             for ep in &tier2 {
                 let ep = *ep;
-                set.spawn(async move { probe_endpoint(ep, expected, timeout).await });
+                set.spawn(
+                    async move { probe_endpoint(ep, expected, timeout, connect_timeout).await },
+                );
             }
             tier2_launched = true;
             continue;
@@ -1212,6 +1586,8 @@ async fn observe_wave(
                     kind: ProbeErrorKind::WorkerBusy,
                     observed: None,
                     elapsed_ms: 0,
+                    connect_budget_ms,
+                    stage: "worker_busy",
                 });
             }
             Ok(None) => {
@@ -1223,7 +1599,9 @@ async fn observe_wave(
                 if !tier2_launched {
                     for ep in &tier2 {
                         let ep = *ep;
-                        set.spawn(async move { probe_endpoint(ep, expected, timeout).await });
+                        set.spawn(async move {
+                            probe_endpoint(ep, expected, timeout, connect_timeout).await
+                        });
                     }
                     tier2_launched = true;
                 } else {
@@ -1243,6 +1621,8 @@ async fn observe_wave(
                 kind: ProbeErrorKind::WorkerBusy,
                 observed: None,
                 elapsed_ms: 0,
+                connect_budget_ms,
+                stage: "worker_busy",
             }),
         }
     }
@@ -1257,6 +1637,7 @@ fn log_wave_summary(
     verdict: &WaveVerdict,
     calibration: &HashMap<&'static str, RouteCalibration>,
 ) {
+    let (wave_budget, connect_budget) = wave_budgets(mode);
     let details: Vec<String> = observations
         .iter()
         .map(|o| {
@@ -1271,8 +1652,8 @@ fn log_wave_summary(
                 ""
             };
             format!(
-                "{}({:?}{},{}ms,ip={})",
-                o.name, o.kind, cal, o.elapsed_ms, ip_str
+                "endpoint={}(outcome={:?}{},stage={},connect_budget_ms={},elapsed_ms={},ip={})",
+                o.name, o.kind, cal, o.stage, o.connect_budget_ms, o.elapsed_ms, ip_str
             )
         })
         .collect();
@@ -1287,72 +1668,184 @@ fn log_wave_summary(
     };
     if matches!(verdict, WaveVerdict::Matched { .. }) {
         crate::ulog_info!(
-            "[egress] wave={} mode={:?} verdict={} endpoints=[{}]",
+            "[egress] wave_id={} mode={:?} connect_budget_ms={} wave_budget_ms={} verdict={} endpoints=[{}]",
             wave_id,
             mode,
+            connect_budget.as_millis(),
+            wave_budget.as_millis(),
             verdict_str,
             details.join(", "),
         );
     } else {
         crate::ulog_warn!(
-            "[egress] wave={} mode={:?} verdict={} endpoints=[{}]",
+            "[egress] wave_id={} mode={:?} connect_budget_ms={} wave_budget_ms={} verdict={} endpoints=[{}]",
             wave_id,
             mode,
+            connect_budget.as_millis(),
+            wave_budget.as_millis(),
             verdict_str,
             details.join(", "),
         );
     }
 }
 
-async fn refresh(force: bool, mode: ProbeMode) -> EgressRestrictionStatus {
+fn persist_calibration_async(
+    network_fingerprint: String,
+    expected_ip: String,
+    calibration: HashMap<&'static str, RouteCalibration>,
+) {
+    #[cfg(not(test))]
+    {
+        if let Some(path) = calibration_path() {
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(err) =
+                    save_persisted_calibration(&path, &network_fingerprint, &expected_ip, &calibration)
+                {
+                    crate::ulog_warn!(
+                        "[egress] failed to persist tier2_calibration: {}",
+                        err
+                    );
+                }
+            });
+        }
+    }
+    #[cfg(test)]
+    {
+        let _ = (network_fingerprint, expected_ip, calibration);
+    }
+}
+
+async fn refresh_coalesced(
+    force: bool,
+    mode: ProbeMode,
+    fresh_max_age: Option<Duration>,
+    require_started_after: Option<Instant>,
+) -> EgressRestrictionStatus {
     let requested = Instant::now();
-    let before = cmd_get_egress_restriction();
-    if !before.enabled {
-        return before;
-    }
-    let _probe = PROBE.lock().await;
-    let target = with_gate(|gate| {
-        if !gate.status.enabled {
-            return None;
+    loop {
+        let before = cmd_get_egress_restriction();
+        if !before.enabled {
+            return before;
         }
-        if !force
-            && gate.status.state != CheckState::Suspect
-            && gate.last_attempt.is_some_and(|at| {
-                at.monotonic >= requested
-                    || at.is_fresh_at(SampleTime::now(), CHECK_INTERVAL)
-            })
+        let route_fingerprint = current_network_fingerprint();
+        let flight_key = FlightKey {
+            policy_epoch: before.policy_epoch,
+            route_fingerprint: route_fingerprint.clone(),
+        };
+
+        match AUTHORITY
+            .flight
+            .try_acquire_or_join(flight_key, require_started_after)
         {
-            return None;
-        }
-        // For force refreshes (except SuspectBurst), coalesce truly concurrent
-        // callers whose probe already started after this request arrived.
-        if force
-            && mode != ProbeMode::SuspectBurst
-            && gate
-                .last_attempt
-                .is_some_and(|at| at.monotonic >= requested)
-        {
-            return None;
-        }
-        Some((
-            gate.status.policy_epoch,
-            public_ip(&gate.status.expected_ip)?,
-            gate.tier2_calibration.clone(),
-        ))
-    });
-    if let Some((epoch, expected, calibration_snapshot)) = target {
-        let start = SampleTime::now();
-        let (wave_id, observations) = observe_wave(expected, mode, &calibration_snapshot).await;
-        with_gate(|gate| {
-            if gate.status.policy_epoch != epoch {
-                return;
+            FlightAcquire::Join(rx) => {
+                let _ = wait_flight_rx(rx).await;
+                return cmd_get_egress_restriction();
             }
-            let verdict = evaluate_wave(expected, &observations, &mut gate.tier2_calibration);
-            log_wave_summary(wave_id, mode, &observations, &verdict, &gate.tier2_calibration);
-            gate.finish_wave(epoch, verdict, start, SampleTime::now(), mode);
-        });
+            FlightAcquire::WaitDifferent(rx) => {
+                let _ = wait_flight_rx(rx).await;
+                let after = cmd_get_egress_restriction();
+                if !after.enabled {
+                    return after;
+                }
+                // For explicit manual rechecks that arrived during a previous
+                // flight, if that flight already proved Allowed on the same
+                // policy epoch, reuse it immediately; otherwise loop and launch
+                // a fresh wave started after the caller's request.
+                if require_started_after.is_some()
+                    && after.policy_epoch == before.policy_epoch
+                    && after.is_allowed()
+                {
+                    return after;
+                }
+                continue;
+            }
+            FlightAcquire::Leader(guard) => {
+                let target = with_gate(|gate| {
+                    if !gate.status.enabled {
+                        return None;
+                    }
+                    let invalidated = gate.sync_route_fingerprint(&route_fingerprint);
+                    if invalidated {
+                        persist_calibration_async(
+                            route_fingerprint.clone(),
+                            gate.status.expected_ip.clone(),
+                            gate.tier2_calibration.clone(),
+                        );
+                    }
+                    if let Some(max_age) = fresh_max_age {
+                        if gate.fresh_ip_at(SampleTime::now(), max_age).is_ok() {
+                            return None;
+                        }
+                    }
+                    if !force
+                        && gate.status.state != CheckState::Suspect
+                        && gate.last_attempt.is_some_and(|at| {
+                            at.monotonic >= requested
+                                || at.is_fresh_at(SampleTime::now(), CHECK_INTERVAL)
+                        })
+                    {
+                        return None;
+                    }
+                    if force
+                        && mode != ProbeMode::SuspectBurst
+                        && require_started_after.is_none()
+                        && gate
+                            .last_attempt
+                            .is_some_and(|at| at.monotonic >= requested)
+                    {
+                        return None;
+                    }
+                    Some((
+                        gate.status.policy_epoch,
+                        public_ip(&gate.status.expected_ip)?,
+                        gate.tier2_calibration.clone(),
+                    ))
+                });
+
+                if let Some((epoch, expected, calibration_snapshot)) = target {
+                    let start = SampleTime::now();
+                    let (wave_id, observations) =
+                        observe_wave(expected, mode, &calibration_snapshot).await;
+                    let updated_cal = with_gate(|gate| {
+                        if gate.status.policy_epoch != epoch {
+                            return None;
+                        }
+                        let prev_cal = gate.tier2_calibration.clone();
+                        let verdict =
+                            evaluate_wave(expected, &observations, &mut gate.tier2_calibration);
+                        log_wave_summary(
+                            wave_id,
+                            mode,
+                            &observations,
+                            &verdict,
+                            &gate.tier2_calibration,
+                        );
+                        gate.finish_wave(epoch, verdict, start, SampleTime::now(), mode);
+                        if gate.tier2_calibration != prev_cal {
+                            Some((
+                                gate.route_fingerprint.clone(),
+                                gate.status.expected_ip.clone(),
+                                gate.tier2_calibration.clone(),
+                            ))
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some((fp, expected_ip, cal)) = updated_cal {
+                        persist_calibration_async(fp, expected_ip, cal);
+                    }
+                    guard.complete(wave_id);
+                } else {
+                    guard.complete(LAST_WAVE_ID.load(Ordering::Acquire));
+                }
+                return cmd_get_egress_restriction();
+            }
+        }
     }
-    cmd_get_egress_restriction()
+}
+
+async fn refresh(force: bool, mode: ProbeMode) -> EgressRestrictionStatus {
+    refresh_coalesced(force, mode, None, None).await
 }
 
 async fn run_suspect_burst_loop() {
@@ -1392,8 +1885,41 @@ async fn run_suspect_burst_loop() {
     }
 }
 
+async fn verify_for_startup_with<F, Fut>(backoff: Duration, mut run_wave: F) -> bool
+where
+    F: FnMut(u32) -> Fut,
+    Fut: std::future::Future<Output = EgressRestrictionStatus>,
+{
+    let first = run_wave(1).await;
+    if first.is_allowed() {
+        return true;
+    }
+    // Security invariant: an authoritative Mismatch on wave 1 MUST lock at 0ms
+    // with zero retries. Only transient Unavailable / Suspect (e.g. cold proxy
+    // startup jitter) gets a single confirmation wave.
+    if first.state == CheckState::Mismatch {
+        crate::ulog_warn!(
+            "[egress] startup verification hard-locked on wave=1 state=Mismatch retry=0"
+        );
+        return false;
+    }
+    crate::ulog_info!(
+        "[egress] startup verification wave=1 state={:?}; scheduling confirmation wave=2 after {}ms",
+        first.state,
+        backoff.as_millis(),
+    );
+    if !backoff.is_zero() {
+        tokio::time::sleep(backoff).await;
+    }
+    let second = run_wave(2).await;
+    second.is_allowed()
+}
+
 pub async fn verify_for_startup() -> bool {
-    refresh(true, ProbeMode::StartupOrManual).await.is_allowed()
+    verify_for_startup_with(SUSPECT_WAVE_BACKOFF, |_| {
+        refresh_coalesced(true, ProbeMode::StartupOrManual, None, None)
+    })
+    .await
 }
 
 pub fn start_monitor(app: tauri::AppHandle) {
@@ -1453,7 +1979,8 @@ pub async fn cmd_set_egress_restriction(
 
 #[tauri::command]
 pub async fn cmd_recheck_egress_restriction() -> EgressRestrictionStatus {
-    refresh(true, ProbeMode::StartupOrManual).await
+    let requested = Instant::now();
+    refresh_coalesced(true, ProbeMode::StartupOrManual, None, Some(requested)).await
 }
 
 #[cfg(test)]
@@ -1488,6 +2015,8 @@ mod tests {
             kind,
             observed,
             elapsed_ms: 42,
+            connect_budget_ms: PATROL_CONNECT_TIMEOUT.as_millis() as u64,
+            stage: "ok",
         }
     }
 
@@ -2235,5 +2764,250 @@ mod tests {
         assert_eq!(fresh_exit_ip(Duration::ZERO).await, Ok(None));
         assert_eq!(admit_async(ADMISSION_HOLD_TIMEOUT).await, Ok(None));
         assert!(crate::proxy_config::ensure_model_egress_admitted().is_ok());
+    }
+
+    #[test]
+    fn tiered_probe_budgets_preserve_suspect_12s_hard_ceiling() {
+        let (patrol_wave, patrol_conn) = wave_budgets(ProbeMode::Patrol);
+        assert_eq!(patrol_conn, Duration::from_millis(2_000));
+        assert!(patrol_conn <= patrol_wave);
+
+        let (suspect_wave, suspect_conn) = wave_budgets(ProbeMode::SuspectBurst);
+        assert!(
+            suspect_conn >= Duration::from_millis(2_500)
+                && suspect_conn <= Duration::from_millis(3_000)
+        );
+        assert!(suspect_conn <= suspect_wave);
+
+        let (startup_wave, startup_conn) = wave_budgets(ProbeMode::StartupOrManual);
+        assert!(
+            startup_conn >= Duration::from_millis(2_500)
+                && startup_conn <= Duration::from_millis(3_000)
+        );
+        assert!(startup_conn <= startup_wave);
+
+        // Hard security invariant: 3 SuspectBurst waves + 2 backoffs <= 10s < 12s SUSPECT_MAX_GRACE.
+        let total_suspect_burst =
+            suspect_wave * SUSPECT_MAX_WAVES + SUSPECT_WAVE_BACKOFF * (SUSPECT_MAX_WAVES - 1);
+        assert!(
+            total_suspect_burst <= Duration::from_secs(10),
+            "SuspectBurst budget {total_suspect_burst:?} exceeds 10s target"
+        );
+        assert!(total_suspect_burst < SUSPECT_MAX_GRACE);
+    }
+
+    #[tokio::test]
+    async fn single_flight_coalesces_concurrent_same_epoch_probes_and_separates_new_epoch() {
+        use std::sync::atomic::AtomicUsize;
+
+        let coordinator = ProbeFlightCoordinator::new();
+        let probe_calls = AtomicUsize::new(0);
+        let (started_tx, started_rx) = watch::channel(0usize);
+        let (release_tx, release_rx) = watch::channel(0usize);
+
+        let key_v1 = FlightKey {
+            policy_epoch: 1,
+            route_fingerprint: "fp-proxy-a".to_string(),
+        };
+
+        let run_caller = |key: FlightKey| {
+            let coordinator = &coordinator;
+            let probe_calls = &probe_calls;
+            let started_tx = &started_tx;
+            let mut release_rx = release_rx.clone();
+            async move {
+                loop {
+                    match coordinator.try_acquire_or_join(key.clone(), None) {
+                        FlightAcquire::Leader(guard) => {
+                            let call_num = probe_calls.fetch_add(1, Ordering::SeqCst) + 1;
+                            let _ = started_tx.send_replace(call_num);
+                            let _ = release_rx.wait_for(|&rel| rel >= call_num).await;
+                            guard.complete(call_num as u64);
+                            return call_num as u64;
+                        }
+                        FlightAcquire::Join(rx) => {
+                            if let Some(wave_id) = wait_flight_rx(rx).await {
+                                return wave_id;
+                            }
+                        }
+                        FlightAcquire::WaitDifferent(rx) => {
+                            let _ = wait_flight_rx(rx).await;
+                        }
+                    }
+                }
+            }
+        };
+
+        // 4 concurrent callers sharing the exact same (policy_epoch, route_fingerprint).
+        // State-based watch channels guarantee zero missed wakeups regardless of poll order.
+        let mut s_rx1 = started_rx.clone();
+        let (r1, r2, r3, r4, _) = tokio::join!(
+            run_caller(key_v1.clone()),
+            run_caller(key_v1.clone()),
+            run_caller(key_v1.clone()),
+            run_caller(key_v1.clone()),
+            async {
+                let _ = s_rx1.wait_for(|&n| n >= 1).await;
+                tokio::task::yield_now().await;
+                let _ = release_tx.send_replace(1);
+            }
+        );
+
+        assert_eq!(probe_calls.load(Ordering::SeqCst), 1);
+        assert_eq!((r1, r2, r3, r4), (1, 1, 1, 1));
+
+        // Verify a caller with a changed route_fingerprint does NOT reuse an
+        // in-flight wave from the previous fingerprint.
+        let key_v2 = FlightKey {
+            policy_epoch: 1,
+            route_fingerprint: "fp-proxy-b".to_string(),
+        };
+        let mut s_rx2 = started_rx.clone();
+        let mut s_rx_driver = started_rx.clone();
+        let (old_res, new_res, _) = tokio::join!(
+            run_caller(key_v1.clone()),
+            async {
+                let _ = s_rx2.wait_for(|&n| n >= 2).await;
+                run_caller(key_v2.clone()).await
+            },
+            async {
+                // Release wave 2 (for key_v1)
+                let _ = s_rx_driver.wait_for(|&n| n >= 2).await;
+                tokio::task::yield_now().await;
+                let _ = release_tx.send_replace(2);
+                // Wait for wave 3 (for key_v2) to start and release it
+                let _ = s_rx_driver.wait_for(|&n| n >= 3).await;
+                tokio::task::yield_now().await;
+                let _ = release_tx.send_replace(3);
+            }
+        );
+        assert_eq!(probe_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(old_res, 2);
+        assert_eq!(new_res, 3);
+
+        // Verify leader cancellation drops the slot cleanly without stranding waiters.
+        {
+            let guard = match coordinator.try_acquire_or_join(key_v1.clone(), None) {
+                FlightAcquire::Leader(g) => g,
+                _ => panic!("expected leader"),
+            };
+            let rx = match coordinator.try_acquire_or_join(key_v1.clone(), None) {
+                FlightAcquire::Join(rx) => rx,
+                _ => panic!("expected join"),
+            };
+            drop(guard);
+            assert_eq!(wait_flight_rx(rx).await, None);
+            assert!(matches!(
+                coordinator.try_acquire_or_join(key_v1, None),
+                FlightAcquire::Leader(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn persisted_tier2_calibration_roundtrips_and_invalidates_on_route_or_ip_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CALIBRATION_FILE_NAME);
+        let mut cal = HashMap::new();
+        cal.insert("aws-checkip", RouteCalibration::Aligned);
+        cal.insert("ipify-v4", RouteCalibration::SplitRouted);
+
+        save_persisted_calibration(&path, "fp-a", "1.1.1.1", &cal).unwrap();
+        assert!(path.exists());
+
+        // Same fingerprint + same expected IP -> restores exact calibration.
+        let loaded = load_persisted_calibration(&path, "fp-a", "1.1.1.1");
+        assert_eq!(loaded.get("aws-checkip"), Some(&RouteCalibration::Aligned));
+        assert_eq!(loaded.get("ipify-v4"), Some(&RouteCalibration::SplitRouted));
+
+        // Changed route fingerprint -> fail-closed empty calibration.
+        assert!(load_persisted_calibration(&path, "fp-b", "1.1.1.1").is_empty());
+
+        // Changed expected IP -> fail-closed empty calibration.
+        assert!(load_persisted_calibration(&path, "fp-a", "8.8.8.8").is_empty());
+
+        // Corrupted JSON -> fail-closed empty calibration.
+        std::fs::write(&path, "{not-valid-json").unwrap();
+        assert!(load_persisted_calibration(&path, "fp-a", "1.1.1.1").is_empty());
+
+        // Unknown endpoint names or wrong version are ignored.
+        std::fs::write(
+            &path,
+            r#"{"version":1,"networkFingerprint":"fp-a","expectedIp":"1.1.1.1","endpoints":{"evil-host":"aligned","aws-checkip":"unknown"},"updatedAtUnixMs":1}"#,
+        )
+        .unwrap();
+        assert!(load_persisted_calibration(&path, "fp-a", "1.1.1.1").is_empty());
+
+        // Gate::sync_route_fingerprint invalidates in-memory calibration on change.
+        let mut gate = Gate::new_with_calibration(Ok(policy("1.1.1.1")), "fp-a".into(), cal);
+        assert_eq!(
+            gate.tier2_calibration.get("aws-checkip"),
+            Some(&RouteCalibration::Aligned)
+        );
+        assert!(!gate.sync_route_fingerprint("fp-a"));
+        assert_eq!(gate.tier2_calibration.len(), 2);
+        assert!(gate.sync_route_fingerprint("fp-b"));
+        assert!(gate.tier2_calibration.is_empty());
+    }
+
+    #[tokio::test]
+    async fn verify_for_startup_retries_once_on_transient_unavailable_but_zero_retries_on_mismatch() {
+        let mk_status = |state: CheckState| EgressRestrictionStatus {
+            enabled: true,
+            expected_ip: "1.1.1.1".into(),
+            observed_ip: (state == CheckState::Mismatch).then(|| "9.9.9.9".into()),
+            state,
+            admission_epoch: 1,
+            lock_epoch: u64::from(matches!(state, CheckState::Mismatch | CheckState::Unavailable)),
+            policy_epoch: 1,
+        };
+
+        // Case 1: Wave 1 Mismatch -> 0ms hard lock, ZERO retry (calls == 1).
+        let mut calls = 0u32;
+        let allowed = verify_for_startup_with(Duration::ZERO, |_wave| {
+            calls += 1;
+            let st = mk_status(CheckState::Mismatch);
+            async move { st }
+        })
+        .await;
+        assert!(!allowed);
+        assert_eq!(calls, 1, "Mismatch on startup wave 1 must NEVER retry");
+
+        // Case 2: Wave 1 transient Unavailable -> retries wave 2 -> Matched -> allowed.
+        let mut calls = 0u32;
+        let allowed = verify_for_startup_with(Duration::ZERO, |wave| {
+            calls += 1;
+            let st = if wave == 1 {
+                mk_status(CheckState::Unavailable)
+            } else {
+                mk_status(CheckState::Matched)
+            };
+            async move { st }
+        })
+        .await;
+        assert!(allowed);
+        assert_eq!(calls, 2);
+
+        // Case 3: Both waves Unavailable -> fails closed after exactly 2 waves.
+        let mut calls = 0u32;
+        let allowed = verify_for_startup_with(Duration::ZERO, |_wave| {
+            calls += 1;
+            let st = mk_status(CheckState::Unavailable);
+            async move { st }
+        })
+        .await;
+        assert!(!allowed);
+        assert_eq!(calls, 2);
+
+        // Case 4: Wave 1 Matched -> immediate allow (calls == 1).
+        let mut calls = 0u32;
+        let allowed = verify_for_startup_with(Duration::ZERO, |_wave| {
+            calls += 1;
+            let st = mk_status(CheckState::Matched);
+            async move { st }
+        })
+        .await;
+        assert!(allowed);
+        assert_eq!(calls, 1);
     }
 }
