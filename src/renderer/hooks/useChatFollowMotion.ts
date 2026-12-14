@@ -39,12 +39,19 @@ export function useChatFollowMotion({
   useLayoutEffect(() => {
     if (!scroller || !admitted || recoveryFenced) return;
     const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const OSCILLATION_WINDOW_MS = 600;
+    const MAX_OSCILLATION_REVERSALS = 4;
     let frame: number | null = null;
     let shrinkConfirmFrame: number | null = null;
     let initial = true;
     let position = scroller.scrollTop;
     let velocity = 0;
     let lastTime = 0;
+    let lastWriteTarget: number | null = null;
+    let lastWriteDirection: -1 | 0 | 1 = 0;
+    let lastWriteTime = 0;
+    let oscillationReversals = 0;
+    let oscillationSettledUntil = 0;
 
     const cancelShrinkConfirm = () => {
       if (shrinkConfirmFrame !== null) cancelAnimationFrame(shrinkConfirmFrame);
@@ -59,7 +66,31 @@ export function useChatFollowMotion({
     };
     const canFollow = () => !!followEnabledRef.current && scroller.clientHeight > 0;
     const bottom = () => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    const write = (top: number) => virtuosoRef.current?.scrollTo({ top, behavior: 'auto' });
+    const write = (top: number): boolean => {
+      const now = performance.now();
+      if (oscillationSettledUntil > now) {
+        return false;
+      }
+      if (lastWriteTarget !== null && Math.abs(top - lastWriteTarget) > 1) {
+        const direction: -1 | 1 = top > lastWriteTarget ? 1 : -1;
+        if (now - lastWriteTime > OSCILLATION_WINDOW_MS) {
+          oscillationReversals = 0;
+        } else if (lastWriteDirection !== 0 && direction !== lastWriteDirection) {
+          oscillationReversals += 1;
+          if (oscillationReversals >= MAX_OSCILLATION_REVERSALS) {
+            oscillationSettledUntil = now + OSCILLATION_WINDOW_MS;
+            oscillationReversals = 0;
+            lastWriteDirection = 0;
+            return false;
+          }
+        }
+        lastWriteDirection = direction;
+        lastWriteTime = now;
+      }
+      lastWriteTarget = top;
+      virtuosoRef.current?.scrollTo({ top, behavior: 'auto' });
+      return true;
+    };
     const needsImmediate = (gap: number) => initial || motionPreference?.matches
       || followEnabledRef.current === 'force'
       // A whole new screen should not leave the latest output trailing offscreen.
@@ -118,13 +149,17 @@ export function useChatFollowMotion({
       const decay = Math.exp(-32 * dt);
       position = Math.min(target, Math.max(actual, target + (error + momentum * dt) * decay));
       velocity = (velocity - 32 * momentum * dt) * decay;
-      write(position);
+      if (!write(position)) {
+        cancel();
+        return;
+      }
       frame = requestAnimationFrame(tick);
       motionFrameRef.current = true;
     };
 
     const align = () => {
       if (!canFollow()) { cancel(); return; }
+      if (oscillationSettledUntil > performance.now()) { cancel(); return; }
       const target = bottom();
       const gap = target - scroller.scrollTop;
       if (gap < 0 && !initial && !motionPreference?.matches && followEnabledRef.current !== 'force') {
@@ -142,7 +177,9 @@ export function useChatFollowMotion({
       initial = false;
       if (immediate) {
         cancel();
-        if (gap !== 0) write(target);
+        if (gap !== 0 && !write(target)) {
+          return;
+        }
       }
       // A size notification can precede Virtuoso's padding/footer DOM commit.
       // Always reconcile that notification on the next frame, even if geometry

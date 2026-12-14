@@ -12,7 +12,7 @@
  * subresource loading stays inside the configured img/media allow-list.
  */
 
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 import { resolveAppResourceUrl } from '@/utils/appResourceProtocol';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import type { ToolAttachment } from '../../shared/types/tool-attachment';
@@ -107,53 +107,35 @@ export type AttachmentUrlState =
   | { state: 'pending' }
   | { state: 'error'; reason: string };
 
-function computeSyncState(attachment: ToolAttachment, sessionId: string | null): AttachmentUrlState | null {
+export function resolveToolAttachmentUrlSync(
+  attachment: Pick<ToolAttachment, 'pendingId' | 'refPath'>,
+  sessionId: string | null,
+): AttachmentUrlState {
   if (attachment.pendingId && !attachment.refPath) return { state: 'pending' };
   if (attachment.refPath.startsWith('error://')) {
     return { state: 'error', reason: attachment.refPath.slice('error://'.length) };
   }
   const refError = getToolAttachmentRefError(attachment.refPath, sessionId);
   if (refError) return { state: 'error', reason: refError };
-  return null;
-}
 
-interface ResolverEntry {
-  refPath: string;
-  sessionId: string | null;
-  url: string | null;
+  if (!isTauriEnvironment()) {
+    return { state: 'ready', url: attachment.refPath };
+  }
+
+  const protocolUrl = resolveTauriToolAttachmentUrl(attachment.refPath, sessionId);
+  if (protocolUrl) {
+    return { state: 'ready', url: protocolUrl };
+  }
+  return { state: 'loading' };
 }
 
 export function useAttachmentUrl(
   attachment: ToolAttachment,
   sessionId: string | null,
 ): AttachmentUrlState {
-  const syncState = computeSyncState(attachment, sessionId);
-
-  // Derived-state-from-props pattern (React docs): reset resolvedUrl during
-  // render when the input attachment changes — avoids the
-  // react-hooks/set-state-in-effect lint hit for "manually re-syncing state".
-  const [entry, setEntry] = useState<ResolverEntry>({ refPath: attachment.refPath, sessionId, url: null });
-  if (entry.refPath !== attachment.refPath || entry.sessionId !== sessionId) {
-    setEntry({ refPath: attachment.refPath, sessionId, url: null });
-  }
-
-  useEffect(() => {
-    if (syncState !== null) return;
-    let cancelled = false;
-    void resolveToolAttachmentUrl(attachment, sessionId).then(url => {
-      if (cancelled) return;
-      setEntry(prev =>
-        prev.refPath === attachment.refPath && prev.sessionId === sessionId
-          ? { ...prev, url }
-          : prev,
-      );
-    });
-    return () => { cancelled = true; };
-  }, [attachment, sessionId, syncState]);
-
-  if (syncState !== null) return syncState;
-  if (entry.refPath !== attachment.refPath || entry.url === null) {
-    return { state: 'loading' };
-  }
-  return { state: 'ready', url: entry.url };
+  const { pendingId, refPath } = attachment;
+  return useMemo(
+    () => resolveToolAttachmentUrlSync({ pendingId, refPath }, sessionId),
+    [pendingId, refPath, sessionId],
+  );
 }

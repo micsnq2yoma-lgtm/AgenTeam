@@ -29,15 +29,34 @@ interface Props {
   attachment: ToolAttachment;
 }
 
+const MAX_CACHED_IMAGE_DIMENSIONS = 200;
+const cachedImageDimensionsByUrl = new Map<string, { width: number; height: number }>();
+
+function rememberImageDimensions(url: string, width: number, height: number): void {
+  if (width <= 0 || height <= 0) return;
+  if (cachedImageDimensionsByUrl.has(url)) {
+    cachedImageDimensionsByUrl.delete(url);
+  } else if (cachedImageDimensionsByUrl.size >= MAX_CACHED_IMAGE_DIMENSIONS) {
+    const oldestKey = cachedImageDimensionsByUrl.keys().next().value;
+    if (oldestKey !== undefined) {
+      cachedImageDimensionsByUrl.delete(oldestKey);
+    }
+  }
+  cachedImageDimensionsByUrl.set(url, { width, height });
+}
+
 export default function ToolImageAttachment({ attachment }: Props) {
   const { t } = useTranslation('chat');
   const tab = useTabStateOptional();
   const toast = useToastOptional();
   const sessionId = tab?.sessionId ?? null;
   const urlState = useAttachmentUrl(attachment, sessionId);
+  const readyUrl = urlState.state === 'ready' ? urlState.url : null;
+  const cachedDimensions = readyUrl ? cachedImageDimensionsByUrl.get(readyUrl) ?? null : null;
   const [zoomed, setZoomed] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const mediaRef = useRef<HTMLButtonElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
   const [captionWidth, setCaptionWidth] = useState<number | null>(null);
   const localPath = attachment.sourcePath ?? attachment.savedPath ?? null;
   const notifyRowLayoutChanged = useNotifyRowLayoutChanged();
@@ -52,16 +71,25 @@ export default function ToolImageAttachment({ attachment }: Props) {
   }, []);
 
   const handleImageLoad = useCallback(() => {
+    const img = imgRef.current;
+    if (readyUrl && img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      rememberImageDimensions(readyUrl, img.naturalWidth, img.naturalHeight);
+    }
     updateCaptionWidth();
     if (!notifiedSettledRef.current) {
       notifiedSettledRef.current = true;
       notifyRowLayoutChanged('attachment-settle');
     }
-  }, [notifyRowLayoutChanged, updateCaptionWidth]);
+  }, [notifyRowLayoutChanged, readyUrl, updateCaptionWidth]);
 
   useLayoutEffect(() => {
     if (urlState.state !== 'ready') {
       return;
+    }
+
+    const img = imgRef.current;
+    if (readyUrl && img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      rememberImageDimensions(readyUrl, img.naturalWidth, img.naturalHeight);
     }
 
     updateCaptionWidth();
@@ -76,7 +104,7 @@ export default function ToolImageAttachment({ attachment }: Props) {
     const observer = new ResizeObserver(updateCaptionWidth);
     observer.observe(media);
     return () => observer.disconnect();
-  }, [urlState.state, updateCaptionWidth]);
+  }, [readyUrl, urlState.state, updateCaptionWidth]);
 
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -223,9 +251,17 @@ export default function ToolImageAttachment({ attachment }: Props) {
           className="group inline-flex max-w-full overflow-hidden rounded-md border border-[var(--line)] bg-[var(--paper-inset)]/30 transition-transform hover:scale-[1.01]"
         >
           <img
+            ref={imgRef}
             src={urlState.url}
             alt={attachment.caption || t('shell.toolChrome.common.generatedImageAlt')}
-            loading="lazy"
+            decoding="async"
+            width={cachedDimensions?.width}
+            height={cachedDimensions?.height}
+            style={
+              cachedDimensions
+                ? { aspectRatio: `${cachedDimensions.width} / ${cachedDimensions.height}` }
+                : undefined
+            }
             onLoad={handleImageLoad}
             className="block h-auto max-h-80 max-w-full object-contain"
           />
