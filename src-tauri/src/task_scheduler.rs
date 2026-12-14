@@ -10,9 +10,10 @@ use tokio::sync::RwLock;
 use crate::cron_task::CronRunRecord;
 use crate::task::task_protects_session_identity;
 use crate::task::{
-    task_protected_session_ids, Task, TaskExecutionMode, TaskExecutionSettlement,
-    TaskExecutionTerminalTransition, TaskExecutionTrigger, TaskListFilter, TaskStatus,
-    TaskUpdateStatusInput, TransitionActor, TransitionSource,
+    task_protected_session_ids, EgressReplayClaimOutcome, EgressReplayClaimState, Task,
+    TaskExecutionMode, TaskExecutionSettlement, TaskExecutionTerminalTransition,
+    TaskExecutionTrigger, TaskListFilter, TaskStatus, TaskUpdateStatusInput, TransitionActor,
+    TransitionSource,
 };
 use crate::task_trigger::{
     DetectorCancellation, DetectorInvocationCause, DetectorRunRequest, PendingTaskActivation,
@@ -32,9 +33,12 @@ pub struct TaskSchedulerController {
     // A stopped worker no longer owns an execution row. Retain its exact queue
     // while a failed durable interruption is retried before restricted park.
     interrupted_by_egress: tokio::sync::Mutex<HashMap<String, (String, Option<i64>)>>,
-    /// Strict `(task_id, firing_id)` deduplication set for egress replay so the
-    /// same interrupted firing can never execute twice (ISS-021 P0-4).
-    replayed_egress_firings: tokio::sync::Mutex<std::collections::HashSet<(String, String)>>,
+    /// Two-phase `(task_id, firing_id)` replay state for egress replay. A
+    /// firing stays `Claimed` while dispatch is in flight and becomes
+    /// `Completed` only after dispatch succeeds; a restart drops unfinished
+    /// `Claimed` state so the firing can be retried instead of lost.
+    replayed_egress_firings:
+        tokio::sync::Mutex<HashMap<(String, String), EgressReplayClaimState>>,
     /// Optional store override used by tests and cancellation paths; production
     /// resolves the process-global TaskStore.
     task_store_override: Option<Arc<crate::task::TaskStore>>,
@@ -301,7 +305,7 @@ impl TaskSchedulerController {
             shutting_down: Arc::new(AtomicBool::new(false)),
             egress_parked: Arc::new(AtomicBool::new(false)),
             interrupted_by_egress: tokio::sync::Mutex::new(HashMap::new()),
-            replayed_egress_firings: tokio::sync::Mutex::new(std::collections::HashSet::new()),
+            replayed_egress_firings: tokio::sync::Mutex::new(HashMap::new()),
             task_store_override: None,
         }
     }
@@ -685,33 +689,71 @@ impl TaskSchedulerController {
     }
 
     /// Strictly idempotent claim for replaying an egress-interrupted firing.
-    /// Persists the claim to the TaskStore before returning `true` so a crash
-    /// after dispatch cannot replay the same firing twice on restart.
+    /// Persists the `claimed` phase to the TaskStore before returning so a
+    /// crash after dispatch cannot replay the same firing twice on restart.
     pub async fn claim_egress_replay_once(
         &self,
         task_id: &str,
         firing_id: &str,
     ) -> Result<bool, String> {
+        Ok(matches!(
+            self.claim_egress_replay_outcome(task_id, firing_id).await?,
+            EgressReplayClaimOutcome::Claimed
+        ))
+    }
+
+    async fn claim_egress_replay_outcome(
+        &self,
+        task_id: &str,
+        firing_id: &str,
+    ) -> Result<EgressReplayClaimOutcome, String> {
         if firing_id.is_empty() {
-            return Ok(true);
+            return Ok(EgressReplayClaimOutcome::Claimed);
         }
         let mut replayed = self.replayed_egress_firings.lock().await;
         let key = (task_id.to_string(), firing_id.to_string());
-        if replayed.contains(&key) {
-            return Ok(false);
+        if let Some(state) = replayed.get(&key) {
+            return Ok(match state {
+                EgressReplayClaimState::Claimed => EgressReplayClaimOutcome::AlreadyClaimed,
+                EgressReplayClaimState::Completed => EgressReplayClaimOutcome::AlreadyCompleted,
+            });
         }
         if let Some(store) = self.task_store() {
             match store.claim_egress_replay_once(task_id, firing_id) {
-                Ok(true) => {}
-                Ok(false) => {
-                    replayed.insert(key);
-                    return Ok(false);
+                Ok(EgressReplayClaimOutcome::Claimed) => {}
+                Ok(EgressReplayClaimOutcome::AlreadyClaimed) => {
+                    replayed.insert(key, EgressReplayClaimState::Claimed);
+                    return Ok(EgressReplayClaimOutcome::AlreadyClaimed);
+                }
+                Ok(EgressReplayClaimOutcome::AlreadyCompleted) => {
+                    replayed.insert(key, EgressReplayClaimState::Completed);
+                    return Ok(EgressReplayClaimOutcome::AlreadyCompleted);
                 }
                 Err(error) => return Err(error),
             }
         }
-        replayed.insert(key);
-        Ok(true)
+        replayed.insert(key, EgressReplayClaimState::Claimed);
+        Ok(EgressReplayClaimOutcome::Claimed)
+    }
+
+    /// Persist the `completed` phase after dispatch returned `Ok(())`.
+    async fn complete_egress_replay_claim(
+        &self,
+        task_id: &str,
+        firing_id: &str,
+    ) -> Result<(), String> {
+        if firing_id.is_empty() {
+            return Ok(());
+        }
+        let mut replayed = self.replayed_egress_firings.lock().await;
+        if let Some(store) = self.task_store() {
+            store.complete_egress_replay_claim(task_id, firing_id)?;
+        }
+        replayed.insert(
+            (task_id.to_string(), firing_id.to_string()),
+            EgressReplayClaimState::Completed,
+        );
+        Ok(())
     }
 
     /// Release a claimed replay key when dispatch failed so a later retry can run.
@@ -734,31 +776,41 @@ impl TaskSchedulerController {
     }
 
     /// Idempotently replay one egress-interrupted firing keyed by `(task_id, firing_id)`.
-    /// Returns `Ok(false)` when this exact firing was already replayed.
     pub async fn replay_egress_firing(
         &self,
         task_id: &str,
         replay: &EgressReplay,
-    ) -> Result<bool, String> {
+    ) -> Result<EgressReplayOutcome, String> {
         let firing_id = replay.firing_id();
-        let claimed = self
-            .claim_egress_replay_once(task_id, firing_id)
+        let claim = self
+            .claim_egress_replay_outcome(task_id, firing_id)
             .await
             .map_err(|error| {
                 format!("failed to persist egress replay claim for task {task_id}: {error}")
             })?;
-        if !claimed {
-            ulog_info!(
-                "[task-scheduler] Skipping duplicate egress replay for task={} firing_id={}",
-                task_id,
-                firing_id
-            );
-            return Ok(false);
+        match claim {
+            EgressReplayClaimOutcome::AlreadyCompleted => {
+                ulog_info!(
+                    "[task-scheduler] Skipping already-completed egress replay for task={} firing_id={}",
+                    task_id,
+                    firing_id
+                );
+                return Ok(EgressReplayOutcome::AlreadyCompleted);
+            }
+            EgressReplayClaimOutcome::AlreadyClaimed => {
+                ulog_info!(
+                    "[task-scheduler] Egress replay already in progress for task={} firing_id={}",
+                    task_id,
+                    firing_id
+                );
+                return Ok(EgressReplayOutcome::InProgress);
+            }
+            EgressReplayClaimOutcome::Claimed => {}
         }
         let result = match replay {
             EgressReplay::RunNow { .. } => self.trigger_now(task_id).await.map(|_| ()),
-            EgressReplay::Rerun { .. } => match crate::task::get_task_store() {
-                Some(store) => crate::task_application::TaskApplication::new(store, None)
+            EgressReplay::Rerun { .. } => match self.task_store() {
+                Some(store) => crate::task_application::TaskApplication::new(store.as_ref(), None)
                     .rerun_ordinary(task_id)
                     .await
                     .map(|_| ())
@@ -767,7 +819,15 @@ impl TaskSchedulerController {
             },
         };
         match result {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                if let Err(error) = self.complete_egress_replay_claim(task_id, firing_id).await {
+                    self.release_egress_replay_claim(task_id, firing_id).await;
+                    return Err(format!(
+                        "failed to persist completed egress replay claim for task {task_id}: {error}"
+                    ));
+                }
+                Ok(EgressReplayOutcome::Executed)
+            }
             Err(error) => {
                 self.release_egress_replay_claim(task_id, firing_id).await;
                 Err(error)
@@ -3406,6 +3466,17 @@ impl EgressReplay {
     }
 }
 
+/// Outcome of `replay_egress_firing`. Only `Executed` and `AlreadyCompleted`
+/// prove the Task firing was durably dispatched and may settle the work ledger
+/// item; `InProgress` means another claim still owns dispatch and must be
+/// retried later instead of marked settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EgressReplayOutcome {
+    Executed,
+    AlreadyCompleted,
+    InProgress,
+}
+
 impl<'de> serde::Deserialize<'de> for EgressReplay {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -4067,18 +4138,84 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = dir.path().join("data");
         let store = crate::task::TaskStore::new(data_dir.clone());
-        assert!(store.claim_egress_replay_once("task-crash", "firing-crash").unwrap());
-        assert!(!store.claim_egress_replay_once("task-crash", "firing-crash").unwrap());
+        assert_eq!(
+            store.claim_egress_replay_once("task-crash", "firing-crash").unwrap(),
+            EgressReplayClaimOutcome::Claimed
+        );
+        assert_eq!(
+            store.claim_egress_replay_once("task-crash", "firing-crash").unwrap(),
+            EgressReplayClaimOutcome::AlreadyClaimed
+        );
 
-        // Fresh TaskStore (simulated process restart) must still reject replay.
+        // Unfinished `claimed` state is treated as interrupted, not complete:
+        // a fresh TaskStore after a crash-before-dispatch must allow retry.
         let reopened = crate::task::TaskStore::new(data_dir.clone());
-        assert!(!reopened.claim_egress_replay_once("task-crash", "firing-crash").unwrap());
-        // Distinct firing remains claimable.
-        assert!(reopened.claim_egress_replay_once("task-crash", "firing-next").unwrap());
-
-        reopened.release_egress_replay_claim("task-crash", "firing-crash").unwrap();
+        assert_eq!(
+            reopened.claim_egress_replay_once("task-crash", "firing-crash").unwrap(),
+            EgressReplayClaimOutcome::Claimed
+        );
+        reopened.complete_egress_replay_claim("task-crash", "firing-crash").unwrap();
+        let after_complete = crate::task::TaskStore::new(data_dir.clone());
+        assert_eq!(
+            after_complete.claim_egress_replay_once("task-crash", "firing-crash").unwrap(),
+            EgressReplayClaimOutcome::AlreadyCompleted
+        );
+        // Distinct firing remains claimable and releasable after failed dispatch.
+        assert_eq!(
+            after_complete.claim_egress_replay_once("task-crash", "firing-next").unwrap(),
+            EgressReplayClaimOutcome::Claimed
+        );
+        after_complete.release_egress_replay_claim("task-crash", "firing-next").unwrap();
         let after_release = crate::task::TaskStore::new(data_dir);
-        assert!(after_release.claim_egress_replay_once("task-crash", "firing-crash").unwrap());
+        assert_eq!(
+            after_release.claim_egress_replay_once("task-crash", "firing-next").unwrap(),
+            EgressReplayClaimOutcome::Claimed
+        );
+    }
+
+    #[tokio::test]
+    async fn egress_replay_claim_persisted_before_dispatch_restart_still_executes() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let store = Arc::new(crate::task::TaskStore::new(data_dir.clone()));
+        let mut scheduler = TaskSchedulerController::new();
+        scheduler.task_store_override = Some(store.clone());
+
+        // The `claimed` phase is persisted before any dispatch starts.
+        assert!(scheduler
+            .claim_egress_replay_once("task-crash", "firing-crash")
+            .await
+            .unwrap());
+        assert!(!scheduler
+            .claim_egress_replay_once("task-crash", "firing-crash")
+            .await
+            .unwrap());
+        let raw = std::fs::read_to_string(data_dir.join("egress-replay-claims.json")).unwrap();
+        assert!(raw.contains("claimed"), "claim must be durably persisted before dispatch: {raw}");
+
+        // Simulated crash before dispatch: the restarted scheduler must allow
+        // the same firing to execute rather than permanently skipping it.
+        drop(scheduler);
+        let reopened = Arc::new(crate::task::TaskStore::new(data_dir.clone()));
+        let mut restarted = TaskSchedulerController::new();
+        restarted.task_store_override = Some(reopened);
+        assert!(restarted
+            .claim_egress_replay_once("task-crash", "firing-crash")
+            .await
+            .unwrap());
+
+        // Only after dispatch succeeds does `completed` become durable.
+        restarted
+            .complete_egress_replay_claim("task-crash", "firing-crash")
+            .await
+            .unwrap();
+        let final_store = Arc::new(crate::task::TaskStore::new(data_dir));
+        let mut after_complete = TaskSchedulerController::new();
+        after_complete.task_store_override = Some(final_store);
+        assert!(!after_complete
+            .claim_egress_replay_once("task-crash", "firing-crash")
+            .await
+            .unwrap());
     }
 
     #[tokio::test]
@@ -4155,7 +4292,9 @@ mod tests {
         assert!(!interrupted.contains_key(&task_a.id));
         drop(interrupted);
 
-        // Replay claim persisted before/independent of memory must survive restart.
+        // Replay claim persisted before/independent of memory must survive
+        // restart; an unfinished claim (crash before dispatch) is retryable,
+        // while a durably completed claim suppresses re-execution.
         assert!(scheduler
             .claim_egress_replay_once(&task_a.id, &queue_a)
             .await
@@ -4164,10 +4303,21 @@ mod tests {
             .claim_egress_replay_once(&task_a.id, &queue_a)
             .await
             .unwrap());
-        let reopened_store = Arc::new(crate::task::TaskStore::new(data_dir));
+        let reopened_store = Arc::new(crate::task::TaskStore::new(data_dir.clone()));
         let mut restarted = TaskSchedulerController::new();
         restarted.task_store_override = Some(reopened_store);
-        assert!(!restarted
+        assert!(restarted
+            .claim_egress_replay_once(&task_a.id, &queue_a)
+            .await
+            .unwrap());
+        restarted
+            .complete_egress_replay_claim(&task_a.id, &queue_a)
+            .await
+            .unwrap();
+        let completed_store = Arc::new(crate::task::TaskStore::new(data_dir));
+        let mut after_complete = TaskSchedulerController::new();
+        after_complete.task_store_override = Some(completed_store);
+        assert!(!after_complete
             .claim_egress_replay_once(&task_a.id, &queue_a)
             .await
             .unwrap());

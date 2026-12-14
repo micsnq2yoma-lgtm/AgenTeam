@@ -371,6 +371,7 @@ vi.mock('../agent-session', async () => ({
   getDispatchedTurnIdentity: mocks.getDispatchedTurnIdentity,
   getAgentState: mocks.getAgentState,
   getBuiltinLiveSessionSnapshot: mocks.getBuiltinLiveSessionSnapshot,
+  getBuiltinQueuedWorkSnapshot: vi.fn(() => []),
   getBuiltinMcpEffectiveSnapshot: mocks.getBuiltinMcpEffectiveSnapshot,
   getCurrentMcpServers: mocks.getCurrentMcpServers,
   getAgents: mocks.getAgents,
@@ -439,6 +440,7 @@ vi.mock('../runtimes/external-session', () => ({
   getExternalCurrentTurnIdentity: mocks.getExternalCurrentTurnIdentity,
   getExternalLiveAssistantMessage: mocks.getExternalLiveAssistantMessage,
   getExternalLiveSessionSnapshot: mocks.getExternalLiveSessionSnapshot,
+  getExternalQueuedWorkSnapshot: vi.fn(() => []),
   getExternalMcpEffectiveSnapshot: mocks.getExternalMcpEffectiveSnapshot,
   getExternalPendingInteractiveRequests: mocks.getExternalPendingInteractiveRequests,
   getExternalQueueStatus: mocks.getExternalQueueStatus,
@@ -504,6 +506,11 @@ vi.mock('../utils/admin-config', () => ({
 
 vi.mock('../utils/management-api-client', () => ({
   managementApi: mocks.managementApi,
+}));
+
+vi.mock('./activity-reporter', () => ({
+  notifySessionActivityTransition: vi.fn(),
+  currentSessionActivityToken: vi.fn(() => 'test-session-activity-token'),
 }));
 
 vi.mock('../SessionStore', () => ({

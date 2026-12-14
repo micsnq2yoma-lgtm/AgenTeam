@@ -5,7 +5,7 @@ import type { ExternalRuntimeConfigPatch, ExternalRuntimeConfigSnapshot } from '
 import { canDrainExternalQueue, shouldQueueExternalSend } from '../external-queue-policy';
 import { mergeRuntimeConfigPatches } from '../../session-core/runtime-config-policy';
 import type { ChatQueueResponseMode } from '../../../shared/config-types';
-import type { QueueStatusImage, QueueStatusItem, QueuedWorkSnapshot, TurnOwner } from '../../session-core/turn-queue';
+import type { QueueStatusImage, QueueStatusItem, QueuedWorkAttachment, QueuedWorkSnapshot, TurnOwner } from '../../session-core/turn-queue';
 import type { SessionMessage } from '../../types/session';
 import type {
   ExternalConfigSource,
@@ -490,17 +490,59 @@ export function getExternalQueueStatusSnapshot(): QueueStatusItem[] {
   return items;
 }
 
+function externalQueuedWorkAttachments(
+  operation: ExternalQueuedMessageOperation,
+): QueuedWorkAttachment[] | undefined {
+  const attachments = operation.userProjection.message.attachments;
+  if (attachments && attachments.length > 0) {
+    const imageSizes = new Map<string, number>();
+    for (const img of operation.images ?? []) {
+      if (typeof img.sizeBytes !== 'number') continue;
+      if (img.id) imageSizes.set(`id:${img.id}`, img.sizeBytes);
+      imageSizes.set(`name:${img.name}`, img.sizeBytes);
+    }
+    return attachments.map((att) => {
+      const sizeBytes = imageSizes.get(`id:${att.id}`) ?? imageSizes.get(`name:${att.name}`);
+      return {
+        id: att.id,
+        name: att.name,
+        ...(att.mimeType ? { mimeType: att.mimeType } : {}),
+        ...(typeof sizeBytes === 'number' ? { sizeBytes } : {}),
+        ...(att.path ? { relativePath: att.path } : {}),
+        ...(att.mimeType ? { isImage: att.mimeType.startsWith('image/') } : {}),
+      };
+    });
+  }
+  if (!operation.images || operation.images.length === 0) return undefined;
+  return operation.images.map((img, index) => ({
+    id: img.id || `img-${index}`,
+    name: img.name,
+    mimeType: img.mimeType,
+    ...(typeof img.sizeBytes === 'number' ? { sizeBytes: img.sizeBytes } : {}),
+    ...('relativePath' in img && img.relativePath ? { relativePath: img.relativePath } : {}),
+    ...(img.mimeType ? { isImage: img.mimeType.startsWith('image/') } : {}),
+  }));
+}
+
 export function getExternalQueuedWorkSnapshot(): QueuedWorkSnapshot[] {
   const items: QueuedWorkSnapshot[] = [];
   const seen = new Set<string>();
   const append = (q: ExternalQueuedMessageOperation): void => {
-    if (seen.has(q.queueId) || !q.text) return;
+    if (seen.has(q.queueId)) return;
+    const attachments = externalQueuedWorkAttachments(q);
+    if (!q.text && (!attachments || attachments.length === 0)) return;
     seen.add(q.queueId);
+    const preview = stripLeadingSystemReminder(q.text).slice(0, 100)
+      || attachments?.map(att => att.name).join(', ').slice(0, 100)
+      || '';
     items.push({
       queueId: q.queueId,
       runtimeQueue: 'external',
-      preview: stripLeadingSystemReminder(q.text).slice(0, 100),
-      payload: { text: q.text },
+      preview,
+      payload: {
+        text: q.text,
+        ...(attachments && attachments.length > 0 ? { attachments } : {}),
+      },
     });
   };
   if (

@@ -564,13 +564,27 @@ pub(crate) fn recovery_message_for_item(
             let text = payload
                 .get("text")
                 .and_then(serde_json::Value::as_str)
-                .filter(|text| !text.is_empty())?;
+                .unwrap_or_default()
+                .to_string();
+            let attachments: Option<Vec<crate::inbox::types::PendingInboxAttachment>> =
+                match payload.get("attachments") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(value) => {
+                        let parsed: Vec<crate::inbox::types::PendingInboxAttachment> =
+                            serde_json::from_value(value.clone()).ok()?;
+                        (!parsed.is_empty()).then_some(parsed)
+                    }
+                };
+            if text.is_empty() && attachments.is_none() {
+                return None;
+            }
             let event_id = stable_outbox_message_id(&format!("queued:{session_id}:{queue_id}"));
             let mut msg = crate::inbox::types::PendingInboxMessage::new_external_request(
                 session_id.clone(),
-                text.to_string(),
+                text,
             );
             msg.message_id = event_id.clone();
+            msg.attachments = attachments;
             msg.session_event = Some(serde_json::json!({
                 "version": 1,
                 "type": "queued.message",
@@ -743,6 +757,7 @@ fn resume_event_message(session_id: &str) -> crate::inbox::types::PendingInboxMe
         from_label: "AgenTeam".to_string(),
         to_session_id: session_id.to_string(),
         text: String::new(),
+        attachments: None,
         reply_back: false,
         timestamp_ms: chrono::Utc::now().timestamp_millis(),
         kind: crate::inbox::types::InboxMessageKind::Event,
@@ -1028,15 +1043,28 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                         }
                     }
                     match scheduler.replay_egress_firing(task_id, replay_mode).await {
-                        Ok(executed) => {
+                        Ok(
+                            crate::task_scheduler::EgressReplayOutcome::Executed
+                            | crate::task_scheduler::EgressReplayOutcome::AlreadyCompleted,
+                        ) => {
                             ulog_info!(
-                                "[network-resume] task {} replay ({:?}, executed={})",
+                                "[network-resume] task {} replay ({:?}) completed",
                                 task_id,
-                                replay_mode,
-                                executed
+                                replay_mode
                             );
                             let _ = ledger
                                 .mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
+                        }
+                        Ok(crate::task_scheduler::EgressReplayOutcome::InProgress) => {
+                            let _ = ledger.release_resume_claim(
+                                &item.id,
+                                chrono::Utc::now().timestamp_millis(),
+                            );
+                            ulog_info!(
+                                "[network-resume] task {} replay ({:?}) is still in progress; retaining ledger item",
+                                task_id,
+                                replay_mode
+                            );
                         }
                         Err(error) => {
                             let _ = ledger.release_resume_claim(
@@ -1519,16 +1547,17 @@ mod tests {
             true,
         );
         let original_json = serde_json::to_string(&original).unwrap();
+        let expected_id = original.message_id.clone();
         {
             let ledger = crate::work_ledger::WorkLedger::open(ledger_dir.clone()).unwrap();
             ledger
                 .record_item(crate::work_ledger::WorkLedgerItem {
-                    id: format!("inbox:{}", original.message_id),
+                    id: format!("inbox:{expected_id}"),
                     origin: crate::work_ledger::WorkOrigin::SessionInbox,
                     item: crate::work_ledger::WorkItemKind::SessionInbox {
                         session_id: "boss-1".to_string(),
                         workspace: "/ws".to_string(),
-                        event_id: original.message_id.clone(),
+                        event_id: expected_id.clone(),
                         turn_id: None,
                         payload_json: Some(original_json),
                     },
@@ -1541,19 +1570,20 @@ mod tests {
         }
         let reopened = crate::work_ledger::WorkLedger::open(ledger_dir).unwrap();
         let item = reopened
-            .get(&format!("inbox:{}", original.message_id))
+            .get(&format!("inbox:{expected_id}"))
             .unwrap();
         assert_eq!(
             crate::work_ledger::decide_resume_action(&item, &BTreeSet::new()),
             crate::work_ledger::ResumeAction::ResumeModel
         );
         let (recovered, ws) = recovery_message_for_item(&item).expect("must rebuild original");
-        assert_eq!(recovered.message_id, original.message_id);
+        assert_eq!(recovered.message_id, expected_id);
         assert_eq!(recovered.to_session_id, "boss-1");
         assert_eq!(recovered.text, "please generate the report");
         assert_eq!(recovered.from_session_id.as_deref(), Some("worker-9"));
         assert_eq!(ws, Some(PathBuf::from("/ws")));
 
+        let expected_id_for_delivery = expected_id.clone();
         let delivered = deliver_claimed_recovery_message(
             &reopened,
             &item,
@@ -1562,7 +1592,7 @@ mod tests {
             ws,
             2_000,
             |msg, _ws| async move {
-                assert_eq!(msg.message_id, original.message_id);
+                assert_eq!(msg.message_id, expected_id_for_delivery);
                 assert_eq!(msg.text, "please generate the report");
                 crate::inbox::deliver::DeliverOutcome::Delivered {
                     message_id: msg.message_id,
@@ -1572,7 +1602,7 @@ mod tests {
         .await;
         assert!(delivered);
         assert!(reopened
-            .get(&format!("inbox:{}", original.message_id))
+            .get(&format!("inbox:{expected_id}"))
             .is_none());
     }
 
@@ -1630,6 +1660,56 @@ mod tests {
         .await;
         assert!(delivered);
         assert!(reopened.get("queue:sess-q:q-42").is_none());
+    }
+
+    #[test]
+    fn queued_payload_recovery_restores_attachment_only_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
+        let payload = serde_json::json!({
+            "text": "",
+            "attachments": [{
+                "id": "att-1",
+                "name": "diagram.png",
+                "mimeType": "image/png",
+                "sizeBytes": 2048,
+                "relativePath": "attachments/diagram.png",
+                "isImage": true
+            }]
+        });
+        ledger
+            .reconcile_queued_messages(
+                "sess-att",
+                "/ws-att",
+                &[crate::work_ledger::QueuedMessageSnapshot {
+                    queue_id: "q-att".into(),
+                    runtime_queue: "builtin".into(),
+                    preview: "diagram.png".into(),
+                    payload_json: Some(payload.to_string()),
+                }],
+                1_000,
+            )
+            .unwrap();
+        let item = ledger.get("queue:sess-att:q-att").unwrap();
+        let (recovered, ws) = recovery_message_for_item(&item).expect("attachment payload");
+        assert_eq!(recovered.text, "");
+        assert_eq!(recovered.to_session_id, "sess-att");
+        assert_eq!(ws, Some(PathBuf::from("/ws-att")));
+        let attachments = recovered.attachments.expect("recovered attachments");
+        assert_eq!(attachments.len(), 1);
+        assert_eq!(attachments[0].id, "att-1");
+        assert_eq!(attachments[0].name, "diagram.png");
+        assert_eq!(attachments[0].mime_type.as_deref(), Some("image/png"));
+        assert_eq!(attachments[0].size_bytes, Some(2048));
+        assert_eq!(
+            attachments[0].relative_path.as_deref(),
+            Some("attachments/diagram.png")
+        );
+        assert_eq!(attachments[0].is_image, Some(true));
+        assert_eq!(
+            recovered.session_event.as_ref().and_then(|v| v["type"].as_str()),
+            Some("queued.message")
+        );
     }
 
     #[test]

@@ -553,7 +553,7 @@ import {
   setProjectCapabilityEnabled,
 } from './project-capabilities';
 import { createGlobalSkillInventorySnapshot } from './global-skill-inventory';
-import { managementApi } from './utils/management-api-client';
+import { managementApi, markManagementHostActive } from './utils/management-api-client';
 import { notifySessionMetadataChanged } from './utils/session-metadata-events';
 import { snapshotForOwnedSession, snapshotForImSession, continuationBirthFields } from './utils/session-snapshot';
 import { completePeerProfileSnapshot, resolvePeerProfileBirth, type PeerProfile } from './utils/peer-profile';
@@ -2386,6 +2386,7 @@ function startupBeacon(step: string): void {
 }
 
 async function main() {
+  markManagementHostActive();
   startupBeacon(
     `main() entered, pid=${process.pid}, platform=${process.platform}, argv=${process.argv.length} args`,
   );
@@ -11834,7 +11835,7 @@ description: >
             );
             return jsonResponse(meetingResult, meetingResult.accepted ? 200 : 409);
           }
-          const { handleInboxDrain } = await import('./inbox/drain-handler');
+          const { handleInboxDrain, queuedWorkAttachmentsToImages } = await import('./inbox/drain-handler');
           // PRD 0.2.18 cross-review fix (CC): workspacePath comes from THIS
           // sidecar's session metadata. process.cwd() is app bundle / `/`, and
           // AGENTEAM_AGENT_DIR env is not reliable for sidecar-to-sidecar inbox.
@@ -11848,7 +11849,8 @@ description: >
                 const { admitTaskNotification } = await import('./session-engine/task-notification');
                 return admitTaskNotification(engine, options.taskNotification, text, sessionMeta?.agentDir ?? currentAgentDir ?? process.cwd());
               }
-              let images: import('./runtimes/types').ImagePayload[] | undefined;
+              let images: import('./runtimes/types').ImagePayload[] | undefined =
+                queuedWorkAttachmentsToImages(options?.attachments);
               let beforeDispatch = options?.beforeDispatch;
               if (options?.channelHandoff) {
                 const { channelHandoffGuard, channelHandoffImages } = await import('./inbox/channel-handoff');
@@ -11856,7 +11858,8 @@ description: >
                 beforeDispatch = channelHandoffGuard(handoff, targetSessionId, getRuntimeSessionIdForRequest);
                 const validation = await beforeDispatch();
                 if (!validation.accepted) return { queued: false, error: validation.error };
-                images = await channelHandoffImages(handoff, sessionMeta?.agentDir ?? currentAgentDir ?? process.cwd(), eventId);
+                const handoffImages = await channelHandoffImages(handoff, sessionMeta?.agentDir ?? currentAgentDir ?? process.cwd(), eventId);
+                if (handoffImages.length > 0) images = [...(images ?? []), ...handoffImages];
               }
               return engine.enqueueInboxMessage({
                 text,

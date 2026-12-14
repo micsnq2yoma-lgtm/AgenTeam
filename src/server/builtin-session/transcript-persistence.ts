@@ -78,7 +78,10 @@ export async function persistTranscriptNow(options: {
     // Lazy creation can happen after the admitted user surface was staged.
     // Transfer that surface once; subsequent content is already canonical.
     for (const message of transcriptState.messages) {
-      if (message.role === 'user') product.admitUser(messageWireToSessionMessage(message));
+      if (message.role !== 'user') continue;
+      const stored = messageWireToSessionMessage(message);
+      if (message.turnId) product.admitUser(stored, message.turnId);
+      else product.admitUser(stored);
     }
     transcriptState.messages.length = 0;
     if (options.metadataDisposition !== 'skip' && options.lastActiveAt) {

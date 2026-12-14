@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { handleInboxDrain, type InboxInjector } from './drain-handler';
+import { handleInboxDrain, queuedWorkAttachmentsToImages, type InboxInjector } from './drain-handler';
 import { InboxEventCoalescer } from './coalesce';
 import type { PendingInboxMessage } from './types';
 import { parseLeadingSystemReminder, parseSessionSendRequestDisplay } from '../../shared/systemReminder';
@@ -118,6 +118,68 @@ describe('handleInboxDrain scenario routing', () => {
     expect(result).toMatchObject({ accepted: false });
     expect(result.reason).toContain('SPACE_DELIVERY_RETIRED');
     expect(injector).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleInboxDrain queued message attachments', () => {
+  const attachments = [{
+    id: 'att-1',
+    name: 'diagram.png',
+    mimeType: 'image/png',
+    sizeBytes: 2048,
+    relativePath: 'attachments/diagram.png',
+    isImage: true,
+  }, {
+    id: 'att-2',
+    name: 'notes.pdf',
+    mimeType: 'application/pdf',
+    relativePath: 'attachments/notes.pdf',
+    isImage: false,
+  }];
+
+  it('forwards restored queued attachments to the injector options', async () => {
+    const injector = vi.fn<InboxInjector>(async () => ({ queued: false }));
+    const result = await handleInboxDrain([{
+      messageId: 'queued-event-1',
+      fromSessionId: 'sess-a',
+      fromLabel: '',
+      toSessionId: 'sess-b',
+      text: '',
+      replyBack: false,
+      kind: 'request',
+      attachments,
+      sessionEvent: {
+        version: 1,
+        type: 'queued.message',
+        eventId: 'queued-event-1',
+        createdAt: '2026-12-14T00:00:00.000Z',
+        targetSessionId: 'sess-b',
+        reason: 'queued_after_restart',
+      },
+    }], injector);
+
+    expect(result).toEqual({ accepted: true });
+    expect(injector).toHaveBeenCalledTimes(1);
+    expect(injector.mock.calls[0][0]).toBe('');
+    expect(injector.mock.calls[0][2]?.attachments).toEqual(attachments);
+  });
+
+  it('restores image attachment refs and skips non-image or pathless attachments', () => {
+    expect(queuedWorkAttachmentsToImages([
+      ...attachments,
+      { id: 'att-3', name: 'inline.png', mimeType: 'image/png', isImage: true },
+      { id: 'att-4', name: 'plain', mimeType: undefined, relativePath: 'attachments/plain', isImage: true },
+    ])).toEqual([
+      {
+        kind: 'attachment_ref',
+        id: 'att-1',
+        name: 'diagram.png',
+        mimeType: 'image/png',
+        relativePath: 'attachments/diagram.png',
+        sizeBytes: 2048,
+      },
+    ]);
+    expect(queuedWorkAttachmentsToImages(undefined)).toBeUndefined();
   });
 });
 

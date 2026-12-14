@@ -6,6 +6,7 @@
 
 import type { SessionEvent } from './session-event';
 import type { NetworkReturnReference } from '../../shared/agentNetworkReturn';
+import type { QueuedWorkAttachment } from '../session-core/turn-queue';
 
 /// Inbox message kind — request (initial dispatch), reply (turn-end pushback),
 /// or event (system-delivered watch/status event).
@@ -22,6 +23,8 @@ export interface PendingInboxMessage {
   toSessionId: string;
   /** Prompt text — naming matches Rust `text` field (transport-level neutral) */
   text: string;
+  /** Durable attachment refs carried by a recovered queued message. */
+  attachments?: QueuedWorkAttachment[];
   replyBack: boolean;
   timestampMs?: number;
   kind?: InboxMessageKind;

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { NO_CHANNEL_DELIVERY } from '../session-core/channel-delivery';
 import {
+  beginPromotedItem,
   getBuiltinQueuedWorkSnapshot,
   pushMessage,
   pushPendingMidTurn,
@@ -9,7 +10,12 @@ import {
 } from './queue';
 import type { MessageQueueItem } from './types';
 
-function queueItem(id: string, text: string, surfacedUserMessageId?: string): MessageQueueItem {
+function queueItem(
+  id: string,
+  text: string,
+  surfacedUserMessageId?: string,
+  attachments?: MessageQueueItem['attachments'],
+): MessageQueueItem {
   return {
     id,
     message: { role: 'user', content: [{ type: 'text', text }] },
@@ -17,6 +23,7 @@ function queueItem(id: string, text: string, surfacedUserMessageId?: string): Me
     wasQueued: true,
     resolve: () => undefined,
     channelDelivery: NO_CHANNEL_DELIVERY,
+    ...(attachments ? { attachments } : {}),
     ...(surfacedUserMessageId ? { surfacedUserMessageId } : {}),
   };
 }
@@ -40,5 +47,44 @@ describe('getBuiltinQueuedWorkSnapshot', () => {
       { queueId: 'q-mid', runtimeQueue: 'builtin', preview: 'mid text', payload: { text: 'mid text' } },
       { queueId: 'q-boundary', runtimeQueue: 'builtin', preview: 'boundary raw text', payload: { text: 'boundary raw text' } },
     ]);
+  });
+
+  it('preserves attachment-only queued messages and full attachment refs', () => {
+    pushMessage(queueItem('q-att', '', undefined, [{
+      id: 'att-1',
+      name: 'diagram.png',
+      size: 2048,
+      mimeType: 'image/png',
+      relativePath: 'attachments/diagram.png',
+      isImage: true,
+    }]));
+
+    expect(getBuiltinQueuedWorkSnapshot()).toEqual([{
+      queueId: 'q-att',
+      runtimeQueue: 'builtin',
+      preview: 'diagram.png',
+      payload: {
+        text: '',
+        attachments: [{
+          id: 'att-1',
+          name: 'diagram.png',
+          mimeType: 'image/png',
+          sizeBytes: 2048,
+          relativePath: 'attachments/diagram.png',
+          isImage: true,
+        }],
+      },
+    }]);
+  });
+
+  it('keeps promoted in-flight items in the snapshot until the running turn takes over', () => {
+    beginPromotedItem(queueItem('q-promoted', 'promoted prompt'));
+
+    expect(getBuiltinQueuedWorkSnapshot()).toEqual([{
+      queueId: 'q-promoted',
+      runtimeQueue: 'builtin',
+      preview: 'promoted prompt',
+      payload: { text: 'promoted prompt' },
+    }]);
   });
 });

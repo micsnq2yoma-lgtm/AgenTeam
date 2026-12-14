@@ -88,12 +88,18 @@ export function clearExternalSessionMessages(sessionId?: string): void {
   transcriptCursor = null;
 }
 
-export function pushExternalSessionMessage(message: SessionMessage): void {
+/**
+ * `turnId` is the execution queue identity for a user message that starts a new
+ * turn. Omit it for a mid-turn message that joins the current running turn.
+ */
+export function pushExternalSessionMessage(message: SessionMessage, turnId?: string): void {
   const product = getExternalProductContent();
   if (product && message.role === 'user') {
-    product.admitUser(message);
+    if (turnId) product.admitUser(message, turnId);
+    else product.admitUser(message);
     return;
   }
+  if (turnId) message.turnId = turnId;
   allSessionMessages.push(message);
 }
 
@@ -212,7 +218,11 @@ export async function persistExternalUserMessageAppend(
     const product = getExternalProductContent()!;
     // A first user can be staged before its metadata birth. Transfer that
     // admitted prefix once; V2 never installs the legacy history array.
-    for (const message of allSessionMessages) if (message.role === 'user') product.admitUser(message);
+    for (const message of allSessionMessages) {
+      if (message.role !== 'user') continue;
+      if (message.turnId) product.admitUser(message, message.turnId);
+      else product.admitUser(message);
+    }
     allSessionMessages = [];
     const user = active.writer.projection.messages.get(_userMessageId);
     const { preview: lastMessagePreview } = resolveLastVisibleTurnPreview(user ? [toStoredTranscriptMessage(user)] : []);

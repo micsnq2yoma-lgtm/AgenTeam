@@ -35,4 +35,48 @@ describe('getExternalQueuedWorkSnapshot', () => {
       { queueId: 'xq-two', runtimeQueue: 'external', preview: 'full external queued text two', payload: { text: 'full external queued text two' } },
     ]);
   });
+
+  it('preserves attachment-only queued messages with image and non-image refs', async () => {
+    const queue = await loadFreshQueueOwner();
+    const withAttachments: SessionMessage = {
+      ...userMessage(''),
+      attachments: [
+        { id: 'img-1', name: 'shot.png', mimeType: 'image/png', path: 'attachments/shot.png' },
+        { id: 'doc-1', name: 'notes.pdf', mimeType: 'application/pdf', path: 'attachments/notes.pdf' },
+      ],
+    };
+    queue.enqueueExternalMessageOperation({
+      text: '',
+      queueId: 'xq-att',
+      userMessage: withAttachments,
+      images: [{ kind: 'attachment_ref', id: 'img-1', name: 'shot.png', mimeType: 'image/png', relativePath: 'attachments/shot.png', sizeBytes: 512 }],
+      context,
+      runtimeConfig,
+    });
+    expect(queue.getExternalQueuedWorkSnapshot()).toEqual([{
+      queueId: 'xq-att',
+      runtimeQueue: 'external',
+      preview: 'shot.png, notes.pdf',
+      payload: {
+        text: '',
+        attachments: [
+          {
+            id: 'img-1',
+            name: 'shot.png',
+            mimeType: 'image/png',
+            sizeBytes: 512,
+            relativePath: 'attachments/shot.png',
+            isImage: true,
+          },
+          {
+            id: 'doc-1',
+            name: 'notes.pdf',
+            mimeType: 'application/pdf',
+            relativePath: 'attachments/notes.pdf',
+            isImage: false,
+          },
+        ],
+      },
+    }]);
+  });
 });

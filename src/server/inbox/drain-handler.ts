@@ -18,8 +18,9 @@ import { renderSessionEventPrompt } from './session-event';
 import { buildInReplyToSnippet } from './types';
 import type { PendingInboxMessage, DrainResponse, InboxTurnMeta } from './types';
 import type { SessionEvent } from './session-event';
-import type { DispatchGuard } from '../session-core/turn-queue';
+import type { DispatchGuard, QueuedWorkAttachment } from '../session-core/turn-queue';
 import type { InboxAdmissionResult } from '../session-engine/types';
+import type { AttachmentRefImagePayload } from '../runtimes/types';
 import { buildNetworkResumeReminder, buildTaskCommentReminder } from '../../shared/systemReminder';
 import { parseNetworkReturnReference } from '../../shared/agentNetworkReturn';
 import {
@@ -156,8 +157,31 @@ export type InboxInjector = (
     beforeDispatch?: DispatchGuard;
     taskNotification?: import('./session-event').TaskResultEvent;
     channelHandoff?: { eventId: string; targetSessionId: string; handoff: ChannelHandoff };
+    attachments?: QueuedWorkAttachment[];
   },
 ) => Promise<InboxAdmissionResult>;
+
+/** Restore durable queued-message attachment refs into Sidecar image ingress payloads. */
+export function queuedWorkAttachmentsToImages(
+  attachments: QueuedWorkAttachment[] | undefined,
+): AttachmentRefImagePayload[] | undefined {
+  if (!attachments || attachments.length === 0) return undefined;
+  const images: AttachmentRefImagePayload[] = [];
+  for (const att of attachments) {
+    if (!att.relativePath || !att.mimeType) continue;
+    if (att.isImage === false) continue;
+    if (!att.mimeType.startsWith('image/') && att.isImage !== true) continue;
+    images.push({
+      kind: 'attachment_ref',
+      ...(att.id ? { id: att.id } : {}),
+      name: att.name,
+      mimeType: att.mimeType,
+      relativePath: att.relativePath,
+      ...(typeof att.sizeBytes === 'number' ? { sizeBytes: att.sizeBytes } : {}),
+    });
+  }
+  return images.length > 0 ? images : undefined;
+}
 
 type InboxInjectorOptions = NonNullable<Parameters<InboxInjector>[2]>;
 
@@ -207,6 +231,9 @@ function prepareDrainMessage(msg: PendingInboxMessage): PreparedDrainMessage {
   const allowLazySessionMaterialization =
     msg.kind === 'event'
     && msg.sessionEvent?.type === 'task.comment';
+  const queuedAttachments = msg.sessionEvent?.type === 'queued.message' && msg.attachments?.length
+    ? msg.attachments
+    : undefined;
   return {
     prompt,
     meta,
@@ -215,6 +242,7 @@ function prepareDrainMessage(msg: PendingInboxMessage): PreparedDrainMessage {
       channelHandoff,
       taskNotification,
       queueId: msg.messageId,
+      ...(queuedAttachments ? { attachments: queuedAttachments } : {}),
     },
   };
 }
@@ -257,6 +285,7 @@ export async function handleInboxDrain(
         && !prepared.meta
         && !prepared.injectOptions.channelHandoff
         && !prepared.injectOptions.taskNotification
+        && !prepared.injectOptions.attachments?.length
         && !msg.networkReturn;
 
       if (canCoalesce && coalescer) {

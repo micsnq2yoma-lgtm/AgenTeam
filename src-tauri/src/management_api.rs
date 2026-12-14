@@ -7271,7 +7271,11 @@ mod session_activity_tests {
         let v2_dir = data_dir.join("sessions-v2");
         std::fs::create_dir_all(&v2_dir).unwrap();
         let session_id = "sess-prod-chain";
-        let turn_id = "turn-prod-1";
+        // Execution turn identity is the queue id; the user message id is a
+        // distinct anchor. Production admission must report the queue id so
+        // the ledger and V2 committed turns compare the same value.
+        let turn_id = "q-exec-prod-1";
+        let message_id = "u-prod-msg-1";
         let ledger = crate::work_ledger::WorkLedger::open(ledger_dir.clone()).unwrap();
         let running = SessionActivityRequest {
             activity: crate::session_activity::ActivityReport::Running,
@@ -7305,7 +7309,7 @@ mod session_activity_tests {
         let batch = serde_json::json!({
             "id": "b-1", "mode": "delta", "fromRevision": 1, "revision": 2,
             "operations": [{"kind": "turn-update", "turn": {
-                "id": turn_id, "rootUserMessageId": "u-1",
+                "id": turn_id, "rootUserMessageId": message_id,
                 "startedAt": "2026-12-14T10:00:00Z", "status": "complete"
             }}]
         });
@@ -7326,6 +7330,7 @@ mod session_activity_tests {
         let item = reopened.get(&format!("session:{session_id}")).unwrap();
         let committed = crate::network_resume::committed_turn_ids_for_session(&data_dir, session_id);
         assert!(committed.contains(turn_id));
+        assert!(!committed.contains(message_id));
         assert_eq!(
             crate::work_ledger::decide_resume_action(&item, &committed),
             crate::work_ledger::ResumeAction::DeliverOutboxOnly

@@ -68,6 +68,18 @@ describe('resolveManagedOAuthCredential', () => {
 });
 
 
+describe('isManagementHostAvailable', () => {
+  it('requires both management env and the Sidecar main entrypoint marker', async () => {
+    vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '31415');
+    const client = await import('./management-api-client');
+    // A test runner launched from a desktop Session inherits the env but is not
+    // the Sidecar process that owns a work ledger.
+    expect(client.isManagementHostAvailable()).toBe(false);
+    client.markManagementHostActive();
+    expect(client.isManagementHostAvailable()).toBe(true);
+  });
+});
+
 describe('loopback input error projection', () => {
   it('preserves actionable schema details with a stable input-error code', async () => {
     const { readLoopbackJson } = await import('./loopback-response');

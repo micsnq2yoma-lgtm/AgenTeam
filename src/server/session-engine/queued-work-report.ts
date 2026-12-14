@@ -1,17 +1,23 @@
 import type { QueuedWorkSnapshot } from '../session-core/turn-queue';
-import { managementApi } from '../utils/management-api-client';
+import { isManagementHostAvailable, managementApi } from '../utils/management-api-client';
 
 /**
  * Persist the runtime's full pending queue snapshot into the Rust work ledger
- * (fsync'd WAL) before a queued input is acknowledged to its caller. Returns
- * true when no Session activity credential is bound (Global Sidecar) or Rust
- * confirmed the durable write.
+ * (fsync'd WAL) before a queued input is acknowledged to its caller. Missing a
+ * Session activity credential while a Rust host is present is a fail-closed
+ * error: without it Rust cannot bind the snapshot to the owning Session, so
+ * admitting queued work would make recovery impossible. Processes with no Rust
+ * management host (standalone Node, pure unit tests) have no ledger to persist.
  */
 export async function persistQueuedWorkSnapshot(
   items: QueuedWorkSnapshot[],
   token: string | undefined,
 ): Promise<boolean> {
-  if (!token) return true;
+  if (!token) {
+    if (!isManagementHostAvailable()) return true;
+    console.warn('[work-ledger] Missing Session activity token; refusing queued-work snapshot');
+    return false;
+  }
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const result = await managementApi('/api/session/queued-messages', 'POST', {

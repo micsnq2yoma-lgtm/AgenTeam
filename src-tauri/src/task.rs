@@ -1598,6 +1598,29 @@ pub(crate) fn is_terminal_execution_stop_request(from: TaskStatus, to: TaskStatu
 
 // ================ Store ================
 
+/// Two-phase durable state for one `(task_id, firing_id)` egress replay claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EgressReplayClaimState {
+    Claimed,
+    Completed,
+}
+
+impl EgressReplayClaimState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Claimed => "claimed",
+            Self::Completed => "completed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EgressReplayClaimOutcome {
+    Claimed,
+    AlreadyClaimed,
+    AlreadyCompleted,
+}
+
 pub struct TaskStore {
     /// taskId → Task (full row)
     inner: Arc<RwLock<HashMap<String, Task>>>,
@@ -1615,9 +1638,12 @@ pub struct TaskStore {
     /// process start. Ordinary reads must never reinterpret a live admission
     /// as a restart recovery.
     comments_needing_recovery: Arc<StdMutex<HashSet<String>>>,
-    /// Durable `(task_id, firing_id)` replay claims so egress replay cannot
-    /// execute twice across a crash/restart (ISS-021 P0-4).
-    egress_replay_claims: StdMutex<HashSet<(String, String)>>,
+    /// Durable two-phase `(task_id, firing_id)` replay claims. A persisted
+    /// `claimed` row marks an in-process dispatch; only `completed` (written
+    /// after dispatch returned `Ok`) survives restart as deduplicated. A
+    /// restart treats unfinished `claimed` rows as retryable so a crash before
+    /// dispatch can never permanently lose a Task firing (ISS-021 P0-4).
+    egress_replay_claims: StdMutex<HashMap<(String, String), EgressReplayClaimState>>,
     egress_replay_claims_path: PathBuf,
     #[cfg(test)]
     fail_next_acceptance_comment_persist: std::sync::atomic::AtomicBool,
@@ -1692,37 +1718,52 @@ impl TaskStore {
         store
     }
 
-    fn load_egress_replay_claims(path: &Path) -> HashSet<(String, String)> {
+    fn load_egress_replay_claims(
+        path: &Path,
+    ) -> HashMap<(String, String), EgressReplayClaimState> {
         let Ok(raw) = fs::read_to_string(path) else {
-            return HashSet::new();
+            return HashMap::new();
         };
         let Ok(rows) = serde_json::from_str::<Vec<Vec<String>>>(&raw) else {
             ulog_warn!(
                 "[task] ignoring corrupt egress replay claims file: {}",
                 path.display()
             );
-            return HashSet::new();
+            return HashMap::new();
         };
         rows.into_iter()
             .filter_map(|mut row| {
-                if row.len() < 2 {
+                // Only durably completed replays may suppress work after a
+                // restart. `claimed` rows (and legacy 2-field rows written
+                // before two-phase claims existed) are unfinished: the
+                // process that owned them is gone, so retrying is safe.
+                if row.len() < 3 {
                     return None;
                 }
+                let status = row.pop().unwrap_or_default();
                 let firing_id = row.pop().unwrap_or_default();
                 let task_id = row.pop().unwrap_or_default();
-                (!task_id.is_empty() && !firing_id.is_empty())
-                    .then_some((task_id, firing_id))
+                if task_id.is_empty() || firing_id.is_empty() || status != "completed" {
+                    return None;
+                }
+                Some(((task_id, firing_id), EgressReplayClaimState::Completed))
             })
             .collect()
     }
 
     fn persist_egress_replay_claims(
         path: &Path,
-        claims: &HashSet<(String, String)>,
+        claims: &HashMap<(String, String), EgressReplayClaimState>,
     ) -> Result<(), String> {
         let mut rows: Vec<Vec<String>> = claims
             .iter()
-            .map(|(task_id, firing_id)| vec![task_id.clone(), firing_id.clone()])
+            .map(|((task_id, firing_id), state)| {
+                vec![
+                    task_id.clone(),
+                    firing_id.clone(),
+                    state.as_str().to_string(),
+                ]
+            })
             .collect();
         rows.sort();
         let content = serde_json::to_string(&rows)
@@ -1731,32 +1772,73 @@ impl TaskStore {
             .map_err(|error| format!("persist egress replay claims: {error}"))
     }
 
-    /// Atomically claim `(task_id, firing_id)` for replay, persisting before
-    /// the caller dispatches work. Returns `Ok(false)` if already claimed.
+    /// Atomically claim `(task_id, firing_id)` for replay and persist the
+    /// `claimed` phase before the caller dispatches work. A `completed`
+    /// claim survives restart; an unfinished `claimed` claim is retryable.
     pub fn claim_egress_replay_once(
         &self,
         task_id: &str,
         firing_id: &str,
-    ) -> Result<bool, String> {
+    ) -> Result<EgressReplayClaimOutcome, String> {
         if firing_id.is_empty() {
-            return Ok(true);
+            return Ok(EgressReplayClaimOutcome::Claimed);
         }
         let mut claims = self
             .egress_replay_claims
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let key = (task_id.to_string(), firing_id.to_string());
-        if claims.contains(&key) {
-            return Ok(false);
+        match claims.get(&key) {
+            Some(EgressReplayClaimState::Completed) => {
+                return Ok(EgressReplayClaimOutcome::AlreadyCompleted)
+            }
+            Some(EgressReplayClaimState::Claimed) => {
+                return Ok(EgressReplayClaimOutcome::AlreadyClaimed)
+            }
+            None => {}
         }
-        claims.insert(key.clone());
+        claims.insert(key.clone(), EgressReplayClaimState::Claimed);
         if let Err(error) =
             Self::persist_egress_replay_claims(&self.egress_replay_claims_path, &claims)
         {
             claims.remove(&key);
             return Err(error);
         }
-        Ok(true)
+        Ok(EgressReplayClaimOutcome::Claimed)
+    }
+
+    /// Persist the `completed` phase only after dispatch returned `Ok(())`.
+    pub fn complete_egress_replay_claim(
+        &self,
+        task_id: &str,
+        firing_id: &str,
+    ) -> Result<(), String> {
+        if firing_id.is_empty() {
+            return Ok(());
+        }
+        let mut claims = self
+            .egress_replay_claims
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let key = (task_id.to_string(), firing_id.to_string());
+        let previous = claims.insert(key.clone(), EgressReplayClaimState::Completed);
+        if previous == Some(EgressReplayClaimState::Completed) {
+            return Ok(());
+        }
+        if let Err(error) =
+            Self::persist_egress_replay_claims(&self.egress_replay_claims_path, &claims)
+        {
+            match previous {
+                Some(state) => {
+                    claims.insert(key, state);
+                }
+                None => {
+                    claims.remove(&key);
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Release a persisted replay claim after failed dispatch so a retry can run.
@@ -1773,13 +1855,13 @@ impl TaskStore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let key = (task_id.to_string(), firing_id.to_string());
-        if !claims.remove(&key) {
+        let Some(previous) = claims.remove(&key) else {
             return Ok(());
-        }
+        };
         if let Err(error) =
             Self::persist_egress_replay_claims(&self.egress_replay_claims_path, &claims)
         {
-            claims.insert(key);
+            claims.insert(key, previous);
             return Err(error);
         }
         Ok(())

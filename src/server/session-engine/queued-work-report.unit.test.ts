@@ -1,11 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const management = vi.hoisted(() => vi.fn());
-vi.mock('../utils/management-api-client', () => ({ managementApi: management }));
+const hostAvailable = vi.hoisted(() => vi.fn(() => true));
+vi.mock('../utils/management-api-client', () => ({
+  managementApi: management,
+  isManagementHostAvailable: hostAvailable,
+}));
 
 import { persistQueuedAdmissionOrRollback, persistQueuedWorkSnapshot } from './queued-work-report';
 
-afterEach(() => management.mockReset());
+afterEach(() => {
+  management.mockReset();
+  hostAvailable.mockReset();
+  hostAvailable.mockReturnValue(true);
+});
 
 const snapshot = [{
   queueId: 'q-1',
@@ -15,7 +23,16 @@ const snapshot = [{
 }];
 
 describe('persistQueuedWorkSnapshot', () => {
-  it('skips the management call when no Session activity token is bound', async () => {
+  it('fails closed without calling management when no Session activity token is bound to a Rust host', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await expect(persistQueuedWorkSnapshot(snapshot, undefined)).resolves.toBe(false);
+    expect(management).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Missing Session activity token'));
+    warn.mockRestore();
+  });
+
+  it('skips persistence explicitly when no Rust management host exists', async () => {
+    hostAvailable.mockReturnValue(false);
     await expect(persistQueuedWorkSnapshot(snapshot, undefined)).resolves.toBe(true);
     expect(management).not.toHaveBeenCalled();
   });
@@ -59,6 +76,15 @@ describe('persistQueuedAdmissionOrRollback', () => {
     await expect(persistQueuedAdmissionOrRollback(true, 'q-ok', () => snapshot, 'token', cancel)).resolves.toBe(true);
     expect(management).toHaveBeenCalledTimes(1);
     expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('rolls back the queued runtime item when the Session activity token is missing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const cancel = vi.fn(async () => undefined);
+    await expect(persistQueuedAdmissionOrRollback(true, 'q-no-token', () => snapshot, undefined, cancel)).resolves.toBe(false);
+    expect(management).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledWith('q-no-token');
+    warn.mockRestore();
   });
 
   it('rolls back the queued runtime item and rejects admission when persistence fails', async () => {

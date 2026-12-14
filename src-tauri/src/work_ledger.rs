@@ -1718,4 +1718,58 @@ mod tests {
             .unwrap();
         assert!(reopened.get("queue:s-q:q-1").is_none());
     }
+
+    #[test]
+    fn reconcile_keeps_promoted_item_until_running_report_settles_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = WorkLedger::open(dir.path().join("ledger")).unwrap();
+        let snapshots = vec![
+            QueuedMessageSnapshot {
+                queue_id: "q-promoted".into(),
+                runtime_queue: "builtin".into(),
+                preview: "promoted".into(),
+                payload_json: Some(
+                    serde_json::json!({
+                        "text": "",
+                        "attachments": [{
+                            "id": "att-1",
+                            "name": "image.png",
+                            "mimeType": "image/png",
+                            "relativePath": "attachments/image.png",
+                            "isImage": true
+                        }]
+                    })
+                    .to_string(),
+                ),
+            },
+            QueuedMessageSnapshot {
+                queue_id: "q-stale".into(),
+                runtime_queue: "builtin".into(),
+                preview: "stale".into(),
+                payload_json: Some("{\"text\":\"stale\"}".into()),
+            },
+        ];
+        ledger
+            .reconcile_queued_messages("s-promoted", "/ws", &snapshots, 1_000)
+            .unwrap();
+        // The promoted item has left the pending queue but is still in flight;
+        // rust reports it in the snapshot until the running turn is bound.
+        ledger
+            .reconcile_queued_messages("s-promoted", "/ws", &snapshots[..1], 2_000)
+            .unwrap();
+        let promoted = ledger.get("queue:s-promoted:q-promoted").unwrap();
+        assert_eq!(
+            decide_resume_action(&promoted, &BTreeSet::new()),
+            ResumeAction::ResumeQueuedMessage
+        );
+        match &promoted.item {
+            WorkItemKind::QueuedMessage { payload_json, .. } => {
+                let payload: serde_json::Value =
+                    serde_json::from_str(payload_json.as_deref().unwrap()).unwrap();
+                assert_eq!(payload["attachments"][0]["relativePath"], "attachments/image.png");
+            }
+            other => panic!("unexpected queued item: {other:?}"),
+        }
+        assert!(ledger.get("queue:s-promoted:q-stale").is_none());
+    }
 }
