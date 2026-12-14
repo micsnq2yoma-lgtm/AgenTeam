@@ -926,7 +926,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   --sidebar-pm-border: #DFC0AC;
   --sidebar-pm-ink: #4A2B1B;
   --sidebar-pm-icon: #B85C38;
-  --sidebar-pm-badge-bg: #B85C38;
+  --sidebar-pm-badge-bg: #9C4220;
   --sidebar-pm-badge-ink: #FFFBF7;
   --sidebar-pm-bar: #B85C38;
 
@@ -997,8 +997,8 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   --sidebar-pm-border: #6B4736;
   --sidebar-pm-ink: #F6DFD2;
   --sidebar-pm-icon: #E89674;
-  --sidebar-pm-badge-bg: #D9724B;
-  --sidebar-pm-badge-ink: #FFFBF7;
+  --sidebar-pm-badge-bg: #E89674;
+  --sidebar-pm-badge-ink: #24150E;
   --sidebar-pm-bar: #E07E58;
 }
 

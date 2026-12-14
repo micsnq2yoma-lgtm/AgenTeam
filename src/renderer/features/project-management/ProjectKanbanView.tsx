@@ -122,7 +122,7 @@ export const ProjectKanbanView = memo(function ProjectKanbanView({
                       </button>
 
                       <div className="flex items-center justify-between gap-2 border-t border-[var(--line-subtle)] pt-2 text-xs text-[var(--ink-muted)]">
-                        <span className={overdue ? 'font-semibold text-[#B85C38]' : ''}>
+                        <span className={overdue ? 'font-semibold text-[var(--accent)]' : ''}>
                           截止 {item.dueDate}
                         </span>
                         <div className="flex items-center gap-1">
@@ -139,7 +139,7 @@ export const ProjectKanbanView = memo(function ProjectKanbanView({
                             <button
                               type="button"
                               onClick={() => onChangeStatus(item, 'done')}
-                              className="rounded-md border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] hover:border-[#3D8E5E] hover:text-[#2B6F47]"
+                              className="rounded-md border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--success)] hover:text-[var(--success)]"
                             >
                               完成
                             </button>

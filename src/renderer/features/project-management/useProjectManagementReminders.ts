@@ -68,7 +68,16 @@ export async function dispatchProjectManagementReminders({
       continue;
     }
     const lastLocal = inMemoryLastFired?.get(item.id);
-    if (lastLocal !== undefined && nowMs - lastLocal < LOCAL_DEDUP_COOLDOWN_MS) {
+    const snoozeMs = item.snoozedUntil ? Date.parse(item.snoozedUntil) : NaN;
+    const isFreshSnoozeExpiry =
+      !Number.isNaN(snoozeMs)
+      && nowMs >= snoozeMs
+      && (lastLocal === undefined || lastLocal < snoozeMs);
+    if (
+      !isFreshSnoozeExpiry
+      && lastLocal !== undefined
+      && nowMs - lastLocal < LOCAL_DEDUP_COOLDOWN_MS
+    ) {
       continue;
     }
 
@@ -130,6 +139,7 @@ export function useProjectManagementReminders({
   const [items, setItems] = useState<ProjectItem[]>([]);
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
+  const pendingRefreshRef = useRef(false);
   const lastFiredRef = useRef<Map<string, number>>(new Map());
   const osNotificationsRef = useRef(osNotificationsEnabled);
   const tabIdRef = useRef(projectManagementTabId);
@@ -145,7 +155,10 @@ export function useProjectManagementReminders({
   }, []);
 
   const refresh = useCallback(async () => {
-    if (inFlightRef.current) return;
+    if (inFlightRef.current) {
+      pendingRefreshRef.current = true;
+      return;
+    }
     inFlightRef.current = true;
     try {
       const doc = await listProjectManagementItems();
@@ -162,6 +175,10 @@ export function useProjectManagementReminders({
       // Sidecar may not be ready yet during early app boot; ignore silently until next tick.
     } finally {
       inFlightRef.current = false;
+      if (pendingRefreshRef.current && mountedRef.current) {
+        pendingRefreshRef.current = false;
+        void refresh();
+      }
     }
   }, []);
 

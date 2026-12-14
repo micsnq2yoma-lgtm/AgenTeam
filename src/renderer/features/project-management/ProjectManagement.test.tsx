@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-import type { ProjectItem } from '../../../shared/types/projectManagement';
+import {
+  isProjectItemDueSoon,
+  isProjectItemOverdue,
+  isProjectItemReminderDue,
+  type ProjectItem,
+} from '../../../shared/types/projectManagement';
 import ProjectManagementPage from './ProjectManagementPage';
 import { dispatchProjectManagementReminders } from './useProjectManagementReminders';
 
@@ -291,5 +296,66 @@ describe('dispatchProjectManagementReminders', () => {
     });
     expect(repeat).toEqual([]);
     expect(invokeFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('fires immediately when a 30-minute snooze expires even inside the 2-hour cooldown, and falls back to tabId when no session pair exists', async () => {
+    const invokeFn = vi.fn(async () => undefined);
+    const markNotifiedFn = vi.fn(async () => undefined);
+    const dedup = new Map<string, number>();
+    const t0 = Date.parse('2026-12-14T10:00:00.000Z');
+    const snoozeExpiry = t0 + 30 * 60_000;
+
+    // Item just notified at t0 with 2-hour remindAfterHours, then snoozed 30 min.
+    const snoozedAfterNotify = makeItem({
+      id: 'pm-snooze-expiry',
+      status: 'waiting_user',
+      updatedAt: '2026-12-14T07:00:00.000Z',
+      lastNotifiedAt: new Date(t0).toISOString(),
+      snoozedUntil: new Date(snoozeExpiry).toISOString(),
+      remindAfterHours: 2,
+      targetSessionId: undefined,
+      workspacePath: undefined,
+    });
+
+    // At t0 + 29m: still snoozed.
+    expect(isProjectItemReminderDue(snoozedAfterNotify, snoozeExpiry - 60_000)).toBe(false);
+
+    // At t0 + 30m: snooze expired -> must fire immediately despite 2h cooldown!
+    expect(isProjectItemReminderDue(snoozedAfterNotify, snoozeExpiry)).toBe(true);
+    const fired = await dispatchProjectManagementReminders({
+      items: [snoozedAfterNotify],
+      osNotificationsEnabled: true,
+      activeProjectManagementTabId: 'tab-pm-1',
+      nowMs: snoozeExpiry,
+      inMemoryLastFired: dedup,
+      isTauri: true,
+      invokeFn: invokeFn as never,
+      markNotifiedFn,
+    });
+    expect(fired).toEqual(['pm-snooze-expiry']);
+    expect(invokeFn).toHaveBeenCalledWith(
+      'cmd_show_notification',
+      expect.objectContaining({
+        tabId: 'tab-pm-1',
+        sessionId: null,
+        workspacePath: null,
+      }),
+    );
+
+    // After marking notified at snoozeExpiry, 5 minutes later must NOT re-fire.
+    const afterNotify = {
+      ...snoozedAfterNotify,
+      lastNotifiedAt: new Date(snoozeExpiry).toISOString(),
+    };
+    expect(isProjectItemReminderDue(afterNotify, snoozeExpiry + 5 * 60_000)).toBe(false);
+
+    // Invalid calendar dates must never falsely trigger overdue/due-soon alerts.
+    const badDateItem = makeItem({
+      id: 'pm-bad-date',
+      status: 'in_progress',
+      dueDate: '2026-02-30',
+    });
+    expect(isProjectItemOverdue(badDateItem)).toBe(false);
+    expect(isProjectItemDueSoon(badDateItem)).toBe(false);
   });
 });

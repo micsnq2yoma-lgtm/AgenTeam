@@ -94,6 +94,24 @@ export interface UpdateProjectItemInput {
   appendUpdate?: { text: string; author?: string };
 }
 
+export const PROJECT_ITEM_LIMITS = {
+  maxTitleLen: 200,
+  maxTeamNameLen: 80,
+  maxBlockerLen: 1000,
+  maxUpdateTextLen: 500,
+  maxArtifactPathLen: 500,
+  maxUpdatesCount: 50,
+  minRemindAfterHours: 0.5,
+  maxRemindAfterHours: 168,
+  minSnoozeMinutes: 1,
+  maxSnoozeMinutes: 1440,
+} as const;
+
+/** Validate that a value is a real calendar date string in YYYY-MM-DD format. */
+export function isValidCalendarDate(dateStr?: unknown): dateStr is string {
+  return typeof dateStr === 'string' && parseLocalDateMs(dateStr) !== null;
+}
+
 /** Format a local Date as YYYY-MM-DD. */
 export function formatLocalDateIso(date: Date = new Date()): string {
   const year = date.getFullYear();
@@ -139,9 +157,10 @@ export function addCalendarDays(dateStr: string, days: number): string {
   return formatLocalDateIso(next);
 }
 
-/** True when a non-done item's dueDate is strictly before today. */
+/** True when a non-done item's dueDate is valid and strictly before today. */
 export function isProjectItemOverdue(item: ProjectItem, now: Date = new Date()): boolean {
   if (item.status === 'done') return false;
+  if (!isValidCalendarDate(item.dueDate)) return false;
   const today = formatLocalDateIso(now);
   return diffCalendarDays(item.dueDate, today) < 0;
 }
@@ -150,6 +169,7 @@ export function isProjectItemOverdue(item: ProjectItem, now: Date = new Date()):
 export function isProjectItemDueSoon(item: ProjectItem, now: Date = new Date()): boolean {
   if (item.status === 'done') return false;
   if (item.status === 'due_soon') return true;
+  if (!isValidCalendarDate(item.dueDate)) return false;
   const today = formatLocalDateIso(now);
   const delta = diffCalendarDays(item.dueDate, today);
   return delta >= 0 && delta <= 1;
@@ -197,23 +217,35 @@ export function isProjectItemReminderDue(item: ProjectItem, nowMs: number = Date
     || isProjectItemDueSoon(item, nowDate);
   if (!needsAttention) return false;
 
+  let snoozeMs: number | null = null;
   if (item.snoozedUntil) {
-    const snoozeMs = Date.parse(item.snoozedUntil);
-    if (!Number.isNaN(snoozeMs) && nowMs < snoozeMs) {
-      return false;
+    const parsedSnooze = Date.parse(item.snoozedUntil);
+    if (!Number.isNaN(parsedSnooze)) {
+      if (nowMs < parsedSnooze) {
+        return false;
+      }
+      snoozeMs = parsedSnooze;
     }
   }
 
-  const remindHours = Number.isFinite(item.remindAfterHours) && item.remindAfterHours > 0
-    ? item.remindAfterHours
-    : 2;
+  const lastMs = item.lastNotifiedAt ? Date.parse(item.lastNotifiedAt) : NaN;
+
+  // If the user explicitly snoozed this item and the snooze window has now
+  // elapsed without a subsequent notification, fire immediately without being
+  // suppressed by the prior reminder cooldown or `waiting_user` initial wait.
+  if (snoozeMs !== null && (Number.isNaN(lastMs) || lastMs < snoozeMs)) {
+    return true;
+  }
+
+  const remindHours =
+    Number.isFinite(item.remindAfterHours)
+    && item.remindAfterHours >= PROJECT_ITEM_LIMITS.minRemindAfterHours
+      ? Math.min(item.remindAfterHours, PROJECT_ITEM_LIMITS.maxRemindAfterHours)
+      : 2;
   const cooldownMs = Math.max(30 * 60 * 1000, remindHours * 60 * 60 * 1000);
 
-  if (item.lastNotifiedAt) {
-    const lastMs = Date.parse(item.lastNotifiedAt);
-    if (!Number.isNaN(lastMs) && nowMs - lastMs < cooldownMs) {
-      return false;
-    }
+  if (!Number.isNaN(lastMs) && nowMs - lastMs < cooldownMs) {
+    return false;
   }
 
   // Overdue or due-soon items trigger as soon as not snoozed / past cooldown;

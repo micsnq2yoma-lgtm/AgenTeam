@@ -43,6 +43,8 @@ describe('Tab workspace dependency direction', () => {
       'features/record/tabPersistence.ts',
       'features/record/tabProjection.ts',
       'features/record/useRecordTabLifecycle.tsx',
+      'features/project-management/tabContract.ts',
+      'features/project-management/tabModule.tsx',
     ];
 
     for (const file of featureFiles) {

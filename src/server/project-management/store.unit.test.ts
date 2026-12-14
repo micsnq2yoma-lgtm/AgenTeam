@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -32,15 +32,33 @@ describe('project-management store', () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('returns empty document on missing or corrupt store file', async () => {
+  it('backs up corrupt store file to .corrupt-* before overwriting on next mutation', async () => {
     const empty = await listProjectItems(storePath);
     expect(empty.version).toBe(1);
     expect(empty.items).toEqual([]);
 
-    writeFileSync(storePath, '{ not valid json', 'utf8');
+    const corruptPayload = '{ not valid json - original user content';
+    writeFileSync(storePath, corruptPayload, 'utf8');
     const recovered = await listProjectItems(storePath);
     expect(recovered.version).toBe(1);
     expect(recovered.items).toEqual([]);
+
+    // Next mutation must preserve original corrupt bytes in a .corrupt-* backup.
+    const created = await createProjectItem(
+      {
+        title: '恢复后新建事项',
+        teamName: 'ATM修改',
+        startDate: '2026-12-14',
+        dueDate: '2026-12-16',
+      },
+      storePath,
+    );
+    expect(created.title).toBe('恢复后新建事项');
+
+    const files = readdirSync(tempDir);
+    const backupName = files.find((name) => name.startsWith('project-management.json.corrupt-'));
+    expect(backupName).toBeDefined();
+    expect(readFileSync(join(tempDir, backupName!), 'utf8')).toBe(corruptPayload);
   });
 
   it('supports atomic CRUD, acknowledge, snooze, and mark-notified without leaving tmp files', async () => {
@@ -77,13 +95,17 @@ describe('project-management store', () => {
     expect(updated.progressPercent).toBe(55);
     expect(updated.updates).toHaveLength(1);
 
+    const updatedAtBeforeSnooze = updated.updatedAt;
     const snoozed = await snoozeProjectItemReminder(created.id, 30, storePath);
     expect(snoozed.snoozedUntil).toBeTruthy();
     expect(Date.parse(snoozed.snoozedUntil!)).toBeGreaterThan(Date.now());
+    // Snoozing must not reset updatedAt (preserves waiting_user wait timer).
+    expect(snoozed.updatedAt).toBe(updatedAtBeforeSnooze);
 
-    const notifiedIso = '2026-12-14T11:00:00.000Z';
+    const notifiedIso = new Date(Date.now() - 60_000).toISOString();
     const notified = await markProjectItemNotified(created.id, notifiedIso, storePath);
     expect(notified.lastNotifiedAt).toBe(notifiedIso);
+    expect(notified.updatedAt).toBe(updatedAtBeforeSnooze);
 
     const acked = await acknowledgeProjectItem(created.id, 'in_progress', storePath);
     expect(acked.status).toBe('in_progress');
@@ -101,7 +123,7 @@ describe('project-management store', () => {
     expect(files.some((name) => name.endsWith('.tmp'))).toBe(false);
   });
 
-  it('preserves all items under concurrent writes via cross-process file lock', async () => {
+  it('preserves all items under concurrent in-process writes via file lock', async () => {
     await Promise.all(
       Array.from({ length: 8 }, (_, idx) =>
         createProjectItem(
@@ -139,5 +161,49 @@ describe('project-management store', () => {
 
     const ackRes = await routeProjectManagementAdmin('project-management/acknowledge', { id });
     expect(ackRes.success).toBe(true);
+  });
+
+  it('validates calendar dates, startDate <= dueDate, field bounds, snooze minutes, and notifiedAt', async () => {
+    await expect(
+      createProjectItem(
+        { title: '非法日期', teamName: '测试', startDate: '2026-02-30', dueDate: '2026-03-01' },
+        storePath,
+      ),
+    ).rejects.toThrow(/Invalid startDate/);
+
+    await expect(
+      createProjectItem(
+        { title: '倒挂日期', teamName: '测试', startDate: '2026-12-20', dueDate: '2026-12-15' },
+        storePath,
+      ),
+    ).rejects.toThrow(/dueDate must not be earlier than startDate/);
+
+    const item = await createProjectItem(
+      {
+        title: '长'.repeat(260),
+        teamName: '测试',
+        startDate: '2026-12-14',
+        dueDate: '2026-12-20',
+        remindAfterHours: 999,
+      },
+      storePath,
+    );
+    expect(Array.from(item.title).length).toBe(200);
+    expect(item.remindAfterHours).toBe(168);
+
+    await expect(snoozeProjectItemReminder(item.id, 99999, storePath)).rejects.toThrow(/Snooze minutes/);
+    await expect(markProjectItemNotified(item.id, 'not-a-date', storePath)).rejects.toThrow(/Invalid notifiedAt/);
+    await expect(
+      markProjectItemNotified(item.id, new Date(Date.now() + 3600_000).toISOString(), storePath),
+    ).rejects.toThrow(/Invalid notifiedAt/);
+
+    // Non-string patch fields must not throw TypeError.
+    const safeUpdated = await updateProjectItem(
+      item.id,
+      { title: 123 as unknown as string, teamName: null as unknown as string },
+      storePath,
+    );
+    expect(safeUpdated.title).toBe(item.title);
+    expect(safeUpdated.teamName).toBe('测试');
   });
 });

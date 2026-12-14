@@ -83,8 +83,8 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4 text-xs">
         {/* Blocker callout */}
         {item.blockerNote && (
-          <div className="rounded-xl border border-[#E9C2AC] bg-[#FCF2EB] p-3 dark:border-[#E07E58]/40 dark:bg-[#E07E58]/15">
-            <div className="mb-1 text-xs font-bold text-[#B85C38] dark:text-[#F4A98B]">
+          <div className="rounded-xl border border-[color-mix(in_srgb,var(--accent)_35%,var(--line))] bg-[var(--accent-warm-subtle)] p-3">
+            <div className="mb-1 text-xs font-bold text-[var(--accent)]">
               当前卡点 / 待确认说明
             </div>
             <p className="leading-relaxed text-[var(--ink)]">{item.blockerNote}</p>
@@ -121,7 +121,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
           </div>
           <div>
             <div className="mb-0.5 text-xs text-[var(--ink-muted)]">截止日期</div>
-            <div className={`font-semibold ${overdue ? 'text-[#B85C38]' : 'text-[var(--ink)]'}`}>
+            <div className={`font-semibold ${overdue ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>
               {item.dueDate}
               {overdue ? '（已超期）' : ''}
             </div>
@@ -206,7 +206,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
               type="button"
               disabled={busy}
               onClick={() => onAcknowledge(item)}
-              className="flex h-8 items-center justify-center rounded-lg border border-[#B85C38]/40 bg-[#FCE9DD] px-2.5 text-xs font-semibold text-[#A84E2B] hover:brightness-97 disabled:opacity-45 dark:bg-[#B85C38]/25 dark:text-[#F4A98B]"
+              className="flex h-8 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--accent)_40%,var(--line))] bg-[var(--accent-warm-subtle)] px-2.5 text-xs font-semibold text-[var(--accent)] hover:brightness-97 disabled:opacity-45"
             >
               标记已确认
             </button>
@@ -227,7 +227,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
           type="button"
           disabled={busy}
           onClick={() => onDelete(item)}
-          className="mt-0.5 text-center text-xs font-medium text-[var(--ink-muted)] hover:text-red-600 disabled:opacity-45"
+          className="mt-0.5 text-center text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--error)] disabled:opacity-45"
         >
           删除事项
         </button>

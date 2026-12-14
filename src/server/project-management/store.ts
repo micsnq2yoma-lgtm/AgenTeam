@@ -10,7 +10,10 @@ import { dirname, join, resolve } from 'path';
 import { randomUUID } from 'crypto';
 
 import {
+  diffCalendarDays,
   formatLocalDateIso,
+  isValidCalendarDate,
+  PROJECT_ITEM_LIMITS,
   PROJECT_ITEM_STATUSES,
   type CreateProjectItemInput,
   type ProjectItem,
@@ -57,22 +60,48 @@ function normalizeStatus(value: unknown, fallback: ProjectItemStatus = 'in_progr
   return fallback;
 }
 
+function clampRemindAfterHours(value: unknown, fallback = 2): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(
+    PROJECT_ITEM_LIMITS.minRemindAfterHours,
+    Math.min(PROJECT_ITEM_LIMITS.maxRemindAfterHours, num),
+  );
+}
+
+function trimBounded(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (trimmed.length <= maxLen) return trimmed;
+  return Array.from(trimmed).slice(0, maxLen).join('');
+}
+
+function normalizeIsoTimestamp(value: unknown, options?: { rejectFutureMs?: number }): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return null;
+  if (options?.rejectFutureMs !== undefined && parsed > Date.now() + options.rejectFutureMs) {
+    return null;
+  }
+  return new Date(parsed).toISOString();
+}
+
 function normalizeUpdates(raw: unknown): ProjectItemUpdate[] {
   if (!Array.isArray(raw)) return [];
   const updates: ProjectItemUpdate[] = [];
   for (const entry of raw) {
+    if (updates.length >= PROJECT_ITEM_LIMITS.maxUpdatesCount) break;
     if (!entry || typeof entry !== 'object') continue;
     const obj = entry as Record<string, unknown>;
-    const text = typeof obj.text === 'string' ? obj.text.trim() : '';
+    const text = trimBounded(obj.text, PROJECT_ITEM_LIMITS.maxUpdateTextLen);
     if (!text) continue;
     updates.push({
-      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id : randomUUID(),
+      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : randomUUID(),
       text,
-      createdAt:
-        typeof obj.createdAt === 'string' && obj.createdAt.trim()
-          ? obj.createdAt
-          : new Date().toISOString(),
-      ...(typeof obj.author === 'string' && obj.author.trim() ? { author: obj.author.trim() } : {}),
+      createdAt: normalizeIsoTimestamp(obj.createdAt) ?? new Date().toISOString(),
+      ...(typeof obj.author === 'string' && obj.author.trim()
+        ? { author: trimBounded(obj.author, 40) }
+        : {}),
     });
   }
   return updates;
@@ -81,63 +110,89 @@ function normalizeUpdates(raw: unknown): ProjectItemUpdate[] {
 function normalizeItem(raw: unknown): ProjectItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : '';
-  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : '';
+  const title = trimBounded(obj.title, PROJECT_ITEM_LIMITS.maxTitleLen);
   if (!id || !title) return null;
 
   const today = formatLocalDateIso();
-  const startDate =
-    typeof obj.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.startDate.trim())
-      ? obj.startDate.trim()
-      : today;
-  const dueDate =
-    typeof obj.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.dueDate.trim())
-      ? obj.dueDate.trim()
-      : startDate;
+  const startDate = isValidCalendarDate(obj.startDate) ? obj.startDate.trim() : today;
+  const rawDueDate = isValidCalendarDate(obj.dueDate) ? obj.dueDate.trim() : startDate;
+  const dueDate = diffCalendarDays(rawDueDate, startDate) < 0 ? startDate : rawDueDate;
   const status = normalizeStatus(obj.status, 'in_progress');
   const nowIso = new Date().toISOString();
-  const remindAfterHours =
-    typeof obj.remindAfterHours === 'number' && Number.isFinite(obj.remindAfterHours) && obj.remindAfterHours > 0
-      ? obj.remindAfterHours
-      : 2;
+  const remindAfterHours = clampRemindAfterHours(obj.remindAfterHours, 2);
+  const blockerNote = trimBounded(obj.blockerNote, PROJECT_ITEM_LIMITS.maxBlockerLen);
+  const artifactPath = trimBounded(obj.artifactPath, PROJECT_ITEM_LIMITS.maxArtifactPathLen);
 
   return {
     id,
     title,
     ...(typeof obj.teamAgentId === 'string' && obj.teamAgentId.trim()
-      ? { teamAgentId: obj.teamAgentId.trim() }
+      ? { teamAgentId: obj.teamAgentId.trim().slice(0, 128) }
       : {}),
-    teamName:
-      typeof obj.teamName === 'string' && obj.teamName.trim()
-        ? obj.teamName.trim()
-        : '未分配团队',
+    teamName: trimBounded(obj.teamName, PROJECT_ITEM_LIMITS.maxTeamNameLen) || '未分配团队',
     ...(typeof obj.workspacePath === 'string' && obj.workspacePath.trim()
-      ? { workspacePath: obj.workspacePath.trim() }
+      ? { workspacePath: trimBounded(obj.workspacePath, PROJECT_ITEM_LIMITS.maxArtifactPathLen) }
       : {}),
     ...(typeof obj.targetSessionId === 'string' && obj.targetSessionId.trim()
-      ? { targetSessionId: obj.targetSessionId.trim() }
+      ? { targetSessionId: obj.targetSessionId.trim().slice(0, 128) }
       : {}),
     status,
-    ...(typeof obj.blockerNote === 'string' && obj.blockerNote.trim()
-      ? { blockerNote: obj.blockerNote.trim() }
-      : {}),
+    ...(blockerNote ? { blockerNote } : {}),
     startDate,
     dueDate,
     reminderEnabled: typeof obj.reminderEnabled === 'boolean' ? obj.reminderEnabled : true,
     remindAfterHours,
-    snoozedUntil: typeof obj.snoozedUntil === 'string' ? obj.snoozedUntil : null,
-    lastNotifiedAt: typeof obj.lastNotifiedAt === 'string' ? obj.lastNotifiedAt : null,
-    ...(typeof obj.artifactPath === 'string' && obj.artifactPath.trim()
-      ? { artifactPath: obj.artifactPath.trim() }
-      : {}),
+    snoozedUntil: normalizeIsoTimestamp(obj.snoozedUntil),
+    lastNotifiedAt: normalizeIsoTimestamp(obj.lastNotifiedAt),
+    ...(artifactPath ? { artifactPath } : {}),
     progressPercent: clampProgress(obj.progressPercent, status === 'done' ? 100 : 0),
     updates: normalizeUpdates(obj.updates),
-    createdAt: typeof obj.createdAt === 'string' && obj.createdAt.trim() ? obj.createdAt : nowIso,
-    updatedAt: typeof obj.updatedAt === 'string' && obj.updatedAt.trim() ? obj.updatedAt : nowIso,
+    createdAt: normalizeIsoTimestamp(obj.createdAt) ?? nowIso,
+    updatedAt: normalizeIsoTimestamp(obj.updatedAt) ?? nowIso,
   };
 }
 
-function readDocumentUnlocked(filePath: string): ProjectManagementDocument {
+/**
+ * Windows atomic rename with brief retry for transient Defender / sync-client
+ * EPERM / EACCES / EBUSY locks (mirrors employee-store.ts).
+ */
+function renameWithWindowsRetry(src: string, dest: string): void {
+  const maxAttempts = process.platform === 'win32' ? 5 : 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      renameSync(src, dest);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      const retryable = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
+      if (!retryable || attempt === maxAttempts - 1) {
+        throw error;
+      }
+      // Short bounded synchronous backoff (15ms, 30ms, 45ms, 60ms) inside file lock.
+      const waitUntil = Date.now() + 15 * (attempt + 1);
+      while (Date.now() < waitUntil) {
+        // spin briefly
+      }
+    }
+  }
+}
+
+function backupCorruptStoreFile(filePath: string): void {
+  if (!existsSync(filePath)) return;
+  const backupPath = `${filePath}.corrupt-${Date.now()}-${randomUUID().slice(0, 6)}`;
+  try {
+    renameWithWindowsRetry(filePath, backupPath);
+    console.warn(`[project-management] Backed up corrupt store file to ${backupPath}`);
+  } catch (backupErr) {
+    console.warn('[project-management] Failed to back up corrupt store file:', backupErr);
+  }
+}
+
+function readDocumentUnlocked(
+  filePath: string,
+  options?: { backupOnCorrupt?: boolean },
+): ProjectManagementDocument {
   if (!existsSync(filePath)) {
     return emptyDocument();
   }
@@ -153,14 +208,14 @@ function readDocumentUnlocked(filePath: string): ProjectManagementDocument {
     }
     return {
       version: 1,
-      updatedAt:
-        typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim()
-          ? parsed.updatedAt
-          : new Date().toISOString(),
+      updatedAt: normalizeIsoTimestamp(parsed.updatedAt) ?? new Date().toISOString(),
       items,
     };
   } catch (error) {
     console.warn('[project-management] Failed to parse store file, falling back to empty:', error);
+    if (options?.backupOnCorrupt) {
+      backupCorruptStoreFile(filePath);
+    }
     return emptyDocument();
   }
 }
@@ -174,7 +229,7 @@ function writeDocumentAtomicUnlocked(filePath: string, doc: ProjectManagementDoc
   const payload = `${JSON.stringify(doc, null, 2)}\n`;
   try {
     writeFileSync(tmpPath, payload, 'utf8');
-    renameSync(tmpPath, filePath);
+    renameWithWindowsRetry(tmpPath, filePath);
   } catch (error) {
     try {
       rmSync(tmpPath, { force: true });
@@ -194,7 +249,7 @@ async function mutateDocument<T>(
     mkdirSync(dir, { recursive: true });
   }
   return await withFileLock({ lockPath: `${filePath}.lock` }, async () => {
-    const doc = readDocumentUnlocked(filePath);
+    const doc = readDocumentUnlocked(filePath, { backupOnCorrupt: true });
     const result = mutator(doc);
     doc.updatedAt = new Date().toISOString();
     writeDocumentAtomicUnlocked(filePath, doc);
@@ -211,53 +266,68 @@ export async function createProjectItem(
   input: CreateProjectItemInput,
   overridePath?: string,
 ): Promise<ProjectItem> {
-  const title = typeof input.title === 'string' ? input.title.trim() : '';
+  const title = trimBounded(input.title, PROJECT_ITEM_LIMITS.maxTitleLen);
   if (!title) {
     throw new Error('Project item title is required');
   }
-  const teamName = typeof input.teamName === 'string' && input.teamName.trim()
-    ? input.teamName.trim()
-    : '未分配团队';
+  const teamName = trimBounded(input.teamName, PROJECT_ITEM_LIMITS.maxTeamNameLen) || '未分配团队';
   const today = formatLocalDateIso();
   const startDate =
-    typeof input.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.startDate.trim())
-      ? input.startDate.trim()
-      : today;
+    input.startDate === undefined || input.startDate === ''
+      ? today
+      : isValidCalendarDate(input.startDate)
+        ? input.startDate.trim()
+        : (() => {
+            throw new Error(`Invalid startDate: ${String(input.startDate)}`);
+          })();
   const dueDate =
-    typeof input.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate.trim())
-      ? input.dueDate.trim()
-      : startDate;
+    input.dueDate === undefined || input.dueDate === ''
+      ? startDate
+      : isValidCalendarDate(input.dueDate)
+        ? input.dueDate.trim()
+        : (() => {
+            throw new Error(`Invalid dueDate: ${String(input.dueDate)}`);
+          })();
+  if (diffCalendarDays(dueDate, startDate) < 0) {
+    throw new Error('dueDate must not be earlier than startDate');
+  }
   const status = normalizeStatus(input.status, 'in_progress');
   const nowIso = new Date().toISOString();
   const initialUpdates: ProjectItemUpdate[] = [];
-  if (typeof input.initialUpdateText === 'string' && input.initialUpdateText.trim()) {
+  const initialUpdateText = trimBounded(input.initialUpdateText, PROJECT_ITEM_LIMITS.maxUpdateTextLen);
+  if (initialUpdateText) {
     initialUpdates.push({
       id: randomUUID(),
-      text: input.initialUpdateText.trim(),
+      text: initialUpdateText,
       createdAt: nowIso,
       author: '用户',
     });
   }
 
+  const blockerNote = trimBounded(input.blockerNote, PROJECT_ITEM_LIMITS.maxBlockerLen);
+  const artifactPath = trimBounded(input.artifactPath, PROJECT_ITEM_LIMITS.maxArtifactPathLen);
+  const workspacePath = trimBounded(input.workspacePath, PROJECT_ITEM_LIMITS.maxArtifactPathLen);
+
   const item: ProjectItem = {
     id: `pm-${randomUUID().slice(0, 10)}`,
     title,
-    ...(input.teamAgentId?.trim() ? { teamAgentId: input.teamAgentId.trim() } : {}),
+    ...(typeof input.teamAgentId === 'string' && input.teamAgentId.trim()
+      ? { teamAgentId: input.teamAgentId.trim().slice(0, 128) }
+      : {}),
     teamName,
-    ...(input.workspacePath?.trim() ? { workspacePath: input.workspacePath.trim() } : {}),
-    ...(input.targetSessionId?.trim() ? { targetSessionId: input.targetSessionId.trim() } : {}),
+    ...(workspacePath ? { workspacePath } : {}),
+    ...(typeof input.targetSessionId === 'string' && input.targetSessionId.trim()
+      ? { targetSessionId: input.targetSessionId.trim().slice(0, 128) }
+      : {}),
     status,
-    ...(input.blockerNote?.trim() ? { blockerNote: input.blockerNote.trim() } : {}),
+    ...(blockerNote ? { blockerNote } : {}),
     startDate,
     dueDate,
-    reminderEnabled: input.reminderEnabled ?? true,
-    remindAfterHours:
-      typeof input.remindAfterHours === 'number' && Number.isFinite(input.remindAfterHours) && input.remindAfterHours > 0
-        ? input.remindAfterHours
-        : 2,
+    reminderEnabled: typeof input.reminderEnabled === 'boolean' ? input.reminderEnabled : true,
+    remindAfterHours: clampRemindAfterHours(input.remindAfterHours, 2),
     snoozedUntil: null,
     lastNotifiedAt: null,
-    ...(input.artifactPath?.trim() ? { artifactPath: input.artifactPath.trim() } : {}),
+    ...(artifactPath ? { artifactPath } : {}),
     progressPercent: clampProgress(input.progressPercent, status === 'done' ? 100 : 0),
     updates: initialUpdates,
     createdAt: nowIso,
@@ -275,7 +345,11 @@ export async function updateProjectItem(
   id: string,
   patch: UpdateProjectItemInput,
   overridePath?: string,
+  options?: { preserveUpdatedAt?: boolean },
 ): Promise<ProjectItem> {
+  if (!patch || typeof patch !== 'object') {
+    throw new Error('Invalid update patch');
+  }
   const filePath = resolveProjectManagementFilePath(overridePath);
   return await mutateDocument(filePath, (doc) => {
     const idx = doc.items.findIndex((entry) => entry.id === id);
@@ -286,67 +360,126 @@ export async function updateProjectItem(
     const nextStatus = patch.status !== undefined ? normalizeStatus(patch.status, prev.status) : prev.status;
     const nowIso = new Date().toISOString();
 
+    let nextStartDate = prev.startDate;
+    if (patch.startDate !== undefined) {
+      if (!isValidCalendarDate(patch.startDate)) {
+        throw new Error(`Invalid startDate: ${String(patch.startDate)}`);
+      }
+      nextStartDate = patch.startDate.trim();
+    }
+
+    let nextDueDate = prev.dueDate;
+    if (patch.dueDate !== undefined) {
+      if (!isValidCalendarDate(patch.dueDate)) {
+        throw new Error(`Invalid dueDate: ${String(patch.dueDate)}`);
+      }
+      nextDueDate = patch.dueDate.trim();
+    }
+
+    if (diffCalendarDays(nextDueDate, nextStartDate) < 0) {
+      throw new Error('dueDate must not be earlier than startDate');
+    }
+
+    let nextSnoozedUntil = prev.snoozedUntil ?? null;
+    if (patch.snoozedUntil !== undefined) {
+      if (patch.snoozedUntil === null) {
+        nextSnoozedUntil = null;
+      } else {
+        const normalized = normalizeIsoTimestamp(patch.snoozedUntil);
+        if (!normalized) throw new Error('Invalid snoozedUntil timestamp');
+        nextSnoozedUntil = normalized;
+      }
+    }
+
+    let nextLastNotifiedAt = prev.lastNotifiedAt ?? null;
+    if (patch.lastNotifiedAt !== undefined) {
+      if (patch.lastNotifiedAt === null) {
+        nextLastNotifiedAt = null;
+      } else {
+        const normalized = normalizeIsoTimestamp(patch.lastNotifiedAt, {
+          rejectFutureMs: 5 * 60 * 1000,
+        });
+        if (!normalized) throw new Error('Invalid lastNotifiedAt timestamp');
+        nextLastNotifiedAt = normalized;
+      }
+    }
+
     const nextUpdates = [...prev.updates];
-    if (patch.appendUpdate?.text?.trim()) {
+    const appendText = trimBounded(patch.appendUpdate?.text, PROJECT_ITEM_LIMITS.maxUpdateTextLen);
+    if (appendText) {
       nextUpdates.unshift({
         id: randomUUID(),
-        text: patch.appendUpdate.text.trim(),
+        text: appendText,
         createdAt: nowIso,
-        ...(patch.appendUpdate.author?.trim() ? { author: patch.appendUpdate.author.trim() } : {}),
+        ...(typeof patch.appendUpdate?.author === 'string' && patch.appendUpdate.author.trim()
+          ? { author: trimBounded(patch.appendUpdate.author, 40) }
+          : {}),
       });
+      if (nextUpdates.length > PROJECT_ITEM_LIMITS.maxUpdatesCount) {
+        nextUpdates.length = PROJECT_ITEM_LIMITS.maxUpdatesCount;
+      }
     }
+
+    const nextTitle =
+      patch.title !== undefined
+        ? trimBounded(patch.title, PROJECT_ITEM_LIMITS.maxTitleLen) || prev.title
+        : prev.title;
+    const nextTeamName =
+      patch.teamName !== undefined
+        ? trimBounded(patch.teamName, PROJECT_ITEM_LIMITS.maxTeamNameLen) || prev.teamName
+        : prev.teamName;
 
     const updated: ProjectItem = {
       ...prev,
-      ...(patch.title !== undefined && patch.title.trim() ? { title: patch.title.trim() } : {}),
-      ...(patch.teamName !== undefined && patch.teamName.trim() ? { teamName: patch.teamName.trim() } : {}),
+      title: nextTitle,
+      teamName: nextTeamName,
       status: nextStatus,
-      ...(patch.startDate && /^\d{4}-\d{2}-\d{2}$/.test(patch.startDate.trim())
-        ? { startDate: patch.startDate.trim() }
-        : {}),
-      ...(patch.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(patch.dueDate.trim())
-        ? { dueDate: patch.dueDate.trim() }
-        : {}),
+      startDate: nextStartDate,
+      dueDate: nextDueDate,
       ...(typeof patch.reminderEnabled === 'boolean' ? { reminderEnabled: patch.reminderEnabled } : {}),
-      ...(typeof patch.remindAfterHours === 'number' && Number.isFinite(patch.remindAfterHours) && patch.remindAfterHours > 0
-        ? { remindAfterHours: patch.remindAfterHours }
+      ...(patch.remindAfterHours !== undefined
+        ? { remindAfterHours: clampRemindAfterHours(patch.remindAfterHours, prev.remindAfterHours) }
         : {}),
-      ...(patch.snoozedUntil !== undefined ? { snoozedUntil: patch.snoozedUntil } : {}),
-      ...(patch.lastNotifiedAt !== undefined ? { lastNotifiedAt: patch.lastNotifiedAt } : {}),
+      snoozedUntil: nextSnoozedUntil,
+      lastNotifiedAt: nextLastNotifiedAt,
       progressPercent:
         patch.progressPercent !== undefined
           ? clampProgress(patch.progressPercent, prev.progressPercent)
           : nextStatus === 'done'
             ? 100
-            : prev.progressPercent,
+            : prev.status === 'done'
+              ? 50
+              : prev.progressPercent,
       updates: nextUpdates,
-      updatedAt: nowIso,
+      updatedAt: options?.preserveUpdatedAt ? prev.updatedAt : nowIso,
     };
 
     if (patch.teamAgentId === null) delete updated.teamAgentId;
     else if (typeof patch.teamAgentId === 'string' && patch.teamAgentId.trim()) {
-      updated.teamAgentId = patch.teamAgentId.trim();
+      updated.teamAgentId = patch.teamAgentId.trim().slice(0, 128);
     }
 
     if (patch.workspacePath === null) delete updated.workspacePath;
     else if (typeof patch.workspacePath === 'string' && patch.workspacePath.trim()) {
-      updated.workspacePath = patch.workspacePath.trim();
+      updated.workspacePath = trimBounded(patch.workspacePath, PROJECT_ITEM_LIMITS.maxArtifactPathLen);
     }
 
     if (patch.targetSessionId === null) delete updated.targetSessionId;
     else if (typeof patch.targetSessionId === 'string' && patch.targetSessionId.trim()) {
-      updated.targetSessionId = patch.targetSessionId.trim();
+      updated.targetSessionId = patch.targetSessionId.trim().slice(0, 128);
     }
 
     if (patch.blockerNote === null) delete updated.blockerNote;
     else if (typeof patch.blockerNote === 'string') {
-      if (patch.blockerNote.trim()) updated.blockerNote = patch.blockerNote.trim();
+      const bounded = trimBounded(patch.blockerNote, PROJECT_ITEM_LIMITS.maxBlockerLen);
+      if (bounded) updated.blockerNote = bounded;
       else delete updated.blockerNote;
     }
 
     if (patch.artifactPath === null) delete updated.artifactPath;
     else if (typeof patch.artifactPath === 'string') {
-      if (patch.artifactPath.trim()) updated.artifactPath = patch.artifactPath.trim();
+      const bounded = trimBounded(patch.artifactPath, PROJECT_ITEM_LIMITS.maxArtifactPathLen);
+      if (bounded) updated.artifactPath = bounded;
       else delete updated.artifactPath;
     }
 
@@ -390,18 +523,28 @@ export async function snoozeProjectItemReminder(
   minutes = 30,
   overridePath?: string,
 ): Promise<ProjectItem> {
-  const safeMinutes = Number.isFinite(minutes) && minutes > 0 ? minutes : 30;
-  const snoozedUntil = new Date(Date.now() + safeMinutes * 60 * 1000).toISOString();
+  if (
+    typeof minutes !== 'number'
+    || !Number.isFinite(minutes)
+    || minutes < PROJECT_ITEM_LIMITS.minSnoozeMinutes
+    || minutes > PROJECT_ITEM_LIMITS.maxSnoozeMinutes
+  ) {
+    throw new Error(
+      `Snooze minutes must be between ${PROJECT_ITEM_LIMITS.minSnoozeMinutes} and ${PROJECT_ITEM_LIMITS.maxSnoozeMinutes}`,
+    );
+  }
+  const snoozedUntil = new Date(Date.now() + minutes * 60 * 1000).toISOString();
   return await updateProjectItem(
     id,
     {
       snoozedUntil,
       appendUpdate: {
-        text: `已延后桌面提醒 ${Math.round(safeMinutes)} 分钟`,
+        text: `已延后桌面提醒 ${Math.round(minutes)} 分钟`,
         author: '用户',
       },
     },
     overridePath,
+    { preserveUpdatedAt: true },
   );
 }
 
@@ -410,12 +553,20 @@ export async function markProjectItemNotified(
   notifiedAtIso?: string,
   overridePath?: string,
 ): Promise<ProjectItem> {
+  const resolved =
+    notifiedAtIso !== undefined
+      ? normalizeIsoTimestamp(notifiedAtIso, { rejectFutureMs: 5 * 60 * 1000 })
+      : new Date().toISOString();
+  if (!resolved) {
+    throw new Error('Invalid notifiedAt timestamp');
+  }
   return await updateProjectItem(
     id,
     {
-      lastNotifiedAt: notifiedAtIso ?? new Date().toISOString(),
+      lastNotifiedAt: resolved,
     },
     overridePath,
+    { preserveUpdatedAt: true },
   );
 }
 

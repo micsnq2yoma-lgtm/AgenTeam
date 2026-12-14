@@ -245,7 +245,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                 key={col.key}
                 className={`flex shrink-0 flex-col items-center justify-center border-r border-[var(--line-subtle)] py-1.5 text-xs ${
                   col.isToday
-                    ? 'bg-[#FEF8F3] font-semibold text-[var(--accent)] dark:bg-[#D96B44]/10'
+                    ? 'bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
                     : col.isWeekend
                       ? 'bg-[var(--paper-inset)]/50 text-[var(--ink-muted)]'
                       : 'text-[var(--ink-secondary)]'
@@ -295,7 +295,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                   >
                     {todayLineLeftPx !== null && (
                       <div
-                        className="pointer-events-none absolute inset-y-0 w-[1.5px] bg-[#D95B38]/60"
+                        className="pointer-events-none absolute inset-y-0 w-[1.5px] bg-[var(--accent)] opacity-60"
                         style={{ left: `${todayLineLeftPx}px` }}
                         aria-hidden="true"
                       />
@@ -311,12 +311,15 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                     const isSelected = selectedItemId === item.id;
                     const startOff = diffCalendarDays(item.startDate, timeline.rangeStart);
                     const rawSpan = Math.max(1, diffCalendarDays(item.dueDate, item.startDate) + 1);
-                    const clampedStart = Math.max(0, startOff);
+                    const clampedStart = Math.min(
+                      Math.max(0, timeline.totalDays - 1),
+                      Math.max(0, startOff),
+                    );
                     const barLeftPx = clampedStart * pxPerDay + 3;
                     const barWidthPx = Math.max(
                       48,
                       Math.min(
-                        (timeline.totalDays - clampedStart) * pxPerDay - 6,
+                        Math.max(48, (timeline.totalDays - clampedStart) * pxPerDay - 6),
                         rawSpan * pxPerDay - 6,
                       ),
                     );
@@ -327,7 +330,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                         data-project-gantt-row={item.id}
                         className={`flex border-b border-[var(--line-subtle)] transition-colors ${
                           isSelected
-                            ? 'bg-[#FEF6F0] dark:bg-[#E07E58]/10'
+                            ? 'bg-[color-mix(in_srgb,var(--accent)_10%,var(--paper))]'
                             : 'hover:bg-[var(--paper-inset)]/35'
                         }`}
                       >
@@ -336,7 +339,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                           onClick={() => onSelectItem(item)}
                           className={`sticky left-0 z-10 flex w-[280px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] px-4 py-2.5 text-left transition-colors ${
                             isSelected
-                              ? 'bg-[#FEF6F0] dark:bg-[#2A211C]'
+                              ? 'bg-[color-mix(in_srgb,var(--accent)_10%,var(--paper))]'
                               : 'bg-[var(--paper)] hover:bg-[var(--paper-inset)]/45'
                           }`}
                         >
@@ -366,7 +369,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                                 key={col.key}
                                 className={`h-full shrink-0 border-r border-[var(--line-subtle)]/70 ${
                                   col.isToday
-                                    ? 'bg-[#FEF8F3]/75 dark:bg-[#D96B44]/8'
+                                    ? 'bg-[var(--accent-warm-subtle)]/75'
                                     : col.isWeekend
                                       ? 'bg-[var(--paper-inset)]/30'
                                       : ''
@@ -379,7 +382,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                           {/* Today vertical indicator */}
                           {todayLineLeftPx !== null && (
                             <div
-                              className="pointer-events-none absolute inset-y-0 z-[1] w-[1.5px] bg-[#D95B38]/75"
+                              className="pointer-events-none absolute inset-y-0 z-[1] w-[1.5px] bg-[var(--accent)] opacity-75"
                               style={{ left: `${todayLineLeftPx}px` }}
                               aria-hidden="true"
                             />

@@ -145,15 +145,16 @@ export default function ProjectManagementPage({
           || (item.workspacePath && p.path === item.workspacePath)
           || p.name === item.teamName,
       );
-      if (item.targetSessionId?.trim()) {
-        return { sessionId: item.targetSessionId.trim(), project: matchedProject };
-      }
+      // Prefer the team leader's current live activeSessionId over a potentially stale snapshot.
       if (matchedProject?.agentId) {
         const teamEmps = employees.filter((e) => e.teamAgentId === matchedProject.agentId);
         const leader = teamEmps.find((e) => isLeaderEmployee(e)) ?? teamEmps[0];
         if (leader?.activeSessionId) {
           return { sessionId: leader.activeSessionId, project: matchedProject };
         }
+      }
+      if (item.targetSessionId?.trim()) {
+        return { sessionId: item.targetSessionId.trim(), project: matchedProject };
       }
       return { project: matchedProject };
     },
@@ -289,7 +290,7 @@ export default function ProjectManagementPage({
       className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]"
     >
       {/* Top Toolbar */}
-      <header className="flex h-[60px] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--line-subtle)] px-5">
+      <header className="flex min-h-[60px] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--line-subtle)] px-5 py-2.5">
         <div className="flex items-center gap-3">
           <h1 className="text-lg font-bold tracking-tight text-[var(--ink)]">项目管理</h1>
 
@@ -334,8 +335,8 @@ export default function ProjectManagementPage({
             onClick={() => setOnlyWaitingMine((prev) => !prev)}
             className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${
               onlyWaitingMine
-                ? 'border-[#B85C38] bg-[#B85C38] text-[#FFFBF7]'
-                : 'border-[#E5B9A1] bg-[#FBF0E8] text-[#B85C38] hover:brightness-97 dark:border-[#E07E58]/40 dark:bg-[#E07E58]/15 dark:text-[#F4A98B]'
+                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)]'
+                : 'border-[color-mix(in_srgb,var(--accent)_35%,var(--line))] bg-[var(--accent-warm-subtle)] text-[var(--accent)] hover:brightness-97'
             }`}
           >
             <span>⏳ 只看待我处理</span>
@@ -343,8 +344,8 @@ export default function ProjectManagementPage({
               data-pm-waiting-count
               className={`inline-flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 text-xs font-bold ${
                 onlyWaitingMine
-                  ? 'bg-white/25 text-[#FFFBF7]'
-                  : 'bg-[#B85C38] text-[#FFFBF7]'
+                  ? 'bg-white/25 text-[var(--paper)]'
+                  : 'bg-[var(--accent)] text-[var(--paper)]'
               }`}
             >
               {alertCount}
@@ -408,10 +409,10 @@ export default function ProjectManagementPage({
           {alertCount > 0 ? (
             <div
               data-pm-reminder-banner="alert"
-              className="flex items-center justify-between gap-3 rounded-xl border border-[#E9C2AC] bg-[#FCF2EB] px-3.5 py-2 text-xs dark:border-[#E07E58]/35 dark:bg-[#E07E58]/15"
+              className="flex items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--accent)_34%,var(--line))] bg-[var(--accent-warm-subtle)] px-3.5 py-2 text-xs"
             >
               <div className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 font-bold text-[#B85C38] dark:text-[#F4A98B]">
+                <span className="shrink-0 font-bold text-[var(--accent)]">
                   防遗忘提醒
                 </span>
                 <span className="truncate text-[var(--ink-secondary)]">
@@ -421,7 +422,7 @@ export default function ProjectManagementPage({
               <button
                 type="button"
                 onClick={handleQuickLocateAlert}
-                className="shrink-0 font-semibold text-[#B85C38] hover:underline dark:text-[#F4A98B]"
+                className="shrink-0 font-semibold text-[var(--accent)] hover:underline"
               >
                 点击快速定位 →
               </button>
@@ -429,7 +430,7 @@ export default function ProjectManagementPage({
           ) : (
             <div
               data-pm-reminder-banner="clear"
-              className="flex items-center justify-between rounded-xl border border-[#B8D9C3] bg-[#EDF6F0] px-3.5 py-2 text-xs text-[#2B6F47] dark:border-[#4AA872]/35 dark:bg-[#4AA872]/15 dark:text-[#7DD3A0]"
+              className="flex items-center justify-between rounded-xl border border-[color-mix(in_srgb,var(--success)_35%,var(--line))] bg-[color-mix(in_srgb,var(--success)_12%,var(--paper))] px-3.5 py-2 text-xs text-[var(--success)]"
             >
               <span>✓ 当前所有项目事项均已确认，暂无待处理卡点</span>
             </div>
@@ -439,7 +440,7 @@ export default function ProjectManagementPage({
 
       {/* Error banner */}
       {(loadError || actionError) && (
-        <div className="mx-5 mt-2.5 flex items-center justify-between rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-300">
+        <div className="mx-5 mt-2.5 flex items-center justify-between rounded-lg border border-[color-mix(in_srgb,var(--error)_40%,transparent)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error)]">
           <span>{actionError ?? loadError}</span>
           <button
             type="button"

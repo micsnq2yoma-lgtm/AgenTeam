@@ -71,7 +71,8 @@ export function CreateProjectItemModal({
       setError('请填写事项标题');
       return;
     }
-    const matchedTeam = teams.find((t) => t.id === selectedTeamId);
+    const effectiveTeamId = selectedTeamId || teams[0]?.id || '';
+    const matchedTeam = teams.find((t) => t.id === effectiveTeamId);
     const resolvedTeamName = matchedTeam?.name ?? (customTeamName.trim() || '未分配团队');
 
     setError(null);
@@ -112,9 +113,9 @@ export function CreateProjectItemModal({
     >
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        className="flex w-full max-w-[460px] flex-col gap-3.5 rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5 shadow-2xl"
+        className="flex max-h-[90%] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5 shadow-2xl"
       >
-        <div className="flex items-center justify-between">
+        <div className="mb-3.5 flex shrink-0 items-center justify-between">
           <h3 className="text-sm font-bold text-[var(--ink)]">新建项目事项</h3>
           <button
             type="button"
@@ -127,11 +128,12 @@ export function CreateProjectItemModal({
           </button>
         </div>
 
-        {error && (
-          <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-300">
-            {error}
-          </div>
-        )}
+        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto pr-0.5">
+          {error && (
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--error)_40%,transparent)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error)]">
+              {error}
+            </div>
+          )}
 
         <label className="flex flex-col gap-1 text-xs">
           <span className="font-semibold text-[var(--ink-secondary)]">事项标题 *</span>
@@ -244,7 +246,9 @@ export function CreateProjectItemModal({
           />
         </label>
 
-        <div className="mt-1 flex items-center justify-end gap-2">
+        </div>
+
+        <div className="mt-4 flex shrink-0 items-center justify-end gap-2">
           <button
             type="button"
             disabled={submitting}
