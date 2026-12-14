@@ -24,6 +24,7 @@ import type { InboxTurnMeta, PendingInboxMessage, DeliverOutcome } from './types
 import { deliverNetworkReturn } from '../agent-network/return';
 import { listPendingSessionWatches } from './watch-registry';
 import { buildReplyBody, materializeReplyBody, type MaterializedReply, type ReplyPayload } from './reply-body';
+import { settlePersistedInboxTurnMetas } from './turn-meta-store';
 
 export { buildReplyBody };
 export type { ReplyPayload };
@@ -126,63 +127,67 @@ export async function deliverInboxReply(
     },
   };
 
-  if (inboxMeta.networkReturn) {
-    return await deliverNetworkReturn(inboxMeta.networkReturn, message.sessionEvent!) === 'delivered';
-  }
-
-  // Resolve caller workspace path for resume (caller may have gone idle)
-  const callerMeta = getSessionMetadata(inboxMeta.fromSessionId);
-  const resumeWorkspacePath = callerMeta?.agentDir;
-
-  const managementPort = process.env.AGENTEAM_MANAGEMENT_PORT;
-  if (!managementPort) {
-    console.error('[inbox/reply] AGENTEAM_MANAGEMENT_PORT not set — cannot push reply');
-    return false;
-  }
-
   try {
-    const resp = await cancellableFetch(
-      `http://127.0.0.1:${managementPort}/api/inbox/deliver`,
-      {
-        method: 'POST',
-        headers: managementRequestHeaders(),
-        body: JSON.stringify({
-          message,
-          resumeWorkspacePath,
-        }),
-      },
-      // Match Rust local_http::json_client 30s timeout.
-      { timeoutMs: 30_000 },
-    );
+    if (inboxMeta.networkReturn) {
+      return await deliverNetworkReturn(inboxMeta.networkReturn, message.sessionEvent!) === 'delivered';
+    }
 
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
+    // Resolve caller workspace path for resume (caller may have gone idle)
+    const callerMeta = getSessionMetadata(inboxMeta.fromSessionId);
+    const resumeWorkspacePath = callerMeta?.agentDir;
+
+    const managementPort = process.env.AGENTEAM_MANAGEMENT_PORT;
+    if (!managementPort) {
+      console.error('[inbox/reply] AGENTEAM_MANAGEMENT_PORT not set — cannot push reply');
+      return false;
+    }
+
+    try {
+      const resp = await cancellableFetch(
+        `http://127.0.0.1:${managementPort}/api/inbox/deliver`,
+        {
+          method: 'POST',
+          headers: managementRequestHeaders(),
+          body: JSON.stringify({
+            message,
+            resumeWorkspacePath,
+          }),
+        },
+        // Match Rust local_http::json_client 30s timeout.
+        { timeoutMs: 30_000 },
+      );
+
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => '');
+        console.warn(
+          `[inbox/reply] management API ${resp.status} when pushing reply to ${inboxMeta.fromSessionId}: ${text.slice(0, 200)}`,
+        );
+        return false;
+      }
+
+      const json = (await resp.json().catch(() => null)) as
+        | { ok: boolean; outcome?: DeliverOutcome }
+        | null;
+      if (!json?.ok) {
+        console.warn(`[inbox/reply] management API returned ok=false for reply ${message.messageId}`);
+        return false;
+      }
+      const outcome = json.outcome;
+      if (outcome?.status === 'delivered') {
+        console.log(
+          `[inbox/reply] reply delivered to ${inboxMeta.fromSessionId} msg_id=${message.messageId} (in_reply_to msg ${inboxMeta.originalMessageId})`,
+        );
+        return true;
+      }
       console.warn(
-        `[inbox/reply] management API ${resp.status} when pushing reply to ${inboxMeta.fromSessionId}: ${text.slice(0, 200)}`,
+        `[inbox/reply] reply to ${inboxMeta.fromSessionId} not delivered: ${JSON.stringify(outcome)}`,
       );
       return false;
-    }
-
-    const json = (await resp.json().catch(() => null)) as
-      | { ok: boolean; outcome?: DeliverOutcome }
-      | null;
-    if (!json?.ok) {
-      console.warn(`[inbox/reply] management API returned ok=false for reply ${message.messageId}`);
+    } catch (err) {
+      console.error('[inbox/reply] HTTP failure pushing reply:', err);
       return false;
     }
-    const outcome = json.outcome;
-    if (outcome?.status === 'delivered') {
-      console.log(
-        `[inbox/reply] reply delivered to ${inboxMeta.fromSessionId} msg_id=${message.messageId} (in_reply_to msg ${inboxMeta.originalMessageId})`,
-      );
-      return true;
-    }
-    console.warn(
-      `[inbox/reply] reply to ${inboxMeta.fromSessionId} not delivered: ${JSON.stringify(outcome)}`,
-    );
-    return false;
-  } catch (err) {
-    console.error('[inbox/reply] HTTP failure pushing reply:', err);
-    return false;
+  } finally {
+    settlePersistedInboxTurnMetas([inboxMeta], currentSessionId);
   }
 }

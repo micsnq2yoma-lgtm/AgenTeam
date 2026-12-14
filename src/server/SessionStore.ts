@@ -1,4 +1,5 @@
 import { normalizeMcpSelection, normalizeMcpSelectionField } from '../shared/mcpSelection';
+import { clearPersistedInboxTurnMetas } from './inbox/turn-meta-store';
 /**
  * SessionStore - Handles persistence of session data using JSONL format.
  *
@@ -1502,6 +1503,7 @@ async function deleteSessionOwned(
                 }
             }
             // Retain the revoked in-process identity until this Sidecar exits.
+            clearPersistedInboxTurnMetas(sessionId);
             return { deleted: true };
         }))).catch((error): SessionDeleteResult => {
             console.warn(`[SessionStore] V2 delete failed for ${sessionId}:`, error);
@@ -1597,6 +1599,7 @@ async function deleteSessionOwned(
                 }
             }
 
+            clearPersistedInboxTurnMetas(sessionId);
             return { deleted: true };
         }));
     } catch (error) {

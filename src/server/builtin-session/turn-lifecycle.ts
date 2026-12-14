@@ -616,7 +616,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     replaceCurrentTurnUsage(turnUsage);
 
     if (terminalTransientProviderError) {
-      const replyMetas = takeCurrentTurnInboxMetas();
+      const replyMetas = takeCurrentTurnInboxMetas(deps.getSessionId());
       await deps.retractTransientProviderTextOutput(resultText);
       const retrySuffix = terminalTransientProviderRetryExhausted
         ? `已自动重试 ${terminalTransientProviderMaxRetries} 次仍失败。`
@@ -670,7 +670,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     }
 
     // Detach the completed turn before terminal cleanup can promote another input.
-    const replyMetas = takeCurrentTurnInboxMetas();
+    const replyMetas = takeCurrentTurnInboxMetas(deps.getSessionId());
     if (!resultMessage.modelUsage && !resultMessage.usage) {
       console.warn('[agent] Result message has no usage data, token statistics may be incomplete');
     }

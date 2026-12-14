@@ -1160,7 +1160,10 @@ function surfaceRealtimeSteeredUserMessage(
   const userMsg = entry.operation.userProjection.message;
   setExternalTurnActivityFacts(entry.activityFacts);
   appendExternalActiveRequest(entry.operation.context.requestId);
-  appendExternalTurnInboxMeta(entry.operation.context.inboxMeta);
+  appendExternalTurnInboxMeta(
+    entry.operation.context.inboxMeta,
+    entry.operation.context.sessionId ?? getExternalLifecycleSessionId(),
+  );
   entry.operation.context.inboxMeta = undefined;
   // Native consumption transfers reply/projection authority from queue to turn,
   // even if the steer RPC is still waiting for its transport response.
@@ -5969,7 +5972,10 @@ async function dispatchExternalMessageOperation(
   // check, before kicking the runtime.) Cleared at persistTurnResult finally
   // OR via clearExternalInboxMetaOnRejection() below when sendExternalMessage rejects
   // before persistTurnResult ever runs.
-  setExternalTurnInboxMeta(context?.inboxMeta ?? null);
+  setExternalTurnInboxMeta(
+    context?.inboxMeta ?? null,
+    context?.sessionId ?? getExternalLifecycleSessionId(),
+  );
   resetExternalTurnAttachmentHints();
 
   // Pattern B — set the active IM trace ID *after* the previous turn has
@@ -9093,7 +9099,7 @@ async function persistTurnResult(
   // or losing the reply entirely (cross-review CC BLOCKER #1 + Codex Critical
   // #1 / Scenario 1+11).
   const { inboxMetas: turnInboxMetas, attachmentHints: turnAttachmentHints } =
-    snapshotExternalTurnReplyState();
+    snapshotExternalTurnReplyState(getExternalLifecycleSessionId());
   const turnSucceededAtTerminal = didExternalLastTurnSucceed();
   const completedAt = turnSucceededAtTerminal ? new Date().toISOString() : undefined;
   const turnActivityFacts = getExternalTurnActivityFacts();
