@@ -168,10 +168,10 @@ pub(super) fn project_display_name(project: &PartialProjectEntry) -> String {
 }
 
 pub(super) fn read_projects_for_agent_projection() -> Vec<PartialProjectEntry> {
-    let Some(home) = dirs::home_dir() else {
+    let Some(data_dir) = crate::app_dirs::agenteam_data_dir() else {
         return Vec::new();
     };
-    let path = home.join(".agenteam").join("projects.json");
+    let path = data_dir.join("projects.json");
     let Ok(content) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -355,8 +355,8 @@ pub(super) fn list_switchable_projects_with(
 }
 
 pub(super) fn list_switchable_projects_from_disk() -> Result<Vec<SwitchableProjectInfo>, String> {
-    let home = dirs::home_dir().ok_or("Home directory unavailable")?;
-    let config = crate::config_io::read_config_json(&home.join(".agenteam").join("config.json"))?;
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("AgenTeam data directory unavailable")?;
+    let config = crate::config_io::read_config_json(&data_dir.join("config.json"))?;
     let projects = read_projects_for_agent_projection();
     Ok(list_switchable_projects_with(&projects, &config))
 }
@@ -659,8 +659,8 @@ pub(crate) fn set_channel_default_session_id(
     channel_id: &str,
     default_session_id: Option<&str>,
 ) -> Result<(), String> {
-    let home = dirs::home_dir().ok_or_else(|| "无法访问配置目录".to_string())?;
-    let config_path = home.join(".agenteam").join("config.json");
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or_else(|| "无法访问配置目录".to_string())?;
+    let config_path = data_dir.join("config.json");
     with_config_lock(&config_path, true, |config| {
         set_channel_default_session_id_in_value(config, agent_id, channel_id, default_session_id)
     })
@@ -960,8 +960,8 @@ fn agent_claim_conflict(projects: &[PartialProjectEntry], agent_id: &str) -> Opt
 /// Stopping owns durable channel identities even when workspace projection fails.
 /// Otherwise an in-flight start omitted from ManagedAgents could evade the stop locks.
 pub(super) fn read_agent_channel_ids_from_disk(agent_id: &str) -> Result<Vec<String>, String> {
-    let home = dirs::home_dir().ok_or("Home directory unavailable")?;
-    let value = crate::config_io::read_config_json(&home.join(".agenteam").join("config.json"))?;
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("AgenTeam data directory unavailable")?;
+    let value = crate::config_io::read_config_json(&data_dir.join("config.json"))?;
     Ok(agent_channel_ids_from_value(&value, agent_id))
 }
 
@@ -1133,11 +1133,11 @@ fn project_agent_workspaces_with(
 }
 
 fn read_archived_agent_workspaces_from_disk() -> ArchivedAgentWorkspaces {
-    let home = match dirs::home_dir() {
-        Some(h) => h,
+    let data_dir = match crate::app_dirs::agenteam_data_dir() {
+        Some(d) => d,
         None => return ArchivedAgentWorkspaces::default(),
     };
-    let path = home.join(".agenteam").join("projects.json");
+    let path = data_dir.join("projects.json");
     let content = match std::fs::read_to_string(path) {
         Ok(c) => c,
         Err(_) => return ArchivedAgentWorkspaces::default(),
@@ -3166,11 +3166,10 @@ pub fn schedule_auto_start<R: Runtime>(app_handle: AppHandle<R>) {
 ///   2. config.json.bak — previous known-good version
 ///   3. config.json.tmp — in-progress write
 pub(super) fn read_im_configs_from_disk() -> Vec<(String, ImConfig)> {
-    let home = match dirs::home_dir() {
-        Some(h) => h,
+    let config_dir = match crate::app_dirs::agenteam_data_dir() {
+        Some(d) => d,
         None => return Vec::new(),
     };
-    let config_dir = home.join(".agenteam");
     let main_path = config_dir.join("config.json");
 
     // Try main → .bak → .tmp (same order as frontend safeLoadJson)
@@ -4038,11 +4037,10 @@ fn persist_agent_config_read_heal(config_path: &Path, reason: &str) {
 
 /// Read Agent configs from disk. Falls back to reading imBotConfigs and converting.
 pub(crate) fn read_agent_configs_from_disk() -> Vec<AgentConfigRust> {
-    let home = match dirs::home_dir() {
-        Some(h) => h,
+    let config_dir = match crate::app_dirs::agenteam_data_dir() {
+        Some(d) => d,
         None => return Vec::new(),
     };
-    let config_dir = home.join(".agenteam");
     let main_path = config_dir.join("config.json");
 
     let candidates = [
@@ -4162,8 +4160,8 @@ pub(super) fn persist_agent_channel_enabled(
     channel_id: &str,
     enabled: bool,
 ) -> Result<(), String> {
-    let home = dirs::home_dir().ok_or("Home dir not found")?;
-    let config_path = home.join(".agenteam/config.json");
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("AgenTeam data dir not found")?;
+    let config_path = data_dir.join("config.json");
     persist_agent_channel_enabled_at_path(
         &config_path,
         &read_archived_agent_workspaces_from_disk(),
@@ -4228,8 +4226,8 @@ pub(super) fn persist_agent_config_patch(
     agent_id: &str,
     patch: &AgentConfigPatch,
 ) -> Result<(), String> {
-    let home = dirs::home_dir().ok_or("[agent] Home dir not found")?;
-    let config_path = home.join(".agenteam").join("config.json");
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("[agent] AgenTeam data dir not found")?;
+    let config_path = data_dir.join("config.json");
 
     with_config_lock(&config_path, true, |config| {
         let agents = config

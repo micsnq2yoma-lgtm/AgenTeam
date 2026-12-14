@@ -259,6 +259,13 @@ fn on_summon_pressed<R: Runtime>(app: &AppHandle<R>) {
 /// Returns Err with a user-friendly message if the OS refuses (already taken,
 /// platform doesn't support the combo, etc.).
 pub fn register<R: Runtime>(app: &AppHandle<R>, accelerator: &str) -> Result<(), String> {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        ulog_info!(
+            "[global-shortcut] skipping OS shortcut registration '{}' in QA sandbox mode",
+            accelerator
+        );
+        return Ok(());
+    }
     let shortcut = parse_accelerator(accelerator)?;
     let gs = app.global_shortcut();
 

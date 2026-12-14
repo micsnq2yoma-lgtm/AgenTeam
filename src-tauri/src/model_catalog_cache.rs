@@ -165,8 +165,9 @@ fn now_secs() -> u64 {
 }
 
 fn cache_dir() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Cannot determine home directory")?;
-    Ok(home.join(".agenteam").join("cache"))
+    let data_dir = crate::app_dirs::agenteam_data_dir()
+        .ok_or("Cannot determine AgenTeam data directory")?;
+    Ok(data_dir.join("cache"))
 }
 
 /// models.dev: `{ "<provider id>": { "id", "name", "models": { "<model id>": {...} } } }`.
@@ -218,10 +219,10 @@ fn parse_enabled_flag(config_json: &str) -> Option<bool> {
 /// Read the toggle from `~/.agenteam/config.json`. Default ON: a missing file,
 /// missing key, or parse error all mean "enabled" — the feature opts users IN.
 fn is_enabled() -> bool {
-    let Some(home) = dirs::home_dir() else {
+    let Some(data_dir) = crate::app_dirs::agenteam_data_dir() else {
         return true;
     };
-    let path = home.join(".agenteam").join("config.json");
+    let path = data_dir.join("config.json");
     match fs::read_to_string(&path) {
         Ok(content) => parse_enabled_flag(&content).unwrap_or(true),
         Err(_) => true,

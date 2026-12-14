@@ -153,8 +153,8 @@ pub fn push_back_enabled_in(config: &serde_json::Value) -> bool {
 }
 
 pub fn push_back_enabled() -> bool {
-    dirs::home_dir()
-        .map(|home| home.join(".agenteam").join("config.json"))
+    crate::app_dirs::agenteam_data_dir()
+        .map(|dir| dir.join("config.json"))
         .and_then(|path| crate::config_io::read_config_json(&path).ok())
         .is_none_or(|config| push_back_enabled_in(&config))
 }

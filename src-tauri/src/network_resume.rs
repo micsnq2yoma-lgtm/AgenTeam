@@ -790,6 +790,53 @@ pub(crate) fn collect_reconcile_exclude_session_ids(
     set.into_iter().collect()
 }
 
+const MAX_RECONCILE_STALE_PAGES: usize = 64;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ReconcileStaleSummary {
+    pages: usize,
+    reconciled_count: usize,
+    stopped_by_page_cap: bool,
+}
+
+/// Paginate `POST /sessions/reconcile-stale` across `truncated / nextCursor`
+/// pages (ISS-022 R-15) with strict monotonicity and page-cap safety.
+async fn reconcile_stale_pages_with<F, Fut>(
+    mut fetch_page: F,
+) -> Result<ReconcileStaleSummary, String>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: std::future::Future<Output = Result<serde_json::Value, String>>,
+{
+    let mut cursor: usize = 0;
+    let mut summary = ReconcileStaleSummary::default();
+    for _ in 0..MAX_RECONCILE_STALE_PAGES {
+        let body = fetch_page(cursor).await?;
+        summary.pages += 1;
+        summary.reconciled_count += body
+            .get("reconciledSessionIds")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.len())
+            .unwrap_or(0);
+        let truncated = body
+            .get("truncated")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let next_cursor = body
+            .get("nextCursor")
+            .and_then(serde_json::Value::as_u64)
+            .map(|n| n as usize);
+        match (truncated, next_cursor) {
+            (true, Some(next)) if next > cursor => {
+                cursor = next;
+            }
+            _ => return Ok(summary),
+        }
+    }
+    summary.stopped_by_page_cap = true;
+    Ok(summary)
+}
+
 /// Ask the Global Sidecar to finalize any `sessions-v2/<id>.jsonl` files left in
 /// `running` / `streaming` state by a hard kill, skipping every session that
 /// currently has a live/recovering Sidecar or was just resumed.
@@ -846,45 +893,53 @@ async fn reconcile_stale_transcripts_after_restart(
     };
 
     let url = format!("http://127.0.0.1:{}/sessions/reconcile-stale", port);
-    match client
-        .post(&url)
-        .header(
-            crate::external_cli::INTERNAL_TOKEN_HEADER,
-            crate::external_cli::internal_token(),
-        )
-        .header(
-            crate::external_cli::BOOT_ID_HEADER,
-            crate::external_cli::boot_id(),
-        )
-        .header("x-agenteam-sidecar-generation", generation.to_string())
-        .json(&serde_json::json!({ "excludeSessionIds": exclude_session_ids }))
-        .send()
-        .await
-    {
-        Ok(resp) if resp.status().is_success() => {
-            if let Ok(body) = resp.json::<serde_json::Value>().await {
-                let count = body
-                    .get("reconciledSessionIds")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| arr.len())
-                    .unwrap_or(0);
-                if count > 0 {
-                    ulog_info!(
-                        "[network-resume] reconciled {} stale streaming/running transcript(s) to interrupted",
-                        count
-                    );
-                }
+    let result = reconcile_stale_pages_with(|cursor| {
+        let client = client.clone();
+        let url = url.clone();
+        let exclude = exclude_session_ids.clone();
+        async move {
+            let resp = client
+                .post(&url)
+                .header(
+                    crate::external_cli::INTERNAL_TOKEN_HEADER,
+                    crate::external_cli::internal_token(),
+                )
+                .header(
+                    crate::external_cli::BOOT_ID_HEADER,
+                    crate::external_cli::boot_id(),
+                )
+                .header("x-agenteam-sidecar-generation", generation.to_string())
+                .json(&serde_json::json!({
+                    "excludeSessionIds": exclude,
+                    "cursor": cursor,
+                }))
+                .send()
+                .await
+                .map_err(|e| format!("request failed: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("HTTP {}", resp.status()));
             }
+            resp.json::<serde_json::Value>()
+                .await
+                .map_err(|e| format!("invalid JSON response: {e}"))
         }
-        Ok(resp) => {
-            ulog_warn!(
-                "[network-resume] stale transcript reconciliation returned HTTP {}",
-                resp.status()
-            );
+    })
+    .await;
+
+    match result {
+        Ok(summary) => {
+            if summary.reconciled_count > 0 || summary.pages > 1 {
+                ulog_info!(
+                    "[network-resume] reconciled {} stale streaming/running transcript(s) across {} page(s) (capped={})",
+                    summary.reconciled_count,
+                    summary.pages,
+                    summary.stopped_by_page_cap
+                );
+            }
         }
         Err(error) => {
             ulog_warn!(
-                "[network-resume] stale transcript reconciliation request failed: {}",
+                "[network-resume] stale transcript reconciliation failed: {}",
                 error
             );
         }
@@ -1793,5 +1848,67 @@ mod tests {
             "concurrent recovery must send the Outbox reply exactly once"
         );
         assert!(ledger.get("outbox:req-9:rep-2").is_none());
+    }
+
+    #[tokio::test]
+    async fn reconcile_stale_paginates_truncated_pages_and_stops_safely_on_legacy_or_cap() {
+        // 1. Multi-page truncated response with advancing nextCursor
+        let mut seen_cursors = Vec::new();
+        let summary = reconcile_stale_pages_with(|cursor| {
+            seen_cursors.push(cursor);
+            async move {
+                match cursor {
+                    0 => Ok(serde_json::json!({
+                        "reconciledSessionIds": ["s1", "s2"],
+                        "truncated": true,
+                        "nextCursor": 64
+                    })),
+                    64 => Ok(serde_json::json!({
+                        "reconciledSessionIds": ["s3"],
+                        "truncated": false,
+                        "nextCursor": null
+                    })),
+                    other => Err(format!("unexpected cursor {other}")),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(seen_cursors, vec![0, 64]);
+        assert_eq!(
+            summary,
+            ReconcileStaleSummary {
+                pages: 2,
+                reconciled_count: 3,
+                stopped_by_page_cap: false,
+            }
+        );
+
+        // 2. Legacy response with truncated=true but no nextCursor terminates safely after 1 page
+        let legacy = reconcile_stale_pages_with(|cursor| async move {
+            assert_eq!(cursor, 0);
+            Ok(serde_json::json!({
+                "reconciledSessionIds": ["legacy-1"],
+                "truncated": true
+            }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(legacy.pages, 1);
+        assert_eq!(legacy.reconciled_count, 1);
+        assert!(!legacy.stopped_by_page_cap);
+
+        // 3. Page cap prevents infinite loops even if server always returns truncated=true
+        let capped = reconcile_stale_pages_with(|cursor| async move {
+            Ok(serde_json::json!({
+                "reconciledSessionIds": [],
+                "truncated": true,
+                "nextCursor": cursor + 64
+            }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(capped.pages, MAX_RECONCILE_STALE_PAGES);
+        assert!(capped.stopped_by_page_cap);
     }
 }

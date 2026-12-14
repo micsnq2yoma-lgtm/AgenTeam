@@ -488,9 +488,8 @@ pub(crate) async fn persist_router_active_sessions(
 
 /// ~/.agenteam/
 fn agenteam_dir() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".agenteam")
+    crate::app_dirs::agenteam_data_dir()
+        .unwrap_or_else(|| PathBuf::from(".agenteam"))
 }
 
 /// ~/.agenteam/im_bots/{botId}/

@@ -182,8 +182,8 @@ async fn prepare_attachments(
         return Err("At most 32 attachments are allowed.".into());
     }
     let mut roots = vec![workspace.to_path_buf(), std::env::temp_dir()];
-    if let Some(home) = dirs::home_dir() {
-        roots.push(home.join(".agenteam/tmp"));
+    if let Some(data_dir) = crate::app_dirs::agenteam_data_dir() {
+        roots.push(data_dir.join("tmp"));
     }
     let roots: Vec<_> = roots
         .into_iter()

@@ -447,9 +447,9 @@ fn resolve_bundled_workspace_template<R: Runtime>(
 pub fn cmd_initialize_bundled_workspace<R: Runtime>(
     app_handle: AppHandle<R>,
 ) -> Result<InitBundledWorkspaceResult, String> {
-    let home_dir = dirs::home_dir().ok_or("Failed to get home dir")?;
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("Failed to get AgenTeam data dir")?;
     let atmer_dest =
-        default_assistant_workspace_dir(&home_dir.join(".agenteam").join("projects"));
+        default_assistant_workspace_dir(&data_dir.join("projects"));
 
     // NOTE: Path::exists() follows symlinks, so a dangling
     // ~/.agenteam/projects/<dir> link returns false here and we'd fall
@@ -497,8 +497,8 @@ pub fn cmd_create_bot_workspace<R: Runtime>(
     app_handle: AppHandle<R>,
     workspace_name: String,
 ) -> Result<InitBundledWorkspaceResult, String> {
-    let home_dir = dirs::home_dir().ok_or("Failed to get home dir")?;
-    let projects_dir = home_dir.join(".agenteam").join("projects");
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("Failed to get AgenTeam data dir")?;
+    let projects_dir = data_dir.join("projects");
 
     // Sanitize name: remove @, replace non-alphanumeric (except CJK) with dash, trim
     let sanitized = sanitize_workspace_name(&workspace_name);
@@ -540,8 +540,8 @@ pub fn cmd_create_bot_workspace<R: Runtime>(
 /// Windows handle release after stopping sidecars.
 #[tauri::command]
 pub fn cmd_remove_bot_workspace(workspace_path: String) -> Result<(), String> {
-    let home_dir = dirs::home_dir().ok_or("Failed to get home dir")?;
-    let projects_dir = home_dir.join(".agenteam").join("projects");
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("Failed to get AgenTeam data dir")?;
+    let projects_dir = data_dir.join("projects");
 
     let target = PathBuf::from(&workspace_path);
     // If the folder is already gone, treat as idempotent success.
@@ -608,8 +608,8 @@ pub fn cmd_remove_bot_workspace(workspace_path: String) -> Result<(), String> {
 /// Safety: only allows deleting directories under ~/.agenteam/templates/.
 #[tauri::command]
 pub fn cmd_remove_template_folder(template_path: String) -> Result<(), String> {
-    let home_dir = dirs::home_dir().ok_or("Failed to get home dir")?;
-    let templates_dir = home_dir.join(".agenteam").join("templates");
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("Failed to get AgenTeam data dir")?;
+    let templates_dir = data_dir.join("templates");
 
     if !templates_dir.exists() {
         return Err("Templates directory does not exist".to_string());
@@ -744,8 +744,8 @@ pub fn cmd_create_workspace_from_template(
     }
 
     // Validate source is under ~/.agenteam/templates/
-    let home_dir = dirs::home_dir().ok_or("Failed to get home dir")?;
-    let templates_dir = home_dir.join(".agenteam").join("templates");
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("Failed to get AgenTeam data dir")?;
+    let templates_dir = data_dir.join("templates");
     if templates_dir.exists() {
         let canon_templates = templates_dir
             .canonicalize()
@@ -848,8 +848,8 @@ fn resolve_template_source<R: Runtime>(
         if !src.exists() {
             return Err(format!("Template source not found: {}", p));
         }
-        let home_dir = dirs::home_dir().ok_or("Failed to get home dir")?;
-        let templates_dir = home_dir.join(".agenteam").join("templates");
+        let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("Failed to get AgenTeam data dir")?;
+        let templates_dir = data_dir.join("templates");
         if !templates_dir.exists() {
             return Err("Templates directory does not exist".to_string());
         }
@@ -1021,8 +1021,8 @@ pub fn cmd_copy_folder_to_templates(
         return Err(format!("Source folder not found: {}", source_path));
     }
 
-    let home_dir = dirs::home_dir().ok_or("Failed to get home dir")?;
-    let templates_dir = home_dir.join(".agenteam").join("templates");
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("Failed to get AgenTeam data dir")?;
+    let templates_dir = data_dir.join("templates");
     fs::create_dir_all(&templates_dir)
         .map_err(|e| format!("Failed to create templates dir: {}", e))?;
 
@@ -1087,8 +1087,7 @@ pub async fn cmd_sync_admin_agent<R: Runtime>(app_handle: AppHandle<R>) -> Resul
 }
 
 fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<bool, String> {
-    let home = dirs::home_dir().ok_or("Home dir not found")?;
-    let dest = home.join(".agenteam");
+    let dest = crate::app_dirs::agenteam_data_dir().ok_or("AgenTeam data dir not found")?;
 
     // Version gate
     let ver_file = dest.join(".admin-agent-version");
@@ -1332,8 +1331,8 @@ pub(crate) async fn sync_system_skills_for_startup<R: Runtime>(
 }
 
 fn ensure_system_skills_installation_current() -> Result<(), String> {
-    let home = dirs::home_dir().ok_or("Home dir not found")?;
-    ensure_system_skills_installation_current_at(&home.join(".agenteam"))
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("AgenTeam data dir not found")?;
+    ensure_system_skills_installation_current_at(&data_dir)
 }
 
 fn ensure_system_skills_installation_current_at(agenteam_dir: &Path) -> Result<(), String> {
@@ -1370,8 +1369,7 @@ fn ensure_system_skills_installation_current_at(agenteam_dir: &Path) -> Result<(
 }
 
 fn sync_system_skills_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<bool, String> {
-    let home = dirs::home_dir().ok_or("Home dir not found")?;
-    let agenteam_dir = home.join(".agenteam");
+    let agenteam_dir = crate::app_dirs::agenteam_data_dir().ok_or("AgenTeam data dir not found")?;
     let skills_dir = agenteam_dir.join("skills");
 
     let res = app_handle
@@ -3588,8 +3586,8 @@ static CLI_FINGERPRINT_CACHE: OnceLock<Mutex<CliFingerprintStore>> = OnceLock::n
 
 fn cli_fingerprint_cache() -> &'static Mutex<CliFingerprintStore> {
     CLI_FINGERPRINT_CACHE.get_or_init(|| {
-        let disk_path = dirs::home_dir().map(|home| {
-            home.join(".agenteam")
+        let disk_path = crate::app_dirs::agenteam_data_dir().map(|data_dir| {
+            data_dir
                 .join("cache")
                 .join("runtime-detection-v1.json")
         });

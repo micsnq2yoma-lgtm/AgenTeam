@@ -52,6 +52,27 @@ pub fn generate_signing_key() -> SigningKey {
 
 impl DeviceKeyStore for OsKeychainDeviceKeyStore {
     fn load_or_create(&self, key: &str) -> Result<SigningKey, VaultUnavailable> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            if let Some(bytes) = crate::qa_sandbox::vault_get_bytes(KEYCHAIN_DEVICE_KEY_SERVICE, key)
+                .map_err(|_| VaultUnavailable)?
+            {
+                let bytes = Zeroizing::new(bytes);
+                if bytes.len() == 32 {
+                    let mut raw = Zeroizing::new([0u8; 32]);
+                    raw.copy_from_slice(&bytes);
+                    return Ok(SigningKey::from_bytes(&raw));
+                }
+            }
+            let signing_key = generate_signing_key();
+            let secret_bytes = Zeroizing::new(signing_key.to_bytes());
+            crate::qa_sandbox::vault_set_bytes(
+                KEYCHAIN_DEVICE_KEY_SERVICE,
+                key,
+                secret_bytes.as_slice(),
+            )
+            .map_err(|_| VaultUnavailable)?;
+            return Ok(signing_key);
+        }
         let entry = Self::entry(key)?;
         match entry.get_secret() {
             Ok(bytes) => {

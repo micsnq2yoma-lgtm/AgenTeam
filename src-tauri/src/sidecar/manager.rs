@@ -537,7 +537,7 @@ impl SidecarManager {
             instances: HashMap::new(),
             global_sidecar_intent: GlobalSidecarIntent::Stopped,
             global_start_single_flight: Arc::new(GlobalStartSingleFlight::new()),
-            port_counter: Arc::new(AtomicU16::new(BASE_PORT)),
+            port_counter: Arc::new(AtomicU16::new(effective_base_port())),
             sidecar_generations: HashMap::new(),
             // Start at 1 so callers using `0` as an "unknown / not present"
             // placeholder (see IM `sidecar_generation_initial.unwrap_or(0)`)

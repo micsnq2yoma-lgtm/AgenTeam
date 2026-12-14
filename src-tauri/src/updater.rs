@@ -35,7 +35,9 @@ static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 // Linux is distributed as deb; the AppImage updater cannot install it.
 fn update_disabled_reason(is_debug_build: bool, platform: &str) -> Option<&'static str> {
-    if platform == "linux" {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        Some("UPDATER_DISABLED_IN_QA_SANDBOX")
+    } else if platform == "linux" {
         Some("UPDATER_MANUAL_INSTALL_REQUIRED")
     } else if is_debug_build {
         Some("UPDATER_DISABLED_IN_DEVELOPMENT")

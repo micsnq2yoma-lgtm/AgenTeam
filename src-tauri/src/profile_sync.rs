@@ -303,8 +303,8 @@ fn assistant_workspaces() -> Vec<PathBuf> {
 
 /// `shareUserProfile` in config.json; sharing is on unless the user turned it off.
 fn enabled() -> bool {
-    dirs::home_dir()
-        .map(|home| home.join(".agenteam").join("config.json"))
+    crate::app_dirs::agenteam_data_dir()
+        .map(|dir| dir.join("config.json"))
         .and_then(|path| fs::read_to_string(path).ok())
         .and_then(|text| {
             serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok()

@@ -12,6 +12,7 @@ pub mod browser_runtime_authority;
 pub mod brief_sources;
 pub mod cli;
 pub mod profile_sync;
+pub mod qa_sandbox;
 pub mod cliproxy;
 mod commands;
 pub mod config_io;
@@ -271,6 +272,21 @@ fn app_context() -> tauri::Context<tauri::Wry> {
         context
     };
     context
+}
+
+/// Freeze `--qa-sandbox` configuration at the very top of `main()`.
+pub fn init_qa_sandbox_from_args(args: &[String]) -> Result<(), String> {
+    qa_sandbox::init_from_args(args).map(|_| ())
+}
+
+/// Cross-package contract (ISS-022): return the canonical effective AgenTeam
+/// application data directory (`~/.agenteam` in production, `<sandbox>` in QA
+/// sandbox mode) so the React renderer never hardcodes `homeDir() + '.agenteam'`.
+#[tauri::command]
+fn cmd_get_app_data_dir() -> Result<String, String> {
+    let dir = app_dirs::agenteam_data_dir()
+        .ok_or_else(|| "Failed to determine AgenTeam data directory".to_string())?;
+    Ok(dir.to_string_lossy().into_owned())
 }
 
 /// In Windows release GUI builds (`windows_subsystem = "windows"`), there is no
@@ -561,28 +577,37 @@ pub fn run() {
         // parsed by app_route and reject these authorities.
         .register_asynchronous_uri_scheme_protocol("myagents-resource", attachment_protocol::handle)
         .register_asynchronous_uri_scheme_protocol("myagents", attachment_protocol::handle)
-        .plugin(tauri_plugin_single_instance::init(
-            move |app, args, _cwd| {
-                // Another instance was launched — bring the existing window to the
-                // foreground. Reuses the same routine as tray click and toast click
-                // so all three "raise window" entry points stay in lockstep.
-                ulog_info!("[App] single-instance activation, showing main window");
-                tray::show_main_window(app);
-                app_route::enqueue_from_args(app, &app_route_queue_for_single_instance, &args);
-            },
-        ))
-        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            Some(vec!["--minimized"]),
-        ))
         .plugin(global_shortcut::build_plugin());
+
+    // ISS-022 Q-05/Q-06: In QA sandbox mode, skip global single-instance IPC,
+    // OS deep-link registration, and autostart so QA can run concurrently with
+    // the host production instance without interfering with host OS state.
+    let builder = if qa_sandbox::is_qa_sandbox() {
+        builder
+    } else {
+        builder
+            .plugin(tauri_plugin_single_instance::init(
+                move |app, args, _cwd| {
+                    // Another instance was launched — bring the existing window to the
+                    // foreground. Reuses the same routine as tray click and toast click
+                    // so all three "raise window" entry points stay in lockstep.
+                    ulog_info!("[App] single-instance activation, showing main window");
+                    tray::show_main_window(app);
+                    app_route::enqueue_from_args(app, &app_route_queue_for_single_instance, &args);
+                },
+            ))
+            .plugin(tauri_plugin_deep_link::init())
+            .plugin(tauri_plugin_autostart::init(
+                MacosLauncher::LaunchAgent,
+                Some(vec!["--minimized"]),
+            ))
+    };
 
     // Tauri 2.11 wires WKWebView's web-content-process termination callback.
     // Recover only after WebKit confirms that the renderer process is gone;
@@ -672,6 +697,7 @@ pub fn run() {
             updater::check_pending_update,
             updater::install_pending_update,
             // Platform & device info
+            cmd_get_app_data_dir,
             commands::cmd_get_platform,
             commands::cmd_get_device_id,
             commands::cmd_get_device_identity,
@@ -1210,27 +1236,53 @@ pub fn run() {
                     error
                 );
             }
-            let deep_link_queue = app.state::<app_route::ManagedAppRouteQueue>().inner().clone();
-            let deep_link_handle = app.handle().clone();
-            app.deep_link().on_open_url(move |event| {
-                for url in event.urls() {
-                    app_route::enqueue_deep_link(
-                        &deep_link_handle,
-                        &deep_link_queue,
-                        url.as_str(),
-                    );
-                }
-                tray::show_main_window(&deep_link_handle);
-            });
-            match app.deep_link().get_current() {
-                Ok(Some(urls)) => {
-                    let queue = app.state::<app_route::ManagedAppRouteQueue>().inner().clone();
-                    for url in urls {
-                        app_route::enqueue_deep_link(app.handle(), &queue, url.as_str());
+            let qa_sandbox_mode = qa_sandbox::is_qa_sandbox();
+            if qa_sandbox_mode {
+                // ISS-022 Q-05: In QA sandbox mode, grant Tauri fs/asset scope
+                // to the validated sandbox directory and explicitly forbid the
+                // real `$HOME/.agenteam` directory (zero static permission expansion).
+                if let Some(sandbox_dir) = qa_sandbox::data_dir() {
+                    use tauri_plugin_fs::FsExt;
+                    let fs_scope = app.fs_scope();
+                    if let Err(err) = fs_scope.allow_directory(sandbox_dir, true) {
+                        ulog_warn!("[qa-sandbox] failed to allow sandbox in fs scope: {}", err);
+                    }
+                    let asset_scope = app.asset_protocol_scope();
+                    if let Err(err) = asset_scope.allow_directory(sandbox_dir, true) {
+                        ulog_warn!("[qa-sandbox] failed to allow sandbox in asset scope: {}", err);
+                    }
+                    if let Some(real_agenteam) = app_dirs::user_home_dir().map(|h| h.join(".agenteam")) {
+                        if let Err(err) = fs_scope.forbid_directory(&real_agenteam, true) {
+                            ulog_warn!("[qa-sandbox] failed to forbid real .agenteam in fs scope: {}", err);
+                        }
+                        if let Err(err) = asset_scope.forbid_directory(&real_agenteam, true) {
+                            ulog_warn!("[qa-sandbox] failed to forbid real .agenteam in asset scope: {}", err);
+                        }
                     }
                 }
-                Ok(None) => {}
-                Err(error) => ulog_warn!("[AppRoute] failed to inspect startup links: {}", error),
+            } else {
+                let deep_link_queue = app.state::<app_route::ManagedAppRouteQueue>().inner().clone();
+                let deep_link_handle = app.handle().clone();
+                app.deep_link().on_open_url(move |event| {
+                    for url in event.urls() {
+                        app_route::enqueue_deep_link(
+                            &deep_link_handle,
+                            &deep_link_queue,
+                            url.as_str(),
+                        );
+                    }
+                    tray::show_main_window(&deep_link_handle);
+                });
+                match app.deep_link().get_current() {
+                    Ok(Some(urls)) => {
+                        let queue = app.state::<app_route::ManagedAppRouteQueue>().inner().clone();
+                        for url in urls {
+                            app_route::enqueue_deep_link(app.handle(), &queue, url.as_str());
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => ulog_warn!("[AppRoute] failed to inspect startup links: {}", error),
+                }
             }
             // The app bundle owns CLI business code. HOME only contains
             // deterministic launchers pointing back to this executable. A
@@ -1238,38 +1290,50 @@ pub fn run() {
             // this same reconciler and fails closed before any Agent starts.
             // Workspaces created before the rename keep tool output in
             // `myagents_files/`; move it once so new and old files live together.
-            tauri::async_runtime::spawn_blocking(
-                workspace_files::legacy_files_dir::move_legacy_files_dirs_in_known_workspaces,
-            );
-            tauri::async_runtime::spawn_blocking(|| {
-                match cli::ensure_launcher() {
-                    Ok(true) => ulog_info!("[cli] Reconciled HOME launchers"),
-                    Ok(false) => ulog_info!("[cli] HOME launchers already current"),
-                    Err(error) => {
-                        ulog_error!("[cli] Startup launcher preflight failed: {}", error)
+            if !qa_sandbox_mode {
+                tauri::async_runtime::spawn_blocking(
+                    workspace_files::legacy_files_dir::move_legacy_files_dirs_in_known_workspaces,
+                );
+                tauri::async_runtime::spawn_blocking(|| {
+                    match cli::ensure_launcher() {
+                        Ok(true) => ulog_info!("[cli] Reconciled HOME launchers"),
+                        Ok(false) => ulog_info!("[cli] HOME launchers already current"),
+                        Err(error) => {
+                            ulog_error!("[cli] Startup launcher preflight failed: {}", error)
+                        }
                     }
-                }
-                match external_cli::ensure_external_cli_skill() {
-                    Ok(true) => ulog_info!("[cli] Reconciled external AI guide"),
-                    Ok(false) => ulog_info!("[cli] External AI guide already current"),
-                    Err(error) => {
-                        ulog_error!("[cli] Startup external AI guide preflight failed: {}", error)
+                    match external_cli::ensure_external_cli_skill() {
+                        Ok(true) => ulog_info!("[cli] Reconciled external AI guide"),
+                        Ok(false) => ulog_info!("[cli] External AI guide already current"),
+                        Err(error) => {
+                            ulog_error!("[cli] Startup external AI guide preflight failed: {}", error)
+                        }
                     }
-                }
-            });
+                });
+            }
             // Tauri is the only process guaranteed to exist for the whole app
             // lifetime, so it owns shared crash-artifact cleanup. The first
             // sweep handles upgrade backlog without requiring any Sidecar.
             crash_artifact_retention::start_crash_artifact_retention_owner();
-            tauri::async_runtime::spawn(grok_auth::reconcile_provider_projection());
-            // Shared user-profile chapters flow from the primary assistant to the others.
-            profile_sync::start_background_sync();
-            let network_sidecar_state = app.state::<sidecar::ManagedSidecarManager>().inner().clone();
-            agent_network::registry::start(
-                app.handle().clone(),
-                app.state::<agent_network::actor::ManagedAgentNetwork>().inner().clone(),
-                network_sidecar_state.clone(),
-            );
+            if !qa_sandbox_mode {
+                tauri::async_runtime::spawn(grok_auth::reconcile_provider_projection());
+                // Shared user-profile chapters flow from the primary assistant to the others.
+                profile_sync::start_background_sync();
+                let network_sidecar_state = app.state::<sidecar::ManagedSidecarManager>().inner().clone();
+                agent_network::registry::start(
+                    app.handle().clone(),
+                    app.state::<agent_network::actor::ManagedAgentNetwork>().inner().clone(),
+                    network_sidecar_state.clone(),
+                );
+            }
+            // ISS-022 Q-01: In QA sandbox mode, acquire the sandbox exclusive
+            // lock BEFORE building or showing the main window (never kills PIDs;
+            // exits immediately if another QA instance holds the sandbox lock).
+            let qa_early_lock_state = if qa_sandbox_mode {
+                Some(app_dirs::acquire_lock())
+            } else {
+                None
+            };
             // Main window: programmatic creation so we can attach
             // `on_navigation` to block external top-frame navigation. The
             // native WKWebView context menu's "Open Link" entry triggers a
@@ -1302,13 +1366,16 @@ pub fn run() {
                 .map(theme_bootstrap_paper)
                 .unwrap_or(THEME_BOOTSTRAP_LIGHT_PAPER);
             let theme_bootstrap_run_id = uuid::Uuid::new_v4().to_string();
-            let main_window_builder = WebviewWindowBuilder::new(
-                app,
-                "main",
-                WebviewUrl::default(),
+            let main_window_builder = crate::webview_policy::apply_qa_sandbox_window_builder(
+                WebviewWindowBuilder::new(
+                    app,
+                    "main",
+                    WebviewUrl::default(),
+                )
+                .scroll_bar_style(crate::webview_policy::scroll_bar_style())
+                .title("AgenTeam"),
+                Some("AgenTeam"),
             )
-            .scroll_bar_style(crate::webview_policy::scroll_bar_style())
-            .title("AgenTeam")
             .inner_size(1200.0, 800.0)
             .min_inner_size(800.0, 600.0)
             .resizable(true)
@@ -1409,8 +1476,10 @@ pub fn run() {
                 ulog_error!("[main-window] Failed to reveal startup window: {}", error);
                 error
             })?;
-            if let Err(error) = main_window.set_focus() {
-                ulog_warn!("[main-window] Failed to focus startup window: {}", error);
+            if !qa_sandbox::no_focus() {
+                if let Err(error) = main_window.set_focus() {
+                    ulog_warn!("[main-window] Failed to focus startup window: {}", error);
+                }
             }
 
             // macOS WKWebView function-key tofu workaround. Must run AFTER
@@ -1427,7 +1496,7 @@ pub fn run() {
             // so we don't kill sidecars belonging to an instance we're about to replace.
             // The single-instance plugin handles the "user double-clicked" case via IPC;
             // this lock handles the "build script killed + macOS restarted" case via PID.
-            let lock_state = app_dirs::acquire_lock();
+            let lock_state = qa_early_lock_state.unwrap_or_else(app_dirs::acquire_lock);
             app_dirs::record_lifecycle_breadcrumb(
                 "boot",
                 &format!("{:?}", lock_state),
@@ -1575,7 +1644,9 @@ pub fn run() {
 
             // Register global summon shortcut from config (PRD 0.2.16).
             // Failures are non-fatal — they surface in the Settings panel.
-            global_shortcut::setup_on_startup(app.handle());
+            if !qa_sandbox_mode {
+                global_shortcut::setup_on_startup(app.handle());
+            }
 
             // Frontend confirms exit (from X button → ConfirmDialog → "退出" button).
             // Delegate to `AppHandle::exit(0)` and let `RunEvent::ExitRequested` run
@@ -1939,13 +2010,15 @@ pub fn run() {
                 ulog_info!("[App] Sidecar terminal-event forwarder spawned");
             }
 
-            // Auto-start IM Bot if previously enabled (3s delay)
-            im::schedule_auto_start(app.handle().clone());
-            ulog_info!("[App] IM Bot auto-start scheduled");
+            if !qa_sandbox_mode {
+                // Auto-start IM Bot if previously enabled (3s delay)
+                im::schedule_auto_start(app.handle().clone());
+                ulog_info!("[App] IM Bot auto-start scheduled");
 
-            // Auto-start Agent channels (4s delay, after IM bots)
-            im::schedule_agent_auto_start(app.handle().clone());
-            ulog_info!("[App] Agent auto-start scheduled");
+                // Auto-start Agent channels (4s delay, after IM bots)
+                im::schedule_agent_auto_start(app.handle().clone());
+                ulog_info!("[App] Agent auto-start scheduled");
+            }
 
             // Start Global Sidecar health monitor
             // Periodically checks if the Global Sidecar is alive and auto-restarts it
@@ -1986,25 +2059,27 @@ pub fn run() {
             });
             ulog_info!("[App] Turn wake-lock monitor spawned");
 
-            // Start Agent Channel health monitor (15s initial delay)
-            let app_handle_for_agent_monitor = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                im::monitor_agent_channels(
-                    app_handle_for_agent_monitor,
-                    cleanup_done_for_agent_monitor,
-                ).await;
-            });
-            ulog_info!("[App] Agent channel health monitor spawned");
+            if !qa_sandbox_mode {
+                // Start Agent Channel health monitor (15s initial delay)
+                let app_handle_for_agent_monitor = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    im::monitor_agent_channels(
+                        app_handle_for_agent_monitor,
+                        cleanup_done_for_agent_monitor,
+                    ).await;
+                });
+                ulog_info!("[App] Agent channel health monitor spawned");
 
-            // Start background update check (60s delay, then stale updater temp cleanup)
-            ulog_info!("[App] Setup complete, spawning background update check task...");
-            let app_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                ulog_info!("[App] Background update task started, waiting 60 seconds before stale Windows updater temp cleanup and update check...");
-                updater::check_update_on_startup(app_handle).await;
-                ulog_info!("[App] Background update task completed");
-            });
-            ulog_info!("[App] Background update task spawned successfully");
+                // Start background update check (60s delay, then stale updater temp cleanup)
+                ulog_info!("[App] Setup complete, spawning background update check task...");
+                let app_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    ulog_info!("[App] Background update task started, waiting 60 seconds before stale Windows updater temp cleanup and update check...");
+                    updater::check_update_on_startup(app_handle).await;
+                    ulog_info!("[App] Background update task completed");
+                });
+                ulog_info!("[App] Background update task spawned successfully");
+            }
 
             // Model catalog cache (models.dev + LiteLLM): startup conditional
             // check + 24h interval (gated by config.modelCatalogRefresh, legacy

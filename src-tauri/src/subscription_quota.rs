@@ -244,9 +244,8 @@ static STORE: OnceLock<QuotaStore> = OnceLock::new();
 
 fn store() -> &'static QuotaStore {
     STORE.get_or_init(|| {
-        QuotaStore::load(dirs::home_dir().map(|home| {
-            home.join(".agenteam")
-                .join("usage")
+        QuotaStore::load(crate::app_dirs::agenteam_data_dir().map(|dir| {
+            dir.join("usage")
                 .join("subscription-quota.json")
         }))
     })

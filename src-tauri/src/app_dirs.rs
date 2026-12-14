@@ -343,13 +343,19 @@ impl LockAcquireResult {
     }
 }
 
-/// Return the AgenTeam data directory (`~/.agenteam/` by default).
-///
-/// Future: debug builds may return `~/.myagents-dev/` to enable simultaneous
-/// dev/prod operation with fully isolated state (config, bots, sidecars, ports).
-/// For now, both profiles share the same directory.
+/// Return the AgenTeam data directory (`~/.agenteam/` by default, or the
+/// validated `--qa-sandbox` root when running in QA sandbox mode).
 pub fn agenteam_data_dir() -> Option<PathBuf> {
+    if let Some(sandbox) = crate::qa_sandbox::data_dir() {
+        return Some(sandbox.to_path_buf());
+    }
     dirs::home_dir().map(|h| h.join(".agenteam"))
+}
+
+/// Return the real OS user home directory (for user workspace trust boundaries
+/// and external tool discovery like `~/.codex`). Never redirected by QA sandbox.
+pub fn user_home_dir() -> Option<PathBuf> {
+    dirs::home_dir()
 }
 
 /// Path to the PID lock file.
@@ -426,11 +432,21 @@ pub fn acquire_lock() -> LockAcquireResult {
     }
 
     let current_pid = std::process::id();
+    let qa_mode = crate::qa_sandbox::is_qa_sandbox();
     // Read existing lock — classify what we found.
     let (mut result, stale_running_pid) =
         classify_lock_file_read(fs::read_to_string(&lock_path), current_pid, is_running_app_process);
 
     if let Some(old_pid) = stale_running_pid {
+        if qa_mode {
+            // ISS-022 Q-01: In QA sandbox mode, NEVER kill any existing process.
+            // If another instance holds this sandbox lock, abort the new process.
+            ulog_error!(
+                "[app-lock] QA sandbox already locked by PID {}; exiting new instance without killing",
+                old_pid
+            );
+            std::process::exit(2);
+        }
         ulog_warn!(
             "[app-lock] Killing stale AgenTeam instance (PID {}) before acquiring lock",
             old_pid
@@ -457,6 +473,9 @@ pub fn acquire_lock() -> LockAcquireResult {
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     saw_contention = true;
+                    if qa_mode {
+                        break;
+                    }
                     if attempt < 4 {
                         std::thread::sleep(std::time::Duration::from_millis(100));
                     }
@@ -471,6 +490,13 @@ pub fn acquire_lock() -> LockAcquireResult {
             result = LockAcquireResult::CrashRecovery;
         }
         if acquired.is_none() && saw_contention {
+            if qa_mode {
+                ulog_error!(
+                    "[app-lock] QA sandbox OS lock contended (PID {}); exiting new instance",
+                    current_pid
+                );
+                std::process::exit(2);
+            }
             ulog_warn!(
                 "[app-lock] OS exclusive instance lock still contended after retries (PID {})",
                 current_pid

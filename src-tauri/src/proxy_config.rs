@@ -137,8 +137,8 @@ struct PartialAppConfig {
 }
 
 fn read_proxy_settings_from_disk() -> Option<ProxySettings> {
-    let home = dirs::home_dir()?;
-    let config_path = home.join(".agenteam").join("config.json");
+    let data_dir = crate::app_dirs::agenteam_data_dir()?;
+    let config_path = data_dir.join("config.json");
 
     // Read config file
     let content = match fs::read_to_string(&config_path) {

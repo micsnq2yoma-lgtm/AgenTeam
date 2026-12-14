@@ -148,6 +148,9 @@ impl OsKeychain {
     }
 
     fn available(&self) -> bool {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            return true;
+        }
         match self.entry("probe:availability").and_then(|e| match e.get_secret() {
             Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(VaultUnavailable),
@@ -160,6 +163,11 @@ impl OsKeychain {
 
 impl SecretStore for OsKeychain {
     fn load(&self, key: &str) -> Result<Option<Zeroizing<Vec<u8>>>, VaultUnavailable> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            return crate::qa_sandbox::vault_get_bytes(self.service, key)
+                .map(|opt| opt.map(Zeroizing::new))
+                .map_err(|_| VaultUnavailable);
+        }
         match self.entry(key)?.get_secret() {
             Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -167,9 +175,17 @@ impl SecretStore for OsKeychain {
         }
     }
     fn save(&self, key: &str, bytes: &[u8]) -> Result<(), VaultUnavailable> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            return crate::qa_sandbox::vault_set_bytes(self.service, key, bytes)
+                .map_err(|_| VaultUnavailable);
+        }
         self.entry(key)?.set_secret(bytes).map_err(|_| VaultUnavailable)
     }
     fn delete(&self, key: &str) -> Result<(), VaultUnavailable> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            return crate::qa_sandbox::vault_delete(self.service, key)
+                .map_err(|_| VaultUnavailable);
+        }
         match self.entry(key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(VaultUnavailable),

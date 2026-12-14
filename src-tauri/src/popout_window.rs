@@ -273,9 +273,12 @@ pub async fn cmd_open_session_window(
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| "AgenTeam".to_string());
 
-    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(PathBuf::from(url_path)))
-        .scroll_bar_style(crate::webview_policy::scroll_bar_style())
-        .title(&window_title)
+    let mut builder = crate::webview_policy::apply_qa_sandbox_window_builder(
+        WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(PathBuf::from(url_path)))
+            .scroll_bar_style(crate::webview_policy::scroll_bar_style())
+            .title(&window_title),
+        Some(&window_title),
+    )
         .inner_size(POPOUT_DEFAULT_WIDTH, POPOUT_DEFAULT_HEIGHT)
         .min_inner_size(POPOUT_MIN_WIDTH, POPOUT_MIN_HEIGHT)
         .resizable(true)

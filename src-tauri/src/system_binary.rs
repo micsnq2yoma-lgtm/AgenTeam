@@ -72,12 +72,14 @@ pub fn augmented_path() -> std::ffi::OsString {
         }
 
         // User-relative directories (expand $HOME)
-        if let Some(home) = dirs::home_dir() {
+        if let Some(data_dir) = crate::app_dirs::agenteam_data_dir() {
             push_path_part(
                 &mut parts,
-                home.join(".agenteam").join("npm-global").join("bin"),
+                data_dir.join("npm-global").join("bin"),
             );
-            push_path_part(&mut parts, home.join(".agenteam").join("bin"));
+            push_path_part(&mut parts, data_dir.join("bin"));
+        }
+        if let Some(home) = crate::app_dirs::user_home_dir() {
             for rel in USER_RELATIVE_DIRS {
                 push_path_part(&mut parts, home.join(rel));
             }
@@ -207,9 +209,11 @@ fn push_env_dir(parts: &mut Vec<String>, key: &str, rel: &[&str]) {
 
 #[cfg(target_os = "windows")]
 fn append_windows_runtime_dirs(parts: &mut Vec<String>) {
-    if let Some(home) = dirs::home_dir() {
-        push_path_part(parts, home.join(".agenteam").join("npm-global"));
-        push_path_part(parts, home.join(".agenteam").join("bin"));
+    if let Some(data_dir) = crate::app_dirs::agenteam_data_dir() {
+        push_path_part(parts, data_dir.join("npm-global"));
+        push_path_part(parts, data_dir.join("bin"));
+    }
+    if let Some(home) = crate::app_dirs::user_home_dir() {
         push_path_part(parts, home.join(".bun").join("bin"));
         push_path_part(parts, home.join("AppData").join("Roaming").join("npm"));
     }

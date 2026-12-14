@@ -46,9 +46,8 @@ pub(crate) fn resolve_peer_file_lock_freeze_outcome(
 pub(crate) async fn freeze_via_file_lock_status(
     session_id: &str,
 ) -> Result<FileLockFreezeOutcome, String> {
-    let agenteam_dir = dirs::home_dir()
-        .ok_or_else(|| "home_dir unavailable".to_string())?
-        .join(".agenteam");
+    let agenteam_dir = crate::app_dirs::agenteam_data_dir()
+        .ok_or_else(|| "agenteam_data_dir unavailable".to_string())?;
     let sessions_path = agenteam_dir.join("sessions.json");
     let lock_path = agenteam_dir.join("sessions.lock");
 

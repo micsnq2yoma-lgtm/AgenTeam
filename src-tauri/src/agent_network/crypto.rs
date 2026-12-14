@@ -122,6 +122,13 @@ impl OsIdentityStore {
     }
 
     pub fn load(scope: &KeyScope) -> Result<DevicePrivateKey, CryptoError> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            let user = scope.credential_name()?;
+            let secret = crate::qa_sandbox::vault_get_bytes("AgenTeam.AgentNetwork.v1", &user)
+                .map_err(|_| CryptoError::CredentialUnavailable)?
+                .ok_or(CryptoError::CredentialMissing)?;
+            return DevicePrivateKey::from_der(Zeroizing::new(secret));
+        }
         let secret = Self::entry(scope)?
             .get_secret()
             .map_err(|error| match error {
@@ -131,6 +138,26 @@ impl OsIdentityStore {
         DevicePrivateKey::from_der(Zeroizing::new(secret))
     }
     pub fn save_pending(scope: &KeyScope, key: &DevicePrivateKey) -> Result<(), CryptoError> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            let user = scope.credential_name()?;
+            if let Some(existing) =
+                crate::qa_sandbox::vault_get_bytes("AgenTeam.AgentNetwork.v1", &user)
+                    .map_err(|_| CryptoError::CredentialUnavailable)?
+            {
+                let existing = DevicePrivateKey::from_der(Zeroizing::new(existing))?;
+                if existing.public_fingerprint()? != key.public_fingerprint()? {
+                    return Err(CryptoError::CredentialConflict);
+                }
+                return Ok(());
+            }
+            crate::qa_sandbox::vault_set_bytes("AgenTeam.AgentNetwork.v1", &user, &key.der)
+                .map_err(|_| CryptoError::CredentialUnavailable)?;
+            let persisted = Self::load(scope)?;
+            if persisted.public_fingerprint()? != key.public_fingerprint()? {
+                return Err(CryptoError::CredentialConflict);
+            }
+            return Ok(());
+        }
         let entry = Self::entry(scope)?;
         match entry.get_secret() {
             Ok(existing) => {
@@ -155,6 +182,11 @@ impl OsIdentityStore {
         Ok(())
     }
     pub fn delete(scope: &KeyScope) -> Result<(), CryptoError> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            let user = scope.credential_name()?;
+            return crate::qa_sandbox::vault_delete("AgenTeam.AgentNetwork.v1", &user)
+                .map_err(|_| CryptoError::CredentialUnavailable);
+        }
         match Self::entry(scope)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(CryptoError::CredentialUnavailable),

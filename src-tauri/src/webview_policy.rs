@@ -17,6 +17,52 @@ pub(crate) fn scroll_bar_style() -> ScrollBarStyle {
     }
 }
 
+/// ISS-022 Q-05: Apply QA sandbox isolation (WebView data directory, optional
+/// loopback-only WebView2 CDP port, no-focus window mode, and `[QA]` title
+/// prefix) to every production `WebviewWindowBuilder`. No-op in production.
+pub(crate) fn apply_qa_sandbox_window_builder<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    mut builder: tauri::WebviewWindowBuilder<'a, R, M>,
+    title: Option<&str>,
+) -> tauri::WebviewWindowBuilder<'a, R, M> {
+    if let Some(cfg) = crate::qa_sandbox::config() {
+        builder = builder.data_directory(cfg.webview_dir.clone());
+        #[cfg(target_os = "windows")]
+        if let Some(port) = cfg.cdp_port {
+            let args = format!("--remote-debugging-port={port} --remote-debugging-address=127.0.0.1");
+            builder = builder.additional_browser_args(&args);
+        }
+        if cfg.no_focus {
+            builder = builder.focused(false);
+        }
+        if let Some(base_title) = title {
+            let qa_title = if base_title.starts_with("[QA]") {
+                base_title.to_string()
+            } else {
+                format!("[QA] {base_title}")
+            };
+            builder = builder.title(&qa_title);
+        }
+    }
+    builder
+}
+
+/// ISS-022 Q-05: Apply QA sandbox isolation (`data_directory` and optional
+/// loopback-only WebView2 CDP args) to every production `WebviewBuilder`.
+/// No-op in production.
+pub(crate) fn apply_qa_sandbox_webview_builder<R: tauri::Runtime>(
+    mut builder: tauri::webview::WebviewBuilder<R>,
+) -> tauri::webview::WebviewBuilder<R> {
+    if let Some(cfg) = crate::qa_sandbox::config() {
+        builder = builder.data_directory(cfg.webview_dir.clone());
+        #[cfg(target_os = "windows")]
+        if let Some(port) = cfg.cdp_port {
+            let args = format!("--remote-debugging-port={port} --remote-debugging-address=127.0.0.1");
+            builder = builder.additional_browser_args(&args);
+        }
+    }
+    builder
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +121,38 @@ mod tests {
                 "every WebView builder in {} must use the shared native scrollbar policy",
                 path.display()
             );
+
+            // Also verify every production WebView builder (outside test-only
+            // modules) wires the shared QA sandbox WebView UDF isolation helper.
+            let is_test_only_file = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.contains("test") || n == "chunking.rs");
+            let prod_source = source.split("#[cfg(test)]").next().unwrap_or(&source);
+            let prod_builders = prod_source.matches("WebviewWindowBuilder::new").count()
+                + prod_source.matches("WebviewWindowBuilder::from_config").count()
+                + prod_source.matches("WebviewBuilder::new").count();
+            if !is_test_only_file && prod_builders > 0 {
+                let qa_policy_count = prod_source
+                    .matches("crate::webview_policy::apply_qa_sandbox_window_builder")
+                    .count()
+                    + prod_source
+                        .matches("crate::webview_policy::apply_qa_sandbox_webview_builder")
+                        .count()
+                    + prod_source
+                        .matches("webview_policy::apply_qa_sandbox_window_builder")
+                        .count()
+                    + prod_source
+                        .matches("webview_policy::apply_qa_sandbox_webview_builder")
+                        .count();
+                assert!(
+                    qa_policy_count >= prod_builders,
+                    "every production WebView builder in {} must apply QA sandbox isolation ({} builders, {} guards)",
+                    path.display(),
+                    prod_builders,
+                    qa_policy_count
+                );
+            }
             total_builders += builder_count;
         }
 

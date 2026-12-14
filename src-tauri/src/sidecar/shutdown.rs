@@ -304,6 +304,9 @@ pub fn shutdown_for_update_verified<R: Runtime>(
     app_handle: &AppHandle<R>,
     manager: &ManagedSidecarManager,
 ) -> Result<(), String> {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return Err("In-app updates are disabled in QA sandbox mode".to_string());
+    }
     // The document Worker is an App-owned native child and may hold bundled
     // PDFium/ONNX Runtime files open. Settle it at the same verified update
     // boundary before an installer replaces those resources.
@@ -323,6 +326,9 @@ fn shutdown_for_update_inner(
     manager: &ManagedSidecarManager,
     protected_roots: &[PathBuf],
 ) -> Result<(), String> {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return Err("Update residual process sweep is disabled in QA sandbox mode".to_string());
+    }
     ulog_info!("[sidecar] Shutdown for update: stopping all processes...");
 
     // 1. Stop all Sidecar instances via their retained process-group / Job authority.

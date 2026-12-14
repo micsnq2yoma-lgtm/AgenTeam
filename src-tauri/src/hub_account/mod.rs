@@ -43,6 +43,13 @@ static SKILLS: OnceLock<Arc<HubSkills>> = OnceLock::new();
 /// The Hub this build talks to. An invalid override falls back to the official
 /// Hub rather than leaving the account unusable.
 fn resolve_hub_url() -> String {
+    // ISS-022 Q-06: Only in `--qa-sandbox` mode with an explicit loopback
+    // `--qa-mock-hub-url` override do we redirect Hub traffic to a local mock.
+    // Production release builds stay strictly locked to the compile-time URL.
+    if let Some(qa_mock) = crate::qa_sandbox::mock_hub_url() {
+        crate::ulog_info!("[hub-account] using QA sandbox loopback Hub {}", qa_mock);
+        return qa_mock.to_string();
+    }
     let compiled = option_env!("AGENTEAM_HUB_BASE_URL").map(str::to_string);
     let runtime = if cfg!(debug_assertions) {
         std::env::var(HUB_URL_ENV).ok()
