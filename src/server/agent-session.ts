@@ -10226,11 +10226,11 @@ export async function enqueueUserMessage(
           mirrorImages: resolvedImagesToMirrorImages(resolvedImages),
           channelDelivery,
         });
-        wakeGenerator(queueItem);
         console.log(`[agent] Message queued mid-turn (in-flight to CLI): queueId=${queueId} requestId=${requestId ?? '-'} text="${trimmed.slice(0, 50)}"`);
         if (!deferVisibleAdmission) {
           broadcast('queue:added', { queueId, messageText: visibleDesktopMirrorText(trimmed).slice(0, 100), agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: true, deliveryMode: 'realtime' });
         }
+        wakeGenerator(queueItem);
       } else {
         // The generator is still owned by a promoted/active turn. Labeling
         // this item SDK-inflight would be false: wakeGenerator can only put it
@@ -15183,7 +15183,7 @@ async function* messageGenerator(
       // was queued during teardown. Delivery history is not a turn boundary.
       resetTurnAccounting(Date.now());
     }
-    if (item.wasQueued && getInFlightQueueId() === null) {
+    if (item.wasQueued && !item.deferredUserSurface && getInFlightQueueId() === null) {
       // (v0.2.12 Codex review fix #1) wasQueued item arrived without an
       // existing in-flight tracker. Two paths reach here:
       //   - Recovery: finally-block rescue moved a queueState.pendingMidTurnQueue item

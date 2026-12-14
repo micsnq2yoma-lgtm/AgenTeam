@@ -1661,8 +1661,20 @@ export default function TabProvider({
   const queuedMessagesRef = useRef<QueuedMessageInfo[]>([]);
   queuedMessagesRef.current = queuedMessages;
 
-  // Track started queueIds to prevent sendMessage .then() from re-adding them
+  // Track settled (started or cancelled) queueIds for the lifetime of the
+  // current session (bounded FIFO) so out-of-order queue:added / slow /chat/send
+  // responses can never resurrect a pill that already started or was cancelled.
   const startedQueueIdsRef = useRef(new Set<string>());
+  const settledQueueIdsRef = useRef(new Set<string>());
+  const markQueueIdSettled = useCallback((queueId: string) => {
+    const settled = settledQueueIdsRef.current;
+    if (settled.has(queueId)) return;
+    settled.add(queueId);
+    if (settled.size > 200) {
+      const oldest = settled.values().next().value;
+      if (oldest !== undefined) settled.delete(oldest);
+    }
+  }, []);
   const previousSessionPropRef = useRef<string | null>(sessionId);
 
   // Sync currentSessionId when prop changes (e.g., from parent re-initializing)
@@ -1696,6 +1708,8 @@ export default function TabProvider({
       if (previousSessionId !== sessionId) {
         setPendingDesktopMessages([]);
         setQueuedMessages([]);
+        startedQueueIdsRef.current.clear();
+        settledQueueIdsRef.current.clear();
         setLastDispatchFailedDraft(null);
         echoedMessageIdToClientRequestIdRef.current.clear();
         inFlightDesktopSendIdsRef.current.clear();
@@ -1931,6 +1945,7 @@ export default function TabProvider({
     setPendingEnterPlanMode(null);
     setQueuedMessages([]);
     startedQueueIdsRef.current.clear();
+    settledQueueIdsRef.current.clear();
     clearAllBackgroundTaskStatuses(currentSessionIdRef.current);
   }, []);
 
@@ -2975,6 +2990,23 @@ export default function TabProvider({
             // only local image previews survive its adoption.
             if (message.role === 'user') {
               const clientRequestId = message.metadata?.clientRequestId;
+              if (clientRequestId) {
+                setQueuedMessages((prev) =>
+                  prev.some(
+                    (q) =>
+                      q.queueId.startsWith('opt-') &&
+                      q.clientRequestId === clientRequestId,
+                  )
+                    ? prev.filter(
+                        (q) =>
+                          !(
+                            q.queueId.startsWith('opt-') &&
+                            q.clientRequestId === clientRequestId
+                          ),
+                      )
+                    : prev,
+                );
+              }
               const preview = clientRequestId
                 ? pendingDesktopMessagesRef.current.find(
                     (row) => row.metadata?.clientRequestId === clientRequestId,
@@ -3157,6 +3189,8 @@ export default function TabProvider({
                 hydrateQueuedMessage(q, prev.find((item) => item.queueId === q.id)),
               ),
             );
+          } else if (initPayload?.sessionState === 'idle') {
+            setQueuedMessages([]);
           }
           if (
             initPayload &&
@@ -3267,10 +3301,28 @@ export default function TabProvider({
             break;
 
           if (msg.role === 'user' && msg.metadata?.clientRequestId) {
+            const echoedClientRequestId = msg.metadata.clientRequestId;
             echoedMessageIdToClientRequestIdRef.current.set(
               msg.id,
-              msg.metadata.clientRequestId,
+              echoedClientRequestId,
             );
+            if (isExplicitLiveEcho) {
+              setQueuedMessages((prev) =>
+                prev.some(
+                  (q) =>
+                    q.queueId.startsWith('opt-') &&
+                    q.clientRequestId === echoedClientRequestId,
+                )
+                  ? prev.filter(
+                      (q) =>
+                        !(
+                          q.queueId.startsWith('opt-') &&
+                          q.clientRequestId === echoedClientRequestId
+                        ),
+                    )
+                  : prev,
+              );
+            }
           }
 
           if (isExplicitLiveEcho && msg.role === 'user') {
@@ -5598,6 +5650,12 @@ export default function TabProvider({
             canForceExecute?: boolean;
           } | null;
           if (payload?.queueId) {
+            if (settledQueueIdsRef.current.has(payload.queueId)) {
+              console.log(
+                `[TabProvider] ignoring stale queue:added for already-settled queueId=${payload.queueId}`,
+              );
+              break;
+            }
             const visibleMessageText = queueDisplayText(payload.messageText);
             console.log(
               `[TabProvider] queue:added queueId=${payload.queueId} isInFlight=${!!payload.isInFlight}`,
@@ -5742,8 +5800,10 @@ export default function TabProvider({
             if (!payload.midTurnBreak && !startedQueueIdsRef.current.has(payload.queueId)) {
               resetQueryElapsedClock();
             }
-            // Track started IDs to prevent sendMessage .then() from re-adding
+            // Track settled IDs so late queue:added or slow /chat/send .then()
+            // can never resurrect this queue item.
             startedQueueIdsRef.current.add(payload.queueId);
+            markQueueIdSettled(payload.queueId);
             console.log(
               `[TabProvider] queue:started queueId=${payload.queueId} midTurnBreak=${!!payload.midTurnBreak} streaming=${isStreamingRef.current}`,
             );
@@ -5908,9 +5968,8 @@ export default function TabProvider({
               return filtered;
             });
 
-            // Eagerly clean up: if .then() already ran, the ref entry is stale.
-            // If .then() hasn't run yet, it will find & delete the entry itself.
-            // Either way, schedule removal to prevent unbounded growth.
+            // Keep settledQueueIdsRef for the session (bounded FIFO); only bound
+            // startedQueueIdsRef which is used for elapsed-clock dedup.
             setTimeout(
               () => startedQueueIdsRef.current.delete(payload.queueId),
               5000,
@@ -5923,6 +5982,7 @@ export default function TabProvider({
           // A queued message was cancelled — remove from frontend queue
           const payload = data as { queueId: string } | null;
           if (payload?.queueId) {
+            markQueueIdSettled(payload.queueId);
             console.log(
               `[TabProvider] queue:cancelled queueId=${payload.queueId}`,
             );
@@ -6003,6 +6063,7 @@ export default function TabProvider({
       apiGetJson,
       tabId,
       appendUnifiedLog,
+      markQueueIdSettled,
       settleTurnActivity,
       resetQueryElapsedClock,
       moveStreamingToHistory,
@@ -6794,6 +6855,7 @@ export default function TabProvider({
       // only legacy no-path File/paste fallback carries base64.
       const imageData = images?.map(imagePayloadForSend);
 
+      const clientRequestId = suppliedClientRequestId ?? crypto.randomUUID();
       // Optimistic queue: immediately show badge when AI is streaming.
       // We don't know the real queueId yet (backend assigns it), so use a local ID.
       // .then() will reconcile: replace opt- with real queueId, or clean up if already started.
@@ -6806,6 +6868,7 @@ export default function TabProvider({
           ...prev,
           {
             queueId: localQueueId,
+            clientRequestId,
             text: visibleQueueText,
             asyncQuestionReply,
             agentMentions,
@@ -6817,7 +6880,6 @@ export default function TabProvider({
           },
         ]);
       }
-      const clientRequestId = suppliedClientRequestId ?? crypto.randomUUID();
       // A local failure has no native history anchor. Its explicit resend is
       // an ordinary send; replace only that failed presentation after admission.
       if (retryFailedMessageId) {
@@ -6897,8 +6959,21 @@ export default function TabProvider({
       }>('/chat/send', sendPayload)
         .then((response) => {
           inFlightDesktopSendIdsRef.current.delete(clientRequestId);
-          if (!isMountedRef.current || !stillTargetsConversation()) return false;
+          if (!isMountedRef.current) return false;
+          if (!stillTargetsConversation()) {
+            if (localQueueId) {
+              setQueuedMessages((prev) =>
+                prev.filter((q) => q.queueId !== localQueueId),
+              );
+            }
+            return false;
+          }
           if (retractedClientRequestIdsRef.current.has(clientRequestId)) {
+            if (localQueueId) {
+              setQueuedMessages((prev) =>
+                prev.filter((q) => q.queueId !== localQueueId),
+              );
+            }
             if (!isSessionActiveRef.current && !isStreamingRef.current) {
               setIsLoading(false);
             }
@@ -6930,9 +7005,8 @@ export default function TabProvider({
                   isSessionActiveRef.current || isStreamingRef.current,
                 );
               }
-              if (startedQueueIdsRef.current.has(realQueueId)) {
-                // Already started (mid-turn injection) — clean up optimistic entry
-                startedQueueIdsRef.current.delete(realQueueId);
+              if (settledQueueIdsRef.current.has(realQueueId)) {
+                // Already started or cancelled — never resurrect; clean up optimistic entry.
                 if (localQueueId) {
                   setQueuedMessages((prev) =>
                     prev.filter((q) => q.queueId !== localQueueId),
