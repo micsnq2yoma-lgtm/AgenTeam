@@ -1618,6 +1618,16 @@ mod tests {
             .sum();
         assert_eq!(claimed, 1);
         // A claim left by a dead previous process is taken over on restart.
+        // Rewrite the held continuation id with a foreign process prefix so the
+        // reopened ledger does not mistake it for a live claim of this process.
+        ledger
+            .begin_resume(
+                "session:s-race",
+                "proc-dead-old:claim-1".into(),
+                2_500,
+            )
+            .unwrap()
+            .expect("active item accepts a foreign-process claim transition");
         drop(ledger);
         let reopened = WorkLedger::open(dir.path().join("ledger")).unwrap();
         let first_after_restart = reopened
