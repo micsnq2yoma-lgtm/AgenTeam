@@ -477,6 +477,9 @@ describe('persisted Agent workspace identity', () => {
       } catch {
         // Ignore if environment forbids symlink/junction creation
       }
+      if (process.platform === 'win32') {
+        expect(linkCreated).toBe(true);
+      }
       if (linkCreated) {
         const linkRes = await handleTeamCreate(
           { name: 'LinkEscape', workspacePath: evilLink },
@@ -484,6 +487,60 @@ describe('persisted Agent workspace identity', () => {
         );
         expect(linkRes.success).toBe(false);
         expect(linkRes.code).toBe('WORKSPACE_PATH_UNSAFE');
+      }
+    });
+
+    it('rejects Windows namespace prefixes, UNC aliases, reserved/illegal names, and junction-aliased dataDir', () => {
+      const dataDir = makeFakeDataDir();
+      const normalizedWin = dataDir.replace(/\//g, '\\');
+
+      const namespaceAndUncPaths = [
+        `\\\\?\\${normalizedWin}\\credentials`,
+        `\\\\.\\${normalizedWin}\\credentials`,
+        `\\\\?\\${normalizedWin}`,
+        `\\\\?\\${normalizedWin}\\projects`,
+        `//?/${dataDir.replace(/\\/g, '/')}/credentials`,
+        `//./${dataDir.replace(/\\/g, '/')}/credentials`,
+        '\\\\localhost\\C$\\Users\\jielu\\.agenteam\\credentials',
+        '//localhost/C$/Users/jielu/.agenteam/credentials',
+      ];
+      for (const bad of namespaceAndUncPaths) {
+        expect(() => validateWorkspaceForRegistration(bad, { requireExisting: false, dataDir })).toThrow(
+          expect.objectContaining({ code: 'WORKSPACE_PATH_UNSAFE' }),
+        );
+      }
+
+      // Reserved device names (including CONIN$/CONOUT$/space-before-dot) and illegal chars
+      for (const badSegment of ['CONIN$', 'CONOUT$', 'CON .txt', 'bad:name', 'bad*name', 'bad?name']) {
+        const badPath = join(dataDir, 'projects', badSegment);
+        expect(() => validateWorkspaceForRegistration(badPath, { requireExisting: false, dataDir })).toThrow(
+          expect.objectContaining({ code: 'WORKSPACE_PATH_UNSAFE' }),
+        );
+      }
+
+      // Junction/symlink alias pointing to dataDir itself must still protect dataDir/credentials
+      const aliasParent = mkdtempSync(join(tmpdir(), 'agenteam-datadir-alias-'));
+      extraTempDirs.push(aliasParent);
+      const aliasedDataDir = join(aliasParent, 'linked-agenteam');
+      let aliasCreated = false;
+      try {
+        symlinkSync(dataDir, aliasedDataDir, process.platform === 'win32' ? 'junction' : 'dir');
+        aliasCreated = true;
+      } catch {
+        // Ignore if environment forbids symlink creation on non-Windows
+      }
+      if (process.platform === 'win32') {
+        expect(aliasCreated).toBe(true);
+      }
+      if (aliasCreated) {
+        const credsViaReal = join(dataDir, 'credentials');
+        mkdirSync(credsViaReal, { recursive: true });
+        expect(() =>
+          validateWorkspaceForRegistration(credsViaReal, {
+            requireExisting: true,
+            dataDir: aliasedDataDir,
+          }),
+        ).toThrow(expect.objectContaining({ code: 'WORKSPACE_PATH_UNSAFE' }));
       }
     });
 

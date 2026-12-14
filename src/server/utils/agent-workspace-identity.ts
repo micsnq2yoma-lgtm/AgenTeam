@@ -109,7 +109,10 @@ export class WorkspaceAgentRegistrationError extends Error {
   }
 }
 
-const WINDOWS_RESERVED_BASENAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const WINDOWS_RESERVED_BASENAME_RE =
+  /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9]|lpt[1-9])(?:\s*\.|$)/i;
+const WINDOWS_ILLEGAL_DIR_CHARS_RE = /[*?"<>|:]/;
+const WINDOWS_NAMESPACE_OR_UNC_RE = /^(?:\\\\|\/\/)/;
 
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -121,12 +124,27 @@ function hasControlChar(value: string): boolean {
 
 function isSafeSingleDirName(segment: string): boolean {
   if (!segment || segment === '.' || segment === '..') return false;
-  if (segment.includes('/') || segment.includes('\\') || hasControlChar(segment)) {
+  if (
+    segment.includes('/') ||
+    segment.includes('\\') ||
+    WINDOWS_ILLEGAL_DIR_CHARS_RE.test(segment) ||
+    hasControlChar(segment)
+  ) {
     return false;
   }
   if (WINDOWS_RESERVED_BASENAME_RE.test(segment)) return false;
   if (segment.endsWith(' ') || segment.endsWith('.')) return false;
   return true;
+}
+
+function nativeRealpathOrNull(targetPath: string): string | null {
+  try {
+    return typeof realpathSync.native === 'function'
+      ? realpathSync.native(targetPath)
+      : realpathSync(targetPath);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -160,10 +178,8 @@ function resolveCanonicalWithExistingAncestor(targetPath: string): string {
     missingSegments.unshift(seg);
     current = parent;
   }
-  let realAncestor: string;
-  try {
-    realAncestor = realpathSync(current);
-  } catch {
+  const realAncestor = nativeRealpathOrNull(current);
+  if (!realAncestor) {
     return resolved;
   }
   return missingSegments.length > 0
@@ -183,7 +199,19 @@ export function validateWorkspaceForRegistration(
   options: ValidateWorkspacePathOptions = {},
 ): string {
   const workspacePath = rawPath.trim();
-  if (!workspacePath || !isAbsolute(workspacePath)) {
+  if (!workspacePath) {
+    throw new WorkspaceAgentRegistrationError(
+      'WORKSPACE_PATH_NOT_ABSOLUTE',
+      '--workspacePath must be an absolute path.',
+    );
+  }
+  if (WINDOWS_NAMESPACE_OR_UNC_RE.test(workspacePath)) {
+    throw new WorkspaceAgentRegistrationError(
+      'WORKSPACE_PATH_UNSAFE',
+      'Windows device/extended namespace and UNC paths cannot be registered as Agent workspaces.',
+    );
+  }
+  if (!isAbsolute(workspacePath)) {
     throw new WorkspaceAgentRegistrationError(
       'WORKSPACE_PATH_NOT_ABSOLUTE',
       '--workspacePath must be an absolute path.',
@@ -249,12 +277,22 @@ export function validateWorkspaceForRegistration(
     );
   }
 
-  // Enforce private data boundary against both the active dataDir and the real ~/.agenteam root.
-  const privateDataRoots = new Set<string>([
-    normalizeWorkspacePathIdentity(resolve(homedir(), '.agenteam')),
-  ]);
+  // Enforce private data boundary against both lexical and realpath.native forms
+  // of the active dataDir and the real ~/.agenteam root.
+  const privateDataRoots = new Set<string>();
+  const addPrivateRoot = (rootPath: string): void => {
+    const resolvedRoot = resolve(rootPath);
+    const lexicalId = normalizeWorkspacePathIdentity(resolvedRoot);
+    if (lexicalId) privateDataRoots.add(lexicalId);
+    const realRoot = nativeRealpathOrNull(resolvedRoot);
+    if (realRoot) {
+      const realId = normalizeWorkspacePathIdentity(resolve(realRoot));
+      if (realId) privateDataRoots.add(realId);
+    }
+  };
+  addPrivateRoot(resolve(homedir(), '.agenteam'));
   if (options.dataDir) {
-    privateDataRoots.add(normalizeWorkspacePathIdentity(resolve(options.dataDir)));
+    addPrivateRoot(options.dataDir);
   }
 
   for (const privateDataIdentity of privateDataRoots) {

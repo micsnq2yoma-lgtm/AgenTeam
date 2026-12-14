@@ -239,8 +239,16 @@ export async function handleTeamCreate(
   const existedBefore = existsSync(targetWorkspacePath);
   let createdDirByUs = false;
   if (!existedBefore) {
-    mkdirSync(targetWorkspacePath, { recursive: true });
-    createdDirByUs = true;
+    try {
+      mkdirSync(targetWorkspacePath, { recursive: true });
+      createdDirByUs = true;
+    } catch (error) {
+      return {
+        success: false,
+        code: 'TEAM_CREATE_FAILED',
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
   const rollbackCreatedDir = (): void => {
