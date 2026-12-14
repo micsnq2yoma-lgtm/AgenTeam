@@ -291,6 +291,14 @@ import type {
 import { expandManualSkillInvocation } from './product-extensions/compiler';
 import { attachProductHostTools } from './product-extensions/host-dispatcher';
 import {
+  createControlledHttpMcpGatewayForServer,
+  projectGatewayAsManagedCodexDefinition,
+  resolveExternalImGroupChat,
+  shouldProxyServerThroughLoopbackGateway,
+  writeClaudeCodeGatewayMcpConfigFile,
+} from '../mcp-host/plaud-gateway-projection';
+import type { LoopbackHttpMcpGateway } from '../mcp-host/loopback-http-gateway';
+import {
   getManagedCodexDesiredSnapshot,
   getManagedCodexExtensionStatus,
   getProductExtensionSessionEnabledPluginIds,
@@ -665,6 +673,17 @@ let pendingExternalOfficialToolsRestart = false;
 let pendingExternalCapabilityRestart = false;
 let pendingExternalKnowledgePromptRestart = false;
 const externalKnowledgePromptByProcess = new WeakMap<RuntimeProcess, string>();
+let externalControlledGateways: LoopbackHttpMcpGateway[] = [];
+let externalClaudeMcpConfigCleanup: (() => void) | null = null;
+
+async function closeExternalControlledGateways(): Promise<void> {
+  const prevGateways = externalControlledGateways;
+  const prevCleanup = externalClaudeMcpConfigCleanup;
+  externalControlledGateways = [];
+  externalClaudeMcpConfigCleanup = null;
+  if (prevCleanup) prevCleanup();
+  await Promise.allSettled(prevGateways.map((gw) => gw.close()));
+}
 const externalPluginsFingerprintByProcess = new WeakMap<RuntimeProcess, string>();
 // Store only selection intent. Resolve definitions and credentials from the
 // current Product catalog when creating or replacing the native session.
@@ -4696,12 +4715,60 @@ async function _doStartExternalSession(options: {
   const acpConfig = runtimeType === 'antigravity'
     ? resolveWorkspaceConfig(options.workspacePath, existingMetadataAtStart, { includeMcp: true, mcpServerIds: antigravityMcpIds ?? undefined })
     : undefined;
-  const sessionMcpServers = acpConfig ? acpConfig.mcpServers : runtimeType === 'codex' && runtimeSource === 'managed-provider'
+  let sessionMcpServers = acpConfig ? acpConfig.mcpServers : runtimeType === 'codex' && runtimeSource === 'managed-provider'
       ? (getProductExtensionSessionMcpServers() ??
         resolveWorkspaceConfig(options.workspacePath, existingMetadataAtStart, {
           includeMcp: true,
         }).mcpServers)
       : undefined;
+  let claudeCodeMcpConfigPath: string | undefined;
+
+  const isExternalImGroupChat = (): boolean => resolveExternalImGroupChat(options.scenario);
+
+  if (runtimeType === 'claude-code') {
+    await closeExternalControlledGateways();
+    const resolvedClaudeMcp = resolveWorkspaceConfig(options.workspacePath, existingMetadataAtStart, {
+      includeMcp: true,
+    }).mcpServers;
+    const controlledServers = resolvedClaudeMcp.filter(shouldProxyServerThroughLoopbackGateway);
+    if (controlledServers.length > 0) {
+      const startedGateways: LoopbackHttpMcpGateway[] = [];
+      for (const srv of controlledServers) {
+        const gw = await createControlledHttpMcpGatewayForServer(srv, {
+          sessionId: options.sessionId,
+          workspacePath: soulHomeDir,
+          isExternalImGroupChat,
+        });
+        startedGateways.push(gw);
+      }
+      externalControlledGateways = startedGateways;
+      const materialized = writeClaudeCodeGatewayMcpConfigFile(startedGateways);
+      externalClaudeMcpConfigCleanup = materialized.cleanup;
+      claudeCodeMcpConfigPath = materialized.configPath;
+    }
+  } else if (runtimeType === 'codex' && runtimeSource === 'managed-provider' && sessionMcpServers) {
+    await closeExternalControlledGateways();
+    const controlledTargets = sessionMcpServers.filter(shouldProxyServerThroughLoopbackGateway);
+    if (controlledTargets.length > 0) {
+      const startedGateways: LoopbackHttpMcpGateway[] = [];
+      const rewritten: typeof sessionMcpServers = [];
+      for (const srv of sessionMcpServers) {
+        if (shouldProxyServerThroughLoopbackGateway(srv)) {
+          const gw = await createControlledHttpMcpGatewayForServer(srv, {
+            sessionId: options.sessionId,
+            workspacePath: soulHomeDir,
+            isExternalImGroupChat,
+          });
+          startedGateways.push(gw);
+          rewritten.push(projectGatewayAsManagedCodexDefinition(srv, gw));
+        } else {
+          rewritten.push(srv);
+        }
+      }
+      externalControlledGateways = startedGateways;
+      sessionMcpServers = rewritten;
+    }
+  }
   if (acpConfig?.selectedMcpServerIds) antigravityMcpIds = [...acpConfig.selectedMcpServerIds];
   let managedCodexExtensionSnapshot =
     runtimeType === 'codex' && runtimeSource === 'managed-provider'
@@ -5044,6 +5111,9 @@ async function _doStartExternalSession(options: {
           : {}),
         ...(claudePluginDirs && claudePluginDirs.length > 0
           ? { pluginDirs: claudePluginDirs }
+          : {}),
+        ...(claudeCodeMcpConfigPath
+          ? { mcpConfigPath: claudeCodeMcpConfigPath }
           : {}),
         // Guarded turns split process startup from prompt transport. This lets
         // Stop invalidate the promotion while initialize/resume is still

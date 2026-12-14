@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const routes = vi.hoisted(() => new Map<string, () => Response>());
 const calls = vi.hoisted(() => [] as Array<{ url: string; method: string }>);
@@ -17,6 +17,7 @@ import {
   parseResourceMetadataUrl,
   protectedResourceMetadataUrls,
 } from './discovery';
+import { McpEgressBlockedError, setMcpEgressAdmitterForTest } from './egress-guard';
 
 const json = (body: unknown) => () => new Response(JSON.stringify(body), {
   status: 200,
@@ -36,6 +37,11 @@ const asMetadata = (base: string) => ({
 beforeEach(() => {
   routes.clear();
   calls.length = 0;
+  setMcpEgressAdmitterForTest(async () => {});
+});
+
+afterEach(() => {
+  setMcpEgressAdmitterForTest(null);
 });
 
 describe('discovery URL candidates', () => {
@@ -146,5 +152,13 @@ describe('discoverOAuth', () => {
     }));
     expect(await discoverOAuth('https://bad.example.com/')).toBeNull();
     expect(calls.some(c => c.url.startsWith('http://bad.example.com'))).toBe(false);
+  });
+
+  it('aborts discovery with McpEgressBlockedError and zero outbound calls when egress_restriction is locked', async () => {
+    setMcpEgressAdmitterForTest(async () => {
+      throw new McpEgressBlockedError('egress_restriction_locked');
+    });
+    await expect(discoverOAuth('https://mcp.plaud.ai/mcp')).rejects.toBeInstanceOf(McpEgressBlockedError);
+    expect(calls.length).toBe(0);
   });
 });

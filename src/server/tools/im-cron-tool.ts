@@ -21,6 +21,8 @@ interface ImCronContext {
   botId: string;
   chatId: string;
   platform: string;
+  /** IM conversation scope (`private` vs `group`), used by security guards such as Plaud group-chat block. */
+  sourceType?: 'private' | 'group';
   workspacePath: string;
   model?: string;
   permissionMode?: string;

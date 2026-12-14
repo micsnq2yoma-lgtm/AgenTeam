@@ -21,6 +21,8 @@ export interface OAuthTokenData {
 /** Discovery result cache */
 export interface DiscoveryCache {
   authServerUrl: string;
+  /** Authorization Server `issuer` identifier from RFC 8414 / OIDC metadata. */
+  issuer?: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
   registrationEndpoint?: string;
