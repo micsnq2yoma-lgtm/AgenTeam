@@ -3554,6 +3554,15 @@ export default function Chat({
         throw new Error(`Session ${sessionId} not found.`);
       }
       setSessionMeta(updated);
+      window.dispatchEvent(
+        new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
+          detail: {
+            sessionId,
+            metadata: updated,
+            source: 'chat-tab',
+          },
+        }),
+      );
     },
     [sessionId, tabId, isConnected, agentDir, apiPost, adoptMigratedSession, setSessionMeta],
   );

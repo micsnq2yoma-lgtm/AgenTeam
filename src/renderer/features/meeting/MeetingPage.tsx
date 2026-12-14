@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { updateSession } from '@/api/sessionClient';
+import { getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
 import { isProviderAvailable } from '@/config/configService';
 import { getAgentById } from '@/config/services/agentConfigService';
 import {
@@ -16,6 +16,9 @@ import { useEmployees } from '@/hooks/useEmployees';
 import { useSessionActivity } from '@/hooks/useSessionActivity';
 import type { ContentBlock, Message } from '@/types/chat';
 import { filterVisibleProvidersForModelMenu } from '@/utils/antigravityCatalog';
+import { resolveEffectiveEmployeeTarget } from '@/utils/employeeEffectiveTarget';
+import { CUSTOM_EVENTS } from '../../../shared/constants';
+import type { RuntimeType } from '../../../shared/types/runtime';
 import { isProjectArchived, isProjectVisibleToUser, type ModelAliases } from '../../../shared/config-types';
 import { executionTargetFromLegacyMetadata } from '../../../shared/executionTarget';
 import type { MeetingTeamDirectoryEntry } from '../../../shared/meetingMentions';
@@ -113,6 +116,46 @@ export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) 
   const { config, projects, providers, apiKeys, providerVerifyStatus } = useConfig();
   const activity = useSessionActivity();
   const [manualModelId, setManualModelId] = useState<string | null>(null);
+  const [sessionsById, setSessionsById] = useState<ReadonlyMap<string, SessionMetadata>>(() => new Map());
+
+  useEffect(() => {
+    let active = true;
+    void getSessions(undefined, { includeContinued: true })
+      .then((sessions) => {
+        if (active) {
+          setSessionsById(new Map(sessions.map((item) => [item.id, item])));
+        }
+      })
+      .catch(() => {});
+    const handleConfigChange = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ sessionId?: string; metadata?: SessionMetadata | null } | undefined>
+      ).detail;
+      if (!detail?.metadata?.id) return;
+      const meta = detail.metadata;
+      setSessionsById((prev) => {
+        const next = new Map(prev);
+        next.set(meta.id, meta);
+        return next;
+      });
+    };
+    window.addEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleConfigChange);
+    return () => {
+      active = false;
+      window.removeEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleConfigChange);
+    };
+  }, []);
+
+  const employeesWithEffectiveTarget = useMemo(() => {
+    return employees.map((emp) => {
+      const activeSession = emp.activeSessionId ? sessionsById.get(emp.activeSessionId) : undefined;
+      const teamAgent = config ? getAgentById(config, emp.teamAgentId) : undefined;
+      const teamDefaultRuntime = (teamAgent?.runtime ?? null) as RuntimeType | null;
+      const effectiveTarget = resolveEffectiveEmployeeTarget(emp, activeSession, teamDefaultRuntime);
+      if (effectiveTarget === emp.defaultTarget) return emp;
+      return { ...emp, defaultTarget: effectiveTarget };
+    });
+  }, [config, employees, sessionsById]);
 
   const teams = useMemo<MeetingTeamDirectoryEntry[]>(() => {
     return projects
@@ -315,7 +358,7 @@ export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) 
     <MeetingView
       title={title}
       messages={timelineMessages}
-      employees={employees}
+      employees={employeesWithEffectiveTarget}
       teams={teams}
       runningSessionIds={runningSessionIds}
       sessionActivity={activity}

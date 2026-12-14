@@ -182,4 +182,30 @@ describe('handleExternalSessionConfigChange (Chat SESSION_CONFIG_CHANGED listene
     expect(onSyncError).toHaveBeenCalledWith(boom);
     warnSpy.mockRestore();
   });
+
+  it('ignores chat-tab self-emitted config events to prevent feedback loops', async () => {
+    const setSessionMeta = vi.fn();
+    const patchSessionMetadata = vi.fn();
+    const refreshEmployees = vi.fn();
+
+    const outcome = await handleExternalSessionConfigChange({
+      detail: {
+        sessionId: 'sess-1',
+        metadata: makeMeta(),
+        source: 'chat-tab',
+      },
+      sessionId: 'sess-1',
+      tabId: 'tab-live',
+      isConnected: true,
+      currentRuntime: 'antigravity',
+      setSessionMeta,
+      patchSessionMetadata,
+      refreshEmployees,
+    });
+
+    expect(outcome).toBe('ignored');
+    expect(setSessionMeta).not.toHaveBeenCalled();
+    expect(patchSessionMetadata).not.toHaveBeenCalled();
+    expect(refreshEmployees).not.toHaveBeenCalled();
+  });
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { updateSession } from '@/api/sessionClient';
+import { getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import CustomSelect, { type SelectOption } from '@/components/CustomSelect';
 import {
@@ -58,6 +58,7 @@ import {
   resolveRuntimeModelDisplayName,
 } from '@/utils/modelDisplayName';
 import { openExternal } from '@/utils/openExternal';
+import { resolveEffectiveEmployeeTarget } from '@/utils/employeeEffectiveTarget';
 import {
   ANTIGRAVITY_CLI_PROVIDER_ID,
   CLAUDE_CODE_CLI_PROVIDER_ID,
@@ -336,6 +337,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   }, [teamAgent]);
 
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
+  const [sessionsById, setSessionsById] = useState<ReadonlyMap<string, SessionMetadata>>(() => new Map());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
@@ -348,16 +350,41 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     return () => { isMountedRef.current = false; };
   }, []);
 
+  const getEffectiveTarget = useCallback(
+    (emp: EmployeeRecord | null | undefined): EmployeeDefaultTarget | undefined => {
+      if (!emp) return undefined;
+      const activeSession = emp.activeSessionId ? sessionsById.get(emp.activeSessionId) : undefined;
+      return resolveEffectiveEmployeeTarget(emp, activeSession, teamDefaultRuntime?.runtime);
+    },
+    [sessionsById, teamDefaultRuntime?.runtime],
+  );
+
+  const upsertLocalSession = useCallback((meta: SessionMetadata | null | undefined) => {
+    if (!meta?.id) return;
+    setSessionsById((prev) => {
+      const next = new Map(prev);
+      next.set(meta.id, meta);
+      return next;
+    });
+  }, []);
+
   const refresh = useCallback(async () => {
     if (!teamAgentId) {
       setEmployees([]);
+      setSessionsById(new Map());
       setLoading(false);
       return;
     }
     setLoading(true);
     try {
-      const list = await listEmployees(teamAgentId);
-      if (isMountedRef.current) setEmployees(list);
+      const [list, sessions] = await Promise.all([
+        listEmployees(teamAgentId),
+        getSessions(agentDir, { includeContinued: true }).catch(() => [] as SessionMetadata[]),
+      ]);
+      if (isMountedRef.current) {
+        setEmployees(list);
+        setSessionsById(new Map(sessions.map((item) => [item.id, item])));
+      }
     } catch (err) {
       if (isMountedRef.current) {
         toastRef.current.error(err instanceof Error ? err.message : tRef.current('agentSettings.common.loadFailed'));
@@ -365,7 +392,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setLoading(false);
     }
-  }, [teamAgentId]);
+  }, [agentDir, teamAgentId]);
 
   useEffect(() => {
     void refresh();
@@ -376,17 +403,44 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     const handleExternalRename = (event: Event) => {
       const detail = (event as CustomEvent<{ source?: string } | undefined>).detail;
       if (detail?.source === 'team-employees-tab') return;
-      void listEmployees(teamAgentId)
-        .then((list) => {
-          if (isMountedRef.current) setEmployees(list);
+      void Promise.all([
+        listEmployees(teamAgentId),
+        getSessions(agentDir, { includeContinued: true }).catch(() => [] as SessionMetadata[]),
+      ])
+        .then(([list, sessions]) => {
+          if (isMountedRef.current) {
+            setEmployees(list);
+            setSessionsById(new Map(sessions.map((item) => [item.id, item])));
+          }
         })
         .catch(() => {});
     };
+    const handleExternalConfigChange = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ sessionId?: string; metadata?: SessionMetadata | null; source?: string } | undefined>
+      ).detail;
+      if (!detail || detail.source === 'team-employees-tab') return;
+      if (detail.metadata?.id) {
+        upsertLocalSession(detail.metadata);
+        return;
+      }
+      if (detail.sessionId) {
+        void getSessions(agentDir, { includeContinued: true })
+          .then((sessions) => {
+            if (isMountedRef.current) {
+              setSessionsById(new Map(sessions.map((item) => [item.id, item])));
+            }
+          })
+          .catch(() => {});
+      }
+    };
     window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleExternalRename);
+    window.addEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleExternalConfigChange);
     return () => {
       window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleExternalRename);
+      window.removeEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleExternalConfigChange);
     };
-  }, [teamAgentId]);
+  }, [agentDir, teamAgentId, upsertLocalSession]);
 
   const openCreateForm = useCallback(() => {
     setForm(EMPTY_FORM);
@@ -394,18 +448,19 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   }, []);
 
   const openEditForm = useCallback((emp: EmployeeRecord) => {
+    const effective = getEffectiveTarget(emp);
     setForm({
       id: emp.id,
       name: emp.name,
       roleTitle: emp.roleTitle ?? '',
-      runtime: emp.defaultTarget?.runtime ?? '',
-      providerId: emp.defaultTarget?.providerId ?? '',
-      model: emp.defaultTarget?.model ?? '',
-      reasoningEffort: emp.defaultTarget?.reasoningEffort ?? '',
+      runtime: effective?.runtime ?? '',
+      providerId: effective?.providerId ?? '',
+      model: effective?.model ?? '',
+      reasoningEffort: effective?.reasoningEffort ?? '',
       permissionMode: emp.permissionMode ?? '',
     });
     setFormOpen(true);
-  }, []);
+  }, [getEffectiveTarget]);
 
   const closeForm = useCallback(() => {
     if (saving) return;
@@ -489,7 +544,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         });
         const demotedById = new Map(demotedEmployees.map((item) => [item.id, item]));
         let sessionSyncOk = true;
-        const prevRuntime = resolveEmployeeRuntimeIdentity(existingBeforeSave?.defaultTarget, teamDefaultRuntime).runtime;
+        const prevRuntime = resolveEmployeeRuntimeIdentity(getEffectiveTarget(existingBeforeSave), teamDefaultRuntime).runtime;
         const nextRuntime = resolveEmployeeRuntimeIdentity(defaultTarget, teamDefaultRuntime).runtime;
         const runtimeChanged = Boolean(prevRuntime && nextRuntime && prevRuntime !== nextRuntime);
         if (updated.activeSessionId) {
@@ -503,12 +558,16 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           };
           try {
             const updatedMeta = await updateSession(updated.activeSessionId, sessionPatch);
+            if (isMountedRef.current) {
+              upsertLocalSession(updatedMeta);
+            }
             window.dispatchEvent(
               new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
                 detail: {
                   sessionId: updated.activeSessionId,
                   metadata: updatedMeta,
                   patch: { ...targetPatch, ...permissionPatch },
+                  source: 'team-employees-tab',
                 },
               }),
             );
@@ -568,6 +627,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         const demotedById = new Map(demotedEmployees.map((item) => [item.id, item]));
         taskCenterActions.refreshSessions();
         if (!isMountedRef.current) return;
+        upsertLocalSession(session);
         setEmployees((prev) => [
           ...prev.map((item) => demotedById.get(item.id) ?? item),
           created,
@@ -588,7 +648,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setSaving(false);
     }
-  }, [agentDir, duplicateNameError, employees, form, i18n.language, saving, teamAgentId, teamDefaultRuntime]);
+  }, [agentDir, duplicateNameError, employees, form, getEffectiveTarget, i18n.language, saving, teamAgentId, teamDefaultRuntime, upsertLocalSession]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
@@ -652,7 +712,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   ) => {
     setSaving(true);
     try {
-      const prevRuntime = resolveEmployeeRuntimeIdentity(emp.defaultTarget, teamDefaultRuntime).runtime;
+      const prevRuntime = resolveEmployeeRuntimeIdentity(getEffectiveTarget(emp), teamDefaultRuntime).runtime;
       const nextRuntime = resolveEmployeeRuntimeIdentity(nextTarget ?? undefined, teamDefaultRuntime).runtime;
       const runtimeChanged = Boolean(prevRuntime && nextRuntime && prevRuntime !== nextRuntime);
       const updated = await updateEmployee(emp.id, {
@@ -663,12 +723,16 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         const targetPatch = buildEmployeeSessionTargetPatch(nextTarget ?? undefined, teamDefaultRuntime);
         try {
           const updatedMeta = await updateSession(updated.activeSessionId, targetPatch);
+          if (isMountedRef.current) {
+            upsertLocalSession(updatedMeta);
+          }
           window.dispatchEvent(
             new CustomEvent(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, {
               detail: {
                 sessionId: updated.activeSessionId,
                 metadata: updatedMeta,
                 patch: targetPatch,
+                source: 'team-employees-tab',
               },
             }),
           );
@@ -702,7 +766,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setSaving(false);
     }
-  }, [teamDefaultRuntime]);
+  }, [getEffectiveTarget, teamDefaultRuntime, upsertLocalSession]);
 
   const buildModelPickerGroups = useCallback((
     onPick: (selection: {
@@ -954,11 +1018,16 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     [employees, rowPickerEmployeeId],
   );
 
+  const rowPickerEffectiveTarget = useMemo(
+    () => getEffectiveTarget(rowPickerEmployee),
+    [getEffectiveTarget, rowPickerEmployee],
+  );
+
   const rowPickerGroups = useMemo<ModelPickerGroup[]>(() => {
     if (!rowPickerEmployee) return [];
     return buildModelPickerGroups(({ runtime, providerId, model, effortChoices, defaultReasoningEffort }) => {
       const nextEffort = reconcileReasoningEffortForChoices(
-        rowPickerEmployee.defaultTarget?.reasoningEffort,
+        rowPickerEffectiveTarget?.reasoningEffort,
         effortChoices,
         { defaultReasoningEffort, emptyValue: '' },
       );
@@ -979,10 +1048,10 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         void handleQuickUpdateEmployeeTarget(pending.employee, pending.target);
       });
     });
-  }, [buildModelPickerGroups, handleQuickUpdateEmployeeTarget, rowPickerEmployee]);
+  }, [buildModelPickerGroups, handleQuickUpdateEmployeeTarget, rowPickerEffectiveTarget?.reasoningEffort, rowPickerEmployee]);
 
   const rowPickerSelectedGroupId = useMemo(() => {
-    const target = rowPickerEmployee?.defaultTarget;
+    const target = rowPickerEffectiveTarget;
     if (!target) return undefined;
     if (target.runtime === 'antigravity' || target.providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
       return ANTIGRAVITY_CLI_PROVIDER_ID;
@@ -995,10 +1064,10 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       return SYSTEM_CODEX_PROVIDER_ID;
     }
     return target.providerId || undefined;
-  }, [providers, rowPickerEmployee?.defaultTarget]);
+  }, [providers, rowPickerEffectiveTarget]);
 
   const rowPickerSelectedModelId = useMemo(() => {
-    const model = rowPickerEmployee?.defaultTarget?.model;
+    const model = rowPickerEffectiveTarget?.model;
     if (!model) return undefined;
     if (rowPickerSelectedGroupId === ANTIGRAVITY_CLI_PROVIDER_ID) {
       return findAntigravityRuntimeModel(normalizedAgyModels, model)?.value ?? model;
@@ -1010,13 +1079,13 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       return findRuntimeModel(codexCatalog.models, model, 'codex')?.value ?? model;
     }
     return model;
-  }, [codexCatalog.models, normalizedAgyModels, rowPickerEmployee?.defaultTarget?.model, rowPickerSelectedGroupId]);
+  }, [codexCatalog.models, normalizedAgyModels, rowPickerEffectiveTarget?.model, rowPickerSelectedGroupId]);
 
   const rowPickerEffortConfig = useMemo(
     () => resolveSelectedModelEffortConfig({
-      runtime: rowPickerEmployee?.defaultTarget?.runtime,
-      providerId: rowPickerEmployee?.defaultTarget?.providerId,
-      model: rowPickerEmployee?.defaultTarget?.model,
+      runtime: rowPickerEffectiveTarget?.runtime,
+      providerId: rowPickerEffectiveTarget?.providerId,
+      model: rowPickerEffectiveTarget?.model,
       availableProviders,
       normalizedAgyModels,
       claudeCodeModels: CLAUDE_CODE_SELECTABLE_MODELS,
@@ -1026,14 +1095,14 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       availableProviders,
       codexCatalog.models,
       normalizedAgyModels,
-      rowPickerEmployee?.defaultTarget?.model,
-      rowPickerEmployee?.defaultTarget?.providerId,
-      rowPickerEmployee?.defaultTarget?.runtime,
+      rowPickerEffectiveTarget?.model,
+      rowPickerEffectiveTarget?.providerId,
+      rowPickerEffectiveTarget?.runtime,
     ],
   );
 
   const rowPickerModelDisplayName = useMemo(() => {
-    const target = rowPickerEmployee?.defaultTarget;
+    const target = rowPickerEffectiveTarget;
     if (!target?.model) return t('agentSettings.employees.inheritTeam');
     if (rowPickerSelectedGroupId === ANTIGRAVITY_CLI_PROVIDER_ID) {
       return resolveAntigravityModelDisplayName(normalizedAgyModels, target.model, target.model);
@@ -1046,7 +1115,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     }
     const provider = target.providerId ? providers.find((p) => p.id === target.providerId) : undefined;
     return resolveProviderModelDisplayName(provider, target.model, target.model);
-  }, [codexCatalog.models, normalizedAgyModels, providers, rowPickerEmployee?.defaultTarget, rowPickerSelectedGroupId, t]);
+  }, [codexCatalog.models, normalizedAgyModels, providers, rowPickerEffectiveTarget, rowPickerSelectedGroupId, t]);
 
   const formSelectedGroupId = form.runtime === 'antigravity' || form.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
     ? ANTIGRAVITY_CLI_PROVIDER_ID
@@ -1424,30 +1493,28 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           >
             {employees.map((emp) => {
               const isLeader = isLeaderEmployee(emp);
-              const empProvider = emp.defaultTarget?.providerId
-                ? providers.find((p) => p.id === emp.defaultTarget?.providerId)
+              const effectiveTarget = getEffectiveTarget(emp);
+              const empProvider = effectiveTarget?.providerId
+                ? providers.find((p) => p.id === effectiveTarget.providerId)
                 : undefined;
-              const hasExplicitTarget = Boolean(emp.defaultTarget?.model || emp.defaultTarget?.runtime || emp.defaultTarget?.providerId);
-              const runtimeLabel = !emp.defaultTarget?.model && emp.defaultTarget?.runtime
-                ? formatRuntimeLabel(emp.defaultTarget.runtime)
+              const hasExplicitTarget = Boolean(effectiveTarget?.model || effectiveTarget?.runtime || effectiveTarget?.providerId);
+              const runtimeLabel = !effectiveTarget?.model && effectiveTarget?.runtime
+                ? formatRuntimeLabel(effectiveTarget.runtime)
                 : '';
-              const formattedModel = emp.defaultTarget?.model
-                ? emp.defaultTarget.runtime === 'antigravity' || emp.defaultTarget.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
-                  ? resolveAntigravityModelDisplayName(normalizedAgyModels, emp.defaultTarget.model, emp.defaultTarget.model)
-                  : emp.defaultTarget.runtime === 'claude-code' || emp.defaultTarget.runtime === 'codex'
-                    ? resolveRuntimeModelDisplayName(
-                        emp.defaultTarget.runtime === 'claude-code' ? CC_MODELS : codexCatalog.models,
-                        emp.defaultTarget.model,
-                        emp.defaultTarget.model,
-                        emp.defaultTarget.runtime as RuntimeType,
-                      )
-                    : resolveProviderModelDisplayName(empProvider, emp.defaultTarget.model, emp.defaultTarget.model)
+              const formattedModel = effectiveTarget?.model
+                ? effectiveTarget.runtime === 'antigravity' || effectiveTarget.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+                  ? resolveAntigravityModelDisplayName(normalizedAgyModels, effectiveTarget.model, effectiveTarget.model)
+                  : effectiveTarget.runtime === 'claude-code' || effectiveTarget.providerId === CLAUDE_CODE_CLI_PROVIDER_ID
+                    ? resolveRuntimeModelDisplayName(CC_MODELS, effectiveTarget.model, effectiveTarget.model, 'claude-code')
+                    : effectiveTarget.runtime === 'codex' && effectiveTarget.providerId !== CODEX_SUBSCRIPTION_PROVIDER_ID
+                      ? resolveRuntimeModelDisplayName(codexCatalog.models, effectiveTarget.model, effectiveTarget.model, 'codex')
+                      : resolveProviderModelDisplayName(empProvider, effectiveTarget.model, effectiveTarget.model)
                 : '';
-              const formattedEffort = emp.defaultTarget?.reasoningEffort && emp.defaultTarget.reasoningEffort !== 'default'
-                ? formatReasoningEffortLabel(emp.defaultTarget.reasoningEffort, tChat)
+              const formattedEffort = effectiveTarget?.reasoningEffort && effectiveTarget.reasoningEffort !== 'default'
+                ? formatReasoningEffortLabel(effectiveTarget.reasoningEffort, tChat)
                 : '';
-              const providerOnlyLabel = !formattedModel && !runtimeLabel && emp.defaultTarget?.providerId
-                ? (empProvider?.name || emp.defaultTarget.providerId)
+              const providerOnlyLabel = !formattedModel && !runtimeLabel && effectiveTarget?.providerId
+                ? (empProvider?.name || effectiveTarget.providerId)
                 : '';
               const overrideSummary = [formattedModel || runtimeLabel || providerOnlyLabel, formattedEffort]
                 .filter(Boolean)
@@ -1456,7 +1523,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                 ? `${t('agentSettings.employees.inheritTeamShort')} · ${teamDefaultDisplay.summary}`
                 : t('agentSettings.employees.inheritTeam');
               const pillLabel = hasExplicitTarget ? (overrideSummary || inheritLabel) : inheritLabel;
-              const pillModelId = emp.defaultTarget?.model || (!hasExplicitTarget ? teamDefaultDisplay?.modelId : undefined);
+              const pillModelId = effectiveTarget?.model || (!hasExplicitTarget ? teamDefaultDisplay?.modelId : undefined);
               const pillModelName = formattedModel || (!hasExplicitTarget ? teamDefaultDisplay?.modelName : undefined) || '';
               const isRowPickerOpen = rowPickerEmployeeId === emp.id;
               const permissionLabel = formatEmployeePermissionLabel(emp.permissionMode, t);
@@ -1584,7 +1651,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           groups={rowPickerGroups}
           selectedGroupId={rowPickerSelectedGroupId}
           selectedModelId={rowPickerSelectedModelId}
-          reasoningEffort={rowPickerEmployee.defaultTarget?.reasoningEffort || 'default'}
+          reasoningEffort={rowPickerEffectiveTarget?.reasoningEffort || 'default'}
           onReasoningEffortChange={(effort) => {
             const pending = pendingRowTargetRef.current;
             if (pending && pending.employee.id === rowPickerEmployee.id && pending.target) {
@@ -1596,9 +1663,9 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
               pendingRowTargetRef.current = { ...pending, target: merged };
               return;
             }
-            if (!rowPickerEmployee.defaultTarget?.model) return;
+            if (!rowPickerEffectiveTarget?.model) return;
             const nextTarget: EmployeeDefaultTarget = {
-              ...rowPickerEmployee.defaultTarget,
+              ...rowPickerEffectiveTarget,
               ...(effort === 'default' ? {} : { reasoningEffort: effort }),
             };
             if (effort === 'default') delete nextTarget.reasoningEffort;
@@ -1611,7 +1678,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           topAction={{
             label: t('agentSettings.employees.inheritTeam'),
             icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
-            selected: !rowPickerEmployee.defaultTarget?.model && !rowPickerEmployee.defaultTarget?.providerId,
+            selected: !rowPickerEffectiveTarget?.model && !rowPickerEffectiveTarget?.providerId,
             onSelect: () => {
               pendingRowTargetRef.current = null;
               setRowPickerEmployeeId(null);

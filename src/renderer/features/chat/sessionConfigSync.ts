@@ -5,6 +5,7 @@ export interface SessionConfigChangedEventDetail {
   sessionId?: string;
   metadata?: SessionMetadata | null;
   patch?: Parameters<typeof updateSession>[1];
+  source?: string;
 }
 
 export interface HandleExternalSessionConfigChangeArgs {
@@ -75,7 +76,7 @@ export async function handleExternalSessionConfigChange(
   args: HandleExternalSessionConfigChangeArgs,
 ): Promise<'ignored' | 'cold-skipped' | 'cross-runtime-deferred' | 'synced' | 'sync-failed'> {
   const { detail, sessionId, tabId, isConnected, currentRuntime, currentRuntimeSource } = args;
-  if (!detail || detail.sessionId !== sessionId) {
+  if (!detail || detail.sessionId !== sessionId || detail.source === 'chat-tab') {
     return 'ignored';
   }
   if (detail.metadata) {
