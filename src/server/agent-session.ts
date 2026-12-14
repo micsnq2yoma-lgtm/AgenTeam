@@ -12,7 +12,11 @@ import { desktopContextOf, desktopQueryOwnsEnvelope } from '../shared/agentMenti
 import { buildTurnProviderAnalytics } from './session-core/turn-analytics';
 import { selectBuiltinRewindBoundary } from './session-core/builtin-rewind-boundary';
 import { createBuiltinInterruptController } from './builtin-session/interrupt';
-import { configureBuiltinTranscriptBinding, confirmBuiltinUserContent } from './builtin-session/transcript';
+import {
+  configureBuiltinProductContentObserver,
+  configureBuiltinTranscriptBinding,
+  confirmBuiltinUserContent,
+} from './builtin-session/transcript';
 import { randomUUID } from 'crypto';
 import { assertQueryModelRoutesCompatible, isPerModelProtocolProvider } from '../shared/provider-model-routing';
 import type { Provider } from '../shared/config-types';
@@ -1602,9 +1606,9 @@ configureBuiltinTranscriptBinding(() => getCurrentRuntimeType() === 'builtin' ? 
 
 let builtinTranscriptPresentation: TranscriptPresentation | undefined;
 
-function getBuiltinTranscriptPresentation(): TranscriptPresentation | undefined {
-  const product = getBuiltinProductContent();
-  if (!product) return undefined;
+function ensureBuiltinTranscriptPresentation(
+  product: NonNullable<ReturnType<typeof getBuiltinProductContent>>,
+): TranscriptPresentation {
   if (builtinTranscriptPresentation?.content !== product) {
     builtinTranscriptPresentation = new TranscriptPresentation(product, operation => {
       const projected = toClientTranscriptOperation(operation);
@@ -1624,6 +1628,14 @@ function getBuiltinTranscriptPresentation(): TranscriptPresentation | undefined 
     });
   }
   return builtinTranscriptPresentation;
+}
+
+configureBuiltinProductContentObserver(ensureBuiltinTranscriptPresentation);
+
+function getBuiltinTranscriptPresentation(): TranscriptPresentation | undefined {
+  const product = getBuiltinProductContent();
+  if (!product) return undefined;
+  return ensureBuiltinTranscriptPresentation(product);
 }
 
 function broadcast(event: string, data: unknown): void {

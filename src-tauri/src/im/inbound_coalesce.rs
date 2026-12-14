@@ -25,7 +25,7 @@
 //!    `CoalescedBatch::absorbed` so the caller immediately settles them with an
 //!    empty no-reply completion (`complete_immediate_without_reply`).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::access::InputAdmission;
@@ -50,9 +50,6 @@ pub(crate) const WEIXIN_MEDIA_FOLLOWUP_WINDOW: Duration = Duration::from_millis(
 /// Wait after an image lands on top of buffered text in WeChat so a second
 /// serially uploaded image in a "text + 2 images" burst is not split off.
 pub(crate) const WEIXIN_SETTLE_AFTER_MEDIA_WITH_TEXT: Duration = Duration::from_millis(6000);
-/// Secondary coalescing window while messages wait in the Rust busy-session
-/// queue for an in-flight turn to finish.
-pub(crate) const QUEUED_COALESCE_WINDOW: Duration = Duration::from_millis(15_000);
 /// Baseline window for Telegram `media_group_id` albums.
 pub(crate) const TELEGRAM_ALBUM_WINDOW: Duration = Duration::from_millis(800);
 /// Sliding extension when another media item arrives while still waiting for
@@ -505,112 +502,6 @@ fn max_coalesce_wait_for_flag(is_weixin: bool) -> Duration {
         WEIXIN_MAX_COALESCE_WAIT
     } else {
         MAX_COALESCE_WAIT
-    }
-}
-
-struct QueuedSessionEntry {
-    key: CoalesceKey,
-    msg: ImMessage,
-    last_updated: Instant,
-    message_count: usize,
-}
-
-/// Secondary coalescing queue for ordinary IM messages that arrive while the
-/// target `session_key` already has an active turn in flight.
-///
-/// Adjacent queued messages from the same `(is_group, chat_id, sender_id)` that
-/// arrive within `QUEUED_COALESCE_WINDOW` are merged into one pending turn
-/// before being dispatched to `/api/im/enqueue`. Absorbed `OpenClawReply`
-/// messages are returned immediately so the caller settles them cleanly via
-/// `complete_immediate_without_reply` while the latest `request_id` owns the
-/// eventual reply.
-pub(crate) struct BusySessionQueue {
-    queues: HashMap<String, VecDeque<QueuedSessionEntry>>,
-}
-
-impl BusySessionQueue {
-    pub(crate) fn new() -> Self {
-        Self {
-            queues: HashMap::new(),
-        }
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.queues.is_empty()
-    }
-
-    pub(crate) fn has_pending(&self, session_key: &str) -> bool {
-        self.queues
-            .get(session_key)
-            .is_some_and(|q| !q.is_empty())
-    }
-
-    pub(crate) fn session_keys(&self) -> Vec<String> {
-        self.queues.keys().cloned().collect()
-    }
-
-    /// Enqueue a message for a busy `session_key`, coalescing it into the tail
-    /// entry when the sender matches within `QUEUED_COALESCE_WINDOW` and caps
-    /// allow. Returns any absorbed `OpenClawReply` stubs that must be settled
-    /// immediately with an empty no-reply completion.
-    pub(crate) fn enqueue(
-        &mut self,
-        session_key: String,
-        msg: ImMessage,
-        now: Instant,
-    ) -> Vec<ImMessage> {
-        let key = CoalesceKey::from_message(&msg);
-        let queue = self.queues.entry(session_key).or_default();
-
-        let can_merge_with_tail = queue.back().is_some_and(|tail| {
-            tail.key == key
-                && now.saturating_duration_since(tail.last_updated) <= QUEUED_COALESCE_WINDOW
-                && tail.message_count < MAX_COALESCE_MESSAGES
-                && tail.msg.attachments.len() + msg.attachments.len() <= MAX_COALESCE_ATTACHMENTS
-        });
-
-        if let Some(mut tail) = can_merge_with_tail.then(|| queue.pop_back()).flatten() {
-            let merged = merge_coalesced_messages(vec![tail.msg, msg]);
-            tail.msg = merged.primary;
-            tail.last_updated = now;
-            tail.message_count += 1;
-            queue.push_back(tail);
-            return merged.absorbed;
-        }
-
-        queue.push_back(QueuedSessionEntry {
-            key,
-            msg,
-            last_updated: now,
-            message_count: 1,
-        });
-        Vec::new()
-    }
-
-    /// Pop the next ready message for `session_key` once its in-flight turn
-    /// completes.
-    pub(crate) fn pop_ready(&mut self, session_key: &str) -> Option<ImMessage> {
-        let msg = self
-            .queues
-            .get_mut(session_key)
-            .and_then(VecDeque::pop_front)
-            .map(|entry| entry.msg);
-        if self.queues.get(session_key).is_some_and(VecDeque::is_empty) {
-            self.queues.remove(session_key);
-        }
-        msg
-    }
-
-    /// Drain all queued messages across every session (used on shutdown or
-    /// project switch so every pending `OpenClawReply` dispatch is settled).
-    pub(crate) fn drain_all(&mut self) -> Vec<ImMessage> {
-        let mut drained = Vec::new();
-        for (_, mut queue) in self.queues.drain() {
-            while let Some(entry) = queue.pop_front() {
-                drained.push(entry.msg);
-            }
-        }
-        drained
     }
 }
 
@@ -1442,108 +1333,6 @@ mod tests {
             .is_empty());
         let batches = coalescer.drain_expired(t0 + Duration::from_millis(3500));
         assert_eq!(batches.len(), 1);
-    }
-
-    #[test]
-    fn busy_session_queue_coalesces_same_sender_text_and_media_and_returns_absorbed() {
-        let mut queue = BusySessionQueue::new();
-        let t0 = Instant::now();
-        let session_key = "im:openclaw-weixin:private:wx-user-1".to_string();
-
-        let text_msg = make_msg(
-            ImPlatform::OpenClaw("openclaw-weixin".into()),
-            ImSourceType::Private,
-            "wx-user-1",
-            "wx-user-1",
-            "m-text",
-            "上一轮跑完后帮我看这张图",
-            0,
-            Some("req-q1"),
-        );
-        let absorbed1 = queue.enqueue(session_key.clone(), text_msg, t0);
-        assert!(absorbed1.is_empty());
-        assert!(queue.has_pending(&session_key));
-
-        // 6 seconds later (past initial coalesce window), image arrives while session is still busy
-        let img_msg = make_msg(
-            ImPlatform::OpenClaw("openclaw-weixin".into()),
-            ImSourceType::Private,
-            "wx-user-1",
-            "wx-user-1",
-            "m-img",
-            "[图片]",
-            1,
-            Some("req-q2"),
-        );
-        let absorbed2 = queue.enqueue(session_key.clone(), img_msg, t0 + Duration::from_secs(6));
-        assert_eq!(absorbed2.len(), 1);
-        assert_eq!(absorbed2[0].request_id, "req-q1");
-
-        let ready = queue.pop_ready(&session_key).expect("merged message ready");
-        assert_eq!(ready.text, "上一轮跑完后帮我看这张图");
-        assert_eq!(ready.attachments.len(), 1);
-        assert_eq!(ready.request_id, "req-q2");
-        assert_eq!(ready.source_metadata.parts.len(), 2);
-        assert!(!queue.has_pending(&session_key));
-        assert!(queue.is_empty());
-    }
-
-    #[test]
-    fn busy_session_queue_isolates_different_senders_and_respects_window_and_drain() {
-        let mut queue = BusySessionQueue::new();
-        let t0 = Instant::now();
-        let session_key = "im:feishu:group:g1".to_string();
-
-        let alice = make_msg(
-            ImPlatform::Feishu,
-            ImSourceType::Group,
-            "g1",
-            "alice",
-            "m1",
-            "alice text",
-            0,
-            None,
-        );
-        let bob = make_msg(
-            ImPlatform::Feishu,
-            ImSourceType::Group,
-            "g1",
-            "bob",
-            "m2",
-            "bob text",
-            0,
-            None,
-        );
-        let bob_late = make_msg(
-            ImPlatform::Feishu,
-            ImSourceType::Group,
-            "g1",
-            "bob",
-            "m3",
-            "bob after window",
-            0,
-            None,
-        );
-
-        assert!(queue.enqueue(session_key.clone(), alice, t0).is_empty());
-        assert!(queue
-            .enqueue(session_key.clone(), bob, t0 + Duration::from_secs(1))
-            .is_empty());
-        assert!(queue
-            .enqueue(
-                session_key.clone(),
-                bob_late,
-                t0 + Duration::from_secs(1) + QUEUED_COALESCE_WINDOW + Duration::from_secs(1),
-            )
-            .is_empty());
-
-        let first = queue.pop_ready(&session_key).unwrap();
-        assert_eq!(first.sender_id, "alice");
-        let drained = queue.drain_all();
-        assert_eq!(drained.len(), 2);
-        assert_eq!(drained[0].text, "bob text");
-        assert_eq!(drained[1].text, "bob after window");
-        assert!(queue.is_empty());
     }
 
     #[test]

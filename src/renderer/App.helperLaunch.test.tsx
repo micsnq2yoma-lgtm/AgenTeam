@@ -3113,4 +3113,85 @@ it('keeps discussion input at its source when durable saving fails', async () =>
     });
   });
 
+  it('supports silent background materialization on coldReadOnly Tabs without leaking startupError and keeps PR #243 terminal guard', async () => {
+    const coldSessionId = '8b5d2198-51e6-4179-af83-f6aad828d02d';
+    mocks.tauriEnvironment = true;
+    mocks.isTauriRuntime = true;
+    mocks.hasSessionSidecar.mockResolvedValue(false);
+    mocks.getSessionGeneration.mockResolvedValue(null);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(mocks.listeners.has('session:sidecar-terminal')).toBe(true);
+    });
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SESSION_IN_NEW_TAB, {
+        detail: { sessionId: coldSessionId, workspacePath: mocks.project.path, title: '项目负责人' },
+      }));
+    });
+    await waitFor(() => {
+      expect(latestTabbarProps()?.tabs).toContainEqual(expect.objectContaining({
+        view: 'chat',
+        sessionId: coldSessionId,
+        coldReadOnly: true,
+      }));
+    });
+
+    const coldTab = (latestTabbarProps()?.tabs as Array<{ id: string; sessionId?: string }>)
+      .find((tab) => tab.sessionId === coldSessionId)!;
+    const ensureFn = mocks.tabProviderProps
+      .filter((props) => props.tabId === coldTab.id)
+      .at(-1)?.onEnsureSessionSidecar as
+      | ((options?: { silentError?: boolean }) => Promise<boolean>)
+      | undefined;
+    expect(ensureFn).toBeTypeOf('function');
+
+    // 1. Transient failure during silent background attach (e.g. egress_restriction_locked)
+    //    must keep coldReadOnly intact and must NOT write startupError onto the Tab.
+    mocks.ensureSessionSidecar.mockRejectedValueOnce(new Error('egress_restriction_locked'));
+    let failedResult = true;
+    await act(async () => {
+      failedResult = await ensureFn!({ silentError: true });
+    });
+    expect(failedResult).toBe(false);
+    expect(mocks.chatProps.at(-1)?.startupError).toBeFalsy();
+    expect(latestTabbarProps()?.tabs).toContainEqual(expect.objectContaining({
+      id: coldTab.id,
+      sessionId: coldSessionId,
+      coldReadOnly: true,
+    }));
+
+    // 2. Subsequent background attach succeeds (isNew: false because IM already started Sidecar)
+    //    -> clears coldReadOnly, switches disposition to adopt, bumps openingRevision so a
+    //    concurrent stale session:sidecar-terminal does NOT kick the Tab back to Launcher.
+    mocks.ensureSessionSidecar.mockResolvedValueOnce({ port: 31422, isNew: false });
+    mocks.hasSessionSidecar.mockResolvedValue(true);
+    mocks.getSessionGeneration.mockResolvedValue(2);
+    let okResult = false;
+    await act(async () => {
+      okResult = await ensureFn!({ silentError: true });
+    });
+    expect(okResult).toBe(true);
+    await waitFor(() => {
+      const updated = (latestTabbarProps()?.tabs as Array<{
+        id: string;
+        sessionId?: string;
+        coldReadOnly?: boolean;
+        sidecarConfigDisposition?: string;
+      }>).find((tab) => tab.id === coldTab.id);
+      expect(updated?.coldReadOnly).toBeUndefined();
+      expect(updated?.sidecarConfigDisposition).toBe('adopt');
+    });
+
+    const terminalHandler = mocks.listeners.get('session:sidecar-terminal')!;
+    await act(async () => {
+      await terminalHandler({ payload: { sessionId: coldSessionId, generation: 1 } });
+    });
+    expect(latestTabbarProps()?.tabs).toContainEqual(expect.objectContaining({
+      id: coldTab.id,
+      sessionId: coldSessionId,
+    }));
+  });
+
 });

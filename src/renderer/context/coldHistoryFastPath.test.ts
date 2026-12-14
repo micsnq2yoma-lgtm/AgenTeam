@@ -19,7 +19,9 @@ vi.mock('@/utils/perfMark', () => ({
 
 import {
   fetchColdHistoryPageFromGlobal,
+  isTabSidecarOwnershipError,
   probeColdHistoryFastPathEligible,
+  probeSessionHasActiveSidecar,
   shouldUseColdHistoryGlobalFastPath,
 } from './coldHistoryFastPath';
 
@@ -114,5 +116,30 @@ describe('coldHistoryFastPath (ISS-016 P1-1 / A1)', () => {
         source: 'global',
       }),
     );
+  });
+
+  it('probeSessionHasActiveSidecar returns true only when backend confirms live sidecar and fails safe to false', async () => {
+    mocks.hasSessionSidecar.mockResolvedValueOnce(true);
+    expect(await probeSessionHasActiveSidecar('session-live')).toBe(true);
+
+    mocks.hasSessionSidecar.mockResolvedValueOnce(false);
+    expect(await probeSessionHasActiveSidecar('session-cold')).toBe(false);
+
+    mocks.hasSessionSidecar.mockRejectedValueOnce(new Error('ipc error'));
+    expect(await probeSessionHasActiveSidecar('session-err')).toBe(false);
+
+    expect(await probeSessionHasActiveSidecar('pending-tab-1')).toBe(false);
+  });
+
+  it('isTabSidecarOwnershipError identifies Rust frontend ownership rejections only', () => {
+    expect(
+      isTabSidecarOwnershipError(
+        new Error('Session Sidecar was not ready for owner Tab("t1"): session hint s1 is not owned by Tab("t1")'),
+      ),
+    ).toBe(true);
+    expect(
+      isTabSidecarOwnershipError('recovering session hint s1 is not owned by Tab("t1")'),
+    ).toBe(true);
+    expect(isTabSidecarOwnershipError(new Error('egress_restriction_locked'))).toBe(false);
   });
 });

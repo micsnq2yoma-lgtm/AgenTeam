@@ -2862,9 +2862,13 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       tabId: string,
       sessionId: string,
       agentDir: string,
+      options?: { silentError?: boolean },
     ): Promise<boolean> => {
-      setTabErrors(current => ({ ...current, [tabId]: null }));
-      setLoadingTabs((current) => ({ ...current, [tabId]: true }));
+      const silentError = options?.silentError === true;
+      if (!silentError) {
+        setTabErrors(current => ({ ...current, [tabId]: null }));
+        setLoadingTabs((current) => ({ ...current, [tabId]: true }));
+      }
       try {
         const result = await reconcileExistingSessionTabOwner(
           tabId,
@@ -2872,6 +2876,9 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           agentDir,
         );
         if (!result) return false;
+        setTabErrors((current) =>
+          current[tabId] ? { ...current, [tabId]: null } : current,
+        );
         // Bump openingRevision right before clearing `coldReadOnly` so any
         // in-flight `session:sidecar-terminal` / `reconcile` handler that
         // already passed its earlier liveness check must re-verify against
@@ -2892,6 +2899,13 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         );
         return true;
       } catch (error) {
+        if (silentError) {
+          console.warn(
+            `[App] Background attach for existing session ${sessionId} in tab ${tabId} deferred:`,
+            error,
+          );
+          return false;
+        }
         console.error(
           `[App] Failed to materialize existing session ${sessionId} in tab ${tabId}:`,
           error,
@@ -2901,7 +2915,9 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         }
         return false;
       } finally {
-        setLoadingTabs((current) => ({ ...current, [tabId]: false }));
+        if (!silentError) {
+          setLoadingTabs((current) => ({ ...current, [tabId]: false }));
+        }
       }
     },
     [reconcileExistingSessionTabOwner, tabWorkspaceController],
