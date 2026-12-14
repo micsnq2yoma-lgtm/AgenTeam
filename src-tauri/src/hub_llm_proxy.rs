@@ -14,6 +14,7 @@
 //!
 //! The Hub bearer lives only in this process for the duration of the forward.
 
+use std::io::Write as _;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::Path;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::Response;
+use flate2::{write::GzEncoder, Compression};
 use serde_json::json;
 
 use crate::hub_account::types::{codes, HubAccountError};
@@ -32,6 +34,16 @@ use crate::hub_account::HubAccountManager;
 const SIDECAR_ID_HEADER: &str = "x-agenteam-sidecar-id";
 /// SSE requests may legitimately carry multi-megabyte conversation history.
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// Payloads at or above 4 KiB are automatically gzip-compressed before signing
+/// and transmission (only when compression strictly shrinks the wire size).
+const GZIP_MIN_BODY_BYTES: usize = 4096;
+/// Cross-border connection and streaming budgets (aligned with Hub Caddy
+/// `dial_timeout 15s` and `response_header_timeout 180s`; no total timeout so
+/// long reasoning streams can run to completion).
+const GATEWAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const GATEWAY_READ_TIMEOUT: Duration = Duration::from_secs(180);
+const GATEWAY_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const GATEWAY_TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 /// Headers forwarded from the SDK to the Hub (everything else is dropped).
 const FORWARD_REQUEST_HEADERS: &[&str] = &["content-type", "anthropic-version", "anthropic-beta"];
 /// Response headers that matter to the SDK (SSE content type and backpressure).
@@ -118,22 +130,149 @@ fn resolve_cached_client<T: Clone>(
     Ok(built)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WireBody {
+    bytes: Bytes,
+    gzipped: bool,
+}
+
+/// Prepare the exact wire payload sent to the Hub LLM gateway.
+///
+/// Payloads `< 4 KiB` stay uncompressed. Payloads `>= 4 KiB` are compressed
+/// with standard RFC 1952 gzip and sent with `Content-Encoding: gzip` only when
+/// the compressed payload is strictly smaller than the original bytes.
+fn prepare_wire_body(raw: Bytes) -> WireBody {
+    if raw.len() < GZIP_MIN_BODY_BYTES {
+        return WireBody {
+            bytes: raw,
+            gzipped: false,
+        };
+    }
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    if encoder.write_all(&raw).is_ok() {
+        if let Ok(compressed) = encoder.finish() {
+            if compressed.len() < raw.len() {
+                return WireBody {
+                    bytes: Bytes::from(compressed),
+                    gzipped: true,
+                };
+            }
+        }
+    }
+    WireBody {
+        bytes: raw,
+        gzipped: false,
+    }
+}
+
+/// Build `(body_sha256, canonical)` for Device PoP signing over the exact
+/// `wire_bytes` transmitted on the wire (ISS-008 §3 + gzip contract §1).
+fn build_pop_canonical(
+    method: &Method,
+    upstream_path: &str,
+    timestamp: &str,
+    nonce: &str,
+    wire_bytes: &[u8],
+) -> (String, String) {
+    let body_sha256 = sha256_hex(wire_bytes);
+    let canonical = format!(
+        "{}\n{}\n{}\n{}\n{}",
+        method.as_str(),
+        upstream_path,
+        timestamp,
+        nonce,
+        body_sha256
+    );
+    (body_sha256, canonical)
+}
+
+fn is_anthropic_error_json(content_type: Option<&str>, body: &[u8]) -> bool {
+    let ct_is_json = content_type
+        .map(|ct| ct.to_ascii_lowercase().contains("application/json"))
+        .unwrap_or(false);
+    if !ct_is_json || body.is_empty() {
+        return false;
+    }
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .map(|kind| kind == "error")
+        })
+        .unwrap_or(false)
+}
+
+/// Normalize bare reverse-proxy `502` / `504` responses (HTML, plain text, or
+/// empty body) into a structured Anthropic error JSON so the SDK surfaces a
+/// clear message instead of crashing with an opaque exit code.
+fn normalize_gateway_error_response(
+    status: StatusCode,
+    content_type: Option<&str>,
+    body: &[u8],
+) -> Option<Response> {
+    if status != StatusCode::BAD_GATEWAY && status != StatusCode::GATEWAY_TIMEOUT {
+        return None;
+    }
+    if is_anthropic_error_json(content_type, body) {
+        return None;
+    }
+    let (code, message) = match status {
+        StatusCode::GATEWAY_TIMEOUT => (
+            "upstream_gateway_timeout",
+            "组织模型网关响应超时（HTTP 504），请检查网络连接或尝试开启新轮次",
+        ),
+        _ => (
+            "upstream_bad_gateway",
+            "组织模型网关瞬时不可用（HTTP 502），请稍后重试或尝试开启新轮次",
+        ),
+    };
+    Some(anthropic_error(status, code, message))
+}
+
+fn transport_error_response(is_timeout: bool) -> Response {
+    if is_timeout {
+        anthropic_error(
+            StatusCode::GATEWAY_TIMEOUT,
+            "upstream_timeout",
+            "组织模型网关请求超时，请检查网络连接或尝试开启新轮次",
+        )
+    } else {
+        anthropic_error(
+            StatusCode::BAD_GATEWAY,
+            "upstream_unavailable",
+            "组织模型网关暂不可用或连接中断，请检查网络连接后重试",
+        )
+    }
+}
+
+fn build_gateway_client_builder() -> reqwest::ClientBuilder {
+    #[allow(clippy::disallowed_methods)]
+    // External host (not a local Sidecar): the localhost builder rule does not
+    // apply; this follows the user's general proxy settings.
+    // `http1_only` avoids HTTP/2 single-connection head-of-line stalls across
+    // cross-border links when multiple agents stream concurrently; short idle
+    // timeout + TCP keepalive evict half-open NAT sockets before reuse.
+    reqwest::Client::builder()
+        .http1_only()
+        .connect_timeout(GATEWAY_CONNECT_TIMEOUT)
+        .read_timeout(GATEWAY_READ_TIMEOUT)
+        .pool_idle_timeout(GATEWAY_POOL_IDLE_TIMEOUT)
+        .tcp_keepalive(GATEWAY_TCP_KEEPALIVE)
+        .tcp_nodelay(true)
+        .redirect(reqwest::redirect::Policy::none())
+}
+
 /// Dynamic proxy-aware client: Hub traffic follows the user's current general
 /// proxy configuration and automatically rebuilds whenever `proxySettings`
-/// changes, keeping a 10 s connect budget, a 90 s read budget, and **no total
+/// changes, keeping a 15 s connect budget, a 180 s read budget, 30 s idle pool
+/// eviction + TCP keepalive, HTTP/1.1 per-stream isolation, and **no total
 /// timeout** so long reasoning streams can finish.
 fn gateway_client() -> Result<reqwest::Client, String> {
     let fingerprint = crate::proxy_config::general_proxy_config_fingerprint()?;
     resolve_cached_client(&GATEWAY_CLIENT, &fingerprint, || {
-        #[allow(clippy::disallowed_methods)]
-        // External host (not a local Sidecar): the localhost builder rule
-        // does not apply; this follows the user's general proxy settings.
-        let builder = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(90))
-            .tcp_nodelay(true)
-            .redirect(reqwest::redirect::Policy::none());
-        crate::proxy_config::build_client_with_proxy(builder)
+        crate::proxy_config::build_client_with_proxy(build_gateway_client_builder())
     })
 }
 
@@ -161,6 +300,7 @@ struct ForwardRequest<'a> {
     query: Option<&'a str>,
     headers: &'a HeaderMap,
     body: Bytes,
+    content_encoding_gzip: bool,
 }
 
 async fn forward(
@@ -181,15 +321,12 @@ async fn forward(
 
     let timestamp = chrono::Utc::now().timestamp().to_string();
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let body_sha256 = sha256_hex(&request.body);
-    // Canonical string (ISS-008 contract §3), UTF-8, `\n` separated.
-    let canonical = format!(
-        "{}\n{}\n{}\n{}\n{}",
-        request.method.as_str(),
+    let (body_sha256, canonical) = build_pop_canonical(
+        &request.method,
         request.upstream_path,
-        timestamp,
-        nonce,
-        body_sha256
+        &timestamp,
+        &nonce,
+        &request.body,
     );
     let signature = manager
         .sign_device_pop(&canonical)
@@ -206,8 +343,11 @@ async fn forward(
         .header("x-hub-timestamp", timestamp.as_str())
         .header("x-hub-nonce", nonce.as_str())
         .header("x-hub-body-sha256", body_sha256.as_str())
-        .header("x-hub-device-sig", signature.as_str())
-        .body(request.body);
+        .header("x-hub-device-sig", signature.as_str());
+    if request.content_encoding_gzip {
+        outgoing = outgoing.header(header::CONTENT_ENCODING, "gzip");
+    }
+    outgoing = outgoing.body(request.body);
     for name in FORWARD_REQUEST_HEADERS {
         if let Some(value) = request.headers.get(*name) {
             outgoing = outgoing.header(*name, value.clone());
@@ -228,16 +368,12 @@ async fn forward(
                     "transport"
                 }
             );
-            Err(anthropic_error(
-                StatusCode::BAD_GATEWAY,
-                "upstream_unavailable",
-                "无法连接 AgenTeam Hub",
-            ))
+            Err(transport_error_response(error.is_timeout()))
         }
     }
 }
 
-fn upstream_response(upstream: reqwest::Response) -> Response {
+async fn upstream_response(upstream: reqwest::Response) -> Response {
     let status = upstream.status();
     // A quota rejection means the settings card's percentage is stale; refresh
     // the catalogue in the background (Rust throttles this).
@@ -250,6 +386,30 @@ fn upstream_response(upstream: reqwest::Response) -> Response {
         .filter(|(name, _)| FORWARD_RESPONSE_HEADERS.contains(&name.as_str()))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
+    if status == StatusCode::BAD_GATEWAY || status == StatusCode::GATEWAY_TIMEOUT {
+        let content_type = upstream
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let body_bytes = upstream.bytes().await.unwrap_or_default();
+        if let Some(normalized) =
+            normalize_gateway_error_response(status, content_type.as_deref(), &body_bytes)
+        {
+            crate::ulog_warn!(
+                "[hub-llm-proxy] normalized non-JSON upstream gateway error status={} body_len={}",
+                status.as_u16(),
+                body_bytes.len()
+            );
+            return normalized;
+        }
+        let mut response = Response::new(Body::from(body_bytes));
+        *response.status_mut() = status;
+        for (name, value) in forwarded {
+            response.headers_mut().insert(name, value);
+        }
+        return response;
+    }
     // `bytes_stream` hands each decoded chunk straight to the SDK; the body is
     // never assembled in memory on this side of the hop.
     let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
@@ -320,12 +480,14 @@ async fn proxy_inner(
     let tail = tail.trim_start_matches('/');
     let upstream_path = format!("/v1/orgs/{slug}/llm/anthropic/{tail}");
     let query = uri.query();
+    let wire_body = prepare_wire_body(body);
     let request = || ForwardRequest {
         method: method.clone(),
         upstream_path: &upstream_path,
         query,
         headers: &headers,
-        body: body.clone(),
+        body: wire_body.bytes.clone(),
+        content_encoding_gzip: wire_body.gzipped,
     };
 
     match forward(&manager, &base, &token, request()).await {
@@ -337,11 +499,11 @@ async fn proxy_inner(
                 Err(error) => return hub_error_response(&error),
             };
             match forward(&manager, &base, &token, request()).await {
-                Ok(response) => upstream_response(response),
+                Ok(response) => upstream_response(response).await,
                 Err(response) => response,
             }
         }
-        Ok(response) => upstream_response(response),
+        Ok(response) => upstream_response(response).await,
         Err(response) => response,
     }
 }
@@ -423,5 +585,183 @@ mod tests {
         let resp = check_egress_admission_result(Err("egress_restriction_locked".into()))
             .expect_err("locked egress must refuse hub llm forwarding");
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn small_body_under_4kib_stays_uncompressed_and_pops_raw_bytes() {
+        let raw = Bytes::from_static(br#"{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}]}"#);
+        assert!(raw.len() < GZIP_MIN_BODY_BYTES);
+        let wire = prepare_wire_body(raw.clone());
+        assert!(!wire.gzipped);
+        assert_eq!(wire.bytes, raw);
+
+        let (body_sha, canonical) = build_pop_canonical(
+            &Method::POST,
+            "/v1/orgs/eentmzk/llm/anthropic/v1/messages",
+            "1734172800",
+            "nonce123",
+            &wire.bytes,
+        );
+        assert_eq!(body_sha, sha256_hex(&raw));
+        assert!(canonical.ends_with(&body_sha));
+    }
+
+    #[test]
+    fn large_json_body_auto_gzips_roundtrips_and_pops_wire_bytes() {
+        use std::io::Read as _;
+
+        use ed25519_dalek::{Signer as _, SigningKey, Verifier as _};
+        use flate2::read::GzDecoder;
+
+        // Simulate a ~176 KiB multi-turn Anthropic JSON payload.
+        let chunk = r#"{"role":"user","content":"请分析以下临床排班数据并输出结构化建议：手术间 01-20 均满负荷运行，请核对交接班记录与备班安排。"}"#;
+        let mut payload = String::from(r#"{"model":"deepseek-v4-pro","messages":["#);
+        for i in 0..1200 {
+            if i > 0 {
+                payload.push(',');
+            }
+            payload.push_str(chunk);
+        }
+        payload.push_str("]}");
+        let raw = Bytes::from(payload.into_bytes());
+        assert!(raw.len() >= 170 * 1024, "expected >= 170 KiB payload, got {}", raw.len());
+
+        let wire = prepare_wire_body(raw.clone());
+        assert!(wire.gzipped, "large JSON payload must be gzip-compressed");
+        assert!(
+            wire.bytes.len() * 4 < raw.len(),
+            "expected significant gzip ratio, raw={} wire={}",
+            raw.len(),
+            wire.bytes.len()
+        );
+
+        // Decompress and verify 100% byte-for-byte identity with original JSON.
+        let mut decoder = GzDecoder::new(wire.bytes.as_ref());
+        let mut decompressed = Vec::new();
+        decoder.read_to_end(&mut decompressed).unwrap();
+        assert_eq!(decompressed, raw.as_ref());
+
+        // Verify Device PoP signature binds to exact compressed wire_bytes (not raw_bytes).
+        let (wire_sha, wire_canonical) = build_pop_canonical(
+            &Method::POST,
+            "/v1/orgs/eentmzk/llm/anthropic/v1/messages",
+            "1734172800",
+            "nonce456",
+            &wire.bytes,
+        );
+        assert_eq!(wire_sha, sha256_hex(&wire.bytes));
+        assert_ne!(wire_sha, sha256_hex(&raw));
+
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+        let verifying_key = signing_key.verifying_key();
+        let signature = signing_key.sign(wire_canonical.as_bytes());
+        assert!(verifying_key
+            .verify(wire_canonical.as_bytes(), &signature)
+            .is_ok());
+
+        let (_, raw_canonical) = build_pop_canonical(
+            &Method::POST,
+            "/v1/orgs/eentmzk/llm/anthropic/v1/messages",
+            "1734172800",
+            "nonce456",
+            &raw,
+        );
+        assert!(verifying_key
+            .verify(raw_canonical.as_bytes(), &signature)
+            .is_err());
+    }
+
+    #[test]
+    fn incompressible_large_body_falls_back_to_plain_bytes() {
+        // Deterministic pseudo-random bytes (xorshift64) that gzip cannot shrink.
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut raw_vec = Vec::with_capacity(8192);
+        for _ in 0..(8192 / 8) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            raw_vec.extend_from_slice(&state.to_le_bytes());
+        }
+        let raw = Bytes::from(raw_vec);
+        let wire = prepare_wire_body(raw.clone());
+        assert!(
+            !wire.gzipped,
+            "incompressible payload must fall back to plain bytes"
+        );
+        assert_eq!(wire.bytes, raw);
+    }
+
+    #[tokio::test]
+    async fn gateway_502_504_and_timeouts_return_structured_anthropic_error_json() {
+        // 1. Bare reverse-proxy HTML 502 -> structured Anthropic JSON.
+        let resp_502 = normalize_gateway_error_response(
+            StatusCode::BAD_GATEWAY,
+            Some("text/html; charset=utf-8"),
+            b"<html><body>502 Bad Gateway</body></html>",
+        )
+        .expect("bare HTML 502 must be normalized");
+        assert_eq!(resp_502.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            resp_502.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+            Some("application/json")
+        );
+        let body_502 = axum::body::to_bytes(resp_502.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let json_502: serde_json::Value = serde_json::from_slice(&body_502).unwrap();
+        assert_eq!(json_502["type"], "error");
+        assert_eq!(json_502["error"]["type"], "api_error");
+        assert_eq!(json_502["error"]["code"], "upstream_bad_gateway");
+        assert!(json_502["error"]["message"].as_str().unwrap().contains("502"));
+
+        // 2. Empty 504 -> structured Anthropic JSON.
+        let resp_504 = normalize_gateway_error_response(StatusCode::GATEWAY_TIMEOUT, None, b"")
+            .expect("empty 504 must be normalized");
+        assert_eq!(resp_504.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body_504 = axum::body::to_bytes(resp_504.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let json_504: serde_json::Value = serde_json::from_slice(&body_504).unwrap();
+        assert_eq!(json_504["type"], "error");
+        assert_eq!(json_504["error"]["type"], "api_error");
+        assert_eq!(json_504["error"]["code"], "upstream_gateway_timeout");
+        assert!(json_504["error"]["message"].as_str().unwrap().contains("504"));
+
+        // 3. Valid Anthropic error JSON on 502 is preserved as-is (returns None).
+        let already_structured = br#"{"type":"error","error":{"type":"api_error","message":"upstream custom"}}"#;
+        assert!(normalize_gateway_error_response(
+            StatusCode::BAD_GATEWAY,
+            Some("application/json"),
+            already_structured,
+        )
+        .is_none());
+
+        // 4. Client timeout transport error -> structured 504 Anthropic JSON.
+        let resp_timeout = transport_error_response(true);
+        assert_eq!(resp_timeout.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body_timeout = axum::body::to_bytes(resp_timeout.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let json_timeout: serde_json::Value = serde_json::from_slice(&body_timeout).unwrap();
+        assert_eq!(json_timeout["type"], "error");
+        assert_eq!(json_timeout["error"]["type"], "api_error");
+        assert_eq!(json_timeout["error"]["code"], "upstream_timeout");
+
+        // 5. Client disconnect/transport error -> structured 502 Anthropic JSON.
+        let resp_conn = transport_error_response(false);
+        assert_eq!(resp_conn.status(), StatusCode::BAD_GATEWAY);
+        let body_conn = axum::body::to_bytes(resp_conn.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let json_conn: serde_json::Value = serde_json::from_slice(&body_conn).unwrap();
+        assert_eq!(json_conn["type"], "error");
+        assert_eq!(json_conn["error"]["type"], "api_error");
+        assert_eq!(json_conn["error"]["code"], "upstream_unavailable");
+    }
+
+    #[test]
+    fn gateway_client_builder_configures_cross_border_http1_client() {
+        let client = build_gateway_client_builder().build();
+        assert!(client.is_ok(), "gateway client builder must succeed: {:?}", client.err());
     }
 }

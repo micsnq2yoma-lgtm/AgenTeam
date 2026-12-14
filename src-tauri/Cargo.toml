@@ -105,6 +105,9 @@ mail-parser = { version = "0.11", features = ["full_encoding"] }
 mail-builder = "0.4"
 native-tls = "0.2"
 zip = { version = "2.4.2", default-features = false, features = ["deflate-zlib"] }
+# Already locked transitively via `zip` (1.1.9); used directly by `hub_llm_proxy`
+# to gzip-compress large outbound LLM payloads (>= 4 KiB).
+flate2 = "1"
 # Recording archive path. Opus is compiled from the vendored reference
 # libopus sources so installed apps never depend on a system codec package;
 # Ogg muxing, band-limited sample-rate conversion and the callback-facing
