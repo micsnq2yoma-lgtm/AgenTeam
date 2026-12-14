@@ -68,6 +68,7 @@ describe('input file & folder mention parser', () => {
     );
     expect(formatFileReferenceToken('agenteam_files/report(v2).pdf')).toBe('@"agenteam_files/report(v2).pdf"');
     expect(formatFileReferenceToken('agenteam_files/spec[final].md')).toBe('@"agenteam_files/spec[final].md"');
+    expect(formatFileReferenceToken('agenteam_files/结论！补充：1.md')).toBe('@"agenteam_files/结论！补充：1.md"');
   });
 
   it('parses unquoted and quoted filenames containing Chinese/ASCII parentheses and brackets as a single file mention', () => {
@@ -99,6 +100,43 @@ describe('input file & folder mention parser', () => {
     ).toEqual([
       { raw: '@agenteam_files/课题四（新分工稿）.docx', kind: 'file' },
     ]);
+  });
+
+  it('stops unquoted scanning immediately at unmatched outer closing brackets even when followed by prose', () => {
+    const cases: Array<[string, Array<{ raw: string; kind: 'file' | 'folder' }>]> = [
+      ['（见 @foo.md）请查看', [{ raw: '@foo.md', kind: 'file' }]],
+      ['(见 @foo.md)后续', [{ raw: '@foo.md', kind: 'file' }]],
+      ['@foo.md)后续', [{ raw: '@foo.md', kind: 'file' }]],
+      ['【见 @foo.md】请查看', [{ raw: '@foo.md', kind: 'file' }]],
+      ['「见 @foo.md」请查看', [{ raw: '@foo.md', kind: 'file' }]],
+      [
+        '（@a.md）和（@b.md）',
+        [
+          { raw: '@a.md', kind: 'file' },
+          { raw: '@b.md', kind: 'file' },
+        ],
+      ],
+      [
+        '（见 @foo.md）和（见 @bar.md）',
+        [
+          { raw: '@foo.md', kind: 'file' },
+          { raw: '@bar.md', kind: 'file' },
+        ],
+      ],
+      [
+        '（见 @agenteam_files/课题四（新分工稿）.docx）请查看',
+        [{ raw: '@agenteam_files/课题四（新分工稿）.docx', kind: 'file' }],
+      ],
+      ['(见 @foo(1).md)', [{ raw: '@foo(1).md', kind: 'file' }]],
+      ['@report(v2).pdf', [{ raw: '@report(v2).pdf', kind: 'file' }]],
+    ];
+
+    for (const [input, expected] of cases) {
+      expect(
+        parseInputFileMentions(input).map(m => ({ raw: m.raw, kind: m.kind })),
+        input,
+      ).toEqual(expected);
+    }
   });
 
   it('removes a single mention span cleanly without disturbing other mentions or prose', () => {

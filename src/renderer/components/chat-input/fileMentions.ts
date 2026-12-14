@@ -54,7 +54,7 @@ const LINE_RANGE_RE = /(#L\d+(?:-L\d+)?)$/;
 const VALID_PRECEDING_CHAR_RE = /^[\s([{"'「『【（《,;:，；：]$/;
 
 /** Characters in a path that can collide with prose delimiters/brackets unless quoted. */
-const NEEDS_QUOTING_RE = /[\s()（）[\]【】{}「」『』《》,;'"，；]/;
+const NEEDS_QUOTING_RE = /[\s()（）[\]【】{}「」『』《》,;'"，；。！？!?：]/;
 
 /** Unquoted token hard stop delimiters (whitespace, quotes, and sentence/clause separators). */
 const UNQUOTED_STOP_RE = /[\s"'，；,;。！？!?]/;
@@ -71,13 +71,7 @@ const CLOSING_TO_OPENING_BRACKET: Readonly<Record<string, string>> = {
   '》': '《',
 };
 
-function countChar(str: string, ch: string): number {
-  let count = 0;
-  for (let idx = 0; idx < str.length; idx += 1) {
-    if (str[idx] === ch) count += 1;
-  }
-  return count;
-}
+const OPENING_BRACKETS = new Set(Object.values(CLOSING_TO_OPENING_BRACKET));
 
 /** Reserved non-file mentions (agent / session selectors) that must never highlight as files. */
 function isReservedNonFileToken(tokenBody: string): boolean {
@@ -215,7 +209,7 @@ export function parseInputFileMentions(
       const inner = text.slice(atIndex + 2, closeQuote);
       let end = closeQuote + 1;
       const tailSlice = text.slice(end);
-      const tailRangeMatch = /^#L\d+(?:-L\d+)?(?=$|[\s)\]}"'」』】）》,;:])/.exec(tailSlice);
+      const tailRangeMatch = /^#L\d+(?:-L\d+)?(?=$|[\s)\]}"'」』】）》,;:，；：。！？!?])/.exec(tailSlice);
       let lineRange: string | undefined;
       let path = inner;
       if (tailRangeMatch) {
@@ -245,28 +239,36 @@ export function parseInputFileMentions(
       continue;
     }
 
-    // Unquoted token: scan until whitespace or clause/sentence delimiter, keeping
-    // paired brackets inside filenames (e.g. `报告（新分工稿）.docx`, `report(v2).pdf`).
+    // Unquoted token: scan until whitespace, sentence delimiter, or an unmatched
+    // outer closing bracket, while tracking per-bracket local depth so balanced
+    // in-filename brackets (e.g. `报告（新分工稿）.docx`, `report(v2).pdf`) stay intact.
     let end = atIndex + 1;
-    while (end < text.length && !UNQUOTED_STOP_RE.test(text[end])) {
-      end += 1;
-    }
-    // Strip trailing colons or unmatched outer closing brackets (e.g. `(见 @foo.md)`).
-    while (end > atIndex + 1) {
-      const lastChar = text[end - 1];
-      if (lastChar === ':' || lastChar === '：') {
-        end -= 1;
+    const bracketDepth: Record<string, number> = {};
+    while (end < text.length) {
+      const ch = text[end];
+      if (UNQUOTED_STOP_RE.test(ch)) {
+        break;
+      }
+      if (OPENING_BRACKETS.has(ch)) {
+        bracketDepth[ch] = (bracketDepth[ch] ?? 0) + 1;
+        end += 1;
         continue;
       }
-      const matchingOpen = CLOSING_TO_OPENING_BRACKET[lastChar];
+      const matchingOpen = CLOSING_TO_OPENING_BRACKET[ch];
       if (matchingOpen) {
-        const candidate = text.slice(atIndex + 1, end);
-        if (countChar(candidate, lastChar) > countChar(candidate, matchingOpen)) {
-          end -= 1;
+        const depth = bracketDepth[matchingOpen] ?? 0;
+        if (depth > 0) {
+          bracketDepth[matchingOpen] = depth - 1;
+          end += 1;
           continue;
         }
+        break;
       }
-      break;
+      end += 1;
+    }
+    // Strip trailing colons (e.g. `见 @foo.md：说明`).
+    while (end > atIndex + 1 && (text[end - 1] === ':' || text[end - 1] === '：')) {
+      end -= 1;
     }
 
     const tokenBody = text.slice(atIndex + 1, end);
