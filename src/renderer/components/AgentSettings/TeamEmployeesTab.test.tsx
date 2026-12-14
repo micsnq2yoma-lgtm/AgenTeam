@@ -69,7 +69,7 @@ vi.mock('@/hooks/useConfig', () => ({
       {
         id: 'deepseek',
         name: 'DeepSeek',
-        models: [{ model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', supportsThinking: true }],
+        models: [{ model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash 1214', supportsThinking: true }],
       },
     ],
   }),
@@ -688,7 +688,7 @@ describe('TeamEmployeesTab', () => {
     expect(agyPill).not.toHaveTextContent('沿用');
 
     const dsPill = document.querySelector('[data-employee-row-model-trigger="emp-ds"]');
-    expect(dsPill).toHaveTextContent('DeepSeek V4.1 Flash · 高');
+    expect(dsPill).toHaveTextContent('DeepSeek V4.1 Flash 1214 · 高');
     expect(dsPill).not.toHaveTextContent('Gemini 4 Neon');
 
     const ccPill = document.querySelector('[data-employee-row-model-trigger="emp-cc"]');
@@ -765,13 +765,13 @@ describe('TeamEmployeesTab', () => {
     // 1. Edit form hydrates actual session model instead of "跟随团队默认"
     fireEvent.click(screen.getByRole('button', { name: '编辑 DeepSeek 会话员工' }));
     const formTrigger = document.querySelector('[data-employee-model-trigger]');
-    expect(formTrigger).toHaveTextContent('DeepSeek V4.1 Flash');
+    expect(formTrigger).toHaveTextContent('DeepSeek V4.1 Flash 1214');
     expect(formTrigger).toHaveTextContent('中');
     fireEvent.click(screen.getAllByRole('button', { name: '取消' })[0]!);
 
     // 2. Inline picker hydrates actual model and updating effort syncs both employee & activeSession
     const rowPill = document.querySelector('[data-employee-row-model-trigger="emp-ds-only-session"]');
-    expect(rowPill).toHaveTextContent('DeepSeek V4.1 Flash · 中');
+    expect(rowPill).toHaveTextContent('DeepSeek V4.1 Flash 1214 · 中');
     fireEvent.click(rowPill!);
     fireEvent.click(await screen.findByRole('button', { name: '高' }));
 
@@ -789,7 +789,7 @@ describe('TeamEmployeesTab', () => {
       model: 'deepseek-flash',
       reasoningEffort: 'high',
     })));
-    await waitFor(() => expect(rowPill).toHaveTextContent('DeepSeek V4.1 Flash · 高'));
+    await waitFor(() => expect(rowPill).toHaveTextContent('DeepSeek V4.1 Flash 1214 · 高'));
 
     // 3. External SESSION_CONFIG_CHANGED (from Chat bottom picker) immediately refreshes roster display
     window.dispatchEvent(

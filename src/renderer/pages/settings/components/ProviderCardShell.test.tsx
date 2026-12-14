@@ -24,7 +24,7 @@ function makeOrgProvider(overrides: Partial<Provider> = {}): Provider {
     authType: 'api_key',
     apiProtocol: 'anthropic',
     models: [
-      { model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', modelSeries: 'deepseek' },
+      { model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash 1214', modelSeries: 'deepseek' },
       { model: 'deepseek-v4-pro', modelName: 'DeepSeek V4 Pro', modelSeries: 'deepseek' },
     ],
     managedBy: 'hub-org-llm',
@@ -94,8 +94,8 @@ describe('ProviderCardShell & unified card contract (ISS-020 AAAA)', () => {
     expect(container.querySelector('button')).toBeNull();
     expect(container.querySelector('input')).toBeNull();
 
-    const modelSummary = screen.getByText('DeepSeek V4.1 Flash, DeepSeek V4 Pro');
-    expect(modelSummary).toHaveAttribute('title', 'DeepSeek V4.1 Flash, DeepSeek V4 Pro');
+    const modelSummary = screen.getByText('DeepSeek V4.1 Flash 1214, DeepSeek V4 Pro');
+    expect(modelSummary).toHaveAttribute('title', 'DeepSeek V4.1 Flash 1214, DeepSeek V4 Pro');
     expect(modelSummary.className).toContain('truncate');
     expect(screen.getByText('2 模型')).toBeVisible();
     expect(screen.getByText('—')).toBeVisible();
