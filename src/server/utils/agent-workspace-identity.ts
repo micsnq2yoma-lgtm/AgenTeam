@@ -112,7 +112,7 @@ export class WorkspaceAgentRegistrationError extends Error {
 const WINDOWS_RESERVED_BASENAME_RE =
   /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9]|lpt[1-9])(?:\s*\.|$)/i;
 const WINDOWS_ILLEGAL_DIR_CHARS_RE = /[*?"<>|:]/;
-const WINDOWS_NAMESPACE_OR_UNC_RE = /^(?:\\\\|\/\/)/;
+const WINDOWS_NAMESPACE_OR_UNC_RE = /^[\\/]{2}/;
 
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -205,7 +205,10 @@ export function validateWorkspaceForRegistration(
       '--workspacePath must be an absolute path.',
     );
   }
-  if (WINDOWS_NAMESPACE_OR_UNC_RE.test(workspacePath)) {
+  if (
+    WINDOWS_NAMESPACE_OR_UNC_RE.test(workspacePath) ||
+    WINDOWS_NAMESPACE_OR_UNC_RE.test(resolve(workspacePath))
+  ) {
     throw new WorkspaceAgentRegistrationError(
       'WORKSPACE_PATH_UNSAFE',
       'Windows device/extended namespace and UNC paths cannot be registered as Agent workspaces.',

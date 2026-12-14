@@ -493,16 +493,22 @@ describe('persisted Agent workspace identity', () => {
     it('rejects Windows namespace prefixes, UNC aliases, reserved/illegal names, and junction-aliased dataDir', () => {
       const dataDir = makeFakeDataDir();
       const normalizedWin = dataDir.replace(/\//g, '\\');
+      const normalizedPosix = dataDir.replace(/\\/g, '/');
+      const uncShareWin = normalizedWin.replace(/^([A-Za-z]):/, '$1$');
+      const uncSharePosix = normalizedPosix.replace(/^([A-Za-z]):/, '$1$');
 
       const namespaceAndUncPaths = [
         `\\\\?\\${normalizedWin}\\credentials`,
         `\\\\.\\${normalizedWin}\\credentials`,
         `\\\\?\\${normalizedWin}`,
         `\\\\?\\${normalizedWin}\\projects`,
-        `//?/${dataDir.replace(/\\/g, '/')}/credentials`,
-        `//./${dataDir.replace(/\\/g, '/')}/credentials`,
-        '\\\\localhost\\C$\\Users\\jielu\\.agenteam\\credentials',
-        '//localhost/C$/Users/jielu/.agenteam/credentials',
+        `//?/${normalizedPosix}/credentials`,
+        `//./${normalizedPosix}/credentials`,
+        `\\\\localhost\\${uncShareWin}\\credentials`,
+        `//localhost/${uncSharePosix}/credentials`,
+        `\\/?/${normalizedPosix}/credentials`,
+        `/\\?\\${normalizedWin}\\credentials`,
+        `/\\localhost\\${uncShareWin}\\credentials`,
       ];
       for (const bad of namespaceAndUncPaths) {
         expect(() => validateWorkspaceForRegistration(bad, { requireExisting: false, dataDir })).toThrow(
