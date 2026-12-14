@@ -119,7 +119,7 @@ fn merge_reading(current: &QuotaReading, incoming: QuotaReading) -> Option<Quota
             provider: incoming.provider,
             window_key: incoming.window_key,
             utilization: incoming.utilization.or(current.utilization),
-            resets_at: incoming.resets_at.or(current.resets_at),
+            resets_at: current.resets_at.or(incoming.resets_at),
             status: incoming.status.or_else(|| {
                 if incoming.utilization.is_none() {
                     current.status.clone()
