@@ -4109,4 +4109,222 @@ describe('TabProvider question receipts and Task history ownership', () => {
     expect(get().historyMessages).toHaveLength(1);
     expect(get().historyMessages[0].deliveryStatus).toBe('failed');
   });
+
+  it('does not resurrect a stale queued pill when queue:added arrives after queue:started or after /chat/send settles', async () => {
+    const sessionId = 'session-queue-out-of-order';
+    let resolveSend!: (response: Response) => void;
+    tauriHarness.proxyFetch.mockImplementation((url: unknown) => {
+      if (String(url).endsWith('/chat/send')) {
+        return new Promise<Response>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true })));
+    });
+
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, sessionState: 'running', queuedMessages: [] });
+
+    let sendPromise!: Promise<boolean>;
+    act(() => {
+      sendPromise = get().sendMessage('Follow-up during active turn');
+    });
+    await waitFor(() => expect(resolveSend).toBeTypeOf('function'));
+    expect(get().queuedMessages).toHaveLength(1);
+    expect(get().queuedMessages[0].queueId.startsWith('opt-')).toBe(true);
+
+    // 1. queue:started arrives BEFORE /chat/send resolves (and before late queue:added).
+    emit('queue:started', {
+      sessionId,
+      queueId: 'q-race-1',
+      userMessage: {
+        id: 'u-race-1',
+        role: 'user',
+        content: 'Follow-up during active turn',
+        timestamp: new Date(0).toISOString(),
+      },
+    });
+    expect(get().queuedMessages).toEqual([]);
+
+    // 2. /chat/send HTTP response resolves after queue:started.
+    await act(async () => {
+      resolveSend(new Response(JSON.stringify({
+        success: true,
+        queued: true,
+        queueId: 'q-race-1',
+        isInFlight: true,
+      })));
+      await sendPromise;
+    });
+    expect(get().queuedMessages).toEqual([]);
+
+    // 3. A late/re-emitted queue:added (e.g. isInFlight=true) for the already-started queueId
+    //    must NEVER resurrect the queued pill.
+    emit('queue:added', {
+      queueId: 'q-race-1',
+      messageText: 'Follow-up during active turn',
+      isInFlight: true,
+    });
+    expect(get().queuedMessages).toEqual([]);
+  });
+
+  it('does not resurrect a cancelled queue item when /chat/send resolves after queue:cancelled', async () => {
+    const sessionId = 'session-queue-cancel-before-http';
+    let resolveSend!: (response: Response) => void;
+    tauriHarness.proxyFetch.mockImplementation((url: unknown) => {
+      if (String(url).endsWith('/chat/send')) {
+        return new Promise<Response>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true })));
+    });
+
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, sessionState: 'running', queuedMessages: [] });
+
+    let sendPromise!: Promise<boolean>;
+    act(() => {
+      sendPromise = get().sendMessage('Cancelled before HTTP returns');
+    });
+    await waitFor(() => expect(resolveSend).toBeTypeOf('function'));
+    expect(get().queuedMessages).toHaveLength(1);
+
+    emit('queue:cancelled', { queueId: 'q-cancelled-1' });
+
+    await act(async () => {
+      resolveSend(new Response(JSON.stringify({
+        success: true,
+        queued: true,
+        queueId: 'q-cancelled-1',
+        isInFlight: false,
+      })));
+      await sendPromise;
+    });
+    expect(get().queuedMessages).toEqual([]);
+
+    emit('queue:added', {
+      queueId: 'q-cancelled-1',
+      messageText: 'Cancelled before HTTP returns',
+      isInFlight: false,
+    });
+    expect(get().queuedMessages).toEqual([]);
+  });
+
+  it('clears optimistic opt-* queued pill immediately when live-user-echo with matching clientRequestId arrives before /chat/send returns', async () => {
+    const sessionId = 'session-direct-send-echo-race';
+    let capturedClientRequestId = '';
+    tauriHarness.proxyFetch.mockImplementation((url: unknown, init?: RequestInit) => {
+      if (String(url).endsWith('/chat/send')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { clientRequestId?: string };
+        capturedClientRequestId = body.clientRequestId ?? '';
+        // Simulate a slow /chat/send HTTP response while direct-send SSE already echoes the bubble
+        return new Promise<Response>(() => undefined);
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true })));
+    });
+
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    // Frontend still believes session is active, so sendMessage creates an optimistic opt-* pill.
+    emit('chat:init', { sessionId, sessionState: 'running', queuedMessages: [] });
+
+    act(() => {
+      void get().sendMessage('Direct-send message at turn boundary');
+    });
+    await waitFor(() => expect(capturedClientRequestId).not.toBe(''));
+    expect(get().queuedMessages).toHaveLength(1);
+    expect(get().queuedMessages[0].queueId.startsWith('opt-')).toBe(true);
+
+    // Backend actually took the direct-send path and surfaced the user bubble via live-user-echo.
+    emit('chat:message-replay', {
+      sessionId,
+      replayKind: 'live-user-echo',
+      message: {
+        id: 'u-direct-echo-1',
+        role: 'user',
+        content: 'Direct-send message at turn boundary',
+        timestamp: new Date(0).toISOString(),
+        metadata: { source: 'desktop', clientRequestId: capturedClientRequestId },
+      },
+    });
+
+    // Even before /chat/send HTTP returns, the optimistic queued pill must be cleared.
+    expect(get().queuedMessages).toEqual([]);
+  });
+
+  it('clears optimistic opt-* queued pill when V2 transcript-operation message-create echoes the user message before /chat/send returns', async () => {
+    const sessionId = 'session-v2-direct-send-echo-race';
+    let capturedClientRequestId = '';
+    tauriHarness.proxyFetch.mockImplementation((url: unknown, init?: RequestInit) => {
+      if (String(url).endsWith('/chat/send')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { clientRequestId?: string };
+        capturedClientRequestId = body.clientRequestId ?? '';
+        return new Promise<Response>(() => undefined);
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true })));
+    });
+
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, transcriptFormat: 2, sessionState: 'running', queuedMessages: [] });
+
+    act(() => {
+      void get().sendMessage('V2 direct-send message');
+    });
+    await waitFor(() => expect(capturedClientRequestId).not.toBe(''));
+    expect(get().queuedMessages).toHaveLength(1);
+
+    emit('chat:transcript-operation', {
+      sessionId,
+      operation: {
+        kind: 'message-create',
+        message: {
+          id: 'u-v2-direct-1',
+          role: 'user',
+          content: 'V2 direct-send message',
+          timestamp: new Date(0).toISOString(),
+          metadata: { source: 'desktop', clientRequestId: capturedClientRequestId },
+        },
+      },
+    });
+
+    expect(get().queuedMessages).toEqual([]);
+  });
+
+  it('reconciles stale queuedMessages to empty on SSE chat:init reconnect with authoritative empty queue or idle state', async () => {
+    const sessionId = 'session-init-queue-reconcile';
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, sessionState: 'running', queuedMessages: [] });
+    emit('queue:added', { queueId: 'q-stale-reconnect', messageText: 'Stale before reconnect', isInFlight: true });
+    expect(get().queuedMessages).toHaveLength(1);
+
+    // Reconnect snapshot with explicit empty queue clears stale pill
+    emit('chat:init', { sessionId, sessionState: 'running', queuedMessages: [] });
+    expect(get().queuedMessages).toEqual([]);
+
+    // Re-add and verify idle init without queuedMessages field also clears stale pill
+    emit('queue:added', { queueId: 'q-stale-idle', messageText: 'Stale before idle', isInFlight: false });
+    expect(get().queuedMessages).toHaveLength(1);
+    emit('chat:init', { sessionId, sessionState: 'idle' });
+    expect(get().queuedMessages).toEqual([]);
+  });
 });

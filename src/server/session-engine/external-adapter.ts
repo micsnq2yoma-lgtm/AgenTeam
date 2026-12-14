@@ -1085,7 +1085,7 @@ export function createExternalSessionEngine(): SessionEngine {
           return created;
         });
         try {
-          broadcast('chat:init', { agentDir: workspacePath, sessionState: 'idle', hasInitialPrompt: false });
+          broadcast('chat:init', { agentDir: workspacePath, sessionState: 'idle', hasInitialPrompt: false, queuedMessages: [] });
           const restored = await restoreExternalSessionState(options.targetSessionId, workspacePath, { type: 'desktop' });
           if (!restored.success) {
             console.warn('[session-engine] Surface migration pre-warm deferred:', restored.error);

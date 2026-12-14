@@ -989,4 +989,29 @@ describe('builtin-session owners', () => {
     ]);
     expect(getQueueStatus()[2]?.images).toBeUndefined();
   });
+
+  it('excludes direct-send cold-start items (wasQueued=false or already surfaced) from getQueueStatus', () => {
+    const directColdStart = queueItem('q-direct-cold');
+    directColdStart.wasQueued = false;
+    directColdStart.surfacedUserMessageId = 'u-direct-1';
+    directColdStart.messageText = 'direct send waiting for SDK startup';
+    pushMessage(directColdStart);
+
+    const directUnsurfaced = queueItem('q-direct-guarded');
+    directUnsurfaced.wasQueued = false;
+    directUnsurfaced.messageText = 'direct guarded send';
+    pushMessage(directUnsurfaced);
+
+    const realQueued = queueItem('q-real-queued');
+    realQueued.wasQueued = true;
+    realQueued.messageText = 'genuinely queued follow-up';
+    pushMessage(realQueued);
+
+    expect(getQueueStatus()).toEqual([
+      expect.objectContaining({
+        id: 'q-real-queued',
+        messagePreview: 'genuinely queued follow-up',
+      }),
+    ]);
+  });
 });

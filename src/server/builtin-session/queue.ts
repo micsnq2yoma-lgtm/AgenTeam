@@ -533,7 +533,10 @@ export function getQueueStatus(): QueueStatusItem[] {
   }
 
   for (const item of messageQueue) {
-    if (item.deferVisibleAdmission) continue;
+    // Direct-send items (wasQueued=false) and already-surfaced user turns are
+    // never visible queue pills — direct-send intentionally never emits
+    // queue:started, so exposing them in snapshots would leave a stuck pill.
+    if (item.deferVisibleAdmission || !item.wasQueued || item.surfacedUserMessageId) continue;
     const images = attachmentsToQueueImages(item.attachments);
     pushUnique({
       id: item.id,
