@@ -313,7 +313,7 @@ export function EgressRestrictionGate({
     if (!admitted && !suspect) return null;
     return (
       <RestrictionContext.Provider value={contextValue}>
-        {children}
+        <div className="h-screen w-screen overflow-hidden">{children}</div>
       </RestrictionContext.Provider>
     );
   }

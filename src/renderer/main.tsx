@@ -105,7 +105,9 @@ function renderWindow(content: React.ReactNode) {
         <EgressRestrictionGate recoveryOnly={recoveryOnly}>
           {content}
         </EgressRestrictionGate>
-      ) : content}
+      ) : (
+        <div className="h-screen w-screen overflow-hidden">{content}</div>
+      )}
     </AppErrorBoundary>
   );
 }

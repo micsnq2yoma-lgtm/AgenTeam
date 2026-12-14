@@ -80,14 +80,20 @@ export function isLoopbackOrAppInternalUrl(
   return false;
 }
 
+function isRealRequest(input: unknown): input is Request {
+  if (typeof Request !== 'undefined' && input instanceof Request) return true;
+  return Object.prototype.toString.call(input) === '[object Request]';
+}
+
 function extractFetchUrl(input: RequestInfo | URL): string {
   if (typeof input === 'string') return input;
   if (input instanceof URL) return input.href;
-  if (typeof Request !== 'undefined' && input instanceof Request) return input.url;
-  if (input && typeof input === 'object' && 'url' in input && typeof (input as { url: unknown }).url === 'string') {
-    return (input as { url: string }).url;
+  if (isRealRequest(input)) return input.url;
+  try {
+    return String(input);
+  } catch {
+    return '';
   }
-  return '';
 }
 
 /**
@@ -130,7 +136,11 @@ export function installEgressNetworkGuard(isBlocked: () => boolean): () => void 
   return () => {
     if (uninstalled) return;
     uninstalled = true;
-    globalThis.fetch = originalFetch;
-    globalThis.WebSocket = originalWebSocket;
+    if (typeof originalFetch === 'function') {
+      globalThis.fetch = originalFetch;
+    }
+    if (typeof originalWebSocket === 'function') {
+      globalThis.WebSocket = originalWebSocket;
+    }
   };
 }

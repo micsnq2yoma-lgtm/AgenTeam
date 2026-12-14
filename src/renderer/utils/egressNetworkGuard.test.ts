@@ -101,4 +101,24 @@ describe('egressNetworkGuard', () => {
     expect(globalThis.fetch).toBe(mockFetch);
     expect(globalThis.WebSocket).toBe(MockWebSocket);
   });
+
+  it('rejects duck-typed url spoofing objects and validates real Request instances strictly', async () => {
+    const uninstall = installEgressNetworkGuard(() => true);
+    try {
+      const spoofed = {
+        url: 'http://127.0.0.1/ok',
+        toString: () => 'https://evil.com/secret',
+      };
+      await expect(globalThis.fetch(spoofed as unknown as RequestInfo)).rejects.toBeInstanceOf(EgressBlockedError);
+      expect(mockFetch).not.toHaveBeenCalled();
+
+      await expect(globalThis.fetch(new Request('https://api.example.com/v1'))).rejects.toBeInstanceOf(EgressBlockedError);
+      expect(mockFetch).not.toHaveBeenCalled();
+
+      await globalThis.fetch(new Request('http://127.0.0.1:31422/health'));
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      uninstall();
+    }
+  });
 });

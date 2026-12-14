@@ -923,7 +923,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     // WeChat IME voice input). The post-compositionend handler will run
     // resize once after commit.
     if (isComposingRef.current) return;
-    if (egressSendBlockedRef.current) return;
 
     // Skip when the textarea is in a `display:none` subtree (Launcher hides
     // the inactive 对话/想法 mode this way). `scrollHeight` reads as 0 there

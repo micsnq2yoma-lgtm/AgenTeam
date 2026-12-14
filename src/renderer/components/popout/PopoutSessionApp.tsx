@@ -354,7 +354,7 @@ export default function PopoutSessionApp({
     <div
       data-popout-window="true"
       data-always-on-top={alwaysOnTop ? 'true' : undefined}
-      className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--paper-elevated)] text-[var(--ink)]"
+      className="flex h-full w-full flex-col overflow-hidden bg-[var(--paper-elevated)] text-[var(--ink)]"
     >
       <PopoutTitleBar
         teamName={teamName}

@@ -5296,7 +5296,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     <SessionDeletionContext.Provider value={handleDeleteSession}>
       <ActiveSessionResultAcknowledger sessionId={activeChatSessionId} />
       <LinkContextMenuProvider>
-        <div className="flex h-screen bg-[var(--paper)]" data-app-shell>
+        <div className="flex h-full bg-[var(--paper)]" data-app-shell>
           <GlobalSidebar
             newAgentPanelOpen={newAgentPanelOpen}
             onNewAgentPanelOpenChange={setNewAgentPanelOpen}

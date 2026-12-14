@@ -17,6 +17,7 @@ import {
   CC_PERMISSION_MODES,
   CODEX_PERMISSION_MODES,
 } from '../../shared/types/runtime';
+import * as EgressRestriction from './EgressRestriction';
 import SimpleChatInput, { type SimpleChatInputHandle } from './SimpleChatInput';
 import type { SimpleChatInputProps } from './chat-input/types';
 import { ToastProvider } from './Toast';
@@ -2745,5 +2746,32 @@ describe('SimpleChatInput send wave animation', () => {
     fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('composer-send-wave')).not.toBeInTheDocument();
+  });
+
+  it('keeps textarea auto-resize working for multiline drafts while egress send is blocked', () => {
+    const blockedSpy = vi.spyOn(EgressRestriction, 'useEgressSendBlocked').mockReturnValue(true);
+    const onSend = vi.fn();
+    try {
+      renderInput({
+        mode: 'chat',
+        runtime: 'codex',
+        usesExternalRuntimeControls: false,
+        provider: { ...MANAGED_CODEX_PROVIDER, runtimeReady: true },
+        selectedModel: 'saved-codex-model',
+        onSend,
+      });
+      const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+      Object.defineProperty(textbox, 'offsetParent', { configurable: true, value: document.body });
+      Object.defineProperty(textbox, 'scrollHeight', { configurable: true, value: 120 });
+
+      fireEvent.change(textbox, { target: { value: 'line 1\nline 2\nline 3\nline 4' } });
+      expect(textbox.style.height).toBe('120px');
+
+      // Enter submission remains blocked while egress is restricted
+      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
+      expect(onSend).not.toHaveBeenCalled();
+    } finally {
+      blockedSpy.mockRestore();
+    }
   });
 });
