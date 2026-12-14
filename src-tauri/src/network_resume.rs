@@ -160,13 +160,17 @@ pub(crate) fn interrupted_sessions(
 }
 
 /// A turn of a live Session ended with a network error (reported by its
-/// Sidecar). Desktop: the Sidecar may wait for the network and continue once.
-/// Channel: notify the user now, never continue. Automation: its owner's own
-/// failure handling applies.
+/// Sidecar).
+/// - Desktop: persists the interrupted turn into the host `work_ledger` and
+///   schedules the host recovery coordinator (since Node self-probing is
+///   disabled under ISS-021 P0-1).
+/// - Channel: notify the user now, never continue.
+/// - Automation: its owner's own failure handling applies.
 pub fn network_interrupted(
     app: Option<&AppHandle>,
     sidecars: &crate::sidecar::ManagedSidecarManager,
     session_id: &str,
+    turn_id: Option<String>,
 ) -> InterruptedWorkKind {
     let found = sidecars
         .lock()
@@ -179,21 +183,211 @@ pub fn network_interrupted(
         owners.iter(),
         crate::session_visibility::session_eligible_for_network_resume(session_id),
     );
-    if kind == InterruptedWorkKind::Channel {
-        if let Some(app) = app {
-            crate::notification::show_with_navigation_target(
-                app,
-                "对话因网络中断未完成",
-                "一个 IM / Agent 网络对话的这一轮因网络中断失败，没有自动继续。网络恢复后请在对应渠道重新发送。",
-                crate::notification::NotificationNavigation::for_session(
-                    None,
-                    session_id.to_string(),
-                    workspace.to_string_lossy().into_owned(),
-                ),
-            );
+    let workspace_str = workspace.to_string_lossy().into_owned();
+    match kind {
+        InterruptedWorkKind::Desktop => {
+            if let Some(ledger) = crate::work_ledger::global_work_ledger() {
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                if let Err(error) = record_desktop_network_interrupted(
+                    ledger,
+                    session_id,
+                    &workspace_str,
+                    turn_id,
+                    now_ms,
+                ) {
+                    ulog_warn!(
+                        "[network-resume] failed to record desktop network interruption for {}: {}",
+                        session_id,
+                        error
+                    );
+                }
+            }
+            if let Some(app) = app {
+                if !crate::egress_shell::is_business_parked() {
+                    let app_clone = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                        if !crate::egress_shell::is_business_parked()
+                            && crate::egress_restriction::current_status().is_allowed()
+                        {
+                            resume_after_egress_recovery(app_clone).await;
+                        }
+                    });
+                }
+            }
         }
+        InterruptedWorkKind::Channel => {
+            if let Some(app) = app {
+                crate::notification::show_with_navigation_target(
+                    app,
+                    "对话因网络中断未完成",
+                    "一个 IM / Agent 网络对话的这一轮因网络中断失败，没有自动继续。网络恢复后请在对应渠道重新发送。",
+                    crate::notification::NotificationNavigation::for_session(
+                        None,
+                        session_id.to_string(),
+                        workspace_str,
+                    ),
+                );
+            }
+        }
+        InterruptedWorkKind::Automation => {}
     }
     kind
+}
+
+pub(crate) fn record_desktop_network_interrupted(
+    ledger: &crate::work_ledger::WorkLedger,
+    session_id: &str,
+    workspace: &str,
+    turn_id: Option<String>,
+    now_ms: i64,
+) -> Result<(), String> {
+    ledger.record_item(crate::work_ledger::WorkLedgerItem {
+        id: format!("session:{session_id}"),
+        origin: crate::work_ledger::WorkOrigin::Desktop,
+        item: crate::work_ledger::WorkItemKind::DesktopTurn {
+            session_id: session_id.to_string(),
+            workspace: workspace.to_string(),
+            turn_id,
+        },
+        state: crate::work_ledger::WorkItemState::Queued,
+        created_at_ms: now_ms,
+        updated_at_ms: now_ms,
+    })
+}
+
+/// Extract all `turn_id` values already committed as terminal (`complete` or
+/// `stopped`) in a session's V2 transcript (`<data_dir>/sessions-v2/<id>.jsonl`).
+pub(crate) fn committed_turn_ids_for_session(
+    data_dir: &Path,
+    session_id: &str,
+) -> BTreeSet<String> {
+    let mut committed = BTreeSet::new();
+    if !crate::session_transcript::is_valid_session_id(session_id) {
+        return committed;
+    }
+    let path = data_dir
+        .join("sessions-v2")
+        .join(format!("{session_id}.jsonl"));
+    let Ok(file) = std::fs::File::open(&path) else {
+        return committed;
+    };
+    let Ok(transcript) = crate::session_transcript::read_transcript(file, session_id) else {
+        return committed;
+    };
+    for (turn_id, turn_val) in &transcript.projection.turns {
+        let status = turn_val.get("status").and_then(serde_json::Value::as_str);
+        if matches!(status, Some("complete" | "stopped")) {
+            committed.insert(turn_id.clone());
+        }
+    }
+    committed
+}
+
+fn collect_committed_turns_for_items(
+    data_dir: Option<&Path>,
+    items: &[crate::work_ledger::WorkLedgerItem],
+) -> BTreeSet<String> {
+    let Some(data_dir) = data_dir else {
+        return BTreeSet::new();
+    };
+    let mut sessions = BTreeSet::new();
+    for entry in items {
+        match &entry.item {
+            crate::work_ledger::WorkItemKind::DesktopTurn { session_id, .. }
+            | crate::work_ledger::WorkItemKind::SessionInbox { session_id, .. }
+            | crate::work_ledger::WorkItemKind::QueuedMessage { session_id, .. } => {
+                sessions.insert(session_id.as_str());
+            }
+            crate::work_ledger::WorkItemKind::InboxOutbox {
+                from_session_id, ..
+            } => {
+                if !from_session_id.is_empty() {
+                    sessions.insert(from_session_id.as_str());
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut committed = BTreeSet::new();
+    for sid in sessions {
+        committed.extend(committed_turn_ids_for_session(data_dir, sid));
+    }
+    committed
+}
+
+fn build_outbox_reply_message(
+    item: &crate::work_ledger::WorkLedgerItem,
+) -> Option<(crate::inbox::types::PendingInboxMessage, Option<PathBuf>)> {
+    let crate::work_ledger::WorkItemKind::InboxOutbox {
+        from_session_id,
+        to_session_id,
+        original_message_id,
+        reply_text,
+        from_label,
+        workspace,
+        session_event_json,
+        ..
+    } = &item.item
+    else {
+        return None;
+    };
+    let session_event = session_event_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+    let mut msg = crate::inbox::types::PendingInboxMessage::new_reply(
+        from_session_id.clone(),
+        from_label.clone().unwrap_or_default(),
+        to_session_id.clone(),
+        reply_text.clone().unwrap_or_default(),
+        original_message_id.clone(),
+    );
+    msg.session_event = session_event;
+    Some((msg, workspace.as_deref().map(PathBuf::from)))
+}
+
+/// Real Outbox redelivery state machine for `ResumeAction::DeliverOutboxOnly`.
+/// Never settles on transient failure; only marks `Delivered -> Settled` on
+/// confirmed delivery, or `Settled` when the target session is permanently gone.
+pub(crate) async fn deliver_outbox_with_sender<F, Fut>(
+    ledger: &crate::work_ledger::WorkLedger,
+    item: &crate::work_ledger::WorkLedgerItem,
+    continuation_id: String,
+    now_ms: i64,
+    sender: F,
+) -> bool
+where
+    F: FnOnce(crate::inbox::types::PendingInboxMessage, Option<PathBuf>) -> Fut,
+    Fut: std::future::Future<Output = crate::inbox::deliver::DeliverOutcome>,
+{
+    let Some((msg, workspace)) = build_outbox_reply_message(item) else {
+        // Non-outbox item whose model turn is already confirmed committed in V2
+        // transcript: never re-run the model; settle cleanly.
+        let _ = ledger.mark_settled(&item.id, now_ms);
+        return true;
+    };
+    let _ = ledger.begin_resume(&item.id, continuation_id, now_ms);
+    let outcome = sender(msg, workspace).await;
+    let settled_at = chrono::Utc::now().timestamp_millis();
+    match outcome {
+        crate::inbox::deliver::DeliverOutcome::Delivered { .. } => {
+            let _ = ledger.mark_delivered(&item.id, settled_at);
+            let _ = ledger.mark_settled(&item.id, settled_at);
+            true
+        }
+        crate::inbox::deliver::DeliverOutcome::SessionNotFound => {
+            let _ = ledger.mark_settled(&item.id, settled_at);
+            true
+        }
+        other => {
+            ulog_warn!(
+                "[network-resume] outbox redelivery failed for {}: {:?}; retaining in ledger",
+                item.id,
+                other
+            );
+            false
+        }
+    }
 }
 
 static RECORD_LOCK: Mutex<()> = Mutex::new(());
@@ -475,7 +669,8 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
 
     let goals = crate::session_goal::get_session_goal_manager();
     let scheduler = crate::task_scheduler::get_task_scheduler();
-    let committed_turns = BTreeSet::new();
+    let data_dir = crate::app_dirs::agenteam_data_dir();
+    let committed_turns = collect_committed_turns_for_items(data_dir.as_deref(), &active_items);
     let mut resumed_session_ids = Vec::new();
     let mut channel_notifications: Vec<(String, String)> = Vec::new();
 
@@ -485,8 +680,27 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
         match action {
             crate::work_ledger::ResumeAction::SkipSettled => continue,
             crate::work_ledger::ResumeAction::DeliverOutboxOnly => {
-                // Result already committed — never re-run the model.
-                let _ = ledger.mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
+                // Result already committed — never re-run the model. Perform real
+                // Outbox redelivery and only settle when delivery is confirmed or
+                // the target session is permanently gone.
+                let app_ref = &app;
+                let sidecars_ref = &sidecars;
+                let _ = deliver_outbox_with_sender(
+                    ledger,
+                    &item,
+                    continuation_id,
+                    now_ms,
+                    |msg, ws| async move {
+                        crate::inbox::deliver::deliver_existing_session_with_resume(
+                            app_ref,
+                            sidecars_ref,
+                            msg,
+                            ws,
+                        )
+                        .await
+                    },
+                )
+                .await;
             }
             crate::work_ledger::ResumeAction::ResumeGoal => {
                 if let crate::work_ledger::WorkItemKind::GoalRun { goal_id, .. } = &item.item {
@@ -511,29 +725,13 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                 } = &item.item
                 {
                     let _ = ledger.begin_resume(&item.id, continuation_id, now_ms);
-                    let result = match replay_mode {
-                        crate::task_scheduler::EgressReplay::RunNow => {
-                            scheduler.trigger_now(task_id).await.map(|_| ())
-                        }
-                        crate::task_scheduler::EgressReplay::Rerun => {
-                            match crate::task::get_task_store() {
-                                Some(store) => {
-                                    crate::task_application::TaskApplication::new(store, None)
-                                        .rerun_ordinary(task_id)
-                                        .await
-                                        .map(|_| ())
-                                        .map_err(|error| error.to_string())
-                                }
-                                None => Err("task store not initialized".to_string()),
-                            }
-                        }
-                    };
-                    match result {
-                        Ok(()) => {
+                    match scheduler.replay_egress_firing(task_id, replay_mode).await {
+                        Ok(executed) => {
                             ulog_info!(
-                                "[network-resume] task {} run again ({:?})",
+                                "[network-resume] task {} replay ({:?}, executed={})",
                                 task_id,
-                                replay_mode
+                                replay_mode,
+                                executed
                             );
                             let _ = ledger
                                 .mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
@@ -675,7 +873,12 @@ mod tests {
             sessions: BTreeMap::from([("s1".into(), "/w".into())]),
             notify: BTreeMap::from([("im".into(), "/w".into())]),
             goals: BTreeSet::from(["g1".into()]),
-            tasks: BTreeMap::from([("t1".into(), crate::task_scheduler::EgressReplay::RunNow)]),
+            tasks: BTreeMap::from([(
+                "t1".into(),
+                crate::task_scheduler::EgressReplay::RunNow {
+                    firing_id: "firing-t1-1".into(),
+                },
+            )]),
             ..Default::default()
         }
     }
@@ -781,5 +984,191 @@ mod tests {
             vec!["resumed-1".into(), "shared".into()],
         );
         assert_eq!(excluded, vec!["active-1", "resumed-1", "shared"]);
+    }
+
+    #[test]
+    fn committed_turn_ids_for_session_reads_v2_transcript_and_skips_model_rerun() {
+        use sha2::{Digest, Sha256};
+
+        let dir = tempfile::tempdir().unwrap();
+        let v2_dir = dir.path().join("sessions-v2");
+        std::fs::create_dir_all(&v2_dir).unwrap();
+        let session_id = "sess-v2-replay-check";
+        let header = serde_json::json!({
+            "kind": "session-transcript",
+            "version": 2,
+            "sessionId": session_id,
+            "generation": "gen-1",
+            "baseRevision": 0,
+            "baseline": false
+        });
+        let batch = serde_json::json!({
+            "id": "b-1",
+            "mode": "delta",
+            "fromRevision": 1,
+            "revision": 1,
+            "operations": [
+                {
+                    "op": "turn-update",
+                    "turn": {
+                        "id": "turn-done-1",
+                        "rootUserMessageId": "u-1",
+                        "startedAt": "2026-12-14T10:00:00Z",
+                        "status": "complete"
+                    }
+                },
+                {
+                    "op": "turn-update",
+                    "turn": {
+                        "id": "turn-open-2",
+                        "rootUserMessageId": "u-2",
+                        "startedAt": "2026-12-14T10:01:00Z",
+                        "status": "running"
+                    }
+                }
+            ]
+        });
+        let batch_body = serde_json::to_string(&batch).unwrap();
+        let checksum = format!("{:x}", Sha256::digest(batch_body.as_bytes()));
+        let content = format!(
+            "{}\n{{\"batch\":{},\"checksum\":\"{}\"}}\n",
+            serde_json::to_string(&header).unwrap(),
+            batch_body,
+            checksum
+        );
+        std::fs::write(v2_dir.join(format!("{session_id}.jsonl")), content).unwrap();
+
+        let committed = committed_turn_ids_for_session(dir.path(), session_id);
+        assert!(committed.contains("turn-done-1"));
+        assert!(!committed.contains("turn-open-2"));
+
+        let done_item = crate::work_ledger::WorkLedgerItem {
+            id: format!("session:{session_id}:done"),
+            origin: crate::work_ledger::WorkOrigin::Desktop,
+            item: crate::work_ledger::WorkItemKind::DesktopTurn {
+                session_id: session_id.to_string(),
+                workspace: "/ws".to_string(),
+                turn_id: Some("turn-done-1".to_string()),
+            },
+            state: crate::work_ledger::WorkItemState::Running,
+            created_at_ms: 1_000,
+            updated_at_ms: 1_000,
+        };
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&done_item, &committed),
+            crate::work_ledger::ResumeAction::DeliverOutboxOnly
+        );
+
+        let open_item = crate::work_ledger::WorkLedgerItem {
+            id: format!("session:{session_id}:open"),
+            origin: crate::work_ledger::WorkOrigin::Desktop,
+            item: crate::work_ledger::WorkItemKind::DesktopTurn {
+                session_id: session_id.to_string(),
+                workspace: "/ws".to_string(),
+                turn_id: Some("turn-open-2".to_string()),
+            },
+            state: crate::work_ledger::WorkItemState::Running,
+            created_at_ms: 1_000,
+            updated_at_ms: 1_000,
+        };
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&open_item, &committed),
+            crate::work_ledger::ResumeAction::ResumeModel
+        );
+    }
+
+    #[tokio::test]
+    async fn deliver_outbox_only_retains_on_failure_and_settles_on_delivered() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
+        let outbox_item = crate::work_ledger::WorkLedgerItem {
+            id: "outbox:req-1:rep-1".to_string(),
+            origin: crate::work_ledger::WorkOrigin::SessionInbox,
+            item: crate::work_ledger::WorkItemKind::InboxOutbox {
+                from_session_id: "worker-1".to_string(),
+                to_session_id: "caller-1".to_string(),
+                original_message_id: "req-1".to_string(),
+                turn_id: Some("turn-99".to_string()),
+                reply_text: Some("final report".to_string()),
+                from_label: Some("Worker".to_string()),
+                workspace: Some("/ws".to_string()),
+                session_event_json: None,
+            },
+            state: crate::work_ledger::WorkItemState::ResultCommitted {
+                turn_id: Some("turn-99".to_string()),
+            },
+            created_at_ms: 2_000,
+            updated_at_ms: 2_000,
+        };
+        ledger.record_item(outbox_item.clone()).unwrap();
+
+        // 1. Transient failure must retain the outbox item in ledger (never silent settle).
+        let ok1 = deliver_outbox_with_sender(
+            &ledger,
+            &outbox_item,
+            "cont-1".to_string(),
+            2_100,
+            |msg, _ws| async move {
+                assert_eq!(msg.to_session_id, "caller-1");
+                assert_eq!(msg.text, "final report");
+                assert_eq!(msg.in_reply_to.as_deref(), Some("req-1"));
+                crate::inbox::deliver::DeliverOutcome::DeliveryFailed {
+                    reason: "sidecar temporarily busy".to_string(),
+                }
+            },
+        )
+        .await;
+        assert!(!ok1);
+        let retained = ledger
+            .get("outbox:req-1:rep-1")
+            .expect("failed outbox redelivery must stay durable");
+        assert!(matches!(
+            retained.state,
+            crate::work_ledger::WorkItemState::Resuming { attempt_no: 1, .. }
+        ));
+
+        // 2. Confirmed delivery marks Delivered -> Settled and removes from active list.
+        let ok2 = deliver_outbox_with_sender(
+            &ledger,
+            &retained,
+            "cont-2".to_string(),
+            2_200,
+            |msg, _ws| async move {
+                crate::inbox::deliver::DeliverOutcome::Delivered {
+                    message_id: msg.message_id,
+                }
+            },
+        )
+        .await;
+        assert!(ok2);
+        assert!(ledger.get("outbox:req-1:rep-1").is_none());
+    }
+
+    #[test]
+    fn desktop_network_interrupted_writes_work_ledger_for_host_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger_dir = dir.path().join("ledger");
+        {
+            let ledger = crate::work_ledger::WorkLedger::open(ledger_dir.clone()).unwrap();
+            record_desktop_network_interrupted(
+                &ledger,
+                "sess-desktop-net",
+                "/ws/project",
+                Some("turn-net-7".to_string()),
+                5_000,
+            )
+            .unwrap();
+        }
+        // Simulate process restart and verify host coordinator sees the item.
+        let reopened = crate::work_ledger::WorkLedger::open(ledger_dir).unwrap();
+        let item = reopened
+            .get("session:sess-desktop-net")
+            .expect("desktop network interruption must survive restart");
+        assert_eq!(item.origin, crate::work_ledger::WorkOrigin::Desktop);
+        assert_eq!(item.turn_id(), Some("turn-net-7"));
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&item, &BTreeSet::new()),
+            crate::work_ledger::ResumeAction::ResumeModel
+        );
     }
 }

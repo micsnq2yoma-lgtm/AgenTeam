@@ -19,6 +19,7 @@ import { augmentedProcessEnv, resolveCommand, stripAnsi } from './env-utils';
 import { ensureDirSync } from '../utils/fs-utils';
 import { ensureShellPath } from '../utils/shell';
 import { killWithEscalation } from './utils/kill-with-escalation';
+import { reportExternalCliProcess } from '../session-engine/activity-reporter';
 import { withLogContext } from '../logger-context';
 
 /**
@@ -584,6 +585,10 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       detached: process.platform !== 'win32',
       windowsHide: true,
     });
+    if (proc.pid) {
+      reportExternalCliProcess(proc.pid, 'register');
+      void proc.exited.finally(() => reportExternalCliProcess(proc.pid, 'unregister'));
+    }
 
     const handle = new ClaudeCodeProcess(proc);
 

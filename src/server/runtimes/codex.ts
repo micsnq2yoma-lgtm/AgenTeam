@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { readCodexModels, resolveManagedCodexEffort } from './codex-models';
 import { tmpdir } from 'node:os';
 import { spawn, type Subprocess, type SubprocessStdin } from '../utils/subprocess';
+import { reportExternalCliProcess } from '../session-engine/activity-reporter';
 import { writeFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, statSync } from 'fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import type {
@@ -3914,6 +3915,10 @@ export class CodexRuntime implements AgentRuntime {
         detached: process.platform !== 'win32',
         windowsHide: true,
       });
+      if (proc.pid) {
+        reportExternalCliProcess(proc.pid, 'register');
+        void proc.exited.finally(() => reportExternalCliProcess(proc.pid, 'unregister'));
+      }
     } catch (error) {
       extensionMaterialization.cleanup();
       throw error;

@@ -11,6 +11,25 @@ type ActivityReport = 'running' | 'waiting_for_user' | 'idle' | SessionCompletio
 export interface SessionActivityPayload {
   activity: ActivityReport;
   turnOrigin?: ActiveTurnOriginKind;
+  turnId?: string;
+}
+
+/**
+ * Report a detached external CLI child process (`-cli_pgid` on POSIX) to Rust
+ * so ISS-021 1A egress retirement can directly SIGKILL the independent process
+ * group without leaving escaped children. Fire-and-forget; never blocks turns.
+ */
+export function reportExternalCliProcess(
+  pid: number | undefined,
+  action: 'register' | 'unregister',
+): void {
+  if (!pid || pid <= 0) return;
+  const token = activityToken;
+  if (!token) return;
+  void managementApi('/api/session/runtime-process', 'POST', { pid, action }, {
+    timeoutMs: 1_000,
+    sessionActivityToken: token,
+  }).catch(() => {});
 }
 
 let activityToken = process.env.AGENTEAM_SESSION_ACTIVITY_TOKEN;
@@ -120,6 +139,12 @@ function installActivityReporter(
     const body: Record<string, unknown> = turnOrigin
       ? { activity, turnOrigin }
       : { activity };
+    if (activity === 'complete' || activity === 'stopped' || activity === 'error') {
+      const terminalTurnId = getEngine().getSessionCompletionTerminal()?.turnId;
+      if (terminalTurnId) {
+        body.turnId = terminalTurnId;
+      }
+    }
     const result = await managementApi('/api/session/activity', 'POST', body, {
       timeoutMs: 1_000,
       sessionActivityToken: token,

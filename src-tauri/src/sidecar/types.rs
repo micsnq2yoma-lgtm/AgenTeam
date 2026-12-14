@@ -150,14 +150,71 @@ pub(crate) struct SessionGenerationDrain {
 pub(crate) struct SidecarRetirement {
     pub(crate) sessions: Vec<SessionSidecar>,
     pub(crate) globals: Vec<SidecarInstance>,
+    /// Independent POSIX process groups (`-cli_pgid`) spawned by external CLI
+    /// runtimes with `detached: true` under the retired sessions.
+    pub(crate) external_cli_pgids: Vec<i32>,
 }
 
 impl SidecarRetirement {
     pub(crate) fn finish(self) {
-        let Self { sessions, globals } = self;
+        let Self {
+            sessions,
+            globals,
+            external_cli_pgids,
+        } = self;
+        #[cfg(unix)]
+        for pgid in external_cli_pgids {
+            if let Err(error) = crate::process_cmd::kill_detached_process_group(pgid) {
+                ulog_warn!(
+                    "[sidecar] Failed to SIGKILL detached external CLI pgid {}: {}",
+                    pgid,
+                    error
+                );
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = external_cli_pgids;
         drop(sessions);
         drop(globals);
         remove_global_port_file();
+    }
+
+    /// ISS-021 1A egress retirement:
+    /// - Unix/macOS: directly SIGKILLs every registered detached external CLI
+    ///   process group (`-cli_pgid`) so detached children cannot escape.
+    /// - Windows: executes bounded `kill_and_wait()` verifying Job
+    ///   `active_process_count() == 0` (re-terminating + warning on timeout).
+    /// - Never touches Global Sidecar or removes the global port file.
+    pub(crate) fn finish_for_egress(self) {
+        let Self {
+            mut sessions,
+            globals,
+            external_cli_pgids,
+        } = self;
+        #[cfg(unix)]
+        for pgid in external_cli_pgids {
+            if let Err(error) = crate::process_cmd::kill_detached_process_group(pgid) {
+                ulog_warn!(
+                    "[sidecar] Egress retirement failed to SIGKILL detached CLI pgid {}: {}",
+                    pgid,
+                    error
+                );
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = external_cli_pgids;
+        for session in &mut sessions {
+            if let Err(error) = session.process.kill_and_wait() {
+                ulog_warn!(
+                    "[sidecar] Egress retirement bounded wait timed out for session {}: {}; forcing kill",
+                    session.session_id,
+                    error
+                );
+                let _ = session.process.kill();
+            }
+        }
+        drop(sessions);
+        drop(globals);
     }
 }
 
@@ -428,6 +485,54 @@ mod lifecycle_contract_tests {
         let retirement = manager.stop_all();
         assert!(!manager.is_live_process(GLOBAL_SIDECAR_ID, generation));
         retirement.finish();
+    }
+
+    #[tokio::test]
+    async fn retire_active_sessions_for_egress_drains_external_cli_pgids_only_for_targeted_sessions() {
+        let mut manager = SidecarManager::new();
+        insert_test_sidecar(&mut manager, "active-cli", SidecarState::Healthy);
+        insert_test_sidecar(&mut manager, "idle-cli", SidecarState::Healthy);
+
+        #[cfg(unix)]
+        let mut detached_child = {
+            use std::os::unix::process::CommandExt;
+            let mut cmd = std::process::Command::new("/bin/sleep");
+            cmd.arg("30");
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::setsid() == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            cmd.spawn().expect("spawn detached external CLI fixture")
+        };
+        #[cfg(unix)]
+        let active_pgid = detached_child.id() as i32;
+        #[cfg(not(unix))]
+        let active_pgid = 42424_i32;
+
+        manager.register_external_cli_pgid("active-cli", active_pgid);
+        manager.register_external_cli_pgid("idle-cli", 99991);
+
+        let retirement =
+            manager.retire_active_sessions_for_egress(&["active-cli".to_string()], "test-egress");
+        assert_eq!(retirement.sessions.len(), 1);
+        assert_eq!(retirement.external_cli_pgids, vec![active_pgid]);
+        assert!(
+            manager.external_cli_pgids.contains_key("idle-cli"),
+            "idle session external CLI pgids must remain untouched"
+        );
+        retirement.finish_for_egress();
+
+        #[cfg(unix)]
+        {
+            let status = detached_child
+                .wait()
+                .expect("reap SIGKILLed detached external CLI fixture");
+            assert!(!status.success());
+        }
     }
 
     #[test]

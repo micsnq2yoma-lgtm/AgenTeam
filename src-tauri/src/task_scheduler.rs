@@ -32,6 +32,9 @@ pub struct TaskSchedulerController {
     // A stopped worker no longer owns an execution row. Retain its exact queue
     // while a failed durable interruption is retried before restricted park.
     interrupted_by_egress: tokio::sync::Mutex<HashMap<String, (String, Option<i64>)>>,
+    /// Strict `(task_id, firing_id)` deduplication set for egress replay so the
+    /// same interrupted firing can never execute twice (ISS-021 P0-4).
+    replayed_egress_firings: tokio::sync::Mutex<std::collections::HashSet<(String, String)>>,
 }
 
 /// Outcome of parking interrupted tasks for egress restriction.
@@ -295,6 +298,7 @@ impl TaskSchedulerController {
             shutting_down: Arc::new(AtomicBool::new(false)),
             egress_parked: Arc::new(AtomicBool::new(false)),
             interrupted_by_egress: tokio::sync::Mutex::new(HashMap::new()),
+            replayed_egress_firings: tokio::sync::Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -610,6 +614,21 @@ impl TaskSchedulerController {
                 match settle_interrupted_firing(store, &id, &queue_id, scheduled_at, &control).await
                 {
                     Ok(Some(how)) => {
+                        if let Some(ledger) = crate::work_ledger::global_work_ledger() {
+                            let now_ms = chrono::Utc::now().timestamp_millis();
+                            let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
+                                id: format!("task:{}:{}", id, how.firing_id()),
+                                origin: crate::work_ledger::WorkOrigin::Automation,
+                                item: crate::work_ledger::WorkItemKind::TaskFiring {
+                                    task_id: id.clone(),
+                                    firing_id: how.firing_id().to_string(),
+                                    replay_mode: how.clone(),
+                                },
+                                state: crate::work_ledger::WorkItemState::Queued,
+                                created_at_ms: now_ms,
+                                updated_at_ms: now_ms,
+                            });
+                        }
                         outcome.settled.push((id.clone(), how));
                     }
                     Ok(None) => {}
@@ -651,6 +670,61 @@ impl TaskSchedulerController {
                         error
                     );
                 }
+            }
+        }
+    }
+
+    /// Strictly idempotent claim for replaying an egress-interrupted firing.
+    /// Returns `true` only on the first replay of `(task_id, firing_id)`.
+    pub async fn claim_egress_replay_once(&self, task_id: &str, firing_id: &str) -> bool {
+        if firing_id.is_empty() {
+            return true;
+        }
+        let mut replayed = self.replayed_egress_firings.lock().await;
+        replayed.insert((task_id.to_string(), firing_id.to_string()))
+    }
+
+    /// Release a claimed replay key when dispatch failed so a later retry can run.
+    async fn release_egress_replay_claim(&self, task_id: &str, firing_id: &str) {
+        if firing_id.is_empty() {
+            return;
+        }
+        let mut replayed = self.replayed_egress_firings.lock().await;
+        replayed.remove(&(task_id.to_string(), firing_id.to_string()));
+    }
+
+    /// Idempotently replay one egress-interrupted firing keyed by `(task_id, firing_id)`.
+    /// Returns `Ok(false)` when this exact firing was already replayed.
+    pub async fn replay_egress_firing(
+        &self,
+        task_id: &str,
+        replay: &EgressReplay,
+    ) -> Result<bool, String> {
+        let firing_id = replay.firing_id();
+        if !self.claim_egress_replay_once(task_id, firing_id).await {
+            ulog_info!(
+                "[task-scheduler] Skipping duplicate egress replay for task={} firing_id={}",
+                task_id,
+                firing_id
+            );
+            return Ok(false);
+        }
+        let result = match replay {
+            EgressReplay::RunNow { .. } => self.trigger_now(task_id).await.map(|_| ()),
+            EgressReplay::Rerun { .. } => match crate::task::get_task_store() {
+                Some(store) => crate::task_application::TaskApplication::new(store, None)
+                    .rerun_ordinary(task_id)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string()),
+                None => Err("task store not initialized".to_string()),
+            },
+        };
+        match result {
+            Ok(()) => Ok(true),
+            Err(error) => {
+                self.release_egress_replay_claim(task_id, firing_id).await;
+                Err(error)
             }
         }
     }
@@ -1466,6 +1540,25 @@ async fn claim_execution_if_open(
             detector: None,
         },
     );
+    if scheduled_at.is_some() {
+        if let Some(ledger) = crate::work_ledger::global_work_ledger() {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
+                id: format!("task:{task_id}:{queue_id}"),
+                origin: crate::work_ledger::WorkOrigin::Automation,
+                item: crate::work_ledger::WorkItemKind::TaskFiring {
+                    task_id: task_id.to_string(),
+                    firing_id: queue_id.clone(),
+                    replay_mode: EgressReplay::RunNow {
+                        firing_id: queue_id.clone(),
+                    },
+                },
+                state: crate::work_ledger::WorkItemState::Dispatched,
+                created_at_ms: now_ms,
+                updated_at_ms: now_ms,
+            });
+        }
+    }
     Ok(queue_id)
 }
 
@@ -1860,11 +1953,18 @@ async fn release_task_owner_after_attempt(
 
 async fn release_execution(executions: &ActiveExecutions, task_id: &str, queue_id: &str) {
     let mut active = executions.write().await;
-    if active
-        .get(task_id)
-        .is_some_and(|execution| execution.queue_id == queue_id)
-    {
-        active.remove(task_id);
+    if let Some(execution) = active.get(task_id) {
+        if execution.queue_id == queue_id {
+            let was_canceled = execution.canceled;
+            active.remove(task_id);
+            drop(active);
+            if !was_canceled {
+                if let Some(ledger) = crate::work_ledger::global_work_ledger() {
+                    let now_ms = chrono::Utc::now().timestamp_millis();
+                    let _ = ledger.mark_settled(&format!("task:{task_id}:{queue_id}"), now_ms);
+                }
+            }
+        }
     }
 }
 
@@ -3241,13 +3341,63 @@ async fn block_task_with_control_held(
 }
 
 /// How `network_resume` replays a firing a restricted-mode lock interrupted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Carries the real scheduler `firing_id` (`queue_id`) for strict idempotency
+/// across replays (ISS-021 P0-4).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
 pub enum EgressReplay {
     /// Recurring: run once now; the next regular slot stays on plan.
-    RunNow,
+    RunNow { firing_id: String },
     /// Once: re-dispatch from Blocked (a restart blocks a fired one-shot).
-    Rerun,
+    Rerun { firing_id: String },
+}
+
+impl EgressReplay {
+    pub fn firing_id(&self) -> &str {
+        match self {
+            Self::RunNow { firing_id } | Self::Rerun { firing_id } => firing_id.as_str(),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for EgressReplay {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum EgressReplayWire {
+            Legacy(String),
+            Tagged {
+                mode: String,
+                #[serde(default)]
+                firing_id: String,
+            },
+        }
+        match EgressReplayWire::deserialize(deserializer)? {
+            EgressReplayWire::Legacy(mode) => match mode.as_str() {
+                "run_now" => Ok(Self::RunNow {
+                    firing_id: String::new(),
+                }),
+                "rerun" => Ok(Self::Rerun {
+                    firing_id: String::new(),
+                }),
+                other => Err(serde::de::Error::unknown_variant(
+                    other,
+                    &["run_now", "rerun"],
+                )),
+            },
+            EgressReplayWire::Tagged { mode, firing_id } => match mode.as_str() {
+                "run_now" => Ok(Self::RunNow { firing_id }),
+                "rerun" => Ok(Self::Rerun { firing_id }),
+                other => Err(serde::de::Error::unknown_variant(
+                    other,
+                    &["run_now", "rerun"],
+                )),
+            },
+        }
+    }
 }
 
 /// Settle a firing a restricted-mode lock interrupted, so it runs again once
@@ -3290,7 +3440,9 @@ async fn settle_interrupted_firing(
             store
                 .record_scheduled_check_at_if_status(id, TaskStatus::Running, at)
                 .await?;
-            Ok((!command).then_some(EgressReplay::RunNow))
+            Ok((!command).then(|| EgressReplay::RunNow {
+                firing_id: queue_id.to_string(),
+            }))
         }
         TaskExecutionMode::Once => {
             block_task_with_control_held(
@@ -3300,7 +3452,9 @@ async fn settle_interrupted_firing(
                 control,
             )
             .await?;
-            Ok((!command).then_some(EgressReplay::Rerun))
+            Ok((!command).then(|| EgressReplay::Rerun {
+                firing_id: queue_id.to_string(),
+            }))
         }
         TaskExecutionMode::Scheduled | TaskExecutionMode::Loop => Ok(None),
     }
@@ -3722,13 +3876,17 @@ mod tests {
             (
                 TaskExecutionMode::Once,
                 Some(50),
-                Some(Rerun),
+                Some(Rerun {
+                    firing_id: "interrupted".to_string(),
+                }),
                 TaskStatus::Blocked,
             ),
             (
                 TaskExecutionMode::Recurring,
                 Some(50),
-                Some(RunNow),
+                Some(RunNow {
+                    firing_id: "interrupted".to_string(),
+                }),
                 TaskStatus::Running,
             ),
             // A manual run-now is not replayed.
@@ -3797,6 +3955,65 @@ mod tests {
         assert_eq!(scheduler.interrupted_by_egress.lock().await.get("scheduled"), Some(&(queue, Some(123))));
         assert!(claim_execution_if_open(&scheduler.executions, &scheduler.egress_parked, "fresh", None).await.is_err());
         assert!(!scheduler.shutting_down.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn egress_park_mixed_success_retains_settled_and_firing_id_is_idempotent() {
+        // 1. EgressReplay carries real firing_id and deserializes both tagged and legacy forms.
+        let tagged = EgressReplay::RunNow {
+            firing_id: "firing-abc-123".to_string(),
+        };
+        let encoded = serde_json::to_string(&tagged).unwrap();
+        let decoded: EgressReplay = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, tagged);
+        assert_eq!(decoded.firing_id(), "firing-abc-123");
+        let legacy: EgressReplay = serde_json::from_str("\"rerun\"").unwrap();
+        assert_eq!(
+            legacy,
+            EgressReplay::Rerun {
+                firing_id: String::new()
+            }
+        );
+
+        // 2. Strict (task_id, firing_id) replay idempotency: same firing_id never runs twice.
+        let scheduler = TaskSchedulerController::new();
+        assert!(scheduler.claim_egress_replay_once("task-a", "firing-1").await);
+        assert!(
+            !scheduler.claim_egress_replay_once("task-a", "firing-1").await,
+            "duplicate replay of same (task_id, firing_id) must be deduplicated"
+        );
+        assert!(
+            scheduler.claim_egress_replay_once("task-a", "firing-2").await,
+            "a distinct firing_id for the same task must be allowed"
+        );
+        scheduler.release_egress_replay_claim("task-a", "firing-2").await;
+        assert!(
+            scheduler.claim_egress_replay_once("task-a", "firing-2").await,
+            "released failed replay claim must be retryable"
+        );
+
+        // 3. Mixed-success outcome preserves Task A even when sibling Task B fails.
+        let mut task_a = matrix_task(TaskExecutionMode::Recurring);
+        task_a.last_scheduled_at = Some(10);
+        let (_dir, store) = store_with_task(&task_a);
+        let control_a = acquire_task_control(&task_a.id).await;
+        let settled_a =
+            settle_interrupted_firing(&store, &task_a.id, "real-firing-a", Some(50), &control_a)
+                .await
+                .unwrap()
+                .expect("Task A should settle with RunNow carrying real firing_id");
+        assert_eq!(
+            settled_a,
+            EgressReplay::RunNow {
+                firing_id: "real-firing-a".to_string()
+            }
+        );
+        let mut outcome = EgressParkOutcome::default();
+        outcome.settled.push((task_a.id.clone(), settled_a));
+        outcome.failures.push("task-b stop failed".to_string());
+        assert_eq!(outcome.settled.len(), 1);
+        assert_eq!(outcome.settled[0].1.firing_id(), "real-firing-a");
+        assert_eq!(outcome.failures.len(), 1);
     }
 
     #[tokio::test]

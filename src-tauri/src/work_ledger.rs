@@ -83,6 +83,14 @@ pub enum WorkItemKind {
         original_message_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_event_json: Option<String>,
     },
 }
 
@@ -311,6 +319,10 @@ impl WorkLedger {
         Ok(Some(updated))
     }
 
+    pub fn mark_dispatched(&self, id: &str, now_ms: i64) -> Result<bool, String> {
+        self.transition(id, WorkItemState::Dispatched, now_ms)
+    }
+
     pub fn mark_result_committed(
         &self,
         id: &str,
@@ -322,6 +334,38 @@ impl WorkLedger {
 
     pub fn mark_delivered(&self, id: &str, now_ms: i64) -> Result<bool, String> {
         self.transition(id, WorkItemState::Delivered, now_ms)
+    }
+
+    /// Settle all `SessionInbox` items already dispatched to `session_id` once
+    /// that target session commits a terminal turn.
+    pub fn settle_dispatched_inbox_for_session(&self, session_id: &str, now_ms: i64) -> usize {
+        let matching_ids: Vec<String> = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .items
+                .values()
+                .filter(|entry| {
+                    matches!(
+                        &entry.item,
+                        WorkItemKind::SessionInbox {
+                            session_id: target,
+                            ..
+                        } if target == session_id
+                    ) && matches!(
+                        entry.state,
+                        WorkItemState::Dispatched | WorkItemState::Running
+                    )
+                })
+                .map(|entry| entry.id.clone())
+                .collect()
+        };
+        let mut settled = 0;
+        for id in matching_ids {
+            if self.mark_settled(&id, now_ms).unwrap_or(false) {
+                settled += 1;
+            }
+        }
+        settled
     }
 
     pub fn mark_settled(&self, id: &str, now_ms: i64) -> Result<bool, String> {
@@ -487,8 +531,12 @@ impl WorkLedger {
         }
 
         for (task_id, replay_mode) in &work.tasks {
-            let firing_id = format!("{task_id}:{ts}");
-            let id = format!("task:{task_id}");
+            let firing_id = if replay_mode.firing_id().is_empty() {
+                format!("legacy:{task_id}")
+            } else {
+                replay_mode.firing_id().to_string()
+            };
+            let id = format!("task:{task_id}:{firing_id}");
             if self.get(&id).is_none() {
                 self.record_item(WorkLedgerItem {
                     id,
@@ -496,7 +544,7 @@ impl WorkLedger {
                     item: WorkItemKind::TaskFiring {
                         task_id: task_id.clone(),
                         firing_id,
-                        replay_mode: *replay_mode,
+                        replay_mode: replay_mode.clone(),
                     },
                     state: WorkItemState::Running,
                     created_at_ms: ts,
@@ -877,7 +925,12 @@ mod tests {
             sessions: BTreeMap::from([("s1".into(), "/ws".into())]),
             notify: BTreeMap::from([("im1".into(), "/ws".into())]),
             goals: BTreeSet::from(["g1".into()]),
-            tasks: BTreeMap::from([("t1".into(), crate::task_scheduler::EgressReplay::RunNow)]),
+            tasks: BTreeMap::from([(
+                "t1".into(),
+                crate::task_scheduler::EgressReplay::RunNow {
+                    firing_id: "firing-t1-1".into(),
+                },
+            )]),
         };
         crate::network_resume::save_at(&legacy_path, legacy).unwrap();
 
@@ -895,5 +948,145 @@ mod tests {
             .unwrap();
         assert_eq!(second, 0);
         assert_eq!(ledger.list_active(6_500).len(), 4);
+    }
+
+    #[test]
+    fn hard_crash_skipping_park_business_recovers_all_production_item_kinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger_dir = dir.path().join("ledger");
+        {
+            let ledger = WorkLedger::open(ledger_dir.clone()).unwrap();
+            // Record all 5 production classes on accept/dispatch without ever calling park_business.
+            ledger
+                .record_item(WorkLedgerItem {
+                    id: "session:s-live".to_string(),
+                    origin: WorkOrigin::Desktop,
+                    item: WorkItemKind::DesktopTurn {
+                        session_id: "s-live".to_string(),
+                        workspace: "/ws".to_string(),
+                        turn_id: Some("turn-live-1".to_string()),
+                    },
+                    state: WorkItemState::Running,
+                    created_at_ms: 10_000,
+                    updated_at_ms: 10_000,
+                })
+                .unwrap();
+            ledger
+                .record_item(WorkLedgerItem {
+                    id: "inbox:evt-1".to_string(),
+                    origin: WorkOrigin::SessionInbox,
+                    item: WorkItemKind::SessionInbox {
+                        session_id: "emp-2".to_string(),
+                        workspace: "/ws".to_string(),
+                        event_id: "evt-1".to_string(),
+                    },
+                    state: WorkItemState::Received,
+                    created_at_ms: 10_010,
+                    updated_at_ms: 10_010,
+                })
+                .unwrap();
+            ledger
+                .record_item(WorkLedgerItem {
+                    id: "task:t-cron:firing-real-42".to_string(),
+                    origin: WorkOrigin::Automation,
+                    item: WorkItemKind::TaskFiring {
+                        task_id: "t-cron".to_string(),
+                        firing_id: "firing-real-42".to_string(),
+                        replay_mode: crate::task_scheduler::EgressReplay::RunNow {
+                            firing_id: "firing-real-42".to_string(),
+                        },
+                    },
+                    state: WorkItemState::Dispatched,
+                    created_at_ms: 10_020,
+                    updated_at_ms: 10_020,
+                })
+                .unwrap();
+            ledger
+                .record_item(WorkLedgerItem {
+                    id: "goal:g-real".to_string(),
+                    origin: WorkOrigin::Automation,
+                    item: WorkItemKind::GoalRun {
+                        goal_id: "g-real".to_string(),
+                        control_revision: 7,
+                        pause_cause: "egress_restriction".to_string(),
+                    },
+                    state: WorkItemState::Running,
+                    created_at_ms: 10_030,
+                    updated_at_ms: 10_030,
+                })
+                .unwrap();
+            ledger
+                .record_item(WorkLedgerItem {
+                    id: "outbox:evt-1:rep-1".to_string(),
+                    origin: WorkOrigin::SessionInbox,
+                    item: WorkItemKind::InboxOutbox {
+                        from_session_id: "emp-2".to_string(),
+                        to_session_id: "lead-1".to_string(),
+                        original_message_id: "evt-1".to_string(),
+                        turn_id: Some("turn-emp-2".to_string()),
+                        reply_text: Some("done".to_string()),
+                        from_label: Some("Worker".to_string()),
+                        workspace: Some("/ws".to_string()),
+                        session_event_json: None,
+                    },
+                    state: WorkItemState::ResultCommitted {
+                        turn_id: Some("turn-emp-2".to_string()),
+                    },
+                    created_at_ms: 10_040,
+                    updated_at_ms: 10_040,
+                })
+                .unwrap();
+            // Simulate abrupt SIGKILL / power loss: drop without compacting.
+        }
+
+        let recovered = WorkLedger::open(ledger_dir).unwrap();
+        let active = recovered.list_active(11_000);
+        assert_eq!(active.len(), 5);
+
+        let goal = recovered.get("goal:g-real").unwrap();
+        match &goal.item {
+            WorkItemKind::GoalRun {
+                control_revision,
+                pause_cause,
+                ..
+            } => {
+                assert_eq!(*control_revision, 7);
+                assert_eq!(pause_cause, "egress_restriction");
+            }
+            other => panic!("unexpected goal item: {other:?}"),
+        }
+        let task = recovered.get("task:t-cron:firing-real-42").unwrap();
+        match &task.item {
+            WorkItemKind::TaskFiring {
+                firing_id,
+                replay_mode,
+                ..
+            } => {
+                assert_eq!(firing_id, "firing-real-42");
+                assert_eq!(replay_mode.firing_id(), "firing-real-42");
+            }
+            other => panic!("unexpected task item: {other:?}"),
+        }
+        let empty = BTreeSet::new();
+        assert_eq!(
+            decide_resume_action(&recovered.get("session:s-live").unwrap(), &empty),
+            ResumeAction::ResumeModel
+        );
+        assert_eq!(
+            decide_resume_action(&recovered.get("inbox:evt-1").unwrap(), &empty),
+            ResumeAction::ResumeModel
+        );
+        assert_eq!(
+            decide_resume_action(&task, &empty),
+            ResumeAction::ReplayTask
+        );
+        assert_eq!(
+            decide_resume_action(&goal, &empty),
+            ResumeAction::ResumeGoal
+        );
+        assert_eq!(
+            decide_resume_action(&recovered.get("outbox:evt-1:rep-1").unwrap(), &empty),
+            ResumeAction::DeliverOutboxOnly
+        );
     }
 }

@@ -168,7 +168,8 @@ impl ChildTree {
         #[cfg(unix)]
         let tree_exited = !unix_group_exists(-(_pid as i32));
         #[cfg(target_os = "windows")]
-        let tree_exited = root_exited && self.job.active_process_count().map(|n| n == 0).unwrap_or(true);
+        let tree_exited =
+            root_exited && self.job.active_process_count().map(|n| n == 0).unwrap_or(false);
         #[cfg(not(any(unix, target_os = "windows")))]
         let tree_exited = root_exited;
         Ok(root_exited && tree_exited)

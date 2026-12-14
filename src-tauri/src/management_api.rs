@@ -130,11 +130,43 @@ async fn require_egress_allowed(request: Request, next: Next) -> Response {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct QueuedMessageReport {
+    queue_id: String,
+    #[serde(default)]
+    runtime_queue: String,
+    #[serde(default)]
+    preview: String,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionActivityRequest {
     activity: crate::session_activity::ActivityReport,
     #[serde(default, rename = "turnOrigin")]
     turn_origin: Option<crate::session_activity::TurnOriginKind>,
+    #[serde(default, rename = "turnId")]
+    turn_id: Option<String>,
+    #[serde(default, rename = "queuedMessages")]
+    queued_messages: Vec<QueuedMessageReport>,
+}
+
+fn work_origin_from_turn_origin(
+    turn_origin: Option<crate::session_activity::TurnOriginKind>,
+) -> crate::work_ledger::WorkOrigin {
+    match turn_origin {
+        Some(crate::session_activity::TurnOriginKind::SessionInbox) => {
+            crate::work_ledger::WorkOrigin::SessionInbox
+        }
+        Some(
+            crate::session_activity::TurnOriginKind::ImPrivate
+            | crate::session_activity::TurnOriginKind::ImGroup,
+        ) => crate::work_ledger::WorkOrigin::Channel,
+        Some(crate::session_activity::TurnOriginKind::Automation) => {
+            crate::work_ledger::WorkOrigin::Automation
+        }
+        _ => crate::work_ledger::WorkOrigin::Desktop,
+    }
 }
 
 async fn session_activity_handler(
@@ -148,26 +180,130 @@ async fn session_activity_handler(
     let (Some(token), Some(manager)) = (token, get_sidecar_state()) else {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
     };
-    if manager.lock().is_ok_and(|mut manager| {
-        manager.report_session_activity_with_origin(&token, request.activity, request.turn_origin)
-    }) {
-        return (StatusCode::OK, Json(serde_json::json!({"ok": true})));
+    let resolved = manager.lock().ok().and_then(|mut manager| {
+        if !manager.report_session_activity_with_origin(
+            &token,
+            request.activity,
+            request.turn_origin,
+        ) {
+            return None;
+        }
+        let session_id = manager.session_for_activity_token(&token)?;
+        let workspace = manager
+            .session_owners_and_workspace(&session_id)
+            .map(|(_, ws)| ws.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Some((session_id, workspace))
+    });
+    let Some((session_id, workspace)) = resolved else {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
+    };
+
+    if let Some(ledger) = crate::work_ledger::global_work_ledger() {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let desktop_id = format!("session:{session_id}");
+        match request.activity {
+            crate::session_activity::ActivityReport::Running
+            | crate::session_activity::ActivityReport::WaitingForUser => {
+                let origin = work_origin_from_turn_origin(request.turn_origin);
+                let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
+                    id: desktop_id,
+                    origin,
+                    item: crate::work_ledger::WorkItemKind::DesktopTurn {
+                        session_id: session_id.clone(),
+                        workspace: workspace.clone(),
+                        turn_id: request.turn_id.clone(),
+                    },
+                    state: crate::work_ledger::WorkItemState::Running,
+                    created_at_ms: now_ms,
+                    updated_at_ms: now_ms,
+                });
+                for q in &request.queued_messages {
+                    let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
+                        id: format!("queue:{}:{}", session_id, q.queue_id),
+                        origin,
+                        item: crate::work_ledger::WorkItemKind::QueuedMessage {
+                            session_id: session_id.clone(),
+                            queue_id: q.queue_id.clone(),
+                            runtime_queue: q.runtime_queue.clone(),
+                            preview: q.preview.clone(),
+                        },
+                        state: crate::work_ledger::WorkItemState::Queued,
+                        created_at_ms: now_ms,
+                        updated_at_ms: now_ms,
+                    });
+                }
+            }
+            crate::session_activity::ActivityReport::Complete
+            | crate::session_activity::ActivityReport::Stopped => {
+                let _ = ledger.mark_result_committed(&desktop_id, request.turn_id.clone(), now_ms);
+                let _ = ledger.mark_settled(&desktop_id, now_ms);
+                let _ = ledger.settle_dispatched_inbox_for_session(&session_id, now_ms);
+            }
+            crate::session_activity::ActivityReport::Error
+            | crate::session_activity::ActivityReport::Idle => {}
+        }
     }
-    (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})))
+
+    (StatusCode::OK, Json(serde_json::json!({"ok": true})))
 }
 
-/// `network_resume` decides; Channel conversations get a notification here.
-async fn session_network_interrupted_handler(
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SessionRuntimeProcessRequest {
+    pid: u32,
+    action: String,
+}
+
+/// Register/unregister a detached external CLI child process (`-cli_pgid`)
+/// spawned by this SessionSidecar so ISS-021 1A egress retirement can SIGKILL
+/// the independent process group on Unix/macOS without leaks.
+async fn session_runtime_process_handler(
     headers: HeaderMap,
+    Json(request): Json<SessionRuntimeProcessRequest>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let (Some(session_id), Some(manager)) = (usage_reporter_session(&headers), get_sidecar_state())
     else {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
     };
+    let Ok(pgid) = i32::try_from(request.pid) else {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"ok": false})));
+    };
+    if let Ok(mut guard) = manager.lock() {
+        match request.action.as_str() {
+            "register" => guard.register_external_cli_pgid(&session_id, pgid),
+            "unregister" => guard.unregister_external_cli_pgid(&session_id, pgid),
+            _ => {
+                return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"ok": false})));
+            }
+        }
+    }
+    (StatusCode::OK, Json(serde_json::json!({"ok": true})))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionNetworkInterruptedRequest {
+    #[serde(default)]
+    turn_id: Option<String>,
+}
+
+/// `network_resume` decides: Desktop turns are recorded in `work_ledger` for
+/// unified host recovery; Channel conversations get a notification here.
+async fn session_network_interrupted_handler(
+    headers: HeaderMap,
+    body: Option<Json<SessionNetworkInterruptedRequest>>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let (Some(session_id), Some(manager)) = (usage_reporter_session(&headers), get_sidecar_state())
+    else {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
+    };
+    let turn_id = body.and_then(|Json(req)| req.turn_id);
     let kind = crate::network_resume::network_interrupted(
         crate::logger::get_app_handle(),
         manager,
         &session_id,
+        turn_id,
     );
     (
         StatusCode::OK,
@@ -535,6 +671,10 @@ fn build_management_router() -> Router {
         // Session Event watch registration (PRD 0.2.37)
         .route("/api/session/watch", post(session_watch_handler))
         .route("/api/session/activity", post(session_activity_handler))
+        .route(
+            "/api/session/runtime-process",
+            post(session_runtime_process_handler),
+        )
         .route("/api/session/sync-config", post(session_sync_config_handler))
         // A desktop turn ended with a network error: may the Sidecar wait for
         // the network and continue it? Identity from the activity credential.

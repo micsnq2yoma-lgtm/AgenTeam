@@ -513,6 +513,9 @@ pub struct SidecarManager {
     /// Capacity 64 mirrors `stop_events` — same burst envelope, same lag
     /// recovery story (subscribers reconcile against `live_sidecar_set()`).
     pub(super) terminal_events: tokio::sync::broadcast::Sender<(String, u64)>,
+    /// Detached external CLI process group IDs (`-cli_pgid` on POSIX) reported
+    /// by active SessionSidecars so egress retirement can SIGKILL them directly.
+    pub(super) external_cli_pgids: HashMap<String, std::collections::BTreeSet<i32>>,
 }
 
 impl SidecarManager {
@@ -541,6 +544,29 @@ impl SidecarManager {
             recovery_counter: AtomicU64::new(1),
             stop_events,
             terminal_events,
+            external_cli_pgids: HashMap::new(),
+        }
+    }
+
+    /// Record a detached external CLI child process group ID for `session_id`
+    /// so egress retirement can SIGKILL `-pgid` directly on Unix/macOS.
+    pub(crate) fn register_external_cli_pgid(&mut self, session_id: &str, pgid: i32) {
+        if pgid <= 0 {
+            return;
+        }
+        self.external_cli_pgids
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(pgid);
+    }
+
+    /// Remove a previously registered detached external CLI process group ID.
+    pub(crate) fn unregister_external_cli_pgid(&mut self, session_id: &str, pgid: i32) {
+        if let Some(set) = self.external_cli_pgids.get_mut(session_id) {
+            set.remove(&pgid);
+            if set.is_empty() {
+                self.external_cli_pgids.remove(session_id);
+            }
         }
     }
 
@@ -1249,7 +1275,11 @@ impl SidecarManager {
         reason: &str,
     ) -> SidecarRetirement {
         let mut retired = Vec::new();
+        let mut external_cli_pgids = Vec::new();
         for sid in session_ids {
+            if let Some(pgids) = self.external_cli_pgids.remove(sid) {
+                external_cli_pgids.extend(pgids);
+            }
             let generation = self.sidecar_generations.get(sid).copied().unwrap_or(0);
             let mut removed = false;
             if let Some(sidecar) = self.sidecars.remove(sid) {
@@ -1274,12 +1304,13 @@ impl SidecarManager {
                 );
             }
         }
-        if !retired.is_empty() {
+        if !retired.is_empty() && tokio::runtime::Handle::try_current().is_ok() {
             tauri::async_runtime::spawn(crate::cliproxy::reconcile_sidecar_deaths());
         }
         SidecarRetirement {
             sessions: retired,
             globals: Vec::new(),
+            external_cli_pgids,
         }
     }
 
@@ -1354,7 +1385,16 @@ impl SidecarManager {
             .collect::<Vec<_>>();
         self.sidecar_generations.clear();
         tauri::async_runtime::spawn(crate::cliproxy::reconcile_sidecar_deaths());
-        SidecarRetirement { sessions, globals }
+        let external_cli_pgids: Vec<i32> = self
+            .external_cli_pgids
+            .drain()
+            .flat_map(|(_, pgids)| pgids)
+            .collect();
+        SidecarRetirement {
+            sessions,
+            globals,
+            external_cli_pgids,
+        }
     }
 
     /// Verify that an already-ensured Tab owns the current Session generation

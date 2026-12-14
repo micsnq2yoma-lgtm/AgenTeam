@@ -209,7 +209,7 @@ async fn park_business_work(app: &tauri::AppHandle, generation: u64, reason: &st
             .lock()
             .map_err(|e| e.to_string())?
             .retire_active_sessions_for_egress(&active_ids, &reason_owned);
-        retirement.finish();
+        retirement.finish_for_egress();
         Ok::<(), String>(())
     });
 

@@ -20,6 +20,7 @@ import {
   type AntigravityChildSnapshot,
 } from "./antigravity-children";
 import { AntigravityChildTrace } from "./antigravity-child-trace";
+import { reportExternalCliProcess } from "../session-engine/activity-reporter";
 import { fingerprintSessionMcp } from "../session-core/mcp-sync-policy";
 import { resolveRemoteMcpTransportConfig } from "../session-core/mcp-template-resolution";
 import { buildMcpStdioLaunchConfig } from "../utils/mcp-command";
@@ -1599,6 +1600,10 @@ export class AntigravityRuntime implements AgentRuntime {
       stderr: "ignore",
       detached: process.platform !== "win32",
     });
+    if (child.pid) {
+      reportExternalCliProcess(child.pid, "register");
+      void child.exited.finally(() => reportExternalCliProcess(child.pid, "unregister"));
+    }
     const s = new AntigravitySession(
       child,
       emit,
