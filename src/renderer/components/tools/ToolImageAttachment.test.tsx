@@ -36,8 +36,7 @@ describe('ToolImageAttachment', () => {
     expect(shell).not.toHaveClass('block', 'max-w-sm');
 
     const image = screen.getByRole('img');
-    expect(image).toHaveClass('max-h-80', 'max-w-full', 'h-auto', 'object-contain');
-    expect(image).not.toHaveClass('w-auto');
+    expect(image).toHaveClass('max-h-80', 'max-w-full', 'h-auto', 'w-auto', 'object-contain');
 
     const stack = container.firstElementChild;
     expect(stack).toHaveClass('items-start', 'max-w-full');
@@ -82,5 +81,6 @@ describe('ToolImageAttachment', () => {
     render(<ToolImageAttachment attachment={attachment} />);
     const remounted = screen.getByRole('img');
     expect(remounted.style.aspectRatio).toBe('1200 / 600');
+    expect(remounted).toHaveClass('w-auto');
   });
 });

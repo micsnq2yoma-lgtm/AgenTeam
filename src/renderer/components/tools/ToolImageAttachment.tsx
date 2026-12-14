@@ -263,7 +263,7 @@ export default function ToolImageAttachment({ attachment }: Props) {
                 : undefined
             }
             onLoad={handleImageLoad}
-            className="block h-auto max-h-80 max-w-full object-contain"
+            className="block h-auto w-auto max-h-80 max-w-full object-contain"
           />
         </button>
         {attachment.caption ? (
