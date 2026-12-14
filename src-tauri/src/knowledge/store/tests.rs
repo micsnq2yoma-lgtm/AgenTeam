@@ -1670,7 +1670,7 @@ fn source_original_path_resolves_managed_and_linked_files_and_rejects_missing_or
         serde_json::from_str(&fs::read_to_string(&linked_json_path).unwrap()).unwrap();
     linked_json["linked"] = json!({
         "folderRoot": linked_root,
-        "relativePath": "report 报告.pdf",
+        "originalSha256": "a".repeat(64),
         "extension": "pdf"
     });
     fs::write(
