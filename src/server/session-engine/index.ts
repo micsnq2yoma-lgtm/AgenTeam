@@ -1,7 +1,16 @@
 import { getSessionEngine as getEngineForQuota } from './selector';
-import { setSubscriptionQuotaReader } from '../subscription-quota-refresh';
+import {
+  setSubscriptionQuotaCredentialRefresher,
+  setSubscriptionQuotaReader,
+} from '../subscription-quota-refresh';
 
 setSubscriptionQuotaReader(() => getEngineForQuota().readSubscriptionQuota());
+setSubscriptionQuotaCredentialRefresher(() => {
+  const engine = getEngineForQuota();
+  return engine.refreshSubscriptionQuotaCredentials
+    ? engine.refreshSubscriptionQuotaCredentials()
+    : Promise.resolve(false);
+});
 
 export {
   getAskUserQuestionResponseEngine,

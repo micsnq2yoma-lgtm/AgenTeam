@@ -73,6 +73,7 @@ import {
   waitForSessionIdle,
   hasBuiltinBackgroundWork,
   readBuiltinSubscriptionQuota,
+  refreshBuiltinSubscriptionCredentials,
 } from '../agent-session';
 import type { MessageWire, PermissionMode } from '../agent-session';
 import type { ProviderEnv } from '../provider-types';
@@ -484,6 +485,10 @@ export function createBuiltinSessionEngine(): SessionEngine {
 
     readSubscriptionQuota() {
       return readBuiltinSubscriptionQuota();
+    },
+
+    refreshSubscriptionQuotaCredentials() {
+      return refreshBuiltinSubscriptionCredentials();
     },
 
     async compactContext() {

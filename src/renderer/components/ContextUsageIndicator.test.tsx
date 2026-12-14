@@ -168,19 +168,33 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       readings: [quotaReading({ windowKey: 'five_hour', utilization: 59, status: 'allowed', windowMinutes: 300, observedAt: NOW - 16 * 60_000 })],
     });
 
-    it('reads the quota when the card opens, then every minute while it stays open', async () => {
+    it('reads the quota on mount/switch even while closed, on card open, and every minute while open', async () => {
       mocks.invoke.mockResolvedValue(claudeReadings());
       render(<ContextUsageIndicator quotaProvider="claude" />);
       const trigger = await screen.findByRole('button', { name: /Claude 5 小时额度/ });
-      expect(mocks.apiPost).not.toHaveBeenCalled();
+      // Mounting onto a Claude session triggers an immediate live read even with card closed.
+      expect(mocks.apiPost).toHaveBeenCalledTimes(1);
+      expect(mocks.apiPost).toHaveBeenCalledWith('/api/subscription-quota/refresh', undefined, expect.anything());
       fireEvent.mouseEnter(trigger);
       await screen.findByRole('region', { name: 'Claude' });
-      expect(mocks.apiPost).toHaveBeenCalledWith('/api/subscription-quota/refresh', undefined, expect.anything());
-      await act(async () => { vi.advanceTimersByTime(60_000); });
       expect(mocks.apiPost).toHaveBeenCalledTimes(2);
+      await act(async () => { vi.advanceTimersByTime(60_000); });
+      expect(mocks.apiPost).toHaveBeenCalledTimes(3);
     });
 
-    it('shows a spinner while reading and a hint when the live read failed', async () => {
+    it('triggers a live refresh when switching from non-subscription (null) back to claude while card stays closed', async () => {
+      mocks.invoke.mockResolvedValue(claudeReadings());
+      const { rerender } = render(<ContextUsageIndicator quotaProvider={null} />);
+      await screen.findByRole('button', { name: /上下文已使用 50%/ });
+      expect(mocks.apiPost).not.toHaveBeenCalled();
+
+      rerender(<ContextUsageIndicator quotaProvider="claude" />);
+      await screen.findByRole('button', { name: /Claude 5 小时额度/ });
+      expect(mocks.apiPost).toHaveBeenCalledTimes(1);
+      expect(mocks.apiPost).toHaveBeenCalledWith('/api/subscription-quota/refresh', undefined, expect.anything());
+    });
+
+    it('shows a spinner while reading, keeps last good snapshot on failure, and never shows usedUp', async () => {
       let resolve!: (value: unknown) => void;
       mocks.apiPost.mockImplementation(() => new Promise(r => { resolve = r; }));
       mocks.invoke.mockResolvedValue(claudeReadings());
@@ -190,6 +204,9 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       expect(container.ownerDocument.querySelector('[data-quota-refreshing]')).not.toBeNull();
       await act(async () => { resolve({ status: 'failed', refreshedAt: null }); });
       expect(await screen.findByRole('status')).toHaveTextContent(/实时读取失败 · \d+ 分钟前读取/);
+      // Existing 59% snapshot remains visible and is never wiped or misreported as usedUp.
+      expect(screen.getByText(/59%/)).toBeInTheDocument();
+      expect(screen.queryByText(/已用完/)).toBeNull();
       expect(container.ownerDocument.querySelector('[data-quota-refreshing]')).toBeNull();
     });
 

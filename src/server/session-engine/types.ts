@@ -431,6 +431,8 @@ export interface SessionEngine {
   compactContext(): Promise<CapabilityOperationResult>;
   /** Read the subscription quota now through the live runtime; null when it cannot answer. */
   readSubscriptionQuota(): Promise<import('../../shared/subscriptionQuota').SubscriptionQuotaReading[] | null>;
+  /** Optional silent credential refresh invoked once when a live quota read fails with 401. */
+  refreshSubscriptionQuotaCredentials?(): Promise<boolean | void>;
   retryMcpServer(serverId: string): Promise<import('../../shared/mcpFailure').McpRetryResult>;
   enqueueImMessage(request: ImMessageRequest): Promise<ImAdmissionResult>;
   cancelImRequest(requestId: string, reason?: string): Promise<ImCancelResult>;

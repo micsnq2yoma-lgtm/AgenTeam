@@ -493,6 +493,11 @@ export function createExternalSessionEngine(): SessionEngine {
       return readExternalSubscriptionQuota();
     },
 
+    async refreshSubscriptionQuotaCredentials() {
+      // External CLIs manage their own OAuth refresh internally; allow one retry.
+      return true;
+    },
+
     async enqueueImMessage(request: ImMessageRequest): Promise<ImAdmissionResult> {
       const sent = enqueueExternalSendForIm(
         request.message,

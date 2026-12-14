@@ -13044,9 +13044,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             // The SDK sends this only for claude.ai subscription logins; a
             // third-party provider env (DeepSeek, org gateway, API key, custom baseUrl)
             // never draws on the Claude plan.
-            if (isOfficialClaudeSubscriptionProviderEnv(configState.currentProviderEnv)) {
-              reportSubscriptionQuota([readingFromClaudeRateLimit(rli, 'claude-sdk', Date.now())]);
-            }
+            reportBuiltinRateLimitEvent(rli);
           }
         } else {
           // Compact summary for other types (assistant, user, system/session_state_changed, etc.)
@@ -15431,6 +15429,38 @@ async function* messageGenerator(
  * no live query or the Session is not on the Claude subscription login —
  * never starts a query just to read quota.
  */
+/**
+ * Report a builtin SDK `rate_limit_event` to the subscription quota store ONLY
+ * when the active providerEnv is an official Claude subscription login.
+ */
+export function reportBuiltinRateLimitEvent(
+  rateLimitInfo: unknown,
+  providerEnv = configState.currentProviderEnv,
+  report: (readings: readonly (SubscriptionQuotaReading | null)[]) => void = reportSubscriptionQuota,
+): boolean {
+  if (!isOfficialClaudeSubscriptionProviderEnv(providerEnv)) return false;
+  const reading = readingFromClaudeRateLimit(rateLimitInfo, 'claude-sdk', Date.now());
+  if (!reading) return false;
+  report([reading]);
+  return true;
+}
+
+/**
+ * Trigger a controlled, token-silent credential refresh on the live builtin SDK
+ * query when `get_usage` returns HTTP 401. Never reads or logs raw OAuth tokens.
+ */
+export async function refreshBuiltinSubscriptionCredentials(): Promise<boolean> {
+  if (!isOfficialClaudeSubscriptionProviderEnv(configState.currentProviderEnv)) return false;
+  const query = lifecycleState.query as unknown as {
+    accountInfo?: () => Promise<unknown>;
+  } | null;
+  if (!query) return false;
+  if (typeof query.accountInfo === 'function') {
+    await query.accountInfo();
+  }
+  return true;
+}
+
 export async function readBuiltinSubscriptionQuota(): Promise<SubscriptionQuotaReading[] | null> {
   if (!isOfficialClaudeSubscriptionProviderEnv(configState.currentProviderEnv)) return null;
   const query = lifecycleState.query as unknown as {
