@@ -21,8 +21,8 @@ import { accountActions } from '@/features/account/accountStore';
 import { LoginDialog } from '@/features/account/LoginDialog';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import { listenWithCleanup } from '@/utils/tauriListen';
-import type { UnifiedPluginView } from '../../../shared/unifiedPlugin';
-import { PluginSwitch } from './pluginVisuals';
+import type { PluginStatus, UnifiedPluginView } from '../../../shared/unifiedPlugin';
+import { PLUGIN_STATUS_DOT_CLASS, PluginSwitch } from './pluginVisuals';
 
 export interface OrgHubSkill extends HubSkill {
   teamId?: string | null;
@@ -41,6 +41,7 @@ export interface OrgPluginsSectionProps {
   installedPlugins?: UnifiedPluginView[];
   busyIds?: ReadonlySet<string>;
   onTogglePlugin?: (plugin: UnifiedPluginView, enabled: boolean) => void | Promise<void>;
+  onSelectPlugin?: (plugin: UnifiedPluginView) => void;
   onPluginCatalogChanged?: () => void;
   onOrgPluginCountChange?: (count: number | null) => void;
   onOrgSkillNamesChange?: (names: ReadonlySet<string>) => void;
@@ -179,6 +180,7 @@ export function OrgPluginsSection({
   installedPlugins = [],
   busyIds,
   onTogglePlugin,
+  onSelectPlugin,
   onPluginCatalogChanged,
   onOrgPluginCountChange,
   onOrgSkillNamesChange,
@@ -562,8 +564,8 @@ export function OrgPluginsSection({
             onClick={() => setSelectedTeamId('all')}
             className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
               selectedTeamId === 'all'
-                ? 'border-[var(--accent)] bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
-                : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
+                ? 'border-[var(--line-strong)] bg-[var(--paper-elevated)] font-semibold text-[var(--ink)] shadow-xs'
+                : 'border-transparent bg-transparent text-[var(--ink-muted)] hover:border-[var(--line)] hover:bg-[var(--paper-elevated)]/60 hover:text-[var(--ink)]'
             }`}
           >
             {t('plugins.hub.org.allOrgs')}
@@ -581,8 +583,8 @@ export function OrgPluginsSection({
                 onClick={() => setSelectedTeamId(team.id)}
                 className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                   active
-                    ? 'border-[var(--accent)] bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
-                    : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
+                    ? 'border-[var(--line-strong)] bg-[var(--paper-elevated)] font-semibold text-[var(--ink)] shadow-xs'
+                    : 'border-transparent bg-transparent text-[var(--ink-muted)] hover:border-[var(--line)] hover:bg-[var(--paper-elevated)]/60 hover:text-[var(--ink)]'
                 }`}
               >
                 {count > 0 ? `${team.name} · ${count}` : team.name}
@@ -679,7 +681,10 @@ export function OrgPluginsSection({
           {normalizedQuery ? t('plugins.hub.org.emptySearch') : t('plugins.hub.org.empty')}
         </div>
       ) : (
-        <div className="space-y-2.5" data-org-plugins-list>
+        <div
+          className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3"
+          data-org-plugins-list
+        >
           {visibleItems.map(({ skill, teamName }) => {
             const isInstalled =
               skill.status === 'installed' ||
@@ -688,10 +693,8 @@ export function OrgPluginsSection({
             const canUpdate = skill.status === 'updateAvailable';
             const canGet = skill.status === 'notInstalled' || skill.status === 'conflict';
             const localPlugin = localPluginBySkillName.get(skill.name);
-            const versionText = skill.installedVersion || skill.currentVersion;
-            const metaLine = [versionText ? `v${versionText}` : null, skill.description || null]
-              .filter(Boolean)
-              .join(' · ');
+            const isDisabled = Boolean(isInstalled && localPlugin && !localPlugin.enabled);
+            const canOpenDetail = Boolean(isInstalled && localPlugin && onSelectPlugin);
             const isInstallingThis = installingSkill === skill.name;
             const switchBusy = localPlugin ? Boolean(busyIds?.has(localPlugin.id)) : false;
             const title = getHubSkillTitle(skill);
@@ -699,74 +702,122 @@ export function OrgPluginsSection({
             const iconKey = safeIconUrl ? `${skill.name}::${safeIconUrl}` : '';
             const showIconImage = Boolean(safeIconUrl && !failedIconKeys.has(iconKey));
 
+            const errorMessage = skill.error ? formatSkillError(skill.error) : null;
+            const dotStatus: PluginStatus = errorMessage
+              ? 'error'
+              : canUpdate
+                ? 'needs_config'
+                : isInstalled
+                  ? localPlugin && !localPlugin.enabled
+                    ? 'disabled'
+                    : 'ready'
+                  : 'disabled';
+            const baseStatusLabel = errorMessage
+              ? errorMessage
+              : canUpdate
+                ? t('plugins.hub.hubSkill.updateAvailable')
+                : isInstalled
+                  ? localPlugin
+                    ? localPlugin.enabled
+                      ? t('plugins.hub.status.enabled')
+                      : t('plugins.hub.status.disabled')
+                    : t('plugins.hub.hubSkill.installed')
+                  : t('plugins.hub.status.notInstalled');
+            const showTeamSuffix =
+              !errorMessage && selectedTeamId === 'all' && teams.length > 1 && Boolean(teamName);
+            const statusText = showTeamSuffix ? `${baseStatusLabel} · ${teamName}` : baseStatusLabel;
+            const openDetail = () => {
+              if (localPlugin && onSelectPlugin) onSelectPlugin(localPlugin);
+            };
+
             return (
               <div
                 key={skill.name}
                 data-org-plugin-card={skill.name}
-                className="flex items-center gap-3.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-3.5 transition-shadow hover:shadow-sm"
+                title={skill.description || undefined}
+                role={canOpenDetail ? 'button' : undefined}
+                tabIndex={canOpenDetail ? 0 : undefined}
+                onClick={canOpenDetail ? openDetail : undefined}
+                onKeyDown={
+                  canOpenDetail
+                    ? (e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openDetail();
+                        }
+                      }
+                    : undefined
+                }
+                className={`group flex h-[68px] items-center justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-3.5 shadow-[0_1px_2px_rgba(28,22,18,0.03)] transition-all hover:border-[var(--line-strong)] hover:shadow-sm ${
+                  canOpenDetail ? 'cursor-pointer' : ''
+                } ${isDisabled ? 'opacity-70' : ''}`}
               >
-                {showIconImage && safeIconUrl ? (
-                  <div
-                    data-org-plugin-icon={skill.name}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--paper)] p-1.5"
-                  >
-                    <img
-                      src={safeIconUrl}
-                      alt={title}
-                      draggable={false}
-                      className="h-full w-full object-contain"
-                      onError={() => {
-                        setFailedIconKeys((prev) => {
-                          if (prev.has(iconKey)) return prev;
-                          const next = new Set(prev);
-                          next.add(iconKey);
-                          return next;
-                        });
-                      }}
-                    />
-                  </div>
-                ) : (
-                  <div
-                    aria-hidden="true"
-                    data-org-plugin-badge={skill.name}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-warm-subtle)] text-sm font-semibold text-[var(--accent)]"
-                  >
-                    {getBadgeChar(title)}
-                  </div>
-                )}
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  {showIconImage && safeIconUrl ? (
+                    <div
+                      data-org-plugin-icon={skill.name}
+                      className="flex h-[38px] w-[38px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-white p-1.5 ring-1 ring-black/8 dark:ring-white/10"
+                    >
+                      <img
+                        src={safeIconUrl}
+                        alt={title}
+                        draggable={false}
+                        className="h-full w-full object-contain"
+                        onError={() => {
+                          setFailedIconKeys((prev) => {
+                            if (prev.has(iconKey)) return prev;
+                            const next = new Set(prev);
+                            next.add(iconKey);
+                            return next;
+                          });
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      data-org-plugin-badge={skill.name}
+                      className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[10px] bg-[var(--accent-warm-subtle)] text-sm font-semibold text-[var(--accent)]"
+                    >
+                      {getBadgeChar(title)}
+                    </div>
+                  )}
 
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="min-w-0 flex-1">
                     <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{title}</h3>
-                    {teamName && (
-                      <span className="shrink-0 rounded-md bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
-                        {teamName}
-                      </span>
-                    )}
-                    {isInstalled && (
-                      <span className="shrink-0 rounded-md bg-[var(--success-bg)] px-2 py-0.5 text-xs font-medium text-[var(--success)]">
-                        {t('plugins.hub.org.installedBadge')}
-                      </span>
-                    )}
+                    <div
+                      className={`mt-0.5 flex items-center gap-1.5 text-xs ${
+                        errorMessage ? 'text-[var(--error)]' : 'text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      <span
+                        data-org-plugin-status-dot={dotStatus}
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[dotStatus]}`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{statusText}</span>
+                    </div>
                   </div>
-                  {metaLine && (
-                    <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">{metaLine}</p>
-                  )}
-                  {skill.error && (
-                    <p className="mt-0.5 text-xs text-[var(--error)]">{formatSkillError(skill.error)}</p>
-                  )}
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div
+                  className="flex shrink-0 items-center gap-2"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
                   {canGet && (
                     <button
                       type="button"
                       disabled={installingSkill !== null || skillsState?.trustedKeys === false}
                       aria-label={t('plugins.hub.org.getNamed', { name: title })}
-                      onClick={() => void handleInstallOrUpdate(skill.name)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-warm-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleInstallOrUpdate(skill.name);
+                      }}
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-warm-subtle)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {isInstallingThis && <LoaderIcon className="h-3.5 w-3.5 animate-spin" />}
+                      {isInstallingThis && <LoaderIcon className="h-3 w-3 animate-spin" />}
                       <span>
                         {isInstallingThis ? t('plugins.hub.org.installing') : t('plugins.hub.org.getButton')}
                       </span>
@@ -777,10 +828,13 @@ export function OrgPluginsSection({
                       type="button"
                       disabled={installingSkill !== null || skillsState?.trustedKeys === false}
                       aria-label={t('plugins.hub.org.updateNamed', { name: title })}
-                      onClick={() => void handleInstallOrUpdate(skill.name)}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)] disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleInstallOrUpdate(skill.name);
+                      }}
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {isInstallingThis && <LoaderIcon className="h-3.5 w-3.5 animate-spin" />}
+                      {isInstallingThis && <LoaderIcon className="h-3 w-3 animate-spin" />}
                       <span>
                         {isInstallingThis
                           ? t('plugins.hub.org.installing')
