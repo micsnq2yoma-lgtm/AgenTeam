@@ -42,10 +42,15 @@ import { useTranslation } from 'react-i18next';
 
 import { track } from '@/analytics';
 import brandMark from '@/assets/brand/agenteam-mark.svg';
-import { getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
+import ministerHeadMark from '@/assets/brand/minister-head.png';
+import { createSession, getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
 import { resolveContinuationTail } from '../../../shared/sessionContinuation';
-import type { EmployeeRecord } from '@/config/services/employeeService';
+import { createEmployee, type EmployeeRecord } from '@/config/services/employeeService';
 import { SidebarBrandElectric } from './SidebarBrandElectric';
+import {
+  CreateTeamMemberModal,
+  type CreateTeamMemberSubmitPayload,
+} from './CreateTeamMemberModal';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 import { APP_SHELL_POPOVER_CHROME } from '@/components/global-sidebar/appShellPopoverChrome';
@@ -128,7 +133,7 @@ import {
   pruneRemovedWorkspaceKeys,
   resolveGlobalSidebarMode,
   saveGlobalSidebarPreference,
-  resolveExpandedWorkspaceKeys,
+  resolveExpandedTeamCardKeys,
   type GlobalSidebarPreferenceV1,
 } from '@/utils/globalSidebarPreference';
 import { collectArchivedEmployeeSessionIds, isSessionVisible } from '@/utils/sessionVisibility';
@@ -631,13 +636,15 @@ export default memo(function GlobalSidebar({
   const [agentWorkspacePath, setAgentWorkspacePath] = useState<string | null>(null);
   const [pendingDeleteSession, setPendingDeleteSession] = useState<SessionMetadata | null>(null);
   const [statsSession, setStatsSession] = useState<SessionMetadata | null>(null);
+  const [createMemberProject, setCreateMemberProject] = useState<Project | null>(null);
   const pinInFlightRef = useRef(new Set<string>());
   const archiveInFlightRef = useRef(new Set<string>());
   const childLayerOpen = newAgentPanelOpen
     || projectToRemove !== null
     || agentWorkspacePath !== null
     || pendingDeleteSession !== null
-    || statsSession !== null;
+    || statsSession !== null
+    || createMemberProject !== null;
   const childLayerOpenRef = useRef(childLayerOpen);
   childLayerOpenRef.current = childLayerOpen;
   const previousChildLayerOpenRef = useRef(childLayerOpen);
@@ -677,17 +684,15 @@ export default memo(function GlobalSidebar({
       .sort((a, b) => (Date.parse(b.archivedAt ?? '') || 0) - (Date.parse(a.archivedAt ?? '') || 0)),
     [sortedProjects],
   );
-  const expandedWorkspaceKeys = useMemo(
-    () => resolveExpandedWorkspaceKeys(preference, activeProjects.map((project) => project.path)),
-    [activeProjects, preference],
+  const activeWorkspacePaths = useMemo(
+    () => activeProjects.map((project) => project.path),
+    [activeProjects],
   );
-  const expandedWorkspacePaths = useMemo(() => {
-    const expandedKeys = new Set(expandedWorkspaceKeys);
-    return activeProjects
-      .filter((project) => expandedKeys.has(normalizeWorkspacePathIdentity(project.path)))
-      .map((project) => project.path);
-  }, [activeProjects, expandedWorkspaceKeys]);
-  const taskCenterData = useGlobalSidebarTaskCenterData(expandedWorkspacePaths, searchOpen);
+  const expandedWorkspaceKeys = useMemo(
+    () => resolveExpandedTeamCardKeys(preference, activeWorkspacePaths),
+    [activeWorkspacePaths, preference],
+  );
+  const taskCenterData = useGlobalSidebarTaskCenterData(activeWorkspacePaths, searchOpen);
   const activity = useSessionActivity();
   const needsActivityWorkspaceMetadata = useMemo(() => {
     const known = new Set(taskCenterData.sessions.map((session) => session.id));
@@ -908,10 +913,10 @@ export default memo(function GlobalSidebar({
   const handleToggleWorkspace = useCallback((project: Project) => {
     const key = normalizeWorkspacePathIdentity(project.path);
     updatePreference((current) => {
-      const keys = new Set(current.collapsedWorkspaceKeys);
+      const keys = new Set(current.expandedTeamCardKeys ?? []);
       if (keys.has(key)) keys.delete(key);
       else keys.add(key);
-      return { ...current, collapsedWorkspaceKeys: [...keys] };
+      return { ...current, expandedTeamCardKeys: [...keys] };
     });
   }, [updatePreference]);
 
@@ -1155,6 +1160,46 @@ export default memo(function GlobalSidebar({
   }, [closeFlyout, onOpenSession, touchProject]);
 
 
+  const handleRequestCreateMember = useCallback((project: Project, origin?: HTMLElement | null) => {
+    rememberChildLayerOrigin(origin);
+    setCreateMemberProject(project);
+  }, [rememberChildLayerOrigin]);
+
+  const handleCreateTeamMemberSubmit = useCallback(async (payload: CreateTeamMemberSubmitPayload) => {
+    const project = createMemberProject;
+    if (!project) return;
+    const teamAgentId = project.agentId ?? project.id;
+    const createdSession = await createSession(project.path, payload.defaultTarget?.runtime, {
+      providerId: payload.defaultTarget?.providerId,
+      model: payload.defaultTarget?.model,
+      permissionMode: payload.permissionMode,
+      seedMaxPermission: payload.seedMaxPermission,
+    });
+    const renamed = await updateSession(createdSession.id, { title: payload.name }).catch(() => null);
+    const sessionForMember: SessionMetadata = {
+      ...(renamed ?? createdSession),
+      title: payload.name,
+    };
+    await createEmployee({
+      teamAgentId,
+      name: payload.name,
+      roleTitle: payload.roleTitle,
+      defaultTarget: payload.defaultTarget,
+      permissionMode: payload.permissionMode,
+      activeSessionId: sessionForMember.id,
+    });
+    taskCenterData.actions.applySessionMetadata(sessionForMember);
+    taskCenterData.actions.refreshSessions();
+    const workspaceKey = normalizeWorkspacePathIdentity(project.path);
+    updatePreference((current) => {
+      const keys = new Set(current.expandedTeamCardKeys ?? []);
+      keys.add(workspaceKey);
+      return { ...current, expandedTeamCardKeys: [...keys] };
+    });
+    setCreateMemberProject(null);
+    await handleOpenSession(sessionForMember, project);
+  }, [createMemberProject, handleOpenSession, taskCenterData.actions, updatePreference]);
+
   const handleNewAgentCreated = useCallback((project: Project, meta?: NewAgentCreatedMeta) => {
     setRecentlyCreatedWorkspaceKey(normalizeWorkspacePathIdentity(project.path));
     if (meta?.leadSession) {
@@ -1320,6 +1365,7 @@ export default memo(function GlobalSidebar({
       onCreateAgent={handleOpenNewAgentPanel}
       recentlyCreatedWorkspaceKey={recentlyCreatedWorkspaceKey}
       onOpenWorkspace={handleNewTaskInWorkspace}
+      onCreateMember={handleRequestCreateMember}
       onOpenSession={handleOpenSession}
       onTogglePin={handleTogglePin}
       onAgentSettings={(project, origin) => {
@@ -1819,6 +1865,18 @@ export default memo(function GlobalSidebar({
         </Suspense>
       )}
 
+      {createMemberProject && (
+        <CreateTeamMemberModal
+          open
+          teamName={resolveTeamDisplayName({ project: createMemberProject })}
+          onClose={() => {
+            setCreateMemberProject(null);
+            restoreChildLayerFocus();
+          }}
+          onSubmit={handleCreateTeamMemberSubmit}
+        />
+      )}
+
       {searchOpen && (
         <HistorySearchOverlayFrame onClose={handleSearchClose}>
           <Suspense fallback={<HistorySearchOverlayFallback onClose={handleSearchClose} />}>
@@ -1870,6 +1928,7 @@ interface WorkspaceTreeProps {
   onCreateAgent: (origin?: HTMLElement | null) => void;
   recentlyCreatedWorkspaceKey: string | null;
   onOpenWorkspace: (project: Project) => void;
+  onCreateMember: (project: Project, origin?: HTMLElement | null) => void;
   onOpenSession: (session: SessionMetadata, project: Project) => void;
   onTogglePin: (project: Project) => void;
   onAgentSettings: (project: Project, origin?: HTMLElement | null) => void;
@@ -1955,22 +2014,24 @@ function WorkspaceSessionBranch({
         }`}
       >
         {rendered && (
-          leaderContent ? (
-            <>
-              <div className="ml-2 space-y-1 pt-0.5" data-global-sidebar-leader-section>
-                {leaderContent}
-              </div>
-              {hasTreeContent && (
-                <div className="ml-6 mt-[5px] border-l border-[var(--line-subtle)] pl-1.5" data-global-sidebar-member-tree>
-                  {children}
+          <div className="global-sidebar-team-sublist" data-global-sidebar-team-sublist>
+            {leaderContent ? (
+              <>
+                <div className="space-y-0.5" data-global-sidebar-leader-section>
+                  {leaderContent}
                 </div>
-              )}
-            </>
-          ) : (
-            <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
-              {children}
-            </div>
-          )
+                {hasTreeContent && (
+                  <div className="mt-1 border-t border-[var(--line-subtle)] pt-1" data-global-sidebar-member-tree>
+                    {children}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div>
+                {children}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -2014,6 +2075,7 @@ function WorkspaceTree({
   onCreateAgent,
   recentlyCreatedWorkspaceKey,
   onOpenWorkspace,
+  onCreateMember,
   onOpenSession,
   onTogglePin,
   onAgentSettings,
@@ -2075,14 +2137,15 @@ function WorkspaceTree({
     for (const session of taskCenterData.sessions) {
       workspaceBySession.set(session.id, session.agentDir);
     }
-    const summary = new Map<string, { running: boolean; waiting: number }>();
+    const summary = new Map<string, { running: boolean; waiting: number; completed: boolean }>();
     for (const [id, status] of activity) {
       const workspace = workspaceBySession.get(id);
-      if (!workspace || (status !== 'running' && status !== 'waiting_for_user')) continue;
+      if (!workspace || (status !== 'running' && status !== 'waiting_for_user' && status !== 'completed')) continue;
       const key = normalizeWorkspacePathIdentity(workspace);
-      const current = summary.get(key) ?? { running: false, waiting: 0 };
+      const current = summary.get(key) ?? { running: false, waiting: 0, completed: false };
       if (status === 'waiting_for_user') current.waiting += 1;
-      else current.running = true;
+      else if (status === 'running') current.running = true;
+      else if (status === 'completed') current.completed = true;
       summary.set(key, current);
     }
     return summary;
@@ -2321,9 +2384,34 @@ function WorkspaceTree({
                   />
                 );
               };
+              const teamActivity = activityByWorkspace.get(key);
+              const primarySession = leaderSessions[0] ?? recent[0] ?? earlier[0];
+              const runningSession = sessions.find((session) => activity.get(session.id) === 'running');
+              const runningMemberName = runningSession
+                ? (employeesByActiveSessionId.get(runningSession.id)?.name
+                  || getSessionDisplayText(runningSession)
+                  || t('globalSidebar.untitledSession'))
+                : null;
+              const summaryLead = runningMemberName ? `${runningMemberName} 运行中…` : null;
+              const summaryText = (runningSession?.lastMessagePreview
+                ?? primarySession?.lastMessagePreview
+                ?? '').trim() || (runningMemberName ? '' : '点击开始与项目负责人对话');
+              const latestActiveAt = sessions.reduce<string | null>((latest, session) => {
+                if (!session.lastActiveAt) return latest;
+                if (!latest) return session.lastActiveAt;
+                return Date.parse(session.lastActiveAt) > Date.parse(latest) ? session.lastActiveAt : latest;
+              }, null);
+              const handleOpenTeamCard = () => {
+                if (primarySession) {
+                  onOpenSession(primarySession, project);
+                } else {
+                  onOpenWorkspace(project);
+                }
+              };
               return (
                 <div
                   key={project.id}
+                  className="mb-1"
                   ref={(node) => {
                     if (node) workspaceRefs.current.set(key, node);
                     else workspaceRefs.current.delete(key);
@@ -2332,13 +2420,19 @@ function WorkspaceTree({
                   <WorkspaceRow
                     project={project}
                     expanded={expandedSet.has(key)}
-                    active={isActiveWorkspaceContext && !activeSessionId}
-                    isGenerating={activityByWorkspace.get(key)?.running ?? false}
-                    waitingCount={activityByWorkspace.get(key)?.waiting ?? 0}
+                    active={isActiveWorkspaceContext}
+                    isGenerating={teamActivity?.running ?? false}
+                    waitingCount={teamActivity?.waiting ?? 0}
+                    hasCompleted={teamActivity?.completed ?? false}
+                    memberCount={sessions.length}
+                    summaryLead={summaryLead}
+                    summaryText={summaryText}
+                    latestActiveAt={latestActiveAt}
                     recentlyCreated={recentlyCreatedWorkspaceKey === key}
                     actionTipPosition={index === 0 ? 'bottom' : 'top'}
+                    onOpenCard={handleOpenTeamCard}
                     onToggle={() => onToggleWorkspace(project)}
-                    onOpenWorkspace={() => onOpenWorkspace(project)}
+                    onCreateMember={(origin) => onCreateMember(project, origin)}
                     onTogglePin={() => onTogglePin(project)}
                     onAgentSettings={(origin) => onAgentSettings(project, origin)}
                     onArchive={() => onArchive(project)}
@@ -2494,16 +2588,31 @@ function WorkspaceTree({
   );
 }
 
+function getTeamMorandiToneIndex(teamKey: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < teamKey.length; i += 1) {
+    hash ^= teamKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % 6;
+}
+
 interface WorkspaceRowProps {
   project: Project;
   expanded: boolean;
   active: boolean;
   isGenerating: boolean;
   waitingCount: number;
+  hasCompleted: boolean;
+  memberCount: number;
+  summaryLead: string | null;
+  summaryText: string;
+  latestActiveAt: string | null;
   recentlyCreated: boolean;
   actionTipPosition: 'top' | 'bottom';
+  onOpenCard: () => void;
   onToggle: () => void;
-  onOpenWorkspace: () => void;
+  onCreateMember: (origin?: HTMLElement | null) => void;
   onTogglePin: () => void;
   onAgentSettings: (origin?: HTMLElement | null) => void;
   onArchive: () => void;
@@ -2518,10 +2627,16 @@ function WorkspaceRow({
   active,
   isGenerating,
   waitingCount,
+  hasCompleted,
+  memberCount,
+  summaryLead,
+  summaryText,
+  latestActiveAt,
   recentlyCreated,
   actionTipPosition,
+  onOpenCard,
   onToggle,
-  onOpenWorkspace,
+  onCreateMember,
   onTogglePin,
   onAgentSettings,
   onArchive,
@@ -2529,11 +2644,15 @@ function WorkspaceRow({
   onRemove,
   onMenuOpenChange,
 }: WorkspaceRowProps) {
-  const { t } = useTranslation('app');
+  const { t, i18n } = useTranslation('app');
   const { t: tLauncher } = useTranslation('launcher');
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLButtonElement | null>(null);
+  const addMemberRef = useRef<HTMLButtonElement | null>(null);
   const displayName = resolveTeamDisplayName({ project });
+  const locale = isSupportedLocale(i18n.language) ? i18n.language : 'zh-CN';
+  const morandiIndex = getTeamMorandiToneIndex(project.agentId ?? project.id ?? project.path);
+  const formattedTime = latestActiveAt ? formatTime(latestActiveAt, new Date(), locale) : '';
 
   const setMenu = useCallback((open: boolean) => {
     setMenuOpen(open);
@@ -2546,10 +2665,13 @@ function WorkspaceRow({
       role="treeitem"
       aria-expanded={expanded}
       aria-current={active ? 'page' : undefined}
-      className="global-sidebar-row global-sidebar-resource-row group/workspace relative flex h-8 select-none items-center transition-colors"
+      className={`global-sidebar-team-card global-sidebar-row global-sidebar-resource-row group/workspace relative flex select-none items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors ${
+        active ? 'is-active' : ''
+      }`}
       data-menu-open={menuOpen || undefined}
       data-recently-created={recentlyCreated || undefined}
       data-global-sidebar-workspace-row
+      onClick={onOpenCard}
       onMouseDown={(event) => {
         if (event.button === 2) {
           event.preventDefault();
@@ -2561,68 +2683,161 @@ function WorkspaceRow({
         setMenu(true);
       }}
     >
-      <button
-        type="button"
-        onClick={onToggle}
-        className="group/disclosure flex h-full min-w-0 flex-1 items-center gap-3 pl-4 pr-2 text-left text-sm text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
-      >
-        <SidebarDisclosureSlot expanded={expanded} group="workspace">
-          <WorkspaceIcon icon={project.icon} size={16} />
-        </SidebarDisclosureSlot>
-        <span
-          className="global-sidebar-label min-w-0 flex-1 truncate font-semibold"
-          data-global-sidebar-workspace-title
+      <div className="global-sidebar-team-avatar-wrap relative h-[38px] w-[38px] shrink-0">
+        <div
+          className="global-sidebar-team-avatar-circle relative h-[38px] w-[38px] overflow-hidden rounded-full"
+          style={{ backgroundColor: `var(--team-card-morandi-${morandiIndex})` }}
+          data-team-avatar-tone={morandiIndex}
         >
-          {displayName}
-        </span>
+          <img
+            src={ministerHeadMark}
+            alt=""
+            aria-hidden="true"
+            className="global-sidebar-team-avatar-img pointer-events-none"
+          />
+        </div>
         <span
-          className="flex h-full w-8 shrink-0 items-center justify-center"
+          className="global-sidebar-team-activity-slot"
           data-global-sidebar-workspace-activity
         >
-          {!expanded && (waitingCount > 0 ? (
+          {isGenerating ? (
+            <span
+              className="global-sidebar-team-status-dot is-running"
+              data-team-card-status="running"
+              aria-hidden="true"
+            />
+          ) : waitingCount > 0 ? (
             <span
               role="img"
               aria-label={t('globalSidebar.activity.waitingWorkspace', { count: waitingCount })}
               title={t('globalSidebar.activity.waitingWorkspace', { count: waitingCount })}
-              className="flex items-center gap-1 text-xs font-medium text-[var(--ink)]"
-            >
-              <WaitingActivityDot />
-              <span aria-hidden="true">{waitingCount}</span>
-            </span>
-          ) : <TabActivityIndicator isGenerating={isGenerating} />)}
+              className="global-sidebar-team-status-dot is-waiting"
+              data-team-card-status="waiting"
+            />
+          ) : hasCompleted ? (
+            <span
+              className="global-sidebar-team-status-dot is-done"
+              data-team-card-status="done"
+              aria-hidden="true"
+            />
+          ) : null}
         </span>
-      </button>
-      {/* Overlay the hover actions instead of reserving row width. The opaque
-          end of the Theme-aware gradient hides any title underneath; its
-          transparent lead-in avoids a hard vertical seam. The scroll owner
-          supplies 8px, and the local right padding keeps controls outside
-          Fluent's 16px overlay hit region. */}
-      <div
-        className={`global-sidebar-workspace-actions pointer-events-none absolute inset-y-0 right-0 flex items-center gap-1 pl-6 transition-opacity ${menuOpen ? 'opacity-100' : 'opacity-0 group-hover/workspace:opacity-100 group-focus-within/workspace:opacity-100'}`}
-        data-global-sidebar-workspace-actions
-      >
-        <Tip label={tLauncher('workspaceCard.more')} position={actionTipPosition} align="end" disabled={menuOpen}>
-          <button
-            ref={menuRef}
-            type="button"
-            onClick={() => setMenu(!menuOpen)}
-            className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${menuOpen ? 'pointer-events-auto' : 'pointer-events-none group-hover/workspace:pointer-events-auto group-focus-within/workspace:pointer-events-auto'}`}
-            aria-label={tLauncher('workspaceCard.more')}
-          >
-            <MoreIcon className="h-3.5 w-3.5" />
-          </button>
-        </Tip>
-        <Tip label={t('globalSidebar.newChatHere')} position={actionTipPosition} align="end">
-          <button
-            type="button"
-            onClick={onOpenWorkspace}
-            className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${menuOpen ? 'pointer-events-auto' : 'pointer-events-none group-hover/workspace:pointer-events-auto group-focus-within/workspace:pointer-events-auto'}`}
-            aria-label={t('globalSidebar.newChatHere')}
-          >
-            <PlusIcon className="h-3.5 w-3.5" />
-          </button>
-        </Tip>
       </div>
+
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex min-h-[20px] items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-center gap-1">
+            <span
+              className="global-sidebar-label min-w-0 truncate text-sm font-semibold text-[var(--ink)]"
+              data-global-sidebar-workspace-title
+            >
+              {displayName}
+            </span>
+            {project.pinnedAt && (
+              <PinIcon
+                className="h-3 w-3 shrink-0 text-[var(--accent)]"
+                aria-hidden="true"
+                data-global-sidebar-team-pinned
+              />
+            )}
+          </div>
+
+          <div className="relative flex h-5 min-w-[44px] shrink-0 items-center justify-end">
+            <span
+              className={`text-xs tabular-nums text-[var(--ink-muted)] transition-opacity ${
+                menuOpen ? 'opacity-0' : 'opacity-100 group-hover/workspace:opacity-0 group-focus-within/workspace:opacity-0'
+              }`}
+              data-global-sidebar-team-time
+            >
+              {formattedTime}
+            </span>
+            <div
+              className={`global-sidebar-workspace-actions pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 transition-opacity ${
+                menuOpen
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover/workspace:opacity-100 group-focus-within/workspace:opacity-100'
+              }`}
+              data-global-sidebar-workspace-actions
+            >
+              <Tip label={tLauncher('workspaceCard.more')} position={actionTipPosition} align="end" disabled={menuOpen}>
+                <button
+                  ref={menuRef}
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setMenu(!menuOpen);
+                  }}
+                  className={`flex h-[22px] w-[22px] items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-elevated)] hover:text-[var(--ink)] ${
+                    menuOpen
+                      ? 'pointer-events-auto'
+                      : 'pointer-events-none group-hover/workspace:pointer-events-auto group-focus-within/workspace:pointer-events-auto'
+                  }`}
+                  aria-label={tLauncher('workspaceCard.more')}
+                >
+                  <MoreIcon className="h-3.5 w-3.5" />
+                </button>
+              </Tip>
+              <Tip label="新建成员" position={actionTipPosition} align="end">
+                <button
+                  ref={addMemberRef}
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setMenu(false);
+                    onCreateMember(addMemberRef.current);
+                  }}
+                  className={`flex h-[22px] w-[22px] items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-elevated)] hover:text-[var(--ink)] ${
+                    menuOpen
+                      ? 'pointer-events-auto'
+                      : 'pointer-events-none group-hover/workspace:pointer-events-auto group-focus-within/workspace:pointer-events-auto'
+                  }`}
+                  aria-label={t('globalSidebar.newChatHere')}
+                  data-global-sidebar-team-add-member
+                >
+                  <PlusIcon className="h-3.5 w-3.5" />
+                </button>
+              </Tip>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-end justify-between gap-2">
+          <div
+            className="line-clamp-2 min-w-0 flex-1 text-xs leading-[1.42] text-[var(--ink-muted)]"
+            data-global-sidebar-team-summary
+          >
+            {summaryLead && (
+              <span className="mr-1 font-medium text-[var(--accent)]">
+                {summaryLead}
+              </span>
+            )}
+            <span>{summaryText}</span>
+          </div>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              setMenu(false);
+              onToggle();
+            }}
+            aria-expanded={expanded}
+            aria-label={expanded ? `收起 ${displayName} 成员列表` : `展开 ${displayName} 成员列表`}
+            title={expanded ? '收起成员列表' : '展开成员列表'}
+            data-global-sidebar-team-toggle
+            className={`global-sidebar-team-member-pill inline-flex h-5 shrink-0 items-center gap-0.5 rounded-full border px-1.5 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              expanded ? 'is-expanded' : ''
+            }`}
+          >
+            <span>{memberCount}</span>
+            <ChevronDownIcon
+              className={`h-2.5 w-2.5 transition-transform duration-200 motion-reduce:transition-none ${
+                expanded ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        </div>
+      </div>
+
       <Popover
         open={menuOpen}
         onClose={() => {

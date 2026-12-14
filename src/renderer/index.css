@@ -972,6 +972,136 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
     linear-gradient(to right, transparent, var(--global-sidebar-surface) var(--space-6));
 }
 
+/* Chat-mode team cards (v3): Morandi circular pixel-minister avatars, 2-line summary,
+   top-right hover actions swapping time, bottom-right member count dropdown pill. */
+.global-sidebar {
+  --team-card-morandi-0: #f3d8c7;
+  --team-card-morandi-1: #d3e1ec;
+  --team-card-morandi-2: #d4e4d8;
+  --team-card-morandi-3: #e3d9eb;
+  --team-card-morandi-4: #efe4c6;
+  --team-card-morandi-5: #e8dfd3;
+}
+
+html[data-color-scheme='dark'] .global-sidebar {
+  --team-card-morandi-0: #5c4335;
+  --team-card-morandi-1: #3a4c59;
+  --team-card-morandi-2: #3b4d40;
+  --team-card-morandi-3: #4a3f54;
+  --team-card-morandi-4: #554b35;
+  --team-card-morandi-5: #4b433b;
+}
+
+.global-sidebar-team-card {
+  cursor: pointer;
+}
+
+.global-sidebar-team-card .global-sidebar-workspace-actions {
+  padding-right: 0;
+  background: none;
+}
+
+.global-sidebar-team-avatar-circle {
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06);
+}
+
+html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+/* Pure 14x10 pixel minister head centered on eyes (x=6.0) at 3x scale (42x30). */
+.global-sidebar-team-avatar-img {
+  position: absolute;
+  left: 1px;
+  top: 4px;
+  width: 42px;
+  height: 30px;
+  max-width: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.global-sidebar-team-activity-slot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.global-sidebar-team-status-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  border: 2px solid var(--global-sidebar-surface);
+  transition: border-color var(--duration-fast) var(--ease-default);
+}
+
+.global-sidebar-team-card:is(:hover, :focus-within, [data-menu-open='true']) .global-sidebar-team-status-dot {
+  border-color: var(--hover-bg);
+}
+
+.global-sidebar-team-card[aria-current='page'] .global-sidebar-team-status-dot {
+  border-color: var(--paper-inset);
+}
+
+.global-sidebar-team-status-dot.is-running {
+  background-color: var(--accent-warm);
+  animation: team-card-status-pulse 1.4s ease-in-out infinite;
+}
+
+.global-sidebar-team-status-dot.is-waiting {
+  background-color: var(--accent-warm);
+}
+
+.global-sidebar-team-status-dot.is-done {
+  background-color: var(--success);
+}
+
+@keyframes team-card-status-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.72; transform: scale(0.92); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .global-sidebar-team-status-dot.is-running {
+    animation: none;
+  }
+}
+
+.global-sidebar-team-member-pill {
+  border-color: transparent;
+  background-color: var(--paper-inset);
+  color: var(--ink-secondary);
+}
+
+.global-sidebar-team-card[aria-current='page'] .global-sidebar-team-member-pill {
+  border-color: var(--line);
+  background-color: var(--paper-elevated);
+}
+
+.global-sidebar-team-member-pill:hover {
+  border-color: var(--accent-warm-muted);
+  color: var(--ink);
+}
+
+.global-sidebar-team-member-pill.is-expanded {
+  border-color: var(--accent-warm-muted);
+  background-color: var(--accent-warm-subtle);
+  color: var(--accent);
+}
+
+.global-sidebar-team-sublist {
+  margin-left: 14px;
+  margin-top: 4px;
+  margin-bottom: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background-color: color-mix(in srgb, var(--paper-inset) 55%, var(--global-sidebar-surface));
+}
+
 [data-global-sidebar-session-action-overlay] {
   right: calc(var(--global-sidebar-action-inset) - var(--space-2));
 }

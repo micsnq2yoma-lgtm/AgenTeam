@@ -34,6 +34,8 @@ export interface GlobalSidebarPreferenceV1 {
   expandedWidth: number;
   /** Projects the user folded away; every other project shows its tasks. */
   collapsedWorkspaceKeys: string[];
+  /** Teams explicitly expanded in chat-mode sidebar cards (default empty = all collapsed). */
+  expandedTeamCardKeys?: string[];
   showAutomationSessions: boolean;
   sessionView: 'all' | 'favorites';
 }
@@ -43,6 +45,7 @@ export const DEFAULT_GLOBAL_SIDEBAR_PREFERENCE: GlobalSidebarPreferenceV1 = {
   preferredMode: 'expanded',
   expandedWidth: GLOBAL_SIDEBAR_DEFAULT_WIDTH,
   collapsedWorkspaceKeys: [],
+  expandedTeamCardKeys: [],
   showAutomationSessions: false,
   sessionView: 'all',
 };
@@ -65,11 +68,16 @@ export function parseGlobalSidebarPreference(value: unknown): GlobalSidebarPrefe
   if (!isRecord(value) || value.version !== 1) return null;
   if (value.preferredMode !== 'expanded' && value.preferredMode !== 'rail') return null;
 
+  const expandedTeamCardKeys = Array.isArray(value.expandedTeamCardKeys)
+    ? normalizeWorkspaceKeys(value.expandedTeamCardKeys)
+    : undefined;
+
   return {
     version: 1,
     preferredMode: value.preferredMode,
     expandedWidth: normalizeGlobalSidebarWidth(value.expandedWidth),
     collapsedWorkspaceKeys: normalizeWorkspaceKeys(value.collapsedWorkspaceKeys),
+    ...(expandedTeamCardKeys !== undefined ? { expandedTeamCardKeys } : {}),
     showAutomationSessions: typeof value.showAutomationSessions === 'boolean'
       ? value.showAutomationSessions
       : false,
@@ -262,14 +270,35 @@ export function resolveExpandedWorkspaceKeys(
     .filter((key) => !collapsed.has(key));
 }
 
+/** Expanded team cards in chat mode (default empty = all collapsed). */
+export function resolveExpandedTeamCardKeys(
+  preference: GlobalSidebarPreferenceV1,
+  validWorkspacePaths: readonly string[],
+): string[] {
+  const expanded = new Set(preference.expandedTeamCardKeys ?? []);
+  if (expanded.size === 0) return [];
+  return validWorkspacePaths
+    .map(normalizeWorkspacePathIdentity)
+    .filter((key) => expanded.has(key));
+}
+
 export function pruneRemovedWorkspaceKeys(
   preference: GlobalSidebarPreferenceV1,
   validWorkspacePaths: readonly string[],
 ): GlobalSidebarPreferenceV1 {
   const validKeys = new Set(validWorkspacePaths.map(normalizeWorkspacePathIdentity));
   const collapsedWorkspaceKeys = preference.collapsedWorkspaceKeys.filter((key) => validKeys.has(key));
-  if (collapsedWorkspaceKeys.length === preference.collapsedWorkspaceKeys.length) return preference;
-  return { ...preference, collapsedWorkspaceKeys };
+  const currentExpandedCards = preference.expandedTeamCardKeys;
+  const expandedTeamCardKeys = currentExpandedCards?.filter((key) => validKeys.has(key));
+  const collapsedUnchanged = collapsedWorkspaceKeys.length === preference.collapsedWorkspaceKeys.length;
+  const expandedCardsUnchanged = currentExpandedCards === undefined
+    || expandedTeamCardKeys?.length === currentExpandedCards.length;
+  if (collapsedUnchanged && expandedCardsUnchanged) return preference;
+  return {
+    ...preference,
+    collapsedWorkspaceKeys,
+    ...(expandedTeamCardKeys !== undefined ? { expandedTeamCardKeys } : {}),
+  };
 }
 
 export function resolveGlobalSidebarMode(
