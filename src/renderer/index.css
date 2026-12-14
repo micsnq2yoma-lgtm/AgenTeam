@@ -479,7 +479,7 @@ html[data-color-scheme='dark'] {
   column-gap: var(--space-2-5, 0.625rem);
   padding-left: 0;
   padding-right: 0;
-  justify-content: space-between;
+  justify-content: flex-start;
   opacity: 1;
   transition: opacity var(--duration-normal) var(--ease-in-out);
 }
@@ -489,26 +489,80 @@ html[data-color-scheme='dark'] {
   justify-content: flex-start;
 }
 
+.global-sidebar-brand-icon-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--global-sidebar-brand-icon-size);
+  height: var(--global-sidebar-brand-icon-size);
+  overflow: visible;
+}
+
+.global-sidebar-brand-electric-logo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
+
 .global-sidebar-brand [data-global-sidebar-brand-name] {
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   font-size: 1.375rem;
   line-height: 1;
 }
 
-.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark {
-  width: 100%;
-  justify-content: space-between;
-  letter-spacing: 0.08em;
+.global-sidebar-brand[data-electric-active='true'] [data-global-sidebar-brand-name] {
+  overflow: visible;
 }
 
-.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark > span {
+.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark {
+  gap: 0;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
+
+html[data-color-scheme='dark'] .global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark {
+  color: var(--ink);
+}
+
+.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark-accent {
+  color: var(--accent);
+}
+
+.global-sidebar-brand-electric-wordmark {
   display: inline-flex;
-  width: 100%;
-  justify-content: space-between;
+  align-items: center;
+  overflow: visible;
+  white-space: nowrap;
+}
+
+.global-sidebar-brand-electric-group,
+.global-sidebar-brand-electric-accent {
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.global-sidebar-brand-electric-arc-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 1em;
+  overflow: visible;
+}
+
+.global-sidebar-brand-electric-arc-canvas {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
 }
 
 .global-sidebar-brand[inert] {

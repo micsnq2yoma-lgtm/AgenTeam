@@ -45,7 +45,7 @@ import brandMark from '@/assets/brand/agenteam-mark.svg';
 import { getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
 import { resolveContinuationTail } from '../../../shared/sessionContinuation';
 import type { EmployeeRecord } from '@/config/services/employeeService';
-import { ProductWordmark } from '@/components/brand/ProductWordmark';
+import { SidebarBrandElectric } from './SidebarBrandElectric';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 import { APP_SHELL_POPOVER_CHROME } from '@/components/global-sidebar/appShellPopoverChrome';
@@ -1388,29 +1388,21 @@ export default memo(function GlobalSidebar({
             data-global-sidebar-brand-row
             data-tauri-drag-region
           >
-            <div
-              aria-hidden={!expanded && searchAvailable}
-              inert={!expanded && searchAvailable}
-              className={`global-sidebar-brand flex h-10 items-center text-left ${
-                expanded ? 'min-w-0' : 'w-10 overflow-hidden'
-              }`}
-              data-global-sidebar-brand
-            >
-              <img
-                src={brandMark}
-                alt=""
-                aria-hidden="true"
-                className="global-sidebar-brand-icon shrink-0"
-                data-global-sidebar-brand-icon
-              />
-              <span
-                className="theme-product-wordmark global-sidebar-copy min-w-0 truncate text-sm font-medium"
-                aria-hidden={!expanded}
-                data-global-sidebar-brand-name
-              >
-                <ProductWordmark showMark={false} />
-              </span>
-            </div>
+            <SidebarBrandElectric
+              expanded={expanded}
+              searchAvailable={searchAvailable}
+              committedWidth={preference.expandedWidth}
+              brandMarkSrc={brandMark}
+              wordmarkSlot={(content) => (
+                <span
+                  className="theme-product-wordmark global-sidebar-copy min-w-0 truncate text-sm font-medium"
+                  aria-hidden={!expanded}
+                  data-global-sidebar-brand-name
+                >
+                  {content}
+                </span>
+              )}
+            />
             {searchAvailable && (
               <Tip label={t('globalSidebar.search')} position="right" disabled={searchOpen} className="global-sidebar-search-slot">
                 <button
