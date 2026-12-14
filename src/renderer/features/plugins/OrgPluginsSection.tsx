@@ -741,6 +741,7 @@ export function OrgPluginsSection({
                 onKeyDown={
                   canOpenDetail
                     ? (e) => {
+                        if (e.target !== e.currentTarget) return;
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
                           openDetail();
@@ -803,6 +804,7 @@ export function OrgPluginsSection({
                 <div
                   className="flex shrink-0 items-center gap-2"
                   onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
                 >
                   {canGet && (
                     <button

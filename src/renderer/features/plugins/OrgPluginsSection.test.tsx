@@ -594,4 +594,69 @@ describe('OrgPluginsSection', () => {
     expect(onSelectPlugin).toHaveBeenCalledTimes(1);
     expect(onSelectPlugin).toHaveBeenCalledWith(installedLocal[0]);
   });
+
+  it('handles keyboard Enter/Space on card itself without intercepting inner switch or update button', async () => {
+    const user = userEvent.setup();
+    const onSelectPlugin = vi.fn();
+    const onTogglePlugin = vi.fn();
+    const installedLocal: UnifiedPluginView[] = [
+      {
+        id: 'skill:内部发版巡检包',
+        name: '内部发版巡检包',
+        description: '核心团队专属工作流',
+        category: 'custom',
+        origin: 'organization',
+        enabled: true,
+        effectiveEnabled: true,
+        protected: false,
+        status: 'ready',
+        capabilities: {
+          skills: ['内部发版巡检包'],
+          commands: [],
+          mcpServers: [],
+          cliTools: [],
+          hooks: [],
+        },
+        developerMeta: { wrapperKind: 'single-skill', source: 'hub-org' },
+      },
+    ];
+
+    mocks.getHubAccountStatus.mockResolvedValue(SIGNED_IN_MULTI_TEAMS);
+    mocks.getHubSkillsState.mockResolvedValue(buildCatalogWithPublicAndOrgSkills());
+    mocks.installHubSkill.mockResolvedValue(buildCatalogWithPublicAndOrgSkills());
+
+    render(
+      <OrgPluginsSection
+        installedPlugins={installedLocal}
+        onTogglePlugin={onTogglePlugin}
+        onSelectPlugin={onSelectPlugin}
+      />,
+    );
+
+    const card = (await screen.findByText('内部发版巡检包')).closest('[data-org-plugin-card]') as HTMLElement;
+
+    // 1. Focus on PluginSwitch -> Space toggles switch and does NOT open detail drawer
+    const toggleSwitch = within(card).getByRole('switch', { name: '切换 内部发版巡检包' });
+    toggleSwitch.focus();
+    await user.keyboard(' ');
+    expect(onTogglePlugin).toHaveBeenCalledWith(installedLocal[0], false);
+    expect(onSelectPlugin).not.toHaveBeenCalled();
+
+    // 2. Focus on Update button -> Enter triggers update and does NOT open detail drawer
+    const updateBtn = within(card).getByRole('button', { name: '更新 内部发版巡检包' });
+    updateBtn.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(mocks.installHubSkill).toHaveBeenCalledWith('内部发版巡检包'));
+    expect(onSelectPlugin).not.toHaveBeenCalled();
+
+    // 3. Focus on card itself -> Enter and Space open detail drawer
+    card.focus();
+    await user.keyboard('{Enter}');
+    expect(onSelectPlugin).toHaveBeenCalledTimes(1);
+    expect(onSelectPlugin).toHaveBeenLastCalledWith(installedLocal[0]);
+
+    card.focus();
+    await user.keyboard(' ');
+    expect(onSelectPlugin).toHaveBeenCalledTimes(2);
+  });
 });

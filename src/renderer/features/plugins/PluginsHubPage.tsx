@@ -1020,6 +1020,7 @@ export function PluginsHubPage({
         data-plugin-card={plugin.id}
         onClick={() => setSelectedPluginId(plugin.id)}
         onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             setSelectedPluginId(plugin.id);
@@ -1095,6 +1096,7 @@ export function PluginsHubPage({
         data-marketplace-card={plugin.name}
         onClick={() => marketplace.setDetail(plugin)}
         onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             marketplace.setDetail(plugin);
@@ -1180,6 +1182,7 @@ export function PluginsHubPage({
         onKeyDown={
           localPlugin
             ? (e) => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   openDetail();
