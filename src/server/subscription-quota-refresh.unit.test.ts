@@ -62,9 +62,9 @@ describe('createQuotaRefresher', () => {
     const { refresh, advance } = setup(read);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(await refresh()).toEqual({ status: 'failed', refreshedAt: null });
-    advance(10_000);
+    advance(2_000);
     expect((await refresh()).status).toBe('failed');
-    advance(60_000);
+    advance(5_000);
     expect((await refresh()).status).toBe('refreshed');
   });
 
@@ -72,5 +72,27 @@ describe('createQuotaRefresher', () => {
     const { refresh, report } = setup(async () => []);
     expect((await refresh()).status).toBe('refreshed');
     expect(report).not.toHaveBeenCalled();
+  });
+
+  it('uses short failure backoff and preserves last refreshedAt across transient errors', async () => {
+    let clock = 1_000_000;
+    const report = vi.fn();
+    const read = vi.fn<() => Promise<SubscriptionQuotaReading[] | null>>()
+      .mockResolvedValueOnce([reading])
+      .mockRejectedValueOnce(new Error('usage endpoint 429'))
+      .mockResolvedValueOnce([{ ...reading, utilization: 55 }]);
+    const refresh = createQuotaRefresher({ read, report, now: () => clock });
+
+    expect(await refresh()).toEqual({ status: 'refreshed', refreshedAt: 1_000_000 });
+    clock += 16_000;
+    expect(await refresh()).toEqual({ status: 'failed', refreshedAt: 1_000_000 });
+    // Still within short failure backoff -> does not hammer endpoint immediately
+    clock += 2_000;
+    expect(await refresh()).toEqual({ status: 'failed', refreshedAt: 1_000_000 });
+    expect(read).toHaveBeenCalledTimes(2);
+    // Past short failure backoff (5s) -> retries and recovers without waiting 60s
+    clock += 4_000;
+    expect(await refresh()).toEqual({ status: 'refreshed', refreshedAt: 1_022_000 });
+    expect(read).toHaveBeenCalledTimes(3);
   });
 });

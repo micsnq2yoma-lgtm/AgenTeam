@@ -457,6 +457,7 @@ function isExecutionTargetCompatibleWithRuntime(
   target: ExecutionTarget | null | undefined,
   runtime: RuntimeType,
   runtimeSource: RuntimeSource | undefined,
+  builtinProviderId?: string | null,
 ): target is ExecutionTarget {
   if (!target) return false;
   switch (target.executor) {
@@ -474,6 +475,9 @@ function isExecutionTargetCompatibleWithRuntime(
       break;
     case 'claude-sdk':
       if (runtime !== 'builtin') return false;
+      if (builtinProviderId && target.providerId && target.providerId !== builtinProviderId) {
+        return false;
+      }
       break;
     default:
       return false;
@@ -2068,10 +2072,11 @@ export default function Chat({
         rawInPlaceActiveTarget,
         currentRuntime,
         currentRuntimeSource,
+        effectiveSelectedProviderId,
       )
         ? rawInPlaceActiveTarget
         : null,
-    [rawInPlaceActiveTarget, currentRuntime, currentRuntimeSource],
+    [rawInPlaceActiveTarget, currentRuntime, currentRuntimeSource, effectiveSelectedProviderId],
   );
   const showBuiltinSdkSlashCommands =
     shouldShowBuiltinSdkSlashCommands(currentRuntime);

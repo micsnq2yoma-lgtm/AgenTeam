@@ -39,9 +39,16 @@ export function useLiveQuotaRefresh(active: boolean): { refreshing: boolean; fai
     };
     void refresh();
     const timer = window.setInterval(() => void refresh(), LIVE_QUOTA_REFRESH_INTERVAL_MS);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       controller.abort();
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       setRefreshing(false);
     };
   }, [active, apiPost]);

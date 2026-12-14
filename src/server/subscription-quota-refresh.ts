@@ -21,7 +21,8 @@ export interface QuotaRefreshResult {
   refreshedAt: number | null;
 }
 
-export const QUOTA_REFRESH_MIN_INTERVAL_MS = 60_000;
+export const QUOTA_REFRESH_MIN_INTERVAL_MS = 15_000;
+export const QUOTA_REFRESH_FAILURE_BACKOFF_MS = 5_000;
 
 export function createQuotaRefresher(deps: {
   /** Null when no live runtime on a subscription can answer. */
@@ -29,9 +30,12 @@ export function createQuotaRefresher(deps: {
   report: (readings: SubscriptionQuotaReading[]) => void;
   now?: () => number;
   minIntervalMs?: number;
+  failureBackoffMs?: number;
 }) {
   const now = deps.now ?? Date.now;
   const minIntervalMs = deps.minIntervalMs ?? QUOTA_REFRESH_MIN_INTERVAL_MS;
+  const failureBackoffMs = deps.failureBackoffMs
+    ?? Math.min(QUOTA_REFRESH_FAILURE_BACKOFF_MS, minIntervalMs);
   let inFlight: Promise<QuotaRefreshResult> | null = null;
   let lastAttemptAt: number | null = null;
   let lastStatus: QuotaRefreshStatus | null = null;
@@ -59,9 +63,13 @@ export function createQuotaRefresher(deps: {
 
   return function refresh(): Promise<QuotaRefreshResult> {
     if (inFlight) return inFlight;
-    if (lastAttemptAt !== null && now() - lastAttemptAt < minIntervalMs) {
-      // Report a recent failure as such, so the panel keeps saying so.
-      return Promise.resolve({ status: lastStatus === 'failed' ? 'failed' : 'throttled', refreshedAt });
+    if (lastAttemptAt !== null) {
+      const elapsed = now() - lastAttemptAt;
+      const cooldown = lastStatus === 'failed' ? failureBackoffMs : minIntervalMs;
+      if (elapsed < cooldown) {
+        // Report a recent failure as such, so the panel keeps saying so until backoff expires.
+        return Promise.resolve({ status: lastStatus === 'failed' ? 'failed' : 'throttled', refreshedAt });
+      }
     }
     inFlight = run().finally(() => {
       inFlight = null;

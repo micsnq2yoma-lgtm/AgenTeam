@@ -1,7 +1,7 @@
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { trackInboxDelivery } from './inbox/delivery-tracker';
 import { notifySessionActivityTransition } from './session-engine/activity-reporter';
-import { readingFromClaudeRateLimit, readingsFromClaudeUsage, type SubscriptionQuotaReading } from '../shared/subscriptionQuota';
+import { isOfficialClaudeSubscriptionProviderEnv, readingFromClaudeRateLimit, readingsFromClaudeUsage, type SubscriptionQuotaReading } from '../shared/subscriptionQuota';
 import { reportSubscriptionQuota } from './subscription-quota-reporter';
 import { refreshSubscriptionQuotaAfterTurn } from './subscription-quota-refresh';
 import { sessionMessageToMessageWire } from './builtin-session/message-codec';
@@ -5950,6 +5950,14 @@ async function repairOwnedProviderRouteIfNeeded(
     providerEnvJson: observedMeta.providerEnvJson,
     configSnapshotAt: observedMeta.configSnapshotAt,
   };
+  const repairedActiveTarget = observedMeta.activeTarget?.executor === 'claude-sdk'
+    && observedMeta.activeTarget.providerId !== providerRoute.providerId
+    ? {
+      ...observedMeta.activeTarget,
+      providerId: providerRoute.providerId,
+      modelId: providerRoute.model,
+    }
+    : undefined;
   // The resolved route already owns execution. Repair only its persisted
   // representation, retaining the fresh-disk CAS without delaying AI startup.
   const repair = updateSessionMetadata(
@@ -5958,6 +5966,7 @@ async function repairOwnedProviderRouteIfNeeded(
       providerRoute,
       providerId: providerRoute.providerId,
       model: providerRoute.model,
+      ...(repairedActiveTarget ? { activeTarget: repairedActiveTarget } : {}),
       providerEnvJson: undefined,
       providerRouteRepairedAt: new Date().toISOString(),
     },
@@ -13033,9 +13042,9 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               : 'n/a';
             console.log(`[agent][sdk] rate_limit: status=${rli.status} utilization=${pct}% type=${rli.rateLimitType} overage=${rli.isUsingOverage} threshold=${rli.surpassedThreshold} resets=${resets}`);
             // The SDK sends this only for claude.ai subscription logins; a
-            // third-party provider env never draws on the Claude plan.
-            const providerId = configState.currentProviderEnv?.providerId;
-            if (!providerId || providerId === 'anthropic-sub') {
+            // third-party provider env (DeepSeek, org gateway, API key, custom baseUrl)
+            // never draws on the Claude plan.
+            if (isOfficialClaudeSubscriptionProviderEnv(configState.currentProviderEnv)) {
               reportSubscriptionQuota([readingFromClaudeRateLimit(rli, 'claude-sdk', Date.now())]);
             }
           }
@@ -15423,8 +15432,7 @@ async function* messageGenerator(
  * never starts a query just to read quota.
  */
 export async function readBuiltinSubscriptionQuota(): Promise<SubscriptionQuotaReading[] | null> {
-  const providerId = configState.currentProviderEnv?.providerId;
-  if (providerId && providerId !== 'anthropic-sub') return null;
+  if (!isOfficialClaudeSubscriptionProviderEnv(configState.currentProviderEnv)) return null;
   const query = lifecycleState.query as unknown as {
     usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: (opts?: { skipBehaviors?: boolean }) => Promise<unknown>;
   } | null;

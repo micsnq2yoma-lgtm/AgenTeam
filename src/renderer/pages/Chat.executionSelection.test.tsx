@@ -1373,6 +1373,31 @@ describe("Chat execution selection (#685)", () => {
     expect(mocks.send.mock.calls[0]?.[3]).not.toBe('deepseek-flash');
   });
 
+  it('ignores stale anthropic-sub activeTarget on a DeepSeek builtin session so Claude quota never leaks into DeepSeek', async () => {
+    const dirtyDeepSeekMetadata: SessionMetadata = {
+      ...ownedMetadata('deepseek-flash'),
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      providerExecutionIdentity: undefined,
+      providerRoute: { kind: 'provider', providerId: 'deepseek', model: 'deepseek-flash' },
+      activeTarget: {
+        executor: 'claude-sdk',
+        providerId: 'anthropic-sub',
+        modelId: 'deepseek-flash',
+        reasoningEffort: 'high',
+      },
+    };
+    render(
+      <Harness
+        runtime="builtin"
+        metadata={dirtyDeepSeekMetadata}
+        sidecarConfigDisposition="push"
+      />,
+    );
+    await waitFor(() => expect(mocks.input).not.toBeNull());
+    expect(mocks.input?.activeProviderGroupId).not.toBe('anthropic-sub');
+  });
+
   it('displays renamed team displayName instead of folder basename in chat header breadcrumb and updates live on rename', () => {
     const teamPath = 'C:\\Users\\jielu\\.agenteam\\projects\\Yintu';
     mocks.config = {

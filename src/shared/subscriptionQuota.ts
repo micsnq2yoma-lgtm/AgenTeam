@@ -335,3 +335,37 @@ export function subscriptionQuotaProviderFor(input: {
   }
   return null;
 }
+
+/**
+ * Returns true only when a builtin SDK providerEnv represents an official
+ * Claude subscription session (`anthropic-sub` OAuth login, no third-party
+ * baseUrl, no API key, and no managed/org endpointSource).
+ *
+ * Prevents DeepSeek, org gateways (`org:*`), and custom Anthropic-compatible
+ * providers from ever reporting or reading Claude subscription quota.
+ */
+export function isOfficialClaudeSubscriptionProviderEnv(
+  providerEnv?: {
+    providerId?: string | null;
+    baseUrl?: string | null;
+    apiKey?: string | null;
+    endpointSource?: unknown;
+  } | null,
+): boolean {
+  if (!providerEnv) return true;
+  if (providerEnv.endpointSource) return false;
+  const providerId = typeof providerEnv.providerId === 'string' ? providerEnv.providerId.trim() : '';
+  if (providerId && providerId !== 'anthropic-sub') return false;
+  const apiKey = typeof providerEnv.apiKey === 'string' ? providerEnv.apiKey.trim() : '';
+  if (apiKey) return false;
+  const baseUrl = typeof providerEnv.baseUrl === 'string' ? providerEnv.baseUrl.trim() : '';
+  if (baseUrl) {
+    try {
+      const host = new URL(baseUrl).host.toLowerCase();
+      if (host !== 'api.anthropic.com') return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}

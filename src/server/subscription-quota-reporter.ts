@@ -12,15 +12,24 @@ const defaultSend: Send = readings =>
  * window is not re-sent. Delivery is best effort: a lost report only delays
  * the panel until the next vendor event, and never affects the turn.
  */
+const OBSERVED_AT_HEARTBEAT_MS = 60_000;
+
 export function createSubscriptionQuotaReporter(send: Send = defaultSend) {
-  const lastSent = new Map<string, string>();
+  const lastSent = new Map<string, { fingerprint: string; observedAt: number }>();
   return (readings: readonly (SubscriptionQuotaReading | null)[]): void => {
     const fresh = readings.filter((reading): reading is SubscriptionQuotaReading => {
       if (!reading) return false;
       const key = `${reading.provider}:${reading.windowKey}`;
       const fingerprint = `${reading.utilization}|${reading.status}|${reading.resetsAt}`;
-      if (lastSent.get(key) === fingerprint) return false;
-      lastSent.set(key, fingerprint);
+      const prev = lastSent.get(key);
+      if (
+        prev
+        && prev.fingerprint === fingerprint
+        && reading.observedAt - prev.observedAt < OBSERVED_AT_HEARTBEAT_MS
+      ) {
+        return false;
+      }
+      lastSent.set(key, { fingerprint, observedAt: reading.observedAt });
       return true;
     });
     if (fresh.length === 0) return;

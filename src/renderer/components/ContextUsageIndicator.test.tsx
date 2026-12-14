@@ -319,5 +319,29 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       // 82% is past the 50% midpoint, so the needle points to the right half (x2 > 12).
       expect(Number(needle?.getAttribute('x2'))).toBeGreaterThan(12);
     });
+
+    it('never leaks rejected Claude quota into non-subscription (DeepSeek / API) sessions', async () => {
+      mocks.invoke.mockResolvedValue({
+        readings: [
+          quotaReading({
+            provider: 'claude',
+            windowKey: 'five_hour',
+            utilization: 100,
+            status: 'rejected',
+            resetsAt: Date.now() + 60 * 60_000,
+          }),
+        ],
+      });
+
+      render(<ContextUsageIndicator quotaProvider={null} />);
+      const btn = await screen.findByRole('button', { name: /上下文已使用 50%/ });
+      expect(btn.getAttribute('aria-label')).not.toMatch(/Claude|已用完/);
+
+      fireEvent.click(btn);
+      expect(await screen.findByText('128K / 258K')).toBeInTheDocument();
+      expect(screen.queryByText(/Claude 额度/)).toBeNull();
+      expect(screen.queryByText(/已用完/)).toBeNull();
+      expect(mocks.apiPost).not.toHaveBeenCalled();
+    });
   });
 });

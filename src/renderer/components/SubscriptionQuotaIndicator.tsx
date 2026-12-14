@@ -118,9 +118,18 @@ function WindowRow({ reading, now }: { reading: SubscriptionQuotaReading; now: n
   );
 }
 
-export function SubscriptionQuotaPanel({ readings, now }: { readings: SubscriptionQuotaReading[]; now: number }) {
+export function SubscriptionQuotaPanel({
+  readings,
+  now,
+  provider,
+}: {
+  readings: SubscriptionQuotaReading[];
+  now: number;
+  provider?: SubscriptionQuotaProvider;
+}) {
   const { t } = useTranslation('app');
-  const groups = quotaProvidersByPressure(readings.map(sanitizeQuotaReading), now);
+  const filtered = provider ? readings.filter(reading => reading.provider === provider) : readings;
+  const groups = quotaProvidersByPressure(filtered.map(sanitizeQuotaReading), now);
   return (
     <div className="flex flex-col gap-3">
       <span className="text-xs font-semibold text-[var(--ink-muted)]">{t('subscriptionQuota.title')}</span>
@@ -186,7 +195,7 @@ export default function SubscriptionQuotaIndicator({ provider }: { provider: Sub
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchorRef={anchorRef} placement="top" offset={10} unstyled className="w-[280px]">
         <div onMouseEnter={cancelClose} onMouseLeave={scheduleClose} className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 pb-3 pt-3.5 shadow-xl">
-          <SubscriptionQuotaPanel readings={readings} now={now} />
+          <SubscriptionQuotaPanel readings={readings} now={now} provider={provider} />
         </div>
       </Popover>
     </>
