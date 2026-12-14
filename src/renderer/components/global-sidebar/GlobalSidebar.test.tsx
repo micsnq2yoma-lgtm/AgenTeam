@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   openExternal: vi.fn(async () => undefined),
   openPathExternal: vi.fn(async () => undefined),
   deleteSession: vi.fn(),
+  deleteSessionClient: vi.fn(),
   createSession: vi.fn(),
   updateSession: vi.fn(),
   invoke: vi.fn(async (cmd: string, _args?: unknown): Promise<unknown> => (cmd === 'cmd_list_employees' ? [] : undefined)),
@@ -144,8 +145,9 @@ vi.mock('@/api/sessionClient', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/sessionClient')>();
   return {
     ...actual,
-    createSession: mocks.createSession,
-    updateSession: mocks.updateSession,
+    createSession: (...args: Parameters<typeof actual.createSession>) => mocks.createSession(...args),
+    deleteSession: (...args: Parameters<typeof actual.deleteSession>) => mocks.deleteSessionClient(...args),
+    updateSession: (...args: Parameters<typeof actual.updateSession>) => mocks.updateSession(...args),
     getSessions: (...args: Parameters<typeof actual.getSessions>) =>
       mocks.getSessions ? mocks.getSessions(...args) : actual.getSessions(...args),
   };
@@ -267,8 +269,10 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.taskData.workspaceSessionStates.clear();
     mocks.taskData.deleteProtectedSessionIds.clear();
     mocks.deleteSession.mockResolvedValue({ deleted: true });
+    mocks.deleteSessionClient.mockResolvedValue({ deleted: true });
     mocks.createSession.mockReset();
     mocks.updateSession.mockReset();
+    mocks.config.agents = [];
     mocks.getSessions = null;
     mocks.config.defaultWorkspacePath = null;
     mocks.configError = null;
@@ -3617,12 +3621,14 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     });
 
     await waitFor(() => {
-      expect(mocks.createSession).toHaveBeenCalledWith('/work/atm-chat', undefined, expect.objectContaining({
+      expect(mocks.createSession).toHaveBeenCalledWith('/work/atm-chat', 'builtin', expect.objectContaining({
         permissionMode: 'auto',
-        seedMaxPermission: false,
       }));
     });
-    expect(mocks.updateSession).toHaveBeenCalledWith('sess-new-member', { title: '美杜莎' });
+    expect(mocks.updateSession).toHaveBeenCalledWith('sess-new-member', {
+      title: '美杜莎',
+      titleSource: 'user',
+    });
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_create_employee', {
       input: expect.objectContaining({
         teamAgentId: 'agent-team-chat',
@@ -3637,5 +3643,102 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       expect.objectContaining({ id: 'sess-new-member', title: '美杜莎' }),
       expect.objectContaining({ id: 'team-chat' }),
     );
+  });
+
+  it('propagates team external runtime & native permissionMode, rolls back orphan session on createEmployee failure, and auto-expands team on search hit without mutating persisted keys', async () => {
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    const onOpenSession = vi.fn(async () => true);
+
+    mocks.config.agents = [
+      {
+        id: 'agent-agy-team',
+        name: 'Agy 团队',
+        workspacePath: '/work/agy-team',
+        runtime: 'antigravity',
+      } as never,
+    ];
+    mocks.projects.push({
+      id: 'team-agy',
+      agentId: 'agent-agy-team',
+      name: 'Agy 团队',
+      path: '/work/agy-team',
+    });
+
+    const existingSession = {
+      id: 'sess-agy-1',
+      agentDir: '/work/agy-team',
+      title: '现有成员',
+      createdAt: '2026-12-14T08:00:00.000Z',
+      lastActiveAt: '2026-12-14T09:00:00.000Z',
+    };
+    mocks.taskData.sessions.push(existingSession);
+
+    const createdSession = {
+      id: 'sess-agy-orphan',
+      agentDir: '/work/agy-team',
+      title: 'New Chat',
+      createdAt: '2026-12-14T10:00:00.000Z',
+      lastActiveAt: '2026-12-14T10:00:00.000Z',
+    };
+    mocks.deleteSessionClient.mockResolvedValue({ deleted: true });
+    mocks.createSession.mockResolvedValue(createdSession);
+    mocks.updateSession.mockResolvedValue({ ...createdSession, title: '海波东', titleSource: 'user' });
+    mocks.invoke.mockImplementation(async (cmd: string): Promise<unknown> => {
+      if (cmd === 'cmd_list_employees') return [];
+      if (cmd === 'cmd_create_employee') {
+        return Promise.reject('磁盘写入失败：员工配置只读');
+      }
+      return undefined;
+    });
+
+    renderSidebar({ onOpenSession });
+
+    await waitFor(() => {
+      expect(screen.getByText('Agy 团队')).toBeInTheDocument();
+    });
+
+    const teamCard = screen.getByText('Agy 团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    expect(teamCard).toHaveAttribute('aria-expanded', 'false');
+
+    // 1. Create member on an antigravity team: verifies runtime + runtimeSource + native permissionMode
+    //    AND verifies orphan session rollback + raw Tauri string error display when createEmployee rejects.
+    fireEvent.click(teamCard.querySelector<HTMLButtonElement>('[data-global-sidebar-team-add-member]')!);
+    fireEvent.change(screen.getByLabelText(/成员名称/), { target: { value: '海波东' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '创建并对话' }));
+    });
+
+    await waitFor(() => {
+      expect(mocks.createSession).toHaveBeenCalledWith('/work/agy-team', 'antigravity', expect.objectContaining({
+        runtimeSource: 'system-cli',
+        permissionMode: 'dangerously-skip-permissions',
+      }));
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('磁盘写入失败：员工配置只读');
+    expect(mocks.deleteSessionClient).toHaveBeenCalledWith('sess-agy-orphan');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // 2. Opening a matched session from search overlay temporarily expands the collapsed team card
+    //    without mutating persisted expandedTeamCardKeys, and manual toggle collapses it cleanly.
+    const searchButtons = screen.getAllByRole('button', { name: String(i18n.t('app:globalSidebar.search')) });
+    const visibleSearchBtn = searchButtons.find((btn) => !btn.hasAttribute('inert'))!;
+    fireEvent.click(visibleSearchBtn);
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Open search session test' }));
+    });
+
+    expect(teamCard).toHaveAttribute('aria-expanded', 'true');
+    const persistedRaw = window.localStorage.getItem(GLOBAL_SIDEBAR_PREFERENCE_KEY);
+    if (persistedRaw) {
+      const parsed = JSON.parse(persistedRaw) as { expandedTeamCardKeys?: string[] };
+      expect(parsed.expandedTeamCardKeys ?? []).not.toContain('/work/agy-team');
+    }
+
+    fireEvent.click(teamCard.querySelector<HTMLButtonElement>('[data-global-sidebar-team-toggle]')!);
+    expect(teamCard).toHaveAttribute('aria-expanded', 'false');
   });
 });

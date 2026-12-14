@@ -4,18 +4,25 @@ import { CloseIcon } from '@/components/icons';
 import CustomSelect from '@/components/CustomSelect';
 import { isProviderAvailable } from '@/config/configService';
 import type { EmployeeDefaultTarget } from '@/config/services/employeeService';
+import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
+import type { TemplatePermissionMode } from '@/features/team-templates/builtinTemplates';
 import { useConfig } from '@/hooks/useConfig';
 import { filterVisibleProvidersForModelMenu } from '@/utils/antigravityCatalog';
 import { Z_CLASS } from '@/utils/zLayers';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from '../../../shared/executionTarget';
+import type { RuntimeType } from '../../../shared/types/runtime';
 
-export type MemberPermissionChoice = 'fullAgency' | 'auto';
+export type MemberPermissionChoice = Extract<TemplatePermissionMode, 'full_access' | 'ask'>;
 
 export interface CreateTeamMemberSubmitPayload {
   name: string;
   roleTitle?: string;
   defaultTarget?: EmployeeDefaultTarget;
   permissionMode: MemberPermissionChoice;
-  seedMaxPermission: boolean;
 }
 
 export interface CreateTeamMemberModalProps {
@@ -29,12 +36,44 @@ interface ModelOptionItem {
   id: string;
   label: string;
   isGlobal: boolean;
+  runtime?: RuntimeType;
   providerId?: string;
   model?: string;
 }
 
 const ROLE_PRESETS = ['执行智能体', '独立复核', '原型设计', '自定义'] as const;
 type RolePreset = (typeof ROLE_PRESETS)[number];
+
+/** Infer the canonical runtime for a provider ID selected in the modal. */
+export function resolveRuntimeForProviderId(providerId: string | undefined): RuntimeType {
+  const normalized = providerId?.trim() ?? '';
+  if (normalized === ANTIGRAVITY_CLI_PROVIDER_ID) return 'antigravity';
+  if (normalized === CLAUDE_CODE_CLI_PROVIDER_ID) return 'claude-code';
+  if (normalized === CODEX_SUBSCRIPTION_PROVIDER_ID || normalized === SYSTEM_CODEX_PROVIDER_ID) {
+    return 'codex';
+  }
+  return 'builtin';
+}
+
+/** Normalize string rejections (Tauri invoke), Error instances, and object errors. */
+export function extractCreateMemberErrorMessage(error: unknown): string {
+  if (typeof error === 'string' && error.trim()) {
+    return error.trim();
+  }
+  if (error instanceof Error && error.message.trim()) {
+    return error.message.trim();
+  }
+  if (error && typeof error === 'object') {
+    const record = error as Record<string, unknown>;
+    if (typeof record.message === 'string' && record.message.trim()) {
+      return record.message.trim();
+    }
+    if (typeof record.error === 'string' && record.error.trim()) {
+      return record.error.trim();
+    }
+  }
+  return '创建成员失败，请稍后重试';
+}
 
 export function CreateTeamMemberModal({
   open,
@@ -52,10 +91,11 @@ export function CreateTeamMemberModal({
   const [rolePreset, setRolePreset] = useState<RolePreset>('执行智能体');
   const [customRole, setCustomRole] = useState('');
   const [selectedModelId, setSelectedModelId] = useState('global');
-  const [permissionMode, setPermissionMode] = useState<MemberPermissionChoice>('fullAgency');
+  const [permissionMode, setPermissionMode] = useState<MemberPermissionChoice>('full_access');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const submittingRef = useRef(false);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const customRoleInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -91,18 +131,21 @@ export function CreateTeamMemberModal({
         id: 'global',
         label: globalLabel ? `全局默认 · ${globalLabel}` : '全局默认',
         isGlobal: true,
+        runtime: globalProvider ? resolveRuntimeForProviderId(globalProvider.id) : undefined,
         providerId: globalProvider?.id,
         model: globalModelId,
       },
     ];
 
     for (const provider of visibleProviders) {
+      const runtime = resolveRuntimeForProviderId(provider.id);
       for (const m of provider.models) {
         const displayName = m.modelName || m.model;
         options.push({
           id: `${provider.id}::${m.model}`,
           label: `${provider.name} · ${displayName}`,
           isGlobal: false,
+          runtime,
           providerId: provider.id,
           model: m.model,
         });
@@ -125,7 +168,7 @@ export function CreateTeamMemberModal({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !submitting) {
+      if (event.key === 'Escape' && !submittingRef.current) {
         event.preventDefault();
         event.stopPropagation();
         onClose();
@@ -133,7 +176,7 @@ export function CreateTeamMemberModal({
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [onClose, open, submitting]);
+  }, [onClose, open]);
 
   if (!open) return null;
 
@@ -141,7 +184,7 @@ export function CreateTeamMemberModal({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submittingRef.current) return;
     const trimmedName = name.trim();
     if (!trimmedName) {
       setErrorMessage('请输入成员名称');
@@ -156,11 +199,13 @@ export function CreateTeamMemberModal({
     const defaultTarget: EmployeeDefaultTarget | undefined =
       selectedOption && !selectedOption.isGlobal
         ? {
+            runtime: selectedOption.runtime ?? resolveRuntimeForProviderId(selectedOption.providerId),
             ...(selectedOption.providerId ? { providerId: selectedOption.providerId } : {}),
             ...(selectedOption.model ? { model: selectedOption.model } : {}),
           }
         : undefined;
 
+    submittingRef.current = true;
     setErrorMessage(null);
     setSubmitting(true);
     try {
@@ -169,13 +214,11 @@ export function CreateTeamMemberModal({
         roleTitle: resolvedRole,
         defaultTarget,
         permissionMode,
-        seedMaxPermission: permissionMode === 'fullAgency',
       });
     } catch (error) {
-      const msg = error instanceof Error && error.message.trim()
-        ? error.message
-        : '创建成员失败，请稍后重试';
-      setErrorMessage(msg);
+      setErrorMessage(extractCreateMemberErrorMessage(error));
+    } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -188,7 +231,7 @@ export function CreateTeamMemberModal({
       aria-labelledby="create-team-member-modal-title"
       data-create-team-member-modal
       onClick={(event) => {
-        if (event.target === event.currentTarget && !submitting) {
+        if (event.target === event.currentTarget && !submittingRef.current) {
           onClose();
         }
       }}
@@ -316,10 +359,10 @@ export function CreateTeamMemberModal({
             <button
               type="button"
               disabled={submitting}
-              aria-pressed={permissionMode === 'fullAgency'}
-              onClick={() => setPermissionMode('fullAgency')}
+              aria-pressed={permissionMode === 'full_access'}
+              onClick={() => setPermissionMode('full_access')}
               className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-                permissionMode === 'fullAgency'
+                permissionMode === 'full_access'
                   ? 'border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
                   : 'border-[var(--line)] bg-[var(--paper)] font-medium text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
               }`}
@@ -329,10 +372,10 @@ export function CreateTeamMemberModal({
             <button
               type="button"
               disabled={submitting}
-              aria-pressed={permissionMode === 'auto'}
-              onClick={() => setPermissionMode('auto')}
+              aria-pressed={permissionMode === 'ask'}
+              onClick={() => setPermissionMode('ask')}
               className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-                permissionMode === 'auto'
+                permissionMode === 'ask'
                   ? 'border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
                   : 'border-[var(--line)] bg-[var(--paper)] font-medium text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
               }`}

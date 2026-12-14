@@ -43,9 +43,23 @@ import { useTranslation } from 'react-i18next';
 import { track } from '@/analytics';
 import brandMark from '@/assets/brand/agenteam-mark.svg';
 import ministerHeadMark from '@/assets/brand/minister-head.png';
-import { createSession, getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
+import { deleteSession as deleteSessionById, getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
 import { resolveContinuationTail } from '../../../shared/sessionContinuation';
+import {
+  findDuplicateEmployeeInTeam,
+  formatDuplicateEmployeeNameError,
+} from '../../../shared/employeeName';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from '../../../shared/executionTarget';
+import type { RuntimeSource, RuntimeType } from '../../../shared/types/runtime';
 import { createEmployee, type EmployeeRecord } from '@/config/services/employeeService';
+import {
+  provisionEmployeeSession,
+  runtimePermissionForTemplate,
+} from '@/features/team-templates/templateProvisioner';
 import { SidebarBrandElectric } from './SidebarBrandElectric';
 import {
   CreateTeamMemberModal,
@@ -86,6 +100,7 @@ import { MenuItem } from '@/components/ui/MenuItem';
 import { Popover } from '@/components/ui/Popover';
 import { isLeaderEmployee } from './leaderEmployee';
 import {
+  CODEX_SUBSCRIPTION_PROVIDER_ID,
   isProjectActiveForUser,
   isProjectArchived,
   isProjectVisibleToUser,
@@ -637,6 +652,7 @@ export default memo(function GlobalSidebar({
   const [pendingDeleteSession, setPendingDeleteSession] = useState<SessionMetadata | null>(null);
   const [statsSession, setStatsSession] = useState<SessionMetadata | null>(null);
   const [createMemberProject, setCreateMemberProject] = useState<Project | null>(null);
+  const [searchExpandedWorkspaceKey, setSearchExpandedWorkspaceKey] = useState<string | null>(null);
   const pinInFlightRef = useRef(new Set<string>());
   const archiveInFlightRef = useRef(new Set<string>());
   const childLayerOpen = newAgentPanelOpen
@@ -688,10 +704,21 @@ export default memo(function GlobalSidebar({
     () => activeProjects.map((project) => project.path),
     [activeProjects],
   );
-  const expandedWorkspaceKeys = useMemo(
+  const persistedExpandedWorkspaceKeys = useMemo(
     () => resolveExpandedTeamCardKeys(preference, activeWorkspacePaths),
     [activeWorkspacePaths, preference],
   );
+  const expandedWorkspaceKeys = useMemo(() => {
+    if (!searchExpandedWorkspaceKey) return persistedExpandedWorkspaceKeys;
+    if (persistedExpandedWorkspaceKeys.includes(searchExpandedWorkspaceKey)) {
+      return persistedExpandedWorkspaceKeys;
+    }
+    const validKeySet = new Set(activeWorkspacePaths.map(normalizeWorkspacePathIdentity));
+    if (!validKeySet.has(searchExpandedWorkspaceKey)) {
+      return persistedExpandedWorkspaceKeys;
+    }
+    return [...persistedExpandedWorkspaceKeys, searchExpandedWorkspaceKey];
+  }, [activeWorkspacePaths, persistedExpandedWorkspaceKeys, searchExpandedWorkspaceKey]);
   const taskCenterData = useGlobalSidebarTaskCenterData(activeWorkspacePaths, searchOpen);
   const activity = useSessionActivity();
   const needsActivityWorkspaceMetadata = useMemo(() => {
@@ -912,13 +939,23 @@ export default memo(function GlobalSidebar({
 
   const handleToggleWorkspace = useCallback((project: Project) => {
     const key = normalizeWorkspacePathIdentity(project.path);
+    const wasSearchExpandedOnly =
+      searchExpandedWorkspaceKey === key
+      && !(preferenceRef.current.expandedTeamCardKeys ?? []).includes(key);
+    if (searchExpandedWorkspaceKey === key) {
+      setSearchExpandedWorkspaceKey(null);
+    }
+    if (wasSearchExpandedOnly) {
+      // Collapsing a search-auto-expanded team restores the persisted collapsed state.
+      return;
+    }
     updatePreference((current) => {
       const keys = new Set(current.expandedTeamCardKeys ?? []);
       if (keys.has(key)) keys.delete(key);
       else keys.add(key);
       return { ...current, expandedTeamCardKeys: [...keys] };
     });
-  }, [updatePreference]);
+  }, [searchExpandedWorkspaceKey, updatePreference]);
 
   const rememberChildLayerOrigin = useCallback((origin?: HTMLElement | null) => {
     childLayerReturnFocusRef.current = origin ?? flyoutTriggerRef.current;
@@ -1169,25 +1206,82 @@ export default memo(function GlobalSidebar({
     const project = createMemberProject;
     if (!project) return;
     const teamAgentId = project.agentId ?? project.id;
-    const createdSession = await createSession(project.path, payload.defaultTarget?.runtime, {
+    const trimmedName = payload.name.trim();
+
+    if (findDuplicateEmployeeInTeam(employees, teamAgentId, trimmedName)) {
+      throw new Error(formatDuplicateEmployeeNameError(trimmedName));
+    }
+
+    const teamAgent = project.agentId ? getAgentById(config, project.agentId) : undefined;
+    const rawTargetRuntime = payload.defaultTarget?.runtime?.trim() ?? '';
+    const rawTargetProviderId = payload.defaultTarget?.providerId?.trim() ?? '';
+
+    let effectiveRuntime: RuntimeType = 'builtin';
+    let effectiveRuntimeSource: RuntimeSource | undefined;
+
+    if (rawTargetRuntime === 'antigravity' || rawTargetProviderId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+      effectiveRuntime = 'antigravity';
+      effectiveRuntimeSource = 'system-cli';
+    } else if (rawTargetRuntime === 'claude-code' || rawTargetProviderId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+      effectiveRuntime = 'claude-code';
+      effectiveRuntimeSource = 'system-cli';
+    } else if (rawTargetProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+      effectiveRuntime = 'codex';
+      effectiveRuntimeSource = 'managed-provider';
+    } else if (rawTargetRuntime === 'codex' || rawTargetProviderId === SYSTEM_CODEX_PROVIDER_ID) {
+      effectiveRuntime = 'codex';
+      effectiveRuntimeSource = 'system-cli';
+    } else if (!payload.defaultTarget) {
+      const agentRuntime = teamAgent?.runtime;
+      const agentProviderId = teamAgent?.providerId?.trim() ?? '';
+      if (agentRuntime === 'antigravity' || agentProviderId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+        effectiveRuntime = 'antigravity';
+        effectiveRuntimeSource = 'system-cli';
+      } else if (agentRuntime === 'claude-code' || agentProviderId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+        effectiveRuntime = 'claude-code';
+        effectiveRuntimeSource = 'system-cli';
+      } else if (agentProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+        effectiveRuntime = 'codex';
+        effectiveRuntimeSource = 'managed-provider';
+      } else if (agentRuntime === 'codex' || agentProviderId === SYSTEM_CODEX_PROVIDER_ID) {
+        effectiveRuntime = 'codex';
+        effectiveRuntimeSource = 'system-cli';
+      }
+    }
+
+    const mappedNativePermission = runtimePermissionForTemplate(
+      payload.permissionMode,
+      effectiveRuntime,
+      effectiveRuntimeSource,
+    );
+
+    const sessionForMember = await provisionEmployeeSession({
+      agentDir: project.path,
+      name: trimmedName,
+      runtime: effectiveRuntime,
       providerId: payload.defaultTarget?.providerId,
       model: payload.defaultTarget?.model,
       permissionMode: payload.permissionMode,
-      seedMaxPermission: payload.seedMaxPermission,
     });
-    const renamed = await updateSession(createdSession.id, { title: payload.name }).catch(() => null);
-    const sessionForMember: SessionMetadata = {
-      ...(renamed ?? createdSession),
-      title: payload.name,
-    };
-    await createEmployee({
-      teamAgentId,
-      name: payload.name,
-      roleTitle: payload.roleTitle,
-      defaultTarget: payload.defaultTarget,
-      permissionMode: payload.permissionMode,
-      activeSessionId: sessionForMember.id,
-    });
+
+    try {
+      await createEmployee({
+        teamAgentId,
+        name: trimmedName,
+        roleTitle: payload.roleTitle,
+        defaultTarget: payload.defaultTarget,
+        permissionMode: mappedNativePermission,
+        activeSessionId: sessionForMember.id,
+      });
+    } catch (error) {
+      try {
+        await deleteSessionById(sessionForMember.id);
+      } catch {
+        // Best-effort orphan session cleanup; preserve the original error.
+      }
+      throw error;
+    }
+
     taskCenterData.actions.applySessionMetadata(sessionForMember);
     taskCenterData.actions.refreshSessions();
     const workspaceKey = normalizeWorkspacePathIdentity(project.path);
@@ -1198,7 +1292,7 @@ export default memo(function GlobalSidebar({
     });
     setCreateMemberProject(null);
     await handleOpenSession(sessionForMember, project);
-  }, [createMemberProject, handleOpenSession, taskCenterData.actions, updatePreference]);
+  }, [config, createMemberProject, employees, handleOpenSession, taskCenterData.actions, updatePreference]);
 
   const handleNewAgentCreated = useCallback((project: Project, meta?: NewAgentCreatedMeta) => {
     setRecentlyCreatedWorkspaceKey(normalizeWorkspacePathIdentity(project.path));
@@ -1884,7 +1978,10 @@ export default memo(function GlobalSidebar({
               projects={activeProjects}
               taskCenterData={taskCenterData}
               onClose={handleSearchClose}
-              onOpenSession={(session, project) => { void handleOpenSession(session, project, resolveSearchSessionTarget); }}
+              onOpenSession={(session, project) => {
+                setSearchExpandedWorkspaceKey(normalizeWorkspacePathIdentity(project.path));
+                void handleOpenSession(session, project, resolveSearchSessionTarget);
+              }}
               onRenameSession={handleRenameSession}
               tagIntent={historyTagIntent}
               onTagIntentConsumed={onHistoryTagIntentConsumed}
@@ -2848,15 +2945,17 @@ function WorkspaceRow({
         placement="bottom-end"
         className="global-sidebar-nested-layer w-44 py-1"
       >
-        <MenuItem icon={<SlidersIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.agentSettings')} onClick={() => { setMenu(false); onAgentSettings(menuRef.current); }} />
-        <MenuItem icon={<FolderOpenIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.openFolder')} onClick={() => { setMenu(false); onOpenFolder(); }} />
-        <MenuItem
-          icon={project.pinnedAt ? <PinOffIcon className="h-3.5 w-3.5" /> : <PinIcon className="h-3.5 w-3.5" />}
-          label={project.pinnedAt ? tLauncher('workspaceCard.unpin') : tLauncher('workspaceCard.pin')}
-          onClick={() => { setMenu(false); onTogglePin(); }}
-        />
-        <MenuItem icon={<ArchiveIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.archive')} onClick={() => { setMenu(false); onArchive(); }} />
-        <MenuItem icon={<TrashIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.remove')} tone="danger" onClick={() => { setMenu(false); onRemove(menuRef.current); }} />
+        <div onClick={(event) => event.stopPropagation()}>
+          <MenuItem icon={<SlidersIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.agentSettings')} onClick={() => { setMenu(false); onAgentSettings(menuRef.current); }} />
+          <MenuItem icon={<FolderOpenIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.openFolder')} onClick={() => { setMenu(false); onOpenFolder(); }} />
+          <MenuItem
+            icon={project.pinnedAt ? <PinOffIcon className="h-3.5 w-3.5" /> : <PinIcon className="h-3.5 w-3.5" />}
+            label={project.pinnedAt ? tLauncher('workspaceCard.unpin') : tLauncher('workspaceCard.pin')}
+            onClick={() => { setMenu(false); onTogglePin(); }}
+          />
+          <MenuItem icon={<ArchiveIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.archive')} onClick={() => { setMenu(false); onArchive(); }} />
+          <MenuItem icon={<TrashIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.remove')} tone="danger" onClick={() => { setMenu(false); onRemove(menuRef.current); }} />
+        </div>
       </Popover>
     </div>
   );

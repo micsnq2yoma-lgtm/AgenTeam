@@ -1,6 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CreateTeamMemberModal } from './CreateTeamMemberModal';
+import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
+import {
+  CreateTeamMemberModal,
+  extractCreateMemberErrorMessage,
+  resolveRuntimeForProviderId,
+} from './CreateTeamMemberModal';
 
 const mockConfigState = vi.hoisted(() => ({
   config: {
@@ -14,17 +19,15 @@ const mockConfigState = vi.hoisted(() => ({
     {
       id: 'deepseek',
       name: 'DeepSeek',
-      runtime: 'builtin',
       models: [
         { model: 'deepseek-chat', modelName: 'DeepSeek V3' },
       ],
     },
     {
-      id: 'antigravity-cli',
-      name: 'Antigravity',
-      runtime: 'antigravity',
+      id: 'codex-sub',
+      name: 'Codex (Managed)',
       models: [
-        { model: 'gemini-4-neon', modelName: 'Gemini 4 Neon' },
+        { model: 'gpt-5.3-codex', modelName: 'GPT-5.3 Codex' },
       ],
     },
   ],
@@ -41,7 +44,7 @@ describe('CreateTeamMemberModal', () => {
     vi.clearAllMocks();
   });
 
-  it('validates required member name, supports custom role, model selection and permission mode, and submits full payload', async () => {
+  it('validates required name, derives canonical runtime & permissionMode for managed codex, and submits full payload', async () => {
     const onSubmit = vi.fn(async () => undefined);
     const onClose = vi.fn();
 
@@ -57,12 +60,10 @@ describe('CreateTeamMemberModal', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText('所属团队：ATM修改-Gemini')).toBeInTheDocument();
 
-    // Empty name blocks submission and shows inline error
     fireEvent.click(screen.getByRole('button', { name: '创建并对话' }));
     expect(screen.getByRole('alert')).toHaveTextContent('请输入成员名称');
     expect(onSubmit).not.toHaveBeenCalled();
 
-    // Fill name, choose custom role, explicit model, and confirm permission mode
     const nameInput = screen.getByLabelText(/成员名称/);
     fireEvent.change(nameInput, { target: { value: '美杜莎' } });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -74,10 +75,9 @@ describe('CreateTeamMemberModal', () => {
     const modelTrigger = screen.getByRole('button', { name: '执行模型' });
     expect(modelTrigger).toHaveTextContent('全局默认 · DeepSeek V3');
     fireEvent.click(modelTrigger);
-    fireEvent.click(screen.getByRole('button', { name: 'Antigravity · Gemini 4 Neon' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Codex (Managed) · GPT-5.3 Codex' }));
 
     fireEvent.click(screen.getByRole('button', { name: '重要操作需确认' }));
-
     fireEvent.click(screen.getByRole('button', { name: '创建并对话' }));
 
     await waitFor(() => {
@@ -85,19 +85,17 @@ describe('CreateTeamMemberModal', () => {
         name: '美杜莎',
         roleTitle: '前端架构师',
         defaultTarget: {
-          providerId: 'antigravity-cli',
-          model: 'gemini-4-neon',
+          runtime: 'codex',
+          providerId: CODEX_SUBSCRIPTION_PROVIDER_ID,
+          model: 'gpt-5.3-codex',
         },
-        permissionMode: 'auto',
-        seedMaxPermission: false,
+        permissionMode: 'ask',
       });
     });
   });
 
-  it('submits global default model with fullAgency permission by default and surfaces backend errors without closing', async () => {
-    const onSubmit = vi.fn(async () => {
-      throw new Error('同团队已存在名为「萧炎」的智能体');
-    });
+  it('surfaces raw Tauri string rejections verbatim inline without closing and supports Escape close', async () => {
+    const onSubmit = vi.fn(() => Promise.reject('当前团队已存在同名智能体「萧炎」'));
     const onClose = vi.fn();
 
     render(
@@ -118,16 +116,58 @@ describe('CreateTeamMemberModal', () => {
         name: '萧炎',
         roleTitle: '独立复核',
         defaultTarget: undefined,
-        permissionMode: 'fullAgency',
-        seedMaxPermission: true,
+        permissionMode: 'full_access',
       });
     });
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('同团队已存在名为「萧炎」的智能体');
+    expect(await screen.findByRole('alert')).toHaveTextContent('当前团队已存在同名智能体「萧炎」');
     expect(onClose).not.toHaveBeenCalled();
 
-    // Escape closes modal
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('guards against duplicate synchronous submissions with submittingRef hard lock', async () => {
+    let resolveSubmit!: () => void;
+    const onSubmit = vi.fn(
+      () => new Promise<void>((resolve) => {
+        resolveSubmit = resolve;
+      }),
+    );
+
+    render(
+      <CreateTeamMemberModal
+        open
+        teamName="ATM修改-Gemini"
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/成员名称/), { target: { value: '药老' } });
+    const form = screen.getByRole('dialog').querySelector('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '创建中…' })).toBeDisabled();
+
+    resolveSubmit();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '创建并对话' })).not.toBeDisabled();
+    });
+  });
+
+  it('normalizes provider runtimes and error payloads cleanly', () => {
+    expect(resolveRuntimeForProviderId('deepseek')).toBe('builtin');
+    expect(resolveRuntimeForProviderId('codex-sub')).toBe('codex');
+    expect(resolveRuntimeForProviderId('antigravity-cli')).toBe('antigravity');
+    expect(resolveRuntimeForProviderId('claude-code-cli')).toBe('claude-code');
+
+    expect(extractCreateMemberErrorMessage('raw tauri error')).toBe('raw tauri error');
+    expect(extractCreateMemberErrorMessage(new Error('error instance'))).toBe('error instance');
+    expect(extractCreateMemberErrorMessage({ message: 'object message' })).toBe('object message');
+    expect(extractCreateMemberErrorMessage({ error: 'object error' })).toBe('object error');
+    expect(extractCreateMemberErrorMessage(null)).toBe('创建成员失败，请稍后重试');
   });
 });

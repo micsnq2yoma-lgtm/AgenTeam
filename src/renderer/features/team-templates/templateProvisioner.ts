@@ -13,6 +13,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 import {
   createSession,
+  deleteSession,
   updateSession,
   type SessionMetadata,
 } from '@/api/sessionClient';
@@ -225,7 +226,7 @@ export async function removePreparedTeamFolder(destPath: string): Promise<void> 
   }
 }
 
-function runtimePermissionForTemplate(
+export function runtimePermissionForTemplate(
   mode: TemplatePermissionMode,
   runtime: RuntimeType,
   runtimeSource?: RuntimeSource,
@@ -369,18 +370,32 @@ export async function provisionEmployeeSession(
     origin: { kind: 'desktop', surface: 'agent_setup' },
   });
 
-  const patched = await updateSession(created.id, {
-    title: trimmedName,
-    titleSource: 'user',
-    ...(input.pin ? { pinned: true } : {}),
-  });
+  let patched: SessionMetadata | null = null;
+  try {
+    patched = await updateSession(created.id, {
+      title: trimmedName,
+      titleSource: 'user',
+      ...(input.pin ? { pinned: true } : {}),
+    });
+  } catch (error) {
+    try {
+      await deleteSession(created.id);
+    } catch {
+      // Best-effort orphan session cleanup; preserve the original error.
+    }
+    throw error;
+  }
 
-  return patched ?? {
-    ...created,
-    title: trimmedName,
-    titleSource: 'user',
-    ...(input.pin ? { pinnedAt: new Date().toISOString() } : {}),
-  };
+  if (!patched) {
+    try {
+      await deleteSession(created.id);
+    } catch {
+      // Best-effort orphan session cleanup.
+    }
+    throw new Error('设置新成员会话标题失败，请稍后重试');
+  }
+
+  return patched;
 }
 
 export function buildTemplateTeamAgentDefaults(
