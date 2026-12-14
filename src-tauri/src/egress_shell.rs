@@ -1,59 +1,194 @@
+//! ISS-021 P0-1: Reversible `BusinessGeneration` egress circuit breaker.
+//!
+//! Replaces the old `app.request_restart()` + second `run_recovery` Builder
+//! architecture. The main desktop window, Global Sidecar, and idle sessions
+//! remain alive across egress lock/unlock transitions:
+//! - `Suspect` closes new admission with retryable `"egress_restriction_verifying"`.
+//! - `must_lock()` (`Mismatch` / `Unavailable`) or policy/lock epoch change
+//!   0ms-parks `BusinessGeneration`, surgically retires only active unisolated
+//!   sessions (1A), and records all interrupted work durably in `work_ledger`.
+//! - Once egress recovers (`is_allowed()`), `unpark_business(generation)` reopens
+//!   admission and triggers single-coordinator recovery from `work_ledger`.
+
 use crate::egress_restriction::{self, CheckState, EgressRestrictionStatus};
 use crate::session_activity::SessionActivity;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{ipc::Invoke, Manager, WebviewUrl, WebviewWindowBuilder};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use tauri::{ipc::Invoke, Manager};
 use tokio::sync::watch;
 
-static RESTART_FOR_RESTRICTION: AtomicBool = AtomicBool::new(false);
+static BUSINESS_GENERATION: AtomicU64 = AtomicU64::new(1);
+static BUSINESS_PARKED: AtomicBool = AtomicBool::new(false);
 
-pub fn restarting() -> bool {
-    RESTART_FOR_RESTRICTION.load(Ordering::Acquire)
+pub fn current_business_generation() -> u64 {
+    BUSINESS_GENERATION.load(Ordering::Acquire)
 }
 
-fn needs_restart(
-    recovery_only: bool,
-    initial: &EgressRestrictionStatus,
-    current: &EgressRestrictionStatus,
-) -> bool {
-    if recovery_only {
-        return current.is_allowed();
+pub fn is_business_parked() -> bool {
+    BUSINESS_PARKED.load(Ordering::Acquire)
+}
+
+/// Backward-compatible alias checked by `management_api` and `sidecar/shutdown`.
+/// Semantics: business work is currently parked due to egress restriction
+/// (the host application itself NEVER restarts for egress).
+pub fn restarting() -> bool {
+    is_business_parked()
+}
+
+pub fn is_verifying() -> bool {
+    !is_business_parked() && egress_restriction::cmd_get_egress_restriction().is_suspect()
+}
+
+/// 0ms synchronous business-generation park. Increments generation, revokes new
+/// admission permits reversibly, and never touches permanent `AppExit`.
+pub fn park_business(reason: &str) -> u64 {
+    let next_gen = BUSINESS_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    BUSINESS_PARKED.store(true, Ordering::Release);
+    if let Err(error) = crate::sidecar::park_business_creation(next_gen) {
+        crate::ulog_warn!(
+            "[egress] park_business_creation(gen={}) warning: {}",
+            next_gen,
+            error
+        );
     }
-    // A policy switch retires every previously admitted SDK/background process,
-    // even when both configurations have a matching host IP. lock_epoch also
-    // catches a lock and subsequent match coalesced by the watch channel.
-    current.must_lock()
-        || current.lock_epoch != initial.lock_epoch
-        || current.policy_epoch != initial.policy_epoch
+    crate::ulog_info!(
+        "[egress] BusinessGeneration parked gen={} reason={}",
+        next_gen,
+        reason
+    );
+    next_gen
+}
+
+/// Reversibly reopen business admission when egress recovers for `generation`.
+pub fn unpark_business(generation: u64) -> bool {
+    let current = BUSINESS_GENERATION.load(Ordering::Acquire);
+    if current != generation {
+        return false;
+    }
+    BUSINESS_PARKED.store(false, Ordering::Release);
+    crate::sidecar::unpark_business_creation(generation);
+    crate::ulog_info!("[egress] BusinessGeneration unparked gen={}", generation);
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EgressTransition {
+    None,
+    Park,
+    Unpark,
+}
+
+fn decide_transition(
+    currently_parked: bool,
+    last_allowed: &EgressRestrictionStatus,
+    current: &EgressRestrictionStatus,
+) -> EgressTransition {
+    if currently_parked {
+        if current.is_allowed() {
+            return EgressTransition::Unpark;
+        }
+        return EgressTransition::None;
+    }
+    if current.must_lock()
+        || current.lock_epoch != last_allowed.lock_epoch
+        || current.policy_epoch != last_allowed.policy_epoch
+    {
+        return EgressTransition::Park;
+    }
+    EgressTransition::None
 }
 
 pub fn guard_invoke(
     handler: impl Fn(Invoke<tauri::Wry>) -> bool,
 ) -> impl Fn(Invoke<tauri::Wry>) -> bool {
     move |invoke| {
-        let recovery = matches!(
+        let always_allowed = matches!(
             invoke.message.command(),
             "cmd_get_egress_restriction"
                 | "cmd_set_egress_restriction"
                 | "cmd_recheck_egress_restriction"
+                | "cmd_get_proxy_config"
+                | "cmd_set_proxy_config"
+                | "cmd_get_app_config"
+                | "cmd_get_unified_logs"
         );
-        if !recovery && (restarting() || !egress_restriction::is_allowed()) {
-            invoke.resolver.reject("egress_restriction_locked");
-            return true;
+        if !always_allowed {
+            let status = egress_restriction::cmd_get_egress_restriction();
+            if is_business_parked() || status.must_lock() {
+                invoke.resolver.reject("egress_restriction_locked");
+                return true;
+            }
+            if status.is_suspect() {
+                invoke.resolver.reject("egress_restriction_verifying");
+                return true;
+            }
         }
         handler(invoke)
     }
 }
 
-async fn retire_business_work(app: &tauri::AppHandle) {
-    let scheduler = crate::task_scheduler::get_task_scheduler();
-    scheduler.capture_egress_interruptions().await;
+/// Return IDs of actively running sessions that are not proven to be
+/// exclusively VerifyBridge-isolated. Idle / WaitingForUser / Completed /
+/// Linger sessions are excluded so they stay alive across egress park.
+fn collect_unisolated_active_session_ids(
+    activity: &HashMap<String, SessionActivity>,
+    runtime_lookup: impl Fn(&str) -> Option<Option<String>>,
+    verified_bridge_isolated: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut active = Vec::new();
+    for (session_id, state) in activity {
+        if *state != SessionActivity::Running {
+            continue;
+        }
+        let Some(runtime) = runtime_lookup(session_id) else {
+            active.push(session_id.clone());
+            continue;
+        };
+        if runtime.is_some() || !verified_bridge_isolated(session_id) {
+            active.push(session_id.clone());
+        }
+    }
+    active.sort();
+    active
+}
+
+fn app_unisolated_active_session_ids(app: &tauri::AppHandle) -> Vec<String> {
+    let activity = app
+        .state::<std::sync::Arc<crate::session_activity::SessionActivityRegistry>>()
+        .snapshot();
+    if !activity
+        .values()
+        .any(|state| *state == SessionActivity::Running)
+    {
+        return Vec::new();
+    }
     let sidecars = app
         .state::<crate::sidecar::ManagedSidecarManager>()
         .inner()
         .clone();
-    // Read which conversations were mid-turn before any Sidecar stops:
-    // retiring a process clears its activity.
+    let Ok(manager) = sidecars.lock() else {
+        return activity
+            .into_iter()
+            .filter_map(|(id, st)| (st == SessionActivity::Running).then_some(id))
+            .collect();
+    };
+    collect_unisolated_active_session_ids(
+        &activity,
+        |session_id| manager.session_runtime(session_id),
+        |_session_id| false,
+    )
+}
+
+/// Park active business work reversibly without restarting the host app or
+/// touching Global Sidecar / idle sessions / permanent `AppExit`.
+async fn park_business_work(app: &tauri::AppHandle, generation: u64, reason: &str) {
+    let scheduler = crate::task_scheduler::get_task_scheduler();
+    scheduler.capture_egress_interruptions().await;
+
+    let sidecars = app
+        .state::<crate::sidecar::ManagedSidecarManager>()
+        .inner()
+        .clone();
     let activity = app
         .state::<std::sync::Arc<crate::session_activity::SessionActivityRegistry>>()
         .snapshot();
@@ -62,186 +197,125 @@ async fn retire_business_work(app: &tauri::AppHandle) {
         &sidecars,
         crate::session_visibility::session_eligible_for_network_resume,
     );
-    let retire_sidecars = tauri::async_runtime::spawn_blocking(move || {
-        crate::sidecar::begin_app_exit_shutdown()?;
-        crate::sidecar::stop_all_sidecars(&sidecars, "egress-restriction")
+
+    // 1A: Surgically retire ONLY active unisolated sessions immediately (before
+    // any slow checkpoint) while keeping main window, Global Sidecar, and idle
+    // sessions alive.
+    let active_ids = app_unisolated_active_session_ids(app);
+    let sidecars_for_retire = sidecars.clone();
+    let reason_owned = reason.to_string();
+    let retire_handle = tauri::async_runtime::spawn_blocking(move || {
+        let retirement = sidecars_for_retire
+            .lock()
+            .map_err(|e| e.to_string())?
+            .retire_active_sessions_for_egress(&active_ids, &reason_owned);
+        retirement.finish();
+        Ok::<(), String>(())
     });
-    // Captured queue identities survive the transport stop and storage retries.
-    // An unavailable store must never keep a previously admitted model stream alive.
-    let recording = app
-        .state::<crate::recording::ManagedRecordingManager>()
-        .inner()
-        .clone();
-    loop {
-        let (goals, tasks, capture) = tokio::join!(
-            crate::session_goal::get_session_goal_manager().pause_active_for_egress_shutdown(),
-            scheduler.shutdown_for_egress_restriction(),
-            recording.stop_for_app_exit(),
-        );
-        if let Ok(paused) = &goals {
-            interrupted.goals.extend(paused.iter().cloned());
-        }
-        if let Ok(replay) = &tasks {
-            interrupted.tasks.extend(replay.iter().cloned());
-        }
-        if goals.is_ok() && tasks.is_ok() && capture.is_ok() {
-            break;
-        }
+
+    // Park active goals and tasks reversibly; always persist every settled item
+    // even if a sibling task fails (no mixed-success drop).
+    let (goals_res, task_outcome) = tokio::join!(
+        crate::session_goal::get_session_goal_manager().pause_active_for_egress_shutdown(),
+        scheduler.park_for_egress_restriction(),
+    );
+    if let Ok(paused) = &goals_res {
+        interrupted.goals.extend(paused.iter().cloned());
+    } else if let Err(error) = &goals_res {
         crate::ulog_error!(
-            "[egress] Could not persist interrupted work: goals={:?}, tasks={:?}, recording={:?}",
-            goals.err(),
-            tasks.err(),
-            capture.err()
+            "[egress] Could not pause active goals during park gen={}: {}",
+            generation,
+            error
         );
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
+    interrupted.tasks.extend(task_outcome.settled);
+    if !task_outcome.failures.is_empty() {
+        crate::ulog_error!(
+            "[egress] Partial task park failures gen={}: {}",
+            generation,
+            task_outcome.failures.join("; ")
+        );
+    }
+
     interrupted.captured_at_ms = chrono::Utc::now().timestamp_millis();
     crate::network_resume::save(interrupted);
-    // The ordinary exit path also drains all process owners before relaunch.
-    let retired = retire_sidecars
-        .await
-        .map_err(|error| error.to_string())
-        .and_then(|result| result);
-    if let Err(error) = retired {
-        crate::ulog_error!("[egress] Could not retire sidecars early: {}", error);
-    }
-}
 
-/// Phase 0 safety floor: during `Suspect` (before Phase 1 OS-level process tree
-/// freeze exists), only Idle / Linger / WaitingForUser Sidecars, GlobalSidecar,
-/// and explicitly `VerifyBridge`-isolated sessions may stay alive. Any actively
-/// running turn on an unisolated external CLI (`claude-code` / `codex` /
-/// `antigravity`) or unproven direct-socket runtime must trigger conservative
-/// hard-lock fallback immediately so zero unverified packets can leak during
-/// the 12s burst re-probe window.
-fn has_unisolated_active_work(
-    activity: &HashMap<String, SessionActivity>,
-    runtime_lookup: impl Fn(&str) -> Option<Option<String>>,
-    verified_bridge_isolated: impl Fn(&str) -> bool,
-) -> bool {
-    for (session_id, state) in activity {
-        if *state != SessionActivity::Running {
-            continue;
+    match retire_handle.await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            crate::ulog_error!(
+                "[egress] Active session retirement error gen={}: {}",
+                generation,
+                error
+            );
         }
-        let Some(runtime) = runtime_lookup(session_id) else {
-            // Running activity with unknown/unindexed sidecar: fail closed.
-            return true;
-        };
-        if runtime.is_some() {
-            // External CLI (`claude-code`, `codex`, `antigravity`) owns direct
-            // OS sockets outside VerifyBridge.
-            return true;
-        }
-        if !verified_bridge_isolated(session_id) {
-            // Builtin turn not proven to be exclusively VerifyBridge-isolated
-            // (e.g. subscription/third-party relay or active bash/tool subprocess).
-            return true;
+        Err(error) => {
+            crate::ulog_error!(
+                "[egress] Active session retirement join error gen={}: {}",
+                generation,
+                error
+            );
         }
     }
-    false
-}
-
-fn app_has_unisolated_active_work(app: &tauri::AppHandle) -> bool {
-    let activity = app
-        .state::<std::sync::Arc<crate::session_activity::SessionActivityRegistry>>()
-        .snapshot();
-    if !activity
-        .values()
-        .any(|state| *state == SessionActivity::Running)
-    {
-        return false;
-    }
-    let sidecars = app
-        .state::<crate::sidecar::ManagedSidecarManager>()
-        .inner()
-        .clone();
-    let Ok(manager) = sidecars.lock() else {
-        // Lock poisoned: fail closed and fall back to hard lock.
-        return true;
-    };
-    has_unisolated_active_work(
-        &activity,
-        |session_id| manager.session_runtime(session_id),
-        // Phase 0 does not yet track per-turn VerifyBridge exclusivity in Rust;
-        // keep conservative fail-closed for any actively Running turn while
-        // preserving Idle / Linger / WaitingForUser / GlobalSidecar instances.
-        |_session_id| false,
-    )
 }
 
 pub fn monitor(
     app: tauri::AppHandle,
     mut access: watch::Receiver<EgressRestrictionStatus>,
-    recovery_only: bool,
     initial: EgressRestrictionStatus,
 ) {
     egress_restriction::start_monitor(app.clone());
     tauri::async_runtime::spawn(async move {
+        let mut last_allowed = initial;
+        let mut parked_gen: Option<u64> = is_business_parked().then(current_business_generation);
+
         loop {
             let status = access.borrow_and_update().clone();
-            if !recovery_only
-                && status.state == CheckState::Suspect
-                && app_has_unisolated_active_work(&app)
-            {
-                egress_restriction::escalate_suspect_to_unavailable("unisolated_active_turn");
-                continue;
-            }
-            if needs_restart(recovery_only, &initial, &status) {
-                RESTART_FOR_RESTRICTION.store(true, Ordering::Release);
-                if !recovery_only {
-                    retire_business_work(&app).await;
+
+            // 1A: During Suspect, retire only active unisolated sessions
+            // immediately to prevent unverified packets without restarting the
+            // app or killing idle sessions.
+            if parked_gen.is_none() && status.state == CheckState::Suspect {
+                let active_ids = app_unisolated_active_session_ids(&app);
+                if !active_ids.is_empty() {
+                    let gen = park_business("suspect_unisolated_active_turn");
+                    parked_gen = Some(gen);
+                    park_business_work(&app, gen, "suspect-unisolated-active").await;
+                    continue;
                 }
-                app.request_restart();
-                return;
             }
+
+            match decide_transition(parked_gen.is_some(), &last_allowed, &status) {
+                EgressTransition::Park => {
+                    let gen = park_business("egress_locked_or_epoch_changed");
+                    parked_gen = Some(gen);
+                    park_business_work(&app, gen, "egress-locked").await;
+                }
+                EgressTransition::Unpark => {
+                    if let Some(gen) = parked_gen.take() {
+                        if unpark_business(gen) {
+                            last_allowed = status.clone();
+                            crate::task_scheduler::get_task_scheduler()
+                                .resume_after_egress_unpark()
+                                .await;
+                            let app_for_resume = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                crate::network_resume::resume_after_egress_recovery(app_for_resume)
+                                    .await;
+                            });
+                        }
+                    }
+                }
+                EgressTransition::None => {
+                    if parked_gen.is_none() && status.is_allowed() {
+                        last_allowed = status;
+                    }
+                }
+            }
+
             if access.changed().await.is_err() {
                 return;
             }
-        }
-    });
-}
-
-pub fn run_recovery(
-    access: watch::Receiver<EgressRestrictionStatus>,
-    initial: EgressRestrictionStatus,
-) {
-    // A separate builder only exposes recovery commands. No sidecars, automation,
-    // update checks, external CLI server, embedded browser or third-party plugins.
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
-        }))
-        .invoke_handler(tauri::generate_handler![
-            egress_restriction::cmd_get_egress_restriction,
-            egress_restriction::cmd_set_egress_restriction,
-            egress_restriction::cmd_recheck_egress_restriction,
-        ])
-        .setup(move |app| {
-            // Normal shutdown has already drained its children. Also reap orphans
-            // after a crash before admitting another full application instance.
-            let previous = crate::app_dirs::acquire_lock().had_prior_instance();
-            crate::sidecar::cleanup_stale_sidecars_preamble();
-            crate::sidecar::cleanup_stale_sidecars(previous);
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-                .scroll_bar_style(crate::webview_policy::scroll_bar_style())
-                .title("AgenTeam")
-                .inner_size(800.0, 600.0)
-                .initialization_script("window.__AGENTEAM_RECOVERY_ONLY__ = true;")
-                .on_navigation(|url| {
-                    matches!(crate::classify_navigation(url), crate::NavDecision::Allow)
-                })
-                .build()?;
-            monitor(app.handle().clone(), access, true, initial);
-            Ok(())
-        })
-        .build(crate::app_context())
-        .expect("building the network restriction recovery window");
-    app.run(|_, event| {
-        if let tauri::RunEvent::Exit = event {
-            crate::app_dirs::release_lock();
         }
     });
 }
@@ -251,89 +325,97 @@ mod tests {
     use super::*;
     use egress_restriction::CheckState;
 
-    #[test]
-    fn restart_retires_stale_admissions_and_reopens_only_after_recovery() {
-        let matched = EgressRestrictionStatus {
+    fn status_with(
+        state: CheckState,
+        admission_epoch: u64,
+        lock_epoch: u64,
+        policy_epoch: u64,
+    ) -> EgressRestrictionStatus {
+        EgressRestrictionStatus {
             enabled: true,
-            expected_ip: "203.0.113.1".into(),
-            observed_ip: Some("203.0.113.1".into()),
-            state: CheckState::Matched,
-            admission_epoch: 0,
-            lock_epoch: 0,
-            policy_epoch: 1,
-        };
-        let suspect = EgressRestrictionStatus {
-            state: CheckState::Suspect,
-            admission_epoch: 1,
-            lock_epoch: 0,
-            ..matched.clone()
-        };
-        let locked = EgressRestrictionStatus {
-            state: CheckState::Mismatch,
-            admission_epoch: 1,
-            lock_epoch: 1,
-            ..matched.clone()
-        };
-        assert!(!needs_restart(false, &matched, &matched));
-        // Entering Suspect without lock_epoch change must not restart idle/isolated work.
-        assert!(!needs_restart(false, &matched, &suspect));
-        assert!(needs_restart(false, &matched, &locked));
-        assert!(!needs_restart(true, &locked, &locked));
-        assert!(!needs_restart(true, &locked, &suspect));
-        assert!(needs_restart(true, &locked, &matched));
-        assert!(needs_restart(
-            false,
-            &matched,
-            &EgressRestrictionStatus {
-                lock_epoch: 1,
-                ..matched.clone()
-            }
-        ));
-        assert!(needs_restart(
-            false,
-            &matched,
-            &EgressRestrictionStatus {
-                policy_epoch: 2,
-                ..matched.clone()
-            }
-        ));
+            expected_ip: "192.204.1.1".into(),
+            observed_ip: (state == CheckState::Matched).then(|| "192.204.1.1".into()),
+            state,
+            admission_epoch,
+            lock_epoch,
+            policy_epoch,
+        }
     }
 
     #[test]
-    fn phase0_keepalive_safety_floor_protects_idle_and_flags_unisolated_active_turns() {
-        // No running sessions (Idle / WaitingForUser / Completed / Error) -> safe to keep alive
-        let mut idle_only = HashMap::new();
-        idle_only.insert("s-wait".to_string(), SessionActivity::WaitingForUser);
-        idle_only.insert("s-done".to_string(), SessionActivity::Completed);
-        assert!(!has_unisolated_active_work(
-            &idle_only,
-            |_| Some(Some("antigravity".to_string())),
-            |_| false,
-        ));
+    fn replay_1213_nine_egress_flaps_reversibly_parks_and_unparks_with_zero_restarts() {
+        let mut last_allowed = status_with(CheckState::Matched, 0, 0, 1);
+        let mut parked_gen: Option<u64> = None;
+        let mut park_count = 0usize;
+        let mut unpark_count = 0usize;
 
-        // Running external CLI (antigravity / codex / claude-code) -> MUST fall back to hard lock
-        let mut active_cli = HashMap::new();
-        active_cli.insert("s-agy".to_string(), SessionActivity::Running);
-        assert!(has_unisolated_active_work(
-            &active_cli,
-            |_| Some(Some("antigravity".to_string())),
-            |_| true,
-        ));
+        // Replay 9 consecutive Suspect -> Unavailable -> Matched flaps modeled
+        // after the 2026-12-13 evening incident.
+        for wave in 1..=9u64 {
+            let suspect = status_with(CheckState::Suspect, wave * 2 - 1, wave - 1, 1);
+            assert_eq!(
+                decide_transition(parked_gen.is_some(), &last_allowed, &suspect),
+                EgressTransition::None,
+                "idle Suspect must not hard-park"
+            );
 
-        // Running builtin unproven as VerifyBridge-isolated -> conservative fallback
-        let mut active_builtin = HashMap::new();
-        active_builtin.insert("s-builtin".to_string(), SessionActivity::Running);
-        assert!(has_unisolated_active_work(
-            &active_builtin,
-            |_| Some(None),
-            |_| false,
-        ));
+            let unavailable = status_with(CheckState::Unavailable, wave * 2 - 1, wave, 1);
+            assert_eq!(
+                decide_transition(parked_gen.is_some(), &last_allowed, &unavailable),
+                EgressTransition::Park
+            );
+            let gen = park_business("replay_flap");
+            parked_gen = Some(gen);
+            park_count += 1;
+            assert!(is_business_parked());
 
-        // Running builtin explicitly proven VerifyBridge-isolated -> safe to keep alive
-        assert!(!has_unisolated_active_work(
-            &active_builtin,
-            |_| Some(None),
-            |id| id == "s-builtin",
-        ));
+            // While still locked, no unpark occurs.
+            assert_eq!(
+                decide_transition(parked_gen.is_some(), &last_allowed, &unavailable),
+                EgressTransition::None
+            );
+
+            // Recovery after 2 authoritative waves restores Matched.
+            let matched = status_with(CheckState::Matched, wave * 2, wave, 1);
+            assert_eq!(
+                decide_transition(parked_gen.is_some(), &last_allowed, &matched),
+                EgressTransition::Unpark
+            );
+            assert!(unpark_business(gen));
+            parked_gen = None;
+            last_allowed = matched;
+            unpark_count += 1;
+            assert!(!is_business_parked());
+        }
+
+        assert_eq!(park_count, 9);
+        assert_eq!(unpark_count, 9);
+        // Verify permanent AppExit was never polluted: creation gate is open again.
+        assert!(!crate::sidecar::is_update_shutdown_in_progress());
+    }
+
+    #[test]
+    fn phase0_1a_retires_only_unisolated_active_sessions_and_preserves_idle_sessions() {
+        let mut activity = HashMap::new();
+        activity.insert("s-idle".to_string(), SessionActivity::Idle);
+        activity.insert("s-wait".to_string(), SessionActivity::WaitingForUser);
+        activity.insert("s-done".to_string(), SessionActivity::Completed);
+        activity.insert("s-agy".to_string(), SessionActivity::Running);
+        activity.insert("s-builtin-iso".to_string(), SessionActivity::Running);
+        activity.insert("s-builtin-raw".to_string(), SessionActivity::Running);
+
+        let retired = collect_unisolated_active_session_ids(
+            &activity,
+            |id| match id {
+                "s-agy" => Some(Some("antigravity".to_string())),
+                "s-builtin-iso" | "s-builtin-raw" => Some(None),
+                _ => Some(None),
+            },
+            |id| id == "s-builtin-iso",
+        );
+        assert_eq!(
+            retired,
+            vec!["s-agy".to_string(), "s-builtin-raw".to_string()]
+        );
     }
 }

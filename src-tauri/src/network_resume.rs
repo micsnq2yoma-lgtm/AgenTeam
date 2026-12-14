@@ -251,6 +251,24 @@ pub fn save(work: InterruptedWork) {
     if work.is_empty() {
         return;
     }
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    if let Some(ledger) = crate::work_ledger::global_work_ledger() {
+        match ledger.import_interrupted_work(&work, now_ms) {
+            Ok(count) => {
+                ulog_info!(
+                    "[network-resume] recorded {} interrupted work item(s) in work-ledger",
+                    count
+                );
+                return;
+            }
+            Err(error) => {
+                ulog_error!(
+                    "[network-resume] work-ledger write failed, falling back to legacy record: {}",
+                    error
+                );
+            }
+        }
+    }
     let Some(path) = record_path() else {
         ulog_error!("[network-resume] data directory unavailable; interrupted work not recorded");
         return;
@@ -406,85 +424,195 @@ async fn reconcile_stale_transcripts_after_restart(
     }
 }
 
-/// Consume the record after the App came back in full mode. Runs after the
+/// Resume all active work items from the durable `work_ledger` after either a
+/// full app restart or an in-process reversible egress unpark (ISS-021 P0-4).
+///
+/// Unlike legacy `take_at()`, items are marked `Resuming(attempt_no, continuation_id)`
+/// and stay durable across back-to-back restarts until terminal settlement.
+pub async fn resume_after_egress_recovery(app: AppHandle) {
+    resume_from_ledger_or_legacy(app, false).await;
+}
+
+/// Consume pending work after the App came back in full mode. Runs after the
 /// Task scheduler and Goal manager finished their own startup recovery.
 pub async fn resume_after_restart(app: AppHandle) {
+    resume_from_ledger_or_legacy(app, true).await;
+}
+
+async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
     let sidecars = app
         .state::<crate::sidecar::ManagedSidecarManager>()
         .inner()
         .clone();
-    let Some(path) = record_path() else {
-        reconcile_stale_transcripts_after_restart(&app, &sidecars, &[]).await;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    let Some(ledger) = crate::work_ledger::global_work_ledger() else {
+        if reconcile_stale {
+            reconcile_stale_transcripts_after_restart(&app, &sidecars, &[]).await;
+        }
         return;
     };
-    let Some(work) = take_at(&path, chrono::Utc::now().timestamp_millis()) else {
-        reconcile_stale_transcripts_after_restart(&app, &sidecars, &[]).await;
+
+    // Idempotently migrate any unconsumed legacy `network_resume.json`.
+    if let Some(legacy_path) = record_path() {
+        if let Err(error) = ledger.migrate_legacy_network_resume(&legacy_path, now_ms) {
+            ulog_warn!("[network-resume] legacy migration warning: {}", error);
+        }
+    }
+
+    let active_items = ledger.list_active(now_ms);
+    if active_items.is_empty() {
+        if reconcile_stale {
+            reconcile_stale_transcripts_after_restart(&app, &sidecars, &[]).await;
+        }
         return;
-    };
+    }
+
     ulog_info!(
-        "[network-resume] resuming sessions={} goals={} tasks={} notify={}",
-        work.sessions.len(),
-        work.goals.len(),
-        work.tasks.len(),
-        work.notify.len()
+        "[network-resume] resuming {} active work-ledger item(s)",
+        active_items.len()
     );
 
     let goals = crate::session_goal::get_session_goal_manager();
-    for goal_id in &work.goals {
-        match goals.resume_goal(goal_id).await {
-            Ok(_) => ulog_info!("[network-resume] goal {} resumed", goal_id),
-            Err(error) => ulog_warn!("[network-resume] goal {} not resumed: {}", goal_id, error),
-        }
-    }
-
     let scheduler = crate::task_scheduler::get_task_scheduler();
-    for (task_id, how) in &work.tasks {
-        let result = match how {
-            crate::task_scheduler::EgressReplay::RunNow => {
-                scheduler.trigger_now(task_id).await.map(|_| ())
+    let committed_turns = BTreeSet::new();
+    let mut resumed_session_ids = Vec::new();
+    let mut channel_notifications: Vec<(String, String)> = Vec::new();
+
+    for item in active_items {
+        let action = crate::work_ledger::decide_resume_action(&item, &committed_turns);
+        let continuation_id = uuid::Uuid::new_v4().to_string();
+        match action {
+            crate::work_ledger::ResumeAction::SkipSettled => continue,
+            crate::work_ledger::ResumeAction::DeliverOutboxOnly => {
+                // Result already committed — never re-run the model.
+                let _ = ledger.mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
             }
-            crate::task_scheduler::EgressReplay::Rerun => match crate::task::get_task_store() {
-                Some(store) => crate::task_application::TaskApplication::new(store, None)
-                    .rerun_ordinary(task_id)
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| error.to_string()),
-                None => Err("task store not initialized".to_string()),
-            },
-        };
-        match result {
-            Ok(()) => ulog_info!("[network-resume] task {} run again ({:?})", task_id, how),
-            Err(error) => ulog_warn!("[network-resume] task {} not run again: {}", task_id, error),
+            crate::work_ledger::ResumeAction::ResumeGoal => {
+                if let crate::work_ledger::WorkItemKind::GoalRun { goal_id, .. } = &item.item {
+                    let _ = ledger.begin_resume(&item.id, continuation_id, now_ms);
+                    match goals.resume_goal(goal_id).await {
+                        Ok(_) => {
+                            ulog_info!("[network-resume] goal {} resumed", goal_id);
+                            let _ = ledger
+                                .mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
+                        }
+                        Err(error) => {
+                            ulog_warn!("[network-resume] goal {} not resumed: {}", goal_id, error);
+                        }
+                    }
+                }
+            }
+            crate::work_ledger::ResumeAction::ReplayTask => {
+                if let crate::work_ledger::WorkItemKind::TaskFiring {
+                    task_id,
+                    replay_mode,
+                    ..
+                } = &item.item
+                {
+                    let _ = ledger.begin_resume(&item.id, continuation_id, now_ms);
+                    let result = match replay_mode {
+                        crate::task_scheduler::EgressReplay::RunNow => {
+                            scheduler.trigger_now(task_id).await.map(|_| ())
+                        }
+                        crate::task_scheduler::EgressReplay::Rerun => {
+                            match crate::task::get_task_store() {
+                                Some(store) => {
+                                    crate::task_application::TaskApplication::new(store, None)
+                                        .rerun_ordinary(task_id)
+                                        .await
+                                        .map(|_| ())
+                                        .map_err(|error| error.to_string())
+                                }
+                                None => Err("task store not initialized".to_string()),
+                            }
+                        }
+                    };
+                    match result {
+                        Ok(()) => {
+                            ulog_info!(
+                                "[network-resume] task {} run again ({:?})",
+                                task_id,
+                                replay_mode
+                            );
+                            let _ = ledger
+                                .mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
+                        }
+                        Err(error) => {
+                            ulog_warn!(
+                                "[network-resume] task {} not run again: {}",
+                                task_id,
+                                error
+                            );
+                        }
+                    }
+                }
+            }
+            crate::work_ledger::ResumeAction::ResumeModel => {
+                let target = match &item.item {
+                    crate::work_ledger::WorkItemKind::DesktopTurn {
+                        session_id,
+                        workspace,
+                        ..
+                    }
+                    | crate::work_ledger::WorkItemKind::SessionInbox {
+                        session_id,
+                        workspace,
+                        ..
+                    } => Some((session_id.clone(), workspace.clone())),
+                    _ => None,
+                };
+                if let Some((session_id, workspace)) = target {
+                    let _ = ledger.begin_resume(&item.id, continuation_id, now_ms);
+                    resumed_session_ids.push(session_id.clone());
+                    let outcome = crate::inbox::deliver::deliver_existing_session_with_resume(
+                        &app,
+                        &sidecars,
+                        resume_event_message(&session_id),
+                        Some(PathBuf::from(&workspace)),
+                    )
+                    .await;
+                    ulog_info!(
+                        "[network-resume] session {} continue: {:?}",
+                        session_id,
+                        outcome
+                    );
+                    if matches!(
+                        outcome,
+                        crate::inbox::types::DeliverOutcome::Delivered { .. }
+                            | crate::inbox::types::DeliverOutcome::SessionNotFound
+                    ) {
+                        let _ =
+                            ledger.mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
+                    }
+                }
+            }
+            crate::work_ledger::ResumeAction::NotifyChannelOnly => {
+                if let crate::work_ledger::WorkItemKind::DesktopTurn {
+                    session_id,
+                    workspace,
+                    ..
+                } = &item.item
+                {
+                    channel_notifications.push((session_id.clone(), workspace.clone()));
+                }
+                let _ = ledger.mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
+            }
         }
     }
 
-    let mut resumed_session_ids = Vec::with_capacity(work.sessions.len());
-    for (session_id, workspace) in &work.sessions {
-        resumed_session_ids.push(session_id.clone());
-        let outcome = crate::inbox::deliver::deliver_existing_session_with_resume(
-            &app,
-            &sidecars,
-            resume_event_message(session_id),
-            Some(PathBuf::from(workspace)),
-        )
-        .await;
-        ulog_info!(
-            "[network-resume] session {} continue: {:?}",
-            session_id,
-            outcome
-        );
+    if reconcile_stale {
+        reconcile_stale_transcripts_after_restart(&app, &sidecars, &resumed_session_ids).await;
     }
 
-    reconcile_stale_transcripts_after_restart(&app, &sidecars, &resumed_session_ids).await;
-
-    if let Some((session_id, workspace)) = work.notify.iter().next() {
-        let body = if work.notify.len() == 1 {
+    if let Some((session_id, workspace)) = channel_notifications.first() {
+        let body = if channel_notifications.len() == 1 {
             "一个 IM / Agent 网络对话的上一轮因网络中断未完成，没有自动继续。请在对应渠道重新发送。"
                 .to_string()
         } else {
             format!(
                 "{} 个 IM / Agent 网络对话的上一轮因网络中断未完成，没有自动继续。请在对应渠道重新发送。",
-                work.notify.len()
+                channel_notifications.len()
             )
         };
         crate::notification::show_with_navigation_target(

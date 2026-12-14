@@ -167,9 +167,16 @@ impl ChildTree {
         let root_exited = self.child.try_wait()?.is_some();
         #[cfg(unix)]
         let tree_exited = !unix_group_exists(-(_pid as i32));
-        #[cfg(not(unix))]
+        #[cfg(target_os = "windows")]
+        let tree_exited = root_exited && self.job.active_process_count().map(|n| n == 0).unwrap_or(true);
+        #[cfg(not(any(unix, target_os = "windows")))]
         let tree_exited = root_exited;
         Ok(root_exited && tree_exited)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn active_job_process_count(&self) -> std::io::Result<u32> {
+        self.job.active_process_count()
     }
 }
 
@@ -377,6 +384,39 @@ fn unix_group_exists(pgid: i32) -> bool {
     std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
+/// Immediately force-kill a detached Unix process group (e.g. an external CLI
+/// spawned with `detached: true` in its own `-cli_pgid`) with `SIGKILL` and
+/// wait (bounded) until the group has zero remaining live processes.
+#[cfg(unix)]
+pub(crate) fn kill_detached_process_group(pgid: i32) -> std::io::Result<()> {
+    if pgid <= 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid detached pgid: {pgid}"),
+        ));
+    }
+    let target = -pgid;
+    let res = unsafe { libc::kill(target, libc::SIGKILL) };
+    if res != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(());
+        }
+        return Err(err);
+    }
+    let started = std::time::Instant::now();
+    while unix_group_exists(target) {
+        if started.elapsed() >= FORCE_TREE_SHUTDOWN_TIMEOUT {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("detached process group {pgid} did not exit after SIGKILL"),
+            ));
+        }
+        std::thread::sleep(CHILD_SETTLEMENT_POLL_INTERVAL);
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "windows")]
 mod windows_job {
     use super::{Child, Command, CREATE_NO_WINDOW};
@@ -389,9 +429,10 @@ mod windows_job {
         CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
     };
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
+        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+        TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Threading::{
         OpenThread, ResumeThread, CREATE_SUSPENDED, THREAD_SUSPEND_RESUME,
@@ -434,6 +475,24 @@ mod windows_job {
                 Err(std::io::Error::last_os_error())
             } else {
                 Ok(())
+            }
+        }
+
+        pub(super) fn active_process_count(&self) -> std::io::Result<u32> {
+            let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { zeroed() };
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    self.raw(),
+                    JobObjectBasicAccountingInformation,
+                    (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                    size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(accounting.ActiveProcesses)
             }
         }
     }
@@ -780,5 +839,56 @@ mod tests {
             wait_until_processes_exit(&[parent_pid, child_pid], Duration::from_secs(5)),
             "Job termination must include descendants even after command wrappers exit"
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_job_active_process_count_reaches_zero_after_kill_and_wait() {
+        let mut command = new("powershell");
+        command
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 60"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut tree = spawn_tree(&mut command).expect("spawn owned Windows Job");
+        assert!(
+            tree.active_job_process_count().expect("query active count") >= 1,
+            "running job must report at least one active process"
+        );
+        tree.kill_and_wait().expect("kill_and_wait owned job");
+        assert_eq!(
+            tree.active_job_process_count().expect("query active count after kill"),
+            0,
+            "job active process count must be zero after kill_and_wait"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_detached_process_group_sigkills_independent_cli_pgid() {
+        use std::os::unix::process::CommandExt;
+
+        assert!(kill_detached_process_group(0).is_err());
+        assert!(kill_detached_process_group(-1).is_err());
+
+        let mut cmd = new("sh");
+        cmd.args(["-c", "sleep 60"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // SAFETY: setsid() is async-signal-safe in pre_exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = cmd.spawn().expect("spawn detached process group leader");
+        let pgid = child.id() as i32;
+        kill_detached_process_group(pgid).expect("SIGKILL detached pgid");
+        let _ = child.wait();
+        assert!(!unix_group_exists(-pgid));
     }
 }

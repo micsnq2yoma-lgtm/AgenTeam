@@ -1239,6 +1239,50 @@ impl SidecarManager {
         Arc::clone(&self.global_start_single_flight)
     }
 
+    /// ISS-021 1A: Surgically retire only the specified active unisolated
+    /// session sidecars on egress park/lock without touching Global Sidecar,
+    /// idle/waiting sessions, or lingering sessions — and without waiting for
+    /// the 5500ms global graceful-shutdown checkpoint.
+    pub(crate) fn retire_active_sessions_for_egress(
+        &mut self,
+        session_ids: &[String],
+        reason: &str,
+    ) -> SidecarRetirement {
+        let mut retired = Vec::new();
+        for sid in session_ids {
+            let generation = self.sidecar_generations.get(sid).copied().unwrap_or(0);
+            let mut removed = false;
+            if let Some(sidecar) = self.sidecars.remove(sid) {
+                DispatchGate::close(&sidecar.dispatch_gate);
+                self.session_activity.retire(sid, generation);
+                retired.push(sidecar);
+                removed = true;
+            }
+            if let Some(recovery) = self.recovering_sidecars.remove(sid) {
+                DispatchGate::close(&recovery.dispatch_gate);
+                retired.push(recovery.sidecar);
+                removed = true;
+            }
+            if removed {
+                self.sidecar_generations.remove(sid);
+                let _ = self.stop_events.send((sid.clone(), generation));
+                let _ = self.terminal_events.send((sid.clone(), generation));
+                ulog_info!(
+                    "[sidecar] Retired active session {} for egress ({})",
+                    sid,
+                    reason
+                );
+            }
+        }
+        if !retired.is_empty() {
+            tauri::async_runtime::spawn(crate::cliproxy::reconcile_sidecar_deaths());
+        }
+        SidecarRetirement {
+            sessions: retired,
+            globals: Vec::new(),
+        }
+    }
+
     /// Stop all instances (session sidecars and global sidecar)
     pub(crate) fn stop_all(&mut self) -> SidecarRetirement {
         ulog_info!(

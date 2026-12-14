@@ -127,9 +127,15 @@ export async function deliverInboxReply(
     },
   };
 
+  let shouldSettle = false;
   try {
     if (inboxMeta.networkReturn) {
-      return await deliverNetworkReturn(inboxMeta.networkReturn, message.sessionEvent!) === 'delivered';
+      const delivered =
+        (await deliverNetworkReturn(inboxMeta.networkReturn, message.sessionEvent!)) === 'delivered';
+      if (delivered) {
+        shouldSettle = true;
+      }
+      return delivered;
     }
 
     // Resolve caller workspace path for resume (caller may have gone idle)
@@ -162,6 +168,9 @@ export async function deliverInboxReply(
         console.warn(
           `[inbox/reply] management API ${resp.status} when pushing reply to ${inboxMeta.fromSessionId}: ${text.slice(0, 200)}`,
         );
+        if (resp.status === 404 || resp.status === 410) {
+          shouldSettle = true;
+        }
         return false;
       }
 
@@ -174,10 +183,14 @@ export async function deliverInboxReply(
       }
       const outcome = json.outcome;
       if (outcome?.status === 'delivered') {
+        shouldSettle = true;
         console.log(
           `[inbox/reply] reply delivered to ${inboxMeta.fromSessionId} msg_id=${message.messageId} (in_reply_to msg ${inboxMeta.originalMessageId})`,
         );
         return true;
+      }
+      if (outcome?.status === 'session_not_found') {
+        shouldSettle = true;
       }
       console.warn(
         `[inbox/reply] reply to ${inboxMeta.fromSessionId} not delivered: ${JSON.stringify(outcome)}`,
@@ -188,6 +201,11 @@ export async function deliverInboxReply(
       return false;
     }
   } finally {
-    settlePersistedInboxTurnMetas([inboxMeta], currentSessionId);
+    // ISS-021 P0-4: Only settle persisted InboxTurnMeta once delivery is
+    // confirmed or the target session is permanently gone; keep on transient
+    // failures so a retry / restart does not drop the callback.
+    if (shouldSettle) {
+      settlePersistedInboxTurnMetas([inboxMeta], currentSessionId);
+    }
   }
 }

@@ -26,9 +26,21 @@ pub struct TaskSchedulerController {
     executions: ActiveExecutions,
     app_handle: Arc<RwLock<Option<AppHandle>>>,
     shutting_down: Arc<AtomicBool>,
+    /// Reversible egress-parking latch (ISS-021 P0-1). Unlike permanent
+    /// `shutting_down`, this is cleared by `resume_after_egress_unpark()`.
+    egress_parked: Arc<AtomicBool>,
     // A stopped worker no longer owns an execution row. Retain its exact queue
-    // while a failed durable interruption is retried before restricted restart.
+    // while a failed durable interruption is retried before restricted park.
     interrupted_by_egress: tokio::sync::Mutex<HashMap<String, (String, Option<i64>)>>,
+}
+
+/// Outcome of parking interrupted tasks for egress restriction.
+/// Settled items are ALWAYS returned even when a sibling task fails, preventing
+/// mixed-success loss of already-settled tasks (ISS-021 P0-4).
+#[derive(Debug, Clone, Default)]
+pub struct EgressParkOutcome {
+    pub settled: Vec<(String, EgressReplay)>,
+    pub failures: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -281,6 +293,7 @@ impl TaskSchedulerController {
             executions: Arc::new(RwLock::new(HashMap::new())),
             app_handle: Arc::new(RwLock::new(None)),
             shutting_down: Arc::new(AtomicBool::new(false)),
+            egress_parked: Arc::new(AtomicBool::new(false)),
             interrupted_by_egress: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
@@ -440,7 +453,7 @@ impl TaskSchedulerController {
         task_id: &str,
         control: &TaskControlGuard,
     ) -> Result<(), String> {
-        if self.shutting_down.load(Ordering::SeqCst) {
+        if self.shutting_down.load(Ordering::SeqCst) || self.egress_parked.load(Ordering::SeqCst) {
             return Err("Task scheduler is shutting down".to_string());
         }
         let store = crate::task::get_task_store()
@@ -558,12 +571,12 @@ impl TaskSchedulerController {
     }
 
     /// Capture every interrupted identity before one slow stop can delay its
-    /// peers. The process owner can now force-close Sidecars without losing
-    /// the Task queues and timer firings that still need durable settlement.
+    /// peers. Uses reversible `egress_parked` instead of permanent
+    /// `shutting_down` so the scheduler resumes cleanly when egress recovers.
     pub async fn capture_egress_interruptions(&self) {
         let mut interrupted = self.interrupted_by_egress.lock().await;
         let mut executions = self.executions.write().await;
-        self.shutting_down.store(true, Ordering::SeqCst);
+        self.egress_parked.store(true, Ordering::SeqCst);
         for (id, claim) in executions.iter_mut() {
             interrupted
                 .entry(id.clone())
@@ -576,34 +589,32 @@ impl TaskSchedulerController {
         }
     }
 
-    /// Stop and settle every interrupted execution. Returns the Tasks whose
-    /// interrupted firing `network_resume` replays after the network recovers
-    /// (see `settle_interrupted_firing`); a retry after a partial failure
-    /// returns only the newly settled ones.
-    pub async fn shutdown_for_egress_restriction(
-        &self,
-    ) -> Result<Vec<(String, EgressReplay)>, String> {
+    /// Reversibly park interrupted tasks for egress restriction without setting
+    /// permanent `shutting_down = true`. Always returns every settled item even
+    /// when another task fails (eliminating mixed-success drop).
+    pub async fn park_for_egress_restriction(&self) -> EgressParkOutcome {
         self.capture_egress_interruptions().await;
         let mut interrupted = self.interrupted_by_egress.lock().await;
         let ids: Vec<_> = interrupted.keys().cloned().collect();
-        let mut failures = Vec::new();
-        let mut replay = Vec::new();
+        let mut outcome = EgressParkOutcome::default();
         for id in ids {
             let control = acquire_task_control(&id).await;
-            let Some((queue_id, scheduled_at)) = interrupted.get(&id) else {
+            let Some((queue_id, scheduled_at)) = interrupted.get(&id).cloned() else {
                 continue;
             };
             if let Err(error) = self.stop_with_control_held(&id, &control).await {
-                failures.push(error);
+                outcome.failures.push(error);
                 continue;
             }
             if let Some(store) = crate::task::get_task_store() {
-                match settle_interrupted_firing(store, &id, queue_id, *scheduled_at, &control).await
+                match settle_interrupted_firing(store, &id, &queue_id, scheduled_at, &control).await
                 {
-                    Ok(Some(how)) => replay.push((id.clone(), how)),
+                    Ok(Some(how)) => {
+                        outcome.settled.push((id.clone(), how));
+                    }
                     Ok(None) => {}
                     Err(error) => {
-                        failures.push(error);
+                        outcome.failures.push(error);
                         continue;
                     }
                 }
@@ -611,10 +622,48 @@ impl TaskSchedulerController {
             interrupted.remove(&id);
         }
         self.abort_timers().await;
-        if failures.is_empty() {
-            Ok(replay)
+        outcome
+    }
+
+    /// Re-open the scheduler after egress recovery and re-arm active timers.
+    pub async fn resume_after_egress_unpark(&self) {
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
+        self.egress_parked.store(false, Ordering::SeqCst);
+        let Some(store) = crate::task::get_task_store() else {
+            return;
+        };
+        let tasks = store
+            .list(TaskListFilter {
+                include_managed: Some(true),
+                ..Default::default()
+            })
+            .await;
+        for task in tasks {
+            if task.status == TaskStatus::Running
+                && task.managed_kind.as_deref() != Some(crate::task::MANAGED_KIND_KNOWLEDGE_CURATOR)
+            {
+                if let Err(error) = self.start(&task.id).await {
+                    ulog_warn!(
+                        "[task-scheduler] failed to re-arm task {} after egress unpark: {}",
+                        task.id,
+                        error
+                    );
+                }
+            }
+        }
+    }
+
+    /// Legacy compatibility wrapper around `park_for_egress_restriction`.
+    pub async fn shutdown_for_egress_restriction(
+        &self,
+    ) -> Result<Vec<(String, EgressReplay)>, String> {
+        let outcome = self.park_for_egress_restriction().await;
+        if outcome.failures.is_empty() {
+            Ok(outcome.settled)
         } else {
-            Err(failures.join("; "))
+            Err(outcome.failures.join("; "))
         }
     }
 
@@ -5621,4 +5670,22 @@ mod tests {
         assert!(scheduler.notification_policy_for_execution("parent", "q1", "B").await.is_err());
     }
 
+    #[tokio::test]
+    async fn egress_park_is_reversible_and_never_sets_permanent_shutting_down() {
+        let scheduler = TaskSchedulerController::new();
+        assert!(!scheduler.shutting_down.load(Ordering::SeqCst));
+        assert!(!scheduler.egress_parked.load(Ordering::SeqCst));
+
+        let outcome = scheduler.park_for_egress_restriction().await;
+        assert!(outcome.failures.is_empty());
+        assert!(
+            !scheduler.shutting_down.load(Ordering::SeqCst),
+            "egress park must never flip permanent shutting_down"
+        );
+        assert!(scheduler.egress_parked.load(Ordering::SeqCst));
+
+        scheduler.resume_after_egress_unpark().await;
+        assert!(!scheduler.egress_parked.load(Ordering::SeqCst));
+        assert!(!scheduler.shutting_down.load(Ordering::SeqCst));
+    }
 }

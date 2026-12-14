@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { NETWORK_RESUME_VISIBLE_MESSAGE } from '../../shared/systemReminder';
-import { createNetworkResume, isNetworkErrorText, messageErrorText } from './network-resume';
+import { createNetworkResume, createProductionNetworkResume, isNetworkErrorText, messageErrorText } from './network-resume';
 
 describe('network error detection', () => {
   it.each([
@@ -89,6 +89,33 @@ describe('createNetworkResume', () => {
   it('ignores errors that are not network failures', async () => {
     const { resume, enqueue } = harness();
     resume('API Error: 429 rate limit exceeded');
+    await settle();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('createProductionNetworkResume never self-injects from Node (host single coordinator owns resume)', async () => {
+    const enqueue = vi.fn(async () => ({ accepted: true, queued: true }));
+    const observe = createProductionNetworkResume(
+      () => ({
+        getCurrentSessionContext: () => ({
+          runtime: 'builtin' as const,
+          sessionId: 's-prod-1',
+          workspacePath: '/w',
+          sessionMeta: null,
+        }),
+        getSessionCompletionTerminal: () => ({
+          sessionId: 's-prod-1',
+          workspacePath: '/w',
+          turnId: 't-prod-1',
+          origin: { kind: 'desktop' as const, surface: 'launcher_input' as const },
+          status: 'error' as const,
+        }),
+        isBusy: () => false,
+        enqueueInboxMessage: enqueue,
+      }),
+      () => undefined,
+    );
+    observe('Connection error.');
     await settle();
     expect(enqueue).not.toHaveBeenCalled();
   });

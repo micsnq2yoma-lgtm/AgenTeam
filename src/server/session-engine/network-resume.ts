@@ -131,24 +131,38 @@ export function createNetworkResume(deps: NetworkResumeDeps): (errorText: string
   };
 }
 
-/** Production wiring for one adapter's `chat:message-error` broadcasts. */
+/** Production wiring for one adapter's `chat:message-error` broadcasts.
+ *
+ * ISS-021 P0-1: Disable independent public HTTP probing & self-injection from
+ * Node to eliminate dual Rust/Node resume races and egress-gate bypass. Node
+ * only reports the interruption to Rust (`/api/session/network-interrupted`)
+ * so the host single coordinator resumes from the durable work ledger after
+ * authoritative egress verification.
+ */
 export function createProductionNetworkResume(
   engine: NetworkResumeDeps['engine'],
   // Passed in by activity-reporter, which owns the token, so this module does
   // not import its caller.
   currentSessionActivityToken: () => string | undefined,
 ): (errorText: string | null) => void {
-  return createNetworkResume({
-    engine,
-    probe: probeGeneralNetwork,
-    mayContinue: async () => {
-      const token = currentSessionActivityToken();
-      if (!token) return false;
-      const result = await managementApi('/api/session/network-interrupted', 'POST', {}, {
-        timeoutMs: 2_000,
-        sessionActivityToken: token,
-      });
-      return result.ok === true && result.kind === 'desktop';
-    },
-  });
+  let reportedTurnId: string | null = null;
+  return (errorText) => {
+    if (errorText === null) {
+      reportedTurnId = null;
+      return;
+    }
+    if (!isNetworkErrorText(errorText)) return;
+    const current = engine();
+    const terminal = current.getSessionCompletionTerminal();
+    if (!terminal || reportedTurnId === terminal.turnId) return;
+    const token = currentSessionActivityToken();
+    if (!token) return;
+    reportedTurnId = terminal.turnId;
+    void managementApi('/api/session/network-interrupted', 'POST', {}, {
+      timeoutMs: 2_000,
+      sessionActivityToken: token,
+    }).catch((error) => {
+      console.warn('[network-resume] failed to report interruption to host coordinator', error);
+    });
+  };
 }

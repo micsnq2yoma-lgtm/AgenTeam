@@ -15,6 +15,9 @@ struct LifecycleQuiesce {
 enum CreationAdmission {
     #[default]
     Open,
+    BusinessParked {
+        generation: u64,
+    },
     UpdateShutdown,
     AppExit,
 }
@@ -69,14 +72,46 @@ impl Drop for LifecycleSpawnPermit {
 impl LifecycleQuiesce {
     fn begin_spawn(self: &Arc<Self>) -> Result<LifecycleSpawnPermit, String> {
         let mut state = self.state.lock().map_err(|error| error.to_string())?;
-        if state.admission != CreationAdmission::Open {
-            return Err("UPDATE_SHUTDOWN_IN_PROGRESS".to_string());
+        match state.admission {
+            CreationAdmission::Open => {}
+            CreationAdmission::BusinessParked { .. } => {
+                return Err("egress_restriction_locked".to_string());
+            }
+            CreationAdmission::UpdateShutdown | CreationAdmission::AppExit => {
+                return Err("UPDATE_SHUTDOWN_IN_PROGRESS".to_string());
+            }
         }
         state.active_creations += 1;
         Ok(LifecycleSpawnPermit {
             gate: Arc::clone(self),
             active: true,
         })
+    }
+
+    fn park_business(&self, generation: u64) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|error| error.to_string())?;
+        // Never downgrade a terminal AppExit or an active UpdateShutdown.
+        match state.admission {
+            CreationAdmission::AppExit | CreationAdmission::UpdateShutdown => return Ok(()),
+            CreationAdmission::Open | CreationAdmission::BusinessParked { .. } => {
+                state.admission = CreationAdmission::BusinessParked { generation };
+            }
+        }
+        Ok(())
+    }
+
+    fn unpark_business(&self, generation: u64) {
+        if let Ok(mut state) = self.state.lock() {
+            if let CreationAdmission::BusinessParked {
+                generation: parked_gen,
+            } = state.admission
+            {
+                if generation >= parked_gen {
+                    state.admission = CreationAdmission::Open;
+                    self.idle.notify_all();
+                }
+            }
+        }
     }
 
     fn begin_update(self: &Arc<Self>) -> Result<UpdateShutdownGuard, String> {
@@ -129,11 +164,26 @@ impl LifecycleQuiesce {
 }
 
 pub fn begin_lifecycle_spawn_permit() -> Result<LifecycleSpawnPermit, String> {
+    if crate::egress_shell::is_verifying() {
+        return Err("egress_restriction_verifying".into());
+    }
     if crate::egress_shell::restarting() {
         return Err("egress_restriction_locked".into());
     }
     crate::egress_restriction::ensure_allowed()?;
     LIFECYCLE_QUIESCE.begin_spawn()
+}
+
+/// Reversible egress parking gate: revokes new process/session creation for
+/// `generation` without touching permanent `AppExit` or `UpdateShutdown`.
+pub fn park_business_creation(generation: u64) -> Result<(), String> {
+    LIFECYCLE_QUIESCE.park_business(generation)
+}
+
+/// Reopen creation admission when egress recovers for the matching generation.
+/// No-op if the app has already entered terminal `AppExit`.
+pub fn unpark_business_creation(generation: u64) {
+    LIFECYCLE_QUIESCE.unpark_business(generation);
 }
 
 pub fn begin_update_shutdown() -> Result<UpdateShutdownGuard, String> {
