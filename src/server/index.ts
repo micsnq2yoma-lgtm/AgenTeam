@@ -536,6 +536,7 @@ import {
   getAttachmentPath,
 } from './SessionStore';
 import { handleReconcileStaleSessionsRequest } from './sessions/reconcile-stale-handler';
+import { startInboxTurnMetaMaintenance } from './inbox/turn-meta-maintenance';
 import { deleteProductSessionWithRuntime } from './session-engine/session-delete';
 import { sessionUserTagFailureStatus } from './session-user-tag-http';
 import { validateChatSendRuntimeCompatibility } from '../shared/runtimeModelGuard';
@@ -12158,6 +12159,7 @@ description: >
           capability: 'global',
           run: () => {
             startOAuthMaintenanceForSidecarRole('global');
+            startInboxTurnMetaMaintenance();
           },
         },
         {

@@ -297,8 +297,9 @@ export function clearPersistedInboxTurnMetas(explicitSessionId?: string | null):
 }
 
 /**
- * Sweep the persistence directory on startup/reconcile to drop expired (>24h TTL)
- * or corrupt files and orphan temp files.
+ * Low-frequency background sweep (scheduled by Global Sidecar maintenance,
+ * outside the `POST /sessions/reconcile-stale` hot path) to drop expired
+ * (>24h TTL) or corrupt files and stale (>5min) orphan temp files.
  */
 export function pruneExpiredPersistedInboxTurnMetas(nowMs: number = Date.now()): number {
   const dir = resolveInboxTurnMetaDir();

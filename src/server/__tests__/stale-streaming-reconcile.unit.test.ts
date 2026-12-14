@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -139,5 +139,15 @@ describe('SessionStore cold stale-streaming reconciliation', () => {
     // Once the lingering process releases its lease, reconciliation proceeds cleanly.
     const afterRelease = await finalizeStaleStreamingTranscriptWithDisposition(leased.sessionId);
     expect(afterRelease).toBe('reconciled');
+  });
+
+  it('recovers from corrupt or truncated .write.lock files instead of sticking permanently in skipped_leased', async () => {
+    const corruptLocked = await seedStaleV2Session();
+    const lockPath = join(state.home, '.agenteam', 'sessions-v2', `${corruptLocked.sessionId}.write.lock`);
+    writeFileSync(lockPath, '{truncated-json', 'utf8');
+
+    const { finalizeStaleStreamingTranscriptWithDisposition } = await import('../SessionStore');
+    const disposition = await finalizeStaleStreamingTranscriptWithDisposition(corruptLocked.sessionId);
+    expect(disposition).toBe('reconciled');
   });
 });

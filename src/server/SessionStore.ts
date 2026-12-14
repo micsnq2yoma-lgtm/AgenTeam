@@ -230,7 +230,13 @@ export function acquireCrossProcessSessionWriteLease(
                 }
                 unlinkSync(lockPath);
             } catch {
-                return false;
+                // Corrupt or truncated lock file: treat as stale and unlink so the
+                // session is never permanently stuck in `skipped_leased`.
+                try {
+                    unlinkSync(lockPath);
+                } catch {
+                    return false;
+                }
             }
         }
     }
@@ -3306,6 +3312,7 @@ export async function publishSessionForHandoff(sessionId: string): Promise<boole
     if (!active || !(await active.writer.flush())) return false;
     await active.writer.close();
     if (activeTranscripts.get(sessionId) === active) activeTranscripts.delete(sessionId);
+    releaseCrossProcessSessionWriteLease(sessionId);
     return true;
 }
 

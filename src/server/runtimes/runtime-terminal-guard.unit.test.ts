@@ -22,11 +22,17 @@ describe('runtime-terminal-guard (ISS-021 P0-3)', () => {
     expect(detectAdapterExecutorFailure({ text: '', toolCount: 0 })).toBeNull();
   });
 
-  it('does not flag turns that already executed real business tools', () => {
+  it('does not flag turns that already executed real business tools or normal prose discussing the error', () => {
     expect(
       detectAdapterExecutorFailure({
         text: '日志中提到了 failed to construct executor 的历史报错，已修复。',
         toolCount: 3,
+      }),
+    ).toBeNull();
+    expect(
+      detectAdapterExecutorFailure({
+        text: '昨天排查发现旧版本出现过 failed to construct executor，现在已经解决。',
+        toolCount: 0,
       }),
     ).toBeNull();
   });

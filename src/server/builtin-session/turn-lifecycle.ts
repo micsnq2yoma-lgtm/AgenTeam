@@ -827,6 +827,21 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
         compact_result: successfulCompactControlTurn ? 'success' : undefined,
       };
 
+      // Snapshot before completeTurn schedules persistence. The caller clears
+      // the turn accumulator immediately afterwards, while the terminal
+      // callback runs only after that async persistence completes.
+      const composedAssistantText = getCurrentTurnText();
+      const adapterFailure = !isAbortResult && !terminalError
+        ? detectAdapterExecutorFailure({
+            text: composedAssistantText,
+            toolCount: getCurrentTurnToolCount(),
+          })
+        : null;
+      const effectiveTerminalError = terminalError ?? (
+        adapterFailure ? `模型不可用 · 请重试：${adapterFailure.reason}` : undefined
+      );
+      const effectiveCompletedAt = effectiveTerminalError ? undefined : completedAt;
+
       const scenario = deps.getCurrentScenario();
       const turnAnalyticsSource = getCurrentTurnAnalyticsSource() ?? scenario.type;
       const turnOrigin = getCurrentTurnAnalyticsOrigin()
@@ -835,7 +850,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
           scenarioType: scenario.type,
           desktopSurface: scenario.type === 'desktop' ? scenario.surface : undefined,
         });
-      if (terminalDisposition === 'complete' && !isAbortResult) {
+      if (terminalDisposition === 'complete' && !isAbortResult && !adapterFailure) {
         track('ai_turn_complete', {
           source: turnAnalyticsSource,
           ...originAnalyticsFields(turnOrigin),
@@ -854,27 +869,12 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
         });
       }
 
-      // Snapshot before completeTurn schedules persistence. The caller clears
-      // the turn accumulator immediately afterwards, while the terminal
-      // callback runs only after that async persistence completes.
-      const composedAssistantText = getCurrentTurnText();
       // completeTurn returns whether this result force-surfaced the in-flight
       // item (#289). The afterPersist callback runs after persistence, so it
       // reads the settled flag: a force-surface keeps loading continuous (the
       // midTurnBreak split owns the old-turn teardown), so only a plain stop
       // broadcasts message-stopped. The stopped terminal is still recorded in
       // both cases.
-      const adapterFailure = !isAbortResult && !terminalError
-        ? detectAdapterExecutorFailure({
-            text: composedAssistantText,
-            toolCount: getCurrentTurnToolCount(),
-          })
-        : null;
-      const effectiveTerminalError = terminalError ?? (
-        adapterFailure ? `模型不可用 · 请重试：${adapterFailure.reason}` : undefined
-      );
-      const effectiveCompletedAt = effectiveTerminalError ? undefined : completedAt;
-
       let forceSurfaced = false;
       // Logical settlement owns the terminal for V1 and V2 alike. Waiting for
       // legacy persistence leaves a Stop→Query-exit race, and a late callback
@@ -959,12 +959,17 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
       }
 
       const sessionEventText = getCurrentTurnText();
-      const sessionEventError = isTerminalFailure
+      const sessionEventError = adapterFailure
         ? {
-            code: 'turn_failed',
-            message: resultErrorText || 'turn ended with error',
+            code: 'model_blocked',
+            message: effectiveTerminalError ?? adapterFailure.reason,
           }
-        : undefined;
+        : isTerminalFailure
+          ? {
+              code: 'turn_failed',
+              message: resultErrorText || 'turn ended with error',
+            }
+          : undefined;
       clearCurrentTurnTextBlocks();
       void trackInboxDelivery(() => import('../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
         deliverSessionWatchEvents(deps.getSessionId(), {

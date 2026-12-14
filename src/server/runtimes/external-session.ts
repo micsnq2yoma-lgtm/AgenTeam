@@ -9580,7 +9580,9 @@ async function persistTurnResult(
             },
           }
         : {}),
-      ...(persistFailureReason ? { error: persistFailureReason } : {}),
+      ...(adapterFailureReason || persistFailureReason
+        ? { error: adapterFailureReason ?? persistFailureReason }
+        : {}),
     });
     clearExternalTurnActivityFacts(turnActivityFacts);
 
@@ -9602,7 +9604,8 @@ async function persistTurnResult(
       fireExternalImCallback(
         'error',
         buildImErrorPayload(
-          persistFailureReason ??
+          adapterFailureReason ??
+            persistFailureReason ??
             'external runtime turn did not complete successfully',
         ),
       );
@@ -11720,3 +11723,4 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
 
 // Frozen current-turn projection exposed through the runtime facade.
 export { getExternalChannelSnapshot } from './external-session/turn-lifecycle';
+export { persistTurnResult as __persistTurnResultForTest };

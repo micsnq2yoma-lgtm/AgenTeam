@@ -41,7 +41,8 @@ const MODEL_BLOCKED_PATTERNS: readonly RegExp[] = [
   /failed to construct executor\s*:\s*unknown model key\s+MODEL_PLACEHOLDER_[A-Z0-9_]+/i,
   /unknown model key\s+MODEL_PLACEHOLDER_[A-Z0-9_]+/i,
   /MODEL_PLACEHOLDER_[A-Z0-9_]+.*model not found/i,
-  /failed to construct executor/i,
+  /^\s*⚠\s*failed to construct executor\b/i,
+  /failed to construct executor\s*:\s*unknown model key/i,
   /Antigravity\s*模型目录尚未就绪/i,
   /^模型不可用\s*[·:：]/i,
 ];
