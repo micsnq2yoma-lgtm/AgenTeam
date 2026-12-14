@@ -402,4 +402,116 @@ describe('FloatingAssistant (ATM Assistant)', () => {
     expect(Number.isFinite(clamped.y)).toBe(true);
     expect(clamped).toEqual({ x: 12, y: 12 });
   });
+
+  it('collapses many tool calls into a single-line summary bar by default and toggles details on click', async () => {
+    const user = userEvent.setup();
+    const manyTools = [
+      ...Array.from({ length: 32 }, (_, idx) => ({
+        type: 'tool_use' as const,
+        tool: { id: `b-${idx}`, name: 'Bash', streamIndex: idx, input: { command: `echo ${idx}` } },
+      })),
+      ...Array.from({ length: 18 }, (_, idx) => ({
+        type: 'tool_use' as const,
+        tool: { id: `r-${idx}`, name: 'Read', streamIndex: 32 + idx, input: { path: `file-${idx}.ts` } },
+      })),
+      {
+        type: 'server_tool_use' as const,
+        tool: { id: 's-1', name: 'Skill', streamIndex: 50, input: { name: 'verify' } },
+      },
+    ];
+    mockTabMessages = [
+      {
+        id: 'm-many-tools',
+        role: 'assistant',
+        content: [
+          ...manyTools,
+          { type: 'text', text: '排查已完成。' },
+        ],
+        timestamp: new Date('2026-12-14T04:00:00Z'),
+      },
+    ];
+
+    const { container } = renderAssistant(<FloatingAssistant />);
+    await user.click(container.querySelector('[data-floating-assistant-trigger]') as HTMLButtonElement);
+
+    // Collapsed by default: single compact summary trigger, no 51 flat tool pills
+    const summaryBtn = container.querySelector('[data-assistant-tool-summary]') as HTMLButtonElement;
+    expect(summaryBtn).not.toBeNull();
+    expect(summaryBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(summaryBtn.textContent).toContain('51');
+    expect(summaryBtn.textContent).toContain('Bash ×32');
+    expect(summaryBtn.textContent).toContain('Read ×18');
+    expect(container.querySelector('[data-assistant-tool-details]')).toBeNull();
+
+    // Expand details on click
+    await user.click(summaryBtn);
+    expect(summaryBtn).toHaveAttribute('aria-expanded', 'true');
+    const details = container.querySelector('[data-assistant-tool-details]') as HTMLElement;
+    expect(details).not.toBeNull();
+    expect(details.className).toContain('overflow-y-auto');
+    expect(details.querySelectorAll('[data-assistant-tool-item]')).toHaveLength(51);
+
+    // Collapse again on second click
+    await user.click(summaryBtn);
+    expect(summaryBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(container.querySelector('[data-assistant-tool-details]')).toBeNull();
+  });
+
+  it('auto-closes the chat panel on outside click without stopping an active running turn', async () => {
+    const user = userEvent.setup();
+    mockTabIsLoading = true;
+    const { container } = renderAssistant(
+      <div>
+        <div data-testid="outside-app-area">Main Workspace</div>
+        <FloatingAssistant />
+      </div>,
+    );
+
+    const trigger = container.querySelector('[data-floating-assistant-trigger]') as HTMLButtonElement;
+    await user.click(trigger);
+    expect(container.querySelector('[data-floating-assistant-panel]')).not.toBeNull();
+
+    // Clicking outside closes the panel UI only, never calls stopResponse
+    await user.click(screen.getByTestId('outside-app-area'));
+    expect(container.querySelector('[data-floating-assistant-panel]')).toBeNull();
+    expect(mockStopResponse).not.toHaveBeenCalled();
+  });
+
+  it('does not falsely close panel when clicking inside panel, trigger, HelperModelPicker portal, or SessionHistoryDropdown portal', async () => {
+    const user = userEvent.setup();
+    mockGetSessions.mockResolvedValue([
+      {
+        id: 'hist-1',
+        agentDir: '/home/user/.agenteam',
+        title: '历史排查会话',
+        createdAt: '2026-12-13T10:00:00Z',
+        lastActiveAt: '2026-12-13T10:05:00Z',
+      },
+    ]);
+    const { container } = renderAssistant(<FloatingAssistant />);
+
+    const trigger = container.querySelector('[data-floating-assistant-trigger]') as HTMLButtonElement;
+    await user.click(trigger);
+    expect(container.querySelector('[data-floating-assistant-panel]')).not.toBeNull();
+
+    // 1. Clicking inside panel keeps panel open
+    await user.click(screen.getByRole('textbox'));
+    expect(container.querySelector('[data-floating-assistant-panel]')).not.toBeNull();
+
+    // 2. Opening and clicking inside HelperModelPicker portal keeps panel open
+    await user.click(screen.getByRole('button', { name: 'DeepSeek Chat' }));
+    await user.click(screen.getByRole('button', { name: 'Antigravity' }));
+    await user.click(screen.getByTitle('Gemini 4 Neon'));
+    expect(container.querySelector('[data-floating-assistant-panel]')).not.toBeNull();
+
+    // 3. Opening and clicking inside SessionHistoryDropdown portal keeps panel open
+    await user.click(screen.getByRole('button', { name: '历史' }));
+    const histItem = await screen.findByText('历史排查会话');
+    await user.click(histItem);
+    expect(container.querySelector('[data-floating-assistant-panel]')).not.toBeNull();
+
+    // 4. Clicking trigger button while open toggles panel closed cleanly without reopen flicker
+    await user.click(trigger);
+    expect(container.querySelector('[data-floating-assistant-panel]')).toBeNull();
+  });
 });
