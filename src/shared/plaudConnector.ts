@@ -20,6 +20,7 @@ export interface PlaudRegionConfig {
   readonly serverId: PlaudServerId;
   readonly mcpUrl: string;
   readonly issuer: string;
+  readonly accountSettingsUrl: string;
   readonly defaultVisible: boolean;
   readonly supportsRevocation: boolean;
 }
@@ -30,6 +31,7 @@ export const PLAUD_REGIONS: Readonly<Record<PlaudRegion, PlaudRegionConfig>> = O
     serverId: PLAUD_SERVER_IDS.ai,
     mcpUrl: 'https://mcp.plaud.ai/mcp',
     issuer: 'https://mcp.plaud.ai/',
+    accountSettingsUrl: 'https://web.plaud.ai',
     defaultVisible: true,
     supportsRevocation: true,
   }),
@@ -38,6 +40,7 @@ export const PLAUD_REGIONS: Readonly<Record<PlaudRegion, PlaudRegionConfig>> = O
     serverId: PLAUD_SERVER_IDS.cn,
     mcpUrl: 'https://mcp.plaud.cn/mcp',
     issuer: 'https://mcp.plaud.cn/',
+    accountSettingsUrl: 'https://web.plaud.cn',
     defaultVisible: false,
     supportsRevocation: false,
   }),

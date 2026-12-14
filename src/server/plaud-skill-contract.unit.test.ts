@@ -13,6 +13,7 @@ import {
   OFFICIAL_PLUGIN_SPECS,
 } from '../shared/unifiedPlugin';
 import { unifiedPluginRegistry } from './plugins/unified-registry';
+import { getAllMcpServers } from './utils/admin-config';
 
 const SKILL_PATH = resolve(process.cwd(), 'bundled-skills/agenteam-plaud/SKILL.md');
 const SKILL_RAW = readFileSync(SKILL_PATH, 'utf8').replace(/\r\n/g, '\n');
@@ -102,5 +103,19 @@ describe('agenteam-plaud Skill & official plugin registration contract', () => {
         writeTool,
       );
     }
+  });
+
+  it('gates plaud-cn out of server getAllMcpServers unless enablePlaudCnPreview is true', () => {
+    const defaultIds = getAllMcpServers({}).map((server) => server.id);
+    expect(defaultIds).toContain(PLAUD_SERVER_IDS.ai);
+    expect(defaultIds).not.toContain(PLAUD_SERVER_IDS.cn);
+
+    const disabledIds = getAllMcpServers({ enablePlaudCnPreview: false }).map((server) => server.id);
+    expect(disabledIds).toContain(PLAUD_SERVER_IDS.ai);
+    expect(disabledIds).not.toContain(PLAUD_SERVER_IDS.cn);
+
+    const enabledIds = getAllMcpServers({ enablePlaudCnPreview: true }).map((server) => server.id);
+    expect(enabledIds).toContain(PLAUD_SERVER_IDS.ai);
+    expect(enabledIds).toContain(PLAUD_SERVER_IDS.cn);
   });
 });

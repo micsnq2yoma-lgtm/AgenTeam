@@ -12,7 +12,7 @@ import {
     STANDARD_PLAYWRIGHT_MCP_ID,
     isReservedBuiltinBrowserMcpId,
 } from '../../../shared/browserTools';
-import { isReservedPlaudServerId } from '../../../shared/plaudConnector';
+import { PLAUD_SERVER_IDS, isReservedPlaudServerId } from '../../../shared/plaudConnector';
 
 /**
  * Detect host platform in the renderer using the same vocabulary as
@@ -63,8 +63,11 @@ export function getAllMcpServersFromConfig(config: AppConfig): McpServerDefiniti
     // Browser identities are reserved and always resolve to their presets.
     // (aligned with server-side getAllMcpServers in admin-config.ts)
     const customIds = new Set(customServers.map(s => s.id));
+    const allowPlaudCn = config?.enablePlaudCnPreview === true;
     const allServers = [
-        ...getPlatformFilteredPresets().filter(p => !customIds.has(p.id)),
+        ...getPlatformFilteredPresets().filter(p =>
+            !customIds.has(p.id) && (allowPlaudCn || p.id !== PLAUD_SERVER_IDS.cn),
+        ),
         ...customServers,
     ];
     return applyMcpServerConfigAdditions(allServers, config);

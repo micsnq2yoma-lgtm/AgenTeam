@@ -23,11 +23,6 @@ const BUTTON =
 const PRIMARY =
   'inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50';
 
-const PLAUD_ACCOUNT_SETTINGS_URLS: Readonly<Record<PlaudRegion, string>> = {
-  ai: 'https://web.plaud.ai',
-  cn: 'https://web.plaud.cn',
-};
-
 export interface PlaudOAuthStatusResponse {
   success: boolean;
   status?: 'disconnected' | 'connecting' | 'connected' | 'expired';
@@ -263,7 +258,7 @@ export function PlaudPluginConfigSection({
   ]);
 
   const disconnectRegion = useCallback(
-    async (region: PlaudRegion) => {
+    async (region: PlaudRegion): Promise<boolean> => {
       const serverId = PLAUD_SERVER_IDS[region];
       stopPolling();
       setConnectingRegion(null);
@@ -290,10 +285,12 @@ export function PlaudPluginConfigSection({
         setDisconnectedRegion(region);
         await onConnectionChanged?.();
         toastRef.current.success(t('plaudConnector.disconnectNotice'));
+        return true;
       } catch (error) {
         toastRef.current.error(
           error instanceof Error ? error.message : t('plaudConnector.errors.disconnectFailed'),
         );
+        return false;
       } finally {
         setBusy(false);
       }
@@ -318,7 +315,8 @@ export function PlaudPluginConfigSection({
   const handleConfirmRegionSwitch = useCallback(async () => {
     if (!pendingSwitchRegion) return;
     const target = pendingSwitchRegion;
-    await disconnectRegion(activeRegion);
+    const disconnected = await disconnectRegion(activeRegion);
+    if (!disconnected) return;
     setPendingSwitchRegion(null);
     setSelectedRegion(target);
   }, [activeRegion, disconnectRegion, pendingSwitchRegion]);
@@ -480,7 +478,7 @@ export function PlaudPluginConfigSection({
             <span>{t('plaudConnector.disconnectNotice')}</span>
             <button
               type="button"
-              onClick={() => void openExternal(PLAUD_ACCOUNT_SETTINGS_URLS[activeRegion])}
+              onClick={() => void openExternal(activeConfig.accountSettingsUrl)}
               className="inline-flex shrink-0 items-center gap-1 font-medium text-[var(--accent)] hover:underline"
             >
               {t('plaudConnector.actions.openAccountSettings')}

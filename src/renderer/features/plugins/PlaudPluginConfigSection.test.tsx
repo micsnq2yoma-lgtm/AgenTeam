@@ -299,6 +299,38 @@ describe('PlaudPluginConfigSection & PluginDetailDrawer', () => {
     });
   });
 
+  it('aborts region switch and preserves current region when disconnect fails', async () => {
+    mocks.config = { enablePlaudCnPreview: true };
+    mocks.apiGetJson.mockImplementation(async (url: string) => ({
+      success: true,
+      status: url.endsWith('/plaud') ? 'connected' : 'disconnected',
+      hasToken: url.endsWith('/plaud'),
+      storageBackend: 'keychain',
+    }));
+    mocks.apiFetch.mockResolvedValue({ ok: false, status: 500 });
+
+    render(<PlaudPluginConfigSection />);
+
+    await waitFor(() => {
+      expect(screen.getByText('已连接')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('radio', { name: '中国大陆 (mcp.plaud.cn)' }));
+    fireEvent.click(screen.getByRole('button', { name: '断开并切换' }));
+
+    await waitFor(() => {
+      expect(mocks.toastError).toHaveBeenCalledWith('断开 Plaud 授权失败');
+    });
+    expect(screen.getByRole('radio', { name: 'Global (mcp.plaud.ai)' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByRole('radio', { name: '中国大陆 (mcp.plaud.cn)' })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+  });
+
   it('renders clean English copy under en-US locale', async () => {
     await i18n.changeLanguage('en-US');
     render(<PlaudPluginConfigSection />);
