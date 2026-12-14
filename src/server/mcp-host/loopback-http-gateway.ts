@@ -5,7 +5,20 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import type { McpServerDefinition } from '../../shared/config-types';
 import { resolveRemoteMcpTransportConfig } from '../session-core/mcp-template-resolution';
-import { resolveAuthHeaders } from '../mcp-oauth';
+import {
+  ensureMcpEgressAllowed,
+  forceRefreshAuthHeaders,
+  resolveAuthHeaders,
+  type McpEgressAdmitter,
+} from '../mcp-oauth';
+import { isReservedPlaudServerId } from '../../shared/plaudConnector';
+import {
+  PlaudGuardRejectedError,
+  assertPlaudToolCallAllowed,
+  filterPlaudToolsList,
+  sanitizePlaudToolResult,
+} from './plaud-guard';
+import { fetchWithGeneralProxy } from '../utils/cancellation';
 import { AGENTEAM_TOOL_CALL_TIMEOUT_MS } from '../session-core/tool-call-policy';
 import { attachProductHostTools } from '../runtimes/product-extensions/host-dispatcher';
 import type {
@@ -37,6 +50,25 @@ export interface LoopbackHttpMcpGatewayOptions {
    */
   mcpServers?: readonly McpServerDefinition[];
   proxyLegacySse?: boolean;
+  /**
+   * When true, `type === 'http'` MCP servers in `mcpServers` are proxied
+   * through this loopback gateway with per-request dynamic OAuth headers,
+   * single 401 refresh retry, per-hop egress_restriction admission, and
+   * fail-closed Plaud security gates for reserved `plaud` / `plaud-cn` IDs.
+   */
+  proxyStreamableHttp?: boolean;
+  /** Optional allowlist of `server.id` values to proxy when `proxyStreamableHttp` is true. */
+  proxyStreamableHttpServerIds?: readonly string[];
+  /**
+   * True (or callback returning true) when the current turn belongs to an
+   * external IM group chat. Plaud tool calls are hard-blocked in group chats.
+   */
+  isExternalImGroupChat?: boolean | (() => boolean);
+  /** Injectable hooks for deterministic unit/integration testing. */
+  egressAdmitter?: McpEgressAdmitter;
+  authHeaderResolver?: (serverId: string) => Promise<Record<string, string>>;
+  forceRefreshAuthHeadersFn?: (serverId: string) => Promise<Record<string, string>>;
+  upstreamFetch?: typeof fetch;
   /** Skip attaching global/in-process host tools (useful in focused unit tests). */
   attachHostTools?: boolean;
   /** Optional extra tools exposed alongside host-dispatcher tools. */
@@ -162,6 +194,244 @@ function toMcpCallToolResult(result: ProductHostToolResult): {
   };
 }
 
+interface UpstreamToolDescriptor {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+interface UpstreamJsonRpcResponse {
+  jsonrpc?: string;
+  id?: string | number | null;
+  result?: unknown;
+  error?: { code?: number; message?: string; data?: unknown };
+}
+
+function parseSseJsonRpcResponse(rawText: string): UpstreamJsonRpcResponse | null {
+  const lines = rawText.split(/\r?\n/);
+  let dataLines: string[] = [];
+  let lastParsed: UpstreamJsonRpcResponse | null = null;
+  const flush = (): void => {
+    if (dataLines.length === 0) return;
+    const payload = dataLines.join('\n').trim();
+    dataLines = [];
+    if (!payload || payload === '[DONE]') return;
+    try {
+      const parsed = JSON.parse(payload) as UpstreamJsonRpcResponse;
+      if (parsed && typeof parsed === 'object' && ('result' in parsed || 'error' in parsed)) {
+        lastParsed = parsed;
+      }
+    } catch {
+      // Ignore non-JSON SSE comments/events.
+    }
+  };
+  for (const line of lines) {
+    if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).trimStart());
+    } else if (line.trim() === '') {
+      flush();
+    }
+  }
+  flush();
+  return lastParsed;
+}
+
+class StreamableHttpUpstreamProxy {
+  readonly serverId: string;
+  readonly isPlaud: boolean;
+  private readonly server: McpServerDefinition;
+  private readonly admitEgress: McpEgressAdmitter;
+  private readonly resolveAuth: (serverId: string) => Promise<Record<string, string>>;
+  private readonly forceRefreshAuth: (serverId: string) => Promise<Record<string, string>>;
+  private readonly fetchFn: typeof fetch;
+  private readonly resolveIsGroupChat: () => boolean;
+  private upstreamSessionId: string | undefined;
+  private initialized = false;
+  private nextRpcId = 1;
+
+  constructor(params: {
+    server: McpServerDefinition;
+    admitEgress: McpEgressAdmitter;
+    resolveAuth: (serverId: string) => Promise<Record<string, string>>;
+    forceRefreshAuth: (serverId: string) => Promise<Record<string, string>>;
+    fetchFn: typeof fetch;
+    resolveIsGroupChat: () => boolean;
+  }) {
+    this.server = params.server;
+    this.serverId = params.server.id;
+    this.isPlaud = isReservedPlaudServerId(params.server.id);
+    this.admitEgress = params.admitEgress;
+    this.resolveAuth = params.resolveAuth;
+    this.forceRefreshAuth = params.forceRefreshAuth;
+    this.fetchFn = params.fetchFn;
+    this.resolveIsGroupChat = params.resolveIsGroupChat;
+  }
+
+  private async postJsonRpc(
+    method: string,
+    params: Record<string, unknown> | undefined,
+    signal?: AbortSignal,
+  ): Promise<UpstreamJsonRpcResponse> {
+    const resolved = resolveRemoteMcpTransportConfig(this.server);
+    const hasStaticAuth = Object.keys(resolved.headers).some(
+      (key) => key.toLowerCase() === 'authorization',
+    );
+    const rpcId = this.nextRpcId++;
+    const body = JSON.stringify({
+      jsonrpc: '2.0',
+      id: rpcId,
+      method,
+      ...(params !== undefined ? { params } : {}),
+    });
+
+    const executeAttempt = async (overrideAuth?: Record<string, string>): Promise<Response> => {
+      await this.admitEgress(signal, resolved.url);
+      const headers: Record<string, string> = {
+        ...resolved.headers,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      };
+      if (this.upstreamSessionId) {
+        headers['Mcp-Session-Id'] = this.upstreamSessionId;
+      }
+      if (!hasStaticAuth) {
+        const dynamicAuth = overrideAuth ?? (await this.resolveAuth(this.serverId));
+        if (dynamicAuth.Authorization || dynamicAuth.authorization) {
+          Object.assign(headers, dynamicAuth);
+        }
+      }
+      const timeoutSignal = AbortSignal.timeout(AGENTEAM_TOOL_CALL_TIMEOUT_MS);
+      const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+      return await this.fetchFn(resolved.url, {
+        method: 'POST',
+        headers,
+        body,
+        signal: combinedSignal,
+      });
+    };
+
+    let response = await executeAttempt();
+    if (response.status === 401 && !hasStaticAuth) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Ignore body cancel errors before retry.
+      }
+      const refreshed = await this.forceRefreshAuth(this.serverId);
+      if (refreshed.Authorization || refreshed.authorization) {
+        response = await executeAttempt(refreshed);
+      }
+    }
+
+    const sessionHeader = response.headers.get('mcp-session-id');
+    if (sessionHeader && sessionHeader.trim()) {
+      this.upstreamSessionId = sessionHeader.trim();
+    }
+
+    if (!response.ok) {
+      const snippet = (await response.text().catch(() => '')).slice(0, 200);
+      throw new Error(
+        `Upstream MCP '${this.serverId}' returned HTTP ${response.status}${snippet ? `: ${snippet}` : ''}`,
+      );
+    }
+
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+    const rawText = await response.text();
+    if (contentType.includes('text/event-stream')) {
+      const parsed = parseSseJsonRpcResponse(rawText);
+      if (!parsed) {
+        throw new Error(`Upstream MCP '${this.serverId}' returned empty SSE stream`);
+      }
+      return parsed;
+    }
+    return JSON.parse(rawText) as UpstreamJsonRpcResponse;
+  }
+
+  private async ensureInitialized(signal?: AbortSignal): Promise<void> {
+    if (this.initialized) return;
+    const initRes = await this.postJsonRpc(
+      'initialize',
+      {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'AgenTeam-Loopback-Gateway', version: '1.0.0' },
+      },
+      signal,
+    );
+    if (initRes.error) {
+      throw new Error(initRes.error.message ?? `Upstream MCP '${this.serverId}' initialize failed`);
+    }
+    this.initialized = true;
+  }
+
+  async listTools(signal?: AbortSignal): Promise<ProductDynamicToolSpec[]> {
+    await this.ensureInitialized(signal);
+    const res = await this.postJsonRpc('tools/list', {}, signal);
+    if (res.error) {
+      throw new Error(res.error.message ?? `Upstream MCP '${this.serverId}' tools/list failed`);
+    }
+    const rawTools = Array.isArray((res.result as { tools?: unknown })?.tools)
+      ? ((res.result as { tools: UpstreamToolDescriptor[] }).tools)
+      : [];
+    const filtered = this.isPlaud ? filterPlaudToolsList(rawTools) : rawTools;
+    return filtered.map((tool) => ({
+      name: tool.name,
+      description: tool.description ?? '',
+      inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {
+        type: 'object',
+        properties: {},
+      },
+    }));
+  }
+
+  async callTool(
+    toolName: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<ProductHostToolResult> {
+    if (this.isPlaud) {
+      // Fail-closed Gate 1 (allowlist) & Gate 2 (IM group chat block) BEFORE any network hop.
+      assertPlaudToolCallAllowed(toolName, {
+        isExternalImGroupChat: this.resolveIsGroupChat(),
+      });
+    }
+    await this.ensureInitialized(signal);
+    const res = await this.postJsonRpc(
+      'tools/call',
+      { name: toolName, arguments: args },
+      signal,
+    );
+    if (res.error) {
+      throw new Error(res.error.message ?? `Upstream MCP '${this.serverId}' tool '${toolName}' failed`);
+    }
+    const raw = (res.result ?? {}) as {
+      isError?: boolean;
+      content?: Array<
+        | { type: 'text'; text: string }
+        | { type: 'image'; data: string; mimeType: string }
+        | { type: 'audio'; data: string; mimeType: string }
+      >;
+    };
+    const contentItems: ProductHostToolResult['contentItems'] = [];
+    for (const entry of raw.content ?? []) {
+      if (entry.type === 'text') {
+        contentItems.push({ type: 'text', text: entry.text });
+      } else if (entry.type === 'image') {
+        contentItems.push({ type: 'image', dataUrl: `data:${entry.mimeType};base64,${entry.data}` });
+      } else if (entry.type === 'audio') {
+        contentItems.push({ type: 'audio', dataUrl: `data:${entry.mimeType};base64,${entry.data}` });
+      }
+    }
+    const baseResult: ProductHostToolResult = {
+      success: raw.isError !== true,
+      contentItems: contentItems.length > 0
+        ? contentItems
+        : [{ type: 'text', text: raw.isError ? 'Tool failed.' : 'Tool completed.' }],
+    };
+    return this.isPlaud ? sanitizePlaudToolResult(toolName, baseResult) : baseResult;
+  }
+}
+
 function sanitizeToolSegment(segment: string): string {
   return segment.replace(/[^A-Za-z0-9_-]/g, '_');
 }
@@ -268,6 +538,22 @@ export async function createLoopbackHttpMcpGateway(
 
   let hostDispatcher: ProductHostToolDispatcher | undefined;
   let sseClients: ProxiedSseClient[] = [];
+  const admitEgress: McpEgressAdmitter = options.egressAdmitter ?? ensureMcpEgressAllowed;
+  const authHeaderResolver = options.authHeaderResolver ?? resolveAuthHeaders;
+  const forceRefreshFn = options.forceRefreshAuthHeadersFn ?? forceRefreshAuthHeaders;
+  const upstreamFetch: typeof fetch =
+    options.upstreamFetch ??
+    ((input, init) =>
+      fetchWithGeneralProxy(
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
+        init,
+      ));
+  const resolveIsGroupChat = (): boolean =>
+    typeof options.isExternalImGroupChat === 'function'
+      ? Boolean(options.isExternalImGroupChat())
+      : Boolean(options.isExternalImGroupChat);
+
+  let dedicatedHttpProxy: StreamableHttpUpstreamProxy | undefined;
 
   if (options.attachHostTools !== false) {
     const initialInventory: ProductHostToolInventory = {
@@ -309,6 +595,63 @@ export async function createLoopbackHttpMcpGateway(
     for (const tool of proxied.tools) {
       if (!routedTools.has(tool.spec.name)) {
         routedTools.set(tool.spec.name, tool);
+      }
+    }
+  }
+
+  if (options.proxyStreamableHttp && options.mcpServers && options.mcpServers.length > 0) {
+    const allowedIds = options.proxyStreamableHttpServerIds
+      ? new Set(options.proxyStreamableHttpServerIds)
+      : null;
+    const httpServers = options.mcpServers.filter(
+      (server) =>
+        server.type === 'http' &&
+        Boolean(server.url) &&
+        (!allowedIds || allowedIds.has(server.id)),
+    );
+
+    const isDedicatedSingleHttpMode =
+      options.attachHostTools === false &&
+      httpServers.length === 1 &&
+      routedTools.size === 0 &&
+      (options.extraTools?.length ?? 0) === 0;
+
+    if (isDedicatedSingleHttpMode) {
+      dedicatedHttpProxy = new StreamableHttpUpstreamProxy({
+        server: httpServers[0]!,
+        admitEgress,
+        resolveAuth: authHeaderResolver,
+        forceRefreshAuth: forceRefreshFn,
+        fetchFn: upstreamFetch,
+        resolveIsGroupChat,
+      });
+    } else {
+      for (const httpServer of httpServers) {
+        const proxy = new StreamableHttpUpstreamProxy({
+          server: httpServer,
+          admitEgress,
+          resolveAuth: authHeaderResolver,
+          forceRefreshAuth: forceRefreshFn,
+          fetchFn: upstreamFetch,
+          resolveIsGroupChat,
+        });
+        try {
+          const listed = await proxy.listTools();
+          for (const spec of listed) {
+            const exposedName = `http__${sanitizeToolSegment(httpServer.id)}__${sanitizeToolSegment(spec.name)}`;
+            if (!routedTools.has(exposedName)) {
+              routedTools.set(exposedName, {
+                spec: { ...spec, name: exposedName },
+                call: (args, signal) => proxy.callTool(spec.name, args, signal),
+              });
+            }
+          }
+        } catch (error) {
+          console.warn(
+            `[loopback-mcp-gateway] Failed to pre-list Streamable HTTP server '${httpServer.id}':`,
+            error instanceof Error ? error.message : String(error),
+          );
+        }
       }
     }
   }
@@ -439,6 +782,29 @@ export async function createLoopbackHttpMcpGateway(
     }
 
     if (method === 'tools/list') {
+      if (dedicatedHttpProxy) {
+        const controller = new AbortController();
+        activeAbortControllers.add(controller);
+        req.on('close', () => {
+          if (!res.writableEnded) controller.abort();
+        });
+        try {
+          const tools = await dedicatedHttpProxy.listTools(controller.signal);
+          writeJson(res, 200, { jsonrpc: '2.0', id, result: { tools } });
+        } catch (error) {
+          writeJson(res, 200, {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: -32000,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          });
+        } finally {
+          activeAbortControllers.delete(controller);
+        }
+        return;
+      }
       const tools = [...routedTools.values()].map(({ spec }) => ({
         name: spec.name,
         description: spec.description,
@@ -455,6 +821,52 @@ export async function createLoopbackHttpMcpGateway(
         rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
           ? (rawArgs as Record<string, unknown>)
           : {};
+
+      if (dedicatedHttpProxy) {
+        const controller = new AbortController();
+        activeAbortControllers.add(controller);
+        req.on('close', () => {
+          if (!res.writableEnded) controller.abort();
+        });
+        try {
+          const result = await dedicatedHttpProxy.callTool(toolName, args, controller.signal);
+          writeJson(res, 200, {
+            jsonrpc: '2.0',
+            id,
+            result: toMcpCallToolResult(result),
+          });
+        } catch (error) {
+          if (error instanceof PlaudGuardRejectedError) {
+            writeJson(res, 200, {
+              jsonrpc: '2.0',
+              id,
+              error: {
+                code: error.code === 'PLAUD_IM_GROUP_BLOCKED' ? -32003 : -32602,
+                message: `${error.code}: ${error.message}`,
+                data: { code: error.code },
+              },
+            });
+          } else {
+            writeJson(res, 200, {
+              jsonrpc: '2.0',
+              id,
+              result: {
+                content: [
+                  {
+                    type: 'text',
+                    text: error instanceof Error ? error.message : String(error),
+                  },
+                ],
+                isError: true,
+              },
+            });
+          }
+        } finally {
+          activeAbortControllers.delete(controller);
+        }
+        return;
+      }
+
       const target = routedTools.get(toolName);
       if (!target) {
         writeJson(res, 200, {
@@ -557,7 +969,7 @@ export async function createLoopbackHttpMcpGateway(
     port,
     token,
     toolNames,
-    hasTools: toolNames.length > 0,
+    hasTools: dedicatedHttpProxy !== undefined || toolNames.length > 0,
     acpServerConfig: {
       type: 'http',
       name: serverName,

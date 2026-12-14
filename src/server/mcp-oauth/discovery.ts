@@ -21,6 +21,7 @@
 
 import type { OAuthServerMetadata, DiscoveryCache } from './types';
 import { fetchWithGeneralProxy } from '../utils/cancellation';
+import { ensureMcpEgressAllowed, McpEgressBlockedError } from './egress-guard';
 
 const TIMEOUT_MS = 10000;
 
@@ -89,6 +90,7 @@ export function authServerMetadataUrls(issuer: string): string[] {
 }
 
 async function fetchJson(url: string): Promise<unknown> {
+  await ensureMcpEgressAllowed(undefined, url);
   try {
     const res = await fetchWithGeneralProxy(url, {
       method: 'GET',
@@ -97,7 +99,8 @@ async function fetchJson(url: string): Promise<unknown> {
     });
     if (!res.ok) return null;
     return await res.json();
-  } catch {
+  } catch (error) {
+    if (error instanceof McpEgressBlockedError) throw error;
     return null;
   }
 }
@@ -108,6 +111,7 @@ async function fetchJson(url: string): Promise<unknown> {
  * outcome simply yields no hint.
  */
 async function fetchChallengeMetadataUrl(mcpUrl: string): Promise<string | undefined> {
+  await ensureMcpEgressAllowed(undefined, mcpUrl);
   try {
     const res = await fetchWithGeneralProxy(mcpUrl, {
       method: 'POST',
@@ -131,7 +135,8 @@ async function fetchChallengeMetadataUrl(mcpUrl: string): Promise<string | undef
     try { await res.body?.cancel(); } catch { /* noop */ }
     if (res.status !== 401) return undefined;
     return parseResourceMetadataUrl(res.headers.get('www-authenticate'));
-  } catch {
+  } catch (error) {
+    if (error instanceof McpEgressBlockedError) throw error;
     return undefined;
   }
 }
@@ -192,6 +197,9 @@ export async function discoverOAuth(mcpUrl: string): Promise<DiscoveryCache | nu
 
   return {
     authServerUrl: issuer,
+    issuer: typeof metadata.issuer === 'string' && metadata.issuer.trim()
+      ? metadata.issuer.trim()
+      : (authServerUrl ?? mcpOrigin),
     authorizationEndpoint: metadata.authorization_endpoint,
     tokenEndpoint: metadata.token_endpoint,
     registrationEndpoint: metadata.registration_endpoint,

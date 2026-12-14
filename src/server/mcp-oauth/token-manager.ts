@@ -30,6 +30,7 @@ type TokenTiming = Pick<OAuthTokenData, 'expiresAt' | 'lifetimeMs' | 'tokenType'
 import { ensureDirSync } from '../utils/fs-utils';
 import { withFileLock } from '../utils/file-lock';
 import { fetchWithGeneralProxy } from '../utils/cancellation';
+import { ensureMcpEgressAllowed } from './egress-guard';
 
 const LEGACY_PROACTIVE_REFRESH_LEAD_MS = 5 * 60 * 1000;
 const LEGACY_INLINE_REFRESH_LEAD_MS = 60 * 1000;
@@ -318,6 +319,7 @@ async function refreshTokenInner(
 
     let response: Response;
     try {
+      await ensureMcpEgressAllowed(undefined, tokenEndpoint);
       response = await fetchWithGeneralProxy(tokenEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
@@ -418,6 +420,18 @@ export async function resolveAuthHeaders(serverId: string): Promise<Record<strin
   }
 
   return { Authorization: `${token.tokenType || 'Bearer'} ${token.accessToken}` };
+}
+
+/**
+ * Force a single token refresh (e.g. after an upstream HTTP 401 challenge) and
+ * return the refreshed Authorization header if available. Coalesces concurrent
+ * refresh callers through `refreshInFlight` + cross-process file lock to prevent
+ * refresh storms.
+ */
+export async function forceRefreshAuthHeaders(serverId: string): Promise<Record<string, string>> {
+  const refreshed = tokenFromOutcome(await refreshToken(serverId, 'manual'));
+  if (!refreshed?.accessToken) return {};
+  return { Authorization: `${refreshed.tokenType || 'Bearer'} ${refreshed.accessToken}` };
 }
 
 // ===== Global proactive refresh scheduler =====

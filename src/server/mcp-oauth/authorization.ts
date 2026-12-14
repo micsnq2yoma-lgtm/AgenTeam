@@ -18,6 +18,7 @@ import { createHash, randomBytes } from 'crypto';
 import http from 'http';
 import type { AuthorizationConfig, OAuthTokenData, PKCEPair } from './types';
 import { fetchWithGeneralProxy } from '../utils/cancellation';
+import { ensureMcpEgressAllowed } from './egress-guard';
 
 // ===== Pending Flows =====
 
@@ -105,6 +106,7 @@ async function exchangeCodeForToken(
     body.set('resource', resource);
   }
 
+  await ensureMcpEgressAllowed(undefined, tokenUrl);
   const response = await fetchWithGeneralProxy(tokenUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },

@@ -43,6 +43,11 @@ import {
   createLoopbackHttpMcpGateway,
   type LoopbackHttpMcpGateway,
 } from "../mcp-host/loopback-http-gateway";
+import {
+  createControlledHttpMcpGatewayForServer,
+  projectGatewayAsAntigravityAcpConfig,
+  shouldProxyServerThroughLoopbackGateway,
+} from "../mcp-host/plaud-gateway-projection";
 import { getImBridgeToolServer } from "../tools/im-bridge-tools";
 import {
   planModeDenyMessage,
@@ -536,6 +541,7 @@ class AntigravitySession implements RuntimeProcess {
   /** Ids of the MCP servers registered for this session; agy's single-underscore tool names are split against them. */
   mcpServerIds: string[] = [];
   loopbackGateway?: LoopbackHttpMcpGateway;
+  controlledGateways: LoopbackHttpMcpGateway[] = [];
   private loopbackGatewayClosing = false;
   /**
    * Scenario owning the currently dispatched turn. A warm process can outlive
@@ -840,11 +846,16 @@ class AntigravitySession implements RuntimeProcess {
     });
   }
   closeLoopbackGateway(): Promise<void> {
-    if (!this.loopbackGateway || this.loopbackGatewayClosing) return Promise.resolve();
+    if (this.loopbackGatewayClosing) return Promise.resolve();
+    if (!this.loopbackGateway && this.controlledGateways.length === 0) return Promise.resolve();
     this.loopbackGatewayClosing = true;
     const gateway = this.loopbackGateway;
+    const controlled = this.controlledGateways;
     this.loopbackGateway = undefined;
-    return gateway.close().catch(() => {});
+    this.controlledGateways = [];
+    const closers: Promise<unknown>[] = controlled.map((gw) => gw.close().catch(() => {}));
+    if (gateway) closers.push(gateway.close().catch(() => {}));
+    return Promise.allSettled(closers).then(() => {});
   }
   get pid() {
     return this.child.pid;
@@ -1673,6 +1684,31 @@ export class AntigravityRuntime implements AgentRuntime {
           projected.push({ ...status, state: "unreported" });
           continue;
         }
+        if (
+          caps.mcpCapabilities?.http &&
+          shouldProxyServerThroughLoopbackGateway(definition)
+        ) {
+          try {
+            const controlledGateway = await createControlledHttpMcpGatewayForServer(
+              definition,
+              {
+                sessionId: options.sessionId,
+                workspacePath: options.workspacePath,
+              },
+            );
+            s.controlledGateways.push(controlledGateway);
+            servers.push(projectGatewayAsAntigravityAcpConfig(controlledGateway));
+            projected.push({ ...status, state: "unreported" });
+          } catch (error) {
+            const errorCode = classifyMcpFailure(error);
+            projected.push({
+              ...status,
+              state: errorCode === "MCP_NEEDS_AUTH" ? "needs_auth" : "failed",
+              errorCode,
+            });
+          }
+          continue;
+        }
         try {
           let server = definition;
           if (
@@ -1797,6 +1833,7 @@ export class AntigravityRuntime implements AgentRuntime {
           ?.filter(
             (server) =>
               server.type === "http" &&
+              !shouldProxyServerThroughLoopbackGateway(server) &&
               !Object.keys(server.headers ?? {}).some(
                 (key) => key.toLowerCase() === "authorization",
               ),
