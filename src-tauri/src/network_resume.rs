@@ -1006,10 +1006,10 @@ mod tests {
             "id": "b-1",
             "mode": "delta",
             "fromRevision": 1,
-            "revision": 1,
+            "revision": 2,
             "operations": [
                 {
-                    "op": "turn-update",
+                    "kind": "turn-update",
                     "turn": {
                         "id": "turn-done-1",
                         "rootUserMessageId": "u-1",
@@ -1018,7 +1018,7 @@ mod tests {
                     }
                 },
                 {
-                    "op": "turn-update",
+                    "kind": "turn-update",
                     "turn": {
                         "id": "turn-open-2",
                         "rootUserMessageId": "u-2",
