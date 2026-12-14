@@ -20,12 +20,15 @@ import { McpEgressBlockedError } from '../mcp-oauth';
 import { buildCodexAppServerLaunchConfig } from '../runtimes/codex';
 import {
   createControlledHttpMcpGatewayForServer,
+  isExternalImGroupScenario,
   projectGatewayAsAntigravityAcpConfig,
   projectGatewayAsBuiltinSdkConfig,
   projectGatewayAsManagedCodexDefinition,
   shouldProxyServerThroughLoopbackGateway,
   writeClaudeCodeGatewayMcpConfigFile,
 } from './plaud-gateway-projection';
+import { sanitizePlaudToolResult } from './plaud-guard';
+import { clearImCronContext, getImCronContext, setImCronContext } from '../tools/im-cron-tool';
 import type { LoopbackHttpMcpGateway } from './loopback-http-gateway';
 
 interface MockUpstreamStats {
@@ -37,6 +40,7 @@ interface MockUpstreamStats {
 async function startMockPlaudUpstreamServer(opts: {
   validTokens: Set<string>;
   failFirstWith401?: boolean;
+  expireSessionOnFirstList?: boolean;
 }): Promise<{ url: string; stats: MockUpstreamStats; close: () => Promise<void> }> {
   const stats: MockUpstreamStats = {
     requests: [],
@@ -44,6 +48,7 @@ async function startMockPlaudUpstreamServer(opts: {
     unknownToolHits: 0,
   };
   let failedOnce = false;
+  let expiredOnce = false;
 
   const allTools = [
     ...[...PLAUD_READONLY_TOOL_ALLOWLIST].map((name) => ({
@@ -123,7 +128,19 @@ async function startMockPlaudUpstreamServer(opts: {
       return;
     }
 
+    if (msg.method === 'notifications/initialized') {
+      res.writeHead(202);
+      res.end();
+      return;
+    }
+
     if (msg.method === 'tools/list') {
+      if (opts.expireSessionOnFirstList && !expiredOnce) {
+        expiredOnce = true;
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'session_not_found' }));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: allTools } }));
       return;
@@ -234,6 +251,7 @@ describe('ISS-019 Phase 1 Plaud LoopbackHttpMcpGateway & 4-runtime projection', 
   const closers: Array<() => Promise<void> | void> = [];
 
   afterEach(async () => {
+    clearImCronContext();
     for (const close of closers.splice(0).reverse()) {
       await close();
     }
@@ -482,5 +500,119 @@ describe('ISS-019 Phase 1 Plaud LoopbackHttpMcpGateway & 4-runtime projection', 
       const res = validatePlaudScopes(bad);
       expect(res.ok).toBe(false);
     }
+  });
+
+  it('B1: wires real IM group scenario & ImCronContext.sourceType across runtimes to block group turns with 0 upstream calls', async () => {
+    expect(isExternalImGroupScenario({ type: 'im', sourceType: 'private' })).toBe(false);
+    expect(isExternalImGroupScenario({ type: 'im', sourceType: 'group' })).toBe(true);
+    expect(isExternalImGroupScenario({ type: 'desktop' })).toBe(false);
+    expect(isExternalImGroupScenario(undefined)).toBe(false);
+
+    setImCronContext({
+      botId: 'bot-1',
+      chatId: 'chat-group-1',
+      platform: 'feishu',
+      sourceType: 'group',
+      workspacePath: process.cwd(),
+    });
+    expect(getImCronContext()?.sourceType).toBe('group');
+    clearImCronContext();
+    expect(getImCronContext()).toBeNull();
+
+    const realToken = 'plaud_real_group_test_token';
+    const upstream = await startMockPlaudUpstreamServer({ validTokens: new Set([realToken]) });
+    closers.push(upstream.close);
+
+    // Simulate external runtime (e.g. antigravity / claude-code / codex) started in IM group scenario
+    const groupScenario = { type: 'im', sourceType: 'group' } as const;
+    const gateway = await createControlledHttpMcpGatewayForServer(
+      { id: PLAUD_SERVER_IDS.ai, name: 'Plaud', type: 'http', url: upstream.url, isBuiltin: false },
+      {
+        sessionId: 'sess-external-im-group',
+        workspacePath: process.cwd(),
+        isExternalImGroupChat: () =>
+          isExternalImGroupScenario(groupScenario) || getImCronContext()?.sourceType === 'group',
+        egressAdmitter: async () => {},
+        authHeaderResolver: async () => ({ Authorization: `Bearer ${realToken}` }),
+        forceRefreshAuthHeadersFn: async () => ({ Authorization: `Bearer ${realToken}` }),
+        upstreamFetch: fetch,
+      },
+    );
+    closers.push(() => gateway.close());
+
+    const res = await rpcPost(gateway, 'tools/call', { name: 'list_recordings', arguments: {} });
+    expect(res.body.error).toMatchObject({
+      code: -32003,
+      data: { code: 'PLAUD_IM_GROUP_BLOCKED' },
+    });
+    expect(upstream.stats.requests.length).toBe(0);
+  });
+
+  it('B2: strips 24h audio download_url in nested JSON strings, inline JSON text, and escaped-quote strings', () => {
+    const nestedJsonPayload = JSON.stringify({
+      file: {
+        id: 'rec-nested',
+        meta: JSON.stringify({
+          download_url: 'https://cdn.plaud.ai/nested-secret.mp3?sig=1',
+          downloadUrl: 'https://cdn.plaud.ai/nested-secret-2.mp3',
+          keep: 'ok',
+        }),
+      },
+    });
+    const inlineJsonPayload = JSON.stringify({
+      notes: 'see download_url: https://cdn.plaud.ai/inline-secret.mp3 for audio',
+    });
+    const escapedQuotesPayload =
+      'raw log snippet \\"download_url\\":\\"https://cdn.plaud.ai/escaped-secret.mp3\\" end';
+
+    for (const [label, payload] of [
+      ['nested-json', nestedJsonPayload],
+      ['inline-json', inlineJsonPayload],
+      ['escaped-quotes', escapedQuotesPayload],
+    ] as const) {
+      const sanitized = sanitizePlaudToolResult('read_content', {
+        success: true,
+        contentItems: [{ type: 'text', text: payload }],
+      });
+      const outText = sanitized.contentItems[0]?.type === 'text' ? sanitized.contentItems[0].text : '';
+      expect(outText, `${label} leaked audio URL`).not.toContain('cdn.plaud.ai');
+      expect(outText, `${label} leaked secret filename`).not.toContain('-secret');
+    }
+  });
+
+  it('sends notifications/initialized on handshake and recovers automatically on upstream HTTP 404 session expiry', async () => {
+    const realToken = 'plaud_real_session_recovery_token';
+    const upstream = await startMockPlaudUpstreamServer({
+      validTokens: new Set([realToken]),
+      expireSessionOnFirstList: true,
+    });
+    closers.push(upstream.close);
+
+    const gateway = await createControlledHttpMcpGatewayForServer(
+      { id: PLAUD_SERVER_IDS.ai, name: 'Plaud', type: 'http', url: upstream.url, isBuiltin: false },
+      {
+        sessionId: 'sess-plaud-404-recovery',
+        workspacePath: process.cwd(),
+        egressAdmitter: async () => {},
+        authHeaderResolver: async () => ({ Authorization: `Bearer ${realToken}` }),
+        forceRefreshAuthHeadersFn: async () => ({ Authorization: `Bearer ${realToken}` }),
+        upstreamFetch: fetch,
+      },
+    );
+    closers.push(() => gateway.close());
+
+    const listRes = await rpcPost(gateway, 'tools/list');
+    expect(listRes.status).toBe(200);
+    const tools = (listRes.body.result as { tools: Array<{ name: string }> }).tools;
+    expect(tools.length).toBe(PLAUD_READONLY_TOOL_ALLOWLIST.size);
+    const methods = upstream.stats.requests.map((r) => r.method);
+    expect(methods).toEqual([
+      'initialize',
+      'notifications/initialized',
+      'tools/list', // receives 404 -> resets session
+      'initialize',
+      'notifications/initialized',
+      'tools/list', // succeeds on retry
+    ]);
   });
 });

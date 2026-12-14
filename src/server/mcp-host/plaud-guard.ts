@@ -32,10 +32,12 @@ const AUDIO_URL_FIELD_NAMES = new Set([
 ]);
 
 const AUDIO_URL_JSON_PROP_RE =
-  /("(?:download_url|downloadUrl|audio_download_url|audioDownloadUrl)"\s*:\s*)"[^"\\]*(?:\\.[^"\\]*)*"/gi;
+  /((?:\\?"(?:download_url|downloadUrl|audio_download_url|audioDownloadUrl)\\?")\s*:\s*)\\?"(?:\\.|[^"\\])*\\?"/gi;
 
 const AUDIO_URL_INLINE_RE =
   /\b(?:download_url|downloadUrl|audio_download_url|audioDownloadUrl)\s*[:=]\s*https?:\/\/\S+/gi;
+
+const MAX_NESTED_JSON_DEPTH = 6;
 
 const TRUNCATION_NOTICE = '\n[... truncated by AgenTeam Plaud guard (max 64 KiB / 16,000 chars) ...]';
 
@@ -77,10 +79,37 @@ export function assertPlaudToolCallAllowed(
   }
 }
 
-/** Recursively strip 24h temporary audio download URL keys from arbitrary JSON values. */
-export function stripPlaudAudioUrlsFromValue(value: unknown): unknown {
+function redactAudioUrlsInPlainString(text: string): string {
+  return text
+    .replace(AUDIO_URL_JSON_PROP_RE, '$1"[redacted-audio-url]"')
+    .replace(AUDIO_URL_INLINE_RE, '[redacted-audio-url]');
+}
+
+/**
+ * Recursively strip 24h temporary audio download URL keys from arbitrary JSON
+ * values AND from string leaves (including nested JSON-encoded strings, escaped
+ * quote keys, and inline `download_url: https://...` snippets).
+ */
+export function stripPlaudAudioUrlsFromValue(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (
+      depth < MAX_NESTED_JSON_DEPTH &&
+      ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+        (trimmed.startsWith('[') && trimmed.endsWith(']')))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        const cleaned = stripPlaudAudioUrlsFromValue(parsed, depth + 1);
+        return redactAudioUrlsInPlainString(JSON.stringify(cleaned));
+      } catch {
+        // Non-strict JSON string; fall through to regex redaction below.
+      }
+    }
+    return redactAudioUrlsInPlainString(value);
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => stripPlaudAudioUrlsFromValue(item));
+    return value.map((item) => stripPlaudAudioUrlsFromValue(item, depth + 1));
   }
   if (value !== null && typeof value === 'object') {
     const out: Record<string, unknown> = {};
@@ -88,7 +117,7 @@ export function stripPlaudAudioUrlsFromValue(value: unknown): unknown {
       if (AUDIO_URL_FIELD_NAMES.has(key.toLowerCase())) {
         continue;
       }
-      out[key] = stripPlaudAudioUrlsFromValue(val);
+      out[key] = stripPlaudAudioUrlsFromValue(val, depth + 1);
     }
     return out;
   }
@@ -96,22 +125,7 @@ export function stripPlaudAudioUrlsFromValue(value: unknown): unknown {
 }
 
 function stripPlaudAudioUrlsFromText(text: string): string {
-  const trimmed = text.trim();
-  if (
-    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-    (trimmed.startsWith('[') && trimmed.endsWith(']'))
-  ) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      const cleaned = stripPlaudAudioUrlsFromValue(parsed);
-      return JSON.stringify(cleaned);
-    } catch {
-      // Fall through to regex redaction for non-strict JSON text.
-    }
-  }
-  return text
-    .replace(AUDIO_URL_JSON_PROP_RE, '$1"[redacted-audio-url]"')
-    .replace(AUDIO_URL_INLINE_RE, '[redacted-audio-url]');
+  return stripPlaudAudioUrlsFromValue(text, 0) as string;
 }
 
 /**

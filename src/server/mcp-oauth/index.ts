@@ -39,6 +39,7 @@ import type { OAuthProbeResult, ManualOAuthConfig, OAuthTokenData } from './type
 import { fetchWithGeneralProxy } from '../utils/cancellation';
 import type { SidecarRole } from '../sidecar-role';
 import {
+  PLAUD_READONLY_SCOPES,
   isReservedPlaudServerId,
   matchesPlaudIssuer,
   validatePlaudScopes,
@@ -212,11 +213,19 @@ export async function authorizeServer(
     scopes = discovery.scopesSupported;
 
     if (isReservedPlaudServerId(serverId)) {
-      const checkedScopes = validatePlaudScopes(requestedManualConfig?.scopes ?? scopes);
-      if (!checkedScopes.ok) {
-        throw new Error(`PLAUD_FORBIDDEN_SCOPE: ${checkedScopes.reason}`);
+      if (requestedManualConfig?.scopes && requestedManualConfig.scopes.length > 0) {
+        const checkedScopes = validatePlaudScopes(requestedManualConfig.scopes);
+        if (!checkedScopes.ok) {
+          throw new Error(`PLAUD_FORBIDDEN_SCOPE: ${checkedScopes.reason}`);
+        }
+        scopes = [...checkedScopes.scopes];
+      } else {
+        // Intersect server-advertised scopes with our read-only allowlist so servers
+        // advertising write scopes (e.g. `files-write`) never block legitimate read-only auth.
+        const advertised = new Set((scopes ?? []).map((s) => s.trim().toLowerCase()));
+        const intersected = PLAUD_READONLY_SCOPES.filter((s) => advertised.has(s));
+        scopes = intersected.length > 0 ? [...intersected] : [...PLAUD_READONLY_SCOPES];
       }
-      scopes = [...checkedScopes.scopes];
     }
 
     // Dynamic registration: bind callback server FIRST (keeps port alive),

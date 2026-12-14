@@ -236,6 +236,16 @@ function parseSseJsonRpcResponse(rawText: string): UpstreamJsonRpcResponse | nul
   return lastParsed;
 }
 
+class UpstreamHttpStatusError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'UpstreamHttpStatusError';
+  }
+}
+
 class StreamableHttpUpstreamProxy {
   readonly serverId: string;
   readonly isPlaud: boolean;
@@ -330,7 +340,8 @@ class StreamableHttpUpstreamProxy {
 
     if (!response.ok) {
       const snippet = (await response.text().catch(() => '')).slice(0, 200);
-      throw new Error(
+      throw new UpstreamHttpStatusError(
+        response.status,
         `Upstream MCP '${this.serverId}' returned HTTP ${response.status}${snippet ? `: ${snippet}` : ''}`,
       );
     }
@@ -345,6 +356,53 @@ class StreamableHttpUpstreamProxy {
       return parsed;
     }
     return JSON.parse(rawText) as UpstreamJsonRpcResponse;
+  }
+
+  private async postNotification(
+    method: string,
+    params?: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const resolved = resolveRemoteMcpTransportConfig(this.server);
+    const hasStaticAuth = Object.keys(resolved.headers).some(
+      (key) => key.toLowerCase() === 'authorization',
+    );
+    await this.admitEgress(signal, resolved.url);
+    const headers: Record<string, string> = {
+      ...resolved.headers,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    };
+    if (this.upstreamSessionId) {
+      headers['Mcp-Session-Id'] = this.upstreamSessionId;
+    }
+    if (!hasStaticAuth) {
+      const dynamicAuth = await this.resolveAuth(this.serverId);
+      if (dynamicAuth.Authorization || dynamicAuth.authorization) {
+        Object.assign(headers, dynamicAuth);
+      }
+    }
+    const timeoutSignal = AbortSignal.timeout(5_000);
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    try {
+      const res = await this.fetchFn(resolved.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          method,
+          ...(params !== undefined ? { params } : {}),
+        }),
+        signal: combinedSignal,
+      });
+      try {
+        await res.body?.cancel();
+      } catch {
+        // Ignore body cancel errors on notification ack.
+      }
+    } catch {
+      // Best-effort per MCP Streamable HTTP spec; do not fail session init if server ignores notification.
+    }
   }
 
   private async ensureInitialized(signal?: AbortSignal): Promise<void> {
@@ -362,11 +420,30 @@ class StreamableHttpUpstreamProxy {
       throw new Error(initRes.error.message ?? `Upstream MCP '${this.serverId}' initialize failed`);
     }
     this.initialized = true;
+    await this.postNotification('notifications/initialized', undefined, signal);
+  }
+
+  private async postWithSessionRecovery(
+    method: string,
+    params: Record<string, unknown> | undefined,
+    signal?: AbortSignal,
+  ): Promise<UpstreamJsonRpcResponse> {
+    await this.ensureInitialized(signal);
+    try {
+      return await this.postJsonRpc(method, params, signal);
+    } catch (error) {
+      if (error instanceof UpstreamHttpStatusError && error.status === 404 && this.upstreamSessionId) {
+        this.initialized = false;
+        this.upstreamSessionId = undefined;
+        await this.ensureInitialized(signal);
+        return await this.postJsonRpc(method, params, signal);
+      }
+      throw error;
+    }
   }
 
   async listTools(signal?: AbortSignal): Promise<ProductDynamicToolSpec[]> {
-    await this.ensureInitialized(signal);
-    const res = await this.postJsonRpc('tools/list', {}, signal);
+    const res = await this.postWithSessionRecovery('tools/list', {}, signal);
     if (res.error) {
       throw new Error(res.error.message ?? `Upstream MCP '${this.serverId}' tools/list failed`);
     }
@@ -395,8 +472,7 @@ class StreamableHttpUpstreamProxy {
         isExternalImGroupChat: this.resolveIsGroupChat(),
       });
     }
-    await this.ensureInitialized(signal);
-    const res = await this.postJsonRpc(
+    const res = await this.postWithSessionRecovery(
       'tools/call',
       { name: toolName, arguments: args },
       signal,

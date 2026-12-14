@@ -23,6 +23,16 @@ import {
 } from './loopback-http-gateway';
 
 /**
+ * Determine whether an InteractionScenario represents an external IM group chat
+ * turn where Plaud connector calls must be hard-blocked.
+ */
+export function isExternalImGroupScenario(
+  scenario: { type?: string; sourceType?: string } | undefined | null,
+): boolean {
+  return scenario?.type === 'im' && scenario.sourceType === 'group';
+}
+
+/**
  * Determine whether a remote MCP server must be proxied behind a controlled
  * host-owned `LoopbackHttpMcpGateway`.
  */

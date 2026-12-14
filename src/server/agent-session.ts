@@ -146,10 +146,7 @@ async function closeBuiltinControlledHttpGateways(): Promise<void> {
 }
 
 function isBuiltinExternalImGroupChat(): boolean {
-  const imCtx = getImCronContext();
-  if (!imCtx) return false;
-  const turnCtx = (imCtx as unknown as { sourceType?: string }).sourceType;
-  return turnCtx === 'group';
+  return getImCronContext()?.sourceType === 'group';
 }
 import {
   connectorSdkToolPolicies,
