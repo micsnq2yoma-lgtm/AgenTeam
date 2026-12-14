@@ -20,6 +20,7 @@ import {
   OFFICIAL_BROWSER_PLUGIN_ID,
   OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID,
   OFFICIAL_MAIL_PLUGIN_ID,
+  OFFICIAL_PLAUD_PLUGIN_ID,
   resolvePluginOverrideState,
   type AgentPluginOverrides,
   type UnifiedPluginFeature,
@@ -38,6 +39,7 @@ import { IndustryBriefTopicsSection } from './IndustryBriefTopicsSection';
 import { isLiteraturePluginId } from '../../../shared/literatureConfig';
 import { LiteraturePluginConfigSection } from './LiteraturePluginConfigSection';
 import { MailPluginConfigSection } from './MailPluginConfigSection';
+import { PlaudPluginConfigSection } from './PlaudPluginConfigSection';
 import {
   FeatureIcon,
   PLUGIN_STATUS_DOT_CLASS,
@@ -76,6 +78,7 @@ export interface PluginDetailDrawerProps {
   ) => void | Promise<void>;
   onInstallBrowserResource?: () => void;
   onMailAccountsChanged?: () => void | Promise<void>;
+  onPlaudConnectionChanged?: () => void | Promise<void>;
   onEditMcp?: (server: McpServerDefinition) => void;
   onUninstall?: (plugin: UnifiedPluginView) => void | Promise<void>;
 }
@@ -95,6 +98,7 @@ export function PluginDetailDrawer({
   onSetWorkspaceOverride,
   onInstallBrowserResource,
   onMailAccountsChanged,
+  onPlaudConnectionChanged,
   onEditMcp,
   onUninstall,
 }: PluginDetailDrawerProps) {
@@ -115,6 +119,7 @@ export function PluginDetailDrawer({
   const isSystemCore = plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID || plugin.protected;
   const isBrowser = plugin.id === OFFICIAL_BROWSER_PLUGIN_ID;
   const isMail = plugin.id === OFFICIAL_MAIL_PLUGIN_ID;
+  const isPlaud = plugin.id === OFFICIAL_PLAUD_PLUGIN_ID;
   const isIndustryBrief = plugin.id === OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID;
   const isLiterature = isLiteraturePluginId(plugin.id);
 
@@ -275,7 +280,7 @@ export function PluginDetailDrawer({
           <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
             {/* Plugins with a dedicated configuration panel keep the header minimal:
                 the long Hub SKILL.md description is not repeated above the panel. */}
-            {plugin.description && !isLiterature && (
+            {plugin.description && !isLiterature && !isPlaud && (
               <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
                 {plugin.description}
               </p>
@@ -438,6 +443,11 @@ export function PluginDetailDrawer({
               <MailPluginConfigSection onAccountsChanged={onMailAccountsChanged} />
             )}
 
+            {/* Official Plaud Read-Only Connector — minimalist OAuth drawer */}
+            {isPlaud && (
+              <PlaudPluginConfigSection onConnectionChanged={onPlaudConnectionChanged} />
+            )}
+
             {isIndustryBrief && <IndustryBriefTopicsSection />}
             {isIndustryBrief && <IndustryBriefSourcesSection />}
             {/* Official Literature Plugin — inline discipline & channel configuration */}
@@ -446,6 +456,7 @@ export function PluginDetailDrawer({
             {/* Linked MCP / OAuth / Env config bridge */}
             {!isBrowser &&
               !isMail &&
+              !isPlaud &&
               !isLiterature &&
               linkedMcpServer &&
               onEditMcp &&

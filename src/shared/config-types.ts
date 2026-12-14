@@ -26,6 +26,7 @@ export {
 } from './teamWorkspacePaths';
 import type { SubscriptionVerifyFailureKind } from './subscription';
 import managedCodexRuntimeLock from './managed-codex-runtime.json';
+import { PLAUD_REGIONS } from './plaudConnector';
 import {
   MANAGED_BROWSER_MCP_ID,
   STANDARD_PLAYWRIGHT_MCP_ID,
@@ -1186,6 +1187,8 @@ export interface AppConfig {
    *  只控制工具箱里的 CLI 工具注册/管理/AI 自动发现；不影响 agenteam CLI
    *  本身以及 cron / task / widget / thought 等已发布 CLI 能力。 */
   cliToolRegistryEnabled?: boolean;
+  /** 内测开关：在 Plaud 官方连接器配置抽屉中显示中国大陆区（mcp.plaud.cn）。默认关闭。 */
+  enablePlaudCnPreview?: boolean;
   /** 开发者：AgentNet 多网络/自部署。默认关闭；关闭保留配置与凭据并暂停自部署连接。 */
   agentNetworkSelfhostDevGate?: boolean;
   /** 启动页「团队」像素办公室的皮肤（设置 → 团队形象）。缺省视同 'office'；
@@ -2982,6 +2985,22 @@ export const PRESET_MCP_SERVERS: McpServerDefinition[] = [
     args: [],
     isBuiltin: true,
     isFree: true,
+  },
+  {
+    id: PLAUD_REGIONS.ai.serverId,
+    name: 'Plaud',
+    description: '只读访问 Plaud 会议纪要与转写文本（国际区）',
+    type: 'http',
+    url: PLAUD_REGIONS.ai.mcpUrl,
+    isBuiltin: true,
+  },
+  {
+    id: PLAUD_REGIONS.cn.serverId,
+    name: 'Plaud (中国大陆)',
+    description: '只读访问 Plaud 会议纪要与转写文本（中国大陆区）',
+    type: 'http',
+    url: PLAUD_REGIONS.cn.mcpUrl,
+    isBuiltin: true,
   },
 ];
 

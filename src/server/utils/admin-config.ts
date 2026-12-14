@@ -78,6 +78,7 @@ import {
 } from '../../shared/unifiedPlugin';
 import { applyMcpServerConfigAdditions } from '../../shared/mcpConfig';
 import { isReservedBuiltinBrowserMcpId } from '../../shared/browserTools';
+import { PLAUD_SERVER_IDS, isReservedPlaudServerId } from '../../shared/plaudConnector';
 import {
   coerceModelForRuntime,
   getDefaultRuntimePermissionMode,
@@ -203,6 +204,8 @@ export interface AdminAppConfig {
   cliToolEnv?: Record<string, Record<string, string>>;
   // Experimental gate for user-registered CLI tools. Omitted means disabled.
   cliToolRegistryEnabled?: boolean;
+  // Preview gate for Plaud China Mainland (`mcp.plaud.cn`). Omitted means disabled.
+  enablePlaudCnPreview?: boolean;
   // AgenTeam official CLI tools
   enabledOfficialToolIds?: OfficialToolId[];
   officialToolSettings?: OfficialToolSettings;
@@ -581,13 +584,17 @@ export function getAllMcpServers(
   const c = config ?? loadConfig();
   const presets = getPresetMcpServers();
   const custom = (c.mcpServers ?? []).filter(
-    (server) => !isReservedBuiltinBrowserMcpId(server.id),
+    (server) => !isReservedBuiltinBrowserMcpId(server.id) && !isReservedPlaudServerId(server.id),
   );
 
   // Custom servers can override ordinary presets, but not the two exact
   // product-owned Browser identities.
   const customIds = new Set(custom.map((s) => s.id));
-  const merged = [...presets.filter((p) => !customIds.has(p.id)), ...custom];
+  const allowPlaudCn = c.enablePlaudCnPreview === true;
+  const merged = [
+    ...presets.filter((p) => !customIds.has(p.id) && (allowPlaudCn || p.id !== PLAUD_SERVER_IDS.cn)),
+    ...custom,
+  ];
 
   return applyMcpServerConfigAdditions(merged, c);
 }

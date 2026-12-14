@@ -29,12 +29,14 @@ import {
 } from './token-manager';
 import {
   clearServerToken,
+  getOAuthConfigDir,
   getServerState,
   hydrateServerState,
   updateServerState,
   isDiscoveryCacheValid,
   setServerToken,
 } from './state-store';
+import { getSecretVault } from './secret-vault';
 import type { OAuthProbeResult, ManualOAuthConfig, OAuthTokenData } from './types';
 import { fetchWithGeneralProxy } from '../utils/cancellation';
 import type { SidecarRole } from '../sidecar-role';
@@ -324,27 +326,60 @@ export async function revokeAuthorization(serverId: string): Promise<void> {
   console.log(`[mcp-oauth] Authorization revoked for ${serverId}`);
 }
 
+function maskClientIdHint(clientId: string | undefined): string | undefined {
+  const trimmed = clientId?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length <= 4) return '****';
+  return `****${trimmed.slice(-4)}`;
+}
+
 /**
  * Get the OAuth status for a server (for UI display).
  */
 export function getOAuthStatus(
   serverId: string,
-): { status: 'disconnected' | 'connecting' | 'connected' | 'expired'; expiresAt?: number; scope?: string; hasManualConfig: boolean } {
+): {
+  status: 'disconnected' | 'connecting' | 'connected' | 'expired';
+  expiresAt?: number;
+  scope?: string;
+  hasManualConfig: boolean;
+  storageBackend: 'keychain' | 'local_vault';
+  clientIdHint?: string;
+} {
   const state = getServerState(serverId);
   const hasManualConfig = Boolean(state?.manualConfig?.clientId);
+  const storageBackend: 'keychain' | 'local_vault' =
+    getSecretVault(getOAuthConfigDir()).kind === 'rust' ? 'keychain' : 'local_vault';
+  const clientIdHint = maskClientIdHint(
+    state?.registration?.clientId ?? state?.manualConfig?.clientId,
+  );
   if (isFlowPending(serverId)) {
-    return { status: 'connecting', hasManualConfig };
+    return { status: 'connecting', hasManualConfig, storageBackend, clientIdHint };
   }
 
   if (!state?.token) {
-    return { status: 'disconnected', hasManualConfig };
+    return { status: 'disconnected', hasManualConfig, storageBackend, clientIdHint };
   }
 
   if (state.token.expiresAt && state.token.expiresAt < Date.now()) {
-    return { status: 'expired', expiresAt: state.token.expiresAt, scope: state.token.scope, hasManualConfig };
+    return {
+      status: 'expired',
+      expiresAt: state.token.expiresAt,
+      scope: state.token.scope,
+      hasManualConfig,
+      storageBackend,
+      clientIdHint,
+    };
   }
 
-  return { status: 'connected', expiresAt: state.token.expiresAt, scope: state.token.scope, hasManualConfig };
+  return {
+    status: 'connected',
+    expiresAt: state.token.expiresAt,
+    scope: state.token.scope,
+    hasManualConfig,
+    storageBackend,
+    clientIdHint,
+  };
 }
 
 /**

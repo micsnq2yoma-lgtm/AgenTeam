@@ -9,6 +9,7 @@ import {
   OFFICIAL_MAIL_PLUGIN_ID,
   OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
   OFFICIAL_OFFICE_PLUGIN_ID,
+  OFFICIAL_PLAUD_PLUGIN_ID,
 } from '../../../shared/unifiedPlugin';
 import {
   OfficialPluginIcon,
@@ -32,6 +33,7 @@ describe('pluginVisuals', () => {
       OFFICIAL_OFFICE_PLUGIN_ID,
       OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
       OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID,
+      OFFICIAL_PLAUD_PLUGIN_ID,
     ];
     for (const id of standaloneIds) {
       const { container } = render(<OfficialPluginIcon pluginId={id} size="lg" />);
@@ -39,6 +41,12 @@ describe('pluginVisuals', () => {
       expect(container.querySelector('[data-official-stamp]'), id).toBeInTheDocument();
       expect(container.querySelector('.app-icon-agenteam-mini-stamp'), id).toBeInTheDocument();
     }
+
+    const { container: plaudContainer } = render(
+      <OfficialPluginIcon pluginId={OFFICIAL_PLAUD_PLUGIN_ID} size="sm" />,
+    );
+    expect(plaudContainer.querySelector('[data-plaud-text-tile="PL"]')).toBeInTheDocument();
+    expect(plaudContainer.innerHTML).not.toContain('favicon.svg');
   });
 
   it('renders the official family stamp for literature and public official Hub plugins', () => {

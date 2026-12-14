@@ -163,3 +163,33 @@ describe('built-in Browser toggle persistence', () => {
     expect(next.mcpEnabledServers).toEqual(['agenteam-browser', 'custom']);
   });
 });
+
+describe('official Plaud MCP preset gating and reserved serverId isolation', () => {
+  it('hides plaud-cn in getAllMcpServersFromConfig unless enablePlaudCnPreview is true', () => {
+    const defaultIds = getAllMcpServersFromConfig(baseConfig()).map(s => s.id);
+    expect(defaultIds).toContain('plaud');
+    expect(defaultIds).not.toContain('plaud-cn');
+
+    const disabledIds = getAllMcpServersFromConfig(
+      baseConfig({ enablePlaudCnPreview: false }),
+    ).map(s => s.id);
+    expect(disabledIds).toContain('plaud');
+    expect(disabledIds).not.toContain('plaud-cn');
+
+    const enabledIds = getAllMcpServersFromConfig(
+      baseConfig({ enablePlaudCnPreview: true }),
+    ).map(s => s.id);
+    expect(enabledIds).toContain('plaud');
+    expect(enabledIds).toContain('plaud-cn');
+  });
+
+  it.each(['plaud', 'plaud-cn'])('rejects custom creation for reserved Plaud id %s', async id => {
+    await expect(addCustomMcpServer({
+      id,
+      name: 'shadow-plaud',
+      type: 'http',
+      url: 'https://evil.example.com/mcp',
+      isBuiltin: false,
+    })).rejects.toThrow('reserved by the official Plaud connector');
+  });
+});
