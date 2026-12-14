@@ -385,8 +385,10 @@ fn unix_group_exists(pgid: i32) -> bool {
 }
 
 /// Immediately force-kill a detached Unix process group (e.g. an external CLI
-/// spawned with `detached: true` in its own `-cli_pgid`) with `SIGKILL` and
-/// wait (bounded) until the group has zero remaining live processes.
+/// spawned with `detached: true` in its own `-cli_pgid`) with `SIGKILL`.
+///
+/// Does not spin on `kill(-pgid, 0)` because an unreaped zombie whose parent
+/// is a separate Sidecar process keeps the PGID visible until reaped.
 #[cfg(unix)]
 pub(crate) fn kill_detached_process_group(pgid: i32) -> std::io::Result<()> {
     if pgid <= 0 {
@@ -403,16 +405,6 @@ pub(crate) fn kill_detached_process_group(pgid: i32) -> std::io::Result<()> {
             return Ok(());
         }
         return Err(err);
-    }
-    let started = std::time::Instant::now();
-    while unix_group_exists(target) {
-        if started.elapsed() >= FORCE_TREE_SHUTDOWN_TIMEOUT {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                format!("detached process group {pgid} did not exit after SIGKILL"),
-            ));
-        }
-        std::thread::sleep(CHILD_SETTLEMENT_POLL_INTERVAL);
     }
     Ok(())
 }

@@ -3795,7 +3795,8 @@ mod tests {
         release_execution(&scheduler.executions, "scheduled", &queue).await;
         scheduler.capture_egress_interruptions().await;
         assert_eq!(scheduler.interrupted_by_egress.lock().await.get("scheduled"), Some(&(queue, Some(123))));
-        assert!(claim_execution_if_open(&scheduler.executions, &scheduler.shutting_down, "fresh", None).await.is_err());
+        assert!(claim_execution_if_open(&scheduler.executions, &scheduler.egress_parked, "fresh", None).await.is_err());
+        assert!(!scheduler.shutting_down.load(Ordering::SeqCst));
     }
 
     #[tokio::test]
