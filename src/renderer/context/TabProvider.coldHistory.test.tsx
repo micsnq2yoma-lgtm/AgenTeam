@@ -59,6 +59,7 @@ const tauriMocks = vi.hoisted(() => ({
     path: string,
     options?: RequestInit,
   ) => Promise<Response>>(),
+  listeners: new Map<string, (event: { payload: unknown }) => void>(),
 }));
 
 vi.mock('@/api/sessionHandoverClient', () => ({
@@ -106,7 +107,22 @@ vi.mock('@/api/tauriClient', () => ({
 }));
 
 vi.mock('@/utils/tauriListen', () => ({
-  listenWithCleanup: vi.fn(async () => () => {}),
+  listenWithCleanup: vi.fn(
+    async (
+      eventName: string,
+      handler: (event: { payload: unknown }) => void,
+      signal?: AbortSignal,
+    ) => {
+      tauriMocks.listeners.set(eventName, handler);
+      const cleanup = () => {
+        if (tauriMocks.listeners.get(eventName) === handler) {
+          tauriMocks.listeners.delete(eventName);
+        }
+      };
+      signal?.addEventListener('abort', cleanup, { once: true });
+      return cleanup;
+    },
+  ),
 }));
 
 function jsonRes(body: unknown, status = 200): Response {
@@ -127,6 +143,7 @@ describe('TabProvider ISS-016 P1-1 (A1) & P1-2 integration', () => {
     tauriMocks.hasSessionSidecar.mockResolvedValue(false);
     tauriMocks.globalSidecarFetch.mockReset();
     tauriMocks.sessionSidecarFetch.mockReset();
+    tauriMocks.listeners.clear();
   });
 
   afterEach(() => {
@@ -570,5 +587,469 @@ describe('TabProvider ISS-016 P1-1 (A1) & P1-2 integration', () => {
     const calledPaths = tauriMocks.sessionSidecarFetch.mock.calls.map((call) => call[2]);
     expect(calledPaths).toContain('/api/project-capabilities');
     expect(calledPaths).toContain('/api/agents/enabled');
+  });
+
+  it('materializes coldReadOnly tab owner, attaches SSE, and renders incoming channel messages + live stream on session-sidecar:restarted', async () => {
+    const sid = 'im-cold-session-1';
+    let tabOwned = false;
+
+    tauriMocks.globalSidecarFetch.mockResolvedValue(
+      jsonRes({
+        success: true,
+        session: {
+          id: sid,
+          title: '项目负责人',
+          runtime: 'antigravity',
+          transcriptFormat: 2,
+          snapshotRevision: 10,
+          hasMoreBefore: false,
+          messages: [
+            {
+              id: 'm-1716',
+              role: 'assistant',
+              content: '17:16 previous message',
+              timestamp: '2026-12-13T09:16:00.000Z',
+            },
+          ],
+        },
+      }),
+    );
+
+    tauriMocks.sessionSidecarFetch.mockImplementation(async (sessionId, owner, path) => {
+      if (!tabOwned) {
+        throw new Error(
+          `Session Sidecar was not ready for owner Tab("${owner.id}"): session hint ${sessionId} is not owned by Tab("${owner.id}")`,
+        );
+      }
+      if (path.startsWith(`/sessions/${sid}`)) {
+        return jsonRes({
+          success: true,
+          session: {
+            id: sid,
+            title: '项目负责人',
+            runtime: 'antigravity',
+            transcriptFormat: 2,
+            snapshotRevision: 12,
+            liveSessionState: 'running',
+            liveStreamingMessage: {
+              id: 'asst-1921',
+              role: 'assistant',
+              content: '正在通过团队Copy分享...',
+              timestamp: '2026-12-13T11:21:28.000Z',
+            },
+            hasMoreBefore: false,
+            messages: [
+              {
+                id: 'm-1716',
+                role: 'assistant',
+                content: '17:16 previous message',
+                timestamp: '2026-12-13T09:16:00.000Z',
+              },
+              {
+                id: 'user-1921',
+                role: 'user',
+                content: '用团队Copy帮我把当前团队分享到组织',
+                timestamp: '2026-12-13T11:21:27.783Z',
+              },
+            ],
+          },
+        });
+      }
+      return jsonRes({ success: true });
+    });
+
+    function ChannelSyncProbe() {
+      const { historyMessages, isConnected, sessionRestoreError } = useTabCoreState();
+      const streamingMessage = useTabStreamingMessage();
+      return (
+        <div>
+          <span data-testid="connected">{String(isConnected)}</span>
+          <span data-testid="restore-error">{sessionRestoreError ?? ''}</span>
+          <span data-testid="msg-ids">{historyMessages.map((m) => m.id).join(',')}</span>
+          <span data-testid="stream-text">
+            {typeof streamingMessage?.content === 'string' ? streamingMessage.content : ''}
+          </span>
+        </div>
+      );
+    }
+
+    const rerenderTabRef: { current: (coldReadOnly: boolean) => void } = {
+      current: () => {},
+    };
+    const onEnsureSessionSidecar = vi.fn(async () => {
+      tabOwned = true;
+      rerenderTabRef.current(false);
+      return true;
+    });
+
+    const view = render(
+      <TabProvider
+        tabId="tab-im-cold"
+        agentDir="/tmp/workspace"
+        sessionId={sid}
+        sidecarConfigDisposition="pending"
+        coldReadOnly={true}
+        isActive={true}
+        onEnsureSessionSidecar={onEnsureSessionSidecar}
+        claimSessionOpeningTransition={() => () => {}}
+      >
+        <ChannelSyncProbe />
+      </TabProvider>,
+    );
+
+    rerenderTabRef.current = (nextColdReadOnly: boolean) => {
+      view.rerender(
+        <TabProvider
+          tabId="tab-im-cold"
+          agentDir="/tmp/workspace"
+          sessionId={sid}
+          sidecarConfigDisposition="adopt"
+          coldReadOnly={nextColdReadOnly}
+          isActive={true}
+          onEnsureSessionSidecar={onEnsureSessionSidecar}
+          claimSessionOpeningTransition={() => () => {}}
+        >
+          <ChannelSyncProbe />
+        </TabProvider>,
+      );
+    };
+
+    await waitFor(() => {
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1716');
+    });
+    expect(onEnsureSessionSidecar).not.toHaveBeenCalled();
+    expect(sseHarness.connection.connect).not.toHaveBeenCalled();
+
+    // Backend IM channel spawns Sidecar (BackgroundCompletion owner only) and emits session-sidecar:restarted.
+    const restartedListener = tauriMocks.listeners.get('session-sidecar:restarted');
+    expect(restartedListener).toBeDefined();
+    await act(async () => {
+      restartedListener!({ payload: { sessionId: sid, port: 31422 } });
+    });
+
+    await waitFor(() => {
+      expect(onEnsureSessionSidecar).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('connected').textContent).toBe('true');
+      expect(screen.getByTestId('restore-error').textContent).toBe('');
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1716,user-1921');
+      expect(screen.getByTestId('stream-text').textContent).toBe('正在通过团队Copy分享...');
+    });
+
+    // Subsequent V2 SSE transcript-operation pushes live channel message & assistant reply without needing manual reload.
+    act(() => {
+      sseHarness.state.eventHandler?.(
+        'chat:transcript-operation',
+        {
+          sessionId: sid,
+          operation: {
+            kind: 'message-create',
+            message: {
+              id: 'user-1946-wechat',
+              role: 'user',
+              content: '用团队Copy帮我把当前团队分享到组织（含专题记忆）',
+              turnId: 'turn-1946',
+              transcriptState: 'complete',
+              timestamp: '2026-12-13T11:46:00.000Z',
+              metadata: { source: 'im', channel: 'openclaw-weixin' },
+            },
+          },
+        },
+        { sessionId: sid, liveRevision: 13, connectionGeneration: 1 },
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1716,user-1921,user-1946-wechat');
+    });
+  });
+
+  it('recovers when initial background attach fails transiently (e.g. egress lock) and tab later becomes active while sidecar is live', async () => {
+    const sid = 'im-transient-fail-session';
+    let tabOwned = false;
+    let shouldFailEnsure = true;
+
+    tauriMocks.globalSidecarFetch.mockResolvedValue(
+      jsonRes({
+        success: true,
+        session: {
+          id: sid,
+          title: '项目负责人',
+          runtime: 'antigravity',
+          transcriptFormat: 2,
+          snapshotRevision: 5,
+          hasMoreBefore: false,
+          messages: [
+            { id: 'm-old', role: 'assistant', content: 'Old', timestamp: '2026-12-13T09:00:00.000Z' },
+          ],
+        },
+      }),
+    );
+
+    tauriMocks.sessionSidecarFetch.mockImplementation(async (sessionId, owner, path) => {
+      if (!tabOwned) {
+        throw new Error(
+          `Session Sidecar was not ready for owner Tab("${owner.id}"): session hint ${sessionId} is not owned by Tab("${owner.id}")`,
+        );
+      }
+      if (path.startsWith(`/sessions/${sid}`)) {
+        return jsonRes({
+          success: true,
+          session: {
+            id: sid,
+            title: '项目负责人',
+            runtime: 'antigravity',
+            transcriptFormat: 2,
+            snapshotRevision: 7,
+            liveSessionState: 'idle',
+            hasMoreBefore: false,
+            messages: [
+              { id: 'm-old', role: 'assistant', content: 'Old', timestamp: '2026-12-13T09:00:00.000Z' },
+              { id: 'm-im-new', role: 'user', content: 'WeChat message', timestamp: '2026-12-13T11:21:27.000Z' },
+            ],
+          },
+        });
+      }
+      return jsonRes({ success: true });
+    });
+
+    function Probe() {
+      const { historyMessages, sessionRestoreError } = useTabCoreState();
+      return (
+        <div>
+          <span data-testid="msg-ids">{historyMessages.map((m) => m.id).join(',')}</span>
+          <span data-testid="restore-error">{sessionRestoreError ?? ''}</span>
+        </div>
+      );
+    }
+
+    const rerenderTabRef: {
+      current: (opts: { coldReadOnly: boolean; isActive: boolean }) => void;
+    } = {
+      current: () => {},
+    };
+    const onEnsureSessionSidecar = vi.fn(async () => {
+      if (shouldFailEnsure) {
+        return false;
+      }
+      tabOwned = true;
+      rerenderTabRef.current({ coldReadOnly: false, isActive: true });
+      return true;
+    });
+
+    const view = render(
+      <TabProvider
+        tabId="tab-im-retry"
+        agentDir="/tmp/workspace"
+        sessionId={sid}
+        sidecarConfigDisposition="pending"
+        coldReadOnly={true}
+        isActive={false}
+        onEnsureSessionSidecar={onEnsureSessionSidecar}
+        claimSessionOpeningTransition={() => () => {}}
+      >
+        <Probe />
+      </TabProvider>,
+    );
+
+    rerenderTabRef.current = ({ coldReadOnly, isActive }) => {
+      view.rerender(
+        <TabProvider
+          tabId="tab-im-retry"
+          agentDir="/tmp/workspace"
+          sessionId={sid}
+          sidecarConfigDisposition={coldReadOnly ? 'pending' : 'adopt'}
+          coldReadOnly={coldReadOnly}
+          isActive={isActive}
+          onEnsureSessionSidecar={onEnsureSessionSidecar}
+          claimSessionOpeningTransition={() => () => {}}
+        >
+          <Probe />
+        </TabProvider>,
+      );
+    };
+
+    await waitFor(() => {
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-old');
+    });
+
+    // 1. Background IM starts sidecar, but ensure fails transiently (e.g., egress_restriction_locked).
+    const restartedListener = tauriMocks.listeners.get('session-sidecar:restarted')!;
+    await act(async () => {
+      restartedListener({ payload: { sessionId: sid, port: 31422 } });
+    });
+    await waitFor(() => {
+      expect(onEnsureSessionSidecar).toHaveBeenCalledTimes(1);
+    });
+    // Existing cold preview stays intact without entering fatal restore-error shell.
+    expect(screen.getByTestId('msg-ids').textContent).toBe('m-old');
+    expect(screen.getByTestId('restore-error').textContent).toBe('');
+
+    // 2. Egress clears and user switches focus to this tab; backend sidecar is live -> auto-attaches and recovers!
+    shouldFailEnsure = false;
+    tauriMocks.hasSessionSidecar.mockResolvedValue(true);
+    await act(async () => {
+      rerenderTabRef.current({ coldReadOnly: true, isActive: true });
+    });
+
+    await waitFor(() => {
+      expect(onEnsureSessionSidecar).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-old,m-im-new');
+      expect(screen.getByTestId('restore-error').textContent).toBe('');
+    });
+  });
+
+  it('keeps pure coldReadOnly browsing zero-sidecar when switching tab active without a backend sidecar (PR #213 guard)', async () => {
+    const sid = 'pure-cold-session';
+    tauriMocks.hasSessionSidecar.mockResolvedValue(false);
+    tauriMocks.globalSidecarFetch.mockResolvedValue(
+      jsonRes({
+        success: true,
+        session: {
+          id: sid,
+          title: 'Cold Only',
+          runtime: 'builtin',
+          transcriptFormat: 2,
+          snapshotRevision: 2,
+          hasMoreBefore: false,
+          messages: [{ id: 'm-1', role: 'user', content: 'Hi', timestamp: '2026-12-13T08:00:00.000Z' }],
+        },
+      }),
+    );
+
+    const onEnsureSessionSidecar = vi.fn(async () => true);
+    function Probe() {
+      const { historyMessages } = useTabCoreState();
+      return <span data-testid="msg-ids">{historyMessages.map((m) => m.id).join(',')}</span>;
+    }
+
+    const view = render(
+      <TabProvider
+        tabId="tab-pure-cold"
+        agentDir="/tmp/workspace"
+        sessionId={sid}
+        sidecarConfigDisposition="pending"
+        coldReadOnly={true}
+        isActive={false}
+        onEnsureSessionSidecar={onEnsureSessionSidecar}
+        claimSessionOpeningTransition={() => () => {}}
+      >
+        <Probe />
+      </TabProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1');
+    });
+
+    await act(async () => {
+      view.rerender(
+        <TabProvider
+          tabId="tab-pure-cold"
+          agentDir="/tmp/workspace"
+          sessionId={sid}
+          sidecarConfigDisposition="pending"
+          coldReadOnly={true}
+          isActive={true}
+          onEnsureSessionSidecar={onEnsureSessionSidecar}
+          claimSessionOpeningTransition={() => () => {}}
+        >
+          <Probe />
+        </TabProvider>,
+      );
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onEnsureSessionSidecar).not.toHaveBeenCalled();
+    expect(sseHarness.connection.connect).not.toHaveBeenCalled();
+    expect(tauriMocks.sessionSidecarFetch).not.toHaveBeenCalled();
+  });
+
+  it('re-acquires Tab owner and reconnects SSE when a non-coldReadOnly tab loses Rust ownership before session-sidecar:restarted', async () => {
+    const sid = 'detached-live-session';
+    let tabOwned = true;
+    let sessionMessages = [
+      { id: 'm-1', role: 'user', content: 'Initial', timestamp: '2026-12-13T09:00:00.000Z' },
+    ];
+
+    tauriMocks.hasSessionSidecar.mockResolvedValue(true);
+    tauriMocks.sessionSidecarFetch.mockImplementation(async (sessionId, owner, path) => {
+      if (!tabOwned) {
+        throw new Error(
+          `Session Sidecar was not ready for owner Tab("${owner.id}"): session hint ${sessionId} is not owned by Tab("${owner.id}")`,
+        );
+      }
+      if (path.startsWith(`/sessions/${sid}`)) {
+        return jsonRes({
+          success: true,
+          session: {
+            id: sid,
+            title: 'Live Detached',
+            runtime: 'antigravity',
+            transcriptFormat: 2,
+            snapshotRevision: sessionMessages.length,
+            liveSessionState: 'idle',
+            hasMoreBefore: false,
+            messages: sessionMessages,
+          },
+        });
+      }
+      return jsonRes({ success: true });
+    });
+
+    const onEnsureSessionSidecar = vi.fn(async () => {
+      tabOwned = true;
+      return true;
+    });
+
+    function Probe() {
+      const { historyMessages, isConnected, sessionRestoreError } = useTabCoreState();
+      return (
+        <div>
+          <span data-testid="connected">{String(isConnected)}</span>
+          <span data-testid="restore-error">{sessionRestoreError ?? ''}</span>
+          <span data-testid="msg-ids">{historyMessages.map((m) => m.id).join(',')}</span>
+        </div>
+      );
+    }
+
+    render(
+      <TabProvider
+        tabId="tab-detached-live"
+        agentDir="/tmp/workspace"
+        sessionId={sid}
+        sidecarConfigDisposition="adopt"
+        coldReadOnly={false}
+        isActive={true}
+        onEnsureSessionSidecar={onEnsureSessionSidecar}
+        claimSessionOpeningTransition={() => () => {}}
+      >
+        <Probe />
+      </TabProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1');
+    });
+
+    // Simulate Sidecar stopped / ownership lost and SSE disconnected, then IM starts fresh Sidecar.
+    tabOwned = false;
+    sseHarness.state.connected = false;
+    sessionMessages = [
+      { id: 'm-1', role: 'user', content: 'Initial', timestamp: '2026-12-13T09:00:00.000Z' },
+      { id: 'm-2-im', role: 'user', content: 'From Feishu/WeChat', timestamp: '2026-12-13T11:46:00.000Z' },
+    ];
+
+    const restartedListener = tauriMocks.listeners.get('session-sidecar:restarted')!;
+    await act(async () => {
+      restartedListener({ payload: { sessionId: sid, port: 31499 } });
+    });
+
+    await waitFor(() => {
+      expect(onEnsureSessionSidecar).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1,m-2-im');
+      expect(screen.getByTestId('restore-error').textContent).toBe('');
+      expect(screen.getByTestId('connected').textContent).toBe('true');
+    });
   });
 });

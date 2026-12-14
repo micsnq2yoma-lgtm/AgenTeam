@@ -78,7 +78,12 @@ export interface ChatRenderBinding {
   ) => Promise<boolean>;
   onUpdateSessionId: (tabId: string, newSessionId: string, options?: AdoptMigratedSessionOptions) => Promise<boolean>;
   claimSessionOpeningTransition: (sessionId: string, ownerId: string) => (() => void) | null;
-  onEnsureSessionSidecar?: (tabId: string, sessionId: string, agentDir: string) => Promise<boolean>;
+  onEnsureSessionSidecar?: (
+    tabId: string,
+    sessionId: string,
+    agentDir: string,
+    options?: { silentError?: boolean },
+  ) => Promise<boolean>;
   onClearInitialMessage: (tabId: string) => void;
   onSidecarConfigAdopted: (tabId: string) => void;
   onFilePreviewIntentConsumed: (tabId: string, intentId: string) => void;
@@ -120,7 +125,13 @@ const ChatTabRenderer = memo(function ChatTabRenderer({
       isActive={isActive}
       onEnsureSessionSidecar={
         tab.sessionId && binding.onEnsureSessionSidecar
-          ? () => binding.onEnsureSessionSidecar!(tab.id, tab.sessionId!, tab.agentDir)
+          ? (options) =>
+              binding.onEnsureSessionSidecar!(
+                tab.id,
+                tab.sessionId!,
+                tab.agentDir,
+                options,
+              )
           : undefined
       }
       onGeneratingChange={(isGenerating) => binding.onUpdateGenerating(tab.id, isGenerating)}

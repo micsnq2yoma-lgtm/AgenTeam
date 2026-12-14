@@ -52,6 +52,34 @@ export async function probeColdHistoryFastPathEligible(
   }
 }
 
+/**
+ * Lightweight read-only probe used when a cold/hibernated Tab becomes active:
+ * returns `true` ONLY when Rust confirms a live Session Sidecar already exists
+ * for `sessionId`. Fails safe to `false` so transient IPC errors never spawn
+ * Sidecars for idle cold-history browsing (preserving PR #213).
+ */
+export async function probeSessionHasActiveSidecar(
+  sessionId: string | null | undefined,
+): Promise<boolean> {
+  if (!isTauri() || !sessionId || isPendingSessionId(sessionId)) {
+    return false;
+  }
+  try {
+    return Boolean(await hasSessionSidecar(sessionId));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Detect Rust SidecarManager frontend ownership rejection
+ * (`session hint <sid> is not owned by Tab("<tabId>")` or recovering variant).
+ */
+export function isTabSidecarOwnershipError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return message.includes('is not owned by Tab(');
+}
+
 export interface FetchColdHistoryPageOptions<T> {
   tabId: string;
   sessionId: string;

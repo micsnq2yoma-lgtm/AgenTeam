@@ -198,7 +198,9 @@ import {
 import { fetchJsonLargeValueRef } from '@/api/largeValueRef';
 import {
   fetchColdHistoryPageFromGlobal,
+  isTabSidecarOwnershipError,
   probeColdHistoryFastPathEligible,
+  probeSessionHasActiveSidecar,
 } from './coldHistoryFastPath';
 import { resolveAttachmentUrl } from '@/utils/attachmentUrl';
 import {
@@ -796,7 +798,7 @@ interface TabProviderProps {
   /** True when opened via the cold history read-only Global Sidecar fast path (ISS-016 P1-1 / A1). */
   coldReadOnly?: boolean;
   /** Materialize the dedicated Session Sidecar on demand (e.g. first send in a cold read-only Tab). */
-  onEnsureSessionSidecar?: () => Promise<boolean>;
+  onEnsureSessionSidecar?: (options?: { silentError?: boolean }) => Promise<boolean>;
   /** Whether this Tab is currently visible — fed into TabActiveContext for useTabActive() consumers */
   isActive?: boolean;
   /** Callback when generating state changes (for close confirmation) */
@@ -1420,6 +1422,8 @@ export default function TabProvider({
   coldReadOnlyRef.current = coldReadOnly;
   const onEnsureSessionSidecarRef = useRef(onEnsureSessionSidecar);
   onEnsureSessionSidecarRef.current = onEnsureSessionSidecar;
+  const backgroundAttachSeqRef = useRef(0);
+  const pendingBackgroundAttachSessionIdRef = useRef<string | null>(null);
   const [coldReadOnlyPreviewSessionId, setColdReadOnlyPreviewSessionId] =
     useState<string | null>(null);
   const coldReadOnlyPreviewSessionIdRef = useRef<string | null>(null);
@@ -1795,6 +1799,7 @@ export default function TabProvider({
       restoreToken: number,
       mode?: PersistedRestoreMode,
       gapRecoveryAttempted?: boolean,
+      ownerRecoveryAttempted?: boolean,
     ) => void
   >(() => {});
   const activeRestoreRequestRef = useRef<{
@@ -6401,8 +6406,148 @@ export default function TabProvider({
     };
   }, [tabId]);
 
+  const attachTabToLiveSidecarAndRecover = useCallback(
+    async (
+      targetSessionId: string,
+      trigger: 'sidecar-restarted' | 'tab-activated' | 'ownership-error',
+    ): Promise<boolean> => {
+      if (
+        !isMountedRef.current ||
+        !targetSessionId ||
+        isPendingSessionId(targetSessionId) ||
+        currentSessionIdRef.current !== targetSessionId
+      ) {
+        return false;
+      }
+
+      const seq = ++backgroundAttachSeqRef.current;
+      const isCurrentAttach = () =>
+        isMountedRef.current &&
+        backgroundAttachSeqRef.current === seq &&
+        currentSessionIdRef.current === targetSessionId;
+
+      const wasHibernated = isSidecarHibernatedRef.current;
+      const needsMaterialize =
+        coldReadOnlyRef.current ||
+        trigger === 'ownership-error' ||
+        !(sseRef.current?.isActive() ?? false) ||
+        attachedSseSessionIdRef.current !== targetSessionId;
+
+      if (wasHibernated) {
+        try {
+          if (ensureSidecarAwakeRef.current) {
+            await ensureSidecarAwakeRef.current();
+          } else if (onEnsureSessionSidecarRef.current) {
+            const ok = await onEnsureSessionSidecarRef.current({ silentError: true });
+            if (!ok) {
+              if (isCurrentAttach()) {
+                pendingBackgroundAttachSessionIdRef.current = targetSessionId;
+              }
+              return false;
+            }
+          }
+        } catch (error) {
+          console.warn(
+            `[TabProvider ${tabId}] Failed to wake hibernated tab for ${targetSessionId} (${trigger}):`,
+            error,
+          );
+          if (isCurrentAttach()) {
+            pendingBackgroundAttachSessionIdRef.current = targetSessionId;
+          }
+          return false;
+        }
+      } else if (needsMaterialize && onEnsureSessionSidecarRef.current) {
+        let materialized = false;
+        try {
+          materialized = await onEnsureSessionSidecarRef.current({
+            silentError: true,
+          });
+        } catch (error) {
+          console.warn(
+            `[TabProvider ${tabId}] Failed to attach live Tab owner for ${targetSessionId} (${trigger}):`,
+            error,
+          );
+          materialized = false;
+        }
+        if (!isCurrentAttach()) return false;
+        if (!materialized) {
+          pendingBackgroundAttachSessionIdRef.current = targetSessionId;
+          return false;
+        }
+      }
+
+      if (!isCurrentAttach()) return false;
+      pendingBackgroundAttachSessionIdRef.current = null;
+      resetTabServerUrlCache(tabId);
+
+      const restore = persistedRestoreLifecycleRef.current;
+      const mode: PersistedRestoreMode =
+        restore.phase === 'ready' || historyMessagesRef.current.length > 0
+          ? 'live-recovery'
+          : 'initial';
+      const fence = beginPersistedRestore(
+        targetSessionId,
+        sseRef.current?.getConnectionGeneration() ?? 0,
+        mode,
+      );
+
+      if (
+        !(sseRef.current?.isActive() ?? false) ||
+        attachedSseSessionIdRef.current !== targetSessionId
+      ) {
+        try {
+          await connectSse();
+        } catch (error) {
+          console.warn(
+            `[TabProvider ${tabId}] SSE attach after live sidecar bind failed for ${targetSessionId}:`,
+            error,
+          );
+        }
+        if (!isCurrentAttach()) return false;
+      }
+
+      const activeFence = liveRevisionFenceRef.current;
+      const hasInFlightForTarget =
+        activeRestoreRequestRef.current?.sessionId === targetSessionId;
+      if (
+        !hasInFlightForTarget &&
+        activeFence.sessionId === targetSessionId &&
+        activeFence.restoring
+      ) {
+        requestLiveRestoreRef.current(
+          targetSessionId,
+          activeFence.restoreToken,
+          mode,
+          undefined,
+          trigger === 'ownership-error',
+        );
+      } else if (
+        !hasInFlightForTarget &&
+        persistedRestoreLifecycleRef.current.phase !== 'ready'
+      ) {
+        requestLiveRestoreRef.current(
+          targetSessionId,
+          fence.restoreToken,
+          mode,
+          undefined,
+          trigger === 'ownership-error',
+        );
+      }
+      return true;
+    },
+    [tabId, beginPersistedRestore, connectSse],
+  );
+  const attachTabToLiveSidecarAndRecoverRef = useRef(
+    attachTabToLiveSidecarAndRecover,
+  );
+  attachTabToLiveSidecarAndRecoverRef.current =
+    attachTabToLiveSidecarAndRecover;
+
   // Other tab-scoped HTTP callers still use the URL cache. SSE follows the
-  // owner to the new port inside Rust and needs no renderer reconnect.
+  // owner to the new port inside Rust and needs no renderer reconnect when
+  // this Tab already owns an active live SSE subscription; coldReadOnly /
+  // hibernated / detached Tabs must first register their Rust Tab owner and
+  // install SSE before restoring persisted history.
   useEffect(() => {
     if (!isTauri()) return;
     const ac = new AbortController();
@@ -6421,14 +6566,30 @@ export default function TabProvider({
           updateConnection(false);
           setMcpEffectiveSnapshot(null);
           resetTabServerUrlCache(tabId);
-          const restore = persistedRestoreLifecycleRef.current;
           if (isPendingSessionId(restartedSid)) return;
+
+          const hasLiveOwnedAttachment =
+            !coldReadOnlyRef.current &&
+            !isSidecarHibernatedRef.current &&
+            (sseRef.current?.isActive() ?? false) &&
+            attachedSseSessionIdRef.current === restartedSid;
+          if (!hasLiveOwnedAttachment) {
+            void attachTabToLiveSidecarAndRecoverRef.current(
+              restartedSid,
+              'sidecar-restarted',
+            );
+            return;
+          }
+
+          const restore = persistedRestoreLifecycleRef.current;
           // liveRevision is process-local. A replacement Sidecar starts a
           // new epoch, so an old numeric baseline cannot be compared with
           // its revisions even if the transport generation later looks
           // contiguous. Re-arm the existing lifecycle from REST now.
           const mode: PersistedRestoreMode =
-            restore.phase === 'ready' ? 'live-recovery' : restore.mode;
+            restore.phase === 'ready' || historyMessagesRef.current.length > 0
+              ? 'live-recovery'
+              : restore.mode;
           const fence = beginPersistedRestore(
             restartedSid,
             sseRef.current?.getConnectionGeneration() ?? 0,
@@ -7202,6 +7363,7 @@ export default function TabProvider({
         restoreToken?: number;
         mode?: PersistedRestoreMode;
         gapRecoveryAttempted?: boolean;
+        ownerRecoveryAttempted?: boolean;
       },
     ): Promise<boolean> => {
       if (currentSessionIdRef.current !== targetSessionId) return false;
@@ -7532,7 +7694,28 @@ export default function TabProvider({
         if (error instanceof Error && error.name === 'AbortError') {
           return false;
         }
+        if (
+          !options?.ownerRecoveryAttempted &&
+          isTabSidecarOwnershipError(error) &&
+          ownsCurrentRestore() &&
+          (onEnsureSessionSidecarRef.current || isSidecarHibernatedRef.current)
+        ) {
+          console.warn(
+            `[TabProvider ${tabId}] Session ${targetSessionId} missing Tab owner during restore; re-attaching once`,
+          );
+          if (activeRestoreRequestRef.current === restoreRequest) {
+            activeRestoreRequestRef.current = null;
+          }
+          void attachTabToLiveSidecarAndRecoverRef.current(
+            targetSessionId,
+            'ownership-error',
+          );
+          return false;
+        }
         const message = error instanceof Error ? error.message : String(error);
+        if (isTabSidecarOwnershipError(error)) {
+          pendingBackgroundAttachSessionIdRef.current = targetSessionId;
+        }
         failOwnedRestore(message);
         console.error(
           `[TabProvider ${tabId}] Persisted session restore failed:`,
@@ -7726,6 +7909,7 @@ export default function TabProvider({
     restoreToken,
     requestedMode,
     gapRecoveryAttempted,
+    ownerRecoveryAttempted,
   ) => {
     const fence = liveRevisionFenceRef.current;
     if (
@@ -7755,6 +7939,7 @@ export default function TabProvider({
       restoreToken,
       mode,
       gapRecoveryAttempted,
+      ownerRecoveryAttempted,
     });
   };
 
@@ -7880,6 +8065,12 @@ export default function TabProvider({
     // (isConnected flips false→true).
     clearHistoryPrefetch(sessionId);
     clearColdHistoryPreview(sessionId);
+    if (
+      pendingBackgroundAttachSessionIdRef.current &&
+      pendingBackgroundAttachSessionIdRef.current !== sessionId
+    ) {
+      pendingBackgroundAttachSessionIdRef.current = null;
+    }
 
     if (!sessionId || isPendingSession) return;
 
@@ -7930,6 +8121,73 @@ export default function TabProvider({
     startColdHistoryFastPathOrPrefetch,
     clearHistoryPrefetch,
     clearColdHistoryPreview,
+  ]);
+
+  // Self-heal coldReadOnly / hibernated / previously failed background-attach
+  // Tabs when the user switches back to the Tab or refocuses the desktop window.
+  // Pure cold-history browsing stays zero-Sidecar because we only materialize
+  // when Rust confirms an active Sidecar already exists for this session.
+  useEffect(() => {
+    if (!isTauri() || !isActive || !sessionId || isPendingSessionId(sessionId)) {
+      return;
+    }
+    let cancelled = false;
+    const probeAndSelfHeal = async () => {
+      if (cancelled || !isMountedRef.current || currentSessionIdRef.current !== sessionId) {
+        return;
+      }
+      const isColdOrHibernated =
+        coldReadOnlyRef.current || isSidecarHibernatedRef.current;
+      const hasPendingRetry =
+        pendingBackgroundAttachSessionIdRef.current === sessionId;
+
+      if (isColdOrHibernated) {
+        const activeOnBackend = await probeSessionHasActiveSidecar(sessionId);
+        if (cancelled || !isMountedRef.current || currentSessionIdRef.current !== sessionId) {
+          return;
+        }
+        if (activeOnBackend) {
+          void attachTabToLiveSidecarAndRecoverRef.current(
+            sessionId,
+            'tab-activated',
+          );
+        } else if (hasPendingRetry) {
+          pendingBackgroundAttachSessionIdRef.current = null;
+          if (coldReadOnlyRef.current) {
+            clearColdHistoryPreview();
+            startColdHistoryFastPathOrPrefetch(sessionId);
+          }
+        }
+        return;
+      }
+
+      if (
+        hasPendingRetry &&
+        persistedRestoreLifecycleRef.current.phase === 'failed'
+      ) {
+        void attachTabToLiveSidecarAndRecoverRef.current(
+          sessionId,
+          'tab-activated',
+        );
+      }
+    };
+
+    void probeAndSelfHeal();
+    const handleWindowFocus = () => {
+      void probeAndSelfHeal();
+    };
+    window.addEventListener('focus', handleWindowFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', handleWindowFocus);
+    };
+  }, [
+    isActive,
+    sessionId,
+    coldReadOnly,
+    isSidecarHibernated,
+    clearColdHistoryPreview,
+    startColdHistoryFastPathOrPrefetch,
   ]);
 
   const retryCurrentSessionRestore = useCallback(
