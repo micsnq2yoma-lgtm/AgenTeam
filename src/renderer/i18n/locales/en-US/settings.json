@@ -185,7 +185,11 @@
       "reopening": "Reopening AgenTeam…",
       "invalidIp": "Enter a single public IPv4 or IPv6 address.",
       "readError": "The restriction status could not be read. Try again.",
-      "saveError": "The operation could not be completed. Try again."
+      "saveError": "The operation could not be completed. Try again.",
+      "bannerVerifying": "Verifying network egress…",
+      "bannerRestricted": "Network egress restricted",
+      "bannerRetry": "Retry",
+      "bannerSettings": "Network settings"
     }
   },
   "shortcuts": {

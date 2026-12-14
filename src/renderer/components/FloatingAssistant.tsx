@@ -26,6 +26,7 @@ import {
   WrenchIcon,
 } from '@/components/icons';
 import { HelperModelPicker, resolveInitialHelperModel } from '@/components/HelperModelPicker';
+import { useEgressSendBlocked } from '@/components/EgressRestriction';
 import Markdown from '@/components/Markdown';
 import SessionHistoryDropdown from '@/components/SessionHistoryDropdown';
 import Tip from '@/components/Tip';
@@ -615,9 +616,10 @@ function FloatingAssistantChatBody({
     textareaRef.current?.focus();
   }, [activeSessionId, onActiveSessionIdChange]);
 
+  const egressSendBlocked = useEgressSendBlocked();
   const hasContent = text.trim().length > 0 || images.length > 0;
   const hasValidModel = Boolean(picked.providerId && picked.model);
-  const canSend = hasContent && hasValidModel && !isPreparingSend && !isLoading;
+  const canSend = hasContent && hasValidModel && !isPreparingSend && !isLoading && !egressSendBlocked;
   const isMac = useMemo(() => navigator.platform.toLowerCase().includes('mac'), []);
 
   const handleSend = useCallback(() => {
