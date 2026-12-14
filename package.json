@@ -99,7 +99,11 @@
     "build:sharp-runtime": "node scripts/prepare-sharp-runtime.mjs",
     "verify:agent-network-protocol": "node scripts/verify-agent-network-protocol.mjs",
     "test:native:tauri-events": "node scripts/verify-tauri-events.mjs",
-    "test:native:quit": "node scripts/verify-native-quit.mjs"
+    "test:native:quit": "node scripts/verify-native-quit.mjs",
+    "qa:assemble-portable": "node scripts/assemble-portable-qa.mjs",
+    "qa:seed": "node qa/fixtures/golden-seed/v1/seed-builder.mjs",
+    "qa:mutation-canary": "node qa/harness/mutation-canary.mjs",
+    "qa:test": "vitest run --project unit qa/"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
