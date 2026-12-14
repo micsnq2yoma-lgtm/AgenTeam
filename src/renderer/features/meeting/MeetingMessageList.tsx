@@ -28,7 +28,7 @@ export interface MeetingTimelineMessage {
   content: string;
   timestamp: string;
   clientRequestId?: string;
-  optimisticStatus?: 'sending' | 'failed';
+  optimisticStatus?: 'sending' | 'confirmed' | 'failed';
   meetingMeta?: MeetingMessageMeta;
 }
 

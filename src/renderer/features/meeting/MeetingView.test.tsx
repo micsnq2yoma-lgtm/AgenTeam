@@ -488,10 +488,15 @@ describe('MeetingView', () => {
     expect(optimisticRows[0]).toHaveAttribute('data-optimistic-status', 'sending');
     const sentClientRequestId = onSendRequest.mock.calls[0]![0].clientRequestId;
 
-    // Resolve HTTP request and deliver canonical transcript message with the same clientRequestId.
+    // Resolve HTTP request: even before SSE delivers the canonical message,
+    // the optimistic bubble transitions to 'confirmed' so a dropped SSE never strands it in 'sending'.
     await act(async () => {
       resolveSend({ ok: true, messageId: 'srv-msg-1', dispatches: [], assistantTriggered: true });
     });
+    expect(screen.getAllByTestId('meeting-user-message')[0]).toHaveAttribute(
+      'data-optimistic-status',
+      'confirmed',
+    );
     rerender(
       <MeetingView
         messages={[

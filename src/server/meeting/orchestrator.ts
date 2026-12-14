@@ -519,8 +519,8 @@ export async function handleMeetingSend(
     const emitTranscriptOp = deps.broadcastOperation ?? broadcastMeetingTranscriptOperation;
     const createOp: TranscriptOperation = { kind: 'message-create', message: userMessage };
     transcript.writer.observe(createOp, true);
-    emitTranscriptOp(transcript, createOp);
     await transcript.writer.flush();
+    emitTranscriptOp(transcript, createOp);
 
     // Dispatch queued targets with bounded concurrency.
     const pendingIndices = dispatches
@@ -532,6 +532,7 @@ export async function handleMeetingSend(
       const forwardPrompt = buildMeetingForwardPrompt(text);
       const concurrency = deps.maxConcurrency ?? MAX_CONCURRENT_MEETING_DISPATCHES;
 
+      let latestDispatchUpdateOp: TranscriptOperation | null = null;
       await runWithConcurrency(pendingIndices, concurrency, async (dispatchIdx) => {
         const entry = currentUserMeta.dispatches[dispatchIdx]!;
         if (!entry.targetSessionId) return;
@@ -603,10 +604,13 @@ export async function handleMeetingSend(
           details: { meetingMeta: currentUserMeta },
         };
         transcript.writer.observe(updateOp, true);
-        emitTranscriptOp(transcript, updateOp);
+        latestDispatchUpdateOp = updateOp;
       });
 
       await transcript.writer.flush();
+      if (latestDispatchUpdateOp) {
+        emitTranscriptOp(transcript, latestDispatchUpdateOp);
+      }
     }
 
     // Trigger Meeting Assistant ONLY when explicitly mentioned (A4).

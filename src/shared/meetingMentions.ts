@@ -137,17 +137,40 @@ export function expandMeetingMentions(
 }
 
 /**
+ * Strip leading Markdown blockquote lines (`> ...`, such as meeting message
+ * quote headers `> 引用 <sender>：<preview>`) and following blank lines so
+ * shortcut `@` mentions inside quoted text never re-trigger dispatches or
+ * assistant turns.
+ */
+export function stripLeadingQuoteLines(text: string): string {
+  const lines = text.split(/\r?\n/);
+  let idx = 0;
+  while (idx < lines.length && lines[idx]!.trim() === '') idx += 1;
+  let sawQuote = false;
+  while (idx < lines.length && lines[idx]!.trimStart().startsWith('>')) {
+    sawQuote = true;
+    idx += 1;
+  }
+  if (!sawQuote) return text;
+  while (idx < lines.length && lines[idx]!.trim() === '') idx += 1;
+  return lines.slice(idx).join('\n');
+}
+
+/**
  * Detect whether raw message text contains `@所有人` or `@会议助理` tokens
  * as fallback when the user types them manually without picking from the menu.
+ * Leading quote lines (`> ...`) are stripped first so quoted text never
+ * triggers unintended dispatches.
  */
 export function extractTextShortcutMentions(text: string): MeetingMentionTarget[] {
+  const body = stripLeadingQuoteLines(text);
   const result: MeetingMentionTarget[] = [];
-  if (/(?:^|[\s,，。；;、])@所有人(?=$|[\s,，。；;、:：!！?？])/u.test(text)) {
+  if (/(?:^|[\s,，。；;、])@所有人(?=$|[\s,，。；;、:：!！?？])/u.test(body)) {
     result.push({ kind: 'all_leaders', displayName: '所有人' });
   }
   if (
-    /(?:^|[\s,，。；;、])@公公（会议助理）(?=$|[\s,，。；;、:：!！?？])/u.test(text)
-    || /(?:^|[\s,，。；;、])@会议助理(?=$|[\s,，。；;、:：!！?？])/u.test(text)
+    /(?:^|[\s,，。；;、])@公公（会议助理）(?=$|[\s,，。；;、:：!！?？])/u.test(body)
+    || /(?:^|[\s,，。；;、])@会议助理(?=$|[\s,，。；;、:：!！?？])/u.test(body)
   ) {
     result.push({ kind: 'assistant', displayName: '公公（会议助理）' });
   }

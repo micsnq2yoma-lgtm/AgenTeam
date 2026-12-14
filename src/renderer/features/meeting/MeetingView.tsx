@@ -45,7 +45,7 @@ export interface MeetingViewProps {
 
 interface OptimisticMeetingMessage extends MeetingTimelineMessage {
   clientRequestId: string;
-  optimisticStatus: 'sending' | 'failed';
+  optimisticStatus: 'sending' | 'confirmed' | 'failed';
   serverMessageId?: string;
 }
 
@@ -264,15 +264,17 @@ export function MeetingView({
             ),
           );
         } else {
-          if (result.messageId) {
-            setOptimisticMessages((prev) =>
-              prev.map((item) =>
-                item.clientRequestId === payload.clientRequestId
-                  ? { ...item, serverMessageId: result.messageId }
-                  : item,
-              ),
-            );
-          }
+          setOptimisticMessages((prev) =>
+            prev.map((item) =>
+              item.clientRequestId === payload.clientRequestId
+                ? {
+                    ...item,
+                    optimisticStatus: 'confirmed',
+                    ...(result.messageId ? { serverMessageId: result.messageId } : {}),
+                  }
+                : item,
+            ),
+          );
           if (result.assistantError) {
             setErrorMessage(result.assistantError);
           }

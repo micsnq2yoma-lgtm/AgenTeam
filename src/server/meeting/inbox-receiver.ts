@@ -248,10 +248,10 @@ export async function handleMeetingInboxDrain(
       details: { meetingMeta: nextUserMeta },
     };
     transcript.writer.observe(createReplyOp, true);
-    emitTranscriptOp(transcript, createReplyOp);
     transcript.writer.observe(updateUserOp, true);
-    emitTranscriptOp(transcript, updateUserOp);
     await transcript.writer.flush();
+    emitTranscriptOp(transcript, createReplyOp);
+    emitTranscriptOp(transcript, updateUserOp);
     acceptedAny = true;
   }
 

@@ -797,4 +797,91 @@ describe('Agent Meeting orchestrator & inbox receiver (A1-A6)', () => {
       }),
     );
   });
+
+  it('ignores @所有人 and @公公（会议助理） inside leading quote lines so quoted text never triggers unintended dispatches or assistant turns', async () => {
+    const { transcript } = createInMemoryTranscript();
+    const sendInbox = vi.fn(async () => ({ status: 200, response: { delivered: true } }));
+    const sendDesktopMessage = vi.fn(async () => ({ success: true }));
+
+    const result = await handleMeetingSend(
+      'meeting-1',
+      {
+        clientRequestId: 'req-quoted-mentions-1',
+        text: '> 引用 药老：大家 @所有人 @公公（会议助理） @会议助理 今天汇报进度\n\n请催一下其余团队',
+        mentions: [],
+      },
+      {
+        getSessionMeta: (sid) => ({
+          id: sid,
+          agentDir: '/tmp/meeting-ws',
+          title: sid === 'meeting-1' ? '智能体会议' : '研发会话',
+          ...(sid === 'meeting-1' ? { sessionKind: 'meeting' as const } : {}),
+          createdAt: '2026-12-13T10:00:00Z',
+          lastActiveAt: '2026-12-13T10:00:00Z',
+        }),
+        getTranscript: async () => transcript,
+        listAllEmployees: () => [
+          {
+            id: 'emp-leader-1',
+            teamAgentId: 'team-1',
+            name: '研发负责人',
+            roleTitle: '项目负责人',
+            activeSessionId: 'session-leader-1',
+            archivedSessionIds: [],
+            createdAt: '2026-12-13T10:00:00Z',
+            updatedAt: '2026-12-13T10:00:00Z',
+          },
+        ],
+        resolveWorkspaceRegistry: () => ({ workspaces: [], projects: [] }) as never,
+        sendInbox: sendInbox as never,
+        getEngine: () => ({ sendDesktopMessage }),
+      },
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.response.ok).toBe(true);
+    expect(result.response.dispatches).toEqual([]);
+    expect(result.response.assistantTriggered).toBe(false);
+    expect(sendInbox).not.toHaveBeenCalled();
+    expect(sendDesktopMessage).not.toHaveBeenCalled();
+  });
+
+  it('flushes transcript to disk before broadcasting chat:transcript-operation', async () => {
+    const { transcript } = createInMemoryTranscript();
+    const callOrder: string[] = [];
+    const origFlush = transcript.writer.flush.bind(transcript.writer);
+    transcript.writer.flush = vi.fn(async () => {
+      callOrder.push('flush');
+      return origFlush();
+    });
+    const broadcastOperation = vi.fn(() => {
+      callOrder.push('broadcast');
+    });
+
+    const result = await handleMeetingSend(
+      'meeting-1',
+      {
+        clientRequestId: 'req-flush-before-broadcast',
+        text: '先落盘再广播',
+        mentions: [],
+      },
+      {
+        getSessionMeta: () => ({
+          id: 'meeting-1',
+          agentDir: '/tmp/meeting-ws',
+          title: '智能体会议',
+          sessionKind: 'meeting',
+          createdAt: '2026-12-13T10:00:00Z',
+          lastActiveAt: '2026-12-13T10:00:00Z',
+        }),
+        getTranscript: async () => transcript,
+        listAllEmployees: () => [],
+        resolveWorkspaceRegistry: () => ({ workspaces: [], projects: [] }) as never,
+        broadcastOperation,
+      },
+    );
+
+    expect(result.status).toBe(200);
+    expect(callOrder).toEqual(['flush', 'broadcast']);
+  });
 });
