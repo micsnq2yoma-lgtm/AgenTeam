@@ -774,3 +774,29 @@ describe('model conversation update authority', () => {
       .toEqual({});
   });
 });
+
+describe('DeepSeek preset model labels', () => {
+  it('labels deepseek-flash as DeepSeek V4.1 Flash 1214 without changing API model ids', () => {
+    const deepseek = PRESET_PROVIDERS.find(provider => provider.id === 'deepseek');
+    expect(deepseek).toBeDefined();
+    expect(deepseek?.primaryModel).toBe('deepseek-flash');
+    expect(deepseek?.modelAliases).toEqual({
+      sonnet: 'deepseek-flash',
+      opus: 'deepseek-v4-pro',
+      haiku: 'deepseek-flash',
+    });
+
+    const flash = deepseek?.models.find(model => model.model === 'deepseek-flash');
+    expect(flash).toMatchObject({
+      model: 'deepseek-flash',
+      modelName: 'DeepSeek V4.1 Flash 1214',
+      modelSeries: 'deepseek',
+      contextLength: 1_000_000,
+      maxOutputTokens: 384_000,
+      inputModalities: ['text', 'image'],
+    });
+
+    const pro = deepseek?.models.find(model => model.model === 'deepseek-v4-pro');
+    expect(pro).toMatchObject({ model: 'deepseek-v4-pro', modelName: 'DeepSeek V4 Pro' });
+  });
+});

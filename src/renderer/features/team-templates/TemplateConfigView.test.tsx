@@ -182,7 +182,7 @@ describe('TemplateConfigView reasoning effort choices parity', () => {
       primaryModel: 'deepseek-flash',
       config: { baseUrl: 'https://api.deepseek.com/anthropic' },
       models: [
-        { model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', modelSeries: 'deepseek' },
+        { model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash 1214', modelSeries: 'deepseek' },
       ],
     },
     {

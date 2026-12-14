@@ -78,7 +78,7 @@ describe('OrgLlmProviderCard', () => {
       <OrgLlmProviderCard
         provider={orgProvider({
           models: [
-            { model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', modelSeries: 'deepseek' },
+            { model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash 1214', modelSeries: 'deepseek' },
             { model: 'deepseek-v4-pro', modelName: 'DeepSeek V4 Pro', modelSeries: 'deepseek' },
           ],
           orgQuota: undefined,
@@ -86,8 +86,8 @@ describe('OrgLlmProviderCard', () => {
       />,
     );
 
-    const summary = screen.getByText('DeepSeek V4.1 Flash, DeepSeek V4 Pro');
-    expect(summary).toHaveAttribute('title', 'DeepSeek V4.1 Flash, DeepSeek V4 Pro');
+    const summary = screen.getByText('DeepSeek V4.1 Flash 1214, DeepSeek V4 Pro');
+    expect(summary).toHaveAttribute('title', 'DeepSeek V4.1 Flash 1214, DeepSeek V4 Pro');
     expect(summary.className).toContain('truncate');
     expect(screen.getByText('2 模型')).toBeVisible();
     expect(screen.getByText('—')).toBeVisible();

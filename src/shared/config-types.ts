@@ -1923,7 +1923,7 @@ export const PRESET_PROVIDERS: Provider[] = [
       // https://api-docs.deepseek.com/quick_start/pricing/ (2026-09-16)
       {
         model: 'deepseek-flash',
-        modelName: 'DeepSeek V4.1 Flash',
+        modelName: 'DeepSeek V4.1 Flash 1214',
         modelSeries: 'deepseek',
         contextLength: 1_000_000,
         maxOutputTokens: 384_000,
