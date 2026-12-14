@@ -13,16 +13,30 @@ const liveSessionUuids = new Set<string>();
 let pendingReloadAnchor: string | undefined = undefined;
 let productContent: ProductTranscriptContent | undefined;
 let readProductSessionId: () => string = () => '';
+let onProductContentCreated: ((content: ProductTranscriptContent) => void) | undefined;
 
 /** The facade supplies its binding authority; content never imports SessionEngine. */
 export function configureBuiltinTranscriptBinding(readSessionId: () => string): void {
   readProductSessionId = readSessionId;
 }
 
+/** Register the SSE/channel presentation owner so newly created ProductTranscriptContent
+ *  instances bind their `chat:transcript-operation` subscriber before the first
+ *  `admitUser()` / `appendMessage()` call on a fresh or restored V2 writer. */
+export function configureBuiltinProductContentObserver(
+  observer: (content: ProductTranscriptContent) => void,
+): void {
+  onProductContentCreated = observer;
+}
+
 export function getBuiltinProductContent(): ProductTranscriptContent | undefined {
   const active = getActiveSessionTranscript(readProductSessionId());
   if (!active) return undefined;
-  if (productContent?.writer !== active.writer) productContent = new ProductTranscriptContent(active.writer);
+  if (productContent?.writer !== active.writer) {
+    const next = new ProductTranscriptContent(active.writer);
+    productContent = next;
+    onProductContentCreated?.(next);
+  }
   return productContent;
 }
 

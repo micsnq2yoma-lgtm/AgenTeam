@@ -21,11 +21,26 @@ let lastPersistedRuntimeUsageTotals: MessageUsage | null = null;
 let transcriptSessionId = '';
 let transcriptCursor: TranscriptWriteCursor | null = null;
 let productContent: ProductTranscriptContent | undefined;
+let onProductContentCreated: ((content: ProductTranscriptContent) => void) | undefined;
+
+/** Register the SSE/channel presentation owner so newly created ProductTranscriptContent
+ *  instances bind their `chat:transcript-operation` subscriber before the very first
+ *  `admitUser()` or `writer.observe()` call (e.g., IM/queued turns arriving prior to
+ *  any legacy broadcast on a fresh or newly restored V2 writer). */
+export function configureExternalProductContentObserver(
+  observer: (content: ProductTranscriptContent) => void,
+): void {
+  onProductContentCreated = observer;
+}
 
 export function getExternalProductContent(): ProductTranscriptContent | undefined {
   const active = getActiveSessionTranscript(transcriptSessionId || getExternalLifecycleSessionId());
   if (!active) return undefined;
-  if (productContent?.writer !== active.writer) productContent = new ProductTranscriptContent(active.writer);
+  if (productContent?.writer !== active.writer) {
+    const next = new ProductTranscriptContent(active.writer);
+    productContent = next;
+    onProductContentCreated?.(next);
+  }
   return productContent;
 }
 

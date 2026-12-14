@@ -523,6 +523,7 @@ import {
 import {
   appendAndPersistExternalAssistantTurn,
   clearExternalSessionMessages,
+  configureExternalProductContentObserver,
   forEachExternalSessionMessage,
   getLastExternalAssistantTextFromTranscript,
   getExternalSessionMessageCount,
@@ -1323,9 +1324,9 @@ function bindExternalSessionContext(
 
 let transcriptPresentation: TranscriptPresentation | undefined;
 
-function getTranscriptPresentation(): TranscriptPresentation | undefined {
-  const content = getExternalProductContent();
-  if (!content) return undefined;
+function ensureTranscriptPresentation(
+  content: NonNullable<ReturnType<typeof getExternalProductContent>>,
+): TranscriptPresentation {
   if (transcriptPresentation?.content !== content) {
     transcriptPresentation = new TranscriptPresentation(
       content,
@@ -1361,6 +1362,14 @@ function getTranscriptPresentation(): TranscriptPresentation | undefined {
     );
   }
   return transcriptPresentation;
+}
+
+configureExternalProductContentObserver(ensureTranscriptPresentation);
+
+function getTranscriptPresentation(): TranscriptPresentation | undefined {
+  const content = getExternalProductContent();
+  if (!content) return undefined;
+  return ensureTranscriptPresentation(content);
 }
 
 function broadcast(event: string, data: unknown): void {

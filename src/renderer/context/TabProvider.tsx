@@ -2974,14 +2974,31 @@ export default function TabProvider({
             // V2 was known. Canonical creation owns the content baseline;
             // only local image previews survive its adoption.
             if (message.role === 'user') {
-              const preview = pendingDesktopMessagesRef.current.find(row =>
-                row.metadata?.clientRequestId === message.metadata?.clientRequestId,
-              );
+              const clientRequestId = message.metadata?.clientRequestId;
+              const preview = clientRequestId
+                ? pendingDesktopMessagesRef.current.find(
+                    (row) => row.metadata?.clientRequestId === clientRequestId,
+                  )
+                : undefined;
+              const canClaimPendingPreviews =
+                Boolean(preview) ||
+                Boolean(clientRequestId) ||
+                Boolean(
+                  message.attachments?.some((attachment) =>
+                    pendingAttachmentsRef.current?.some(
+                      (pending) => pending.id === attachment.id,
+                    ),
+                  ),
+                );
               message.attachments = mergeAttachmentPreviews(
                 message.attachments,
-                preview?.attachments ?? pendingAttachmentsRef.current ?? existing?.attachments,
+                preview?.attachments ??
+                  (canClaimPendingPreviews ? pendingAttachmentsRef.current : null) ??
+                  existing?.attachments,
               );
-              pendingAttachmentsRef.current = null;
+              if (canClaimPendingPreviews) {
+                pendingAttachmentsRef.current = null;
+              }
             }
             if (streamingMessageRef.current) {
               const previous = streamingMessageRef.current;

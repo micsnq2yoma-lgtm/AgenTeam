@@ -1052,4 +1052,217 @@ describe('TabProvider ISS-016 P1-1 (A1) & P1-2 integration', () => {
       expect(screen.getByTestId('connected').textContent).toBe('true');
     });
   });
+
+  it('displays queued IM channel messages while busy and renders promoted V2 channel turns without losing messages', async () => {
+    const sid = 'sess-live-v2-im-queue';
+
+    tauriMocks.hasSessionSidecar.mockResolvedValue(true);
+    tauriMocks.sessionSidecarFetch.mockImplementation(async (_sessionId, _owner, path) => {
+      if (path.startsWith(`/sessions/${sid}`)) {
+        return jsonRes({
+          success: true,
+          session: {
+            id: sid,
+            title: 'Live V2 IM Queue',
+            runtime: 'antigravity',
+            transcriptFormat: 2,
+            snapshotRevision: 314,
+            liveSessionState: 'running',
+            hasMoreBefore: false,
+            messages: [
+              { id: 'm-1', role: 'user', content: 'Earlier turn', timestamp: '2026-12-13T19:49:55.000Z' },
+            ],
+            liveStreamingMessage: {
+              id: 'assistant-prev',
+              role: 'assistant',
+              content: [{ id: 'blk-prev', type: 'text', text: 'Working on previous turn...' }],
+              timestamp: '2026-12-13T19:50:00.000Z',
+              transcriptState: 'streaming',
+            },
+          },
+        });
+      }
+      return jsonRes({ success: true });
+    });
+
+    function Probe() {
+      const { historyMessages, queuedMessages, isLoading } = useTabCoreState();
+      const streaming = useTabStreamingMessage();
+      const streamingText = Array.isArray(streaming?.content)
+        ? streaming.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+        : (typeof streaming?.content === 'string' ? streaming.content : '');
+      return (
+        <div>
+          <span data-testid="loading">{String(isLoading)}</span>
+          <span data-testid="queue-texts">{queuedMessages.map((q) => q.text).join('|')}</span>
+          <span data-testid="msg-ids">{historyMessages.map((m) => m.id).join(',')}</span>
+          <span data-testid="msg-texts">
+            {historyMessages
+              .map((m) => `${m.id}:${typeof m.content === 'string' ? m.content : ''}`)
+              .join('||')}
+          </span>
+          <span data-testid="streaming-text">{streamingText}</span>
+        </div>
+      );
+    }
+
+    render(
+      <TabProvider
+        tabId="tab-live-v2-im"
+        agentDir="/tmp/workspace"
+        sessionId={sid}
+        sidecarConfigDisposition="adopt"
+        coldReadOnly={false}
+        isActive={true}
+        claimSessionOpeningTransition={() => () => {}}
+      >
+        <Probe />
+      </TabProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1');
+    });
+
+    // 1) While previous turn is running, an incoming IM channel message enters Node's
+    // turn queue and broadcasts `queue:added` (no longer stuck in Rust BusySessionQueue).
+    await act(async () => {
+      sseHarness.state.eventHandler?.(
+        'queue:added',
+        {
+          queueId: 'xq-im-1',
+          messageText: '查看日志检查并修复问题',
+          isInFlight: false,
+          deliveryMode: 'turn',
+          canCancel: true,
+          canForceExecute: true,
+        },
+        { connectionGeneration: 1 },
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('queue-texts').textContent).toBe('查看日志检查并修复问题');
+    });
+
+    // 2) Previous turn finishes, and the queued IM turn promotes via V2 transcript operations
+    // + queue:started + streaming assistant operations.
+    await act(async () => {
+      sseHarness.state.eventHandler?.(
+        'chat:message-complete',
+        { assistant_message_id: 'assistant-prev' },
+        { connectionGeneration: 1, sessionId: sid, liveRevision: 315 },
+      );
+      sseHarness.state.eventHandler?.(
+        'chat:transcript-operation',
+        {
+          sessionId: sid,
+          operation: {
+            kind: 'message-create',
+            message: {
+              id: 'user-im-2',
+              role: 'user',
+              content: '',
+              timestamp: '2026-12-13T19:53:01.000Z',
+              transcriptState: 'complete',
+            },
+          },
+        },
+        { connectionGeneration: 1, sessionId: sid, liveRevision: 316 },
+      );
+      sseHarness.state.eventHandler?.(
+        'chat:transcript-operation',
+        {
+          sessionId: sid,
+          operation: {
+            kind: 'text-append',
+            messageId: 'user-im-2',
+            field: 'text',
+            offset: 0,
+            text: '查看日志检查并修复问题',
+          },
+        },
+        { connectionGeneration: 1, sessionId: sid, liveRevision: 317 },
+      );
+      sseHarness.state.eventHandler?.(
+        'queue:started',
+        {
+          queueId: 'xq-im-1',
+          sessionId: sid,
+          userMessage: {
+            id: 'user-im-2',
+            role: 'user',
+            content: '查看日志检查并修复问题',
+            timestamp: '2026-12-13T19:53:01.000Z',
+          },
+        },
+        { connectionGeneration: 1, sessionId: sid, liveRevision: 318 },
+      );
+      sseHarness.state.eventHandler?.(
+        'chat:transcript-operation',
+        {
+          sessionId: sid,
+          operation: {
+            kind: 'message-create',
+            message: {
+              id: 'assistant-im-2',
+              role: 'assistant',
+              content: [],
+              timestamp: '2026-12-13T19:53:05.000Z',
+              transcriptState: 'streaming',
+            },
+          },
+        },
+        { connectionGeneration: 1, sessionId: sid, liveRevision: 319 },
+      );
+      sseHarness.state.eventHandler?.(
+        'chat:transcript-operation',
+        {
+          sessionId: sid,
+          operation: {
+            kind: 'block-upsert',
+            messageId: 'assistant-im-2',
+            block: { id: 'blk-im-2', type: 'text', text: '', isComplete: false },
+          },
+        },
+        { connectionGeneration: 1, sessionId: sid, liveRevision: 320 },
+      );
+      sseHarness.state.eventHandler?.(
+        'chat:transcript-operation',
+        {
+          sessionId: sid,
+          operation: {
+            kind: 'text-append',
+            messageId: 'assistant-im-2',
+            blockId: 'blk-im-2',
+            field: 'text',
+            offset: 0,
+            text: '收到，已排查完毕',
+          },
+        },
+        { connectionGeneration: 1, sessionId: sid, liveRevision: 321 },
+      );
+      sseHarness.state.eventHandler?.(
+        'chat:transcript-operation',
+        {
+          sessionId: sid,
+          operation: {
+            kind: 'block-update',
+            messageId: 'assistant-im-2',
+            blockId: 'blk-im-2',
+            target: 'block',
+            details: { isComplete: true },
+          },
+        },
+        { connectionGeneration: 1, sessionId: sid, liveRevision: 322 },
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('queue-texts').textContent).toBe('');
+      expect(screen.getByTestId('msg-ids').textContent).toContain('user-im-2');
+      expect(screen.getByTestId('msg-texts').textContent).toContain('user-im-2:查看日志检查并修复问题');
+      expect(screen.getByTestId('streaming-text').textContent).toBe('收到，已排查完毕');
+    });
+  });
 });
