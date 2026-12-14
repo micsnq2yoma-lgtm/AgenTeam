@@ -241,6 +241,13 @@ export const GridIcon = createAppIcon('grid', (
     <rect x="11.25" y="11.25" width="5.5" height="5.5" rx="1.75" />
   </>
 ));
+export const GanttIcon = createAppIcon('gantt', (
+  <>
+    <rect x="3.25" y="3.25" width="8.75" height="3.25" rx="1.5" />
+    <rect x="6" y="8.375" width="10.75" height="3.25" rx="1.5" />
+    <rect x="4.25" y="13.5" width="8.75" height="3.25" rx="1.5" />
+  </>
+));
 
 // 通用操作
 export const PlusIcon = createAppIcon('plus', <path d="M10 4.75v10.5M4.75 10h10.5" />);

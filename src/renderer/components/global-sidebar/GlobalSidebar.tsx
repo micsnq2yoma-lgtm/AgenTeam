@@ -12,6 +12,7 @@ import {
   EyeIcon,
   EyeOffIcon,
   FolderOpenIcon,
+  GanttIcon,
   GridIcon,
   LoaderIcon,
   PinIcon,
@@ -274,25 +275,6 @@ export function partitionWorkspaceSessions(
     }
   }
   return { recent, earlier };
-}
-
-function ProjectManagementGanttIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <rect x="2" y="2.5" width="6.5" height="2.6" rx="1.2" />
-      <rect x="5.5" y="6.7" width="8.5" height="2.6" rx="1.2" />
-      <rect x="3.5" y="10.9" width="6.5" height="2.6" rx="1.2" />
-    </svg>
-  );
 }
 
 export type CapabilitySection = 'skills' | 'plugins' | 'mcp';
@@ -1701,7 +1683,7 @@ export default memo(function GlobalSidebar({
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <ProjectManagementGanttIcon className="global-sidebar-pm-icon h-3.5 w-3.5 shrink-0" />
+                  <GanttIcon className="global-sidebar-pm-icon h-3.5 w-3.5 shrink-0" />
                   <span className="min-w-0 truncate">{t('globalSidebar.projectManagement')}</span>
                 </span>
                 {projectManagementAlertCount > 0 && (
@@ -1743,7 +1725,7 @@ export default memo(function GlobalSidebar({
                 expanded={false}
                 active={isProjectManagementActive}
                 disabled={!onOpenProjectManagement}
-                icon={<ProjectManagementGanttIcon className="h-4 w-4" />}
+                icon={<GanttIcon className="h-4 w-4" />}
                 label={t('globalSidebar.projectManagement')}
                 onClick={() => onOpenProjectManagement?.()}
               />
