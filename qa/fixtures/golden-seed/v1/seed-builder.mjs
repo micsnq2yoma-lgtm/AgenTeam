@@ -77,7 +77,7 @@ export function assertSafeSeedTargetDir(targetDir, options = {}) {
   }
 
   const resolvedTarget = existsSync(trimmed) ? realpathSync(trimmed) : resolve(trimmed);
-  for (const forbidden of [join(home, '.agenteam'), join(home, '.myagents')]) {
+  for (const forbidden of [join(home, '.agenteam')]) {
     const resolvedForbidden = existsSync(forbidden) ? realpathSync(forbidden) : resolve(forbidden);
     if (pathsOverlap(resolvedTarget, resolvedForbidden)) {
       throw new Error(

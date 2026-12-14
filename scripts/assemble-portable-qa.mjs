@@ -77,7 +77,6 @@ export function assertSafePortableOutputDir(targetDir, options = {}) {
   const resolvedTarget = existsSync(trimmed) ? realpathSync(trimmed) : resolve(trimmed);
   const forbiddenRoots = [
     join(home, '.agenteam'),
-    join(home, '.myagents'),
   ];
   if (process.platform === 'win32') {
     const localAppData = options.localAppData ?? process.env.LOCALAPPDATA;

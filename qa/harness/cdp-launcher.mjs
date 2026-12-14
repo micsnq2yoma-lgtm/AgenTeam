@@ -61,7 +61,7 @@ function resolveWithExistingAncestor(targetPath) {
  * - relative paths
  * - UNC paths (`\\host\share`, `//host/share`)
  * - symbolic links (target itself or resolved ancestor pointing into real `~/.agenteam`)
- * - any overlap (equal, ancestor, descendant) with real `homedir()/.agenteam` or `.myagents`
+ * - any overlap (equal, ancestor, descendant) with real `homedir()/.agenteam`
  *   (case-insensitive on Windows).
  */
 export function validateQaSandboxPath(sandboxDir, options = {}) {
@@ -83,7 +83,6 @@ export function validateQaSandboxPath(sandboxDir, options = {}) {
   const resolvedTarget = resolveWithExistingAncestor(trimmed);
   const forbiddenDirs = [
     join(home, '.agenteam'),
-    join(home, '.myagents'),
   ];
   for (const forbidden of forbiddenDirs) {
     const resolvedForbidden = resolveWithExistingAncestor(forbidden);
