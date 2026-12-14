@@ -1025,6 +1025,15 @@ export const ChartIcon = createAppIcon('chart', (
     <rect x="13.25" y="7.25" width="3" height="9" rx="1.25" />
   </>
 ));
+// Adapted from Lucide's standard `chart-gantt` (ISC license) onto the shared 20×20 grid; see THIRD_PARTY_NOTICES.md.
+export const ChartGanttIcon = createAppIcon('chart-gantt', (
+  <>
+    <path d="M2.5 2.5v13.25a1.75 1.75 0 0 0 1.75 1.75h13.25" />
+    <path d="M8.5 5h6.5" />
+    <path d="M6.75 9.25h5.75" />
+    <path d="M10 13.5h5" />
+  </>
+));
 export const CoinsIcon = createAppIcon('coins', (
   <>
     <ellipse cx="10" cy="5.5" rx="5.5" ry="2" />
