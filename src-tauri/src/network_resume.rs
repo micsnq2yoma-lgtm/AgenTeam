@@ -20,9 +20,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 
 use crate::session_activity::SessionActivity;
@@ -204,15 +206,10 @@ pub fn network_interrupted(
             }
             if let Some(app) = app {
                 if !crate::egress_shell::is_business_parked() {
-                    let app_clone = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                        if !crate::egress_shell::is_business_parked()
-                            && crate::egress_restriction::is_allowed()
-                        {
-                            resume_after_egress_recovery(app_clone).await;
-                        }
-                    });
+                    schedule_desktop_resume_after_network_interruption(
+                        app.clone(),
+                        session_id.to_string(),
+                    );
                 }
             }
         }
@@ -233,6 +230,109 @@ pub fn network_interrupted(
         InterruptedWorkKind::Automation => {}
     }
     kind
+}
+
+/// Delays between lightweight connectivity probes after a desktop network
+/// interruption. The first attempt waits 3s; later attempts back off when the
+/// network is still unreachable instead of blindly injecting a resume turn.
+const DESKTOP_RESUME_BACKOFF_MS: &[u64] = &[3_000, 3_000, 6_000, 12_000, 24_000];
+const LIGHT_CONNECTIVITY_PROBE_URL: &str = "https://www.cloudflare.com/cdn-cgi/trace";
+
+/// Pure admission decision for delayed desktop resume: only inject when the
+/// egress gate is in an allowed state (Disabled/Matched, never Checking or a
+/// locked/suspect state) AND the lightweight connectivity probe succeeded.
+fn desktop_resume_can_inject(
+    state: crate::egress_restriction::CheckState,
+    reachable: bool,
+) -> bool {
+    matches!(
+        state,
+        crate::egress_restriction::CheckState::Disabled
+            | crate::egress_restriction::CheckState::Matched
+    ) && reachable
+}
+
+async fn light_network_reachable_probe() -> bool {
+    let client = match crate::proxy_config::build_egress_probe_client(
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    ) {
+        Ok(client) => client,
+        Err(error) => {
+            ulog_warn!(
+                "[network-resume] failed to build connectivity probe client: {}",
+                error
+            );
+            return false;
+        }
+    };
+    match client
+        .get(LIGHT_CONNECTIVITY_PROBE_URL)
+        .header("Connection", "close")
+        .send()
+        .await
+    {
+        Ok(resp) => resp.status().is_success(),
+        Err(error) => {
+            ulog_info!(
+                "[network-resume] lightweight connectivity probe failed: {}",
+                error
+            );
+            false
+        }
+    }
+}
+
+fn schedule_desktop_resume_after_network_interruption(app: AppHandle, session_id: String) {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let item_id = format!("session:{session_id}");
+        for (attempt, delay_ms) in DESKTOP_RESUME_BACKOFF_MS.iter().enumerate() {
+            tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+            if crate::egress_shell::is_business_parked() {
+                return;
+            }
+            let Some(ledger) = crate::work_ledger::global_work_ledger() else {
+                return;
+            };
+            let Some(item) = ledger.get(&item_id) else {
+                return;
+            };
+            if item.state.is_settled() {
+                return;
+            }
+            let status = crate::egress_restriction::cmd_get_egress_restriction();
+            if status.must_lock() {
+                ulog_info!(
+                    "[network-resume] egress locked; leaving {} for unpark recovery",
+                    session_id
+                );
+                return;
+            }
+            if !status.is_allowed() {
+                continue;
+            }
+            let reachable = light_network_reachable_probe().await;
+            if desktop_resume_can_inject(status.state, reachable) {
+                ulog_info!(
+                    "[network-resume] connectivity restored (attempt {}), resuming {}",
+                    attempt + 1,
+                    session_id
+                );
+                resume_after_egress_recovery(app_clone).await;
+                return;
+            }
+            ulog_warn!(
+                "[network-resume] network still unreachable for {} (attempt {}), backing off",
+                session_id,
+                attempt + 1
+            );
+        }
+        ulog_warn!(
+            "[network-resume] automatic resume gave up after backoff for {}; item remains durable in work-ledger",
+            session_id
+        );
+    });
 }
 
 pub(crate) fn record_desktop_network_interrupted(
@@ -342,8 +442,18 @@ fn build_outbox_reply_message(
         reply_text.clone().unwrap_or_default(),
         original_message_id.clone(),
     );
+    // Deterministic idempotency key derived from the durable ledger item id so
+    // retries/duplicate claims of the same Outbox reply carry the same identity.
+    msg.message_id = stable_outbox_message_id(&item.id);
     msg.session_event = session_event;
     Some((msg, workspace.as_deref().map(PathBuf::from)))
+}
+
+fn stable_outbox_message_id(item_id: &str) -> String {
+    let digest = Sha256::digest(item_id.as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Uuid::from_bytes(bytes).to_string()
 }
 
 /// Real Outbox redelivery state machine for `ResumeAction::DeliverOutboxOnly`.
@@ -366,7 +476,22 @@ where
         let _ = ledger.mark_settled(&item.id, now_ms);
         return true;
     };
-    let _ = ledger.begin_resume(&item.id, continuation_id, now_ms);
+    match ledger.claim_resume(&item.id, continuation_id, now_ms) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            // Item already settled/gone is safe to treat as done; a claim held
+            // by another live recovery must skip without sending a duplicate.
+            return ledger.get(&item.id).is_none();
+        }
+        Err(error) => {
+            ulog_warn!(
+                "[network-resume] outbox claim failed for {}: {}",
+                item.id,
+                error
+            );
+            return false;
+        }
+    }
     let outcome = sender(msg, workspace).await;
     let settled_at = chrono::Utc::now().timestamp_millis();
     match outcome {
@@ -380,8 +505,141 @@ where
             true
         }
         other => {
+            let _ = ledger.release_resume_claim(&item.id, settled_at);
             ulog_warn!(
                 "[network-resume] outbox redelivery failed for {}: {:?}; retaining in ledger",
+                item.id,
+                other
+            );
+            false
+        }
+    }
+}
+
+/// Build the exact recovery message for a ledger item:
+/// - SessionInbox: original persisted PendingInboxMessage payload if present,
+///   else legacy synthetic network.resume event;
+/// - DesktopTurn: synthetic network.resume event;
+/// - QueuedMessage: recover the original queued user text via a dedicated
+///   transport event so the runtime injects the raw message once.
+pub(crate) fn recovery_message_for_item(
+    item: &crate::work_ledger::WorkLedgerItem,
+) -> Option<(crate::inbox::types::PendingInboxMessage, Option<PathBuf>)> {
+    match &item.item {
+        crate::work_ledger::WorkItemKind::SessionInbox {
+            session_id,
+            workspace,
+            payload_json,
+            ..
+        } => {
+            if let Some(original) = payload_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<crate::inbox::types::PendingInboxMessage>(raw).ok())
+            {
+                return Some((original, (!workspace.is_empty()).then(|| PathBuf::from(workspace))));
+            }
+            Some((
+                resume_event_message(session_id),
+                (!workspace.is_empty()).then(|| PathBuf::from(workspace)),
+            ))
+        }
+        crate::work_ledger::WorkItemKind::DesktopTurn {
+            session_id,
+            workspace,
+            ..
+        } => Some((
+            resume_event_message(session_id),
+            (!workspace.is_empty()).then(|| PathBuf::from(workspace)),
+        )),
+        crate::work_ledger::WorkItemKind::QueuedMessage {
+            session_id,
+            workspace,
+            queue_id,
+            payload_json,
+            ..
+        } => {
+            let payload = payload_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())?;
+            let text = payload
+                .get("text")
+                .and_then(serde_json::Value::as_str)
+                .filter(|text| !text.is_empty())?;
+            let event_id = stable_outbox_message_id(&format!("queued:{session_id}:{queue_id}"));
+            let mut msg = crate::inbox::types::PendingInboxMessage::new_external_request(
+                session_id.clone(),
+                text.to_string(),
+            );
+            msg.message_id = event_id.clone();
+            msg.session_event = Some(serde_json::json!({
+                "version": 1,
+                "type": "queued.message",
+                "eventId": event_id,
+                "createdAt": chrono::Utc::now().to_rfc3339(),
+                "targetSessionId": session_id,
+                "reason": "queued_after_restart",
+            }));
+            Some((msg, (!workspace.is_empty()).then(|| PathBuf::from(workspace))))
+        }
+        _ => None,
+    }
+}
+
+fn recovery_item_session_id(item: &crate::work_ledger::WorkLedgerItem) -> Option<&str> {
+    match &item.item {
+        crate::work_ledger::WorkItemKind::DesktopTurn { session_id, .. }
+        | crate::work_ledger::WorkItemKind::SessionInbox { session_id, .. }
+        | crate::work_ledger::WorkItemKind::QueuedMessage { session_id, .. } => {
+            Some(session_id.as_str())
+        }
+        _ => None,
+    }
+}
+
+/// Deliver a recovery message under a fresh ledger claim and settle only on
+/// confirmed delivery (or permanently missing target). Transient failures
+/// release the claim and retain the item for a later recovery pass.
+async fn deliver_claimed_recovery_message<F, Fut>(
+    ledger: &crate::work_ledger::WorkLedger,
+    item: &crate::work_ledger::WorkLedgerItem,
+    continuation_id: String,
+    msg: crate::inbox::types::PendingInboxMessage,
+    workspace: Option<PathBuf>,
+    now_ms: i64,
+    sender: F,
+) -> bool
+where
+    F: FnOnce(crate::inbox::types::PendingInboxMessage, Option<PathBuf>) -> Fut,
+    Fut: std::future::Future<Output = crate::inbox::deliver::DeliverOutcome>,
+{
+    match ledger.claim_resume(&item.id, continuation_id, now_ms) {
+        Ok(Some(_)) => {}
+        Ok(None) => return ledger.get(&item.id).is_none(),
+        Err(error) => {
+            ulog_warn!(
+                "[network-resume] claim failed for {}: {}",
+                item.id,
+                error
+            );
+            return false;
+        }
+    }
+    let outcome = sender(msg, workspace).await;
+    let settled_at = chrono::Utc::now().timestamp_millis();
+    match outcome {
+        crate::inbox::deliver::DeliverOutcome::Delivered { .. } => {
+            let _ = ledger.mark_delivered(&item.id, settled_at);
+            let _ = ledger.mark_settled(&item.id, settled_at);
+            true
+        }
+        crate::inbox::deliver::DeliverOutcome::SessionNotFound => {
+            let _ = ledger.mark_settled(&item.id, settled_at);
+            true
+        }
+        other => {
+            let _ = ledger.release_resume_claim(&item.id, settled_at);
+            ulog_warn!(
+                "[network-resume] recovery delivery failed for {}: {:?}; retaining in ledger",
                 item.id,
                 other
             );
@@ -633,7 +891,16 @@ pub async fn resume_after_restart(app: AppHandle) {
     resume_from_ledger_or_legacy(app, true).await;
 }
 
+fn resume_recovery_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
+    // Process-level single-flight: concurrent recovery triggers (egress unpark,
+    // delayed network resume, startup) must never resume the same turn twice or
+    // emit duplicate Outbox/Goal replies.
+    let _single_flight = resume_recovery_lock().lock().await;
     let sidecars = app
         .state::<crate::sidecar::ManagedSidecarManager>()
         .inner()
@@ -676,9 +943,18 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
 
     for item in active_items {
         let action = crate::work_ledger::decide_resume_action(&item, &committed_turns);
-        let continuation_id = uuid::Uuid::new_v4().to_string();
+        let continuation_id = crate::work_ledger::WorkLedger::recovery_continuation_id();
         match action {
             crate::work_ledger::ResumeAction::SkipSettled => continue,
+            crate::work_ledger::ResumeAction::WaitForUser => {
+                // Preserve the session waiting on a permission/question answer;
+                // never inject a model continuation turn on restart.
+                ulog_info!(
+                    "[network-resume] keeping {} in WaitingForUser state",
+                    item.id
+                );
+                continue;
+            }
             crate::work_ledger::ResumeAction::DeliverOutboxOnly => {
                 // Result already committed — never re-run the model. Perform real
                 // Outbox redelivery and only settle when delivery is confirmed or
@@ -704,7 +980,18 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
             }
             crate::work_ledger::ResumeAction::ResumeGoal => {
                 if let crate::work_ledger::WorkItemKind::GoalRun { goal_id, .. } = &item.item {
-                    let _ = ledger.begin_resume(&item.id, continuation_id, now_ms);
+                    match ledger.claim_resume(&item.id, continuation_id, now_ms) {
+                        Ok(Some(_)) => {}
+                        Ok(None) => continue,
+                        Err(error) => {
+                            ulog_warn!(
+                                "[network-resume] goal claim failed for {}: {}",
+                                item.id,
+                                error
+                            );
+                            continue;
+                        }
+                    }
                     match goals.resume_goal(goal_id).await {
                         Ok(_) => {
                             ulog_info!("[network-resume] goal {} resumed", goal_id);
@@ -712,6 +999,10 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                                 .mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
                         }
                         Err(error) => {
+                            let _ = ledger.release_resume_claim(
+                                &item.id,
+                                chrono::Utc::now().timestamp_millis(),
+                            );
                             ulog_warn!("[network-resume] goal {} not resumed: {}", goal_id, error);
                         }
                     }
@@ -724,7 +1015,18 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                     ..
                 } = &item.item
                 {
-                    let _ = ledger.begin_resume(&item.id, continuation_id, now_ms);
+                    match ledger.claim_resume(&item.id, continuation_id, now_ms) {
+                        Ok(Some(_)) => {}
+                        Ok(None) => continue,
+                        Err(error) => {
+                            ulog_warn!(
+                                "[network-resume] task claim failed for {}: {}",
+                                item.id,
+                                error
+                            );
+                            continue;
+                        }
+                    }
                     match scheduler.replay_egress_firing(task_id, replay_mode).await {
                         Ok(executed) => {
                             ulog_info!(
@@ -737,6 +1039,10 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                                 .mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
                         }
                         Err(error) => {
+                            let _ = ledger.release_resume_claim(
+                                &item.id,
+                                chrono::Utc::now().timestamp_millis(),
+                            );
                             ulog_warn!(
                                 "[network-resume] task {} not run again: {}",
                                 task_id,
@@ -746,46 +1052,62 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                     }
                 }
             }
-            crate::work_ledger::ResumeAction::ResumeModel => {
-                let target = match &item.item {
-                    crate::work_ledger::WorkItemKind::DesktopTurn {
-                        session_id,
-                        workspace,
-                        ..
-                    }
-                    | crate::work_ledger::WorkItemKind::SessionInbox {
-                        session_id,
-                        workspace,
-                        ..
-                    } => Some((session_id.clone(), workspace.clone())),
-                    _ => None,
-                };
-                if let Some((session_id, workspace)) = target {
-                    let _ = ledger.begin_resume(&item.id, continuation_id, now_ms);
-                    resumed_session_ids.push(session_id.clone());
-                    let outcome = crate::inbox::deliver::deliver_existing_session_with_resume(
-                        &app,
-                        &sidecars,
-                        resume_event_message(&session_id),
-                        Some(PathBuf::from(&workspace)),
-                    )
-                    .await;
-                    ulog_info!(
-                        "[network-resume] session {} continue: {:?}",
-                        session_id,
-                        outcome
+            crate::work_ledger::ResumeAction::ResumeModel
+            | crate::work_ledger::ResumeAction::ResumeQueuedMessage => {
+                let Some((msg, workspace)) = recovery_message_for_item(&item) else {
+                    ulog_warn!(
+                        "[network-resume] no recoverable payload for {}, retaining",
+                        item.id
                     );
-                    if matches!(
-                        outcome,
-                        crate::inbox::deliver::DeliverOutcome::Delivered { .. }
-                            | crate::inbox::deliver::DeliverOutcome::SessionNotFound
-                    ) {
-                        let _ =
-                            ledger.mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
-                    }
+                    continue;
+                };
+                if let Some(session_id) = recovery_item_session_id(&item) {
+                    resumed_session_ids.push(session_id.to_string());
                 }
+                let app_ref = &app;
+                let sidecars_ref = &sidecars;
+                let is_queued = matches!(
+                    action,
+                    crate::work_ledger::ResumeAction::ResumeQueuedMessage
+                );
+                let delivered = deliver_claimed_recovery_message(
+                    ledger,
+                    &item,
+                    continuation_id,
+                    msg,
+                    workspace,
+                    now_ms,
+                    |msg, ws| async move {
+                        crate::inbox::deliver::deliver_existing_session_with_resume(
+                            app_ref,
+                            sidecars_ref,
+                            msg,
+                            ws,
+                        )
+                        .await
+                    },
+                )
+                .await;
+                ulog_info!(
+                    "[network-resume] {} {} recovery delivered={}",
+                    if is_queued { "queued message" } else { "session" },
+                    item.id,
+                    delivered
+                );
             }
             crate::work_ledger::ResumeAction::NotifyChannelOnly => {
+                match ledger.claim_resume(&item.id, continuation_id, now_ms) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => continue,
+                    Err(error) => {
+                        ulog_warn!(
+                            "[network-resume] channel notify claim failed for {}: {}",
+                            item.id,
+                            error
+                        );
+                        continue;
+                    }
+                }
                 if let crate::work_ledger::WorkItemKind::DesktopTurn {
                     session_id,
                     workspace,
@@ -1170,5 +1492,226 @@ mod tests {
             crate::work_ledger::decide_resume_action(&item, &BTreeSet::new()),
             crate::work_ledger::ResumeAction::ResumeModel
         );
+    }
+
+    #[test]
+    fn delayed_resume_requires_allowed_egress_and_successful_connectivity_probe() {
+        use crate::egress_restriction::CheckState;
+        assert!(desktop_resume_can_inject(CheckState::Matched, true));
+        assert!(desktop_resume_can_inject(CheckState::Disabled, true));
+        assert!(!desktop_resume_can_inject(CheckState::Matched, false));
+        assert!(!desktop_resume_can_inject(CheckState::Disabled, false));
+        assert!(!desktop_resume_can_inject(CheckState::Checking, true));
+        assert!(!desktop_resume_can_inject(CheckState::Suspect, true));
+        assert!(!desktop_resume_can_inject(CheckState::Mismatch, true));
+        assert!(!desktop_resume_can_inject(CheckState::Unavailable, true));
+    }
+
+    #[tokio::test]
+    async fn hard_crash_before_inbox_ack_redelivers_original_inbox_payload() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger_dir = dir.path().join("ledger");
+        let original = crate::inbox::types::PendingInboxMessage::new_request(
+            "worker-9".to_string(),
+            "Worker 9".to_string(),
+            "boss-1".to_string(),
+            "please generate the report".to_string(),
+            true,
+        );
+        let original_json = serde_json::to_string(&original).unwrap();
+        {
+            let ledger = crate::work_ledger::WorkLedger::open(ledger_dir.clone()).unwrap();
+            ledger
+                .record_item(crate::work_ledger::WorkLedgerItem {
+                    id: format!("inbox:{}", original.message_id),
+                    origin: crate::work_ledger::WorkOrigin::SessionInbox,
+                    item: crate::work_ledger::WorkItemKind::SessionInbox {
+                        session_id: "boss-1".to_string(),
+                        workspace: "/ws".to_string(),
+                        event_id: original.message_id.clone(),
+                        turn_id: None,
+                        payload_json: Some(original_json),
+                    },
+                    state: crate::work_ledger::WorkItemState::Received,
+                    created_at_ms: 1_000,
+                    updated_at_ms: 1_000,
+                })
+                .unwrap();
+            // Simulate hard crash before dispatch/ACK: drop without settling.
+        }
+        let reopened = crate::work_ledger::WorkLedger::open(ledger_dir).unwrap();
+        let item = reopened
+            .get(&format!("inbox:{}", original.message_id))
+            .unwrap();
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&item, &BTreeSet::new()),
+            crate::work_ledger::ResumeAction::ResumeModel
+        );
+        let (recovered, ws) = recovery_message_for_item(&item).expect("must rebuild original");
+        assert_eq!(recovered.message_id, original.message_id);
+        assert_eq!(recovered.to_session_id, "boss-1");
+        assert_eq!(recovered.text, "please generate the report");
+        assert_eq!(recovered.from_session_id.as_deref(), Some("worker-9"));
+        assert_eq!(ws, Some(PathBuf::from("/ws")));
+
+        let delivered = deliver_claimed_recovery_message(
+            &reopened,
+            &item,
+            crate::work_ledger::WorkLedger::recovery_continuation_id(),
+            recovered,
+            ws,
+            2_000,
+            |msg, _ws| async move {
+                assert_eq!(msg.message_id, original.message_id);
+                assert_eq!(msg.text, "please generate the report");
+                crate::inbox::deliver::DeliverOutcome::Delivered {
+                    message_id: msg.message_id,
+                }
+            },
+        )
+        .await;
+        assert!(delivered);
+        assert!(reopened
+            .get(&format!("inbox:{}", original.message_id))
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn hard_crash_after_queued_accept_redelivers_original_queued_payload() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger_dir = dir.path().join("ledger");
+        {
+            let ledger = crate::work_ledger::WorkLedger::open(ledger_dir.clone()).unwrap();
+            ledger
+                .reconcile_queued_messages(
+                    "sess-q",
+                    "/ws-q",
+                    &[crate::work_ledger::QueuedMessageSnapshot {
+                        queue_id: "q-42".into(),
+                        runtime_queue: "builtin".into(),
+                        preview: "second queued question".into(),
+                        payload_json: Some(
+                            serde_json::json!({"text": "second queued question"}).to_string(),
+                        ),
+                    }],
+                    1_000,
+                )
+                .unwrap();
+        }
+        let reopened = crate::work_ledger::WorkLedger::open(ledger_dir).unwrap();
+        let item = reopened.get("queue:sess-q:q-42").unwrap();
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&item, &BTreeSet::new()),
+            crate::work_ledger::ResumeAction::ResumeQueuedMessage
+        );
+        let (recovered, ws) = recovery_message_for_item(&item).expect("queued payload");
+        assert_eq!(recovered.text, "second queued question");
+        assert_eq!(recovered.to_session_id, "sess-q");
+        assert_eq!(
+            recovered.session_event.as_ref().and_then(|v| v["type"].as_str()),
+            Some("queued.message")
+        );
+        assert_eq!(ws, Some(PathBuf::from("/ws-q")));
+
+        let delivered = deliver_claimed_recovery_message(
+            &reopened,
+            &item,
+            crate::work_ledger::WorkLedger::recovery_continuation_id(),
+            recovered,
+            ws,
+            2_000,
+            |msg, _ws| async move {
+                assert_eq!(msg.text, "second queued question");
+                crate::inbox::deliver::DeliverOutcome::Delivered {
+                    message_id: msg.message_id,
+                }
+            },
+        )
+        .await;
+        assert!(delivered);
+        assert!(reopened.get("queue:sess-q:q-42").is_none());
+    }
+
+    #[test]
+    fn concurrent_outbox_recovery_claims_send_only_once_and_carry_idempotency_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = std::sync::Arc::new(
+            crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap(),
+        );
+        let outbox = crate::work_ledger::WorkLedgerItem {
+            id: "outbox:req-9:rep-2".into(),
+            origin: crate::work_ledger::WorkOrigin::SessionInbox,
+            item: crate::work_ledger::WorkItemKind::InboxOutbox {
+                from_session_id: "w".into(),
+                to_session_id: "c".into(),
+                original_message_id: "req-9".into(),
+                turn_id: Some("turn-9".into()),
+                reply_text: Some("done".into()),
+                from_label: Some("Worker".into()),
+                workspace: Some("/ws".into()),
+                session_event_json: None,
+            },
+            state: crate::work_ledger::WorkItemState::ResultCommitted {
+                turn_id: Some("turn-9".into()),
+            },
+            created_at_ms: 1_000,
+            updated_at_ms: 1_000,
+        };
+        ledger.record_item(outbox.clone()).unwrap();
+        let (first, _) = build_outbox_reply_message(&outbox).unwrap();
+        let (second, _) = build_outbox_reply_message(&outbox).unwrap();
+        assert_eq!(first.message_id, second.message_id);
+        assert_eq!(
+            first.message_id,
+            stable_outbox_message_id("outbox:req-9:rep-2")
+        );
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let sent_total = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let ledger = ledger.clone();
+            let item = outbox.clone();
+            let barrier = barrier.clone();
+            let sent_total = sent_total.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async move {
+                    deliver_outbox_with_sender(
+                        &ledger,
+                        &item,
+                        crate::work_ledger::WorkLedger::recovery_continuation_id(),
+                        2_000,
+                        |msg, _ws| {
+                            let sent_total = sent_total.clone();
+                            async move {
+                                sent_total.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                assert_eq!(
+                                    msg.message_id,
+                                    stable_outbox_message_id("outbox:req-9:rep-2")
+                                );
+                                crate::inbox::deliver::DeliverOutcome::Delivered {
+                                    message_id: msg.message_id,
+                                }
+                            }
+                        },
+                    )
+                    .await
+                })
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(
+            sent_total.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "concurrent recovery must send the Outbox reply exactly once"
+        );
+        assert!(ledger.get("outbox:req-9:rep-2").is_none());
     }
 }

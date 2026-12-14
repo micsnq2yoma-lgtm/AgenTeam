@@ -36,7 +36,7 @@ pub fn restarting() -> bool {
 }
 
 pub fn is_verifying() -> bool {
-    !is_business_parked() && egress_restriction::cmd_get_egress_restriction().is_suspect()
+    !is_business_parked() && !egress_restriction::cmd_get_egress_restriction().is_allowed()
 }
 
 /// 0ms synchronous business-generation park. Increments generation, revokes new
@@ -114,17 +114,47 @@ pub fn guard_invoke(
         );
         if !always_allowed {
             let status = egress_restriction::cmd_get_egress_restriction();
-            if is_business_parked() || status.must_lock() {
-                invoke.resolver.reject("egress_restriction_locked");
-                return true;
-            }
-            if status.is_suspect() {
-                invoke.resolver.reject("egress_restriction_verifying");
+            if let Some(reason) = invoke_gate_rejection(is_business_parked(), &status) {
+                invoke.resolver.reject(reason);
                 return true;
             }
         }
         handler(invoke)
     }
+}
+
+/// Fail-closed admission for every non-whitelisted IPC command. `Checking`
+/// (policy swap in progress) is neither parked nor `must_lock()`, but it is
+/// also not verified as allowed, so it must reject as verifying.
+fn invoke_gate_rejection(
+    parked: bool,
+    status: &EgressRestrictionStatus,
+) -> Option<&'static str> {
+    if parked || status.must_lock() {
+        return Some("egress_restriction_locked");
+    }
+    if !status.is_allowed() {
+        return Some("egress_restriction_verifying");
+    }
+    None
+}
+
+async fn stop_recording_with_retries<F, Fut>(mut stop: F) -> Result<u32, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let mut last_error = None;
+    for attempt in 1..=3 {
+        match stop().await {
+            Ok(()) => return Ok(attempt),
+            Err(error) => last_error = Some(error),
+        }
+        if attempt < 3 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+    Err(last_error.unwrap_or_else(|| "recording stop failed".to_string()))
 }
 
 /// Return IDs of actively running sessions that are not proven to be
@@ -184,6 +214,37 @@ fn app_unisolated_active_session_ids(app: &tauri::AppHandle) -> Vec<String> {
 async fn park_business_work(app: &tauri::AppHandle, generation: u64, reason: &str) {
     let scheduler = crate::task_scheduler::get_task_scheduler();
     scheduler.capture_egress_interruptions().await;
+
+    // Restore the legacy exit invariant: an active recording / cloud
+    // transcription must stop and finalize before egress is parked, otherwise
+    // its external connections would keep running under a locked egress.
+    let recording = app
+        .state::<crate::recording::ManagedRecordingManager>()
+        .inner()
+        .clone();
+    match stop_recording_with_retries(|| {
+        let recording = recording.clone();
+        async move { recording.stop_for_app_exit().await }
+    })
+    .await
+    {
+        Ok(attempts) => {
+            if attempts > 1 {
+                crate::ulog_info!(
+                    "[egress] recording stopped during park gen={} after {} attempt(s)",
+                    generation,
+                    attempts
+                );
+            }
+        }
+        Err(error) => {
+            crate::ulog_error!(
+                "[egress] recording finalization failed during park gen={}: {}",
+                generation,
+                error
+            );
+        }
+    }
 
     let sidecars = app
         .state::<crate::sidecar::ManagedSidecarManager>()
@@ -290,6 +351,11 @@ pub fn monitor(
                     let gen = park_business("egress_locked_or_epoch_changed");
                     parked_gen = Some(gen);
                     park_business_work(&app, gen, "egress-locked").await;
+                    // Re-evaluate immediately on the next loop iteration: a
+                    // park triggered only by a lock/policy epoch change while
+                    // the new state is already allowed must not stay parked
+                    // waiting for another watch notification.
+                    continue;
                 }
                 EgressTransition::Unpark => {
                     if let Some(gen) = parked_gen.take() {
@@ -392,6 +458,85 @@ mod tests {
         assert_eq!(unpark_count, 9);
         // Verify permanent AppExit was never polluted: creation gate is open again.
         assert!(!crate::sidecar::is_update_shutdown_in_progress());
+    }
+
+    #[test]
+    fn checking_and_unverified_egress_states_fail_closed_for_non_whitelisted_ipc() {
+        for state in [
+            CheckState::Checking,
+            CheckState::Suspect,
+            CheckState::Mismatch,
+            CheckState::Unavailable,
+        ] {
+            let status = status_with(state, 0, 0, 1);
+            assert_eq!(
+                invoke_gate_rejection(false, &status),
+                Some(if matches!(state, CheckState::Mismatch | CheckState::Unavailable) {
+                    "egress_restriction_locked"
+                } else {
+                    "egress_restriction_verifying"
+                }),
+                "state {:?} must fail closed",
+                state
+            );
+        }
+        assert_eq!(
+            invoke_gate_rejection(false, &status_with(CheckState::Matched, 0, 0, 1)),
+            None
+        );
+        assert_eq!(
+            invoke_gate_rejection(false, &status_with(CheckState::Disabled, 0, 0, 1)),
+            None
+        );
+        assert_eq!(
+            invoke_gate_rejection(true, &status_with(CheckState::Matched, 0, 0, 1)),
+            Some("egress_restriction_locked")
+        );
+    }
+
+    #[test]
+    fn epoch_change_park_with_already_allowed_state_unparks_without_new_notification() {
+        let last_allowed = status_with(CheckState::Matched, 0, 0, 1);
+        let new_allowed_epoch = status_with(CheckState::Matched, 1, 1, 2);
+        // Policy/lock epoch change parks even though the new state is allowed.
+        assert_eq!(
+            decide_transition(false, &last_allowed, &new_allowed_epoch),
+            EgressTransition::Park
+        );
+        // The monitor `continue`s after parking, so the very next iteration
+        // evaluates the same status with parked=true and must immediately unpark.
+        assert_eq!(
+            decide_transition(true, &last_allowed, &new_allowed_epoch),
+            EgressTransition::Unpark
+        );
+    }
+
+    #[tokio::test]
+    async fn park_recording_stop_retries_transient_finalization_failures() {
+        let attempts = std::sync::atomic::AtomicU32::new(0);
+        let result = stop_recording_with_retries(|| async {
+            let n = attempts.fetch_add(1, Ordering::SeqCst) + 1;
+            if n < 3 {
+                Err("RECORDING_EXIT_FINALIZATION_INCOMPLETE".to_string())
+            } else {
+                Ok(())
+            }
+        })
+        .await;
+        assert_eq!(result, Ok(3));
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+        let failures = std::sync::atomic::AtomicU32::new(0);
+        let result = stop_recording_with_retries(|| async {
+            failures.fetch_add(1, Ordering::SeqCst);
+            Err::<(), String>("RECORDING_EXIT_FINALIZATION_INCOMPLETE".to_string())
+        })
+        .await;
+        assert_eq!(
+            result,
+            Err("RECORDING_EXIT_FINALIZATION_INCOMPLETE".to_string())
+        );
+        assert_eq!(failures.load(Ordering::SeqCst), 3);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { desktopContextOf } from '../../shared/agentMentions';
 import { stripLeadingSystemReminder } from "../../shared/systemReminder";
 import { findQueueLocation, moveQueueIndexToFront } from '../session-core/turn-queue';
-import type { QueueStatusImage, QueueStatusItem, TurnIdentity, TurnOwner } from '../session-core/turn-queue';
+import type { QueueStatusImage, QueueStatusItem, QueuedWorkSnapshot, TurnIdentity, TurnOwner } from '../session-core/turn-queue';
 import type {
   InFlightMetadata,
   MessageWire,
@@ -564,6 +564,32 @@ export function getQueueStatus(): QueueStatusItem[] {
     });
   }
 
+  return items;
+}
+
+export function getBuiltinQueuedWorkSnapshot(): QueuedWorkSnapshot[] {
+  const items: QueuedWorkSnapshot[] = [];
+  const seen = new Set<string>();
+  const append = (queueId: string, rawText: string): void => {
+    if (!queueId || seen.has(queueId) || !rawText) return;
+    seen.add(queueId);
+    items.push({
+      queueId,
+      runtimeQueue: 'builtin',
+      preview: stripLeadingSystemReminder(rawText).slice(0, 100),
+      payload: { text: rawText },
+    });
+  };
+  for (const item of messageQueue) {
+    if (item.surfacedUserMessageId) continue;
+    append(item.id, item.messageText);
+  }
+  for (const item of pendingMidTurnQueue) {
+    append(item.queueId, item.sourceItem.messageText);
+  }
+  for (const item of turnBoundaryQueue) {
+    append(item.queueId, item.messageText || item.sourceItem?.messageText || '');
+  }
   return items;
 }
 

@@ -104,6 +104,9 @@ import type {
   SessionEngine,
   ScheduledTurnPreparationResult,
 } from './types';
+import { getBuiltinQueuedWorkSnapshot } from '../agent-session';
+import { currentSessionActivityToken } from './activity-reporter';
+import { persistQueuedAdmissionOrRollback } from './queued-work-report';
 import { decideBuiltinInjectedTurnResult } from '../session-core/turn-result-policy';
 import type { DispatchGuard, TurnTerminalOutcome } from '../session-core/turn-queue';
 import { resolveManualInputResponseMode } from '../session-core/turn-queue';
@@ -403,6 +406,8 @@ export function createBuiltinSessionEngine(): SessionEngine {
 
     getExecutionTurnId() { return getBuiltinDispatchedTurnIdentity()?.queueId ?? null; },
 
+    getQueuedWorkSnapshot() { return getBuiltinQueuedWorkSnapshot(); },
+
     getActiveImBridgeTurnContext() {
       return getCurrentImBridgeTurnContext();
     },
@@ -462,6 +467,15 @@ export function createBuiltinSessionEngine(): SessionEngine {
       );
       if (result.error) {
         return { success: false, error: result.error, status: 429 };
+      }
+      if (!(await persistQueuedAdmissionOrRollback(
+        result.queued,
+        result.queueId,
+        getBuiltinQueuedWorkSnapshot,
+        currentSessionActivityToken(),
+        cancelQueueItem,
+      ))) {
+        return { success: false, error: 'Failed to persist queued message', status: 503 };
       }
       // Product Skill admission can reject after the HTTP queue receipt and
       // before a user row exists. Surface that rejection through the existing
@@ -531,6 +545,15 @@ export function createBuiltinSessionEngine(): SessionEngine {
       if (result.error) {
         return { success: false, error: result.error, status: 503 };
       }
+      if (!(await persistQueuedAdmissionOrRollback(
+        result.queued,
+        result.queueId,
+        getBuiltinQueuedWorkSnapshot,
+        currentSessionActivityToken(),
+        cancelQueueItem,
+      ))) {
+        return { success: false, error: 'Failed to persist queued message', status: 503 };
+      }
       return { success: true, queued: result.queued, dispatchAcceptance: result.dispatchAcceptance };
     },
 
@@ -541,7 +564,7 @@ export function createBuiltinSessionEngine(): SessionEngine {
     async enqueueInboxMessage(request) {
       const scenario = request.scenario ?? { type: 'desktop' as const };
       await setInteractionScenario(scenario);
-      return enqueueUserMessage(
+      const result = await enqueueUserMessage(
         request.text,
         request.images,
         undefined,
@@ -563,6 +586,16 @@ export function createBuiltinSessionEngine(): SessionEngine {
           channelDelivery: SESSION_BOUND_CHANNEL_DELIVERY,
         },
       );
+      if (!(await persistQueuedAdmissionOrRollback(
+        result.queued,
+        result.queueId,
+        getBuiltinQueuedWorkSnapshot,
+        currentSessionActivityToken(),
+        cancelQueueItem,
+      ))) {
+        return { queued: false, error: 'Failed to persist queued message' };
+      }
+      return result;
     },
 
     async prepareScheduledTurn(request): Promise<ScheduledTurnPreparationResult> {

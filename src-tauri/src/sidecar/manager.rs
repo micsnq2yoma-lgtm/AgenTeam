@@ -514,8 +514,10 @@ pub struct SidecarManager {
     /// recovery story (subscribers reconcile against `live_sidecar_set()`).
     pub(super) terminal_events: tokio::sync::broadcast::Sender<(String, u64)>,
     /// Detached external CLI process group IDs (`-cli_pgid` on POSIX) reported
-    /// by active SessionSidecars so egress retirement can SIGKILL them directly.
-    pub(super) external_cli_pgids: HashMap<String, std::collections::BTreeSet<i32>>,
+    /// by active SessionSidecars, each paired with the process start identity
+    /// captured at registration so egress retirement never kills a recycled PID.
+    pub(super) external_cli_pgids:
+        HashMap<String, std::collections::BTreeMap<i32, Option<String>>>,
 }
 
 impl SidecarManager {
@@ -554,10 +556,11 @@ impl SidecarManager {
         if pgid <= 0 {
             return;
         }
+        let identity = crate::process_cmd::detached_process_identity(pgid);
         self.external_cli_pgids
             .entry(session_id.to_string())
             .or_default()
-            .insert(pgid);
+            .insert(pgid, identity);
     }
 
     /// Remove a previously registered detached external CLI process group ID.
@@ -1278,7 +1281,20 @@ impl SidecarManager {
         let mut external_cli_pgids = Vec::new();
         for sid in session_ids {
             if let Some(pgids) = self.external_cli_pgids.remove(sid) {
-                external_cli_pgids.extend(pgids);
+                for (pgid, identity) in pgids {
+                    if crate::process_cmd::detached_process_identity_matches(
+                        pgid,
+                        identity.as_deref(),
+                    ) {
+                        external_cli_pgids.push(pgid);
+                    } else {
+                        ulog_warn!(
+                            "[sidecar] Skipping stale detached external CLI pgid {} for session {} during egress retirement",
+                            pgid,
+                            sid
+                        );
+                    }
+                }
             }
             let generation = self.sidecar_generations.get(sid).copied().unwrap_or(0);
             let mut removed = false;
@@ -1389,6 +1405,10 @@ impl SidecarManager {
             .external_cli_pgids
             .drain()
             .flat_map(|(_, pgids)| pgids)
+            .filter_map(|(pgid, identity)| {
+                crate::process_cmd::detached_process_identity_matches(pgid, identity.as_deref())
+                    .then_some(pgid)
+            })
             .collect();
         SidecarRetirement {
             sessions,

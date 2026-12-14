@@ -540,6 +540,10 @@ fn record_inbox_work_before_dispatch(
     match message.kind {
         InboxMessageKind::Request => {
             let id = format!("inbox:{}", message.message_id);
+            // Persist the complete original PendingInboxMessage payload so a
+            // crash before ACK can redeliver the exact request, never a
+            // synthetic network.resume event that loses the inbox request.
+            let payload_json = serde_json::to_string(message).ok();
             let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
                 id: id.clone(),
                 origin: crate::work_ledger::WorkOrigin::SessionInbox,
@@ -547,6 +551,8 @@ fn record_inbox_work_before_dispatch(
                     session_id: message.to_session_id.clone(),
                     workspace: workspace_str,
                     event_id: message.message_id.clone(),
+                    turn_id: None,
+                    payload_json,
                 },
                 state: crate::work_ledger::WorkItemState::Received,
                 created_at_ms: now_ms,

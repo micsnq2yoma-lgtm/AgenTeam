@@ -535,6 +535,62 @@ mod lifecycle_contract_tests {
         }
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn egress_retirement_skips_stale_pid_identity_and_kills_only_verified_live_child() {
+        use std::os::unix::process::CommandExt;
+        let mut manager = SidecarManager::new();
+        insert_test_sidecar(&mut manager, "live-cli", SidecarState::Healthy);
+        insert_test_sidecar(&mut manager, "reused-cli", SidecarState::Healthy);
+
+        let mut cmd = crate::process_cmd::new("/bin/sleep");
+        cmd.arg("30");
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = cmd.spawn().expect("spawn detached fixture");
+        let pgid = child.id() as i32;
+
+        // Register-before-park: live child identity is captured and killed.
+        manager.register_external_cli_pgid("live-cli", pgid);
+        let captured = manager
+            .external_cli_pgids
+            .get("live-cli")
+            .and_then(|pgids| pgids.get(&pgid))
+            .cloned()
+            .flatten();
+        assert!(captured.is_some(), "unix registration must capture process start identity");
+
+        // Simulated PID reuse: same pgid, different start identity must be skipped.
+        manager.register_external_cli_pgid("reused-cli", pgid);
+        manager
+            .external_cli_pgids
+            .get_mut("reused-cli")
+            .unwrap()
+            .insert(pgid, Some("stale-start-identity".to_string()));
+        let retirement =
+            manager.retire_active_sessions_for_egress(&["reused-cli".to_string()], "test-stale");
+        assert!(
+            retirement.external_cli_pgids.is_empty(),
+            "recycled PID with mismatched start identity must never be killed"
+        );
+        retirement.finish_for_egress();
+        assert_eq!(unsafe { libc::kill(pgid, 0) }, 0, "live fixture must survive stale skip");
+
+        // Valid registered live child is actually killed on egress retirement.
+        let live_retirement =
+            manager.retire_active_sessions_for_egress(&["live-cli".to_string()], "test-live");
+        assert_eq!(live_retirement.external_cli_pgids, vec![pgid]);
+        live_retirement.finish_for_egress();
+        let status = child.wait().expect("reap SIGKILLed fixture");
+        assert!(!status.success());
+    }
+
     #[test]
     fn last_owner_release_waits_without_holding_sidecar_manager() {
         let manager = Arc::new(Mutex::new(SidecarManager::new()));

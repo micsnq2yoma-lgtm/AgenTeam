@@ -1615,6 +1615,10 @@ pub struct TaskStore {
     /// process start. Ordinary reads must never reinterpret a live admission
     /// as a restart recovery.
     comments_needing_recovery: Arc<StdMutex<HashSet<String>>>,
+    /// Durable `(task_id, firing_id)` replay claims so egress replay cannot
+    /// execute twice across a crash/restart (ISS-021 P0-4).
+    egress_replay_claims: StdMutex<HashSet<(String, String)>>,
+    egress_replay_claims_path: PathBuf,
     #[cfg(test)]
     fail_next_acceptance_comment_persist: std::sync::atomic::AtomicBool,
 }
@@ -1625,6 +1629,9 @@ impl TaskStore {
     /// (post-recovery) map.
     pub fn new(data_dir: PathBuf) -> Self {
         let jsonl_path = data_dir.join("tasks.jsonl");
+        let egress_replay_claims_path = data_dir.join("egress-replay-claims.json");
+        let egress_replay_claims =
+            Self::load_egress_replay_claims(&egress_replay_claims_path);
         let task_artifacts_root = data_dir.join("tasks");
         if let Some(parent) = jsonl_path.parent() {
             let _ = fs::create_dir_all(parent);
@@ -1676,11 +1683,106 @@ impl TaskStore {
             comment_notification_index,
             comment_notification_index_rebuilt,
             comments_needing_recovery,
+            egress_replay_claims: StdMutex::new(egress_replay_claims),
+            egress_replay_claims_path,
             #[cfg(test)]
             fail_next_acceptance_comment_persist: std::sync::atomic::AtomicBool::new(false),
         };
         store.cleanup_orphaned_trigger_state();
         store
+    }
+
+    fn load_egress_replay_claims(path: &Path) -> HashSet<(String, String)> {
+        let Ok(raw) = fs::read_to_string(path) else {
+            return HashSet::new();
+        };
+        let Ok(rows) = serde_json::from_str::<Vec<Vec<String>>>(&raw) else {
+            ulog_warn!(
+                "[task] ignoring corrupt egress replay claims file: {}",
+                path.display()
+            );
+            return HashSet::new();
+        };
+        rows.into_iter()
+            .filter_map(|mut row| {
+                if row.len() < 2 {
+                    return None;
+                }
+                let firing_id = row.pop().unwrap_or_default();
+                let task_id = row.pop().unwrap_or_default();
+                (!task_id.is_empty() && !firing_id.is_empty())
+                    .then_some((task_id, firing_id))
+            })
+            .collect()
+    }
+
+    fn persist_egress_replay_claims(
+        path: &Path,
+        claims: &HashSet<(String, String)>,
+    ) -> Result<(), String> {
+        let mut rows: Vec<Vec<String>> = claims
+            .iter()
+            .map(|(task_id, firing_id)| vec![task_id.clone(), firing_id.clone()])
+            .collect();
+        rows.sort();
+        let content = serde_json::to_string(&rows)
+            .map_err(|error| format!("serialize egress replay claims: {error}"))?;
+        write_atomic_text(path, &content)
+            .map_err(|error| format!("persist egress replay claims: {error}"))
+    }
+
+    /// Atomically claim `(task_id, firing_id)` for replay, persisting before
+    /// the caller dispatches work. Returns `Ok(false)` if already claimed.
+    pub fn claim_egress_replay_once(
+        &self,
+        task_id: &str,
+        firing_id: &str,
+    ) -> Result<bool, String> {
+        if firing_id.is_empty() {
+            return Ok(true);
+        }
+        let mut claims = self
+            .egress_replay_claims
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let key = (task_id.to_string(), firing_id.to_string());
+        if claims.contains(&key) {
+            return Ok(false);
+        }
+        claims.insert(key.clone());
+        if let Err(error) =
+            Self::persist_egress_replay_claims(&self.egress_replay_claims_path, &claims)
+        {
+            claims.remove(&key);
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    /// Release a persisted replay claim after failed dispatch so a retry can run.
+    pub fn release_egress_replay_claim(
+        &self,
+        task_id: &str,
+        firing_id: &str,
+    ) -> Result<(), String> {
+        if firing_id.is_empty() {
+            return Ok(());
+        }
+        let mut claims = self
+            .egress_replay_claims
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let key = (task_id.to_string(), firing_id.to_string());
+        if !claims.remove(&key) {
+            return Ok(());
+        }
+        if let Err(error) =
+            Self::persist_egress_replay_claims(&self.egress_replay_claims_path, &claims)
+        {
+            claims.insert(key);
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn agent_comment_notification_source(&self) -> TaskCommentNotificationSource {

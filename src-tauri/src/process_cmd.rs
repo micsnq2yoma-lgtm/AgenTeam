@@ -385,6 +385,75 @@ fn unix_group_exists(pgid: i32) -> bool {
     std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
+/// Capture an OS-visible start identity for a detached process group leader.
+/// Stored at registration and re-checked before SIGKILL so a recycled PID/PGID
+/// owned by an unrelated process is never killed on egress park.
+#[cfg(unix)]
+pub(crate) fn detached_process_identity(pgid: i32) -> Option<String> {
+    if pgid <= 0 {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(identity) = linux_process_start_identity(pgid) {
+        return Some(identity);
+    }
+    ps_process_start_identity(pgid)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn detached_process_identity(_pgid: i32) -> Option<String> {
+    None
+}
+
+#[cfg(unix)]
+#[cfg(target_os = "linux")]
+fn linux_process_start_identity(pid: i32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let close = stat.rfind(')')?;
+    let fields: Vec<&str> = stat.get(close + 1..)?.split_whitespace().collect();
+    // Fields after `comm` begin at field 3 (state); field 22 is starttime.
+    fields
+        .get(19)
+        .map(|starttime| format!("linux:{starttime}"))
+}
+
+#[cfg(unix)]
+fn ps_process_start_identity(pid: i32) -> Option<String> {
+    let mut cmd = new("/bin/ps");
+    cmd.args(["-o", "lstart=", "-p", &pid.to_string()]);
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if token.is_empty() {
+        None
+    } else {
+        Some(format!("ps:{token}"))
+    }
+}
+
+/// Validate that `pgid` still belongs to the process observed at registration.
+/// A missing identity (process already gone/unobservable at register) or a
+/// changed start identity fails closed and skips killing by stale pgid.
+pub(crate) fn detached_process_identity_matches(
+    pgid: i32,
+    registered_identity: Option<&str>,
+) -> bool {
+    #[cfg(unix)]
+    {
+        let Some(expected) = registered_identity else {
+            return false;
+        };
+        detached_process_identity(pgid).as_deref() == Some(expected)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (pgid, registered_identity);
+        true
+    }
+}
+
 /// Immediately force-kill a detached Unix process group (e.g. an external CLI
 /// spawned with `detached: true` in its own `-cli_pgid`) with `SIGKILL`.
 ///

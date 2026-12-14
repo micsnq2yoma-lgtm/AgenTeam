@@ -86,6 +86,14 @@ export function buildSessionEventPrompt(msg: PendingInboxMessage): string {
     }
     return buildNetworkResumeReminder();
   }
+  if (msg.sessionEvent?.type === 'queued.message') {
+    if (msg.kind !== 'request' || msg.replyBack || msg.networkReturn
+      || msg.toSessionId !== msg.sessionEvent.targetSessionId
+      || msg.messageId !== msg.sessionEvent.eventId) {
+      throw new Error('Invalid queued message transport identity');
+    }
+    return msg.text;
+  }
   if (msg.sessionEvent) {
     return renderSessionEventPrompt(msg.sessionEvent);
   }
@@ -202,7 +210,12 @@ function prepareDrainMessage(msg: PendingInboxMessage): PreparedDrainMessage {
   return {
     prompt,
     meta,
-    injectOptions: { allowLazySessionMaterialization, channelHandoff, taskNotification },
+    injectOptions: {
+      allowLazySessionMaterialization,
+      channelHandoff,
+      taskNotification,
+      queueId: msg.messageId,
+    },
   };
 }
 

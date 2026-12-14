@@ -8180,6 +8180,7 @@ export function getCurrentTurnIdentity(): TurnIdentity | null {
 }
 
 export { getCurrentTurnOrigin } from './builtin-session/turn';
+export { getBuiltinQueuedWorkSnapshot } from './builtin-session/queue';
 
 /**
  * Turn ownership that has crossed the last cancellable boundary.

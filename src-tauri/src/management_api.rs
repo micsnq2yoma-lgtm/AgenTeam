@@ -137,6 +137,25 @@ struct QueuedMessageReport {
     runtime_queue: String,
     #[serde(default)]
     preview: String,
+    #[serde(default)]
+    payload: Option<serde_json::Value>,
+}
+
+fn queued_reports_to_snapshots(
+    reports: &[QueuedMessageReport],
+) -> Vec<crate::work_ledger::QueuedMessageSnapshot> {
+    reports
+        .iter()
+        .map(|q| crate::work_ledger::QueuedMessageSnapshot {
+            queue_id: q.queue_id.clone(),
+            runtime_queue: q.runtime_queue.clone(),
+            preview: q.preview.clone(),
+            payload_json: q
+                .payload
+                .as_ref()
+                .and_then(|value| serde_json::to_string(value).ok()),
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -148,6 +167,12 @@ struct SessionActivityRequest {
     #[serde(default, rename = "turnId")]
     turn_id: Option<String>,
     #[serde(default, rename = "queuedMessages")]
+    queued_messages: Option<Vec<QueuedMessageReport>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SessionQueuedWorkRequest {
     queued_messages: Vec<QueuedMessageReport>,
 }
 
@@ -168,6 +193,88 @@ fn work_origin_from_turn_origin(
         _ => crate::work_ledger::WorkOrigin::Desktop,
     }
 }
+
+pub(crate) fn apply_activity_report_to_ledger(
+    ledger: &crate::work_ledger::WorkLedger,
+    session_id: &str,
+    workspace: &str,
+    request: &SessionActivityRequest,
+    now_ms: i64,
+) {
+        let desktop_id = format!("session:{session_id}");
+        let queued_snapshot = request
+            .queued_messages
+            .as_deref()
+            .map(queued_reports_to_snapshots);
+        match request.activity {
+            crate::session_activity::ActivityReport::Running => {
+                let origin = work_origin_from_turn_origin(request.turn_origin);
+                let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
+                    id: desktop_id.clone(),
+                    origin,
+                    item: crate::work_ledger::WorkItemKind::DesktopTurn {
+                        session_id: session_id.to_string(),
+                        workspace: workspace.to_string(),
+                        turn_id: request.turn_id.clone(),
+                    },
+                    state: crate::work_ledger::WorkItemState::Running,
+                    created_at_ms: now_ms,
+                    updated_at_ms: now_ms,
+                });
+                if let Some(turn_id) = request.turn_id.as_deref() {
+                    if matches!(request.turn_origin, Some(crate::session_activity::TurnOriginKind::SessionInbox)) {
+                        let _ = ledger.bind_session_inbox_to_turn(&session_id, turn_id, now_ms);
+                    }
+                }
+            }
+            crate::session_activity::ActivityReport::WaitingForUser => {
+                let origin = work_origin_from_turn_origin(request.turn_origin);
+                let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
+                    id: desktop_id.clone(),
+                    origin,
+                    item: crate::work_ledger::WorkItemKind::DesktopTurn {
+                        session_id: session_id.to_string(),
+                        workspace: workspace.to_string(),
+                        turn_id: request.turn_id.clone(),
+                    },
+                    state: crate::work_ledger::WorkItemState::WaitingForUser,
+                    created_at_ms: now_ms,
+                    updated_at_ms: now_ms,
+                });
+                if let Some(turn_id) = request.turn_id.as_deref() {
+                    let _ = ledger.bind_session_inbox_to_turn(&session_id, turn_id, now_ms);
+                    ledger.mark_bound_inbox_waiting_for_user(&session_id, turn_id, now_ms);
+                }
+            }
+            crate::session_activity::ActivityReport::Complete
+            | crate::session_activity::ActivityReport::Stopped => {
+                if let Some(turn_id) = request.turn_id.as_deref() {
+                    let _ = ledger.mark_result_committed(
+                        &desktop_id,
+                        Some(turn_id.to_string()),
+                        now_ms,
+                    );
+                }
+                let _ = ledger.mark_settled(&desktop_id, now_ms);
+                if let Some(turn_id) = request.turn_id.as_deref() {
+                    let _ = ledger.settle_inbox_for_turn(&session_id, turn_id, true, now_ms);
+                }
+            }
+            crate::session_activity::ActivityReport::Error => {
+                ledger.settle_session_error_turn(
+                    &session_id,
+                    request.turn_id.as_deref(),
+                    now_ms,
+                );
+            }
+            crate::session_activity::ActivityReport::Idle => {
+                ledger.settle_session_idle(&session_id, now_ms);
+            }
+        }
+        if let Some(snapshot) = queued_snapshot.as_deref() {
+            let _ = ledger.reconcile_queued_messages(&session_id, &workspace, snapshot, now_ms);
+        }
+    }
 
 async fn session_activity_handler(
     headers: HeaderMap,
@@ -201,51 +308,48 @@ async fn session_activity_handler(
 
     if let Some(ledger) = crate::work_ledger::global_work_ledger() {
         let now_ms = chrono::Utc::now().timestamp_millis();
-        let desktop_id = format!("session:{session_id}");
-        match request.activity {
-            crate::session_activity::ActivityReport::Running
-            | crate::session_activity::ActivityReport::WaitingForUser => {
-                let origin = work_origin_from_turn_origin(request.turn_origin);
-                let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
-                    id: desktop_id,
-                    origin,
-                    item: crate::work_ledger::WorkItemKind::DesktopTurn {
-                        session_id: session_id.clone(),
-                        workspace: workspace.clone(),
-                        turn_id: request.turn_id.clone(),
-                    },
-                    state: crate::work_ledger::WorkItemState::Running,
-                    created_at_ms: now_ms,
-                    updated_at_ms: now_ms,
-                });
-                for q in &request.queued_messages {
-                    let _ = ledger.record_item(crate::work_ledger::WorkLedgerItem {
-                        id: format!("queue:{}:{}", session_id, q.queue_id),
-                        origin,
-                        item: crate::work_ledger::WorkItemKind::QueuedMessage {
-                            session_id: session_id.clone(),
-                            queue_id: q.queue_id.clone(),
-                            runtime_queue: q.runtime_queue.clone(),
-                            preview: q.preview.clone(),
-                        },
-                        state: crate::work_ledger::WorkItemState::Queued,
-                        created_at_ms: now_ms,
-                        updated_at_ms: now_ms,
-                    });
-                }
-            }
-            crate::session_activity::ActivityReport::Complete
-            | crate::session_activity::ActivityReport::Stopped => {
-                let _ = ledger.mark_result_committed(&desktop_id, request.turn_id.clone(), now_ms);
-                let _ = ledger.mark_settled(&desktop_id, now_ms);
-                let _ = ledger.settle_dispatched_inbox_for_session(&session_id, now_ms);
-            }
-            crate::session_activity::ActivityReport::Error
-            | crate::session_activity::ActivityReport::Idle => {}
+        apply_activity_report_to_ledger(
+            ledger,
+            &session_id,
+            &workspace,
+            &request,
+            now_ms,
+        );
+    }
+    (StatusCode::OK, Json(serde_json::json!({"ok": true})))
+}
+
+/// Authoritative queued-message snapshot from a Node runtime queue. Written
+/// and fsync'd to the durable ledger before the runtime confirms acceptance.
+async fn session_queued_work_handler(
+    headers: HeaderMap,
+    Json(request): Json<SessionQueuedWorkRequest>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let (Some(session_id), Some(ledger)) =
+        (usage_reporter_session(&headers), crate::work_ledger::global_work_ledger())
+    else {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"ok": false})));
+    };
+    let workspace = get_sidecar_state()
+        .and_then(|manager| manager.lock().ok())
+        .and_then(|manager| manager.session_owners_and_workspace(&session_id))
+        .map(|(_, ws)| ws.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let snapshot = queued_reports_to_snapshots(&request.queued_messages);
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    match ledger.reconcile_queued_messages(&session_id, &workspace, &snapshot, now_ms) {
+        Ok(changed) => (
+            StatusCode::OK,
+            Json(serde_json::json!({"ok": true, "changed": changed})),
+        ),
+        Err(error) => {
+            crate::ulog_warn!("[work-ledger] queued snapshot write failed: {}", error);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"ok": false})),
+            )
         }
     }
-
-    (StatusCode::OK, Json(serde_json::json!({"ok": true})))
 }
 
 #[derive(Deserialize)]
@@ -271,7 +375,26 @@ async fn session_runtime_process_handler(
     };
     if let Ok(mut guard) = manager.lock() {
         match request.action.as_str() {
-            "register" => guard.register_external_cli_pgid(&session_id, pgid),
+            "register" => {
+                // Serialize with egress retirement under the manager lock:
+                // if park already set BUSINESS_PARKED (or egress is not
+                // verified allowed), refuse late registration so the Node
+                // spawner fails closed and terminates the late child instead
+                // of leaking it outside the parked generation.
+                if crate::egress_shell::is_business_parked()
+                    || !crate::egress_restriction::cmd_get_egress_restriction().is_allowed()
+                {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(serde_json::json!({
+                            "ok": false,
+                            "code": "egress_restricted",
+                            "error": "egress_restriction_locked",
+                        })),
+                    );
+                }
+                guard.register_external_cli_pgid(&session_id, pgid);
+            }
             "unregister" => guard.unregister_external_cli_pgid(&session_id, pgid),
             _ => {
                 return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"ok": false})));
@@ -671,6 +794,10 @@ fn build_management_router() -> Router {
         // Session Event watch registration (PRD 0.2.37)
         .route("/api/session/watch", post(session_watch_handler))
         .route("/api/session/activity", post(session_activity_handler))
+        .route(
+            "/api/session/queued-messages",
+            post(session_queued_work_handler),
+        )
         .route(
             "/api/session/runtime-process",
             post(session_runtime_process_handler),
@@ -7088,7 +7215,7 @@ mod session_activity_tests {
                 activity: crate::session_activity::ActivityReport::Running,
                 turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
                 turn_id: None,
-                queued_messages: Vec::new(),
+                queued_messages: None,
             }),
         ).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -7116,6 +7243,150 @@ mod session_activity_tests {
         assert_eq!(
             group.turn_origin,
             Some(crate::session_activity::TurnOriginKind::ImGroup)
+        );
+
+        let queued: SessionActivityRequest = serde_json::from_value(serde_json::json!({
+            "activity": "running",
+            "turnOrigin": "desktop",
+            "turnId": "turn-1",
+            "queuedMessages": [{
+                "queueId": "q-1",
+                "runtimeQueue": "builtin",
+                "preview": "hello",
+                "payload": {"text": "hello"}
+            }]
+        }))
+        .unwrap();
+        assert_eq!(queued.turn_id.as_deref(), Some("turn-1"));
+        let snaps = queued_reports_to_snapshots(queued.queued_messages.as_deref().unwrap());
+        assert_eq!(snaps[0].payload_json.as_deref(), Some("{\"text\":\"hello\"}"));
+    }
+
+    #[test]
+    fn production_activity_report_chain_binds_turn_and_v2_transcript_skips_model_rerun() {
+        use sha2::{Digest, Sha256};
+        let dir = tempfile::tempdir().unwrap();
+        let ledger_dir = dir.path().join("ledger");
+        let data_dir = dir.path().join("data");
+        let v2_dir = data_dir.join("sessions-v2");
+        std::fs::create_dir_all(&v2_dir).unwrap();
+        let session_id = "sess-prod-chain";
+        let turn_id = "turn-prod-1";
+        let ledger = crate::work_ledger::WorkLedger::open(ledger_dir.clone()).unwrap();
+        let running = SessionActivityRequest {
+            activity: crate::session_activity::ActivityReport::Running,
+            turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
+            turn_id: Some(turn_id.to_string()),
+            queued_messages: Some(vec![QueuedMessageReport {
+                queue_id: "q-prod-1".to_string(),
+                runtime_queue: "builtin".to_string(),
+                preview: "queued follow-up".to_string(),
+                payload: Some(serde_json::json!({"text": "queued follow-up"})),
+            }]),
+        };
+        apply_activity_report_to_ledger(&ledger, session_id, "/ws/prod", &running, 1_000);
+        let active = ledger.get(&format!("session:{session_id}")).unwrap();
+        assert_eq!(active.turn_id(), Some(turn_id));
+        let queued_item = ledger.get("queue:sess-prod-chain:q-prod-1").unwrap();
+        assert!(matches!(
+            &queued_item.item,
+            crate::work_ledger::WorkItemKind::QueuedMessage { queue_id, payload_json, .. }
+                if queue_id == "q-prod-1"
+                    && payload_json.as_deref() == Some("{\"text\":\"queued follow-up\"}")
+        ));
+        drop(ledger);
+
+        // Run finishes and writes complete V2 transcript; hard crash before
+        // terminal activity report reaches the ledger.
+        let header = serde_json::json!({
+            "kind": "session-transcript", "version": 2, "sessionId": session_id,
+            "generation": "gen-1", "baseRevision": 0, "baseline": false
+        });
+        let batch = serde_json::json!({
+            "id": "b-1", "mode": "delta", "fromRevision": 1, "revision": 2,
+            "operations": [{"kind": "turn-update", "turn": {
+                "id": turn_id, "rootUserMessageId": "u-1",
+                "startedAt": "2026-12-14T10:00:00Z", "status": "complete"
+            }}]
+        });
+        let batch_body = serde_json::to_string(&batch).unwrap();
+        let checksum = format!("{:x}", Sha256::digest(batch_body.as_bytes()));
+        std::fs::write(
+            v2_dir.join(format!("{session_id}.jsonl")),
+            format!(
+                "{}\n{{\"batch\":{},\"checksum\":\"{}\"}}\n",
+                serde_json::to_string(&header).unwrap(),
+                batch_body,
+                checksum
+            ),
+        )
+        .unwrap();
+
+        let reopened = crate::work_ledger::WorkLedger::open(ledger_dir).unwrap();
+        let item = reopened.get(&format!("session:{session_id}")).unwrap();
+        let committed = crate::network_resume::committed_turn_ids_for_session(&data_dir, session_id);
+        assert!(committed.contains(turn_id));
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&item, &committed),
+            crate::work_ledger::ResumeAction::DeliverOutboxOnly
+        );
+        let queued = reopened.get("queue:sess-prod-chain:q-prod-1").unwrap();
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&queued, &committed),
+            crate::work_ledger::ResumeAction::ResumeQueuedMessage
+        );
+    }
+
+    #[test]
+    fn waiting_for_user_is_preserved_and_error_idle_settle_ledger() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
+        let waiting = SessionActivityRequest {
+            activity: crate::session_activity::ActivityReport::WaitingForUser,
+            turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
+            turn_id: Some("turn-wait".to_string()),
+            queued_messages: None,
+        };
+        apply_activity_report_to_ledger(&ledger, "sess-wait", "/ws/w", &waiting, 1_000);
+        let item = ledger.get("session:sess-wait").unwrap();
+        assert_eq!(
+            item.state,
+            crate::work_ledger::WorkItemState::WaitingForUser
+        );
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&item, &serde_json::from_str::<std::collections::BTreeSet<String>>("[]").unwrap()),
+            crate::work_ledger::ResumeAction::WaitForUser
+        );
+
+        let error = SessionActivityRequest {
+            activity: crate::session_activity::ActivityReport::Error,
+            turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
+            turn_id: Some("turn-err".to_string()),
+            queued_messages: None,
+        };
+        apply_activity_report_to_ledger(&ledger, "sess-err", "/ws/e", &error, 2_000);
+        assert!(ledger.get("session:sess-err").is_none());
+
+        let running = SessionActivityRequest {
+            activity: crate::session_activity::ActivityReport::Running,
+            turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
+            turn_id: Some("turn-idle".to_string()),
+            queued_messages: None,
+        };
+        apply_activity_report_to_ledger(&ledger, "sess-idle", "/ws/i", &running, 3_000);
+        assert!(ledger.get("session:sess-idle").is_some());
+        let idle = SessionActivityRequest {
+            activity: crate::session_activity::ActivityReport::Idle,
+            turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
+            turn_id: None,
+            queued_messages: None,
+        };
+        apply_activity_report_to_ledger(&ledger, "sess-idle", "/ws/i", &idle, 4_000);
+        assert!(ledger.get("session:sess-idle").is_none());
+        // WaitingForUser item survives unrelated Error/Idle cleanup.
+        assert_eq!(
+            ledger.get("session:sess-wait").unwrap().state,
+            crate::work_ledger::WorkItemState::WaitingForUser
         );
     }
 

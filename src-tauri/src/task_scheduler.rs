@@ -35,6 +35,9 @@ pub struct TaskSchedulerController {
     /// Strict `(task_id, firing_id)` deduplication set for egress replay so the
     /// same interrupted firing can never execute twice (ISS-021 P0-4).
     replayed_egress_firings: tokio::sync::Mutex<std::collections::HashSet<(String, String)>>,
+    /// Optional store override used by tests and cancellation paths; production
+    /// resolves the process-global TaskStore.
+    task_store_override: Option<Arc<crate::task::TaskStore>>,
 }
 
 /// Outcome of parking interrupted tasks for egress restriction.
@@ -299,7 +302,14 @@ impl TaskSchedulerController {
             egress_parked: Arc::new(AtomicBool::new(false)),
             interrupted_by_egress: tokio::sync::Mutex::new(HashMap::new()),
             replayed_egress_firings: tokio::sync::Mutex::new(std::collections::HashSet::new()),
+            task_store_override: None,
         }
+    }
+
+    fn task_store(&self) -> Option<Arc<crate::task::TaskStore>> {
+        self.task_store_override
+            .clone()
+            .or_else(|| crate::task::get_task_store().cloned())
     }
 
     pub async fn initialize(&self, handle: AppHandle) {
@@ -610,8 +620,8 @@ impl TaskSchedulerController {
                 outcome.failures.push(error);
                 continue;
             }
-            if let Some(store) = crate::task::get_task_store() {
-                match settle_interrupted_firing(store, &id, &queue_id, scheduled_at, &control).await
+            if let Some(store) = self.task_store() {
+                match settle_interrupted_firing(store.as_ref(), &id, &queue_id, scheduled_at, &control).await
                 {
                     Ok(Some(how)) => {
                         if let Some(ledger) = crate::work_ledger::global_work_ledger() {
@@ -650,7 +660,7 @@ impl TaskSchedulerController {
             return;
         }
         self.egress_parked.store(false, Ordering::SeqCst);
-        let Some(store) = crate::task::get_task_store() else {
+        let Some(store) = self.task_store() else {
             return;
         };
         let tasks = store
@@ -675,13 +685,33 @@ impl TaskSchedulerController {
     }
 
     /// Strictly idempotent claim for replaying an egress-interrupted firing.
-    /// Returns `true` only on the first replay of `(task_id, firing_id)`.
-    pub async fn claim_egress_replay_once(&self, task_id: &str, firing_id: &str) -> bool {
+    /// Persists the claim to the TaskStore before returning `true` so a crash
+    /// after dispatch cannot replay the same firing twice on restart.
+    pub async fn claim_egress_replay_once(
+        &self,
+        task_id: &str,
+        firing_id: &str,
+    ) -> Result<bool, String> {
         if firing_id.is_empty() {
-            return true;
+            return Ok(true);
         }
         let mut replayed = self.replayed_egress_firings.lock().await;
-        replayed.insert((task_id.to_string(), firing_id.to_string()))
+        let key = (task_id.to_string(), firing_id.to_string());
+        if replayed.contains(&key) {
+            return Ok(false);
+        }
+        if let Some(store) = self.task_store() {
+            match store.claim_egress_replay_once(task_id, firing_id) {
+                Ok(true) => {}
+                Ok(false) => {
+                    replayed.insert(key);
+                    return Ok(false);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        replayed.insert(key);
+        Ok(true)
     }
 
     /// Release a claimed replay key when dispatch failed so a later retry can run.
@@ -691,6 +721,16 @@ impl TaskSchedulerController {
         }
         let mut replayed = self.replayed_egress_firings.lock().await;
         replayed.remove(&(task_id.to_string(), firing_id.to_string()));
+        if let Some(store) = self.task_store() {
+            if let Err(error) = store.release_egress_replay_claim(task_id, firing_id) {
+                ulog_warn!(
+                    "[task-scheduler] failed to release persisted egress replay claim task={} firing_id={}: {}",
+                    task_id,
+                    firing_id,
+                    error
+                );
+            }
+        }
     }
 
     /// Idempotently replay one egress-interrupted firing keyed by `(task_id, firing_id)`.
@@ -701,7 +741,13 @@ impl TaskSchedulerController {
         replay: &EgressReplay,
     ) -> Result<bool, String> {
         let firing_id = replay.firing_id();
-        if !self.claim_egress_replay_once(task_id, firing_id).await {
+        let claimed = self
+            .claim_egress_replay_once(task_id, firing_id)
+            .await
+            .map_err(|error| {
+                format!("failed to persist egress replay claim for task {task_id}: {error}")
+            })?;
+        if !claimed {
             ulog_info!(
                 "[task-scheduler] Skipping duplicate egress replay for task={} firing_id={}",
                 task_id,
@@ -782,7 +828,7 @@ impl TaskSchedulerController {
         if let Some(handle) = scheduler_handle {
             handle.abort();
         }
-        let task = match crate::task::get_task_store() {
+        let task = match self.task_store() {
             Some(store) => store.get(task_id).await,
             None => None,
         };
@@ -816,10 +862,10 @@ impl TaskSchedulerController {
                     }
                     stopped
                 }
-                // Draft/spec Detector tests deliberately have no TaskStore
-                // row, but they are registered in the same exact lifecycle
-                // map so App shutdown can cancel and join them.
-                (Some((_, _, Some(_))), _, None) => Ok(()),
+                // Detector invocations have no Session turn to stop once the
+                // Detector process itself has confirmed termination, regardless
+                // of whether a TaskStore row or App handle is attached.
+                (Some((_, _, Some(_))), _, _) => Ok(()),
                 (Some(_), None, _) => Err("Task scheduler app handle is unavailable".to_string()),
                 (Some(_), _, None) => Err(format!("task not found while stopping: {task_id}")),
                 (None, Some(handle), Some(task)) => {
@@ -3977,18 +4023,18 @@ mod tests {
 
         // 2. Strict (task_id, firing_id) replay idempotency: same firing_id never runs twice.
         let scheduler = TaskSchedulerController::new();
-        assert!(scheduler.claim_egress_replay_once("task-a", "firing-1").await);
+        assert!(scheduler.claim_egress_replay_once("task-a", "firing-1").await.unwrap());
         assert!(
-            !scheduler.claim_egress_replay_once("task-a", "firing-1").await,
+            !scheduler.claim_egress_replay_once("task-a", "firing-1").await.unwrap(),
             "duplicate replay of same (task_id, firing_id) must be deduplicated"
         );
         assert!(
-            scheduler.claim_egress_replay_once("task-a", "firing-2").await,
+            scheduler.claim_egress_replay_once("task-a", "firing-2").await.unwrap(),
             "a distinct firing_id for the same task must be allowed"
         );
         scheduler.release_egress_replay_claim("task-a", "firing-2").await;
         assert!(
-            scheduler.claim_egress_replay_once("task-a", "firing-2").await,
+            scheduler.claim_egress_replay_once("task-a", "firing-2").await.unwrap(),
             "released failed replay claim must be retryable"
         );
 
@@ -4014,6 +4060,117 @@ mod tests {
         assert_eq!(outcome.settled.len(), 1);
         assert_eq!(outcome.settled[0].1.firing_id(), "real-firing-a");
         assert_eq!(outcome.failures.len(), 1);
+    }
+
+    #[test]
+    fn egress_replay_claim_is_durable_across_store_restart_and_releasable() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let store = crate::task::TaskStore::new(data_dir.clone());
+        assert!(store.claim_egress_replay_once("task-crash", "firing-crash").unwrap());
+        assert!(!store.claim_egress_replay_once("task-crash", "firing-crash").unwrap());
+
+        // Fresh TaskStore (simulated process restart) must still reject replay.
+        let reopened = crate::task::TaskStore::new(data_dir.clone());
+        assert!(!reopened.claim_egress_replay_once("task-crash", "firing-crash").unwrap());
+        // Distinct firing remains claimable.
+        assert!(reopened.claim_egress_replay_once("task-crash", "firing-next").unwrap());
+
+        reopened.release_egress_replay_claim("task-crash", "firing-crash").unwrap();
+        let after_release = crate::task::TaskStore::new(data_dir);
+        assert!(after_release.claim_egress_replay_once("task-crash", "firing-crash").unwrap());
+    }
+
+    #[tokio::test]
+    async fn egress_park_real_scheduler_preserves_mixed_success_with_detector_and_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let suffix = uuid::Uuid::new_v4().to_string();
+        let mut task_a = matrix_task(TaskExecutionMode::Recurring);
+        task_a.id = format!("task-park-a-{suffix}");
+        task_a.last_scheduled_at = Some(10);
+        let mut task_b = matrix_task(TaskExecutionMode::Recurring);
+        task_b.id = format!("task-park-b-{suffix}");
+        task_b.last_scheduled_at = Some(20);
+        std::fs::write(
+            data_dir.join("tasks.jsonl"),
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&task_a).unwrap(),
+                serde_json::to_string(&task_b).unwrap()
+            ),
+        )
+        .unwrap();
+        let store = Arc::new(crate::task::TaskStore::new(data_dir.clone()));
+        let mut scheduler = TaskSchedulerController::new();
+        scheduler.task_store_override = Some(store);
+
+        // Task A is a Detector invocation that can stop cleanly and settle.
+        let (queue_a, detector_a) = claim_detector_invocation(
+            &scheduler.executions,
+            &scheduler.shutting_down,
+            &task_a.id,
+            Some(50),
+        )
+        .await
+        .unwrap();
+        detector_a.finish();
+        // Task B is a real Session turn with no App handle: its stop fails.
+        let _queue_b = claim_execution_if_open(
+            &scheduler.executions,
+            &scheduler.shutting_down,
+            &task_b.id,
+            Some(60),
+        )
+        .await
+        .unwrap();
+        scheduler
+            .executions
+            .write()
+            .await
+            .get_mut(&task_b.id)
+            .unwrap()
+            .session_id = Some("session-b".to_string());
+
+        let outcome = scheduler.park_for_egress_restriction().await;
+        assert_eq!(
+            outcome.settled,
+            vec![(
+                task_a.id.clone(),
+                EgressReplay::RunNow {
+                    firing_id: queue_a.clone()
+                }
+            )],
+            "Task A must settle with its real queue firing_id even when Task B fails"
+        );
+        assert_eq!(outcome.failures.len(), 1);
+        assert!(
+            outcome.failures[0].contains("app handle is unavailable"),
+            "unexpected failure: {:?}",
+            outcome.failures
+        );
+        let interrupted = scheduler.interrupted_by_egress.lock().await;
+        assert!(interrupted.contains_key(&task_b.id));
+        assert!(!interrupted.contains_key(&task_a.id));
+        drop(interrupted);
+
+        // Replay claim persisted before/independent of memory must survive restart.
+        assert!(scheduler
+            .claim_egress_replay_once(&task_a.id, &queue_a)
+            .await
+            .unwrap());
+        assert!(!scheduler
+            .claim_egress_replay_once(&task_a.id, &queue_a)
+            .await
+            .unwrap());
+        let reopened_store = Arc::new(crate::task::TaskStore::new(data_dir));
+        let mut restarted = TaskSchedulerController::new();
+        restarted.task_store_override = Some(reopened_store);
+        assert!(!restarted
+            .claim_egress_replay_once(&task_a.id, &queue_a)
+            .await
+            .unwrap());
     }
 
     #[tokio::test]

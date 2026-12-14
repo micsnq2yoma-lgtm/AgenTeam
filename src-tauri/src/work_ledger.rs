@@ -57,13 +57,21 @@ pub enum WorkItemKind {
         session_id: String,
         workspace: String,
         event_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payload_json: Option<String>,
     },
     QueuedMessage {
         session_id: String,
+        #[serde(default)]
+        workspace: String,
         queue_id: String,
         runtime_queue: String,
         #[serde(default)]
         preview: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payload_json: Option<String>,
     },
     TaskFiring {
         task_id: String,
@@ -101,6 +109,7 @@ pub enum WorkItemState {
     Queued,
     Dispatched,
     Running,
+    WaitingForUser,
     Resuming {
         attempt_no: u32,
         continuation_id: String,
@@ -144,6 +153,7 @@ impl WorkLedgerItem {
         }
         match &self.item {
             WorkItemKind::DesktopTurn { turn_id, .. }
+            | WorkItemKind::SessionInbox { turn_id, .. }
             | WorkItemKind::InboxOutbox { turn_id, .. } => turn_id.as_deref(),
             _ => None,
         }
@@ -153,11 +163,22 @@ impl WorkLedgerItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResumeAction {
     SkipSettled,
+    WaitForUser,
     DeliverOutboxOnly,
     ResumeModel,
+    ResumeQueuedMessage,
     ReplayTask,
     ResumeGoal,
     NotifyChannelOnly,
+}
+
+/// One queued message snapshot reported by a Node runtime queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedMessageSnapshot {
+    pub queue_id: String,
+    pub runtime_queue: String,
+    pub preview: String,
+    pub payload_json: Option<String>,
 }
 
 /// Decide the idempotent recovery action for a ledger item given the set of
@@ -169,6 +190,9 @@ pub fn decide_resume_action(
     if item.state.is_settled() {
         return ResumeAction::SkipSettled;
     }
+    if matches!(item.state, WorkItemState::WaitingForUser) {
+        return ResumeAction::WaitForUser;
+    }
     if matches!(
         item.state,
         WorkItemState::ResultCommitted { .. } | WorkItemState::Delivered
@@ -179,6 +203,9 @@ pub fn decide_resume_action(
         if committed_turn_ids.contains(turn_id) {
             return ResumeAction::DeliverOutboxOnly;
         }
+    }
+    if matches!(&item.item, WorkItemKind::QueuedMessage { .. }) {
+        return ResumeAction::ResumeQueuedMessage;
     }
     match (&item.origin, &item.item) {
         (_, WorkItemKind::InboxOutbox { .. }) => ResumeAction::DeliverOutboxOnly,
@@ -317,6 +344,451 @@ impl WorkLedger {
         };
         guard.wal_entries_since_compact += 1;
         Ok(Some(updated))
+    }
+
+    /// Process-scoped claim prefix. Claims held by the same live process are
+    /// skipped; claims from a prior crashed process are taken over.
+    pub fn current_process_claim_prefix() -> &'static str {
+        static PREFIX: OnceLock<String> = OnceLock::new();
+        PREFIX.get_or_init(|| {
+            format!("proc-{}-{}", std::process::id(), uuid::Uuid::new_v4())
+        })
+    }
+
+    pub fn recovery_continuation_id() -> String {
+        format!(
+            "{}:{}",
+            Self::current_process_claim_prefix(),
+            uuid::Uuid::new_v4()
+        )
+    }
+
+    /// Claim an item for resume via atomic CAS transition to `Resuming`.
+    /// Returns `None` when another live claim in this process already owns it,
+    /// when the item is settled, or when it no longer exists.
+    pub fn claim_resume(
+        &self,
+        id: &str,
+        continuation_id: String,
+        now_ms: i64,
+    ) -> Result<Option<WorkLedgerItem>, String> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(existing) = guard.items.get(id) else {
+            return Ok(None);
+        };
+        if existing.state.is_settled() {
+            return Ok(None);
+        }
+        if let WorkItemState::Resuming {
+            continuation_id: held,
+            ..
+        } = &existing.state
+        {
+            if held.starts_with(Self::current_process_claim_prefix()) {
+                return Ok(None);
+            }
+        }
+        let next_attempt = existing.state.attempt_no().saturating_add(1);
+        let next_state = WorkItemState::Resuming {
+            attempt_no: next_attempt,
+            continuation_id,
+        };
+        append_wal_record(
+            &guard.dir,
+            &WalRecord::Transition {
+                id: id.to_string(),
+                state: next_state.clone(),
+                updated_at_ms: now_ms,
+            },
+        )?;
+        let updated = {
+            let entry = guard.items.get_mut(id).expect("checked above");
+            entry.state = next_state;
+            entry.updated_at_ms = now_ms;
+            entry.clone()
+        };
+        guard.wal_entries_since_compact += 1;
+        if guard.wal_entries_since_compact >= WAL_COMPACT_THRESHOLD {
+            compact_locked(&mut guard)?;
+        }
+        Ok(Some(updated))
+    }
+
+    /// Release a transiently failed claim while keeping the item in
+    /// `Resuming(attempt_no)`; a later recovery attempt can take it over.
+    pub fn release_resume_claim(&self, id: &str, now_ms: i64) -> Result<bool, String> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(existing) = guard.items.get(id) else {
+            return Ok(false);
+        };
+        let WorkItemState::Resuming { attempt_no, .. } = &existing.state else {
+            return Ok(false);
+        };
+        let next_state = WorkItemState::Resuming {
+            attempt_no: *attempt_no,
+            continuation_id: format!("released:{}", uuid::Uuid::new_v4()),
+        };
+        append_wal_record(
+            &guard.dir,
+            &WalRecord::Transition {
+                id: id.to_string(),
+                state: next_state.clone(),
+                updated_at_ms: now_ms,
+            },
+        )?;
+        if let Some(entry) = guard.items.get_mut(id) {
+            entry.state = next_state;
+            entry.updated_at_ms = now_ms;
+        }
+        guard.wal_entries_since_compact += 1;
+        Ok(true)
+    }
+
+    pub fn mark_waiting_for_user(&self, id: &str, now_ms: i64) -> Result<bool, String> {
+        self.transition(id, WorkItemState::WaitingForUser, now_ms)
+    }
+
+    /// Mark SessionInbox items bound to the given turn as WaitingForUser so a
+    /// restart preserves the pending permission/question instead of resuming
+    /// the model.
+    pub fn mark_bound_inbox_waiting_for_user(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        now_ms: i64,
+    ) -> usize {
+        let ids: Vec<String> = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .items
+                .values()
+                .filter(|entry| {
+                    !entry.state.is_settled()
+                        && matches!(
+                            &entry.item,
+                            WorkItemKind::SessionInbox {
+                                session_id: target,
+                                event_id,
+                                turn_id: bound_turn,
+                                ..
+                            } if target == session_id
+                                && (bound_turn.as_deref() == Some(turn_id)
+                                    || event_id.as_str() == turn_id)
+                        )
+                })
+                .map(|entry| entry.id.clone())
+                .collect()
+        };
+        let mut changed = 0;
+        for id in ids {
+            if self.mark_waiting_for_user(&id, now_ms).unwrap_or(false) {
+                changed += 1;
+            }
+        }
+        changed
+    }
+
+    /// Bind a SessionInbox item to the concrete turn/event id reported by the
+    /// runtime and mark it Running. Only an exact event id match is bound.
+    pub fn bind_session_inbox_to_turn(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        now_ms: i64,
+    ) -> Result<usize, String> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // Build updated clones in an immutable scan first so no borrow of
+        // `guard.items` overlaps the WAL append / counter mutation below.
+        let mut updates = Vec::new();
+        for entry in guard.items.values() {
+            if entry.state.is_settled() {
+                continue;
+            }
+            let matches = matches!(
+                &entry.item,
+                WorkItemKind::SessionInbox {
+                    session_id: target,
+                    event_id,
+                    ..
+                } if target == session_id && event_id == turn_id
+            );
+            if !matches {
+                continue;
+            }
+            let already_bound = matches!(
+                &entry.state,
+                WorkItemState::Running | WorkItemState::WaitingForUser
+            ) && entry.turn_id() == Some(turn_id);
+            if already_bound {
+                continue;
+            }
+            let mut updated = entry.clone();
+            if let WorkItemKind::SessionInbox { turn_id: slot, .. } = &mut updated.item {
+                *slot = Some(turn_id.to_string());
+            }
+            updated.state = WorkItemState::Running;
+            updated.updated_at_ms = now_ms;
+            updates.push(updated);
+        }
+        if updates.is_empty() {
+            return Ok(0);
+        }
+        for updated in &updates {
+            append_wal_record(&guard.dir, &WalRecord::Upsert { item: updated.clone() })?;
+            guard.wal_entries_since_compact += 1;
+        }
+        let updated_count = updates.len();
+        for updated in updates {
+            guard.items.insert(updated.id.clone(), updated);
+        }
+        if guard.wal_entries_since_compact >= WAL_COMPACT_THRESHOLD {
+            compact_locked(&mut guard)?;
+        }
+        Ok(updated_count)
+    }
+
+    /// Settle only the SessionInbox ledger item bound one-to-one to the given
+    /// turn (exact `turn_id` or matching event id). Other inbox items for the
+    /// same session stay active for their own turn.
+    pub fn settle_inbox_for_turn(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        committed: bool,
+        now_ms: i64,
+    ) -> Result<usize, String> {
+        let matching_ids: Vec<String> = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .items
+                .values()
+                .filter(|entry| {
+                    matches!(
+                        &entry.item,
+                        WorkItemKind::SessionInbox {
+                            session_id: target,
+                            event_id,
+                            turn_id: bound_turn,
+                            ..
+                        } if target == session_id
+                            && (bound_turn.as_deref() == Some(turn_id)
+                                || event_id.as_str() == turn_id)
+                    ) && !entry.state.is_settled()
+                })
+                .map(|entry| entry.id.clone())
+                .collect()
+        };
+        let mut settled = 0;
+        for id in matching_ids {
+            {
+                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let prepared = guard.items.get(&id).and_then(|entry| {
+                    if let WorkItemKind::SessionInbox { turn_id: slot, .. } = &entry.item {
+                        if slot.is_none() {
+                            let mut cloned = entry.clone();
+                            if let WorkItemKind::SessionInbox { turn_id: slot, .. } =
+                                &mut cloned.item
+                            {
+                                *slot = Some(turn_id.to_string());
+                            }
+                            return Some(cloned);
+                        }
+                    }
+                    None
+                });
+                if let Some(cloned) = prepared {
+                    append_wal_record(&guard.dir, &WalRecord::Upsert { item: cloned.clone() })?;
+                    guard.wal_entries_since_compact += 1;
+                    guard.items.insert(id.clone(), cloned);
+                    if guard.wal_entries_since_compact >= WAL_COMPACT_THRESHOLD {
+                        compact_locked(&mut guard)?;
+                    }
+                }
+            }
+            if committed {
+                self.mark_result_committed(&id, Some(turn_id.to_string()), now_ms)?;
+            }
+            if self.mark_settled(&id, now_ms)? {
+                settled += 1;
+            }
+        }
+        Ok(settled)
+    }
+
+    /// Upsert the authoritative queued-message snapshot for a session and
+    /// atomically settle queued items that disappeared from the live queue.
+    pub fn reconcile_queued_messages(
+        &self,
+        session_id: &str,
+        workspace: &str,
+        snapshot: &[QueuedMessageSnapshot],
+        now_ms: i64,
+    ) -> Result<usize, String> {
+        let mut changed = 0usize;
+        let live_ids: BTreeSet<String> = snapshot.iter().map(|q| q.queue_id.clone()).collect();
+        for queued in snapshot {
+            let id = format!("queue:{}:{}", session_id, queued.queue_id);
+            let existing = self.get(&id);
+            let same = existing.as_ref().is_some_and(|entry| {
+                entry.state == WorkItemState::Queued
+                    && matches!(
+                        &entry.item,
+                        WorkItemKind::QueuedMessage {
+                            session_id: target,
+                            workspace: item_workspace,
+                            queue_id,
+                            runtime_queue,
+                            preview,
+                            payload_json,
+                        } if target == session_id
+                            && item_workspace == workspace
+                            && queue_id == &queued.queue_id
+                            && runtime_queue == &queued.runtime_queue
+                            && preview == &queued.preview
+                            && payload_json == &queued.payload_json
+                    )
+            });
+            if same {
+                continue;
+            }
+            self.record_item(WorkLedgerItem {
+                id,
+                origin: WorkOrigin::Desktop,
+                item: WorkItemKind::QueuedMessage {
+                    session_id: session_id.to_string(),
+                    workspace: workspace.to_string(),
+                    queue_id: queued.queue_id.clone(),
+                    runtime_queue: queued.runtime_queue.clone(),
+                    preview: queued.preview.clone(),
+                    payload_json: queued.payload_json.clone(),
+                },
+                state: WorkItemState::Queued,
+                created_at_ms: existing.as_ref().map(|e| e.created_at_ms).unwrap_or(now_ms),
+                updated_at_ms: now_ms,
+            })?;
+            changed += 1;
+        }
+        let stale_ids: Vec<String> = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .items
+                .values()
+                .filter(|entry| {
+                    matches!(
+                        &entry.item,
+                        WorkItemKind::QueuedMessage {
+                            session_id: target,
+                            queue_id,
+                            ..
+                        } if target == session_id && !live_ids.contains(queue_id)
+                    ) && entry.state == WorkItemState::Queued
+                })
+                .map(|entry| entry.id.clone())
+                .collect()
+        };
+        for id in stale_ids {
+            if self.mark_settled(&id, now_ms)? {
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Error terminal for a turn: remove that turn's session/desktop entry and
+    /// the exact SessionInbox/QueuedMessage entries bound to it.
+    pub fn settle_session_error_turn(
+        &self,
+        session_id: &str,
+        turn_id: Option<&str>,
+        now_ms: i64,
+    ) -> usize {
+        let mut settled = 0usize;
+        let desktop_id = format!("session:{session_id}");
+        if self.mark_settled(&desktop_id, now_ms).unwrap_or(false) {
+            settled += 1;
+        }
+        if let Some(turn_id) = turn_id {
+            if self
+                .settle_inbox_for_turn(session_id, turn_id, false, now_ms)
+                .unwrap_or(0)
+                > 0
+            {
+                settled += 1;
+            }
+            let queued_id = format!("queue:{session_id}:{turn_id}");
+            if self.mark_settled(&queued_id, now_ms).unwrap_or(false) {
+                settled += 1;
+            }
+        }
+        settled
+    }
+
+    /// Idle report: no live turn exists for this session, so settle the desktop
+    /// entry and any SessionInbox item already bound to a running turn. Unbound
+    /// Received/Dispatched inbox work and queued messages stay recoverable.
+    pub fn settle_session_idle(&self, session_id: &str, now_ms: i64) -> usize {
+        let mut settled = 0usize;
+        let desktop_id = format!("session:{session_id}");
+        if self.mark_settled(&desktop_id, now_ms).unwrap_or(false) {
+            settled += 1;
+        }
+        let running_inbox_ids: Vec<String> = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .items
+                .values()
+                .filter(|entry| {
+                    matches!(
+                        &entry.item,
+                        WorkItemKind::SessionInbox { session_id: target, .. }
+                            if target == session_id
+                    ) && matches!(
+                        entry.state,
+                        WorkItemState::Running | WorkItemState::WaitingForUser
+                    )
+                })
+                .map(|entry| entry.id.clone())
+                .collect()
+        };
+        for id in running_inbox_ids {
+            if self.mark_settled(&id, now_ms).unwrap_or(false) {
+                settled += 1;
+            }
+        }
+        settled
+    }
+
+    /// Session deletion: settle every active ledger entry targeting the
+    /// deleted session (desktop turn, bound inbox events, queued messages).
+    pub fn settle_session_deleted(&self, session_id: &str, now_ms: i64) -> usize {
+        let ids: Vec<String> = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .items
+                .values()
+                .filter(|entry| {
+                    if entry.state.is_settled() {
+                        return false;
+                    }
+                    match &entry.item {
+                        WorkItemKind::DesktopTurn { session_id: target, .. }
+                        | WorkItemKind::SessionInbox { session_id: target, .. }
+                        | WorkItemKind::QueuedMessage { session_id: target, .. } => {
+                            target == session_id
+                        }
+                        _ => false,
+                    }
+                })
+                .map(|entry| entry.id.clone())
+                .collect()
+        };
+        let mut settled = 0usize;
+        for id in ids {
+            if self.mark_settled(&id, now_ms).unwrap_or(false) {
+                settled += 1;
+            }
+        }
+        settled
     }
 
     pub fn mark_dispatched(&self, id: &str, now_ms: i64) -> Result<bool, String> {
@@ -785,6 +1257,7 @@ mod tests {
             ("i-queued", WorkItemState::Queued),
             ("i-dispatched", WorkItemState::Dispatched),
             ("i-running", WorkItemState::Running),
+            ("i-waiting", WorkItemState::WaitingForUser),
             (
                 "i-resuming",
                 WorkItemState::Resuming {
@@ -807,7 +1280,7 @@ mod tests {
                 .record_item(desktop_item(id, st.clone(), None))
                 .unwrap();
         }
-        // Settle the 8th item explicitly so it is cleared from active set.
+        // Settle the last item explicitly so it is cleared from active set.
         ledger.mark_settled("i-settled", 2_000).unwrap();
 
         // Simulate a hard crash leaving a truncated partial JSON line at WAL tail.
@@ -821,10 +1294,10 @@ mod tests {
         drop(wal);
         drop(ledger);
 
-        // Reopen ledger after simulated kill -9: all 7 active items must survive intact.
+        // Reopen ledger after simulated kill -9: all 8 active items must survive intact.
         let reopened = WorkLedger::open(ledger_dir).unwrap();
         let active = reopened.list_active(2_500);
-        assert_eq!(active.len(), 7);
+        assert_eq!(active.len(), 8);
         assert!(reopened.get("i-settled").is_none());
         assert_eq!(
             reopened.get("i-resuming").unwrap().state,
@@ -979,6 +1452,8 @@ mod tests {
                         session_id: "emp-2".to_string(),
                         workspace: "/ws".to_string(),
                         event_id: "evt-1".to_string(),
+                        turn_id: None,
+                        payload_json: None,
                     },
                     state: WorkItemState::Received,
                     created_at_ms: 10_010,
@@ -1088,5 +1563,159 @@ mod tests {
             decide_resume_action(&recovered.get("outbox:evt-1:rep-1").unwrap(), &empty),
             ResumeAction::DeliverOutboxOnly
         );
+    }
+
+    #[test]
+    fn waiting_for_user_is_preserved_without_model_resume_and_error_settles_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = WorkLedger::open(dir.path().join("ledger")).unwrap();
+        ledger
+            .record_item(desktop_item("session:s-wait", WorkItemState::Running, Some("t-wait")))
+            .unwrap();
+        ledger
+            .mark_waiting_for_user("session:s-wait", 2_000)
+            .unwrap();
+        let item = ledger.get("session:s-wait").unwrap();
+        assert_eq!(
+            decide_resume_action(&item, &BTreeSet::new()),
+            ResumeAction::WaitForUser
+        );
+        assert_eq!(ledger.list_active(2_100).len(), 1);
+        // Error terminal settles the failed turn instead of leaving it for auto-rerun.
+        ledger
+            .settle_session_error_turn("s-wait", Some("t-wait"), 3_000);
+        assert!(ledger.get("session:s-wait").is_none());
+        assert!(ledger.list_active(3_100).is_empty());
+    }
+
+    #[test]
+    fn concurrent_claim_resume_grants_only_one_owner_for_same_live_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = std::sync::Arc::new(WorkLedger::open(dir.path().join("ledger")).unwrap());
+        ledger
+            .record_item(desktop_item("session:s-race", WorkItemState::Running, Some("t-race")))
+            .unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let ledger = ledger.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                ledger
+                    .claim_resume(
+                        "session:s-race",
+                        WorkLedger::recovery_continuation_id(),
+                        2_000,
+                    )
+                    .unwrap()
+                    .is_some()
+            }));
+        }
+        let claimed: usize = handles
+            .into_iter()
+            .map(|handle| usize::from(handle.join().unwrap()))
+            .sum();
+        assert_eq!(claimed, 1);
+        // A claim left by a dead previous process is taken over on restart.
+        drop(ledger);
+        let reopened = WorkLedger::open(dir.path().join("ledger")).unwrap();
+        let first_after_restart = reopened
+            .claim_resume(
+                "session:s-race",
+                WorkLedger::recovery_continuation_id(),
+                3_000,
+            )
+            .unwrap();
+        assert!(first_after_restart.is_some());
+        assert!(reopened
+            .claim_resume(
+                "session:s-race",
+                WorkLedger::recovery_continuation_id(),
+                3_100,
+            )
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn exact_inbox_settlement_never_settles_unrelated_dispatched_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = WorkLedger::open(dir.path().join("ledger")).unwrap();
+        for evt in ["evt-a", "evt-b"] {
+            ledger
+                .record_item(WorkLedgerItem {
+                    id: format!("inbox:{evt}"),
+                    origin: WorkOrigin::SessionInbox,
+                    item: WorkItemKind::SessionInbox {
+                        session_id: "s-inbox".into(),
+                        workspace: "/ws".into(),
+                        event_id: evt.into(),
+                        turn_id: None,
+                        payload_json: Some(format!("{{\"text\":\"{evt}\"}}")),
+                    },
+                    state: WorkItemState::Dispatched,
+                    created_at_ms: 1_000,
+                    updated_at_ms: 1_000,
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            ledger
+                .bind_session_inbox_to_turn("s-inbox", "evt-a", 2_000)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            ledger
+                .settle_inbox_for_turn("s-inbox", "evt-a", true, 3_000)
+                .unwrap(),
+            1
+        );
+        assert!(ledger.get("inbox:evt-a").is_none());
+        let other = ledger.get("inbox:evt-b").unwrap();
+        assert_eq!(other.state, WorkItemState::Dispatched);
+        assert_eq!(
+            decide_resume_action(&other, &BTreeSet::new()),
+            ResumeAction::ResumeModel
+        );
+    }
+
+    #[test]
+    fn queued_snapshot_payload_survives_crash_and_reconcile_removes_consumed_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger_dir = dir.path().join("ledger");
+        {
+            let ledger = WorkLedger::open(ledger_dir.clone()).unwrap();
+            ledger
+                .reconcile_queued_messages(
+                    "s-q",
+                    "/ws-q",
+                    &[QueuedMessageSnapshot {
+                        queue_id: "q-1".into(),
+                        runtime_queue: "builtin".into(),
+                        preview: "hello".into(),
+                        payload_json: Some("{\"text\":\"hello\"}".into()),
+                    }],
+                    1_000,
+                )
+                .unwrap();
+        }
+        let reopened = WorkLedger::open(ledger_dir).unwrap();
+        let item = reopened.get("queue:s-q:q-1").unwrap();
+        assert_eq!(
+            decide_resume_action(&item, &BTreeSet::new()),
+            ResumeAction::ResumeQueuedMessage
+        );
+        match &item.item {
+            WorkItemKind::QueuedMessage { payload_json, .. } => {
+                assert_eq!(payload_json.as_deref(), Some("{\"text\":\"hello\"}"));
+            }
+            other => panic!("unexpected queued item: {other:?}"),
+        }
+        reopened
+            .reconcile_queued_messages("s-q", "/ws-q", &[], 2_000)
+            .unwrap();
+        assert!(reopened.get("queue:s-q:q-1").is_none());
     }
 }

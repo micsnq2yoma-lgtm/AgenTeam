@@ -45,7 +45,9 @@ const actionClass = 'rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs 
 
 export function useEgressRestrictionEnabled(): boolean {
   const ctx = useContext(RestrictionContext);
-  if (!ctx) return false;
+  // Without a provider (e.g. isolated render/test tree), fail closed and keep
+  // treating egress as restricted so callers never fall back to unverified probes.
+  if (!ctx) return true;
   // While the gate's initial status read is pending (or failed), keep treating
   // egress as restricted so callers never fall back to unverified probes.
   return ctx.status === null || ctx.status.enabled;

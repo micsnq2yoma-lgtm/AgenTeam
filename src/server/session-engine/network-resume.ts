@@ -158,7 +158,7 @@ export function createProductionNetworkResume(
     const token = currentSessionActivityToken();
     if (!token) return;
     reportedTurnId = terminal.turnId;
-    void managementApi('/api/session/network-interrupted', 'POST', {}, {
+    void managementApi('/api/session/network-interrupted', 'POST', { turnId: terminal.turnId }, {
       timeoutMs: 2_000,
       sessionActivityToken: token,
     }).catch((error) => {

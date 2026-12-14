@@ -6,6 +6,7 @@ import { CUSTOM_EVENTS } from '../../shared/constants';
 import {
   EgressRestrictionGate,
   EgressRestrictionSettings,
+  useEgressRestrictionEnabled,
   useEgressSendBlocked,
 } from './EgressRestriction';
 
@@ -31,6 +32,17 @@ beforeEach(async () => {
   await i18n.changeLanguage('en-US');
 });
 afterEach(cleanup);
+
+describe('useEgressRestrictionEnabled fail-closed behavior', () => {
+  it('returns true when rendered outside a RestrictionContext provider', () => {
+    function Probe() {
+      const enabled = useEgressRestrictionEnabled();
+      return <span data-testid="restricted">{String(enabled)}</span>;
+    }
+    render(<Probe />);
+    expect(screen.getByTestId('restricted').textContent).toBe('true');
+  });
+});
 
 describe('egress restriction non-modal top banner and send gating (ISS-021 4A)', () => {
   it('renders amber top banner during checking/suspect while keeping workspace mounted and drafts intact', async () => {

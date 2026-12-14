@@ -5,7 +5,7 @@ import type { ExternalRuntimeConfigPatch, ExternalRuntimeConfigSnapshot } from '
 import { canDrainExternalQueue, shouldQueueExternalSend } from '../external-queue-policy';
 import { mergeRuntimeConfigPatches } from '../../session-core/runtime-config-policy';
 import type { ChatQueueResponseMode } from '../../../shared/config-types';
-import type { QueueStatusImage, QueueStatusItem, TurnOwner } from '../../session-core/turn-queue';
+import type { QueueStatusImage, QueueStatusItem, QueuedWorkSnapshot, TurnOwner } from '../../session-core/turn-queue';
 import type { SessionMessage } from '../../types/session';
 import type {
   ExternalConfigSource,
@@ -486,6 +486,32 @@ export function getExternalQueueStatusSnapshot(): QueueStatusItem[] {
   }
   for (const op of externalOperationQueue) {
     if (op.kind === 'message') appendMessage(op);
+  }
+  return items;
+}
+
+export function getExternalQueuedWorkSnapshot(): QueuedWorkSnapshot[] {
+  const items: QueuedWorkSnapshot[] = [];
+  const seen = new Set<string>();
+  const append = (q: ExternalQueuedMessageOperation): void => {
+    if (seen.has(q.queueId) || !q.text) return;
+    seen.add(q.queueId);
+    items.push({
+      queueId: q.queueId,
+      runtimeQueue: 'external',
+      preview: stripLeadingSystemReminder(q.text).slice(0, 100),
+      payload: { text: q.text },
+    });
+  };
+  if (
+    externalReservedDrainOperation?.kind === 'message'
+    && !externalReservedDrainOperation.userProjection.surfaced
+    && !externalReservedDrainOperation.userProjection.retracted
+  ) {
+    append(externalReservedDrainOperation);
+  }
+  for (const op of externalOperationQueue) {
+    if (op.kind === 'message') append(op);
   }
   return items;
 }

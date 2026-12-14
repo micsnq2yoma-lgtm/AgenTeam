@@ -11723,4 +11723,5 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
 
 // Frozen current-turn projection exposed through the runtime facade.
 export { getExternalChannelSnapshot } from './external-session/turn-lifecycle';
+export { getExternalQueuedWorkSnapshot } from './external-session/operation-queue';
 export { persistTurnResult as __persistTurnResultForTest };

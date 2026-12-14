@@ -1,4 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const management = vi.hoisted(() => vi.fn());
+vi.mock('../utils/management-api-client', () => ({ managementApi: management }));
+
+afterEach(() => management.mockReset());
 
 import { NETWORK_RESUME_VISIBLE_MESSAGE } from '../../shared/systemReminder';
 import { createNetworkResume, createProductionNetworkResume, isNetworkErrorText, messageErrorText } from './network-resume';
@@ -93,7 +98,8 @@ describe('createNetworkResume', () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
-  it('createProductionNetworkResume never self-injects from Node (host single coordinator owns resume)', async () => {
+  it('createProductionNetworkResume never self-injects from Node and reports terminal turnId to host coordinator', async () => {
+    management.mockResolvedValue({ ok: true });
     const enqueue = vi.fn(async () => ({ accepted: true, queued: true }));
     const observe = createProductionNetworkResume(
       () => ({
@@ -113,10 +119,25 @@ describe('createNetworkResume', () => {
         isBusy: () => false,
         enqueueInboxMessage: enqueue,
       }),
-      () => undefined,
+      () => 'token-prod-1',
     );
     observe('Connection error.');
     await settle();
     expect(enqueue).not.toHaveBeenCalled();
+    expect(management).toHaveBeenCalledTimes(1);
+    expect(management).toHaveBeenCalledWith(
+      '/api/session/network-interrupted',
+      'POST',
+      { turnId: 't-prod-1' },
+      { timeoutMs: 2_000, sessionActivityToken: 'token-prod-1' },
+    );
+    // The same interrupted terminal is reported once until a non-network end resets it.
+    observe('Connection error.');
+    await settle();
+    expect(management).toHaveBeenCalledTimes(1);
+    observe(null);
+    observe('Connection error.');
+    await settle();
+    expect(management).toHaveBeenCalledTimes(2);
   });
 });
