@@ -7,12 +7,16 @@ import SimpleChatInput from '../SimpleChatInput';
 import { COMPOSER_HEAVY_DRAFT_CHARS, LINE_HEIGHT, MAX_LINES } from './constants';
 import type { SimpleChatInputHandle, SimpleChatInputProps } from './types';
 
+const fileServiceMocks = vi.hoisted(() => ({
+  copyPaths: vi.fn(async () => ({ success: true, copiedFiles: [] as Array<{ targetPath: string }> })),
+}));
+
 vi.mock('@/hooks/useWorkspaceFileService', () => ({
   useWorkspaceFileService: () => ({
     isAvailable: true,
     listSlashCommands: vi.fn(async () => ({ success: true, commands: [] })),
     importBase64Files: vi.fn(async () => ({ success: true, files: [] })),
-    copyPaths: vi.fn(async () => ({ success: true, copiedFiles: [] })),
+    copyPaths: fileServiceMocks.copyPaths,
     addGitignore: vi.fn(async () => ({ success: true })),
     deletePath: vi.fn(async () => ({ success: true })),
   }),
@@ -180,5 +184,28 @@ describe('SimpleChatInput file & folder mention visual distinction', () => {
     const chips = screen.getByTestId('chat-input-file-mention-chips');
     expect(chips.querySelector('[data-mention-kind="file"]')).toHaveTextContent('my long report.pdf');
     expect(chips.querySelector('[data-mention-kind="folder"]')).toHaveTextContent('components/');
+  });
+
+  it('auto-inserts a leading space and quotes Chinese-parenthesis filename when dropped right after prose', async () => {
+    fileServiceMocks.copyPaths.mockResolvedValueOnce({
+      success: true,
+      copiedFiles: [{ targetPath: 'agenteam_files/课题四结项科技报告大纲（新分工稿）.docx' }],
+    });
+    const { ref } = renderComposer();
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: '查看最新的', selectionStart: 5 } });
+    textarea.setSelectionRange(5, 5);
+
+    await act(async () => {
+      await ref.current?.processDroppedFilePaths?.(['C:\\tmp\\课题四结项科技报告大纲（新分工稿）.docx']);
+    });
+
+    expect(textarea.value).toBe('查看最新的 @"agenteam_files/课题四结项科技报告大纲（新分工稿）.docx" ');
+    const chips = screen.getByTestId('chat-input-file-mention-chips');
+    expect(chips.querySelectorAll('[data-mention-kind="folder"]')).toHaveLength(0);
+    const fileChips = chips.querySelectorAll('[data-mention-kind="file"]');
+    expect(fileChips).toHaveLength(1);
+    expect(fileChips[0]).toHaveTextContent('课题四结项科技报告大纲（新分工稿）.docx');
   });
 });

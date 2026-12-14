@@ -51,7 +51,27 @@ const BARE_FILE_EXTENSION_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|json|jsonc|md
 const LINE_RANGE_RE = /(#L\d+(?:-L\d+)?)$/;
 
 /** Characters that may precede `@` for a standalone mention (excludes email prefixes like `a@b.com`). */
-const VALID_PRECEDING_CHAR_RE = /^[\s([{"'「『【（《,;:]$/;
+const VALID_PRECEDING_CHAR_RE = /^[\s([{"'「『【（《,;:，；：]$/;
+
+/** Characters in a path that can collide with prose delimiters/brackets unless quoted. */
+const NEEDS_QUOTING_RE = /[\s()（）[\]【】{}「」『』《》,;'"，；。！？!?：]/;
+
+/** Unquoted token hard stop delimiters (whitespace, quotes, and sentence/clause separators). */
+const UNQUOTED_STOP_RE = /[\s"'，；,;。！？!?]/;
+
+/** Mapping from closing bracket/quote characters to their matching opening character. */
+const CLOSING_TO_OPENING_BRACKET: Readonly<Record<string, string>> = {
+  ')': '(',
+  '）': '（',
+  ']': '[',
+  '】': '【',
+  '}': '{',
+  '」': '「',
+  '』': '『',
+  '》': '《',
+};
+
+const OPENING_BRACKETS = new Set(Object.values(CLOSING_TO_OPENING_BRACKET));
 
 /** Reserved non-file mentions (agent / session selectors) that must never highlight as files. */
 function isReservedNonFileToken(tokenBody: string): boolean {
@@ -76,7 +96,7 @@ export function formatFileReferenceToken(path: string): string {
   if (pathWithoutRange.startsWith('"') && pathWithoutRange.endsWith('"') && pathWithoutRange.length >= 2) {
     return `@${pathWithoutRange}${lineRange}`;
   }
-  if (/\s/.test(pathWithoutRange)) {
+  if (NEEDS_QUOTING_RE.test(pathWithoutRange)) {
     return `@"${pathWithoutRange}"${lineRange}`;
   }
   return `@${pathWithoutRange}${lineRange}`;
@@ -189,7 +209,7 @@ export function parseInputFileMentions(
       const inner = text.slice(atIndex + 2, closeQuote);
       let end = closeQuote + 1;
       const tailSlice = text.slice(end);
-      const tailRangeMatch = /^#L\d+(?:-L\d+)?(?=$|[\s)\]}"'」』】）》,;:])/.exec(tailSlice);
+      const tailRangeMatch = /^#L\d+(?:-L\d+)?(?=$|[\s)\]}"'」』】）》,;:，；：。！？!?])/.exec(tailSlice);
       let lineRange: string | undefined;
       let path = inner;
       if (tailRangeMatch) {
@@ -219,13 +239,35 @@ export function parseInputFileMentions(
       continue;
     }
 
-    // Unquoted token: scan until whitespace or closing bracket/punctuation.
+    // Unquoted token: scan until whitespace, sentence delimiter, or an unmatched
+    // outer closing bracket, while tracking per-bracket local depth so balanced
+    // in-filename brackets (e.g. `报告（新分工稿）.docx`, `report(v2).pdf`) stay intact.
     let end = atIndex + 1;
-    while (end < text.length && !/[\s)\]}"'」』】）》,;]/.test(text[end])) {
+    const bracketDepth: Record<string, number> = {};
+    while (end < text.length) {
+      const ch = text[end];
+      if (UNQUOTED_STOP_RE.test(ch)) {
+        break;
+      }
+      if (OPENING_BRACKETS.has(ch)) {
+        bracketDepth[ch] = (bracketDepth[ch] ?? 0) + 1;
+        end += 1;
+        continue;
+      }
+      const matchingOpen = CLOSING_TO_OPENING_BRACKET[ch];
+      if (matchingOpen) {
+        const depth = bracketDepth[matchingOpen] ?? 0;
+        if (depth > 0) {
+          bracketDepth[matchingOpen] = depth - 1;
+          end += 1;
+          continue;
+        }
+        break;
+      }
       end += 1;
     }
-    // Strip trailing sentence punctuation like `.` or `:` that are not part of a path/extension.
-    while (end > atIndex + 1 && /[。，！？；：!?]/.test(text[end - 1])) {
+    // Strip trailing colons (e.g. `见 @foo.md：说明`).
+    while (end > atIndex + 1 && (text[end - 1] === ':' || text[end - 1] === '：')) {
       end -= 1;
     }
 

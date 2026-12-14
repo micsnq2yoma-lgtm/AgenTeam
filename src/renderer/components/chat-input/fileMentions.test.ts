@@ -59,10 +59,84 @@ describe('input file & folder mention parser', () => {
     expect(parseInputFileMentions(text)).toEqual([]);
   });
 
-  it('formats tokens quoting whitespace paths while preserving plain paths and line ranges', () => {
+  it('formats tokens quoting whitespace and bracket/punctuation paths while preserving plain paths and line ranges', () => {
     expect(formatFileReferenceToken('agenteam_files/report.pdf')).toBe('@agenteam_files/report.pdf');
     expect(formatFileReferenceToken('agenteam_files/my report.pdf')).toBe('@"agenteam_files/my report.pdf"');
     expect(formatFileReferenceToken('@src/my file.ts#L10-L20')).toBe('@"src/my file.ts"#L10-L20');
+    expect(formatFileReferenceToken('agenteam_files/课题四结项科技报告大纲（新分工稿）.docx')).toBe(
+      '@"agenteam_files/课题四结项科技报告大纲（新分工稿）.docx"',
+    );
+    expect(formatFileReferenceToken('agenteam_files/report(v2).pdf')).toBe('@"agenteam_files/report(v2).pdf"');
+    expect(formatFileReferenceToken('agenteam_files/spec[final].md')).toBe('@"agenteam_files/spec[final].md"');
+    expect(formatFileReferenceToken('agenteam_files/结论！补充：1.md')).toBe('@"agenteam_files/结论！补充：1.md"');
+  });
+
+  it('parses unquoted and quoted filenames containing Chinese/ASCII parentheses and brackets as a single file mention', () => {
+    const unquotedCn = '查看最新的 @agenteam_files/课题四结项科技报告大纲（新分工稿）.docx';
+    const m1 = parseInputFileMentions(unquotedCn);
+    expect(m1).toHaveLength(1);
+    expect(m1[0]).toMatchObject({
+      raw: '@agenteam_files/课题四结项科技报告大纲（新分工稿）.docx',
+      path: 'agenteam_files/课题四结项科技报告大纲（新分工稿）.docx',
+      kind: 'file',
+      label: '课题四结项科技报告大纲（新分工稿）.docx',
+    });
+
+    const mixed = '检查 @report(v2).pdf 和 @spec[final].md 以及 @"agenteam_files/课题四 （新分工稿）.docx"';
+    const m2 = parseInputFileMentions(mixed);
+    expect(m2.map(m => ({ raw: m.raw, kind: m.kind, label: m.label }))).toEqual([
+      { raw: '@report(v2).pdf', kind: 'file', label: 'report(v2).pdf' },
+      { raw: '@spec[final].md', kind: 'file', label: 'spec[final].md' },
+      { raw: '@"agenteam_files/课题四 （新分工稿）.docx"', kind: 'file', label: '课题四 （新分工稿）.docx' },
+    ]);
+  });
+
+  it('keeps trailing sentence punctuation and outer wrapping parentheses outside the mention', () => {
+    expect(parseInputFileMentions('请看 @foo.md。').map(m => m.raw)).toEqual(['@foo.md']);
+    expect(parseInputFileMentions('对比 @a.md，@b.md').map(m => m.raw)).toEqual(['@a.md', '@b.md']);
+    expect(parseInputFileMentions('(见 @foo.md)').map(m => m.raw)).toEqual(['@foo.md']);
+    expect(
+      parseInputFileMentions('（见 @agenteam_files/课题四（新分工稿）.docx）').map(m => ({ raw: m.raw, kind: m.kind })),
+    ).toEqual([
+      { raw: '@agenteam_files/课题四（新分工稿）.docx', kind: 'file' },
+    ]);
+  });
+
+  it('stops unquoted scanning immediately at unmatched outer closing brackets even when followed by prose', () => {
+    const cases: Array<[string, Array<{ raw: string; kind: 'file' | 'folder' }>]> = [
+      ['（见 @foo.md）请查看', [{ raw: '@foo.md', kind: 'file' }]],
+      ['(见 @foo.md)后续', [{ raw: '@foo.md', kind: 'file' }]],
+      ['@foo.md)后续', [{ raw: '@foo.md', kind: 'file' }]],
+      ['【见 @foo.md】请查看', [{ raw: '@foo.md', kind: 'file' }]],
+      ['「见 @foo.md」请查看', [{ raw: '@foo.md', kind: 'file' }]],
+      [
+        '（@a.md）和（@b.md）',
+        [
+          { raw: '@a.md', kind: 'file' },
+          { raw: '@b.md', kind: 'file' },
+        ],
+      ],
+      [
+        '（见 @foo.md）和（见 @bar.md）',
+        [
+          { raw: '@foo.md', kind: 'file' },
+          { raw: '@bar.md', kind: 'file' },
+        ],
+      ],
+      [
+        '（见 @agenteam_files/课题四（新分工稿）.docx）请查看',
+        [{ raw: '@agenteam_files/课题四（新分工稿）.docx', kind: 'file' }],
+      ],
+      ['(见 @foo(1).md)', [{ raw: '@foo(1).md', kind: 'file' }]],
+      ['@report(v2).pdf', [{ raw: '@report(v2).pdf', kind: 'file' }]],
+    ];
+
+    for (const [input, expected] of cases) {
+      expect(
+        parseInputFileMentions(input).map(m => ({ raw: m.raw, kind: m.kind })),
+        input,
+      ).toEqual(expected);
+    }
   });
 
   it('removes a single mention span cleanly without disturbing other mentions or prose', () => {
