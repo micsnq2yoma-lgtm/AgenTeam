@@ -85,6 +85,8 @@ interface UseAttachmentHandlingParams {
   onWorkspaceRefresh?: () => void;
   /** Report explicitly inserted file/folder references so the composer can distinguish folders accurately. */
   onReferencesInserted?: (entries: Array<{ path: string; kind: FileMentionKind }>) => void;
+  /** Focus textarea, reveal caret in viewport, and sync highlight backdrop after programmatic insertion. */
+  onCaretMoved?: (caretPos: number, options?: { respectExternalFocus?: boolean }) => void;
   /** Unsent images restored from the composer draft when the input remounts. */
   initialImages?: readonly ImageAttachment[];
 }
@@ -106,6 +108,7 @@ export function useAttachmentHandling({
   notifyUnsupportedImageFallback,
   onWorkspaceRefresh,
   onReferencesInserted,
+  onCaretMoved,
   initialImages,
 }: UseAttachmentHandlingParams) {
   const { t } = useTranslation('chat');
@@ -200,27 +203,29 @@ export function useAttachmentHandling({
     inputValueRef.current = newValue;
     setInputValue(newValue);
 
-    // Restore focus + caret like the composer's other reference-insertion
-    // paths (SimpleChatInput.insertReferences / appendReferenceToken). Upload
-    // entry points close the plus menu (unmounting the focused button) or run
-    // behind a native picker, so the caret can end up on <body> — the user
-    // then types or pastes into nothing until they click the composer again.
-    // Don't steal focus from a real control (e.g. a dialog opened while a
-    // slow upload was in flight); only claim focus when nothing else owns it.
-    if (typeof window !== 'undefined') {
-      window.setTimeout(() => {
+    // Restore focus, caret, scroll position, and mention backdrop sync after
+    // React commits the new value and auto-resize finishes. Upload entry points
+    // close the plus menu or run behind a native picker, so the caret can end up
+    // on <body> or out of the overflowing textarea viewport until the next keystroke.
+    const nextCaret = cursorPos + insertedText.length;
+    if (onCaretMoved) {
+      onCaretMoved(nextCaret, { respectExternalFocus: true });
+    } else if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
         const textarea = textareaRef.current;
         if (!textarea) return;
         const active = document.activeElement;
         if (active !== textarea && active !== document.body && active !== null) return;
-        const nextCaret = cursorPos + insertedText.length;
         textarea.focus();
         textarea.setSelectionRange(nextCaret, nextCaret);
-      }, 0);
+        if (textarea.scrollHeight > textarea.clientHeight && nextCaret >= textarea.value.length) {
+          textarea.scrollTop = textarea.scrollHeight;
+        }
+      });
     }
 
     return { insertPosition: cursorPos, leadingSpace, trailingSpace };
-  }, [inputValueRef, onReferencesInserted, setInputValue, textareaRef]);
+  }, [inputValueRef, onCaretMoved, onReferencesInserted, setInputValue, textareaRef]);
 
   const addImage = useCallback((file: File, importScope: AttachmentImportScope) => {
     if (!ALLOWED_IMAGE_MIME_TYPES.includes(file.type)) {
@@ -617,13 +622,12 @@ export function useAttachmentHandling({
       });
       if (!mountedRef.current || typeof selected !== 'string') return;
       insertReferenceText([selected], 'folder');
-      textareaRef.current?.focus();
     } catch (err) {
       if (!mountedRef.current) return;
       console.error('[SimpleChatInput] Folder picker error:', err);
       toastRef.current.error(t('input.attachments.pickFolderFailed'));
     }
-  }, [insertReferenceText, setShowPlusMenu, textareaRef, toastRef, t]);
+  }, [insertReferenceText, setShowPlusMenu, toastRef, t]);
 
   const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
