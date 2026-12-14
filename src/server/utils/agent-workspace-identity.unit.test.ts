@@ -1,5 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, parse, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminAppConfig, ProjectSlim } from './admin-config';
@@ -54,10 +55,12 @@ vi.mock('./admin-config', async importOriginal => {
   };
 });
 
+import { handleTeamCreate } from '../employees/admin-handlers';
 import {
   registerWorkspaceAgent,
   resolvePersistedAgentWorkspaceRegistry,
   resolvePersistedAgentWorkspaceConflict,
+  validateWorkspaceForRegistration,
 } from './agent-workspace-identity';
 
 function project(overrides: Partial<ProjectSlim> = {}): ProjectSlim {
@@ -88,7 +91,7 @@ describe('persisted Agent workspace identity', () => {
 
   function workspace(): string {
     tempWorkspace ??= mkdtempSync(
-      join(process.cwd(), '.agenteam-agent-register-'),
+      join(tmpdir(), '.agenteam-agent-register-'),
     );
     return tempWorkspace;
   }
@@ -359,6 +362,242 @@ describe('persisted Agent workspace identity', () => {
     ];
     await expect(registerWorkspaceAgent(workspace())).rejects.toMatchObject({
       code: 'WORKSPACE_ARCHIVED',
+    });
+  });
+
+  describe('handleTeamCreate + real registerWorkspaceAgent managed projects path guard', () => {
+    const extraTempDirs: string[] = [];
+
+    afterEach(() => {
+      for (const dir of extraTempDirs.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    function makeFakeDataDir(): string {
+      const root = mkdtempSync(join(tmpdir(), 'agenteam-managed-home-'));
+      extraTempDirs.push(root);
+      const dataDir = join(root, '.agenteam');
+      mkdirSync(dataDir, { recursive: true });
+      return dataDir;
+    }
+
+    it('creates default managed workspace under <dataDir>/projects/<name> and auto-suffixes <name>-2 on collision', async () => {
+      state.projects = [];
+      state.config = { defaultPermissionMode: 'auto', agents: [] };
+      const dataDir = makeFakeDataDir();
+
+      const first = await handleTeamCreate(
+        {
+          name: 'AgenTeam',
+          permissionMode: 'dangerously-skip-permissions',
+          templateSource: 'imported-team-bundle',
+        },
+        { homeDir: dataDir },
+      );
+
+      expect(first.success).toBe(true);
+      expect(first.workspacePath).toBe(join(dataDir, 'projects', 'AgenTeam'));
+      expect(existsSync(join(dataDir, 'projects', 'AgenTeam'))).toBe(true);
+
+      const second = await handleTeamCreate(
+        {
+          name: 'AgenTeam',
+          permissionMode: 'dangerously-skip-permissions',
+          templateSource: 'imported-team-bundle',
+        },
+        { homeDir: dataDir },
+      );
+
+      expect(second.success).toBe(true);
+      expect(second.workspacePath).toBe(join(dataDir, 'projects', 'AgenTeam-2'));
+      expect(existsSync(join(dataDir, 'projects', 'AgenTeam-2'))).toBe(true);
+    });
+
+    it('allows explicit --workspace-path pointing to a single-level child under <dataDir>/projects/<name>', async () => {
+      state.projects = [];
+      state.config = { defaultPermissionMode: 'auto', agents: [] };
+      const dataDir = makeFakeDataDir();
+      const explicitDir = join(dataDir, 'projects', 'CustomTeam');
+
+      const res = await handleTeamCreate(
+        {
+          name: 'CustomTeam',
+          workspacePath: explicitDir,
+          permissionMode: 'dangerously-skip-permissions',
+          templateSource: 'imported-team-bundle',
+        },
+        { homeDir: dataDir },
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.workspacePath).toBe(explicitDir);
+      expect(existsSync(explicitDir)).toBe(true);
+    });
+
+    it('strictly blocks filesystem root, <dataDir>, <dataDir>/projects, private subdirs, traversal, multi-level nesting, and symlinks without leaving empty dirs', async () => {
+      state.projects = [];
+      state.config = { defaultPermissionMode: 'auto', agents: [] };
+      const dataDir = makeFakeDataDir();
+      const fsRoot = parse(dataDir).root;
+
+      const blockedPaths = [
+        fsRoot,
+        dataDir,
+        join(dataDir, 'projects'),
+        join(dataDir, 'credentials'),
+        join(dataDir, 'sessions'),
+        join(dataDir, 'projects', '..', 'credentials'),
+        join(dataDir, 'projects', 'nested', 'deep'),
+      ];
+
+      for (const badPath of blockedPaths) {
+        const existedBefore = existsSync(badPath);
+        const res = await handleTeamCreate(
+          { name: 'EvilTeam', workspacePath: badPath },
+          { homeDir: dataDir },
+        );
+        expect(res.success, `Expected rejection for ${badPath}`).toBe(false);
+        expect(res.code, `Expected WORKSPACE_PATH_UNSAFE for ${badPath}`).toBe('WORKSPACE_PATH_UNSAFE');
+        if (!existedBefore) {
+          expect(existsSync(badPath), `Must not leave orphan dir for ${badPath}`).toBe(false);
+        }
+      }
+
+      // Symlink / NTFS junction inside <dataDir>/projects pointing to private <dataDir>/credentials
+      const credsDir = join(dataDir, 'credentials');
+      const projectsDir = join(dataDir, 'projects');
+      mkdirSync(credsDir, { recursive: true });
+      mkdirSync(projectsDir, { recursive: true });
+      const evilLink = join(projectsDir, 'evil-link');
+      let linkCreated = false;
+      try {
+        symlinkSync(credsDir, evilLink, process.platform === 'win32' ? 'junction' : 'dir');
+        linkCreated = true;
+      } catch {
+        // Ignore if environment forbids symlink/junction creation
+      }
+      if (process.platform === 'win32') {
+        expect(linkCreated).toBe(true);
+      }
+      if (linkCreated) {
+        const linkRes = await handleTeamCreate(
+          { name: 'LinkEscape', workspacePath: evilLink },
+          { homeDir: dataDir },
+        );
+        expect(linkRes.success).toBe(false);
+        expect(linkRes.code).toBe('WORKSPACE_PATH_UNSAFE');
+      }
+    });
+
+    it('rejects Windows namespace prefixes, UNC aliases, reserved/illegal names, and junction-aliased dataDir', () => {
+      const dataDir = makeFakeDataDir();
+      const normalizedWin = dataDir.replace(/\//g, '\\');
+      const normalizedPosix = dataDir.replace(/\\/g, '/');
+      const uncShareWin = normalizedWin.replace(/^([A-Za-z]):/, '$1$');
+      const uncSharePosix = normalizedPosix.replace(/^([A-Za-z]):/, '$1$');
+
+      const namespaceAndUncPaths = [
+        `\\\\?\\${normalizedWin}\\credentials`,
+        `\\\\.\\${normalizedWin}\\credentials`,
+        `\\\\?\\${normalizedWin}`,
+        `\\\\?\\${normalizedWin}\\projects`,
+        `//?/${normalizedPosix}/credentials`,
+        `//./${normalizedPosix}/credentials`,
+        `\\\\localhost\\${uncShareWin}\\credentials`,
+        `//localhost/${uncSharePosix}/credentials`,
+        `\\/?/${normalizedPosix}/credentials`,
+        `/\\?\\${normalizedWin}\\credentials`,
+        `/\\localhost\\${uncShareWin}\\credentials`,
+      ];
+      for (const bad of namespaceAndUncPaths) {
+        expect(() => validateWorkspaceForRegistration(bad, { requireExisting: false, dataDir })).toThrow(
+          expect.objectContaining({ code: 'WORKSPACE_PATH_UNSAFE' }),
+        );
+      }
+
+      // Reserved device names (including CONIN$/CONOUT$/space-before-dot) and illegal chars
+      for (const badSegment of ['CONIN$', 'CONOUT$', 'CON .txt', 'bad:name', 'bad*name', 'bad?name']) {
+        const badPath = join(dataDir, 'projects', badSegment);
+        expect(() => validateWorkspaceForRegistration(badPath, { requireExisting: false, dataDir })).toThrow(
+          expect.objectContaining({ code: 'WORKSPACE_PATH_UNSAFE' }),
+        );
+      }
+
+      // Junction/symlink alias pointing to dataDir itself must still protect dataDir/credentials
+      const aliasParent = mkdtempSync(join(tmpdir(), 'agenteam-datadir-alias-'));
+      extraTempDirs.push(aliasParent);
+      const aliasedDataDir = join(aliasParent, 'linked-agenteam');
+      let aliasCreated = false;
+      try {
+        symlinkSync(dataDir, aliasedDataDir, process.platform === 'win32' ? 'junction' : 'dir');
+        aliasCreated = true;
+      } catch {
+        // Ignore if environment forbids symlink creation on non-Windows
+      }
+      if (process.platform === 'win32') {
+        expect(aliasCreated).toBe(true);
+      }
+      if (aliasCreated) {
+        const credsViaReal = join(dataDir, 'credentials');
+        mkdirSync(credsViaReal, { recursive: true });
+        expect(() =>
+          validateWorkspaceForRegistration(credsViaReal, {
+            requireExisting: true,
+            dataDir: aliasedDataDir,
+          }),
+        ).toThrow(expect.objectContaining({ code: 'WORKSPACE_PATH_UNSAFE' }));
+      }
+    });
+
+    it('rolls back newly created workspace directory on downstream registration failure, while preserving pre-existing directories', async () => {
+      state.projects = [];
+      state.config = { defaultPermissionMode: 'auto', agents: [] };
+      const dataDir = makeFakeDataDir();
+
+      // Case A: Newly created directory must be cleaned up when registerWorkspace fails
+      const newDir = join(dataDir, 'projects', 'RollbackTeam');
+      state.failProjectOnce = true;
+      const failNew = await handleTeamCreate(
+        { name: 'RollbackTeam', workspacePath: newDir },
+        { homeDir: dataDir },
+      );
+      expect(failNew.success).toBe(false);
+      expect(existsSync(newDir)).toBe(false);
+
+      // Case B: Pre-existing directory must NOT be deleted when registration fails
+      const existingDir = join(dataDir, 'projects', 'PreExistingTeam');
+      mkdirSync(existingDir, { recursive: true });
+      const sentinelFile = join(existingDir, 'keep.txt');
+      writeFileSync(sentinelFile, 'do not delete', 'utf8');
+      state.failProjectOnce = true;
+      const failExisting = await handleTeamCreate(
+        { name: 'PreExistingTeam', workspacePath: existingDir },
+        { homeDir: dataDir },
+      );
+      expect(failExisting.success).toBe(false);
+      expect(existsSync(existingDir)).toBe(true);
+      expect(existsSync(sentinelFile)).toBe(true);
+    });
+
+    it('accepts default ~/.agenteam/projects/<name> lexically while rejecting ~/.agenteam/projects, private subdirs, and Windows reserved names', () => {
+      const realDataDir = resolve(homedir(), '.agenteam');
+      const allowed = join(realDataDir, 'projects', 'NonExistentSafeTeam-v0814');
+      expect(validateWorkspaceForRegistration(allowed, { requireExisting: false })).toBe(allowed);
+
+      for (const unsafe of [
+        realDataDir,
+        join(realDataDir, 'projects'),
+        join(realDataDir, 'credentials'),
+        join(realDataDir, 'sessions-v2'),
+        join(realDataDir, 'projects', '..', 'hub'),
+        join(realDataDir, 'projects', 'a', 'b'),
+        join(realDataDir, 'projects', 'CON'),
+      ]) {
+        expect(() => validateWorkspaceForRegistration(unsafe, { requireExisting: false })).toThrow(
+          expect.objectContaining({ code: 'WORKSPACE_PATH_UNSAFE' }),
+        );
+      }
     });
   });
 });

@@ -35,7 +35,7 @@ afterEach(() => {
 describe('ISS-020 team-copy CLI bridge & guards', () => {
   it('handleTeamCreate persists imported-team-bundle without builtin templateId, applies full-open permissionMode, and disables background token burners', async () => {
     const homeDir = makeTempDir('agenteam-team-create-home-');
-    const customWorkspace = join(homeDir, 'custom-team-dir');
+    const customWorkspace = join(homeDir, 'projects', 'custom-team-dir');
 
     let projects: ProjectSlim[] = [
       {
