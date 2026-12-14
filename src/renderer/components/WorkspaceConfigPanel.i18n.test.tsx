@@ -90,10 +90,6 @@ vi.mock('@/features/plugins/WorkspacePluginsTab', () => ({
   WorkspacePluginsTab: () => <div data-testid="workspace-plugins-tab" />,
 }));
 
-vi.mock('./WorkspaceAgentsList', () => ({
-  default: () => <div />,
-}));
-
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mocks.invoke(...args),
 }));
@@ -233,5 +229,16 @@ describe('WorkspaceConfigPanel i18n', () => {
 
     expect(mocks.toastWarning).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('does not render the Sub-Agents section in the Team Plugins tab', async () => {
+    const user = userEvent.setup();
+    render(<WorkspaceConfigPanel agentDir="/Users/me/atmer" onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Team Plugins' }));
+
+    expect(screen.getByTestId('workspace-plugins-tab')).toBeInTheDocument();
+    expect(screen.queryByText('Sub-Agents')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Import Global Agent|引入全局 Agent/)).not.toBeInTheDocument();
   });
 });
