@@ -496,7 +496,7 @@ mod lifecycle_contract_tests {
         #[cfg(unix)]
         let mut detached_child = {
             use std::os::unix::process::CommandExt;
-            let mut cmd = std::process::Command::new("/bin/sleep");
+            let mut cmd = crate::process_cmd::new("/bin/sleep");
             cmd.arg("30");
             unsafe {
                 cmd.pre_exec(|| {
