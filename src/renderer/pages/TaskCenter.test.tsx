@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   taskUpdate: vi.fn(),
   taskUpdateStatus: vi.fn(),
   taskDelete: vi.fn(),
-  taskReadDoc: vi.fn(async () => '每天整理 AI 新闻'),
+  taskReadDoc: vi.fn(async (_taskId: string, _docName?: string) => '每天整理 AI 新闻'),
   taskAppendSession: vi.fn(),
   createSession: vi.fn(),
   deleteSession: vi.fn(async () => ({ deleted: true })),
@@ -543,5 +543,178 @@ describe('TaskCenter independent automation task card wall', () => {
     });
     expect(screen.getByText('将自动创建独立智能体，不显示在团队管理，彼此互不相通')).toBeInTheDocument();
     expect(onCreateIntentConsumed).toHaveBeenCalledWith(42);
+  });
+
+  it('omits summary line without rendering dash placeholder when empty, and falls back to task.md for legacy tasks', async () => {
+    mocks.taskList.mockResolvedValueOnce([
+      makeTask({
+        id: 'task-empty-summary',
+        name: '无摘要任务',
+        description: '',
+        workspaceId: 'proj-auto-1',
+      }),
+      makeTask({
+        id: 'task-legacy-doc',
+        name: '旧版指令任务',
+        description: '',
+        workspaceId: 'proj-auto-2',
+        preselectedSessionId: 'sess-auto-2',
+        sessionIds: ['sess-auto-2'],
+      }),
+    ]);
+    mocks.taskReadDoc.mockImplementation(async (taskId: string) => {
+      if (taskId === 'task-legacy-doc') {
+        return '# 指令\n- 每天汇总 GitHub Release 并提炼核心更新';
+      }
+      return '';
+    });
+
+    try {
+      render(<TaskCenter isActive={true} />);
+
+      await waitFor(() => {
+        expect(screen.getByText('无摘要任务')).toBeInTheDocument();
+        expect(screen.getByText('旧版指令任务')).toBeInTheDocument();
+      });
+
+      const emptyCard = screen.getByText('无摘要任务').closest('article')!;
+      expect(emptyCard.querySelector('[data-automation-card-summary]')).toBeNull();
+      expect(within(emptyCard).queryByText('—')).toBeNull();
+
+      await waitFor(() => {
+        const legacyCard = screen.getByText('旧版指令任务').closest('article')!;
+        const summaryEl = legacyCard.querySelector('[data-automation-card-summary="task-legacy-doc"]');
+        expect(summaryEl).not.toBeNull();
+        expect(summaryEl).toHaveClass('line-clamp-2');
+        expect(summaryEl?.textContent).toBe('指令 每天汇总 GitHub Release 并提炼核心更新');
+      });
+    } finally {
+      mocks.taskReadDoc.mockImplementation(async () => '每天整理 AI 新闻');
+    }
+  });
+
+  it('preserves in-flight task.md summary across list refreshes and retries after transient read errors', async () => {
+    const tasks = [
+      makeTask({
+        id: 'task-pending',
+        name: '并发刷新任务',
+        description: '',
+        workspaceId: 'proj-auto-1',
+      }),
+      makeTask({
+        id: 'task-retry',
+        name: '失败重试任务',
+        description: '',
+        workspaceId: 'proj-auto-2',
+        preselectedSessionId: 'sess-auto-2',
+        sessionIds: ['sess-auto-2'],
+      }),
+    ];
+    mocks.taskList.mockImplementation(async () => tasks.map((t) => ({ ...t })));
+
+    let resolvePending!: (value: string) => void;
+    let pendingCalls = 0;
+    let retryCalls = 0;
+
+    mocks.taskReadDoc.mockImplementation((taskId: string) => {
+      if (taskId === 'task-pending') {
+        pendingCalls += 1;
+        return new Promise<string>((resolve) => {
+          resolvePending = resolve;
+        });
+      }
+      if (taskId === 'task-retry') {
+        retryCalls += 1;
+        if (retryCalls === 1) {
+          return Promise.reject(new Error('transient IPC error'));
+        }
+        return Promise.resolve('- 失败后重试恢复的摘要内容');
+      }
+      return Promise.resolve('');
+    });
+
+    try {
+      const { rerender } = render(<TaskCenter isActive={true} />);
+
+      await waitFor(() => {
+        expect(screen.getByText('并发刷新任务')).toBeInTheDocument();
+        expect(screen.getByText('失败重试任务')).toBeInTheDocument();
+        expect(pendingCalls).toBe(1);
+        expect(retryCalls).toBe(1);
+      });
+
+      // Trigger a visibleEntries refresh while `task-pending` is still in-flight
+      // and after `task-retry` failed on its first attempt.
+      rerender(<TaskCenter isActive={false} />);
+      rerender(<TaskCenter isActive={true} />);
+
+      await waitFor(() => {
+        expect(retryCalls).toBe(2);
+      });
+      // `task-pending` must stay deduplicated while in-flight.
+      expect(pendingCalls).toBe(1);
+
+      // Now resolve the in-flight read; its summary must NOT be dropped.
+      resolvePending('# 定时巡检\n- 监控集群健康状态');
+
+      await waitFor(() => {
+        const pendingCard = screen.getByText('并发刷新任务').closest('article')!;
+        expect(
+          pendingCard.querySelector('[data-automation-card-summary="task-pending"]')?.textContent,
+        ).toBe('定时巡检 监控集群健康状态');
+
+        const retryCard = screen.getByText('失败重试任务').closest('article')!;
+        expect(
+          retryCard.querySelector('[data-automation-card-summary="task-retry"]')?.textContent,
+        ).toBe('失败后重试恢复的摘要内容');
+      });
+    } finally {
+      mocks.taskReadDoc.mockImplementation(async () => '每天整理 AI 新闻');
+    }
+  });
+
+  it('anchors create and chat modals inside the right main content pane with absolute inset-0 (not fixed) and supports ESC/backdrop close', async () => {
+    const { container } = render(<TaskCenter isActive={true} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('每日 AI 简报')).toBeInTheDocument();
+    });
+
+    const wall = container.querySelector('[data-automation-task-wall]');
+    expect(wall).not.toBeNull();
+    expect(wall).toHaveClass('relative', 'overflow-hidden');
+
+    // Open CreateAutomationTaskModal -> anchored inside main pane via absolute inset-0 (never fixed)
+    fireEvent.click(screen.getByRole('button', { name: '新建自动化任务' }));
+    const createDialog = container.querySelector('[data-create-automation-modal]') as HTMLElement;
+    expect(createDialog).not.toBeNull();
+    expect(createDialog).toHaveClass('absolute', 'inset-0', 'flex', 'items-center', 'justify-center');
+    expect(createDialog).not.toHaveClass('fixed');
+
+    // Backdrop click closes CreateAutomationTaskModal
+    fireEvent.click(createDialog);
+    expect(container.querySelector('[data-create-automation-modal]')).toBeNull();
+
+    // Reopen and verify ESC closes CreateAutomationTaskModal
+    fireEvent.click(screen.getByRole('button', { name: '新建自动化任务' }));
+    expect(container.querySelector('[data-create-automation-modal]')).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(container.querySelector('[data-create-automation-modal]')).toBeNull();
+
+    // Open AutomationTaskChatModal -> also anchored via absolute inset-0 (never fixed)
+    const card = screen.getByText('每日 AI 简报').closest('article')!;
+    fireEvent.click(card);
+    await waitFor(() => {
+      expect(container.querySelector('[data-automation-chat-modal="task-1"]')).not.toBeNull();
+    });
+    const chatDialog = container.querySelector('[data-automation-chat-modal="task-1"]') as HTMLElement;
+    expect(chatDialog).toHaveClass('absolute', 'inset-0', 'flex', 'items-center', 'justify-center');
+    expect(chatDialog).not.toHaveClass('fixed');
+
+    // ESC closes AutomationTaskChatModal
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(container.querySelector('[data-automation-chat-modal="task-1"]')).toBeNull();
+    });
   });
 });

@@ -49,6 +49,37 @@ export const AUTOMATION_TASK_AGENT_TAG = 'automation-agent';
 export const AUTOMATION_SOURCE_ALL = 'all';
 export const AUTOMATION_SOURCE_INDEPENDENT = 'independent';
 
+/**
+ * Normalize raw automation task instructions / `task.md` content into a clean
+ * single-paragraph summary suitable for the 2-line clamped card preview.
+ */
+export function summarizeAutomationInstructions(raw?: string | null, maxChars = 180): string {
+  if (!raw) return '';
+  const cleaned = raw
+    .replace(/\r\n/g, '\n')
+    .replace(/^\s*---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '')
+    .split('\n')
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^[-*+]\s+/, '')
+        .replace(/^\d+\.\s+/, '')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/__([^_]+)__/g, '$1'),
+    )
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const chars = Array.from(cleaned);
+  if (chars.length <= maxChars) return cleaned;
+  return `${chars.slice(0, Math.max(1, maxChars - 1)).join('').trimEnd()}…`;
+}
+
 export type AutomationScheduleKind = 'daily' | 'interval' | 'condition' | 'once';
 export type AutomationStatusFilter = 'all' | 'running' | 'scheduled' | 'paused';
 export type AutomationStatusBucket = 'running' | 'scheduled' | 'paused';
@@ -799,9 +830,11 @@ export async function createIndependentAutomationTask(
     titleSource: 'user',
   }).catch(() => null);
 
+  const summaryDescription = summarizeAutomationInstructions(trimmedInstructions);
   const createPayload: TaskCreateDirectInput & { taskMdContent: string } = {
     name: trimmedName,
     executor: 'agent',
+    ...(summaryDescription ? { description: summaryDescription } : {}),
     workspaceId: project.id,
     workspacePath: project.path,
     taskMdContent: trimmedInstructions,

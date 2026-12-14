@@ -79,6 +79,7 @@ export const AutomationTaskCard = memo(function AutomationTaskCard({
           : formatRelativeTime(task.lastExecutedAt ?? task.lastExecution?.at);
 
   const ctaText = openLabel ?? t('automation.card.openChat', '单击对话');
+  const trimmedSummary = summaryText.trim();
 
   return (
     <article
@@ -169,10 +170,15 @@ export const AutomationTaskCard = memo(function AutomationTaskCard({
           </span>
         </div>
 
-        {/* Summary: 2-line clamp */}
-        <p className="mt-3 line-clamp-2 min-h-[2.5rem] text-xs leading-relaxed text-[var(--ink-secondary)]">
-          {summaryText || '—'}
-        </p>
+        {/* Summary: 2-line clamp; omitted cleanly when empty (no placeholder dash) */}
+        {trimmedSummary && (
+          <p
+            data-automation-card-summary={task.id}
+            className="mt-3 line-clamp-2 text-xs leading-relaxed text-[var(--ink-secondary)]"
+          >
+            {trimmedSummary}
+          </p>
+        )}
       </div>
 
       {/* Bottom row: last/next status + action CTA */}

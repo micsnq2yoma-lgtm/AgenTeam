@@ -8,6 +8,7 @@ import { PlusIcon, SearchIcon, TasksIcon } from '@/components/icons';
 import {
   taskCenterAvailable,
   taskList,
+  taskReadDoc,
 } from '@/api/taskCenter';
 import { AutomationTaskCard } from '@/components/task-center/AutomationTaskCard';
 import { AutomationTaskChatModal } from '@/components/task-center/AutomationTaskChatModal';
@@ -25,6 +26,7 @@ import {
   resolveAutomationTaskStatusBucket,
   resolveTaskModelDisplay,
   resolveTaskNavigationSessionId,
+  summarizeAutomationInstructions,
   toggleAutomationTaskEnabled,
   type AutomationStatusFilter,
   type AutomationTaskSource,
@@ -83,7 +85,18 @@ export default function TaskCenter({
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [activeChatTaskId, setActiveChatTaskId] = useState<string | null>(null);
   const [activeDetailTaskId, setActiveDetailTaskId] = useState<string | null>(null);
+  const [docSummaryByTaskId, setDocSummaryByTaskId] = useState<Record<string, string>>({});
+  const docSummaryLoadedIdsRef = useRef<Set<string>>(new Set());
+  const docSummaryInFlightIdsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -206,6 +219,42 @@ export default function TaskCenter({
     [allTasks, independentLabel, projects, unknownTeamLabel],
   );
 
+  // Fallback for legacy tasks created before `description` was populated: lazily read
+  // `task.md` once per task id and derive a clean 2-line summary.
+  useEffect(() => {
+    if (!taskCenterAvailable()) return;
+    const missing = visibleEntries
+      .map((entry) => entry.task)
+      .filter(
+        (task) =>
+          !task.lastExecution?.error
+          && !task.description?.trim()
+          && !docSummaryLoadedIdsRef.current.has(task.id)
+          && !docSummaryInFlightIdsRef.current.has(task.id),
+      );
+    if (missing.length === 0) return;
+
+    for (const task of missing) {
+      const taskId = task.id;
+      docSummaryInFlightIdsRef.current.add(taskId);
+      void taskReadDoc(taskId, 'task')
+        .then((content) => {
+          docSummaryLoadedIdsRef.current.add(taskId);
+          const summary = summarizeAutomationInstructions(content);
+          if (!mountedRef.current || !summary) return;
+          setDocSummaryByTaskId((prev) =>
+            prev[taskId] === summary ? prev : { ...prev, [taskId]: summary },
+          );
+        })
+        .catch(() => {
+          // Leave taskId out of `docSummaryLoadedIdsRef` so a subsequent refresh can retry.
+        })
+        .finally(() => {
+          docSummaryInFlightIdsRef.current.delete(taskId);
+        });
+    }
+  }, [visibleEntries]);
+
   // Build dynamic source filter pills: All + Independent (if present) + teams with visible tasks.
   const sourceTabs = useMemo(() => {
     const countsByKey = new Map<string, { key: string; label: string; kind: AutomationTaskSource['kind']; count: number }>();
@@ -292,6 +341,7 @@ export default function TaskCenter({
       const haystack = [
         task.name,
         task.description ?? '',
+        docSummaryByTaskId[task.id] ?? '',
         task.lastExecution?.error ?? '',
         source.label,
         modelLabel,
@@ -304,6 +354,7 @@ export default function TaskCenter({
   }, [
     apiKeys,
     config,
+    docSummaryByTaskId,
     projects,
     providerVerifyStatus,
     providers,
@@ -439,7 +490,7 @@ export default function TaskCenter({
   return (
     <div
       data-automation-task-wall
-      className="flex h-full flex-col bg-[var(--paper)] text-[var(--ink)]"
+      className="relative flex h-full flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]"
     >
       {/* Top Header */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-6 pt-5 pb-3">
@@ -634,7 +685,8 @@ export default function TaskCenter({
               });
               const summaryText =
                 task.lastExecution?.error
-                || task.description
+                || summarizeAutomationInstructions(task.description)
+                || docSummaryByTaskId[task.id]
                 || '';
               const openLabel =
                 source.kind === 'independent'

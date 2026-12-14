@@ -147,14 +147,14 @@ export function CreateAutomationTaskModal({
       aria-modal="true"
       aria-labelledby="create-automation-task-title"
       data-create-automation-modal
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--ink)]/35 p-4 backdrop-blur-[2px]"
+      className="absolute inset-0 z-50 flex items-center justify-center bg-[var(--ink)]/35 p-4 backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget && !submitting) {
           onClose();
         }
       }}
     >
-      <div className="automation-modal-surface flex max-h-[90vh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-2xl">
+      <div className="automation-modal-surface flex max-h-[90%] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-2xl">
         <div className="flex items-start justify-between border-b border-[var(--line-subtle)] px-6 py-4">
           <div>
             <h2

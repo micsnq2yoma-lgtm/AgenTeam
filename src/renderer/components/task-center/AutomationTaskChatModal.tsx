@@ -30,6 +30,7 @@ import {
   resolveAutomationModelOptions,
   resolveAutomationTaskStatusBucket,
   resolveTaskModelValue,
+  summarizeAutomationInstructions,
   toggleAutomationTaskEnabled,
   updateAutomationTaskModel,
   type AutomationScheduleKind,
@@ -360,9 +361,11 @@ export function AutomationTaskChatModal({
           conditionCommand: editConditionCommand,
           onceAt: editOnceAt,
         });
+        const summaryDescription = summarizeAutomationInstructions(trimmedPrompt);
         const updated = await taskUpdate({
           id: task.id,
           name: trimmedName,
+          ...(summaryDescription ? { description: summaryDescription } : {}),
           prompt: trimmedPrompt,
           executionMode: schedulePayload.executionMode,
           intervalMinutes: schedulePayload.intervalMinutes,
@@ -439,14 +442,14 @@ export function AutomationTaskChatModal({
       aria-modal="true"
       aria-label={`自动化任务对话：${task.name}`}
       data-automation-chat-modal={task.id}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--ink)]/35 p-4 backdrop-blur-[2px]"
+      className="absolute inset-0 z-50 flex items-center justify-center bg-[var(--ink)]/35 p-4 backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
         }
       }}
     >
-      <div className="relative flex h-[min(88vh,860px)] w-[min(90vw,1180px)] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-2xl">
+      <div className="relative flex h-[min(90%,860px)] w-[min(94%,1180px)] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-2xl">
         {/* Modal Header */}
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--line-subtle)] bg-[var(--paper)] px-5 py-3">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">

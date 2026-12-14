@@ -67,6 +67,7 @@ import {
   resolveAutomationTaskSource,
   resolveAutomationTaskStatusBucket,
   resolveTaskNavigationSessionId,
+  summarizeAutomationInstructions,
   updateAutomationTaskModel,
 } from './automationTaskAgentService';
 
@@ -313,6 +314,7 @@ describe('automationTaskAgentService', () => {
     expect(mocks.taskCreateDirect).toHaveBeenCalledWith(
       expect.objectContaining({
         name: '竞品监控',
+        description: '每天抓取竞品更新并总结',
         workspaceId: 'proj-new',
         workspacePath: '/isolated/task-new',
         runMode: 'single-session',
@@ -729,5 +731,54 @@ describe('automationTaskAgentService', () => {
         sessionIds: [],
       }),
     ).toBeNull();
+  });
+
+  it('summarizes task instructions cleanly by stripping frontmatter and markdown formatting', () => {
+    expect(summarizeAutomationInstructions('')).toBe('');
+    expect(summarizeAutomationInstructions('   \n\t  ')).toBe('');
+    expect(summarizeAutomationInstructions(undefined)).toBe('');
+
+    const raw = [
+      '---',
+      'title: Daily Digest',
+      '---',
+      '# 每日任务目标',
+      '- 每天上午 **9:00** 抓取 `AI` 新闻',
+      '1. 输出 [精简摘要](https://example.com) 并发送到飞书',
+    ].join('\n');
+
+    expect(summarizeAutomationInstructions(raw)).toBe(
+      '每日任务目标 每天上午 9:00 抓取 AI 新闻 输出 精简摘要 并发送到飞书',
+    );
+
+    const longText = '甲'.repeat(220);
+    const truncated = summarizeAutomationInstructions(longText, 20);
+    expect(Array.from(truncated).length).toBe(20);
+    expect(truncated.endsWith('…')).toBe(true);
+
+    // Body with two Markdown horizontal rules (no leading frontmatter) must not lose content between them.
+    const bodyWithRules = [
+      '第一段说明',
+      '---',
+      '中间核心执行步骤绝对不能被误删',
+      '---',
+      '最后一段收尾',
+    ].join('\n');
+    const summaryWithRules = summarizeAutomationInstructions(bodyWithRules);
+    expect(summaryWithRules).toContain('第一段说明');
+    expect(summaryWithRules).toContain('中间核心执行步骤绝对不能被误删');
+    expect(summaryWithRules).toContain('最后一段收尾');
+
+    // Emoji truncation must slice by Unicode codepoint without splitting surrogate pairs.
+    const emojiText = 'a🚀'.repeat(15);
+    const truncatedEmoji = summarizeAutomationInstructions(emojiText, 6);
+    expect(Array.from(truncatedEmoji).length).toBe(6);
+    expect(truncatedEmoji).toBe('a🚀a🚀a…');
+    expect(
+      Array.from(truncatedEmoji).every((ch) => {
+        const cp = ch.codePointAt(0)!;
+        return cp < 0xd800 || cp > 0xdfff;
+      }),
+    ).toBe(true);
   });
 });
