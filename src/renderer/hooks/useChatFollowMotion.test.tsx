@@ -268,4 +268,21 @@ describe('chat follow motion', () => {
     f.unmount();
     expect(frames.size).toBe(0);
   });
+
+  it('converges instead of oscillating forever when virtualizer height ping-pongs after jumping to a session', () => {
+    const f = fixture();
+    // Simulate a notification jump: force follow while virtualizer alternates
+    // between estimated/placeholder height (1800) and measured image height (2600).
+    f.props.followEnabledRef.current = 'force';
+    f.scrollTo.mockClear();
+
+    for (let i = 0; i < 30; i++) {
+      f.geometry.height = i % 2 === 0 ? 2600 : 1800;
+      act(() => f.result.current());
+      advance();
+    }
+
+    // Must stop ping-ponging well before 30 writes instead of flickering indefinitely.
+    expect(f.scrollTo.mock.calls.length).toBeLessThanOrEqual(8);
+  });
 });

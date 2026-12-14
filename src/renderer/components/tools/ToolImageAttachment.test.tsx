@@ -36,8 +36,7 @@ describe('ToolImageAttachment', () => {
     expect(shell).not.toHaveClass('block', 'max-w-sm');
 
     const image = screen.getByRole('img');
-    expect(image).toHaveClass('max-h-80', 'max-w-full', 'h-auto', 'object-contain');
-    expect(image).not.toHaveClass('w-auto');
+    expect(image).toHaveClass('max-h-80', 'max-w-full', 'h-auto', 'w-auto', 'object-contain');
 
     const stack = container.firstElementChild;
     expect(stack).toHaveClass('items-start', 'max-w-full');
@@ -67,5 +66,21 @@ describe('ToolImageAttachment', () => {
     expect(screen.getByRole('button', { name: 'Save as…' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy local path' })).toBeInTheDocument();
     expect(screen.getByText('Generated reference image')).toBeInTheDocument();
+  });
+
+  it('does not use loading="lazy" inside virtualized lists and preserves measured dimensions across remounts', () => {
+    const { unmount } = render(<ToolImageAttachment attachment={attachment} />);
+    const image = screen.getByRole('img');
+    expect(image).not.toHaveAttribute('loading', 'lazy');
+
+    Object.defineProperty(image, 'naturalWidth', { value: 1200, configurable: true });
+    Object.defineProperty(image, 'naturalHeight', { value: 600, configurable: true });
+    fireEvent.load(image);
+    unmount();
+
+    render(<ToolImageAttachment attachment={attachment} />);
+    const remounted = screen.getByRole('img');
+    expect(remounted.style.aspectRatio).toBe('1200 / 600');
+    expect(remounted).toHaveClass('w-auto');
   });
 });
