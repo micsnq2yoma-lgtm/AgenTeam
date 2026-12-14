@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -21,9 +30,13 @@ import {
   validateLoopbackUrl,
   validateQaSandboxPath,
 } from './cdp-launcher.mjs';
-import { verifyEvidencePack, writeEvidencePack } from './evidence-pack.mjs';
+import { VALID_VERDICTS, verifyEvidencePack, writeEvidencePack } from './evidence-pack.mjs';
 import { startMockHubServer, startMockLlmServer } from './mock-servers.mjs';
-import { KNOWN_BAD_MUTATION_FIXTURES, runMutationCanarySuite } from './mutation-canary.mjs';
+import {
+  KNOWN_BAD_MUTATION_FIXTURES,
+  evaluateOverlapHtmlInDom,
+  runMutationCanarySuite,
+} from './mutation-canary.mjs';
 
 const tempDirs: string[] = [];
 
@@ -43,7 +56,7 @@ afterEach(() => {
 });
 
 describe('QA Sandbox Path & CDP Launcher Fail-Closed Guard', () => {
-  it('rejects empty, relative, UNC, and real ~/.agenteam overlapping paths', () => {
+  it('rejects empty, relative, UNC, symlink ancestor, and real ~/.agenteam overlapping paths', () => {
     const fakeHome = createScratchDir('qa-cdp-home-');
     const realAgenteam = join(fakeHome, '.agenteam');
     mkdirSync(realAgenteam, { recursive: true });
@@ -55,6 +68,13 @@ describe('QA Sandbox Path & CDP Launcher Fail-Closed Guard', () => {
     expect(() => validateQaSandboxPath(realAgenteam, { homeDir: fakeHome })).toThrow(/overlaps real user state/);
     expect(() => validateQaSandboxPath(join(realAgenteam, 'nested'), { homeDir: fakeHome })).toThrow(/overlaps real user state/);
     expect(() => validateQaSandboxPath(fakeHome, { homeDir: fakeHome })).toThrow(/overlaps real user state/);
+
+    const linkRoot = createScratchDir('qa-cdp-link-');
+    const sneakyLink = join(linkRoot, 'to-agenteam');
+    symlinkSync(realAgenteam, sneakyLink, process.platform === 'win32' ? 'junction' : 'dir');
+    expect(() => validateQaSandboxPath(join(sneakyLink, 'new-child'), { homeDir: fakeHome })).toThrow(
+      /overlaps real user state/,
+    );
 
     if (process.platform === 'win32') {
       expect(() =>
@@ -90,13 +110,34 @@ describe('QA Sandbox Path & CDP Launcher Fail-Closed Guard', () => {
     ]);
   });
 
-  it('connects over CDP without calling bringToFront() and cleans up lock/process on teardown', async () => {
+  it('connects over CDP without bringToFront() and escalates SIGTERM -> SIGKILL when child ignores SIGTERM', async () => {
     const fakeHome = createScratchDir('qa-launch-home-');
     const sandboxDir = join(createScratchDir('qa-launch-sandbox-'), 'run');
     const fakeBin = join(createScratchDir('qa-launch-bin-'), 'AgenTeam.exe');
     writeFileSync(fakeBin, 'stub-binary', 'utf8');
 
-    const killMock = vi.fn();
+    const signalsSent: string[] = [];
+    const fakeChild = new EventEmitter() as EventEmitter & {
+      killed: boolean;
+      exitCode: number | null;
+      signalCode: NodeJS.Signals | null;
+      kill: (sig?: string) => boolean;
+    };
+    fakeChild.killed = false;
+    fakeChild.exitCode = null;
+    fakeChild.signalCode = null;
+    fakeChild.kill = vi.fn((sig?: string) => {
+      // Simulate real Node.js ChildProcess: `killed` flips to true on first kill(),
+      // even if process ignores SIGTERM and stays alive (`exitCode === null`).
+      fakeChild.killed = true;
+      signalsSent.push(sig ?? 'SIGTERM');
+      if (sig === 'SIGKILL') {
+        fakeChild.signalCode = 'SIGKILL';
+        fakeChild.emit('exit', null, 'SIGKILL');
+      }
+      return true;
+    });
+
     const closeMock = vi.fn(async () => {});
     const bringToFrontMock = vi.fn();
     const fakePage = { bringToFront: bringToFrontMock };
@@ -105,10 +146,7 @@ describe('QA Sandbox Path & CDP Launcher Fail-Closed Guard', () => {
       close: closeMock,
     };
 
-    const spawnMock = vi.fn(() => ({
-      killed: false,
-      kill: killMock,
-    }));
+    const spawnMock = vi.fn(() => fakeChild);
 
     const session = await launchQaCandidate({
       binaryPath: fakeBin,
@@ -127,13 +165,13 @@ describe('QA Sandbox Path & CDP Launcher Fail-Closed Guard', () => {
 
     await session.cleanup();
     expect(closeMock).toHaveBeenCalledTimes(1);
-    expect(killMock).toHaveBeenCalled();
+    expect(signalsSent).toEqual(['SIGTERM', 'SIGKILL']);
     expect(existsSync(session.lockFilePath)).toBe(false);
   });
 });
 
-describe('Deterministic QA Assertions & Mutation Canary (Lock 1)', () => {
-  it('catches 4/4 known-bad regressions in Mutation Canary suite and returns PASS', () => {
+describe('Deterministic QA Assertions & Real-DOM Mutation Canary (Lock 1)', () => {
+  it('catches 4/4 known-bad regressions in real JSDOM Mutation Canary suite and returns PASS', () => {
     const result = runMutationCanarySuite();
     expect(result.total).toBe(4);
     expect(result.caught).toBe(4);
@@ -145,6 +183,31 @@ describe('Deterministic QA Assertions & Mutation Canary (Lock 1)', () => {
       'canary-3-card-height-mismatch-24px',
       'canary-4-loading-regression-flicker',
     ]);
+    // Verify canary 1 genuinely caught BOTH rect intersection AND elementsFromPoint hit interception
+    const canary1Reasons = result.cases[0].violations.map((v: { reason: string }) => v.reason);
+    expect(canary1Reasons).toContain('rect-intersection');
+    expect(canary1Reasons).toContain('elements-from-point-blocked');
+  });
+
+  it('distinguishes real z-order hit interception from non-blocking floating elements in JSDOM', () => {
+    const cleanHtml = [
+      '<div id="viewport" style="left:0px;top:0px;width:1280px;height:800px">',
+      '  <button id="composer-send-btn" data-protected="true" style="left:1050px;top:720px;width:44px;height:44px;z-index:10">发送</button>',
+      '  <button id="atm-floating-ball" data-floating="true" style="left:1200px;top:620px;width:54px;height:54px;z-index:50">ATM</button>',
+      '</div>',
+    ].join('\n');
+    expect(evaluateOverlapHtmlInDom(cleanHtml).ok).toBe(true);
+
+    // Floating element behind send button (lower z-index) should not falsely trigger elements-from-point-blocked
+    const lowerZOverlapHtml = [
+      '<div id="viewport" style="left:0px;top:0px;width:1280px;height:800px">',
+      '  <button id="composer-send-btn" data-protected="true" style="left:1120px;top:720px;width:44px;height:44px;z-index:100">发送</button>',
+      '  <button id="atm-floating-ball" data-floating="true" style="left:1124px;top:720px;width:54px;height:54px;z-index:1">ATM</button>',
+      '</div>',
+    ].join('\n');
+    const lowerZRes = evaluateOverlapHtmlInDom(lowerZOverlapHtml);
+    expect(lowerZRes.ok).toBe(false);
+    expect(lowerZRes.violations.map((v: { reason: string }) => v.reason)).toEqual(['rect-intersection']);
   });
 
   it('returns BLOCKED if any known-bad fixture slips past assertions', () => {
@@ -206,6 +269,23 @@ describe('Deterministic QA Assertions & Mutation Canary (Lock 1)', () => {
     ]);
     expect(badRes.ok).toBe(false);
     expect(badRes.violations).toHaveLength(2);
+  });
+
+  it('enforces contiguous >= 500ms settled window in R-14 anti-flicker probe (no stitching across loading flicker)', () => {
+    const splitByFlicker = assertAntiFlickerTemporal([
+      { timestampMs: 0, loading: false, settled: true, anchorY: 400 },
+      { timestampMs: 300, loading: false, settled: true, anchorY: 400 },
+      { timestampMs: 350, loading: true, settled: true, anchorY: 400 },
+      { timestampMs: 400, loading: false, settled: true, anchorY: 400 },
+      { timestampMs: 700, loading: false, settled: true, anchorY: 400 },
+    ]);
+    expect(splitByFlicker.ok).toBe(false);
+    expect(splitByFlicker.loadingRegressions).toBe(1);
+    expect(splitByFlicker.settledWindowMs).toBe(300);
+    expect(splitByFlicker.violations.map((v: { reason: string }) => v.reason)).toEqual([
+      'loading-regression-detected',
+      'settled-window-too-short',
+    ]);
   });
 
   it('passes clean snapshots across overlap, card grid, typography/hit-target, and R-14 anti-flicker', () => {
@@ -295,37 +375,71 @@ describe('Loopback Mock Hub & Mock LLM Servers', () => {
 });
 
 describe('Evidence Pack Generator (Lock 4)', () => {
-  it('writes verdict.json, run.json, hashes.sha256, and report.md and detects tampering', () => {
-    const packDir = join(createScratchDir('qa-evidence-'), 'pack');
+  it('supports all 4 verdicts (PASS / FAIL / BLOCKED / FLAKY) with clean verification', () => {
+    const fakeCandidate = join(createScratchDir('qa-cand-4state-'), 'AgenTeam.exe');
+    writeFileSync(fakeCandidate, 'candidate-binary-bytes-v0.8.15', 'utf8');
+
+    expect(VALID_VERDICTS).toEqual(['PASS', 'FAIL', 'BLOCKED', 'FLAKY']);
+    for (const verdict of VALID_VERDICTS) {
+      const packDir = join(createScratchDir(`qa-ev-${verdict.toLowerCase()}-`), 'pack');
+      const created = writeEvidencePack({
+        outputDir: packDir,
+        verdict,
+        candidatePath: fakeCandidate,
+        summary: `Verdict test: ${verdict}`,
+        checks: [{ name: `check-${verdict.toLowerCase()}`, status: verdict, detail: 'ok' }],
+      });
+      expect(created.verdict).toBe(verdict);
+      expect(verifyEvidencePack(packDir)).toMatchObject({
+        ok: true,
+        runId: created.runId,
+        verdict,
+        candidateSha256: created.candidateSha256,
+      });
+    }
+  });
+
+  it('catches SHA-256 tampering, missing hash entries (deleting verdict.json line), and corrupt JSON without throwing', () => {
     const fakeCandidate = join(createScratchDir('qa-candidate-'), 'AgenTeam.exe');
     writeFileSync(fakeCandidate, 'candidate-binary-bytes-v0.8.15', 'utf8');
 
-    const created = writeEvidencePack({
-      outputDir: packDir,
+    // Case 1: Tamper with verdict.json AND strip verdict.json line from hashes.sha256
+    const packDir1 = join(createScratchDir('qa-evidence-strip-'), 'pack');
+    const created1 = writeEvidencePack({
+      outputDir: packDir1,
       verdict: 'PASS',
       candidatePath: fakeCandidate,
-      summary: 'All deterministic probes and mutation canaries passed.',
-      checks: [
-        { name: 'mutation-canary', status: 'PASS', detail: '4/4 caught' },
-        { name: 'r13-backdrop-sync', status: 'PASS', detail: '19999/20000/20001 verified' },
-      ],
-      metadata: { canaryWatermark: 'QA-CANARY-TEST' },
+      summary: 'Original pass',
+      checks: [{ name: 'mutation-canary', status: 'PASS', detail: '4/4 caught' }],
     });
+    const strippedHashes = readFileSync(created1.files.hashesPath, 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => !line.endsWith('  verdict.json'))
+      .join('\n');
+    writeFileSync(created1.files.hashesPath, `${strippedHashes}\n`, 'utf8');
+    writeFileSync(
+      created1.files.verdictPath,
+      readFileSync(created1.files.verdictPath, 'utf8').replace('PASS', 'FAIL'),
+      'utf8',
+    );
+    const strippedVerify = verifyEvidencePack(packDir1);
+    expect(strippedVerify.ok).toBe(false);
+    expect(
+      strippedVerify.errors.some((e: string) => e.includes('Missing required hash entry in hashes.sha256: verdict.json')),
+    ).toBe(true);
 
-    expect(created.verdict).toBe('PASS');
-    expect(verifyEvidencePack(packDir)).toMatchObject({
-      ok: true,
-      runId: created.runId,
+    // Case 2: Corrupt JSON returns { ok: false, reason: 'corrupt-json' } instead of throwing
+    const packDir2 = join(createScratchDir('qa-evidence-corrupt-'), 'pack');
+    const created2 = writeEvidencePack({
+      outputDir: packDir2,
       verdict: 'PASS',
-      candidateSha256: created.candidateSha256,
+      candidatePath: fakeCandidate,
+      summary: 'Will corrupt',
     });
-
-    // Tamper with verdict.json and verify SHA-256 mismatch is caught
-    const tampered = readFileSync(created.files.verdictPath, 'utf8').replace('PASS', 'FAIL');
-    writeFileSync(created.files.verdictPath, tampered, 'utf8');
-    const tamperedVerify = verifyEvidencePack(packDir);
-    expect(tamperedVerify.ok).toBe(false);
-    expect(tamperedVerify.errors.some((e) => e.includes('SHA-256 mismatch'))).toBe(true);
+    writeFileSync(created2.files.verdictPath, '{corrupt-json', 'utf8');
+    const corruptVerify = verifyEvidencePack(packDir2);
+    expect(corruptVerify.ok).toBe(false);
+    expect(corruptVerify.reason).toBe('corrupt-json');
   });
 });
 
@@ -335,6 +449,46 @@ describe('Portable QA Assembler (R-11)', () => {
     expect(mappings.length).toBeGreaterThan(10);
     expect(mappings.some((m) => m.targetRel === 'server-dist.js')).toBe(true);
     expect(mappings.some((m) => m.targetRel === 'nodejs')).toBe(true);
+  });
+
+  it('rejects symlinked ancestor subdirs, macOS /Applications/AgenTeam.app, and --verify targeting ~/.agenteam', () => {
+    const root = createScratchDir('qa-port-guard-');
+    const fakeHome = join(root, 'home');
+    const realAgenteam = join(fakeHome, '.agenteam');
+    mkdirSync(realAgenteam, { recursive: true });
+
+    // Symlink/junction pointing to real ~/.agenteam with non-existent child subdir
+    const sneakyLink = join(root, 'link-to-agenteam');
+    symlinkSync(realAgenteam, sneakyLink, process.platform === 'win32' ? 'junction' : 'dir');
+    expect(() =>
+      assertSafePortableOutputDir(join(sneakyLink, 'nonexistent-out'), { homeDir: fakeHome }),
+    ).toThrow(/forbidden path/);
+
+    // macOS production install paths
+    expect(() =>
+      assertSafePortableOutputDir('/Applications/AgenTeam.app', { homeDir: fakeHome }),
+    ).toThrow(/forbidden/);
+    expect(() =>
+      assertSafePortableOutputDir('/Applications/AgenTeam.app/Contents/Resources', { homeDir: fakeHome }),
+    ).toThrow(/forbidden/);
+    expect(() =>
+      assertSafePortableOutputDir(join(fakeHome, 'Applications', 'AgenTeam.app'), { homeDir: fakeHome }),
+    ).toThrow(/forbidden/);
+
+    // --verify targeting ~/.agenteam or candidateDir targeting ~/.agenteam must be rejected
+    expect(() =>
+      verifyPortableQaManifest({ targetDir: realAgenteam, homeDir: fakeHome }),
+    ).toThrow(/forbidden path/);
+
+    const safeOut = join(root, 'safe-out');
+    mkdirSync(safeOut, { recursive: true });
+    expect(() =>
+      verifyPortableQaManifest({
+        targetDir: safeOut,
+        candidateDir: realAgenteam,
+        homeDir: fakeHome,
+      }),
+    ).toThrow(/forbidden path/);
   });
 
   it('assembles binary + resources 1:1, emits manifest.sha256.json, and verifies against candidate tree', () => {
@@ -366,13 +520,14 @@ describe('Portable QA Assembler (R-11)', () => {
     );
 
     const outputDir = join(root, 'portable-out');
+    const fakeHome = join(root, 'fake-home');
     const assembled = assemblePortableQa({
       repoRoot: fakeRepo,
       tauriConfPath: confPath,
       binaryPath: fakeExe,
       binaryName: 'AgenTeam.exe',
       outputDir,
-      homeDir: join(root, 'fake-home'),
+      homeDir: fakeHome,
     });
 
     expect(assembled.manifest.totalFiles).toBe(3);
@@ -383,6 +538,7 @@ describe('Portable QA Assembler (R-11)', () => {
     const verified = verifyPortableQaManifest({
       targetDir: outputDir,
       candidateDir: outputDir,
+      homeDir: fakeHome,
     });
     expect(verified.ok).toBe(true);
     expect(verified.target.checkedFiles).toBe(3);
@@ -390,15 +546,8 @@ describe('Portable QA Assembler (R-11)', () => {
 
     // Mutate a resource file and verify tampering is caught
     writeFileSync(join(outputDir, 'server-dist.js'), 'console.log("tampered");\n', 'utf8');
-    const failedVerify = verifyPortableQaManifest({ targetDir: outputDir });
+    const failedVerify = verifyPortableQaManifest({ targetDir: outputDir, homeDir: fakeHome });
     expect(failedVerify.ok).toBe(false);
     expect(failedVerify.target.mismatched).toHaveLength(1);
-
-    // Refuse real ~/.agenteam output directory
-    expect(() =>
-      assertSafePortableOutputDir(join(root, 'fake-home', '.agenteam'), {
-        homeDir: join(root, 'fake-home'),
-      }),
-    ).toThrow(/forbidden path/);
   });
 });

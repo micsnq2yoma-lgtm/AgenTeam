@@ -170,8 +170,16 @@ export function writeEvidencePack(options) {
   };
 }
 
+const REQUIRED_HASH_ENTRIES = Object.freeze([
+  'verdict.json',
+  'run.json',
+  'report.md',
+  '*candidate',
+]);
+
 /**
  * Verify an evidence pack's `hashes.sha256` and cross-check `runId` + `candidateSha256`.
+ * Never throws on corrupt JSON; enforces that all required manifest entries are present.
  */
 export function verifyEvidencePack(packDir) {
   const absDir = resolve(packDir);
@@ -186,11 +194,40 @@ export function verifyEvidencePack(packDir) {
     }
   }
   if (errors.length > 0) {
-    return { ok: false, errors };
+    return { ok: false, reason: 'missing-file', errors };
   }
 
-  const verdictJson = JSON.parse(readFileSync(verdictPath, 'utf8'));
-  const runJson = JSON.parse(readFileSync(runPath, 'utf8'));
+  let verdictJson;
+  let runJson;
+  try {
+    verdictJson = JSON.parse(readFileSync(verdictPath, 'utf8'));
+  } catch (error) {
+    return {
+      ok: false,
+      reason: 'corrupt-json',
+      errors: [`Corrupt verdict.json: ${error instanceof Error ? error.message : String(error)}`],
+    };
+  }
+  try {
+    runJson = JSON.parse(readFileSync(runPath, 'utf8'));
+  } catch (error) {
+    return {
+      ok: false,
+      reason: 'corrupt-json',
+      errors: [`Corrupt run.json: ${error instanceof Error ? error.message : String(error)}`],
+    };
+  }
+
+  if (!verdictJson || typeof verdictJson !== 'object') {
+    errors.push('verdict.json must be a JSON object');
+  }
+  if (!runJson || typeof runJson !== 'object') {
+    errors.push('run.json must be a JSON object');
+  }
+  if (errors.length > 0) {
+    return { ok: false, reason: 'corrupt-json', errors };
+  }
+
   if (!VALID_VERDICTS.includes(verdictJson.verdict)) {
     errors.push(`Invalid verdict value: ${verdictJson.verdict}`);
   }
@@ -206,6 +243,8 @@ export function verifyEvidencePack(packDir) {
     .map((line) => line.trim())
     .filter(Boolean);
 
+  const seenEntries = new Set();
+
   for (const line of lines) {
     const match = line.match(/^([0-9a-f]{64})\s+(.+)$/i);
     if (!match) {
@@ -213,6 +252,7 @@ export function verifyEvidencePack(packDir) {
       continue;
     }
     const [, expectedHash, fileLabel] = match;
+    seenEntries.add(fileLabel);
     if (fileLabel === '*candidate') {
       if (expectedHash.toLowerCase() !== verdictJson.candidateSha256) {
         errors.push('Candidate SHA-256 in hashes.sha256 does not match verdict.json');
@@ -230,8 +270,15 @@ export function verifyEvidencePack(packDir) {
     }
   }
 
+  for (const requiredEntry of REQUIRED_HASH_ENTRIES) {
+    if (!seenEntries.has(requiredEntry)) {
+      errors.push(`Missing required hash entry in hashes.sha256: ${requiredEntry}`);
+    }
+  }
+
   return {
     ok: errors.length === 0,
+    ...(errors.length > 0 ? { reason: 'verification-failed' } : {}),
     runId: verdictJson.runId,
     verdict: verdictJson.verdict,
     candidateSha256: verdictJson.candidateSha256,

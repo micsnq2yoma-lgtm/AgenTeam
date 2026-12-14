@@ -51,32 +51,68 @@ function isUncPath(inputPath) {
 }
 
 /**
- * Fail-closed validation for portable QA output directory.
- * Rejects empty, relative, UNC, symlinked targets, and any path overlapping
- * real `~/.agenteam` or standard Windows/macOS install directories.
+ * Resolve the deepest existing ancestor via realpathSync so symlinks/junctions
+ * in parent directories cannot bypass the forbidden-path overlap guard.
+ */
+function resolveWithExistingAncestor(targetPath) {
+  const abs = resolve(targetPath);
+  let probe = abs;
+  const tailSegments = [];
+  while (!existsSync(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) break;
+    tailSegments.unshift(probe.slice(parent.length).replace(/^[\\/]+/, ''));
+    probe = parent;
+  }
+  const realBase = existsSync(probe) ? realpathSync(probe) : probe;
+  return tailSegments.length > 0 ? join(realBase, ...tailSegments) : realBase;
+}
+
+function isMacAppPath(inputPath) {
+  const posix = inputPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  return (
+    posix === '/Applications/AgenTeam.app' ||
+    posix.startsWith('/Applications/AgenTeam.app/')
+  );
+}
+
+/**
+ * Fail-closed validation for portable QA target / verify / candidate directories.
+ * Rejects empty, relative, UNC, symlinked targets (and symlinked ancestors),
+ * and any path overlapping real `~/.agenteam` or production Windows/macOS
+ * install directories.
  */
 export function assertSafePortableOutputDir(targetDir, options = {}) {
   const home = options.homeDir ?? homedir();
   if (typeof targetDir !== 'string' || targetDir.trim().length === 0) {
-    throw new Error('Portable QA output directory must be a non-empty string.');
+    throw new Error('Portable QA directory must be a non-empty string.');
   }
   const trimmed = targetDir.trim();
   if (isUncPath(trimmed)) {
-    throw new Error(`Portable QA output directory must not be a UNC path: ${trimmed}`);
+    throw new Error(`Portable QA directory must not be a UNC path: ${trimmed}`);
+  }
+  if (isMacAppPath(trimmed)) {
+    throw new Error(`Portable QA directory overlaps forbidden macOS install path: ${trimmed}`);
   }
   if (!isAbsolute(trimmed)) {
-    throw new Error(`Portable QA output directory must be an absolute path: ${trimmed}`);
+    throw new Error(`Portable QA directory must be an absolute path: ${trimmed}`);
   }
   if (existsSync(trimmed)) {
     const lstat = lstatSync(trimmed);
     if (lstat.isSymbolicLink()) {
-      throw new Error(`Portable QA output directory must not be a symbolic link: ${trimmed}`);
+      throw new Error(`Portable QA directory must not be a symbolic link: ${trimmed}`);
     }
   }
 
-  const resolvedTarget = existsSync(trimmed) ? realpathSync(trimmed) : resolve(trimmed);
+  const resolvedTarget = resolveWithExistingAncestor(trimmed);
+  if (isMacAppPath(resolvedTarget)) {
+    throw new Error(`Portable QA directory overlaps forbidden macOS install path: ${resolvedTarget}`);
+  }
+
   const forbiddenRoots = [
     join(home, '.agenteam'),
+    join(home, 'Applications', 'AgenTeam.app'),
+    '/Applications/AgenTeam.app',
   ];
   if (process.platform === 'win32') {
     const localAppData = options.localAppData ?? process.env.LOCALAPPDATA;
@@ -86,10 +122,10 @@ export function assertSafePortableOutputDir(targetDir, options = {}) {
   }
 
   for (const forbidden of forbiddenRoots) {
-    const resolvedForbidden = existsSync(forbidden) ? realpathSync(forbidden) : resolve(forbidden);
+    const resolvedForbidden = resolveWithExistingAncestor(forbidden);
     if (pathsOverlap(resolvedTarget, resolvedForbidden)) {
       throw new Error(
-        `Portable QA output directory overlaps forbidden path (${resolvedForbidden}): ${resolvedTarget}`,
+        `Portable QA directory overlaps forbidden path (${resolvedForbidden}): ${resolvedTarget}`,
       );
     }
   }
@@ -281,12 +317,18 @@ export function assemblePortableQa(options) {
 export function verifyPortableQaManifest(options) {
   const {
     targetDir,
-    manifestPath = join(resolve(targetDir), MANIFEST_FILENAME),
+    manifestPath,
     candidateDir,
+    homeDir,
   } = options;
 
-  const absTargetDir = resolve(targetDir);
-  const absManifestPath = resolve(manifestPath);
+  const absTargetDir = assertSafePortableOutputDir(targetDir, { homeDir });
+  const absManifestPath = resolve(manifestPath ?? join(absTargetDir, MANIFEST_FILENAME));
+  assertSafePortableOutputDir(dirname(absManifestPath), { homeDir });
+  const absCandidateDir = candidateDir
+    ? assertSafePortableOutputDir(candidateDir, { homeDir })
+    : null;
+
   if (!existsSync(absManifestPath)) {
     throw new Error(`Manifest file not found: ${absManifestPath}`);
   }
@@ -333,7 +375,7 @@ export function verifyPortableQaManifest(options) {
   }
 
   const targetResult = checkTree(absTargetDir);
-  const candidateResult = candidateDir ? checkTree(resolve(candidateDir)) : null;
+  const candidateResult = absCandidateDir ? checkTree(absCandidateDir) : null;
 
   return {
     ok: targetResult.ok && (candidateResult ? candidateResult.ok : true),

@@ -35,7 +35,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, normalize, resolve } from 'node:path';
+import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const GOLDEN_SEED_SCHEMA_VERSION = 1;
@@ -58,6 +58,24 @@ function pathsOverlap(pathA, pathB) {
 }
 
 /**
+ * Resolve the deepest existing ancestor via realpathSync so symlinks/junctions
+ * in parent directories cannot bypass the overlap guard against real `~/.agenteam`.
+ */
+function resolveWithExistingAncestor(targetPath) {
+  const abs = resolve(targetPath);
+  let probe = abs;
+  const tailSegments = [];
+  while (!existsSync(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) break;
+    tailSegments.unshift(probe.slice(parent.length).replace(/^[\\/]+/, ''));
+    probe = parent;
+  }
+  const realBase = existsSync(probe) ? realpathSync(probe) : probe;
+  return tailSegments.length > 0 ? join(realBase, ...tailSegments) : realBase;
+}
+
+/**
  * Fail-closed guard ensuring Golden Seed NEVER writes into real `~/.agenteam`.
  */
 export function assertSafeSeedTargetDir(targetDir, options = {}) {
@@ -76,9 +94,9 @@ export function assertSafeSeedTargetDir(targetDir, options = {}) {
     throw new Error(`Seed targetDir must not be a symbolic link: ${trimmed}`);
   }
 
-  const resolvedTarget = existsSync(trimmed) ? realpathSync(trimmed) : resolve(trimmed);
+  const resolvedTarget = resolveWithExistingAncestor(trimmed);
   for (const forbidden of [join(home, '.agenteam')]) {
-    const resolvedForbidden = existsSync(forbidden) ? realpathSync(forbidden) : resolve(forbidden);
+    const resolvedForbidden = resolveWithExistingAncestor(forbidden);
     if (pathsOverlap(resolvedTarget, resolvedForbidden)) {
       throw new Error(
         `Refusing to write Golden Seed into real user state directory (${resolvedForbidden}): ${resolvedTarget}`,
@@ -110,7 +128,7 @@ function encodeTranscriptV2(sessionId, batches) {
   return lines.join('');
 }
 
-function createSafeBaseConfig(canaryWatermark) {
+function createSafeBaseConfig(canaryWatermark, agents = []) {
   return {
     schemaVersion: 1,
     autoStart: false,
@@ -123,13 +141,9 @@ function createSafeBaseConfig(canaryWatermark) {
       enabled: false,
       accelerator: 'CmdOrCtrl+Shift+M',
     },
-    imChannels: {
-      feishu: { enabled: false },
-      dingtalk: { enabled: false },
-      telegram: { enabled: false },
-      wechat: { enabled: false },
-      discord: { enabled: false },
-    },
+    // Real production IM bot config keys (src/shared/config-types.ts & im/config_store.rs)
+    imBotConfigs: [],
+    agents,
     qaCanaryWatermark: canaryWatermark,
   };
 }
@@ -426,54 +440,72 @@ export function buildGoldenSeed(options) {
   const t1Workspace = join(workspacesRoot, '研发一组 测试项目');
   const t2Workspace = join(workspacesRoot, '专项二组 协作空间');
   const hiddenWorkspace = join(workspacesRoot, '隐藏归档空间');
-  const deletedWorkspace = join(workspacesRoot, '已删除墓碑空间');
   mkdirSync(t2Workspace, { recursive: true });
   mkdirSync(hiddenWorkspace, { recursive: true });
 
   const specialFiles = createWorkspaceSpecialFiles(t1Workspace, canaryWatermark);
 
+  // Rewrite config.json with real agents[] carrying empty channels: [] (zero active IM bots)
+  const fullConfig = createSafeBaseConfig(canaryWatermark, [
+    {
+      id: 'agent-qa-t1',
+      name: '研发一组（合成团队）',
+      workspacePath: t1Workspace,
+      enabled: false,
+      channels: [],
+    },
+    {
+      id: 'agent-qa-t2',
+      name: '专项二组（同名对照）',
+      workspacePath: t2Workspace,
+      enabled: false,
+      channels: [],
+    },
+  ]);
+  writeJson(join(safeRoot, 'config.json'), fullConfig);
+
   // 1. Standalone projects.json (intentionally NOT inside config.json)
+  // Aligned with `Project` interface (src/shared/config-types.ts:665-718):
+  // required `providerId` + `permissionMode`, hidden team via `hidden` + `hiddenAt`.
   const projects = [
     {
       id: 'proj-qa-t1',
       agentId: 'agent-qa-t1',
       name: '研发一组（合成团队）',
       path: t1Workspace,
+      providerId: 'mock-anthropic',
+      permissionMode: 'auto',
+      model: 'claude-sonnet-4-6',
+      isAgent: true,
       createdAt,
       updatedAt: createdAt,
       hidden: false,
-      defaultRuntime: 'builtin',
-      defaultModel: 'claude-sonnet-4-6',
     },
     {
       id: 'proj-qa-t2',
       agentId: 'agent-qa-t2',
       name: '专项二组（同名对照）',
       path: t2Workspace,
+      providerId: 'mock-openai',
+      permissionMode: 'plan',
+      model: 'gpt-5.4',
+      isAgent: true,
       createdAt,
       updatedAt: createdAt,
       hidden: false,
-      defaultRuntime: 'codex',
-      defaultModel: 'gpt-5.4',
     },
     {
       id: 'proj-qa-hidden',
       agentId: 'agent-qa-hidden',
       name: '隐藏测试团队',
       path: hiddenWorkspace,
+      providerId: null,
+      permissionMode: null,
+      isAgent: true,
       createdAt,
       updatedAt: createdAt,
       hidden: true,
-    },
-    {
-      id: 'proj-qa-deleted',
-      agentId: 'agent-qa-deleted',
-      name: '已删除墓碑团队',
-      path: deletedWorkspace,
-      createdAt,
-      updatedAt: createdAt,
-      deleted: true,
-      deletedAt: '2026-12-13T12:00:00.000Z',
+      hiddenAt: '2026-12-13T12:00:00.000Z',
     },
   ];
   writeJson(join(safeRoot, 'projects.json'), projects);
@@ -564,6 +596,9 @@ export function buildGoldenSeed(options) {
   writeJson(join(safeRoot, 'employees.json'), {
     version: 1,
     employees,
+    // Real deletion tombstones contract (src/server/employees/employee-store.ts:58-59)
+    deletedEmployeeIds: ['emp-qa-t2-deleted'],
+    deletedSessionIds: ['sess-qa-t2-deleted'],
   });
 
   // 3. sessions.json + sessions-v2/*.jsonl
@@ -581,13 +616,14 @@ export function buildGoldenSeed(options) {
       unifiedSession: true,
       employeeId: 'emp-qa-t1-leader',
       // Session override: differs from employee.defaultTarget (claude-sonnet-4-6)
+      // Aligned with real ExecutionTarget schema (src/shared/executionTarget.ts:34-40)
       runtime: 'builtin',
       model: 'deepseek-v4-pro',
       reasoningEffort: 'high',
       activeTarget: {
-        runtime: 'builtin',
+        executor: 'claude-sdk',
         providerId: 'mock-deepseek',
-        model: 'deepseek-v4-pro',
+        modelId: 'deepseek-v4-pro',
         reasoningEffort: 'high',
       },
     },

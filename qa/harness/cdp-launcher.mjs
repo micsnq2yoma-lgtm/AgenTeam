@@ -236,10 +236,42 @@ export async function launchQaCandidate(options) {
       // Ignore disconnect errors during teardown
     }
     try {
-      if (child && !child.killed && typeof child.kill === 'function') {
+      const isChildAlive = () =>
+        child != null &&
+        typeof child.kill === 'function' &&
+        (child.exitCode === null || child.exitCode === undefined) &&
+        (child.signalCode === null || child.signalCode === undefined);
+
+      if (isChildAlive()) {
+        const waitForExit = (ms) =>
+          new Promise((resolveExit) => {
+            if (!isChildAlive()) {
+              resolveExit(true);
+              return;
+            }
+            let settled = false;
+            const onExit = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              resolveExit(true);
+            };
+            const timer = setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              if (typeof child.off === 'function') {
+                child.off('exit', onExit);
+              }
+              resolveExit(false);
+            }, ms);
+            if (typeof child.once === 'function') {
+              child.once('exit', onExit);
+            }
+          });
+
         child.kill('SIGTERM');
-        await new Promise((resolveTimer) => setTimeout(resolveTimer, 300));
-        if (!child.killed) {
+        const exitedGracefully = await waitForExit(300);
+        if (!exitedGracefully && isChildAlive()) {
           child.kill('SIGKILL');
         }
       }

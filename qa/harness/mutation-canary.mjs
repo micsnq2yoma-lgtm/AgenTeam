@@ -3,9 +3,10 @@
  * ISS-022 PR C — Mutation Canary Suite (Lock 1).
  *
  * Self-tests `qa/harness/assertions.mjs` against 4 built-in known-bad HTML/DOM
- * snapshots to prove the QA detector actually catches regressions rather than
- * returning false-green PASSes:
- *   1. Floating ball overlapping send button (`intersectionAreaPx2 > 0`).
+ * snapshots rendered via real `jsdom` DOM trees (no regex parsing, no hardcoded
+ * hit results):
+ *   1. Floating ball overlapping send button (`intersectionAreaPx2 > 0` AND
+ *      real z-order `elementsFromPoint` hit interception).
  *   2. 10px illegal small text (`fontSizePx < 12`).
  *   3. 24px card height mismatch (`deltaPx > 2`).
  *   4. `loading` regression flicker (`loading: false -> true` + drift).
@@ -16,6 +17,7 @@
 
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { JSDOM } from 'jsdom';
 import {
   assertAntiFlickerTemporal,
   assertCardGridAndNoOverflow,
@@ -23,80 +25,104 @@ import {
   assertTypographyAndHitTargets,
 } from './assertions.mjs';
 
-function parseInlineStyle(styleText = '') {
-  const map = {};
-  for (const part of styleText.split(';')) {
-    const idx = part.indexOf(':');
-    if (idx === -1) continue;
-    const key = part.slice(0, idx).trim().toLowerCase();
-    const val = part.slice(idx + 1).trim();
-    if (key) map[key] = val;
-  }
-  return map;
-}
-
 function parsePx(value, fallback = 0) {
-  if (typeof value !== 'string') return fallback;
-  const match = value.match(/(-?\d+(?:\.\d+)?)px/i);
+  if (typeof value !== 'string' || value.trim().length === 0) return fallback;
+  const match = value.trim().match(/^(-?\d+(?:\.\d+)?)px$/i);
   return match ? Number(match[1]) : fallback;
 }
 
-function extractElementsByTag(html) {
-  const elements = [];
-  const regex = /<([a-z0-9-]+)([^>]*)>([^<]*)(?=<)/gi;
-  let match = regex.exec(html);
-  while (match) {
-    const [, tag, attrText, textContent] = match;
-    const attrs = {};
-    const attrRe = /([a-z0-9_-]+)\s*=\s*"([^"]*)"/gi;
-    let attrMatch = attrRe.exec(attrText);
-    while (attrMatch) {
-      attrs[attrMatch[1].toLowerCase()] = attrMatch[2];
-      attrMatch = attrRe.exec(attrText);
+function getElementRect(el) {
+  const left = parsePx(el.style.left, 0);
+  const top = parsePx(el.style.top, 0);
+  const width = parsePx(el.style.width, 0);
+  const height = parsePx(el.style.height, 0);
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+  };
+}
+
+function getElementZIndex(el) {
+  const raw = el.style.zIndex;
+  if (!raw || raw === 'auto') return 0;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Deterministic DOM-backed `elementsFromPoint(doc, x, y)` using real JSDOM
+ * element geometry, `pointer-events`, `display`/`visibility`, `z-index`,
+ * and DOM paint order (later siblings paint on top at equal z-index).
+ */
+export function elementsFromPointInDom(doc, x, y) {
+  const candidates = [];
+  const allElements = Array.from(doc.body.querySelectorAll('*'));
+  allElements.forEach((el, domIndex) => {
+    if (el.style.display === 'none' || el.style.visibility === 'hidden') return;
+    if (el.style.pointerEvents === 'none') return;
+    const rect = getElementRect(el);
+    if (rect.width <= 0 || rect.height <= 0) return;
+    if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+      candidates.push({ el, zIndex: getElementZIndex(el), domIndex });
     }
-    elements.push({
-      tag: tag.toLowerCase(),
-      attrs,
-      style: parseInlineStyle(attrs.style ?? ''),
-      text: textContent.trim(),
+  });
+  candidates.sort((a, b) => {
+    if (b.zIndex !== a.zIndex) return b.zIndex - a.zIndex;
+    return b.domIndex - a.domIndex;
+  });
+  return candidates.map((entry) => entry.el);
+}
+
+/**
+ * Evaluate overlap + real `elementsFromPoint` hit interception on an HTML DOM.
+ */
+export function evaluateOverlapHtmlInDom(html) {
+  const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+  const { document: doc } = dom.window;
+  try {
+    const floatingEl = doc.querySelector('[data-floating="true"]');
+    const protectedEls = Array.from(doc.querySelectorAll('[data-protected="true"]'));
+
+    const floatingRect = floatingEl ? getElementRect(floatingEl) : null;
+    const protectedTargets = protectedEls.map((el) => {
+      const rect = getElementRect(el);
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const hitStack = elementsFromPointInDom(doc, centerX, centerY);
+      const topEl = hitStack[0] ?? null;
+      const topHitBlockedByFloating = Boolean(
+        floatingEl && topEl && (topEl === floatingEl || floatingEl.contains(topEl)),
+      );
+      return {
+        id: el.id || el.tagName.toLowerCase(),
+        rect,
+        topHitBlockedByFloating,
+        topHitId: topEl?.id || topEl?.tagName.toLowerCase() || null,
+      };
     });
-    match = regex.exec(html);
+
+    return assertNoIllegalOverlap({ floatingRect, protectedTargets });
+  } finally {
+    dom.window.close();
   }
-  return elements;
 }
 
 export const KNOWN_BAD_MUTATION_FIXTURES = Object.freeze([
   {
     id: 'canary-1-floating-overlap-send',
-    description: 'ATM floating ball overlaps composer send button',
+    description: 'ATM floating ball overlaps composer send button and intercepts center hit-test',
     html: [
-      '<div id="viewport" style="width:1280px;height:800px;position:relative">',
-      '  <button id="composer-send-btn" data-protected="true" style="left:1120px;top:720px;width:44px;height:44px">发送</button>',
-      '  <button id="atm-floating-ball" data-floating="true" style="left:1132px;top:724px;width:54px;height:54px">ATM</button>',
+      '<div id="viewport" style="left:0px;top:0px;width:1280px;height:800px;position:relative">',
+      '  <button id="composer-send-btn" data-protected="true" style="left:1120px;top:720px;width:44px;height:44px;z-index:10">发送</button>',
+      '  <button id="atm-floating-ball" data-floating="true" style="left:1124px;top:720px;width:54px;height:54px;z-index:50">ATM</button>',
       '</div>',
     ].join('\n'),
     evaluate(html) {
-      const els = extractElementsByTag(html);
-      const floating = els.find((el) => el.attrs['data-floating'] === 'true');
-      const protectedEls = els.filter((el) => el.attrs['data-protected'] === 'true');
-
-      const toRect = (el) => {
-        const left = parsePx(el.style.left);
-        const top = parsePx(el.style.top);
-        const width = parsePx(el.style.width);
-        const height = parsePx(el.style.height);
-        return { left, top, right: left + width, bottom: top + height };
-      };
-
-      const floatingRect = floating ? toRect(floating) : null;
-      const protectedTargets = protectedEls.map((el) => ({
-        id: el.attrs.id ?? el.tag,
-        rect: toRect(el),
-        topHitBlockedByFloating: true,
-        topHitId: floating?.attrs.id ?? 'atm-floating-ball',
-      }));
-
-      return assertNoIllegalOverlap({ floatingRect, protectedTargets });
+      return evaluateOverlapHtmlInDom(html);
     },
   },
   {
@@ -109,16 +135,19 @@ export const KNOWN_BAD_MUTATION_FIXTURES = Object.freeze([
       '</div>',
     ].join('\n'),
     evaluate(html) {
-      const els = extractElementsByTag(html);
-      const textNodes = els
-        .filter((el) => el.attrs['data-text'] === 'true')
-        .map((el) => ({
-          id: el.attrs.id ?? el.tag,
-          text: el.text,
-          fontSizePx: parsePx(el.style['font-size'], 14),
-          visible: true,
+      const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+      const { document: doc } = dom.window;
+      try {
+        const textNodes = Array.from(doc.querySelectorAll('[data-text="true"]')).map((el) => ({
+          id: el.id || el.tagName.toLowerCase(),
+          text: (el.textContent ?? '').trim(),
+          fontSizePx: parsePx(el.style.fontSize, 14),
+          visible: el.style.display !== 'none' && el.style.visibility !== 'hidden',
         }));
-      return assertTypographyAndHitTargets({ textNodes, iconTargets: [] });
+        return assertTypographyAndHitTargets({ textNodes, iconTargets: [] });
+      } finally {
+        dom.window.close();
+      }
     },
   },
   {
@@ -132,17 +161,22 @@ export const KNOWN_BAD_MUTATION_FIXTURES = Object.freeze([
       '</div>',
     ].join('\n'),
     evaluate(html) {
-      const els = extractElementsByTag(html);
-      const cards = els
-        .filter((el) => el.attrs['data-card'] === 'true')
-        .map((el) => ({
-          id: el.attrs.id ?? el.tag,
-          height: parsePx(el.style.height),
+      const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+      const { document: doc } = dom.window;
+      try {
+        const gridEl = doc.querySelector('#org-plugins-grid');
+        const gridWidth = gridEl ? parsePx(gridEl.style.width, 960) : 960;
+        const cards = Array.from(doc.querySelectorAll('[data-card="true"]')).map((el) => ({
+          id: el.id || el.tagName.toLowerCase(),
+          height: parsePx(el.style.height, 0),
         }));
-      return assertCardGridAndNoOverflow({
-        containers: [{ id: 'org-plugins-grid', scrollWidth: 960, clientWidth: 960 }],
-        cardGroups: [{ id: 'org-plugins-grid', cards }],
-      });
+        return assertCardGridAndNoOverflow({
+          containers: [{ id: 'org-plugins-grid', scrollWidth: gridWidth, clientWidth: gridWidth }],
+          cardGroups: [{ id: 'org-plugins-grid', cards }],
+        });
+      } finally {
+        dom.window.close();
+      }
     },
   },
   {
@@ -157,16 +191,19 @@ export const KNOWN_BAD_MUTATION_FIXTURES = Object.freeze([
       '</section>',
     ].join('\n'),
     evaluate(html) {
-      const els = extractElementsByTag(html);
-      const samples = els
-        .filter((el) => el.attrs['data-frame'] !== undefined)
-        .map((el) => ({
-          timestampMs: Number(el.attrs['data-ts']),
-          loading: el.attrs['data-loading'] === 'true',
-          settled: el.attrs['data-settled'] === 'true',
-          anchorY: Number(el.attrs['data-anchor-y']),
+      const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`);
+      const { document: doc } = dom.window;
+      try {
+        const samples = Array.from(doc.querySelectorAll('[data-frame]')).map((el) => ({
+          timestampMs: Number(el.getAttribute('data-ts')),
+          loading: el.getAttribute('data-loading') === 'true',
+          settled: el.getAttribute('data-settled') === 'true',
+          anchorY: Number(el.getAttribute('data-anchor-y')),
         }));
-      return assertAntiFlickerTemporal(samples);
+        return assertAntiFlickerTemporal(samples);
+      } finally {
+        dom.window.close();
+      }
     },
   },
 ]);

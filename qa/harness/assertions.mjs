@@ -265,33 +265,62 @@ export function assertAntiFlickerTemporal(samples) {
     });
   }
 
-  const settledSamples = samples.filter((s) => s.settled === true);
-  let settledWindowMs = 0;
-  let anchorDriftPx = 0;
-  if (settledSamples.length >= 2) {
-    const timestamps = settledSamples.map((s) => s.timestampMs);
-    settledWindowMs = Math.max(...timestamps) - Math.min(...timestamps);
-    const ys = settledSamples.map((s) => s.anchorY);
-    anchorDriftPx = Math.max(...ys) - Math.min(...ys);
-
-    if (settledWindowMs < QA_ASSERTION_THRESHOLDS.MIN_ANTI_FLICKER_WINDOW_MS) {
-      violations.push({
-        reason: 'settled-window-too-short',
-        settledWindowMs,
-        minRequiredMs: QA_ASSERTION_THRESHOLDS.MIN_ANTI_FLICKER_WINDOW_MS,
-      });
+  // Partition into contiguous settled runs where `loading === false` and `settled === true`.
+  // Any `loading === true` or `settled !== true` sample breaks continuity so a flicker
+  // in the middle cannot be masked by global min/max timestamps.
+  const contiguousRuns = [];
+  let currentRun = [];
+  for (const sample of samples) {
+    if (sample.settled === true && !sample.loading) {
+      currentRun.push(sample);
+    } else if (currentRun.length > 0) {
+      contiguousRuns.push(currentRun);
+      currentRun = [];
     }
-    if (anchorDriftPx > QA_ASSERTION_THRESHOLDS.MAX_ANTI_FLICKER_DRIFT_PX) {
+  }
+  if (currentRun.length > 0) {
+    contiguousRuns.push(currentRun);
+  }
+
+  let longestSettledWindowMs = 0;
+  let maxRunDriftPx = 0;
+  let hasQualifyingSettledRun = false;
+
+  for (const run of contiguousRuns) {
+    if (run.length < 2) continue;
+    const timestamps = run.map((s) => s.timestampMs);
+    const runWindowMs = Math.max(...timestamps) - Math.min(...timestamps);
+    const ys = run.map((s) => s.anchorY);
+    const runDriftPx = Math.max(...ys) - Math.min(...ys);
+
+    if (runWindowMs > longestSettledWindowMs) {
+      longestSettledWindowMs = runWindowMs;
+    }
+    if (runDriftPx > maxRunDriftPx) {
+      maxRunDriftPx = runDriftPx;
+    }
+    if (runWindowMs >= QA_ASSERTION_THRESHOLDS.MIN_ANTI_FLICKER_WINDOW_MS) {
+      hasQualifyingSettledRun = true;
+    }
+    if (runDriftPx > QA_ASSERTION_THRESHOLDS.MAX_ANTI_FLICKER_DRIFT_PX) {
       violations.push({
         reason: 'post-settle-anchor-drift',
-        anchorDriftPx,
+        anchorDriftPx: runDriftPx,
         maxAllowedPx: QA_ASSERTION_THRESHOLDS.MAX_ANTI_FLICKER_DRIFT_PX,
       });
     }
-  } else {
+  }
+
+  if (contiguousRuns.length === 0) {
     violations.push({
       reason: 'no-settled-window',
-      settledSampleCount: settledSamples.length,
+      settledSampleCount: 0,
+    });
+  } else if (!hasQualifyingSettledRun) {
+    violations.push({
+      reason: 'settled-window-too-short',
+      settledWindowMs: longestSettledWindowMs,
+      minRequiredMs: QA_ASSERTION_THRESHOLDS.MIN_ANTI_FLICKER_WINDOW_MS,
     });
   }
 
@@ -299,8 +328,8 @@ export function assertAntiFlickerTemporal(samples) {
     ok: violations.length === 0,
     name: 'anti-flicker-temporal',
     loadingRegressions,
-    anchorDriftPx,
-    settledWindowMs,
+    anchorDriftPx: maxRunDriftPx,
+    settledWindowMs: longestSettledWindowMs,
     violations,
   };
 }
