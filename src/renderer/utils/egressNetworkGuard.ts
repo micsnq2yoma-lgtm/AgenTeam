@@ -14,8 +14,6 @@ const APP_INTERNAL_PROTOCOLS = new Set([
   'ipc:',
   'agenteam:',
   'agenteam-resource:',
-  'myagents:',
-  'myagents-resource:',
 ]);
 
 const LOOPBACK_OR_TAURI_HOSTS = new Set([
@@ -27,8 +25,6 @@ const LOOPBACK_OR_TAURI_HOSTS = new Set([
   'ipc.localhost',
   'asset.localhost',
   'agenteam-resource.localhost',
-  'myagents.localhost',
-  'myagents-resource.localhost',
 ]);
 
 export class EgressBlockedError extends Error {
