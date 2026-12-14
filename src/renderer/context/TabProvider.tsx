@@ -6443,12 +6443,69 @@ export default function TabProvider({
         backgroundAttachSeqRef.current === seq &&
         currentSessionIdRef.current === targetSessionId;
 
+      const settleFailedPendingAttach = (error?: unknown) => {
+        if (!isCurrentAttach()) return;
+        pendingBackgroundAttachSessionIdRef.current = targetSessionId;
+        // A healthy coldReadOnly preview stays interactive with its Global
+        // snapshot while background live attach waits for the next focus/retry;
+        // do not clobber it into a fatal restore error shell.
+        if (
+          coldReadOnlyRef.current &&
+          coldReadOnlyPreviewSessionIdRef.current === targetSessionId
+        ) {
+          return;
+        }
+        const restore = persistedRestoreLifecycleRef.current;
+        const fence = liveRevisionFenceRef.current;
+        const hasUnsettledRestoring =
+          (restore.phase === 'restoring' &&
+            restore.sessionId === targetSessionId) ||
+          (fence.restoring && fence.sessionId === targetSessionId);
+        if (!hasUnsettledRestoring) return;
+        liveRevisionFenceRef.current = {
+          ...fence,
+          restoring: false,
+          lastAppliedRevision: null,
+          buffered: [],
+        };
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : String(i18n.t('chat:shell.boot.restoreFailed'));
+        publishPersistedRestoreLifecycle({
+          phase: 'failed',
+          mode:
+            restore.sessionId === targetSessionId
+              ? restore.mode
+              : 'live-recovery',
+          sessionId: targetSessionId,
+          restoreToken:
+            restore.sessionId === targetSessionId
+              ? restore.restoreToken
+              : fence.restoreToken,
+          connectionGeneration:
+            restore.sessionId === targetSessionId
+              ? restore.connectionGeneration
+              : fence.connectionGeneration,
+          error: message,
+        });
+      };
+
       const wasHibernated = isSidecarHibernatedRef.current;
+      const hadPendingRetry =
+        pendingBackgroundAttachSessionIdRef.current === targetSessionId;
       const needsMaterialize =
         coldReadOnlyRef.current ||
         trigger === 'ownership-error' ||
+        hadPendingRetry ||
         !(sseRef.current?.isActive() ?? false) ||
         attachedSseSessionIdRef.current !== targetSessionId;
+      if (hadPendingRetry) {
+        // Clear pending-retry before awaiting ensure: materializing a cold Tab
+        // flips `coldReadOnly` true -> false mid-await and re-runs the active-tab
+        // effect. `settleFailedPendingAttach` re-arms it if this attempt fails.
+        pendingBackgroundAttachSessionIdRef.current = null;
+      }
 
       if (wasHibernated) {
         try {
@@ -6457,9 +6514,7 @@ export default function TabProvider({
           } else if (onEnsureSessionSidecarRef.current) {
             const ok = await onEnsureSessionSidecarRef.current({ silentError: true });
             if (!ok) {
-              if (isCurrentAttach()) {
-                pendingBackgroundAttachSessionIdRef.current = targetSessionId;
-              }
+              settleFailedPendingAttach();
               return false;
             }
           }
@@ -6468,13 +6523,12 @@ export default function TabProvider({
             `[TabProvider ${tabId}] Failed to wake hibernated tab for ${targetSessionId} (${trigger}):`,
             error,
           );
-          if (isCurrentAttach()) {
-            pendingBackgroundAttachSessionIdRef.current = targetSessionId;
-          }
+          settleFailedPendingAttach(error);
           return false;
         }
       } else if (needsMaterialize && onEnsureSessionSidecarRef.current) {
         let materialized = false;
+        let materializeError: unknown = undefined;
         try {
           materialized = await onEnsureSessionSidecarRef.current({
             silentError: true,
@@ -6484,11 +6538,12 @@ export default function TabProvider({
             `[TabProvider ${tabId}] Failed to attach live Tab owner for ${targetSessionId} (${trigger}):`,
             error,
           );
+          materializeError = error;
           materialized = false;
         }
         if (!isCurrentAttach()) return false;
         if (!materialized) {
-          pendingBackgroundAttachSessionIdRef.current = targetSessionId;
+          settleFailedPendingAttach(materializeError);
           return false;
         }
       }
@@ -6552,7 +6607,7 @@ export default function TabProvider({
       }
       return true;
     },
-    [tabId, beginPersistedRestore, connectSse],
+    [tabId, beginPersistedRestore, connectSse, publishPersistedRestoreLifecycle],
   );
   const attachTabToLiveSidecarAndRecoverRef = useRef(
     attachTabToLiveSidecarAndRecover,
@@ -8179,7 +8234,7 @@ export default function TabProvider({
       }
 
       if (
-        hasPendingRetry &&
+        hasPendingRetry ||
         persistedRestoreLifecycleRef.current.phase === 'failed'
       ) {
         void attachTabToLiveSidecarAndRecoverRef.current(

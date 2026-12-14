@@ -1265,4 +1265,315 @@ describe('TabProvider ISS-016 P1-1 (A1) & P1-2 integration', () => {
       expect(screen.getByTestId('streaming-text').textContent).toBe('收到，已排查完毕');
     });
   });
+
+  it('converges restoring to failed when ownership-error silent attach fails, then self-heals on window focus', async () => {
+    const sid = 'sess-ownership-attach-fail';
+    let locked = true;
+    let tabOwned = false;
+    const sessionMessages = [
+      { id: 'm-1', role: 'user', content: 'Initial', timestamp: '2026-12-14T05:00:00.000Z' },
+      { id: 'm-2-im', role: 'user', content: 'WeChat message', timestamp: '2026-12-14T05:05:00.000Z' },
+    ];
+
+    tauriMocks.hasSessionSidecar.mockResolvedValue(true);
+    tauriMocks.sessionSidecarFetch.mockImplementation(async (sessionId, owner, path) => {
+      if (!tabOwned) {
+        throw new Error(
+          `Session Sidecar was not ready for owner Tab("${owner.id}"): session hint ${sessionId} is not owned by Tab("${owner.id}")`,
+        );
+      }
+      if (path.startsWith(`/sessions/${sid}`)) {
+        return jsonRes({
+          success: true,
+          session: {
+            id: sid,
+            title: 'Ownership Fail Recovery',
+            runtime: 'antigravity',
+            transcriptFormat: 2,
+            snapshotRevision: sessionMessages.length,
+            liveSessionState: 'idle',
+            hasMoreBefore: false,
+            messages: sessionMessages,
+          },
+        });
+      }
+      return jsonRes({ success: true, queued: false });
+    });
+
+    const onEnsureSessionSidecar = vi.fn(async () => {
+      if (locked) {
+        throw new Error('egress_restriction_locked');
+      }
+      tabOwned = true;
+      return true;
+    });
+
+    const sendResultRef: { current: boolean | null } = { current: null };
+    function Probe() {
+      const { historyMessages, isSessionLoading, sessionRestoreError, sendMessage } =
+        useTabCoreState();
+      return (
+        <div>
+          <span data-testid="session-loading">{String(isSessionLoading)}</span>
+          <span data-testid="restore-error">{sessionRestoreError ?? ''}</span>
+          <span data-testid="msg-ids">{historyMessages.map((m) => m.id).join(',')}</span>
+          <button
+            type="button"
+            data-testid="send-btn"
+            onClick={() => {
+              void sendMessage('follow up after self-heal').then((ok) => {
+                sendResultRef.current = ok;
+              });
+            }}
+          >
+            send
+          </button>
+        </div>
+      );
+    }
+
+    render(
+      <TabProvider
+        tabId="tab-ownership-fail"
+        agentDir="/tmp/workspace"
+        sessionId={sid}
+        sidecarConfigDisposition="adopt"
+        coldReadOnly={false}
+        isActive={true}
+        onEnsureSessionSidecar={onEnsureSessionSidecar}
+        claimSessionOpeningTransition={() => () => {}}
+      >
+        <Probe />
+      </TabProvider>,
+    );
+
+    // Ownership error triggers silent attach; when silent attach rejects, the
+    // restore lifecycle must converge to `failed` (surfacing sessionRestoreError)
+    // instead of hanging permanently in `restoring` with an empty error string.
+    await waitFor(() => {
+      expect(onEnsureSessionSidecar).toHaveBeenCalledTimes(1);
+      expect(onEnsureSessionSidecar).toHaveBeenCalledWith({ silentError: true });
+      expect(screen.getByTestId('restore-error').textContent).toBe('egress_restriction_locked');
+    });
+
+    // Unlock and focus window -> non-cold Tab must automatically retry attach
+    // (re-acquiring Tab owner) and restore live messages, clearing isSessionLoading & unblocking sendMessage.
+    locked = false;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    await waitFor(() => {
+      expect(onEnsureSessionSidecar).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('restore-error').textContent).toBe('');
+      expect(screen.getByTestId('session-loading').textContent).toBe('false');
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1,m-2-im');
+    });
+
+    await act(async () => {
+      screen.getByTestId('send-btn').click();
+    });
+    await waitFor(() => {
+      expect(sendResultRef.current).toBe(true);
+    });
+  });
+
+  it('self-heals a ready non-cold Tab on window focus after silent attach failed on session-sidecar:restarted', async () => {
+    const sid = 'sess-ready-restarted-fail';
+    let ensureBlocked = false;
+    let sessionMessages = [
+      { id: 'm-1', role: 'user', content: 'Initial', timestamp: '2026-12-14T05:10:00.000Z' },
+    ];
+
+    tauriMocks.hasSessionSidecar.mockResolvedValue(true);
+    tauriMocks.sessionSidecarFetch.mockImplementation(async (_sessionId, _owner, path) => {
+      if (path.startsWith(`/sessions/${sid}`)) {
+        return jsonRes({
+          success: true,
+          session: {
+            id: sid,
+            title: 'Ready Restart Recovery',
+            runtime: 'antigravity',
+            transcriptFormat: 2,
+            snapshotRevision: sessionMessages.length,
+            liveSessionState: 'idle',
+            hasMoreBefore: false,
+            messages: sessionMessages,
+          },
+        });
+      }
+      return jsonRes({ success: true });
+    });
+
+    const onEnsureSessionSidecar = vi.fn(async () => {
+      if (ensureBlocked) return false;
+      return true;
+    });
+
+    function Probe() {
+      const { historyMessages, isSessionLoading, sessionRestoreError } = useTabCoreState();
+      return (
+        <div>
+          <span data-testid="session-loading">{String(isSessionLoading)}</span>
+          <span data-testid="restore-error">{sessionRestoreError ?? ''}</span>
+          <span data-testid="msg-ids">{historyMessages.map((m) => m.id).join(',')}</span>
+        </div>
+      );
+    }
+
+    render(
+      <TabProvider
+        tabId="tab-ready-restart-fail"
+        agentDir="/tmp/workspace"
+        sessionId={sid}
+        sidecarConfigDisposition="adopt"
+        coldReadOnly={false}
+        isActive={true}
+        onEnsureSessionSidecar={onEnsureSessionSidecar}
+        claimSessionOpeningTransition={() => () => {}}
+      >
+        <Probe />
+      </TabProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1');
+      expect(screen.getByTestId('session-loading').textContent).toBe('false');
+    });
+
+    // Sidecar restarts while Tab is already in `phase === 'ready'`, SSE is down,
+    // and silent ensure initially returns false (records pending retry without clobbering UI).
+    ensureBlocked = true;
+    sseHarness.state.connected = false;
+    sessionMessages = [
+      { id: 'm-1', role: 'user', content: 'Initial', timestamp: '2026-12-14T05:10:00.000Z' },
+      { id: 'm-2-im', role: 'user', content: 'Channel message after restart', timestamp: '2026-12-14T05:12:00.000Z' },
+    ];
+    const restartedListener = tauriMocks.listeners.get('session-sidecar:restarted')!;
+    await act(async () => {
+      restartedListener({ payload: { sessionId: sid, port: 31501 } });
+    });
+
+    await waitFor(() => {
+      expect(onEnsureSessionSidecar).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId('restore-error').textContent).toBe('');
+    expect(screen.getByTestId('msg-ids').textContent).toBe('m-1');
+
+    // Unlock and dispatch window focus -> pending retry must self-heal even while phase === 'ready'.
+    ensureBlocked = false;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    await waitFor(() => {
+      expect(onEnsureSessionSidecar).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1,m-2-im');
+      expect(screen.getByTestId('restore-error').textContent).toBe('');
+    });
+  });
+
+  it('self-heals a coldReadOnly Tab on window focus after silent attach failed when backend has an active sidecar', async () => {
+    const sid = 'sess-cold-restarted-fail';
+    let ensureBlocked = true;
+
+    tauriMocks.hasSessionSidecar.mockResolvedValue(false);
+    tauriMocks.globalSidecarFetch.mockResolvedValue(
+      jsonRes({
+        success: true,
+        session: {
+          id: sid,
+          title: 'Cold Restart Recovery',
+          runtime: 'antigravity',
+          transcriptFormat: 2,
+          snapshotRevision: 1,
+          hasMoreBefore: false,
+          messages: [
+            { id: 'm-1', role: 'user', content: 'Old cold msg', timestamp: '2026-12-14T05:00:00.000Z' },
+          ],
+        },
+      }),
+    );
+    tauriMocks.sessionSidecarFetch.mockImplementation(async (_sessionId, _owner, path) => {
+      if (path.startsWith(`/sessions/${sid}`)) {
+        return jsonRes({
+          success: true,
+          session: {
+            id: sid,
+            title: 'Cold Restart Recovery',
+            runtime: 'antigravity',
+            transcriptFormat: 2,
+            snapshotRevision: 2,
+            liveSessionState: 'idle',
+            hasMoreBefore: false,
+            messages: [
+              { id: 'm-1', role: 'user', content: 'Old cold msg', timestamp: '2026-12-14T05:00:00.000Z' },
+              { id: 'm-2-im', role: 'user', content: 'Live IM message', timestamp: '2026-12-14T05:20:00.000Z' },
+            ],
+          },
+        });
+      }
+      return jsonRes({ success: true });
+    });
+
+    const onEnsureSessionSidecar = vi.fn(async () => {
+      if (ensureBlocked) {
+        throw new Error('egress_restriction_locked');
+      }
+      return true;
+    });
+
+    function Probe() {
+      const { historyMessages, sessionRestoreError } = useTabCoreState();
+      return (
+        <div>
+          <span data-testid="restore-error">{sessionRestoreError ?? ''}</span>
+          <span data-testid="msg-ids">{historyMessages.map((m) => m.id).join(',')}</span>
+        </div>
+      );
+    }
+
+    render(
+      <TabProvider
+        tabId="tab-cold-restart-fail"
+        agentDir="/tmp/workspace"
+        sessionId={sid}
+        sidecarConfigDisposition="adopt"
+        coldReadOnly={true}
+        isActive={true}
+        onEnsureSessionSidecar={onEnsureSessionSidecar}
+        claimSessionOpeningTransition={() => () => {}}
+      >
+        <Probe />
+      </TabProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1');
+    });
+
+    // Background IM starts Sidecar, emits session-sidecar:restarted, but silent attach fails.
+    tauriMocks.hasSessionSidecar.mockResolvedValue(true);
+    const restartedListener = tauriMocks.listeners.get('session-sidecar:restarted')!;
+    await act(async () => {
+      restartedListener({ payload: { sessionId: sid, port: 31502 } });
+    });
+
+    await waitFor(() => {
+      expect(onEnsureSessionSidecar).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId('restore-error').textContent).toBe('');
+
+    // Unlock and focus window -> probeSessionHasActiveSidecar returns true and cold Tab attaches.
+    ensureBlocked = false;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    await waitFor(() => {
+      expect(onEnsureSessionSidecar).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('msg-ids').textContent).toBe('m-1,m-2-im');
+      expect(screen.getByTestId('restore-error').textContent).toBe('');
+    });
+  });
 });
