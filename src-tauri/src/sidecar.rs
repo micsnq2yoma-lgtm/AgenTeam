@@ -63,7 +63,7 @@ use health::{check_sidecar_http_health, wait_for_health, wait_for_readiness};
 pub use instances::{
     forward_terminal_events_to_renderer, get_tab_server_url, get_tab_sidecar_status,
     monitor_global_sidecar, monitor_session_sidecars, monitor_turn_wake_lock, start_global_sidecar,
-    start_tab_sidecar, stop_tab_sidecar,
+    start_global_sidecar_with_generation, start_tab_sidecar, stop_tab_sidecar,
 };
 pub use legacy::{
     check_process_alive, ensure_sidecar_running, get_sidecar_status, restart_sidecar,

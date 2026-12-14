@@ -905,7 +905,7 @@ lines.on('line', line => {
   expect(setModelWarnings[0]).toContain("attempt 1");
 });
 
-it("continues with resumed session model if transient -32602 persists with empty catalog on resume", async () => {
+it("refuses unknown native-default on persistent -32602 empty catalog resume and rebinds once or throws ModelBlocked", async () => {
   setAntigravitySetModelRetryDelaysForTest([10, 10]);
   const persistentEmptyCatalogFixture = `
 const lines = require('node:readline').createInterface({input: process.stdin});
@@ -914,18 +914,44 @@ lines.on('line', line => {
   const f = JSON.parse(line);
   if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
   if (f.method === 'session/resume') return send({id:f.id, result:{sessionId:f.params.sessionId, models:{currentModelId:'gemini-4-carbon-medium', availableModels:[]}, configOptions:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'fresh-rebound-session', models:{currentModelId:'gemini-4-carbon-medium', availableModels:[]}, configOptions:[]}});
   if (f.method === 'session/set_model') return send({id:f.id, error:{code:-32602, message:'Unknown model ID: ' + f.params.modelId}});
   if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
   if (f.method === 'session/close') return send({id:f.id, result:{}});
 });
 `;
-  const { options, events, receive } = await setupWithFixture(persistentEmptyCatalogFixture);
+  const { options, receive } = await setupWithFixture(persistentEmptyCatalogFixture);
+  await expect(
+    runtime.startSession(
+      { ...options, resumeSessionId: "resumed-empty", model: "gemini-4-neon-medium" },
+      receive,
+    ),
+  ).rejects.toThrow(/模型不可用/);
+
+  // When clean same-model rebind succeeds on session/new, the requested model is applied cleanly.
+  const rebindSuccessFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/resume') return send({id:f.id, result:{sessionId:f.params.sessionId, models:{currentModelId:'gemini-4-carbon-medium', availableModels:[]}, configOptions:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'fresh-rebound-session', models:{currentModelId:'gemini-4-carbon-medium', availableModels:[{modelId:'gemini-4-neon-medium', name:'Gemini 4 Neon'}]}, configOptions:[]}});
+  if (f.method === 'session/set_model') {
+    if (f.params.sessionId === 'resumed-empty') return send({id:f.id, error:{code:-32602, message:'Unknown model ID: ' + f.params.modelId}});
+    return send({id:f.id, result:{}});
+  }
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const rebindSetup = await setupWithFixture(rebindSuccessFixture);
   processHandle = await runtime.startSession(
-    { ...options, resumeSessionId: "resumed-empty", model: "gemini-4-neon-medium" },
-    receive,
+    { ...rebindSetup.options, resumeSessionId: "resumed-empty", model: "gemini-4-neon-medium" },
+    rebindSetup.receive,
   );
-  expect(events.find((e) => e.kind === "session_init")).toMatchObject({
-    sessionId: "resumed-empty",
-    model: "gemini-4-carbon-medium",
+  expect(rebindSetup.events.find((e) => e.kind === "session_init")).toMatchObject({
+    sessionId: "fresh-rebound-session",
+    model: "gemini-4-neon-medium",
   });
 });

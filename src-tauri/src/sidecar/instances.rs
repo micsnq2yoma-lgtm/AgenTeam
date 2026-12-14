@@ -167,6 +167,17 @@ fn start_tab_sidecar_admitted<R: Runtime>(
     let script_path =
         find_server_script(app_handle).ok_or_else(|| "Server script not found".to_string())?;
 
+    let global_single_flight = if is_global {
+        Some(
+            manager
+                .lock()
+                .map_err(|error| error.to_string())?
+                .global_start_single_flight(),
+        )
+    } else {
+        None
+    };
+
     // Port probing is independent from lifecycle authority. Keep even this
     // small OS operation outside the long-lived manager critical section.
     let port_allocator = manager
@@ -204,7 +215,16 @@ fn start_tab_sidecar_admitted<R: Runtime>(
             if !instance.dispatch_gate.is_accepting() {
                 return Err("Global Sidecar replacement is already in progress".to_string());
             }
-            if expected_replacement.is_none() && instance.is_process_alive() {
+            if expected_replacement.is_none()
+                && (instance.is_process_alive() || instance.process.is_none())
+            {
+                if let Some(sf) = global_single_flight.as_ref() {
+                    drop(guard);
+                    ulog_info!(
+                        "[sidecar-global] action=await-single-flight reason=candidate-already-starting"
+                    );
+                    return sf.wait_for_ready(Duration::from_secs(35));
+                }
                 return Err("Global Sidecar candidate is already starting".to_string());
             }
 
@@ -298,6 +318,7 @@ fn start_tab_sidecar_admitted<R: Runtime>(
         cmd.env("AGENTEAM_MANAGEMENT_PORT", mgmt_port.to_string());
     }
     crate::external_cli::inject_internal_token(&mut cmd);
+    crate::external_cli::inject_boot_id(&mut cmd);
     crate::proxy_config::stamp_model_egress_policy(&mut cmd);
     // Reserve generation identity only after all fallible filesystem setup.
     // Replacement keeps its old manager entry fenced by the private lease.
@@ -305,6 +326,7 @@ fn start_tab_sidecar_admitted<R: Runtime>(
     // canonical map and holds one lease on its gate while spawning outside the
     // manager mutex; no second lifecycle owner or table is introduced.
     let mut initial_birth: Option<(Arc<DispatchGate>, DispatchLease)> = None;
+    let mut global_start_guard = None;
     let mut retiring_process = None;
     let sidecar_generation = if let Some(current_replacement) = replacement.as_ref() {
         let mut guard = manager.lock().map_err(|error| error.to_string())?;
@@ -324,6 +346,9 @@ fn start_tab_sidecar_admitted<R: Runtime>(
         }
         retiring_process = guard.take_instance_process_for_replacement(tab_id, current_replacement);
         let generation = guard.next_instance_generation();
+        if let Some(sf) = global_single_flight.as_ref() {
+            global_start_guard = Some(sf.begin_attempt());
+        }
         drop(guard);
         generation
     } else {
@@ -343,6 +368,11 @@ fn start_tab_sidecar_admitted<R: Runtime>(
             cleanup_unowned_global_dir(is_global, effective_agent_dir.as_ref());
             return if running {
                 Ok((existing_port, existing_generation))
+            } else if let Some(sf) = global_single_flight.as_ref() {
+                ulog_info!(
+                    "[sidecar-global] action=await-single-flight reason=candidate-reserved-race"
+                );
+                sf.wait_for_ready(Duration::from_secs(35))
             } else {
                 Err("Global Sidecar candidate or replacement is already in progress".to_string())
             };
@@ -351,6 +381,9 @@ fn start_tab_sidecar_admitted<R: Runtime>(
         let gate = DispatchGate::new();
         let birth_lease = DispatchGate::try_acquire(&gate)
             .expect("a newly created instance gate accepts its birth lease");
+        if let Some(sf) = global_single_flight.as_ref() {
+            global_start_guard = Some(sf.begin_attempt());
+        }
         guard.insert_instance(
             tab_id.to_string(),
             SidecarInstance {
@@ -649,6 +682,9 @@ fn start_tab_sidecar_admitted<R: Runtime>(
                     sidecar_generation,
                     port
                 );
+                if let Some(attempt_guard) = global_start_guard.take() {
+                    attempt_guard.finish_ready(port, sidecar_generation);
+                }
             }
             Ok((port, sidecar_generation))
         }
@@ -694,6 +730,9 @@ fn start_tab_sidecar_admitted<R: Runtime>(
                 // No need to .take() here (it was already taken at spawn time)
             }
 
+            if let Some(attempt_guard) = global_start_guard.take() {
+                attempt_guard.finish_failed(diag.clone());
+            }
             // Remove only the exact failed Global generation. A concurrent
             // legal start may already have installed a newer winner.
             let retirement = if candidate_is_current {
@@ -840,10 +879,21 @@ pub fn start_global_sidecar<R: Runtime>(
     app_handle: &AppHandle<R>,
     manager: &ManagedSidecarManager,
 ) -> Result<u16, String> {
+    let (port, _generation) = start_global_sidecar_with_generation(app_handle, manager)?;
+    Ok(port)
+}
+
+/// Start the global sidecar and return `(port, generation)` so internal host
+/// callers (e.g. `POST /sessions/reconcile-stale`) can authenticate with the
+/// exact generation header.
+pub fn start_global_sidecar_with_generation<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    manager: &ManagedSidecarManager,
+) -> Result<(u16, u64), String> {
     let (port, generation) =
         start_tab_sidecar_candidate(app_handle, manager, GLOBAL_SIDECAR_ID, None)?;
     publish_global_port_if_current(manager, GlobalCandidateIdentity { port, generation })?;
-    Ok(port)
+    Ok((port, generation))
 }
 
 /// Publish CLI discovery only while the same healthy candidate is still the

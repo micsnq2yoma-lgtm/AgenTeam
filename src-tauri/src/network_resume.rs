@@ -315,7 +315,7 @@ async fn reconcile_stale_transcripts_after_restart(
 ) {
     let tracked = sidecars
         .lock()
-        .map(|manager| manager.all_tracked_session_ids())
+        .map(|manager| manager.all_tracked_and_lingering_ids())
         .unwrap_or_default();
     let exclude_session_ids = collect_reconcile_exclude_session_ids(
         tracked,
@@ -324,12 +324,12 @@ async fn reconcile_stale_transcripts_after_restart(
 
     let app_clone = app.clone();
     let sidecars_clone = sidecars.clone();
-    let port = match tauri::async_runtime::spawn_blocking(move || {
-        crate::sidecar::start_global_sidecar(&app_clone, &sidecars_clone)
+    let (port, generation) = match tauri::async_runtime::spawn_blocking(move || {
+        crate::sidecar::start_global_sidecar_with_generation(&app_clone, &sidecars_clone)
     })
     .await
     {
-        Ok(Ok(port)) => port,
+        Ok(Ok(pair)) => pair,
         Ok(Err(error)) => {
             ulog_warn!(
                 "[network-resume] skipped stale transcript reconciliation (global sidecar unavailable): {}",
@@ -363,6 +363,15 @@ async fn reconcile_stale_transcripts_after_restart(
     let url = format!("http://127.0.0.1:{}/sessions/reconcile-stale", port);
     match client
         .post(&url)
+        .header(
+            crate::external_cli::INTERNAL_TOKEN_HEADER,
+            crate::external_cli::internal_token(),
+        )
+        .header(
+            crate::external_cli::BOOT_ID_HEADER,
+            crate::external_cli::boot_id(),
+        )
+        .header("x-agenteam-sidecar-generation", generation.to_string())
         .json(&serde_json::json!({ "excludeSessionIds": exclude_session_ids }))
         .send()
         .await

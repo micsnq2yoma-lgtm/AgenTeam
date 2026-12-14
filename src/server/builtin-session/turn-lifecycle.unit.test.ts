@@ -1069,4 +1069,32 @@ describe('turn-lifecycle owner', () => {
     );
     expect(deps.dropInFlightQueueItem).not.toHaveBeenCalled();
   });
+
+  it('intercepts MODEL_PLACEHOLDER_M533 adapter failure on handleSdkResult so message-complete and success send.result are never emitted', async () => {
+    const { deps } = makeDeps();
+    const lifecycle = createBuiltinTurnLifecycle(deps);
+    const fakeSuccessText =
+      '⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M533: model not found';
+    appendMessage({ id: 'm-1', role: 'assistant', content: fakeSuccessText, timestamp: 't1' });
+    appendCurrentTurnTextBlock(fakeSuccessText);
+    markCurrentTurnHasOutput();
+
+    await lifecycle.handleSdkResult(makeResult({ is_error: false, result: fakeSuccessText }));
+    await lifecycle.getLastTurnEndPersist();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    expect(deps.broadcast).toHaveBeenCalledWith('chat:message-error', expect.anything());
+    expect(deps.broadcast).not.toHaveBeenCalledWith('chat:message-complete', expect.anything());
+    expect(vi.mocked(deliverSessionWatchEvents)).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        terminalStatus: 'error',
+        error: expect.objectContaining({
+          code: 'model_blocked',
+          message: expect.stringContaining('MODEL_PLACEHOLDER_M533'),
+        }),
+      }),
+      expect.anything(),
+    );
+  });
 });

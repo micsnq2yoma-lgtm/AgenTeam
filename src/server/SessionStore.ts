@@ -16,7 +16,7 @@ import { clearPersistedInboxTurnMetas } from './inbox/turn-meta-store';
  * - Concurrent safety: append is atomic on most filesystems
  */
 
-import { existsSync, linkSync, readFileSync, writeFileSync, unlinkSync, appendFileSync, statSync, renameSync, truncateSync, openSync, readSync, closeSync } from 'fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, appendFileSync, statSync, renameSync, truncateSync, openSync, readSync, closeSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 import * as asyncFs from 'node:fs/promises';
@@ -180,9 +180,89 @@ function buildSessionTranscript(
     });
 }
 
+const SESSION_WRITE_LEASE_STALE_MS = 60 * 60 * 1000;
+
+function getSessionWriteLeasePath(sessionId: string): string {
+    return join(SESSIONS_V2_DIR, `${sessionId}.write.lock`);
+}
+
+function isProcessAliveForLease(pid: number): boolean {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        // EPERM means the process exists under another permission boundary.
+        return code === 'EPERM';
+    }
+}
+
+export function acquireCrossProcessSessionWriteLease(
+    sessionId: string,
+    ownerPid: number = process.pid,
+): boolean {
+    if (!isValidProductSessionId(sessionId)) return false;
+    try {
+        mkdirSync(SESSIONS_V2_DIR, { recursive: true });
+    } catch {
+        return false;
+    }
+    const lockPath = getSessionWriteLeasePath(sessionId);
+    const payload = JSON.stringify({ pid: ownerPid, createdAtMs: Date.now() });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+            writeFileSync(lockPath, payload, { flag: 'wx', encoding: 'utf8' });
+            return true;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+                return false;
+            }
+            try {
+                const raw = readFileSync(lockPath, 'utf8');
+                const parsed = JSON.parse(raw) as { pid?: unknown; createdAtMs?: unknown };
+                const holderPid = typeof parsed.pid === 'number' ? parsed.pid : -1;
+                const createdAtMs = typeof parsed.createdAtMs === 'number' ? parsed.createdAtMs : 0;
+                const holderAlive = isProcessAliveForLease(holderPid);
+                const expired = Date.now() - createdAtMs > SESSION_WRITE_LEASE_STALE_MS;
+                if (holderAlive && !expired) {
+                    return false;
+                }
+                unlinkSync(lockPath);
+            } catch {
+                // Corrupt or truncated lock file: treat as stale and unlink so the
+                // session is never permanently stuck in `skipped_leased`.
+                try {
+                    unlinkSync(lockPath);
+                } catch {
+                    return false;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+export function releaseCrossProcessSessionWriteLease(
+    sessionId: string,
+    ownerPid: number = process.pid,
+): void {
+    if (!isValidProductSessionId(sessionId)) return;
+    const lockPath = getSessionWriteLeasePath(sessionId);
+    try {
+        const raw = readFileSync(lockPath, 'utf8');
+        const parsed = JSON.parse(raw) as { pid?: unknown };
+        if (parsed.pid !== ownerPid) return;
+        unlinkSync(lockPath);
+    } catch {
+        // Already removed or owned by another process.
+    }
+}
+
 function createActiveTranscript(metadata: SessionMetadata, birth: boolean, decoded?: DecodedTranscript, incompleteSource = false): SessionTranscript {
     const transcript = buildSessionTranscript(metadata, birth, decoded, incompleteSource);
     activeTranscripts.set(metadata.id, transcript);
+    acquireCrossProcessSessionWriteLease(metadata.id);
     return transcript;
 }
 
@@ -263,6 +343,71 @@ function reconcileInterruptedTranscript(transcript: SessionTranscript): boolean 
     return changed;
 }
 
+export type StaleReconcileDisposition =
+    | 'reconciled'
+    | 'skipped_excluded'
+    | 'skipped_active'
+    | 'skipped_leased'
+    | 'not_found'
+    | 'clean'
+    | 'unreadable';
+
+export const MAX_RECONCILE_STALE_BATCH = 64;
+
+/**
+ * Cold-reconcile a single persisted V2 session with a structured disposition
+ * and cross-process exclusive write lease so a Global Sidecar never clobbers a
+ * transcript owned by a live or lingering SessionSidecar process.
+ */
+export async function finalizeStaleStreamingTranscriptWithDisposition(
+    sessionId: string,
+): Promise<StaleReconcileDisposition> {
+    if (!isValidProductSessionId(sessionId)) return 'not_found';
+    if (activeTranscripts.has(sessionId) || transcriptBindings.has(sessionId) || staleReconciling.has(sessionId)) {
+        return 'skipped_active';
+    }
+    const metadata = getSessionMetadata(sessionId);
+    if (!metadata || metadata.transcriptFormat !== 2) return 'not_found';
+    const filePath = getV2SessionFilePath(sessionId);
+    if (!(await pathExists(filePath))) return 'not_found';
+
+    if (!acquireCrossProcessSessionWriteLease(sessionId)) {
+        return 'skipped_leased';
+    }
+
+    staleReconciling.add(sessionId);
+    try {
+        let decoded: DecodedTranscript;
+        try {
+            decoded = await readTranscriptFile(filePath, sessionId);
+        } catch (error) {
+            console.warn(`[SessionStore] Skipped stale reconciliation for unreadable V2 transcript ${sessionId}:`, error);
+            return 'unreadable';
+        }
+        if (decoded.tail === 'invalid') {
+            return 'unreadable';
+        }
+        if (!hasStaleStreamingState(decoded.projection)) {
+            return 'clean';
+        }
+        if (activeTranscripts.has(sessionId) || transcriptBindings.has(sessionId)) {
+            return 'skipped_active';
+        }
+        const transcript = buildSessionTranscript(metadata, false, decoded, false);
+        try {
+            const changed = reconcileInterruptedTranscript(transcript);
+            if (!changed) return 'clean';
+            const flushed = await transcript.writer.flush();
+            return flushed ? 'reconciled' : 'unreadable';
+        } finally {
+            await transcript.writer.close();
+        }
+    } finally {
+        staleReconciling.delete(sessionId);
+        releaseCrossProcessSessionWriteLease(sessionId);
+    }
+}
+
 /**
  * Cold-reconcile a single persisted V2 session whose Sidecar was hard-killed
  * and never reopened: converts any leftover `streaming` messages, incomplete
@@ -272,50 +417,21 @@ function reconcileInterruptedTranscript(transcript: SessionTranscript): boolean 
  * Clean sessions do zero disk writes.
  */
 export async function finalizeStaleStreamingTranscript(sessionId: string): Promise<boolean> {
-    if (!isValidProductSessionId(sessionId)) return false;
-    if (activeTranscripts.has(sessionId) || transcriptBindings.has(sessionId) || staleReconciling.has(sessionId)) {
-        return false;
-    }
-    const metadata = getSessionMetadata(sessionId);
-    if (!metadata || metadata.transcriptFormat !== 2) return false;
-    const filePath = getV2SessionFilePath(sessionId);
-    if (!(await pathExists(filePath))) return false;
-
-    staleReconciling.add(sessionId);
-    try {
-        let decoded: DecodedTranscript;
-        try {
-            decoded = await readTranscriptFile(filePath, sessionId);
-        } catch (error) {
-            console.warn(`[SessionStore] Skipped stale reconciliation for unreadable V2 transcript ${sessionId}:`, error);
-            return false;
-        }
-        if (decoded.tail === 'invalid' || !hasStaleStreamingState(decoded.projection)) {
-            return false;
-        }
-        if (activeTranscripts.has(sessionId) || transcriptBindings.has(sessionId)) {
-            return false;
-        }
-        const transcript = buildSessionTranscript(metadata, false, decoded, false);
-        try {
-            const changed = reconcileInterruptedTranscript(transcript);
-            if (!changed) return false;
-            return await transcript.writer.flush();
-        } finally {
-            await transcript.writer.close();
-        }
-    } finally {
-        staleReconciling.delete(sessionId);
-    }
+    return (await finalizeStaleStreamingTranscriptWithDisposition(sessionId)) === 'reconciled';
 }
 
 /**
- * Scan `sessions-v2/*.jsonl` and cold-reconcile any non-excluded sessions that
- * still have leftover `running`/`streaming` state from a hard Sidecar kill.
+ * Scan `sessions-v2/*.jsonl` (bounded to `maxBatch`) and return per-session
+ * dispositions alongside reconciled session IDs.
  */
-export async function finalizeStaleStreamingTranscripts(
+export async function finalizeStaleStreamingTranscriptsWithDispositions(
     excludeSessionIds?: Iterable<string>,
-): Promise<string[]> {
+    maxBatch: number = MAX_RECONCILE_STALE_BATCH,
+): Promise<{
+    reconciledSessionIds: string[];
+    dispositions: Record<string, StaleReconcileDisposition>;
+    truncated: boolean;
+}> {
     const excluded = new Set<string>();
     if (excludeSessionIds) {
         for (const id of excludeSessionIds) {
@@ -327,23 +443,53 @@ export async function finalizeStaleStreamingTranscripts(
     try {
         entries = await asyncFs.readdir(SESSIONS_V2_DIR);
     } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+            return { reconciledSessionIds: [], dispositions: {}, truncated: false };
+        }
         throw error;
     }
-    const reconciled: string[] = [];
+    const reconciledSessionIds: string[] = [];
+    const dispositions: Record<string, StaleReconcileDisposition> = {};
+    let processed = 0;
+    let truncated = false;
     for (const entry of entries) {
         if (!entry.endsWith('.jsonl')) continue;
         const sessionId = entry.slice(0, -'.jsonl'.length);
-        if (!sessionId || excluded.has(sessionId)) continue;
+        if (!sessionId) continue;
+        if (excluded.has(sessionId)) {
+            dispositions[sessionId] = 'skipped_excluded';
+            continue;
+        }
+        if (processed >= maxBatch) {
+            truncated = true;
+            break;
+        }
+        processed += 1;
         try {
-            if (await finalizeStaleStreamingTranscript(sessionId)) {
-                reconciled.push(sessionId);
+            const disposition = await finalizeStaleStreamingTranscriptWithDisposition(sessionId);
+            dispositions[sessionId] = disposition;
+            if (disposition === 'reconciled') {
+                reconciledSessionIds.push(sessionId);
             }
         } catch (error) {
             console.warn(`[SessionStore] Failed to reconcile stale transcript ${sessionId}:`, error);
+            dispositions[sessionId] = 'unreadable';
         }
     }
-    return reconciled;
+    return { reconciledSessionIds, dispositions, truncated };
+}
+
+/**
+ * Scan `sessions-v2/*.jsonl` and cold-reconcile any non-excluded sessions that
+ * still have leftover `running`/`streaming` state from a hard Sidecar kill.
+ */
+export async function finalizeStaleStreamingTranscripts(
+    excludeSessionIds?: Iterable<string>,
+): Promise<string[]> {
+    const { reconciledSessionIds } = await finalizeStaleStreamingTranscriptsWithDispositions(
+        excludeSessionIds,
+    );
+    return reconciledSessionIds;
 }
 
 /** Called by the existing runtime binding owner before it consumes native events. */
@@ -3166,6 +3312,7 @@ export async function publishSessionForHandoff(sessionId: string): Promise<boole
     if (!active || !(await active.writer.flush())) return false;
     await active.writer.close();
     if (activeTranscripts.get(sessionId) === active) activeTranscripts.delete(sessionId);
+    releaseCrossProcessSessionWriteLease(sessionId);
     return true;
 }
 
@@ -3182,6 +3329,7 @@ export async function releaseSessionTranscriptForBinding(sessionId: string, time
         throw new Error('Session history IO is still finishing; retry the session change');
     }
     if (activeTranscripts.get(sessionId) === active) activeTranscripts.delete(sessionId);
+    releaseCrossProcessSessionWriteLease(sessionId);
 }
 
 /** Last-owner/process shutdown has a finite product-history drain. A timeout
@@ -3200,6 +3348,9 @@ export async function drainSessionTranscripts(timeoutMs = 1500): Promise<void> {
         await Promise.race([closing, new Promise<void>(resolve => { timer = setTimeout(resolve, remaining); })]);
     } finally {
         if (timer) clearTimeout(timer);
+        for (const sid of activeTranscripts.keys()) {
+            releaseCrossProcessSessionWriteLease(sid);
+        }
     }
 }
 

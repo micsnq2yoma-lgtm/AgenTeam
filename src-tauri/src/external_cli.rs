@@ -14,8 +14,11 @@ const EXTERNAL_CLI_SKILL_CONTENT: &str =
     include_str!("../../bundled-guides/external-agenteam-cli/SKILL.md");
 pub const INTERNAL_TOKEN_HEADER: &str = "x-agenteam-internal-cli-token";
 pub const INTERNAL_TOKEN_ENV: &str = "AGENTEAM_INTERNAL_CLI_TOKEN";
+pub const BOOT_ID_HEADER: &str = "x-agenteam-boot-id";
+pub const BOOT_ID_ENV: &str = "AGENTEAM_BOOT_ID";
 
 static INTERNAL_TOKEN: OnceLock<String> = OnceLock::new();
+static BOOT_ID: OnceLock<String> = OnceLock::new();
 static EXTERNAL_CLI_SKILL_SYNC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static EXTERNAL_CLI_SKILL_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -54,8 +57,18 @@ pub fn internal_token() -> &'static str {
     INTERNAL_TOKEN.get_or_init(|| new_secret("mai")).as_str()
 }
 
+pub fn boot_id() -> &'static str {
+    BOOT_ID
+        .get_or_init(|| uuid::Uuid::new_v4().to_string())
+        .as_str()
+}
+
 pub fn inject_internal_token(command: &mut std::process::Command) {
     command.env(INTERNAL_TOKEN_ENV, internal_token());
+}
+
+pub fn inject_boot_id(command: &mut std::process::Command) {
+    command.env(BOOT_ID_ENV, boot_id());
 }
 
 pub fn inject_internal_token_builder(command: &mut portable_pty::CommandBuilder) {

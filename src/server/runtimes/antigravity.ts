@@ -33,6 +33,10 @@ import {
 import { onOAuthCredentialChange, resolveAuthHeaders } from "../mcp-oauth";
 import { supportsHostAskUserQuestion } from "../host-interaction";
 import { classifyMcpFailure } from "../../shared/mcpFailure";
+import {
+  AntigravityModelBlockedError,
+  AntigravityResumeCatalogEmptyError,
+} from "./runtime-terminal-guard";
 import type { McpEffectiveServerSnapshot } from "../../shared/mcpEffectiveState";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -1785,11 +1789,72 @@ export class AntigravityRuntime implements AgentRuntime {
       });
       let appliedStartModel: string | undefined;
       if (!startModelPlan.isAutoFallback && startModelPlan.candidates[0]) {
-        await this.applySessionModel(s, startModelPlan.candidates[0], {
-          isResume: Boolean(options.resumeSessionId),
-          explicitEffort: options.reasoningEffort,
-        });
-        appliedStartModel = startModelPlan.candidates[0];
+        const requestedModel = startModelPlan.candidates[0];
+        try {
+          await this.applySessionModel(s, requestedModel, {
+            isResume: Boolean(options.resumeSessionId),
+            explicitEffort: options.reasoningEffort,
+          });
+        } catch (error) {
+          if (
+            options.resumeSessionId &&
+            error instanceof AntigravityResumeCatalogEmptyError
+          ) {
+            // ISS-021 P0-3: Before any business tool/action has run, perform a
+            // single clean same-model rebind on a fresh native session instead
+            // of continuing with an unknown native-default placeholder model.
+            console.warn(
+              `[antigravity] resumed session ${options.resumeSessionId} returned empty catalog (-32602) for ${requestedModel}; attempting one clean same-model rebind`,
+            );
+            phase = "session/new";
+            let rebound: NewSessionResponse;
+            try {
+              rebound = await agent.request<NewSessionResponse>(
+                "session/new",
+                params,
+                rpcDeadline(60_000),
+              );
+            } catch (rebindError) {
+              throw new AntigravityModelBlockedError(
+                requestedModel,
+                rebindError instanceof Error ? rebindError.message : String(rebindError),
+              );
+            }
+            const reboundId =
+              "sessionId" in rebound && typeof rebound.sessionId === "string"
+                ? rebound.sessionId
+                : "";
+            if (!reboundId) {
+              throw new AntigravityModelBlockedError(
+                requestedModel,
+                "重绑会话未返回有效 ID",
+              );
+            }
+            s.sessionId = reboundId;
+            s.models = (rebound as { models?: ModelState }).models;
+            s.config = rebound.configOptions ?? [];
+            s.defaultModel = s.getCurrentModel();
+            s.captureDefaultThoughtLevel();
+            phase = "session/config";
+            try {
+              await this.applySessionModel(s, requestedModel, {
+                isResume: false,
+                explicitEffort: options.reasoningEffort,
+              });
+            } catch (rebindError) {
+              if (rebindError instanceof AntigravityModelBlockedError) {
+                throw rebindError;
+              }
+              throw new AntigravityModelBlockedError(
+                requestedModel,
+                rebindError instanceof Error ? rebindError.message : String(rebindError),
+              );
+            }
+          } else {
+            throw error;
+          }
+        }
+        appliedStartModel = requestedModel;
       } else if (startModelPlan.isAutoFallback && startModelPlan.candidates.length > 0) {
         for (const candidate of startModelPlan.candidates) {
           try {
@@ -1954,15 +2019,16 @@ export class AntigravityRuntime implements AgentRuntime {
         }
         if (opts.isResume && availableModels.length === 0 && configFamilies.length === 0) {
           console.warn(
-            `[antigravity] session/set_model transient -32602 persisted on resume for ${id} with empty catalog; continuing with resumed session model (${s.getCurrentModel() ?? "native-default"})`,
+            `[antigravity] session/set_model transient -32602 persisted on resume for ${id} with empty catalog; refusing unknown native-default`,
           );
-          return;
+          throw new AntigravityResumeCatalogEmptyError(id);
         }
         console.warn(
           `[antigravity] session/set_model RPC failed after retries: code=-32602 message=Unknown model ID: ${id}`,
         );
-        throw new Error(
-          `Antigravity 模型目录尚未就绪（${id}，ACP -32602），请稍后重试`,
+        throw new AntigravityModelBlockedError(
+          id,
+          "Antigravity 模型目录尚未就绪，ACP -32602",
         );
       }
     }

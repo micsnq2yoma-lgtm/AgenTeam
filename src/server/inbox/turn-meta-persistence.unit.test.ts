@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'fs';
 import { tmpdir } from 'os';
@@ -229,9 +230,11 @@ describe('InboxTurnMeta atomic persistence across restart', () => {
     expect(afterExpiry).toEqual([]);
     expect(existsSync(getInboxTurnMetaFilePath(targetSessionId)!)).toBe(false);
 
-    // Directory sweep prunes expired files & orphan .tmp files
+    // Directory sweep prunes expired files & stale orphan .tmp files
     persistInboxTurnMeta(staleMeta, 'sess-sweep-1', baseTime);
-    writeFileSync(join(resolveInboxTurnMetaDir(), 'orphan.json.123.tmp'), 'partial', 'utf8');
+    const orphanTmp = join(resolveInboxTurnMetaDir(), 'orphan.json.123.tmp');
+    writeFileSync(orphanTmp, 'partial', 'utf8');
+    utimesSync(orphanTmp, new Date(baseTime), new Date(baseTime));
     const removed = pruneExpiredPersistedInboxTurnMetas(baseTime + INBOX_TURN_META_TTL_MS + 5);
     expect(removed).toBeGreaterThanOrEqual(2);
     expect(existsSync(getInboxTurnMetaFilePath('sess-sweep-1')!)).toBe(false);
@@ -261,5 +264,22 @@ describe('InboxTurnMeta atomic persistence across restart', () => {
     expect(() =>
       settlePersistedInboxTurnMetas([{ fromSessionId: 'c1', originalMessageId: 'm1' }], 'sess-missing'),
     ).not.toThrow();
+  });
+
+  it('preserves active in-flight .tmp files and only prunes stale orphan .tmp files past TTL', () => {
+    const dir = resolveInboxTurnMetaDir();
+    mkdirSync(dir, { recursive: true });
+    const nowMs = Date.now();
+    const activeTmp = join(dir, 'sess-live.json.9999.tmp');
+    const staleTmp = join(dir, 'sess-dead.json.1111.tmp');
+    writeFileSync(activeTmp, '{"inFlight":true}', 'utf8');
+    writeFileSync(staleTmp, '{"orphan":true}', 'utf8');
+    const staleDate = new Date(nowMs - 10 * 60 * 1000);
+    utimesSync(staleTmp, staleDate, staleDate);
+
+    const removed = pruneExpiredPersistedInboxTurnMetas(nowMs);
+    expect(removed).toBe(1);
+    expect(existsSync(activeTmp)).toBe(true);
+    expect(existsSync(staleTmp)).toBe(false);
   });
 });
