@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { basename, extname, isAbsolute, relative, resolve, win32 } from 'path';
 import { lstatSync, readFileSync, realpathSync, statSync } from 'fs';
-import { homedir } from 'os';
+import { resolveAgenteamDataPath } from '../utils/data-root';
 
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
@@ -481,7 +481,7 @@ async function runVisionQueryInner(args: {
     options: {
       maxTurns: 1,
       sessionId,
-      cwd: args.workspacePath || resolve(homedir(), '.agenteam', 'projects'),
+      cwd: args.workspacePath || resolve(resolveAgenteamDataPath('projects')),
       settingSources: [],
       strictMcpConfig: true,
       permissionMode: 'bypassPermissions',

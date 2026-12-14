@@ -1,5 +1,6 @@
-import { homeDir, join } from '@tauri-apps/api/path';
+import { join } from '@tauri-apps/api/path';
 
+import { getAgenteamDataDir } from '@/utils/appDataDir';
 import { isBrowserDevMode } from '@/utils/browserMock';
 
 function normalizePathSegments(rawPath: string): { prefix: string; segments: string[]; caseInsensitive: boolean } | null {
@@ -67,7 +68,7 @@ export function isManagedTeamWorkspacePath(
 export async function resolveManagedProjectsRoot(): Promise<string | null> {
   if (isBrowserDevMode()) return null;
   try {
-    return await join(await homeDir(), '.agenteam', 'projects');
+    return await join(await getAgenteamDataDir(), 'projects');
   } catch {
     return null;
   }

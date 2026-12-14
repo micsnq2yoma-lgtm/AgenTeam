@@ -23,18 +23,14 @@ import {
 } from '../global-skill-inventory';
 import { isCliToolRegistryEnabled, loadConfig as loadAdminConfig } from './admin-config';
 import { ensureDirSync } from './fs-utils';
-import { getCrossPlatformEnv } from './platform';
-
-const AGENTEAM_USER_DIR = '.agenteam';
+import { resolveAgenteamDataDir } from './data-root';
 
 /**
  * Get the AgenTeam user directory path.
  * All user configs (MCP, providers, projects, etc.) are stored here.
  */
 export function getAgenTeamUserDir(): string {
-  const { home, temp } = getCrossPlatformEnv();
-  const homeDir = home || temp;
-  return join(homeDir, AGENTEAM_USER_DIR);
+  return resolveAgenteamDataDir();
 }
 
 export interface ProjectUserConfigSyncOptions {

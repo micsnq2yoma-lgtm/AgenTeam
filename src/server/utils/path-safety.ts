@@ -20,8 +20,7 @@
 import { homedir, platform } from 'node:os';
 import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-
-const HOME = homedir() || '';
+import { resolveAgenteamDataDir, resolveAgenteamDataPath } from './data-root';
 
 const POSIX_SYSTEM_DIRS = ['/etc', '/var', '/usr', '/bin', '/sbin', '/boot', '/root', '/sys', '/proc', '/dev'];
 // macOS symlinks /etc → /private/etc and /var → /private/var. With
@@ -160,25 +159,38 @@ function checkBlacklist(canonical: string): PathSafetyResult {
     }
   }
 
-  if (HOME) {
+  const home = homedir() || '';
+  if (home) {
     for (const name of CREDENTIAL_PATHS) {
-      if (startsWithPath(canonical, path.join(HOME, ...name.split('/')))) {
+      if (startsWithPath(canonical, path.join(home, ...name.split('/')))) {
         return { ok: false, reason: 'Access denied: protected credential path' };
       }
     }
     if (platform() === 'darwin') {
       for (const name of MAC_SENSITIVE_SUBDIRS) {
-        if (startsWithPath(canonical, path.join(HOME, ...name.split('/')))) {
+        if (startsWithPath(canonical, path.join(home, ...name.split('/')))) {
           return { ok: false, reason: 'Access denied: protected system directory' };
         }
       }
     } else if (platform() === 'win32') {
       for (const name of WIN_SENSITIVE_SUBDIRS) {
-        if (startsWithPath(canonical, path.join(HOME, ...name.split('\\')))) {
+        if (startsWithPath(canonical, path.join(home, ...name.split('\\')))) {
           return { ok: false, reason: 'Access denied: protected system directory' };
         }
       }
     }
+  }
+
+  // Also protect active data-root credential paths (e.g. under AGENTEAM_DATA_DIR / QA sandbox).
+  try {
+    const dataDir = resolveAgenteamDataDir();
+    for (const rel of [['codex', 'auth.json'], ['credentials']]) {
+      if (startsWithPath(canonical, path.join(dataDir, ...rel))) {
+        return { ok: false, reason: 'Access denied: protected credential path' };
+      }
+    }
+  } catch {
+    // Fail-closed data root validation errors should not bypass read-path checks above.
   }
 
   return { ok: true, canonical };
@@ -186,15 +198,19 @@ function checkBlacklist(canonical: string): PathSafetyResult {
 
 /**
  * Validate that `target` is inside the AgenTeam-owned attachment root
- * (`~/.agenteam/generated/tool-attachments/...`). Used by `saveToolAttachment`
+ * (`<dataDir>/generated/tool-attachments/...`). Used by `saveToolAttachment`
  * to refuse writes outside the trusted root.
  */
 export function validateTrustedAttachmentRoot(
   target: string,
   opts: { canonicalizeSymlinks?: boolean } = {},
 ): PathSafetyResult {
-  if (!HOME) return { ok: false, reason: '$HOME unavailable' };
-  const root = path.join(HOME, ...TOOL_ATTACHMENT_ROOT_REL.split('/'));
+  let root: string;
+  try {
+    root = getToolAttachmentRoot();
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : '$HOME unavailable' };
+  }
   const canonical = path.normalize(target);
   if (!startsWithPath(canonical, root)) {
     return { ok: false, reason: `Path is outside trusted attachment root (${root})` };
@@ -207,7 +223,7 @@ export function validateTrustedAttachmentRoot(
 
 /** Get the absolute attachment root path. */
 export function getToolAttachmentRoot(): string {
-  return path.join(HOME, ...TOOL_ATTACHMENT_ROOT_REL.split('/'));
+  return resolveAgenteamDataPath('generated', 'tool-attachments');
 }
 
 function startsWithPath(child: string, parent: string): boolean {

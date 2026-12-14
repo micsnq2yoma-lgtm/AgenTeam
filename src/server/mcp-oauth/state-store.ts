@@ -17,7 +17,7 @@
 
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'fs';
 import { join } from 'path';
-import { homedir } from 'os';
+import { resolveAgenteamDataDir } from '../utils/data-root';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type {
   HydratedOAuthState,
@@ -32,7 +32,7 @@ import { ensureDirSync } from '../utils/fs-utils';
 import { withFileLock } from '../utils/file-lock';
 
 export function getOAuthConfigDir(): string {
-  return process.env.AGENTEAM_CONFIG_DIR || join(homedir(), '.agenteam');
+  return resolveAgenteamDataDir();
 }
 
 function getStateFile(): string {

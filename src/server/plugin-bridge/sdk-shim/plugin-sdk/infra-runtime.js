@@ -17,7 +17,12 @@ import { mkdirSync, lstatSync, rmdirSync, writeFileSync, unlinkSync } from 'node
  * Our shim: uses ~/.agenteam/tmp (AgenTeam convention, always writable).
  */
 export function resolvePreferredOpenClawTmpDir(options) {
-  const dir = join(homedir(), '.agenteam', 'tmp');
+  const dataDir =
+    (process.env.AGENTEAM_DATA_DIR && process.env.AGENTEAM_DATA_DIR.trim()) ||
+    (process.env.AGENTEAM_CONFIG_DIR && process.env.AGENTEAM_CONFIG_DIR.trim()) ||
+    (process.env.AGENTEAM_HOME && process.env.AGENTEAM_HOME.trim()) ||
+    join(homedir(), '.agenteam');
+  const dir = join(dataDir, 'tmp');
   try { mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
   return dir;
 }

@@ -20,7 +20,7 @@ import {
   lstatSync,
 } from 'fs';
 import { resolve } from 'path';
-import { getHomeDirOrNull } from './platform';
+import { resolveAgenteamDataDir } from './data-root';
 import { normalizeConfigMcpSelections, normalizeProjectMcpSelections, resolveDefaultMcpSelection } from '../../shared/mcpSelection';
 import {
   applyWorkspacePluginOverrideDelta,
@@ -122,9 +122,7 @@ import {
 // ---------------------------------------------------------------------------
 
 function getConfigDir(): string {
-  const home = getHomeDirOrNull();
-  if (!home) throw new Error('Cannot determine home directory');
-  return resolve(home, '.agenteam');
+  return resolveAgenteamDataDir();
 }
 
 function getConfigPath(): string {
@@ -1014,9 +1012,7 @@ export function redactSecret(value: string): string {
 
 /** Path to custom provider files directory */
 export function getProvidersDir(): string {
-  const home = getHomeDirOrNull();
-  if (!home) throw new Error('Cannot determine home directory');
-  return resolve(home, '.agenteam', 'providers');
+  return resolve(resolveAgenteamDataDir(), 'providers');
 }
 
 function lstatIfPresent(

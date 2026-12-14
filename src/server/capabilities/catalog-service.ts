@@ -19,7 +19,7 @@ import {
   type CapabilityEntry,
   type CapabilityInstallState,
 } from '../../shared/capability-catalog';
-import { AGENTEAM_DIR } from '../logUtils';
+import { resolveAgenteamDataDir } from '../utils/data-root';
 import { skillDataDirFor } from '../session-core/skill-data-env';
 import { loadConfig } from '../utils/admin-config';
 import { withFileLock } from '../utils/file-lock';
@@ -36,7 +36,7 @@ export function defaultCapabilityPaths(): CapabilityPaths {
   const dataDir = skillDataDirFor(CAPABILITY_FINDER_SKILL);
   return {
     catalogDir: bundled ? join(bundled, CAPABILITY_FINDER_SKILL, 'catalog') : null,
-    skillsRoot: join(AGENTEAM_DIR, 'skills'),
+    skillsRoot: join(resolveAgenteamDataDir(), 'skills'),
     dismissedFile: dataDir ? join(dataDir, 'dismissed.json') : null,
   };
 }

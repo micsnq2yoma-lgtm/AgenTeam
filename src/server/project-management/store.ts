@@ -24,19 +24,14 @@ import {
 } from '../../shared/types/projectManagement';
 import { stripBom } from '../../shared/utils';
 import { withFileLock } from '../utils/file-lock';
-import { getHomeDirOrNull } from '../utils/platform';
+import { resolveAgenteamDataDir } from '../utils/data-root';
 
 const PROJECT_MANAGEMENT_FILENAME = 'project-management.json';
 const VALID_STATUS_SET = new Set<string>(PROJECT_ITEM_STATUSES);
 
 export function resolveProjectManagementFilePath(overridePath?: string): string {
   if (overridePath) return resolve(overridePath);
-  const envHome = process.env.AGENTEAM_HOME?.trim();
-  if (envHome) {
-    return join(resolve(envHome), PROJECT_MANAGEMENT_FILENAME);
-  }
-  const home = getHomeDirOrNull();
-  return join(home ? resolve(home, '.agenteam') : resolve('.agenteam'), PROJECT_MANAGEMENT_FILENAME);
+  return join(resolveAgenteamDataDir(), PROJECT_MANAGEMENT_FILENAME);
 }
 
 function emptyDocument(): ProjectManagementDocument {

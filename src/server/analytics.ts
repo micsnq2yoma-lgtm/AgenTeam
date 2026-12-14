@@ -7,16 +7,17 @@
  */
 
 import { readFileSync } from 'fs';
-import { join } from 'path';
-import { homedir } from 'os';
 
+import { resolveAgenteamDataPath } from './utils/data-root';
 import { fetchWithGeneralProxy, withAbortSignal } from './utils/cancellation';
 import {
   AnalyticsDeliveryError, analyticsFailureDetails, analyticsRetryDelay,
   assertAnalyticsReceipt, assertAnalyticsStatus,
 } from '../shared/analyticsDelivery';
 
-const CONFIG_PATH = join(homedir(), '.agenteam', 'analytics_config.json');
+function getAnalyticsConfigPath(): string {
+  return resolveAgenteamDataPath('analytics_config.json');
+}
 
 interface AnalyticsConfig {
   enabled: boolean;
@@ -81,7 +82,7 @@ function enqueueReadyEvent(event: ServerTrackEvent): void {
 
 function loadConfig(): ConfigState {
   try {
-    const raw = readFileSync(CONFIG_PATH, 'utf-8');
+    const raw = readFileSync(getAnalyticsConfigPath(), 'utf-8');
     const parsed = JSON.parse(raw) as AnalyticsConfig;
     if (!parsed.enabled || !parsed.apiKey || !parsed.endpoint) return 'disabled';
     return parsed;

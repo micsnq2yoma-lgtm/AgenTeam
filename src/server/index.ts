@@ -111,7 +111,6 @@ import {
   extname,
   sep,
 } from 'path';
-import { homedir } from 'os';
 import { randomUUID } from 'crypto';
 import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
 import { CrashDiagnostics } from './crash-diagnostics';
@@ -678,6 +677,7 @@ import {
 } from './utils/cron-event-relay';
 import { stripHeartbeatToken } from './utils/heartbeat-response';
 import { readProactiveHeartbeatNotice } from './utils/proactive-heartbeat';
+import { resolveAgenteamDataPath } from './utils/data-root';
 
 // Node v24 V8 compile cache. `server-dist.js` is a multi-megabyte bundle, so
 // caching compiled modules removes repeat parse/compile work from Sidecar
@@ -685,7 +685,7 @@ import { readProactiveHeartbeatNotice } from './utils/proactive-heartbeat';
 // parses the entry bundle; keep this fallback for direct/dev invocations.
 try {
   if (!process.env.NODE_COMPILE_CACHE && process.env.NODE_DISABLE_COMPILE_CACHE !== '1') {
-    const compileCacheDir = join(homedir(), '.agenteam', 'cache', 'node-compile-cache');
+    const compileCacheDir = resolveAgenteamDataPath('cache', 'node-compile-cache');
     mkdirSync(compileCacheDir, { recursive: true });
     const enableCompileCache = (nodeModule as typeof nodeModule & {
       enableCompileCache?: (cacheDir?: string) => unknown;
@@ -977,8 +977,7 @@ interface SkillsConfig {
 }
 
 function getSkillsConfigPath(): string {
-  const homeDir = getHomeDirOrNull() || '';
-  return join(homeDir, '.agenteam', 'skills-config.json');
+  return resolveAgenteamDataPath('skills-config.json');
 }
 
 function readSkillsConfig(): SkillsConfig {
@@ -1141,8 +1140,7 @@ function seedBundledSkills(): void {
       console.log('[seed] Bundled skills directory not found, skipping seed');
     }
 
-    const homeDir = getHomeDirOrNull() || '';
-    const userSkillsDir = join(homeDir, '.agenteam', 'skills');
+    const userSkillsDir = resolveAgenteamDataPath('skills');
 
     const result = seedBundledSkillsAt({
       bundledDir,
@@ -1180,14 +1178,7 @@ function seedBundledSkills(): void {
  */
 function ensurePluginsDirs(): void {
   try {
-    const homeDir = getHomeDirOrNull();
-    if (!homeDir) {
-      console.warn(
-        '[plugins] HOME not resolvable — skipping ensurePluginsDirs',
-      );
-      return;
-    }
-    const root = join(homeDir, '.agenteam', 'plugins');
+    const root = resolveAgenteamDataPath('plugins');
     const dataRoot = join(root, 'data');
     ensureDirSync(root);
     ensureDirSync(dataRoot);
@@ -2371,7 +2362,7 @@ function startupBeacon(step: string): void {
     const y = now.getFullYear();
     const m = String(now.getMonth() + 1).padStart(2, '0');
     const d = String(now.getDate()).padStart(2, '0');
-    const logsDir = join(homedir(), '.agenteam', 'logs');
+    const logsDir = resolveAgenteamDataPath('logs');
     ensureDirSync(logsDir);
     const filePath = join(logsDir, `unified-${y}-${m}-${d}.log`);
     const h = String(now.getHours()).padStart(2, '0');
@@ -4677,7 +4668,7 @@ async function main() {
           const requestedImagePath = resolve(imagePath);
           const movedImagePath = existsSync(requestedImagePath) ? undefined : movedWorkspaceFilesPath(requestedImagePath);
           const resolvedPath = movedImagePath && existsSync(movedImagePath) ? movedImagePath : requestedImagePath;
-          const legacyDir = join(homedir(), '.agenteam', 'generated');
+          const legacyDir = resolveAgenteamDataPath('generated');
           const legacyDirSep = legacyDir.endsWith(sep)
             ? legacyDir
             : legacyDir + sep;
@@ -4755,11 +4746,7 @@ async function main() {
           const requestedAudioPath = resolve(audioPath);
           const movedAudioPath = existsSync(requestedAudioPath) ? undefined : movedWorkspaceFilesPath(requestedAudioPath);
           const resolvedPath = movedAudioPath && existsSync(movedAudioPath) ? movedAudioPath : requestedAudioPath;
-          const legacyAudioDir = join(
-            homedir(),
-            '.agenteam',
-            'generated_audio',
-          );
+          const legacyAudioDir = resolveAgenteamDataPath('generated_audio');
           const legacyAudioDirSep = legacyAudioDir.endsWith(sep)
             ? legacyAudioDir
             : legacyAudioDir + sep;
@@ -4920,7 +4907,7 @@ async function main() {
           const { readdirSync, statSync } = await import('fs');
           const { join: joinPath } = await import('path');
           const { homedir } = await import('os');
-          const logsDir = joinPath(homedir(), '.agenteam', 'logs');
+          const logsDir = resolveAgenteamDataPath('logs');
 
           // Collect last 3 days of unified-*.log files
           const now = Date.now();
@@ -6586,10 +6573,10 @@ async function main() {
 
       // ============= SKILLS MANAGEMENT API =============
 
-      // Cross-platform home directory for user skills/commands
+      // Cross-platform home directory (for ~/.claude discovery) and data root (for user skills/commands)
       const homeDir = getHomeDirOrNull() || '';
-      const userSkillsBaseDir = join(homeDir, '.agenteam', 'skills');
-      const userCommandsBaseDir = join(homeDir, '.agenteam', 'commands');
+      const userSkillsBaseDir = resolveAgenteamDataPath('skills');
+      const userCommandsBaseDir = resolveAgenteamDataPath('commands');
 
       // Helper: Get project base directories (supports explicit agentDir parameter)
       // Security: validates agentDir to prevent path traversal attacks
@@ -9172,7 +9159,7 @@ async function main() {
 
       // ============= SUB-AGENTS API =============
 
-      const userAgentsBaseDir = join(homeDir, '.agenteam', 'agents');
+      const userAgentsBaseDir = resolveAgenteamDataPath('agents');
 
       // Helper: Get project agents directory (supports explicit agentDir parameter)
       const getProjectAgentsDir = (queryAgentDir: string | null) => {

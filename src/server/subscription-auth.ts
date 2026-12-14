@@ -1,6 +1,5 @@
 import { randomUUID } from 'crypto';
-import { homedir } from 'os';
-import { join } from 'path';
+import { resolveAgenteamDataPath } from './utils/data-root';
 import { query, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { buildClaudeSessionEnv, resolveClaudeCodeCli } from './agent-session';
 import type { ProviderEnv } from './provider-types';
@@ -228,7 +227,7 @@ export async function startSubscriptionLogin(): Promise<SubscriptionLoginState> 
 
   try {
     const cliPath = resolveClaudeCodeCli();
-    const cwd = join(homedir(), '.agenteam', 'projects');
+    const cwd = resolveAgenteamDataPath('projects');
     ensureDirSync(cwd);
     const officialSubscriptionProvider: ProviderEnv = { providerId: SUBSCRIPTION_PROVIDER_ID };
     const authQuery = await createGuardedSdkQuery(cliPath, () => query({

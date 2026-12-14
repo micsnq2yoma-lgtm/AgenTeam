@@ -73,9 +73,18 @@ export function getFallbackPaths(options: FallbackPathOptions = {}): string[] {
         const fnmPath = envValue(env, 'FNM_MULTISHELL_PATH');
         const paths: string[] = [];
 
+        const explicitDataDir =
+            envValue(env, 'AGENTEAM_DATA_DIR').trim()
+            || envValue(env, 'AGENTEAM_CONFIG_DIR').trim()
+            || envValue(env, 'AGENTEAM_HOME').trim()
+            || null;
+        const binDir = explicitDataDir
+            ? joinForPlatform(platform, explicitDataDir, 'bin')
+            : (userProfile ? joinForPlatform(platform, userProfile, '.agenteam', 'bin') : '');
+
         // Keep this in sync with buildClaudeSessionEnv(): product-owned
         // launchers first, then runtimes and package-manager fallbacks.
-        pushPath(paths, userProfile ? joinForPlatform(platform, userProfile, '.agenteam', 'bin') : '', platform);
+        pushPath(paths, binDir, platform);
         pushPath(paths, programFiles ? joinForPlatform(platform, programFiles, 'nodejs') : '', platform);
         pushPath(paths, programFilesX86 ? joinForPlatform(platform, programFilesX86, 'nodejs') : '', platform);
         pushPath(paths, nvmSymlink, platform);
@@ -85,7 +94,7 @@ export function getFallbackPaths(options: FallbackPathOptions = {}): string[] {
         pushPath(paths, userProfile ? joinForPlatform(platform, userProfile, 'AppData', 'Roaming', 'npm') : '', platform);
         pushPath(paths, bundledNodeDir, platform);
         pushPath(paths, localAppData ? joinForPlatform(platform, localAppData, 'AgenTeam', 'nodejs') : '', platform);
-        pushPath(paths, getAgenTeamNpmGlobalBinDir(userProfile, platform), platform);
+        pushPath(paths, getAgenTeamNpmGlobalBinDir(userProfile, platform, explicitDataDir), platform);
         pushPath(paths, userProfile ? joinForPlatform(platform, userProfile, '.bun', 'bin') : '', platform);
         pushPath(paths, localAppData ? joinForPlatform(platform, localAppData, 'bun', 'bin') : '', platform);
         // Git for Windows — SDK requires git; PATH may be stale after NSIS install
@@ -98,14 +107,25 @@ export function getFallbackPaths(options: FallbackPathOptions = {}): string[] {
     // macOS/Linux paths — cover common package managers and version managers.
     // GUI apps don't inherit shell PATH, so we enumerate known binary directories.
     const home = envValue(env, 'HOME');
+    const explicitDataDir =
+        envValue(env, 'AGENTEAM_DATA_DIR').trim()
+        || envValue(env, 'AGENTEAM_CONFIG_DIR').trim()
+        || envValue(env, 'AGENTEAM_HOME').trim()
+        || null;
     const paths: string[] = [];
-    pushPath(paths, home ? `${home}/.agenteam/bin` : '', platform);
+    pushPath(
+        paths,
+        explicitDataDir
+            ? joinForPlatform(platform, explicitDataDir, 'bin')
+            : (home ? `${home}/.agenteam/bin` : ''),
+        platform,
+    );
     pushPath(paths, '/opt/homebrew/bin', platform);        // macOS Apple Silicon homebrew
     pushPath(paths, '/usr/local/bin', platform);           // macOS Intel homebrew / Linux system
     pushPath(paths, '/usr/bin', platform);
     pushPath(paths, '/bin', platform);
     pushPath(paths, bundledNodeDir, platform);
-    pushPath(paths, getAgenTeamNpmGlobalBinDir(home, platform), platform);
+    pushPath(paths, getAgenTeamNpmGlobalBinDir(home, platform, explicitDataDir), platform);
     pushPath(paths, home ? `${home}/.local/bin` : '', platform);          // Claude Code / pipx / XDG user-local
     pushPath(paths, home ? `${home}/.bun/bin` : '', platform);            // Bun global installs
     pushPath(paths, home ? `${home}/.npm-global/bin` : '', platform);     // npm custom global prefix

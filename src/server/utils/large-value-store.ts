@@ -24,8 +24,8 @@
 import { promises as fsp } from "fs";
 import { existsSync, mkdirSync } from "fs";
 import { join } from "path";
-import { homedir } from "os";
 import { randomUUID } from "crypto";
+import { resolveAgenteamDataPath } from "./data-root";
 
 /**
  * Reference placeholder for a large value. Replaces inline bytes in SSE / IPC
@@ -75,7 +75,7 @@ const META_PART_RE = /^[a-f0-9]{8,32}\.meta\.json\.part$/;
 function getRefsDir(): string {
   const override = process.env.AGENTEAM_REFS_DIR;
   if (override && override.length > 0) return override;
-  return join(homedir(), ".agenteam", "refs");
+  return resolveAgenteamDataPath("refs");
 }
 
 function ensureRefsDir(): string {

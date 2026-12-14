@@ -10,10 +10,10 @@ import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../../sh
 import { existsSync , writeFileSync, readFileSync, statSync } from 'fs';
 import { promises as fsp } from 'fs';
 import { join } from 'path';
-import { homedir } from 'os';
 import { ensureGitignorePattern } from '../utils/gitignore';
 import { randomUUID } from 'crypto';
 import { ensureDirSync } from '../utils/fs-utils';
+import { resolveAgenteamDataPath } from '../utils/data-root';
 import { cancellableFetch } from '../utils/cancellation';
 import { getCurrentTurnSignal } from '../utils/turn-abort';
 import { admitModelAccess } from '../model-turn-admission';
@@ -70,7 +70,7 @@ function getGeneratedDir(): string {
   const workspace = geminiImageConfig?.workspace;
   const dir = workspace
     ? join(workspace, WORKSPACE_FILES_DIR, 'generated_images')
-    : join(homedir(), '.agenteam', 'generated');
+    : resolveAgenteamDataPath('generated');
   if (!existsSync(dir)) {
     ensureDirSync(dir);
     if (workspace) ensureGitignorePattern(workspace, WORKSPACE_FILES_GITIGNORE_PATTERN);
@@ -79,7 +79,7 @@ function getGeneratedDir(): string {
 }
 
 function getContextsDir(): string {
-  const dir = join(homedir(), '.agenteam', 'image-contexts');
+  const dir = resolveAgenteamDataPath('image-contexts');
   ensureDirSync(dir);
   return dir;
 }

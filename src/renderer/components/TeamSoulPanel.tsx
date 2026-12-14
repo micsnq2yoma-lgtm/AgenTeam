@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { homeDir, join } from '@tauri-apps/api/path';
+import { join } from '@tauri-apps/api/path';
+import { getAgenteamDataDir } from '@/utils/appDataDir';
 
 import {
   AlertIcon,
@@ -239,8 +240,8 @@ const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
       setOwnerProfileOpen(true);
       setOwnerProfileLoading(true);
       try {
-        const home = await homeDir();
-        const globalUserPath = await join(home, '.agenteam', 'profile', 'USER.md');
+        const dataDir = await getAgenteamDataDir();
+        const globalUserPath = await join(dataDir, 'profile', 'USER.md');
         try {
           const res = await fileServiceRef.current.readLocalPreview({ fullPath: globalUserPath });
           if (!isMountedRef.current) return;

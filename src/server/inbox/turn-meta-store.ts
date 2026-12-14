@@ -20,7 +20,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'fs';
-import { homedir } from 'os';
+import { resolveAgenteamDataDir, resolveAgenteamDataPath } from '../utils/data-root';
 import { join } from 'path';
 import type { InboxTurnMeta } from './types';
 
@@ -43,15 +43,22 @@ interface PersistedInboxTurnMetaFile {
 }
 
 export function resolveInboxTurnMetaDir(): string {
-  const baseDir = process.env.AGENTEAM_DATA_DIR?.trim() || join(homedir(), '.agenteam');
-  return join(baseDir, STORE_SUBDIR);
+  return resolveAgenteamDataPath(STORE_SUBDIR);
 }
 
 export function resolveEffectiveInboxSessionId(explicitSessionId?: string | null): string | null {
   // Never leak unit tests into the user's real ~/.agenteam directory when
   // Vitest inherits AGENTEAM_SESSION_ID from a host AgenTeam desktop session.
-  if (process.env.VITEST && !process.env.AGENTEAM_DATA_DIR?.trim()) {
+  const hasExplicitDataDir = Boolean(
+    process.env.AGENTEAM_DATA_DIR?.trim() ||
+    process.env.AGENTEAM_CONFIG_DIR?.trim() ||
+    process.env.AGENTEAM_HOME?.trim(),
+  );
+  if (process.env.VITEST && !hasExplicitDataDir) {
     return null;
+  }
+  if (hasExplicitDataDir) {
+    resolveAgenteamDataDir();
   }
   const raw = (explicitSessionId ?? process.env.AGENTEAM_SESSION_ID ?? '').trim();
   if (!raw || raw === 'global') return null;

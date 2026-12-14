@@ -14,10 +14,12 @@ export interface ReconcileStaleHandlerDeps {
   reconcileScan?: (
     excludeSessionIds: Set<string>,
     maxBatch: number,
+    cursor: number,
   ) => Promise<{
     reconciledSessionIds: string[];
     dispositions: Record<string, StaleReconcileDisposition>;
     truncated: boolean;
+    nextCursor?: number | null;
   }>;
 }
 
@@ -125,6 +127,21 @@ export async function handleReconcileStaleSessionsRequest(
     excludeSet = new Set(parsedExclude.values);
   }
 
+  let cursor = 0;
+  if (parsedBody.cursor !== undefined) {
+    if (
+      typeof parsedBody.cursor !== 'number' ||
+      !Number.isInteger(parsedBody.cursor) ||
+      parsedBody.cursor < 0
+    ) {
+      return jsonReply(
+        { success: false, error: 'cursor must be a non-negative integer' },
+        400,
+      );
+    }
+    cursor = parsedBody.cursor;
+  }
+
   const reconcileSingle =
     deps.reconcileSingle ?? finalizeStaleStreamingTranscriptWithDisposition;
   const reconcileScan =
@@ -164,18 +181,20 @@ export async function handleReconcileStaleSessionsRequest(
           reconciledSessionIds,
           dispositions,
           truncated: false,
+          nextCursor: null,
         },
         200,
       );
     }
 
-    const result = await reconcileScan(excludeSet, MAX_RECONCILE_STALE_BATCH);
+    const result = await reconcileScan(excludeSet, MAX_RECONCILE_STALE_BATCH, cursor);
     return jsonReply(
       {
         success: true,
         reconciledSessionIds: result.reconciledSessionIds,
         dispositions: result.dispositions,
         truncated: result.truncated,
+        nextCursor: result.truncated ? (result.nextCursor ?? null) : null,
       },
       200,
     );

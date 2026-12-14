@@ -17,7 +17,6 @@ import { clearPersistedInboxTurnMetas } from './inbox/turn-meta-store';
  */
 
 import { existsSync, linkSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, appendFileSync, statSync, renameSync, truncateSync, openSync, readSync, closeSync } from 'fs';
-import { homedir } from 'os';
 import { join } from 'path';
 import * as asyncFs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -55,15 +54,32 @@ import { withFileLock } from './utils/file-lock';
 import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
 import { normalizeSessionRuntimeIdentity, resolveBuiltinSdkSessionId } from './utils/session-runtime-identity';
 import { resolveLastVisibleTurnPreview } from './utils/session-message-preview';
+import { resolveAgenteamDataDir } from './utils/data-root';
 
-const AGENTEAM_DIR = join(homedir(), '.agenteam');
-const SESSIONS_FILE = join(AGENTEAM_DIR, 'sessions.json');
-const SESSIONS_DIR = join(AGENTEAM_DIR, 'sessions');
-const SESSIONS_V2_DIR = join(AGENTEAM_DIR, 'sessions-v2');
-const ATTACHMENTS_DIR = join(AGENTEAM_DIR, 'attachments');
-const SESSIONS_TMP_FILE = join(AGENTEAM_DIR, 'sessions.json.tmp');
-const SESSIONS_LOCK_FILE = join(AGENTEAM_DIR, 'sessions.lock');
-const SESSIONS_LOCK_DIR = join(AGENTEAM_DIR, 'session-locks');
+function getAgenteamDir(): string {
+    return resolveAgenteamDataDir();
+}
+function getSessionsFile(): string {
+    return join(getAgenteamDir(), 'sessions.json');
+}
+function getSessionsDir(): string {
+    return join(getAgenteamDir(), 'sessions');
+}
+function getSessionsV2Dir(): string {
+    return join(getAgenteamDir(), 'sessions-v2');
+}
+function getAttachmentsDir(): string {
+    return join(getAgenteamDir(), 'attachments');
+}
+function getSessionsTmpFile(): string {
+    return join(getAgenteamDir(), 'sessions.json.tmp');
+}
+function getSessionsLockFile(): string {
+    return join(getAgenteamDir(), 'sessions.lock');
+}
+function getSessionsLockDir(): string {
+    return join(getAgenteamDir(), 'session-locks');
+}
 const LOCK_TIMEOUT_MS = 5000;
 const LOCK_STALE_MS = 30000;
 
@@ -93,7 +109,7 @@ export function subscribeTranscriptSaveStatus(listener: (status: TranscriptSaveS
 
 function getV2SessionFilePath(sessionId: string): string {
     if (!isValidProductSessionId(sessionId)) throw new Error('Invalid product Session ID');
-    return join(SESSIONS_V2_DIR, `${sessionId}.jsonl`);
+    return join(getSessionsV2Dir(), `${sessionId}.jsonl`);
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -121,7 +137,7 @@ async function publishV2Metadata(
 ): Promise<SessionMetadata> {
     return withSessionsLock(async () => {
         let all: SessionMetadata[];
-        try { all = parseSessionsIndex(await asyncFs.readFile(SESSIONS_FILE, 'utf8')); } catch (error) {
+        try { all = parseSessionsIndex(await asyncFs.readFile(getSessionsFile(), 'utf8')); } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
             all = [];
         }
@@ -134,12 +150,12 @@ async function publishV2Metadata(
         // V2 never writes a cached full row over another owner's unrelated fields.
         const updated = existing ? { ...existing, ...patch } : metadata;
         if (index < 0) all.push(updated); else all[index] = updated;
-        await asyncFs.mkdir(AGENTEAM_DIR, { recursive: true });
-        const file = await asyncFs.open(SESSIONS_TMP_FILE, 'w');
+        await asyncFs.mkdir(getAgenteamDir(), { recursive: true });
+        const file = await asyncFs.open(getSessionsTmpFile(), 'w');
         try { await file.writeFile(JSON.stringify(all, null, 2), 'utf8'); await file.sync(); }
         finally { await file.close(); }
-        await asyncFs.rename(SESSIONS_TMP_FILE, SESSIONS_FILE);
-        await syncTranscriptDirectory(AGENTEAM_DIR);
+        await asyncFs.rename(getSessionsTmpFile(), getSessionsFile());
+        await syncTranscriptDirectory(getAgenteamDir());
         return updated;
     });
 }
@@ -183,7 +199,7 @@ function buildSessionTranscript(
 const SESSION_WRITE_LEASE_STALE_MS = 60 * 60 * 1000;
 
 function getSessionWriteLeasePath(sessionId: string): string {
-    return join(SESSIONS_V2_DIR, `${sessionId}.write.lock`);
+    return join(getSessionsV2Dir(), `${sessionId}.write.lock`);
 }
 
 function isProcessAliveForLease(pid: number): boolean {
@@ -204,7 +220,7 @@ export function acquireCrossProcessSessionWriteLease(
 ): boolean {
     if (!isValidProductSessionId(sessionId)) return false;
     try {
-        mkdirSync(SESSIONS_V2_DIR, { recursive: true });
+        mkdirSync(getSessionsV2Dir(), { recursive: true });
     } catch {
         return false;
     }
@@ -421,16 +437,19 @@ export async function finalizeStaleStreamingTranscript(sessionId: string): Promi
 }
 
 /**
- * Scan `sessions-v2/*.jsonl` (bounded to `maxBatch`) and return per-session
- * dispositions alongside reconciled session IDs.
+ * Scan `sessions-v2/*.jsonl` in deterministic sorted order (bounded to
+ * `maxBatch`, starting at `cursor`) and return per-session dispositions
+ * alongside reconciled session IDs and pagination cursor.
  */
 export async function finalizeStaleStreamingTranscriptsWithDispositions(
     excludeSessionIds?: Iterable<string>,
     maxBatch: number = MAX_RECONCILE_STALE_BATCH,
+    cursor: number = 0,
 ): Promise<{
     reconciledSessionIds: string[];
     dispositions: Record<string, StaleReconcileDisposition>;
     truncated: boolean;
+    nextCursor: number | null;
 }> {
     const excluded = new Set<string>();
     if (excludeSessionIds) {
@@ -439,32 +458,42 @@ export async function finalizeStaleStreamingTranscriptsWithDispositions(
             if (trimmed) excluded.add(trimmed);
         }
     }
+    const safeMaxBatch =
+        Number.isInteger(maxBatch) && maxBatch > 0 ? maxBatch : MAX_RECONCILE_STALE_BATCH;
+    const safeCursor = Number.isInteger(cursor) && cursor >= 0 ? cursor : 0;
+
     let entries: string[];
     try {
-        entries = await asyncFs.readdir(SESSIONS_V2_DIR);
+        entries = await asyncFs.readdir(getSessionsV2Dir());
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-            return { reconciledSessionIds: [], dispositions: {}, truncated: false };
+            return { reconciledSessionIds: [], dispositions: {}, truncated: false, nextCursor: null };
         }
         throw error;
     }
-    const reconciledSessionIds: string[] = [];
+
+    const sortedSessionIds = entries
+        .filter((entry) => entry.endsWith('.jsonl') && entry.length > '.jsonl'.length)
+        .map((entry) => entry.slice(0, -'.jsonl'.length))
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
     const dispositions: Record<string, StaleReconcileDisposition> = {};
-    let processed = 0;
-    let truncated = false;
-    for (const entry of entries) {
-        if (!entry.endsWith('.jsonl')) continue;
-        const sessionId = entry.slice(0, -'.jsonl'.length);
-        if (!sessionId) continue;
+    const candidates: string[] = [];
+    for (const sessionId of sortedSessionIds) {
         if (excluded.has(sessionId)) {
             dispositions[sessionId] = 'skipped_excluded';
             continue;
         }
-        if (processed >= maxBatch) {
-            truncated = true;
-            break;
-        }
-        processed += 1;
+        candidates.push(sessionId);
+    }
+
+    const page = candidates.slice(safeCursor, safeCursor + safeMaxBatch);
+    const nextOffset = safeCursor + page.length;
+    const truncated = nextOffset < candidates.length;
+    const nextCursor = truncated ? nextOffset : null;
+
+    const reconciledSessionIds: string[] = [];
+    for (const sessionId of page) {
         try {
             const disposition = await finalizeStaleStreamingTranscriptWithDisposition(sessionId);
             dispositions[sessionId] = disposition;
@@ -476,7 +505,7 @@ export async function finalizeStaleStreamingTranscriptsWithDispositions(
             dispositions[sessionId] = 'unreadable';
         }
     }
-    return { reconciledSessionIds, dispositions, truncated };
+    return { reconciledSessionIds, dispositions, truncated, nextCursor };
 }
 
 /**
@@ -628,7 +657,7 @@ function dedupeSessionMetadata(sessions: SessionMetadata[]): SessionMetadata[] {
  */
 async function withSessionsLock<T>(fn: () => Promise<T>): Promise<T> {
     return withFileLock(
-        { lockPath: SESSIONS_LOCK_FILE, timeoutMs: LOCK_TIMEOUT_MS, staleMs: LOCK_STALE_MS },
+        { lockPath: getSessionsLockFile(), timeoutMs: LOCK_TIMEOUT_MS, staleMs: LOCK_STALE_MS },
         fn,
     );
 }
@@ -640,8 +669,8 @@ async function withSessionsLock<T>(fn: () => Promise<T>): Promise<T> {
  */
 async function withSessionFileLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
     const safeId = sessionId.replace(/[^a-zA-Z0-9-]/g, '_');
-    await asyncFs.mkdir(SESSIONS_LOCK_DIR, { recursive: true });
-    const lockPath = join(SESSIONS_LOCK_DIR, `${safeId}.jsonl.lock`);
+    await asyncFs.mkdir(getSessionsLockDir(), { recursive: true });
+    const lockPath = join(getSessionsLockDir(), `${safeId}.jsonl.lock`);
     return withFileLock(
         { lockPath, timeoutMs: LOCK_TIMEOUT_MS, staleMs: LOCK_STALE_MS },
         fn,
@@ -666,8 +695,8 @@ async function withSessionFileLocks<T>(sessionIds: string[], fn: () => Promise<T
  */
 function atomicWriteSessionsFile(content: string): void {
     const start = nowMs();
-    writeFileSync(SESSIONS_TMP_FILE, content, 'utf-8');
-    renameSync(SESSIONS_TMP_FILE, SESSIONS_FILE);
+    writeFileSync(getSessionsTmpFile(), content, 'utf-8');
+    renameSync(getSessionsTmpFile(), getSessionsFile());
     emitPerfTrace({
         trace: 'storage_io',
         phase: 'sessions_metadata_write',
@@ -781,20 +810,20 @@ function recoverSessionsIndexFromContent(content: string): SessionMetadata[] {
 }
 
 function readTmpSessionsIndexStrict(): SessionMetadata[] | null {
-    if (!existsSync(SESSIONS_TMP_FILE)) {
+    if (!existsSync(getSessionsTmpFile())) {
         return null;
     }
 
     try {
-        if (existsSync(SESSIONS_FILE)) {
-            const tmpStat = statSync(SESSIONS_TMP_FILE);
-            const mainStat = statSync(SESSIONS_FILE);
+        if (existsSync(getSessionsFile())) {
+            const tmpStat = statSync(getSessionsTmpFile());
+            const mainStat = statSync(getSessionsFile());
             if (tmpStat.mtimeMs < mainStat.mtimeMs) {
                 console.warn('[SessionStore] Ignoring stale sessions.json.tmp during corrupt-index recovery.');
                 return null;
             }
         }
-        return parseSessionsIndex(readFileSync(SESSIONS_TMP_FILE, 'utf-8'));
+        return parseSessionsIndex(readFileSync(getSessionsTmpFile(), 'utf-8'));
     } catch (error) {
         console.warn('[SessionStore] Ignoring invalid sessions.json.tmp during corrupt-index recovery:', error);
         return null;
@@ -802,7 +831,7 @@ function readTmpSessionsIndexStrict(): SessionMetadata[] | null {
 }
 
 function recoverSessionsIndexCandidates(): SessionMetadata[] {
-    const corruptContent = existsSync(SESSIONS_FILE) ? readFileSync(SESSIONS_FILE, 'utf-8') : '';
+    const corruptContent = existsSync(getSessionsFile()) ? readFileSync(getSessionsFile(), 'utf-8') : '';
     let recovered = recoverSessionsIndexFromContent(corruptContent);
     const tmpSessions = readTmpSessionsIndexStrict();
     if (tmpSessions && tmpSessions.length > 0) {
@@ -813,7 +842,7 @@ function recoverSessionsIndexCandidates(): SessionMetadata[] {
 
 function createCorruptBackupPath(): string {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const base = join(AGENTEAM_DIR, `sessions.json.corrupt-${stamp}`);
+    const base = join(getAgenteamDir(), `sessions.json.corrupt-${stamp}`);
     if (!existsSync(base)) {
         return base;
     }
@@ -829,17 +858,17 @@ function createCorruptBackupPath(): string {
 }
 
 function readSessionsIndexStrict(): SessionMetadata[] {
-    if (!existsSync(SESSIONS_FILE)) {
+    if (!existsSync(getSessionsFile())) {
         return [];
     }
 
-    return parseSessionsIndex(readFileSync(SESSIONS_FILE, 'utf-8'));
+    return parseSessionsIndex(readFileSync(getSessionsFile(), 'utf-8'));
 }
 
 function backupCorruptSessionsIndex(error: CorruptSessionsIndexError): string {
     const backupPath = createCorruptBackupPath();
     try {
-        renameSync(SESSIONS_FILE, backupPath);
+        renameSync(getSessionsFile(), backupPath);
     } catch (renameError) {
         const detail = renameError instanceof Error ? renameError.message : String(renameError);
         throw new Error(`[SessionStore] Cannot recover corrupt sessions.json (${error.message}); failed to move it aside: ${detail}`);
@@ -868,14 +897,14 @@ function readSessionsIndexForWrite(): SessionMetadata[] {
  * Ensure storage directories exist
  */
 function ensureStorageDir(): void {
-    if (!existsSync(AGENTEAM_DIR)) {
-        ensureDirSync(AGENTEAM_DIR);
+    if (!existsSync(getAgenteamDir())) {
+        ensureDirSync(getAgenteamDir());
     }
-    if (!existsSync(SESSIONS_DIR)) {
-        ensureDirSync(SESSIONS_DIR);
+    if (!existsSync(getSessionsDir())) {
+        ensureDirSync(getSessionsDir());
     }
-    if (!existsSync(ATTACHMENTS_DIR)) {
-        ensureDirSync(ATTACHMENTS_DIR);
+    if (!existsSync(getAttachmentsDir())) {
+        ensureDirSync(getAttachmentsDir());
     }
 }
 
@@ -894,7 +923,7 @@ function getSessionFilePath(sessionId: string): string {
     if (!isValidSessionId(sessionId)) {
         throw new Error(`[SessionStore] Invalid session ID: ${sessionId}`);
     }
-    return join(SESSIONS_DIR, `${sessionId}.jsonl`);
+    return join(getSessionsDir(), `${sessionId}.jsonl`);
 }
 
 /**
@@ -904,7 +933,7 @@ function getLegacySessionFilePath(sessionId: string): string {
     if (!isValidSessionId(sessionId)) {
         throw new Error(`[SessionStore] Invalid session ID: ${sessionId}`);
     }
-    return join(SESSIONS_DIR, `${sessionId}.json`);
+    return join(getSessionsDir(), `${sessionId}.json`);
 }
 
 /**
@@ -1536,9 +1565,9 @@ export async function migrateSessionRuntimeBindings(): Promise<{
     let incompatibleSessions = 0;
     await withSessionsLock(async () => {
         let raw: unknown = [];
-        if (existsSync(SESSIONS_FILE)) {
+        if (existsSync(getSessionsFile())) {
             try {
-                raw = JSON.parse(stripBom(readFileSync(SESSIONS_FILE, 'utf-8'))) as unknown;
+                raw = JSON.parse(stripBom(readFileSync(getSessionsFile(), 'utf-8'))) as unknown;
             } catch {
                 // readSessionsIndexForWrite owns corrupt-index recovery below.
             }
@@ -1619,7 +1648,7 @@ async function deleteSessionOwned(
         const outstanding = active?.revoke() ?? Promise.resolve();
         const deletion = outstanding.then(() => withSessionFileLock(sessionId, () => withSessionsLock(async (): Promise<SessionDeleteResult> => {
             let all: SessionMetadata[];
-            try { all = parseSessionsIndex(await asyncFs.readFile(SESSIONS_FILE, 'utf8')); } catch (error) {
+            try { all = parseSessionsIndex(await asyncFs.readFile(getSessionsFile(), 'utf8')); } catch (error) {
                 if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
                 all = [];
             }
@@ -1630,16 +1659,16 @@ async function deleteSessionOwned(
             )) return { deleted: false, reason: 'precondition-failed' };
             try {
                 await asyncFs.unlink(getV2SessionFilePath(sessionId));
-                await syncTranscriptDirectory(SESSIONS_V2_DIR);
+                await syncTranscriptDirectory(getSessionsV2Dir());
             } catch (error) {
                 if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
             }
             if (disk) {
-                const file = await asyncFs.open(SESSIONS_TMP_FILE, 'w');
+                const file = await asyncFs.open(getSessionsTmpFile(), 'w');
                 try { await file.writeFile(JSON.stringify(all.filter(row => row.id !== sessionId), null, 2)); await file.sync(); }
                 finally { await file.close(); }
-                await asyncFs.rename(SESSIONS_TMP_FILE, SESSIONS_FILE);
-                await syncTranscriptDirectory(AGENTEAM_DIR);
+                await asyncFs.rename(getSessionsTmpFile(), getSessionsFile());
+                await syncTranscriptDirectory(getAgenteamDir());
             }
             if (intent.kind === 'user-delete') {
                 try {
@@ -3387,7 +3416,7 @@ export function saveAttachment(
     ensureStorageDir();
 
     // Create session-specific attachments directory
-    const sessionAttachmentsDir = join(ATTACHMENTS_DIR, sessionId);
+    const sessionAttachmentsDir = join(getAttachmentsDir(), sessionId);
     if (!existsSync(sessionAttachmentsDir)) {
         ensureDirSync(sessionAttachmentsDir);
     }
@@ -3413,5 +3442,5 @@ export function saveAttachment(
  * Get absolute path to attachment
  */
 export function getAttachmentPath(relativePath: string): string {
-    return join(ATTACHMENTS_DIR, relativePath);
+    return join(getAttachmentsDir(), relativePath);
 }

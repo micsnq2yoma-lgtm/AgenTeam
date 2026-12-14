@@ -19,7 +19,7 @@ import type { AgentConfig } from '../../shared/types/agent';
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, parse, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { getRealUserAgenteamDataDir, resolveAgenteamDataDir } from './data-root';
 import { broadcastAppConfigChanged } from './app-config-events';
 import {
   atomicModifyConfig,
@@ -293,7 +293,8 @@ export function validateWorkspaceForRegistration(
       if (realId) privateDataRoots.add(realId);
     }
   };
-  addPrivateRoot(resolve(homedir(), '.agenteam'));
+  addPrivateRoot(getRealUserAgenteamDataDir());
+  addPrivateRoot(resolveAgenteamDataDir());
   if (options.dataDir) {
     addPrivateRoot(options.dataDir);
   }

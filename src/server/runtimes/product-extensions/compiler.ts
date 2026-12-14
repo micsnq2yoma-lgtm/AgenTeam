@@ -37,7 +37,7 @@ import {
   getEnabledPluginSdkConfigs,
   listInstalledPlugins,
 } from '../../plugins/store';
-import { getHomeDirOrNull } from '../../utils/platform';
+import { resolveAgenteamDataDir } from '../../utils/data-root';
 import {
   deriveWorkspaceProjectionKey,
   syncPrivateRuntimeProjection,
@@ -1040,7 +1040,7 @@ export function compileProductExtensionSnapshot(
     component('scenario', 'applied', 'scenario_compiled'),
   ];
   const userConfigRoot = input.userConfigRoot === undefined
-    ? (getHomeDirOrNull() ? join(getHomeDirOrNull()!, '.agenteam') : null)
+    ? resolveAgenteamDataDir()
     : input.userConfigRoot;
   const enabledPluginIds = [...new Set(
     input.enabledPluginIds == null

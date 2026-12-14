@@ -17,6 +17,7 @@ import { isSdkEffortLevel } from '../../shared/reasoningEffort';
 import type { AgentRuntime, RuntimeConfigCapabilities, RuntimeProcess, SessionStartOptions, UnifiedEvent, UnifiedEventCallback, ResolvedImagePayload } from './types';
 import { augmentedProcessEnv, resolveCommand, stripAnsi } from './env-utils';
 import { ensureDirSync } from '../utils/fs-utils';
+import { resolveAgenteamDataPath } from '../utils/data-root';
 import { ensureShellPath } from '../utils/shell';
 import { killWithEscalation } from './utils/kill-with-escalation';
 import { registerExternalCliProcessOrTerminate, reportExternalCliProcess } from '../session-engine/activity-reporter';
@@ -86,17 +87,15 @@ function buildMessageContent(text: string, images?: ResolvedImagePayload[]): str
 // CC's hooks fire on session lifecycle events. We inject a SessionStart hook
 // that POSTs the session_id to our Sidecar HTTP endpoint for reliable tracking.
 
-const HOOK_DIR = join(
-  process.env.HOME || process.env.USERPROFILE || '/tmp',
-  '.agenteam', 'tmp', 'cc-hooks',
-);
+function getHookDir(): string {
+  return resolveAgenteamDataPath('tmp', 'cc-hooks');
+}
 
 // System prompt tmp dir — separate from cc-hooks so the two concerns can be
 // cleaned independently.
-const SYSTEM_PROMPT_DIR = join(
-  process.env.HOME || process.env.USERPROFILE || '/tmp',
-  '.agenteam', 'tmp', 'cc-system-prompt',
-);
+function getSystemPromptDir(): string {
+  return resolveAgenteamDataPath('tmp', 'cc-system-prompt');
+}
 
 /**
  * Per-session prompt file path. The sessionId is sanitized to a strict
@@ -104,11 +103,11 @@ const SYSTEM_PROMPT_DIR = join(
  * give us UUID v4s in practice, but `external-session.ts:885` only upgrades
  * `pending-*` placeholders; it does NOT validate UUID shape. A malformed
  * sessionId reaching this helper without sanitization could escape
- * `SYSTEM_PROMPT_DIR` via `../`. The path is never derived from an unsanitized sessionId.
+ * `getSystemPromptDir()` via `../`. The path is never derived from an unsanitized sessionId.
  */
 function systemPromptPath(sessionId: string): string {
   const safe = sessionId.replace(/[^A-Za-z0-9._-]/g, '_') || 'unknown';
-  return join(SYSTEM_PROMPT_DIR, `${safe}.md`);
+  return join(getSystemPromptDir(), `${safe}.md`);
 }
 
 /**
@@ -134,14 +133,14 @@ function systemPromptPath(sessionId: string): string {
  *    `cleanupStaleSystemPrompts()` on the next `startSession`.
  */
 function writeSystemPromptFile(sessionId: string, content: string): string {
-  ensureDirSync(SYSTEM_PROMPT_DIR);
+  ensureDirSync(getSystemPromptDir());
   const promptPath = systemPromptPath(sessionId);
   writeFileSync(promptPath, content, { encoding: 'utf8', mode: 0o600 });
   return promptPath;
 }
 
 /**
- * Best-effort age-based GC for `SYSTEM_PROMPT_DIR`. Removes prompt files older
+ * Best-effort age-based GC for `getSystemPromptDir()`. Removes prompt files older
  * than 1 hour. Called from `startSession`.
  *
  * Not unlinked on `stopSession` because the prompt filename is sessionId-keyed
@@ -151,11 +150,12 @@ function writeSystemPromptFile(sessionId: string, content: string): string {
  */
 function cleanupStaleSystemPrompts(): void {
   try {
-    if (!existsSync(SYSTEM_PROMPT_DIR)) return;
+    const promptDir = getSystemPromptDir();
+    if (!existsSync(promptDir)) return;
     const cutoff = Date.now() - 60 * 60 * 1000;
-    for (const file of readdirSync(SYSTEM_PROMPT_DIR)) {
+    for (const file of readdirSync(promptDir)) {
       if (!file.endsWith('.md')) continue;
-      const path = join(SYSTEM_PROMPT_DIR, file);
+      const path = join(promptDir, file);
       try {
         if (statSync(path).mtimeMs < cutoff) unlinkSync(path);
       } catch { /* ignore individual file errors */ }
@@ -200,16 +200,17 @@ export function buildSessionStartHookCommand(
 
 function generateHookSettings(sidecarPort: number): string | null {
   try {
-    ensureDirSync(HOOK_DIR);
+    const hookDir = getHookDir();
+    ensureDirSync(hookDir);
 
     // Write forwarder script (idempotent)
-    const forwarderPath = join(HOOK_DIR, 'forwarder.cjs');
+    const forwarderPath = join(hookDir, 'forwarder.cjs');
     if (!existsSync(forwarderPath)) {
       writeFileSync(forwarderPath, FORWARDER_SCRIPT, { mode: 0o755 });
     }
 
     // Write settings JSON (per-process to avoid collisions)
-    const settingsPath = join(HOOK_DIR, `settings-${process.pid}.json`);
+    const settingsPath = join(hookDir, `settings-${process.pid}.json`);
     writeFileSync(settingsPath, JSON.stringify({
       hooks: {
         SessionStart: [{
@@ -742,7 +743,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
 
     // Clean up per-process hook settings file
     try {
-      const settingsPath = join(HOOK_DIR, `settings-${process.pid}.json`);
+      const settingsPath = join(getHookDir(), `settings-${process.pid}.json`);
       if (existsSync(settingsPath)) unlinkSync(settingsPath);
     } catch { /* best-effort cleanup */ }
   }

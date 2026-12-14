@@ -82,7 +82,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { resolve } from 'path';
-import { getHomeDirOrNull } from './platform';
+import { resolveAgenteamDataDir } from './data-root';
 import { stripBom } from '../../shared/utils';
 import { stripModelSuffix } from '../../shared/contextUsage';
 // PRESET_PROVIDERS now lives in src/shared/config-types (moved from
@@ -161,7 +161,7 @@ const MAX_PLAUSIBLE_TOKENS = 20_000_000;
 // provider's /v1/models doesn't report). The Rust side fetches
 // `model_prices_and_context_window.json` (~1.5MB, ~2700 entries) to this path
 // on a 24h cadence; we read it here as the LOWEST-priority registry source.
-const LITELLM_CACHE_REL = ['.agenteam', 'cache', 'litellm_model_prices.json'] as const;
+const LITELLM_CACHE_REL = ['cache', 'litellm_model_prices.json'] as const;
 // The file is ~1.5MB today; 24MB headroom guards against runaway growth while
 // still rejecting an absurd/poisoned file before we JSON.parse it.
 const MAX_LITELLM_FILE_BYTES = 24 * 1024 * 1024;
@@ -173,7 +173,7 @@ const MAX_LITELLM_FILE_BYTES = 24 * 1024 * 1024;
 const LITELLM_LLM_MODES = new Set(['chat', 'completion', 'responses']);
 // models.dev catalog maintained by the same Rust cache (`model_catalog_cache.rs`).
 // ~6.7MB at the end of 2026; the Rust side caps downloads at 48MB.
-const MODELS_DEV_CACHE_REL = ['.agenteam', 'cache', 'models_dev_api.json'] as const;
+const MODELS_DEV_CACHE_REL = ['cache', 'models_dev_api.json'] as const;
 const MAX_MODELS_DEV_FILE_BYTES = 48 * 1024 * 1024;
 
 /** Coerce a JSON-ish numeric field to a finite positive integer, or null. */
@@ -493,8 +493,8 @@ function providerListContainsModel(providers: unknown, bareModelId: string): boo
   return false;
 }
 
-function loadCustomProvidersFromDisk(home: string): Array<Record<string, unknown>> {
-  const dir = resolve(home, '.agenteam', 'providers');
+function loadCustomProvidersFromDisk(dataDir: string): Array<Record<string, unknown>> {
+  const dir = resolve(dataDir, 'providers');
   if (!existsSync(dir)) return [];
   const out: Array<Record<string, unknown>> = [];
   let files: string[];
@@ -526,8 +526,8 @@ function loadCustomProvidersFromDisk(home: string): Array<Record<string, unknown
   return out;
 }
 
-function loadPresetCustomModels(home: string): Record<string, unknown> | null {
-  const configPath = resolve(home, '.agenteam', 'config.json');
+function loadPresetCustomModels(dataDir: string): Record<string, unknown> | null {
+  const configPath = resolve(dataDir, 'config.json');
   if (!existsSync(configPath)) return null;
   try {
     const stat = statSync(configPath);
@@ -675,8 +675,8 @@ export function parseLiteLLMCatalog(raw: unknown): Map<string, ModelCapability> 
 }
 
 /** Load + parse the Rust-maintained LiteLLM cache file (lowest-priority source). */
-function loadLiteLLMCatalogFromDisk(home: string): Map<string, ModelCapability> {
-  const filePath = resolve(home, ...LITELLM_CACHE_REL);
+function loadLiteLLMCatalogFromDisk(dataDir: string): Map<string, ModelCapability> {
+  const filePath = resolve(dataDir, ...LITELLM_CACHE_REL);
   if (!existsSync(filePath)) return new Map();
   try {
     const stat = statSync(filePath);
@@ -693,8 +693,8 @@ function loadLiteLLMCatalogFromDisk(home: string): Map<string, ModelCapability> 
 }
 
 /** Load + parse the Rust-maintained models.dev cache file. */
-function loadModelsDevCatalogFromDisk(home: string): ModelsDevCatalog {
-  const filePath = resolve(home, ...MODELS_DEV_CACHE_REL);
+function loadModelsDevCatalogFromDisk(dataDir: string): ModelsDevCatalog {
+  const filePath = resolve(dataDir, ...MODELS_DEV_CACHE_REL);
   if (!existsSync(filePath)) return EMPTY_MODELS_DEV_CATALOG;
   try {
     const stat = statSync(filePath);
@@ -779,20 +779,25 @@ function statMtimeMs(path: string): number {
 }
 
 function buildRegistry(): CapabilityRegistry {
-  const home = getHomeDirOrNull();
+  let dataDir: string | null = null;
+  try {
+    dataDir = resolveAgenteamDataDir();
+  } catch {
+    dataDir = null;
+  }
 
-  const providersDir = home ? resolve(home, '.agenteam', 'providers') : '';
-  const configPath = home ? resolve(home, '.agenteam', 'config.json') : '';
-  const litellmPath = home ? resolve(home, ...LITELLM_CACHE_REL) : '';
+  const providersDir = dataDir ? resolve(dataDir, 'providers') : '';
+  const configPath = dataDir ? resolve(dataDir, 'config.json') : '';
+  const litellmPath = dataDir ? resolve(dataDir, ...LITELLM_CACHE_REL) : '';
   const providersDirMtimeMs = providersDir ? statMtimeMs(providersDir) : -1;
   const configMtimeMs = configPath ? statMtimeMs(configPath) : -1;
   const litellmFileMtimeMs = litellmPath ? statMtimeMs(litellmPath) : -1;
-  const modelsDevPath = home ? resolve(home, ...MODELS_DEV_CACHE_REL) : '';
+  const modelsDevPath = dataDir ? resolve(dataDir, ...MODELS_DEV_CACHE_REL) : '';
   const modelsDevFileMtimeMs = modelsDevPath ? statMtimeMs(modelsDevPath) : -1;
 
   if (
     registryCache &&
-    registryCache.homeAtBuild === home &&
+    registryCache.homeAtBuild === dataDir &&
     registryCache.providersDirMtimeMs === providersDirMtimeMs &&
     registryCache.configMtimeMs === configMtimeMs &&
     registryCache.litellmFileMtimeMs === litellmFileMtimeMs &&
@@ -803,10 +808,10 @@ function buildRegistry(): CapabilityRegistry {
 
   const map = new Map<string, ModelCapability>();
 
-  // 1) Custom providers from ~/.agenteam/providers/*.json — disk-first override.
-  if (home) {
+  // 1) Custom providers from <dataDir>/providers/*.json — disk-first override.
+  if (dataDir) {
     ingestProviderList(
-      loadCustomProvidersFromDisk(home),
+      loadCustomProvidersFromDisk(dataDir),
       map,
       'custom',
       isExplicitUserContextLength,
@@ -816,8 +821,8 @@ function buildRegistry(): CapabilityRegistry {
   // 2) Discovered models stored on preset providers (config.presetCustomModels).
   //    Shape: { [providerId]: ModelEntity[] }. Populated by the "Discover
   //    models" flow in ModelManagementPanel.tsx.
-  if (home) {
-    const pcm = loadPresetCustomModels(home);
+  if (dataDir) {
+    const pcm = loadPresetCustomModels(dataDir);
     if (pcm && typeof pcm === 'object') {
       for (const models of Object.values(pcm)) {
         if (!Array.isArray(models)) continue;
@@ -839,18 +844,18 @@ function buildRegistry(): CapabilityRegistry {
   ingestProviderList(PRESET_PROVIDERS, map, 'preset');
 
   // 4) models.dev (fallback match) and 5) LiteLLM cached catalogs
-  //    (Rust-maintained ~/.agenteam/cache/) — merged per field on lookup, so
+  //    (Rust-maintained <dataDir>/cache/) — merged per field on lookup, so
   //    they only fill gaps the higher sources left: our hand-curated presets
   //    (e.g. MiniMax 200K, which corrects LiteLLM's wrong 1M) always win, and a
   //    higher source's incomplete (contextLength-less) entry no longer shadows
   //    a catalog window (#338). Both are absent until the first fetch.
   const litellm = new Map<string, ModelCapability>();
-  if (home) {
-    for (const [mid, cap] of loadLiteLLMCatalogFromDisk(home)) {
+  if (dataDir) {
+    for (const [mid, cap] of loadLiteLLMCatalogFromDisk(dataDir)) {
       mergeCapabilityInto(litellm, stripModelSuffix(mid) ?? mid, cap);
     }
   }
-  const modelsDev = home ? loadModelsDevCatalogFromDisk(home) : EMPTY_MODELS_DEV_CATALOG;
+  const modelsDev = dataDir ? loadModelsDevCatalogFromDisk(dataDir) : EMPTY_MODELS_DEV_CATALOG;
 
   const registry = createRegistry(map, modelsDev, litellm);
   registryCache = {
@@ -859,7 +864,7 @@ function buildRegistry(): CapabilityRegistry {
     configMtimeMs,
     litellmFileMtimeMs,
     modelsDevFileMtimeMs,
-    homeAtBuild: home,
+    homeAtBuild: dataDir,
   };
   return registry;
 }
@@ -941,8 +946,13 @@ function snapshotProviderModelCapabilities(
   const snapshot = new Map<string, ModelCapability | undefined>();
   if (bareModelIds.size === 0) return snapshot;
 
-  const home = getHomeDirOrNull();
-  if (!providerId || !home) {
+  let dataDir: string | null = null;
+  try {
+    dataDir = resolveAgenteamDataDir();
+  } catch {
+    dataDir = null;
+  }
+  if (!providerId || !dataDir) {
     const flatRegistry = buildRegistry();
     for (const bare of bareModelIds) {
       snapshot.set(bare, flatRegistry.get(bare));
@@ -951,10 +961,10 @@ function snapshotProviderModelCapabilities(
   }
 
   const providerCandidates: unknown[] = [];
-  const custom = loadCustomProvidersFromDisk(home).find(p => p.id === providerId);
+  const custom = loadCustomProvidersFromDisk(dataDir).find(p => p.id === providerId);
   if (custom) providerCandidates.push(custom);
 
-  const presetCustomModels = loadPresetCustomModels(home);
+  const presetCustomModels = loadPresetCustomModels(dataDir);
   const discovered = presetCustomModels && typeof presetCustomModels === 'object'
     ? (presetCustomModels as Record<string, unknown>)[providerId]
     : undefined;

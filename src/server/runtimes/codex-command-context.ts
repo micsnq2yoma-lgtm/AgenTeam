@@ -10,6 +10,7 @@ import {
 import type { RuntimeEnvPolicy, RuntimeSource } from '../../shared/types/runtime';
 import { INTERNAL_CLI_TOKEN_ENV } from '../../shared/externalCliCapabilities';
 import { ensureDirSync } from '../utils/fs-utils';
+import { resolveAgenteamDataPath } from '../utils/data-root';
 import { ensureShellPath, getShellEnv } from '../utils/shell';
 import { applyProviderProxyPolicyToEnv } from '../proxy-state';
 import { admitModelAccess } from '../model-turn-admission';
@@ -129,11 +130,11 @@ function managedCodexPlatform(): string | null {
 }
 
 export function getManagedCodexHome(): string {
-  return join(homedir(), '.agenteam', 'codex');
+  return resolveAgenteamDataPath('codex');
 }
 
 function getAgenTeamCliExecutablePath(): string {
-  return join(homedir(), '.agenteam', 'bin', process.platform === 'win32' ? 'agenteam.cmd' : 'agenteam');
+  return resolveAgenteamDataPath('bin', process.platform === 'win32' ? 'agenteam.cmd' : 'agenteam');
 }
 
 function codexRuleString(value: string): string {
@@ -185,7 +186,7 @@ export function ensureManagedCodexRules(): void {
 }
 
 export function getManagedCodexRuntimeRoot(): string {
-  return join(homedir(), '.agenteam', 'runtimes', 'codex');
+  return resolveAgenteamDataPath('runtimes', 'codex');
 }
 
 function managedCodexInstallDir(platform: string, version = MANAGED_CODEX_REQUIRED_RUNTIME.version): string {

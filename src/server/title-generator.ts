@@ -14,8 +14,7 @@
  */
 
 import { randomUUID } from 'crypto';
-import { homedir } from 'os';
-import { join } from 'path';
+import { resolveAgenteamDataPath } from './utils/data-root';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { resolveClaudeCodeCli, buildClaudeSessionEnv, startOneShotBridge } from './agent-session';
 import { modelSdkSettingSources, usesSdkModelBridge } from './egress-model-policy';
@@ -231,7 +230,7 @@ async function generateTitleInner(
 
   try {
     const cliPath = resolveClaudeCodeCli();
-    const cwd = join(homedir(), '.agenteam', 'projects');
+    const cwd = resolveAgenteamDataPath('projects');
     ensureDirSync(cwd);
     const claudeMdExcludes = resolveAncestorClaudeMdExcludes(cwd);
 

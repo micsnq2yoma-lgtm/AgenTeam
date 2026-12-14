@@ -1,12 +1,12 @@
 import { lstat, realpath, rm } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
 
-import { AGENTEAM_DIR } from '../logUtils';
+import { resolveAgenteamDataDir } from '../utils/data-root';
 import { isSafeSkillDataName, SKILL_DATA_DIR_NAME, SKILL_DATA_ROOT_ENV } from '../../shared/skillData';
 
 /** Absolute per-user root that holds every Skill's personal data folder. */
 export function getSkillDataRoot(): string {
-  return join(AGENTEAM_DIR, SKILL_DATA_DIR_NAME);
+  return join(resolveAgenteamDataDir(), SKILL_DATA_DIR_NAME);
 }
 
 /**

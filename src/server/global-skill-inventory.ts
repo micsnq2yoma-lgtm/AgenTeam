@@ -22,7 +22,7 @@ import { parseSkillPlatformsFromContent, type PluginPlatform } from '../shared/u
 import { isCliToolRegistryEnabled, loadConfig } from './utils/admin-config';
 import { readTextFileCached } from './utils/fs-content-cache';
 import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
-import { getCrossPlatformEnv } from './utils/platform';
+import { resolveAgenteamDataPath } from './utils/data-root';
 
 const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 const MAX_CACHED_INVENTORY_ROOTS = 16;
@@ -143,8 +143,7 @@ export interface GlobalSkillInventoryOptions {
 }
 
 function defaultSkillsRoot(): string {
-  const { home, temp } = getCrossPlatformEnv();
-  return resolve(home || temp, '.agenteam', 'skills');
+  return resolve(resolveAgenteamDataPath('skills'));
 }
 
 function stableValue(value: unknown): unknown {

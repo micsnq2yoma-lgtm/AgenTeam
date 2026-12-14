@@ -32,6 +32,8 @@ const { TEST_LOGS_ROOT, TEST_LOGS_DIR } = vi.hoisted(() => {
 });
 
 vi.mock('../logUtils', () => ({
+  getAgenteamDir: () => TEST_LOGS_ROOT,
+  getLogsDir: () => TEST_LOGS_DIR,
   AGENTEAM_DIR: TEST_LOGS_ROOT,
   LOGS_DIR: TEST_LOGS_DIR,
   ensureLogsDir: () => {
