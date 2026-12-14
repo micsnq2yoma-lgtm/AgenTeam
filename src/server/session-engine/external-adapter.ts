@@ -494,8 +494,9 @@ export function createExternalSessionEngine(): SessionEngine {
     },
 
     async refreshSubscriptionQuotaCredentials() {
-      // External CLIs manage their own OAuth refresh internally; allow one retry.
-      return true;
+      // External CLIs do not expose an independent OAuth refresh command;
+      // honestly return false instead of issuing a pointless no-op retry.
+      return false;
     },
 
     async enqueueImMessage(request: ImMessageRequest): Promise<ImAdmissionResult> {

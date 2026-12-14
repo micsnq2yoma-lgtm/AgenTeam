@@ -15446,26 +15446,59 @@ export function reportBuiltinRateLimitEvent(
 }
 
 /**
- * Trigger a controlled, token-silent credential refresh on the live builtin SDK
- * query when `get_usage` returns HTTP 401. Never reads or logs raw OAuth tokens.
+ * Attempt a silent credential refresh on the live builtin SDK query when
+ * `get_usage` returns HTTP 401.
+ *
+ * The Claude Agent SDK does NOT currently expose a standalone OAuth token
+ * refresh method (`accountInfo()` only returns cached init metadata), and
+ * AgenTeam never reads raw vendor OAuth tokens or calls vendor endpoints
+ * directly (see specs/tech_docs/subscription_quota.md). Therefore this
+ * honestly returns `false` unless a real `refreshCredentials` / `refreshAuth`
+ * hook exists on the live query, avoiding pointless no-op retries on 401.
  */
-export async function refreshBuiltinSubscriptionCredentials(): Promise<boolean> {
-  if (!isOfficialClaudeSubscriptionProviderEnv(configState.currentProviderEnv)) return false;
-  const query = lifecycleState.query as unknown as {
-    accountInfo?: () => Promise<unknown>;
+export async function refreshBuiltinSubscriptionCredentials(overrides?: {
+  providerEnv?: typeof configState.currentProviderEnv;
+  query?: {
+    refreshCredentials?: () => Promise<boolean | void>;
+    refreshAuth?: () => Promise<boolean | void>;
   } | null;
+}): Promise<boolean> {
+  const providerEnv = overrides && 'providerEnv' in overrides
+    ? overrides.providerEnv
+    : configState.currentProviderEnv;
+  if (!isOfficialClaudeSubscriptionProviderEnv(providerEnv)) return false;
+  const query = (overrides && 'query' in overrides
+    ? overrides.query
+    : (lifecycleState.query as unknown as {
+      refreshCredentials?: () => Promise<boolean | void>;
+      refreshAuth?: () => Promise<boolean | void>;
+    } | null));
   if (!query) return false;
-  if (typeof query.accountInfo === 'function') {
-    await query.accountInfo();
-  }
-  return true;
+  const realRefresh = typeof query.refreshCredentials === 'function'
+    ? query.refreshCredentials
+    : typeof query.refreshAuth === 'function'
+      ? query.refreshAuth
+      : null;
+  if (!realRefresh) return false;
+  const result = await realRefresh.call(query);
+  return result !== false;
 }
 
-export async function readBuiltinSubscriptionQuota(): Promise<SubscriptionQuotaReading[] | null> {
-  if (!isOfficialClaudeSubscriptionProviderEnv(configState.currentProviderEnv)) return null;
-  const query = lifecycleState.query as unknown as {
+export async function readBuiltinSubscriptionQuota(overrides?: {
+  providerEnv?: typeof configState.currentProviderEnv;
+  query?: {
     usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: (opts?: { skipBehaviors?: boolean }) => Promise<unknown>;
   } | null;
+}): Promise<SubscriptionQuotaReading[] | null> {
+  const providerEnv = overrides && 'providerEnv' in overrides
+    ? overrides.providerEnv
+    : configState.currentProviderEnv;
+  if (!isOfficialClaudeSubscriptionProviderEnv(providerEnv)) return null;
+  const query = (overrides && 'query' in overrides
+    ? overrides.query
+    : (lifecycleState.query as unknown as {
+      usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: (opts?: { skipBehaviors?: boolean }) => Promise<unknown>;
+    } | null));
   const read = query?.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
   // The API is experimental: if a future SDK drops it, keep passive readings.
   if (typeof read !== 'function') return null;

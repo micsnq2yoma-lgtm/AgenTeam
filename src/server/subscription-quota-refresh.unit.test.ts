@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { SubscriptionQuotaReading } from '../shared/subscriptionQuota';
-import { reportBuiltinRateLimitEvent } from './agent-session';
+import {
+  readBuiltinSubscriptionQuota,
+  refreshBuiltinSubscriptionCredentials,
+  reportBuiltinRateLimitEvent,
+} from './agent-session';
 import { handleSessionOperationRoute } from './routes/session-operations';
 import {
   createQuotaRefresher,
@@ -190,14 +194,82 @@ describe('createQuotaRefresher', () => {
     expect(reportBuiltinRateLimitEvent(rateLimitInfo, { providerId: 'anthropic-sub' }, report)).toBe(true);
     expect(report).toHaveBeenCalledTimes(1);
 
-    // /api/subscription-quota/refresh route returns unavailable when reader returns null (non-subscription session)
-    setSubscriptionQuotaReader(async () => null);
-    const resp = await handleSessionOperationRoute(
-      '/api/subscription-quota/refresh',
-      new Request('http://local/api/subscription-quota/refresh', { method: 'POST' }),
-      { workspacePath: '/workspace' },
-    );
-    expect(resp?.status).toBe(200);
-    expect(await resp?.json()).toEqual({ status: 'unavailable', refreshedAt: null });
+    // Real /api/subscription-quota/refresh route flowing through readBuiltinSubscriptionQuota:
+    // non-official providerEnvs (DeepSeek, org:*, custom Anthropic-compat) must be blocked
+    // BEFORE calling underlying get_usage and must report zero Claude readings.
+    const getUsageSpy = vi.fn(async () => ({
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 88, resets_at: '2026-12-15T00:00:00.000Z' },
+      },
+    }));
+    const nonOfficialEnvs = [
+      { providerId: 'deepseek', baseUrl: 'https://api.deepseek.com/anthropic', apiKey: 'sk-ds' },
+      { providerId: 'org:eentmzk', baseUrl: 'http://127.0.0.1:41234/v1/orgs/eentmzk/llm', apiKey: 'org-loopback' },
+      { baseUrl: 'https://proxy.custom-anthropic.example/v1', apiKey: 'sk-custom' },
+    ];
+    for (const providerEnv of nonOfficialEnvs) {
+      setSubscriptionQuotaReader(() => readBuiltinSubscriptionQuota({
+        providerEnv,
+        query: { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: getUsageSpy },
+      }));
+      const resp = await handleSessionOperationRoute(
+        '/api/subscription-quota/refresh',
+        new Request('http://local/api/subscription-quota/refresh', { method: 'POST' }),
+        { workspacePath: '/workspace' },
+      );
+      expect(resp?.status).toBe(200);
+      expect(await resp?.json()).toEqual({ status: 'unavailable', refreshedAt: null });
+    }
+    expect(getUsageSpy).not.toHaveBeenCalled();
+
+    // Control check: official anthropic-sub env passes through readBuiltinSubscriptionQuota and invokes get_usage once.
+    const officialReadings = await readBuiltinSubscriptionQuota({
+      providerEnv: { providerId: 'anthropic-sub' },
+      query: { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: getUsageSpy },
+    });
+    expect(getUsageSpy).toHaveBeenCalledTimes(1);
+    expect(officialReadings).toEqual([
+      expect.objectContaining({ provider: 'claude', windowKey: 'five_hour', utilization: 88 }),
+    ]);
+  });
+
+  it('refreshBuiltinSubscriptionCredentials honestly returns false when SDK exposes no real refresh hook and avoids useless 401 retries', async () => {
+    // 1. Live SDK query with no refreshCredentials/refreshAuth (matches current Claude Agent SDK) -> false
+    expect(await refreshBuiltinSubscriptionCredentials({
+      providerEnv: { providerId: 'anthropic-sub' },
+      query: {},
+    })).toBe(false);
+
+    // 2. Non-official providerEnv -> false even if a hook existed
+    const spyRefresh = vi.fn(async () => true);
+    expect(await refreshBuiltinSubscriptionCredentials({
+      providerEnv: { providerId: 'deepseek' },
+      query: { refreshCredentials: spyRefresh },
+    })).toBe(false);
+    expect(spyRefresh).not.toHaveBeenCalled();
+
+    // 3. When wired into createQuotaRefresher, returning false stops immediately on 401 without useless retry and preserves last snapshot
+    let clock = 1_000_000;
+    const report = vi.fn();
+    const read = vi.fn<() => Promise<SubscriptionQuotaReading[] | null>>()
+      .mockResolvedValueOnce([reading])
+      .mockRejectedValueOnce(Object.assign(new Error('HTTP 401 Unauthorized'), { status: 401 }));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const refresh = createQuotaRefresher({
+      read,
+      report,
+      refreshCredentials: () => refreshBuiltinSubscriptionCredentials({
+        providerEnv: { providerId: 'anthropic-sub' },
+        query: {},
+      }),
+      now: () => clock,
+    });
+    expect(await refresh()).toEqual({ status: 'refreshed', refreshedAt: 1_000_000 });
+    clock += 20_000;
+    expect(await refresh()).toEqual({ status: 'failed', refreshedAt: 1_000_000 });
+    // Read called twice total (initial success + 1 failed 401), NO useless second 401 retry.
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(report).toHaveBeenCalledTimes(1);
   });
 });
