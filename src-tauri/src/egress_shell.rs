@@ -397,7 +397,7 @@ mod tests {
     #[test]
     fn phase0_1a_retires_only_unisolated_active_sessions_and_preserves_idle_sessions() {
         let mut activity = HashMap::new();
-        activity.insert("s-idle".to_string(), SessionActivity::Idle);
+        activity.insert("s-error".to_string(), SessionActivity::Error);
         activity.insert("s-wait".to_string(), SessionActivity::WaitingForUser);
         activity.insert("s-done".to_string(), SessionActivity::Completed);
         activity.insert("s-agy".to_string(), SessionActivity::Running);

@@ -579,8 +579,8 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                     );
                     if matches!(
                         outcome,
-                        crate::inbox::types::DeliverOutcome::Delivered { .. }
-                            | crate::inbox::types::DeliverOutcome::SessionNotFound
+                        crate::inbox::deliver::DeliverOutcome::Delivered { .. }
+                            | crate::inbox::deliver::DeliverOutcome::SessionNotFound
                     ) {
                         let _ =
                             ledger.mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
