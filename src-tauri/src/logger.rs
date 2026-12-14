@@ -36,10 +36,10 @@ use serde::Serialize;
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Write};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Runtime};
 
 /// Log level enum
@@ -252,39 +252,252 @@ fn get_logs_dir() -> PathBuf {
         .clone()
 }
 
-/// Ensure logs directory exists
-fn ensure_logs_dir() -> std::io::Result<()> {
-    let logs_dir = get_logs_dir();
-    if !logs_dir.exists() {
-        fs::create_dir_all(&logs_dir)?;
-    }
-    Ok(())
-}
-
-/// Get today's unified log file path
-fn get_log_file_path() -> PathBuf {
+/// Get today's unified log file path under a given logs directory.
+fn log_file_path_in(logs_dir: &Path) -> PathBuf {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    get_logs_dir().join(format!("unified-{}.log", today))
+    logs_dir.join(format!("unified-{}.log", today))
 }
 
-// ── Buffered writer (Pattern 6 §6.3.3) ─────────────────────────────────
+// ── Buffered writer (Pattern 6 §6.3.3 + ISS-021 P0-6) ──────────────────
 //
 // One tokio task owns the `BufWriter<File>`; all `ulog_*!` calls send a
 // pre-formatted `String` over a bounded mpsc channel. The writer task
-// flushes on a 200ms tick or when the channel hits a high-water mark.
-// On overflow we increment a drop counter and emit a warning every 60s.
+// flushes on a 200ms tick. On queue saturation:
+//   - `Warn` / `Error` NEVER drop silently; they fall back to synchronous write.
+//   - `Info` / `Debug` increment the drop counter and emit a warning every 60s.
+// On exit / restart / panic, `flush_and_switch_to_sync(timeout)` closes the
+// async channel, waits up to `timeout` (default 500ms) for the background task
+// to drain + `flush()` + `sync_data()`, and permanently switches subsequent
+// writes to synchronous `write_all` + `sync_data` so tail exit logs never vanish.
 
 const WRITER_CHANNEL_CAPACITY: usize = 1024;
 const WRITER_FLUSH_INTERVAL_MS: u64 = 200;
+/// Default drain timeout for [`flush_and_switch_to_sync`] on app exit / panic.
+pub const EXIT_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 /// Bounded in-memory ring buffer of recent Rust log entries so the debug log
 /// panel can backfill recent history on open while keeping `log:rust` IPC at
 /// zero emissions whenever no panel is subscribed (`RUST_LOG_SUBSCRIBERS == 0`).
 const RUST_LOG_RING_CAPACITY: usize = 500;
 
-static WRITER_SENDER: OnceLock<tokio::sync::mpsc::Sender<String>> = OnceLock::new();
-static SYNC_WRITE_FALLBACK: Mutex<()> = Mutex::new(());
-static DROPPED: AtomicU64 = AtomicU64::new(0);
-static LAST_DROP_WARN_MS: AtomicU64 = AtomicU64::new(0);
+struct WriterChannelState {
+    sender: Option<tokio::sync::mpsc::Sender<String>>,
+    drain_done: Option<Arc<(Mutex<bool>, Condvar)>>,
+    sync_mode: bool,
+}
+
+struct BufferedLogSink {
+    logs_dir: PathBuf,
+    channel: Mutex<WriterChannelState>,
+    sync_mode_fast: AtomicBool,
+    sync_write_lock: Mutex<()>,
+    dropped: Arc<AtomicU64>,
+    last_drop_warn_ms: Arc<AtomicU64>,
+}
+
+impl BufferedLogSink {
+    fn new(logs_dir: PathBuf) -> Self {
+        Self {
+            logs_dir,
+            channel: Mutex::new(WriterChannelState {
+                sender: None,
+                drain_done: None,
+                sync_mode: false,
+            }),
+            sync_mode_fast: AtomicBool::new(false),
+            sync_write_lock: Mutex::new(()),
+            dropped: Arc::new(AtomicU64::new(0)),
+            last_drop_warn_ms: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn start_with_capacity(&self, capacity: usize) {
+        let mut state = self
+            .channel
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.sync_mode || state.sender.is_some() {
+            return;
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel::<String>(capacity);
+        let drain_done = Arc::new((Mutex::new(false), Condvar::new()));
+        state.sender = Some(tx);
+        state.drain_done = Some(drain_done.clone());
+        drop(state);
+
+        let logs_dir = self.logs_dir.clone();
+        Self::spawn_writer_task(
+            logs_dir,
+            rx,
+            drain_done,
+            Arc::clone(&self.dropped),
+            Arc::clone(&self.last_drop_warn_ms),
+        );
+    }
+
+    fn spawn_writer_task(
+        logs_dir: PathBuf,
+        mut rx: tokio::sync::mpsc::Receiver<String>,
+        drain_done: Arc<(Mutex<bool>, Condvar)>,
+        dropped_counter: Arc<AtomicU64>,
+        last_drop_warn_ms: Arc<AtomicU64>,
+    ) {
+        tauri::async_runtime::spawn(async move {
+            let mut current_path = log_file_path_in(&logs_dir);
+            let mut writer: Option<BufWriter<std::fs::File>> = None;
+            let mut interval =
+                tokio::time::interval(Duration::from_millis(WRITER_FLUSH_INTERVAL_MS));
+
+            loop {
+                tokio::select! {
+                    maybe_line = rx.recv() => {
+                        let Some(line) = maybe_line else { break };
+                        let path = log_file_path_in(&logs_dir);
+                        if writer.is_none() || path != current_path {
+                            if let Err(e) = fs::create_dir_all(&logs_dir) {
+                                log::error!("Failed to create logs directory: {}", e);
+                                continue;
+                            }
+                            current_path = path.clone();
+                            writer = OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(&current_path)
+                                .ok()
+                                .map(BufWriter::new);
+                        }
+                        if let Some(w) = writer.as_mut() {
+                            if let Err(e) = w.write_all(line.as_bytes()) {
+                                log::error!("Failed to write to log file: {}", e);
+                            }
+                        }
+                    }
+                    _ = interval.tick() => {
+                        if let Some(w) = writer.as_mut() {
+                            let _ = w.flush();
+                        }
+                        let dropped = dropped_counter.swap(0, Ordering::Relaxed);
+                        if dropped > 0 {
+                            let now = now_ms();
+                            let last = last_drop_warn_ms.load(Ordering::Relaxed);
+                            if now.saturating_sub(last) >= 60_000 {
+                                last_drop_warn_ms.store(now, Ordering::Relaxed);
+                                log::warn!(
+                                    "[unified-logger] dropped {} log entries (writer queue saturated)",
+                                    dropped
+                                );
+                            } else {
+                                dropped_counter.fetch_add(dropped, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Channel closed (shutdown barrier): flush BufWriter AND fsync file
+            // data to OS storage before signalling completion.
+            if let Some(mut w) = writer {
+                let _ = w.flush();
+                let _ = w.get_ref().sync_data();
+            }
+
+            let (lock, cvar) = &*drain_done;
+            let mut done = lock
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *done = true;
+            cvar.notify_all();
+        });
+    }
+
+    fn sync_append_line(&self, line: &str, durable: bool) {
+        let _guard = self
+            .sync_write_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = fs::create_dir_all(&self.logs_dir);
+        let path = log_file_path_in(&self.logs_dir);
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(line.as_bytes());
+            if durable {
+                let _ = f.flush();
+                let _ = f.sync_data();
+            }
+        }
+    }
+
+    fn enqueue_or_sync_append(&self, level: LogLevel, line: String) {
+        if !self.sync_mode_fast.load(Ordering::Acquire) {
+            let state = self
+                .channel
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !state.sync_mode {
+                if let Some(tx) = state.sender.as_ref() {
+                    match tx.try_send(line) {
+                        Ok(()) => return,
+                        Err(tokio::sync::mpsc::error::TrySendError::Full(returned_line)) => {
+                            drop(state);
+                            // Warn / Error logs MUST NOT be silently dropped when
+                            // the async queue is saturated; fall back to sync write.
+                            if matches!(level, LogLevel::Warn | LogLevel::Error) {
+                                self.sync_append_line(&returned_line, false);
+                            } else {
+                                self.dropped.fetch_add(1, Ordering::Relaxed);
+                            }
+                            return;
+                        }
+                        Err(tokio::sync::mpsc::error::TrySendError::Closed(returned_line)) => {
+                            drop(state);
+                            self.sync_append_line(&returned_line, true);
+                            return;
+                        }
+                    }
+                }
+            }
+            drop(state);
+        }
+        let durable = self.sync_mode_fast.load(Ordering::Acquire);
+        self.sync_append_line(&line, durable);
+    }
+
+    /// Close the async channel, wait up to `timeout` for all queued entries to
+    /// be flushed + `sync_data()`'d, and permanently switch this sink to
+    /// synchronous durable writes. Safe to call from any thread (including
+    /// `RunEvent::ExitRequested` and `std::panic::set_hook`) and idempotent.
+    fn flush_and_switch_to_sync(&self, timeout: Duration) -> bool {
+        self.sync_mode_fast.store(true, Ordering::Release);
+        let (tx, drain_done) = {
+            let mut state = self
+                .channel
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.sync_mode = true;
+            (state.sender.take(), state.drain_done.take())
+        };
+        // Dropping the sender closes the channel so the background writer
+        // drains all queued entries, flushes, fsyncs, and signals `drain_done`.
+        drop(tx);
+
+        let Some(done_pair) = drain_done else {
+            return true;
+        };
+        let (lock, cvar) = &*done_pair;
+        let guard = lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (guard, _) = cvar
+            .wait_timeout_while(guard, timeout, |done| !*done)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard
+    }
+}
+
+static GLOBAL_SINK: OnceLock<BufferedLogSink> = OnceLock::new();
+
+fn global_sink() -> &'static BufferedLogSink {
+    GLOBAL_SINK.get_or_init(|| BufferedLogSink::new(get_logs_dir()))
+}
+
 static RUST_LOG_SUBSCRIBERS: AtomicUsize = AtomicUsize::new(0);
 static RUST_LOG_RING: OnceLock<Mutex<VecDeque<LogEntry>>> = OnceLock::new();
 
@@ -357,98 +570,31 @@ fn now_ms() -> u64 {
 /// and aborts the process (`panic_cannot_unwind` in `did_finish_launching`).
 /// (Same pattern as `search/mod.rs::start_background_indexing`.)
 pub fn init_buffered_writer() {
-    if WRITER_SENDER.get().is_some() {
-        return;
-    }
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(WRITER_CHANNEL_CAPACITY);
-    if WRITER_SENDER.set(tx).is_err() {
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        // Open the current day's file. Re-open on day rollover.
-        let mut current_path = get_log_file_path();
-        let mut writer: Option<BufWriter<std::fs::File>> = None;
-        let mut interval =
-            tokio::time::interval(std::time::Duration::from_millis(WRITER_FLUSH_INTERVAL_MS));
+    global_sink().start_with_capacity(WRITER_CHANNEL_CAPACITY);
+}
 
-        loop {
-            tokio::select! {
-                maybe_line = rx.recv() => {
-                    let Some(line) = maybe_line else { break }; // channel closed
-                    let path = get_log_file_path();
-                    if writer.is_none() || path != current_path {
-                        if let Err(e) = ensure_logs_dir() {
-                            log::error!("Failed to create logs directory: {}", e);
-                            continue;
-                        }
-                        current_path = path.clone();
-                        writer = OpenOptions::new()
-                            .create(true)
-                            .append(true)
-                            .open(&current_path)
-                            .ok()
-                            .map(BufWriter::new);
-                    }
-                    if let Some(w) = writer.as_mut() {
-                        if let Err(e) = w.write_all(line.as_bytes()) {
-                            log::error!("Failed to write to log file: {}", e);
-                        }
-                    }
-                }
-                _ = interval.tick() => {
-                    if let Some(w) = writer.as_mut() {
-                        let _ = w.flush();
-                    }
-                    // Periodic drop-counter warning (Pattern 6 §6.3.5).
-                    let dropped = DROPPED.swap(0, Ordering::Relaxed);
-                    if dropped > 0 {
-                        let now = now_ms();
-                        let last = LAST_DROP_WARN_MS.load(Ordering::Relaxed);
-                        if now.saturating_sub(last) >= 60_000 {
-                            LAST_DROP_WARN_MS.store(now, Ordering::Relaxed);
-                            log::warn!(
-                                "[unified-logger] dropped {} log entries (writer queue saturated)",
-                                dropped
-                            );
-                        } else {
-                            // Re-add for the next interval so we don't lose count.
-                            DROPPED.fetch_add(dropped, Ordering::Relaxed);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(mut w) = writer {
-            let _ = w.flush();
-        }
-    });
+/// Flush all queued unified log lines to disk (`flush` + `sync_data`) within
+/// `timeout` (typically [`EXIT_FLUSH_TIMEOUT`] = 500ms) and permanently switch
+/// the unified logger to synchronous durable writes.
+///
+/// Must be called from `RunEvent::ExitRequested`, restart chokepoints, and the
+/// process panic hook so tail lifecycle logs (`exit_requested`, `Lock released`,
+/// `cleanup_complete`) are never lost in the async channel on process exit.
+pub fn flush_and_switch_to_sync(timeout: Duration) -> bool {
+    if !should_persist_logs() {
+        return true;
+    }
+    global_sink().flush_and_switch_to_sync(timeout)
 }
 
 /// Append a formatted line to the unified log file. Non-blocking: enqueues
-/// to the writer task. If the queue is saturated, increment the drop counter
-/// and return. If called before `init_buffered_writer()` (e.g. very early in
-/// startup) or from a non-async context, falls back to a synchronous append
-/// guarded by a mutex.
-fn enqueue_or_sync_append(line: String) {
-    if let Some(tx) = WRITER_SENDER.get() {
-        match tx.try_send(line.clone()) {
-            Ok(_) => return,
-            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                DROPPED.fetch_add(1, Ordering::Relaxed);
-                return;
-            }
-            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
-                // Writer task gone (shutdown) — fall through to sync.
-            }
-        }
-    }
-    // Sync fallback (used pre-init and at shutdown). Held briefly.
-    let _guard = SYNC_WRITE_FALLBACK.lock();
-    let _ = ensure_logs_dir();
-    let path = get_log_file_path();
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(line.as_bytes());
-    }
+/// to the writer task. When the queue is saturated, `Warn`/`Error` entries fall
+/// back to synchronous write so critical diagnostics are never silently dropped,
+/// while `Info`/`Debug` increment the drop counter. If called before
+/// `init_buffered_writer()` or after `flush_and_switch_to_sync()`, writes
+/// synchronously.
+fn enqueue_or_sync_append(level: LogLevel, line: String) {
+    global_sink().enqueue_or_sync_append(level, line);
 }
 
 fn format_line(entry: &LogEntry) -> String {
@@ -499,7 +645,7 @@ fn persist_log(entry: &LogEntry) {
     if !should_persist_logs() {
         return;
     }
-    enqueue_or_sync_append(format_line(entry));
+    enqueue_or_sync_append(entry.level, format_line(entry));
 }
 
 /// Create a log entry with current timestamp.
@@ -866,5 +1012,81 @@ mod renderer_boot_tests {
         // Final unsubscribe closes gate back to zero.
         unsubscribe_rust_log_stream();
         assert!(!has_rust_log_subscribers());
+    }
+
+    #[test]
+    fn flush_and_switch_to_sync_drains_queued_and_persists_tail_logs_durably() {
+        use super::{log_file_path_in, BufferedLogSink, EXIT_FLUSH_TIMEOUT};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sink = BufferedLogSink::new(dir.path().to_path_buf());
+        sink.start_with_capacity(64);
+
+        for i in 0..20 {
+            sink.enqueue_or_sync_append(LogLevel::Info, format!("queued-line-{i}\n"));
+        }
+
+        // Flush barrier must drain all 20 queued async entries before returning.
+        assert!(sink.flush_and_switch_to_sync(EXIT_FLUSH_TIMEOUT));
+
+        // Subsequent tail exit logs must write synchronously without loss.
+        sink.enqueue_or_sync_append(LogLevel::Info, "tail-lock-released\n".to_string());
+        sink.enqueue_or_sync_append(LogLevel::Info, "tail-cleanup-complete\n".to_string());
+
+        let log_path = log_file_path_in(dir.path());
+        let body = std::fs::read_to_string(&log_path).expect("unified log file written");
+        for i in 0..20 {
+            assert!(
+                body.contains(&format!("queued-line-{i}\n")),
+                "missing queued line {i} after exit flush barrier"
+            );
+        }
+        assert!(body.contains("tail-lock-released\n"));
+        assert!(body.contains("tail-cleanup-complete\n"));
+
+        // Calling flush_and_switch_to_sync again and start_with_capacity must be
+        // safe no-ops and keep sync mode permanently active.
+        assert!(sink.flush_and_switch_to_sync(EXIT_FLUSH_TIMEOUT));
+        sink.start_with_capacity(64);
+        sink.enqueue_or_sync_append(LogLevel::Info, "post-reinit-sync-line\n".to_string());
+        let body2 = std::fs::read_to_string(&log_path).expect("log file readable");
+        assert!(body2.contains("post-reinit-sync-line\n"));
+    }
+
+    #[test]
+    fn warn_and_error_fall_back_to_sync_write_when_queue_is_saturated() {
+        use super::{log_file_path_in, BufferedLogSink};
+        use std::sync::atomic::Ordering;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sink = BufferedLogSink::new(dir.path().to_path_buf());
+
+        // Attach a bounded channel of capacity 2 with an intentionally undrained
+        // receiver so the queue immediately saturates.
+        let (tx, _rx) = tokio::sync::mpsc::channel::<String>(2);
+        {
+            let mut state = sink.channel.lock().unwrap();
+            state.sender = Some(tx);
+        }
+
+        // Fill capacity 2 with Info lines.
+        sink.enqueue_or_sync_append(LogLevel::Info, "fill-1\n".to_string());
+        sink.enqueue_or_sync_append(LogLevel::Info, "fill-2\n".to_string());
+        assert_eq!(sink.dropped.load(Ordering::Relaxed), 0);
+
+        // Next Info overflows and increments drop counter.
+        sink.enqueue_or_sync_append(LogLevel::Info, "overflow-info\n".to_string());
+        assert_eq!(sink.dropped.load(Ordering::Relaxed), 1);
+
+        // Warn and Error MUST NOT be dropped; they must fall back to sync disk write.
+        sink.enqueue_or_sync_append(LogLevel::Warn, "critical-warn-never-drop\n".to_string());
+        sink.enqueue_or_sync_append(LogLevel::Error, "critical-error-never-drop\n".to_string());
+        assert_eq!(sink.dropped.load(Ordering::Relaxed), 1);
+
+        let log_path = log_file_path_in(dir.path());
+        let body = std::fs::read_to_string(&log_path).expect("sync fallback wrote warn/error");
+        assert!(body.contains("critical-warn-never-drop\n"));
+        assert!(body.contains("critical-error-never-drop\n"));
+        assert!(!body.contains("overflow-info\n"));
     }
 }
