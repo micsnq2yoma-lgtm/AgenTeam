@@ -3867,7 +3867,14 @@ mod completion_claim_tests {
         );
         let release = manager
             .remove_session_owner("session-linger", &SidecarOwner::Tab("tab-2".to_string()));
-        assert!(release.drain.is_none());
+        let drain = release.drain.expect("drain");
+        drain.wait();
+        let retired = manager.finish_unowned_session_retirement_with_linger(
+            &drain,
+            true,
+            std::time::Instant::now(),
+        );
+        assert!(retired.is_empty());
         assert!(manager.lingering_sidecars.contains_key("session-linger"));
 
         let tracked_only = manager.all_tracked_session_ids();

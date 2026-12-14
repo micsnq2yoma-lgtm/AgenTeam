@@ -1807,11 +1807,19 @@ export class AntigravityRuntime implements AgentRuntime {
               `[antigravity] resumed session ${options.resumeSessionId} returned empty catalog (-32602) for ${requestedModel}; attempting one clean same-model rebind`,
             );
             phase = "session/new";
-            const rebound = await agent.request<NewSessionResponse>(
-              "session/new",
-              params,
-              rpcDeadline(60_000),
-            );
+            let rebound: NewSessionResponse;
+            try {
+              rebound = await agent.request<NewSessionResponse>(
+                "session/new",
+                params,
+                rpcDeadline(60_000),
+              );
+            } catch (rebindError) {
+              throw new AntigravityModelBlockedError(
+                requestedModel,
+                rebindError instanceof Error ? rebindError.message : String(rebindError),
+              );
+            }
             const reboundId =
               "sessionId" in rebound && typeof rebound.sessionId === "string"
                 ? rebound.sessionId
