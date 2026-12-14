@@ -1,0 +1,289 @@
+/**
+ * ISS-022 PR C — Focusless WebView2 CDP Launcher.
+ *
+ * Fail-closed sandbox path validation + background launch of candidate
+ * `AgenTeam.exe` with `--qa-sandbox --qa-cdp-port --qa-no-focus --qa-mock-hub-url`,
+ * attaching via Playwright `chromium.connectOverCDP` WITHOUT `bringToFront()`.
+ */
+
+import { spawn } from 'node:child_process';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
+
+function normalizeCompare(inputPath) {
+  const normalized = normalize(resolve(inputPath)).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+function pathsOverlap(pathA, pathB) {
+  const a = normalizeCompare(pathA);
+  const b = normalizeCompare(pathB);
+  if (a === b) return true;
+  const sep = process.platform === 'win32' ? '\\' : '/';
+  return a.startsWith(`${b}${sep}`) || b.startsWith(`${a}${sep}`);
+}
+
+function isUncPath(inputPath) {
+  return /^\\\\|^\/\//.test(inputPath);
+}
+
+/**
+ * Resolve the deepest existing ancestor via realpathSync so symlinks in parent
+ * directories cannot bypass the overlap check against real `~/.agenteam`.
+ */
+function resolveWithExistingAncestor(targetPath) {
+  const abs = resolve(targetPath);
+  let probe = abs;
+  const tailSegments = [];
+  while (!existsSync(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) break;
+    tailSegments.unshift(probe.slice(parent.length).replace(/^[\\/]+/, ''));
+    probe = parent;
+  }
+  const realBase = existsSync(probe) ? realpathSync(probe) : probe;
+  return tailSegments.length > 0 ? join(realBase, ...tailSegments) : realBase;
+}
+
+/**
+ * Fail-closed validator for `--qa-sandbox` directory path.
+ * Rejects:
+ * - empty / whitespace-only
+ * - relative paths
+ * - UNC paths (`\\host\share`, `//host/share`)
+ * - symbolic links (target itself or resolved ancestor pointing into real `~/.agenteam`)
+ * - any overlap (equal, ancestor, descendant) with real `homedir()/.agenteam` or `.myagents`
+ *   (case-insensitive on Windows).
+ */
+export function validateQaSandboxPath(sandboxDir, options = {}) {
+  const home = options.homeDir ?? homedir();
+  if (typeof sandboxDir !== 'string' || sandboxDir.trim().length === 0) {
+    throw new Error('QA sandbox path must be a non-empty string.');
+  }
+  const trimmed = sandboxDir.trim();
+  if (isUncPath(trimmed)) {
+    throw new Error(`QA sandbox path must not be a UNC path: ${trimmed}`);
+  }
+  if (!isAbsolute(trimmed)) {
+    throw new Error(`QA sandbox path must be an absolute path: ${trimmed}`);
+  }
+  if (existsSync(trimmed) && lstatSync(trimmed).isSymbolicLink()) {
+    throw new Error(`QA sandbox path must not be a symbolic link: ${trimmed}`);
+  }
+
+  const resolvedTarget = resolveWithExistingAncestor(trimmed);
+  const forbiddenDirs = [
+    join(home, '.agenteam'),
+    join(home, '.myagents'),
+  ];
+  for (const forbidden of forbiddenDirs) {
+    const resolvedForbidden = resolveWithExistingAncestor(forbidden);
+    if (pathsOverlap(resolvedTarget, resolvedForbidden)) {
+      throw new Error(
+        `QA sandbox path overlaps real user state directory (${resolvedForbidden}): ${resolvedTarget}`,
+      );
+    }
+  }
+
+  return resolvedTarget;
+}
+
+/**
+ * Validate loopback-only mock hub URL (127.0.0.1 / localhost).
+ */
+export function validateLoopbackUrl(urlString, label = 'mockHubUrl') {
+  if (typeof urlString !== 'string' || urlString.trim().length === 0) {
+    throw new Error(`${label} must be a non-empty URL string.`);
+  }
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    throw new Error(`Invalid ${label}: ${urlString}`);
+  }
+  if (parsed.protocol !== 'http:') {
+    throw new Error(`${label} must use http:// loopback protocol: ${urlString}`);
+  }
+  if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') {
+    throw new Error(`${label} must target 127.0.0.1 or localhost (zero outbound): ${urlString}`);
+  }
+  return parsed.toString().replace(/\/$/, '');
+}
+
+/**
+ * Build deterministic CLI arguments for launching the candidate binary in QA sandbox mode.
+ */
+export function buildQaLaunchArgs(options) {
+  const { sandboxDir, cdpPort, mockHubUrl, extraArgs = [], homeDir } = options;
+  const safeSandbox = validateQaSandboxPath(sandboxDir, { homeDir });
+  if (!Number.isInteger(cdpPort) || cdpPort < 1024 || cdpPort > 65535) {
+    throw new Error(`cdpPort must be an integer in [1024, 65535], received: ${cdpPort}`);
+  }
+  const safeHubUrl = validateLoopbackUrl(mockHubUrl, 'mockHubUrl');
+  return [
+    '--qa-sandbox',
+    safeSandbox,
+    '--qa-cdp-port',
+    String(cdpPort),
+    '--qa-no-focus',
+    '--qa-mock-hub-url',
+    safeHubUrl,
+    ...extraArgs,
+  ];
+}
+
+async function waitForCdpEndpoint(cdpUrl, timeoutMs, pollIntervalMs = 250) {
+  const deadline = Date.now() + timeoutMs;
+  const versionUrl = `${cdpUrl}/json/version`;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(versionUrl);
+      if (response.ok) {
+        return await response.json();
+      }
+      lastError = new Error(`HTTP ${response.status} from ${versionUrl}`);
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolveTimer) => setTimeout(resolveTimer, pollIntervalMs));
+  }
+  throw new Error(
+    `Timed out after ${timeoutMs}ms waiting for CDP endpoint ${versionUrl}: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+  );
+}
+
+/**
+ * Launch candidate AgenTeam binary in focusless QA sandbox mode and attach via
+ * Playwright `chromium.connectOverCDP` (never calls `bringToFront()`).
+ */
+export async function launchQaCandidate(options) {
+  const {
+    binaryPath,
+    sandboxDir,
+    cdpPort,
+    mockHubUrl,
+    extraArgs = [],
+    timeoutMs = 30_000,
+    env: extraEnv = {},
+    homeDir,
+    spawnImpl = spawn,
+    connectOverCdpImpl,
+    waitForCdpImpl = waitForCdpEndpoint,
+  } = options;
+
+  const safeSandbox = validateQaSandboxPath(sandboxDir, { homeDir });
+  if (typeof binaryPath !== 'string' || !existsSync(binaryPath) || !statSync(binaryPath).isFile()) {
+    throw new Error(`Candidate binary does not exist: ${binaryPath}`);
+  }
+
+  const args = buildQaLaunchArgs({
+    sandboxDir: safeSandbox,
+    cdpPort,
+    mockHubUrl,
+    extraArgs,
+    homeDir,
+  });
+
+  mkdirSync(safeSandbox, { recursive: true });
+  const webviewDataDir = join(safeSandbox, 'webview2-userdata');
+  mkdirSync(webviewDataDir, { recursive: true });
+
+  const lockFilePath = join(safeSandbox, '.qa-cdp.lock');
+  writeFileSync(
+    lockFilePath,
+    JSON.stringify({ pid: process.pid, cdpPort, createdAt: new Date().toISOString() }),
+    'utf8',
+  );
+
+  const cdpUrl = `http://127.0.0.1:${cdpPort}`;
+  const childEnv = {
+    ...process.env,
+    ...extraEnv,
+    AGENTEAM_QA_SANDBOX: safeSandbox,
+    AGENTEAM_QA_CDP_PORT: String(cdpPort),
+    AGENTEAM_QA_NO_FOCUS: '1',
+    AGENTEAM_QA_MOCK_HUB_URL: validateLoopbackUrl(mockHubUrl, 'mockHubUrl'),
+    WEBVIEW2_USER_DATA_FOLDER: webviewDataDir,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
+  };
+
+  const child = spawnImpl(binaryPath, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: childEnv,
+  });
+
+  let browser = null;
+  let cleanedUp = false;
+
+  const cleanup = async () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    try {
+      if (browser && typeof browser.close === 'function') {
+        await browser.close();
+      }
+    } catch {
+      // Ignore disconnect errors during teardown
+    }
+    try {
+      if (child && !child.killed && typeof child.kill === 'function') {
+        child.kill('SIGTERM');
+        await new Promise((resolveTimer) => setTimeout(resolveTimer, 300));
+        if (!child.killed) {
+          child.kill('SIGKILL');
+        }
+      }
+    } catch {
+      // Process already exited
+    }
+    try {
+      if (existsSync(lockFilePath)) {
+        rmSync(lockFilePath, { force: true });
+      }
+    } catch {
+      // Best-effort lock cleanup
+    }
+  };
+
+  try {
+    await waitForCdpImpl(cdpUrl, timeoutMs);
+
+    if (typeof connectOverCdpImpl === 'function') {
+      browser = await connectOverCdpImpl(cdpUrl);
+    } else {
+      const playwright = await import('playwright');
+      browser = await playwright.chromium.connectOverCDP(cdpUrl);
+    }
+
+    const contexts = typeof browser.contexts === 'function' ? browser.contexts() : [];
+    const firstContext = contexts[0] ?? null;
+    const pages = firstContext && typeof firstContext.pages === 'function' ? firstContext.pages() : [];
+    const page = pages[0] ?? null;
+    // IMPORTANT: Never call page.bringToFront() — keep tests strictly background/focusless.
+
+    return {
+      child,
+      browser,
+      page,
+      cdpUrl,
+      sandboxDir: safeSandbox,
+      lockFilePath,
+      args,
+      cleanup,
+    };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
