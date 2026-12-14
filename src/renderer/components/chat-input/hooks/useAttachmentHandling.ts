@@ -175,7 +175,10 @@ export function useAttachmentHandling({
     return true;
   }, [t, toastRef]);
 
-  const insertReferenceText = useCallback((paths: string[], kind?: FileMentionKind): number => {
+  const insertReferenceText = useCallback((
+    paths: string[],
+    kind?: FileMentionKind,
+  ): { insertPosition: number; leadingSpace: string; trailingSpace: string } => {
     const currentInput = inputValueRef.current;
     const cursorPos = Math.min(
       textareaRef.current?.selectionStart ?? currentInput.length,
@@ -185,7 +188,9 @@ export function useAttachmentHandling({
 
     const before = currentInput.slice(0, cursorPos);
     const after = currentInput.slice(cursorPos);
-    const insertedText = references + ' ';
+    const leadingSpace = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
+    const trailingSpace = after.length > 0 && /^\s/.test(after) ? '' : ' ';
+    const insertedText = `${leadingSpace}${references}${trailingSpace}`;
     const newValue = before + insertedText + after;
 
     if (kind && onReferencesInserted) {
@@ -214,7 +219,7 @@ export function useAttachmentHandling({
       }, 0);
     }
 
-    return cursorPos;
+    return { insertPosition: cursorPos, leadingSpace, trailingSpace };
   }, [inputValueRef, onReferencesInserted, setInputValue, textareaRef]);
 
   const addImage = useCallback((file: File, importScope: AttachmentImportScope) => {
@@ -389,19 +394,22 @@ export function useAttachmentHandling({
         }
 
         if (!isImportScopeCurrent(importScope)) return;
-        const cursorPos = insertReferenceText(result.files, 'file');
+        const importedFiles = result.files;
+        const { insertPosition, leadingSpace, trailingSpace } = insertReferenceText(importedFiles, 'file');
 
         const batchId = undoStack.generateBatchId();
 
-        for (const filePath of result.files) {
+        importedFiles.forEach((filePath, idx) => {
+          const prefix = idx === 0 ? leadingSpace : '';
+          const suffix = idx < importedFiles.length - 1 ? ' ' : trailingSpace;
           undoStack.push({
             type: 'file-reference',
             batchId,
-            insertedText: `${formatFileReferenceToken(filePath)} `,
-            insertPosition: cursorPos,
+            insertedText: `${prefix}${formatFileReferenceToken(filePath)}${suffix}`,
+            insertPosition,
             copiedFilePath: filePath,
           });
-        }
+        });
 
         if (userIntendedFileCount > 0) {
           toastRef.current.success(t('input.attachments.filesAdded', { count: userIntendedFileCount }));
@@ -525,19 +533,24 @@ export function useAttachmentHandling({
         }
 
         if (!isImportScopeCurrent(importScope)) return;
-        const cursorPos = insertReferenceText(successfulCopies.map(f => f.targetPath), 'file');
+        const { insertPosition, leadingSpace, trailingSpace } = insertReferenceText(
+          successfulCopies.map(f => f.targetPath),
+          'file',
+        );
 
         const batchId = undoStack.generateBatchId();
 
-        for (const file of successfulCopies) {
+        successfulCopies.forEach((file, idx) => {
+          const prefix = idx === 0 ? leadingSpace : '';
+          const suffix = idx < successfulCopies.length - 1 ? ' ' : trailingSpace;
           undoStack.push({
             type: 'file-reference',
             batchId,
-            insertedText: `${formatFileReferenceToken(file.targetPath)} `,
-            insertPosition: cursorPos,
+            insertedText: `${prefix}${formatFileReferenceToken(file.targetPath)}${suffix}`,
+            insertPosition,
             copiedFilePath: file.targetPath,
           });
-        }
+        });
 
         if (userIntendedPathCount > 0) {
           if (successfulCopies.length < otherPaths.length) {

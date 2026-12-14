@@ -51,7 +51,33 @@ const BARE_FILE_EXTENSION_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|json|jsonc|md
 const LINE_RANGE_RE = /(#L\d+(?:-L\d+)?)$/;
 
 /** Characters that may precede `@` for a standalone mention (excludes email prefixes like `a@b.com`). */
-const VALID_PRECEDING_CHAR_RE = /^[\s([{"'「『【（《,;:]$/;
+const VALID_PRECEDING_CHAR_RE = /^[\s([{"'「『【（《,;:，；：]$/;
+
+/** Characters in a path that can collide with prose delimiters/brackets unless quoted. */
+const NEEDS_QUOTING_RE = /[\s()（）[\]【】{}「」『』《》,;'"，；]/;
+
+/** Unquoted token hard stop delimiters (whitespace, quotes, and sentence/clause separators). */
+const UNQUOTED_STOP_RE = /[\s"'，；,;。！？!?]/;
+
+/** Mapping from closing bracket/quote characters to their matching opening character. */
+const CLOSING_TO_OPENING_BRACKET: Readonly<Record<string, string>> = {
+  ')': '(',
+  '）': '（',
+  ']': '[',
+  '】': '【',
+  '}': '{',
+  '」': '「',
+  '』': '『',
+  '》': '《',
+};
+
+function countChar(str: string, ch: string): number {
+  let count = 0;
+  for (let idx = 0; idx < str.length; idx += 1) {
+    if (str[idx] === ch) count += 1;
+  }
+  return count;
+}
 
 /** Reserved non-file mentions (agent / session selectors) that must never highlight as files. */
 function isReservedNonFileToken(tokenBody: string): boolean {
@@ -76,7 +102,7 @@ export function formatFileReferenceToken(path: string): string {
   if (pathWithoutRange.startsWith('"') && pathWithoutRange.endsWith('"') && pathWithoutRange.length >= 2) {
     return `@${pathWithoutRange}${lineRange}`;
   }
-  if (/\s/.test(pathWithoutRange)) {
+  if (NEEDS_QUOTING_RE.test(pathWithoutRange)) {
     return `@"${pathWithoutRange}"${lineRange}`;
   }
   return `@${pathWithoutRange}${lineRange}`;
@@ -219,14 +245,28 @@ export function parseInputFileMentions(
       continue;
     }
 
-    // Unquoted token: scan until whitespace or closing bracket/punctuation.
+    // Unquoted token: scan until whitespace or clause/sentence delimiter, keeping
+    // paired brackets inside filenames (e.g. `报告（新分工稿）.docx`, `report(v2).pdf`).
     let end = atIndex + 1;
-    while (end < text.length && !/[\s)\]}"'」』】）》,;]/.test(text[end])) {
+    while (end < text.length && !UNQUOTED_STOP_RE.test(text[end])) {
       end += 1;
     }
-    // Strip trailing sentence punctuation like `.` or `:` that are not part of a path/extension.
-    while (end > atIndex + 1 && /[。，！？；：!?]/.test(text[end - 1])) {
-      end -= 1;
+    // Strip trailing colons or unmatched outer closing brackets (e.g. `(见 @foo.md)`).
+    while (end > atIndex + 1) {
+      const lastChar = text[end - 1];
+      if (lastChar === ':' || lastChar === '：') {
+        end -= 1;
+        continue;
+      }
+      const matchingOpen = CLOSING_TO_OPENING_BRACKET[lastChar];
+      if (matchingOpen) {
+        const candidate = text.slice(atIndex + 1, end);
+        if (countChar(candidate, lastChar) > countChar(candidate, matchingOpen)) {
+          end -= 1;
+          continue;
+        }
+      }
+      break;
     }
 
     const tokenBody = text.slice(atIndex + 1, end);
