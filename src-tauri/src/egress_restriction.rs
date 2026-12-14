@@ -140,7 +140,11 @@ fn current_network_fingerprint() -> String {
 
     if let Some(settings) = crate::proxy_config::read_raw_proxy_settings() {
         let general_enabled = crate::proxy_config::proxy_enabled_for_general_requests(&settings);
-        hasher.update(if general_enabled { b"app-proxy:on\n" } else { b"app-proxy:off\n" });
+        hasher.update(if general_enabled {
+            b"app-proxy:on\n".as_slice()
+        } else {
+            b"app-proxy:off\n".as_slice()
+        });
         if general_enabled {
             let url = crate::proxy_config::get_proxy_url(&settings).unwrap_or_default();
             hasher.update(url.as_bytes());
