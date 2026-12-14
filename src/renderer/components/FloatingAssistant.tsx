@@ -14,6 +14,8 @@ import { track } from '@/analytics';
 import {
   AlertIcon,
   AttachIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   CloseIcon,
   EyeOffIcon,
   HistoryIcon,
@@ -302,6 +304,116 @@ function extractToolNames(message: Message): string[] {
   return names;
 }
 
+interface ToolCallSummary {
+  total: number;
+  counts: Array<{ name: string; count: number }>;
+  preview: string;
+}
+
+function summarizeToolCalls(toolNames: readonly string[]): ToolCallSummary {
+  const map = new Map<string, number>();
+  for (const name of toolNames) {
+    map.set(name, (map.get(name) ?? 0) + 1);
+  }
+  const counts = Array.from(map.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count);
+  const top = counts.slice(0, 3).map((item) => (item.count > 1 ? `${item.name} ×${item.count}` : item.name));
+  if (counts.length > 3) {
+    top.push(`+${counts.length - 3}`);
+  }
+  return {
+    total: toolNames.length,
+    counts,
+    preview: top.join(' · '),
+  };
+}
+
+function AssistantToolCallsAccordion({
+  messageId,
+  toolNames,
+  isRunning,
+}: {
+  messageId: string;
+  toolNames: readonly string[];
+  isRunning: boolean;
+}) {
+  const { t } = useTranslation('settings');
+  const [expanded, setExpanded] = useState(false);
+  const summary = useMemo(() => summarizeToolCalls(toolNames), [toolNames]);
+
+  return (
+    <div className="w-full min-w-0">
+      <button
+        type="button"
+        data-assistant-tool-summary
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5 text-left text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          {isRunning ? (
+            <LoaderIcon className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
+          ) : (
+            <WrenchIcon className="h-3.5 w-3.5 shrink-0" />
+          )}
+          <span className="shrink-0 font-medium text-[var(--ink)]">
+            {isRunning
+              ? t('helper.toolCallsRunning', { count: summary.total })
+              : t('helper.toolCallsSummary', { count: summary.total })}
+          </span>
+          {summary.preview && (
+            <span className="min-w-0 flex-1 truncate text-[var(--ink-subtle)]">
+              {summary.preview}
+            </span>
+          )}
+        </span>
+        {expanded ? (
+          <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
+        ) : (
+          <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
+        )}
+      </button>
+
+      {expanded && (
+        <div
+          data-assistant-tool-details
+          className="mt-1 max-h-36 space-y-0.5 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--paper)] p-1.5"
+        >
+          {toolNames.map((name, idx) => (
+            <div
+              key={`${messageId}-tool-${idx}`}
+              data-assistant-tool-item
+              className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs text-[var(--ink-muted)]"
+            >
+              <span className="w-6 shrink-0 font-mono text-[var(--ink-subtle)]">#{idx + 1}</span>
+              <WrenchIcon className="h-3 w-3 shrink-0" />
+              <span className="min-w-0 flex-1 truncate text-[var(--ink)]">{name}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function isInsideAssistantInteractiveLayer(
+  target: EventTarget | null,
+  panelEl: HTMLElement | null,
+  triggerEl: HTMLElement | null,
+): boolean {
+  if (!(target instanceof Node)) return false;
+  if (panelEl?.contains(target)) return true;
+  if (triggerEl?.contains(target)) return true;
+  const el = target.nodeType === Node.ELEMENT_NODE ? (target as Element) : target.parentElement;
+  if (!el) return false;
+  return Boolean(
+    el.closest(
+      '[data-floating-assistant-panel], [data-floating-assistant-trigger], [data-floating-assistant-context-menu], [data-floating-ui-portal], [data-atm-assistant-portal], [data-overlay-backdrop], [role="dialog"], [role="alertdialog"], [role="menu"]',
+    ),
+  );
+}
+
 function buildDirectProviderEnv(
   provider: Provider | undefined,
   apiKeys: Record<string, string>,
@@ -345,6 +457,7 @@ interface FloatingAssistantChatBodyProps {
   onModelChange: (providerId: string, model: string) => void;
   permissionMode: PermissionMode;
   ensureWorkspaceReady: () => Promise<string | null>;
+  subPopoverOpenRef: React.MutableRefObject<boolean>;
 }
 
 function FloatingAssistantChatBody({
@@ -361,6 +474,7 @@ function FloatingAssistantChatBody({
   onModelChange,
   permissionMode,
   ensureWorkspaceReady,
+  subPopoverOpenRef,
 }: FloatingAssistantChatBodyProps) {
   const { t } = useTranslation('settings');
   const { openPreview } = useImagePreview();
@@ -398,6 +512,10 @@ function FloatingAssistantChatBody({
   useEffect(() => {
     textareaRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    subPopoverOpenRef.current = pickerOpenRef.current || showHistory;
+  }, [showHistory, subPopoverOpenRef]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -728,10 +846,11 @@ function FloatingAssistantChatBody({
             </p>
           </div>
         ) : (
-          messages.map((message) => {
+          messages.map((message, messageIdx) => {
             const bodyText = extractMessageText(message);
             const toolNames = message.role === 'assistant' ? extractToolNames(message) : [];
             const isUser = message.role === 'user';
+            const isRunningMessage = !isUser && isLoading && messageIdx === messages.length - 1;
             return (
               <div
                 key={message.id}
@@ -762,17 +881,11 @@ function FloatingAssistantChatBody({
                 ) : (
                   <div className="w-full min-w-0 space-y-1.5 text-sm leading-relaxed text-[var(--ink)]">
                     {toolNames.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {toolNames.map((name, idx) => (
-                          <span
-                            key={`${message.id}-tool-${idx}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]"
-                          >
-                            <WrenchIcon className="h-3 w-3 shrink-0" />
-                            <span className="truncate">{name}</span>
-                          </span>
-                        ))}
-                      </div>
+                      <AssistantToolCallsAccordion
+                        messageId={message.id}
+                        toolNames={toolNames}
+                        isRunning={isRunningMessage}
+                      />
                     )}
                     {bodyText && <Markdown compact>{bodyText}</Markdown>}
                   </div>
@@ -891,6 +1004,7 @@ function FloatingAssistantChatBody({
               }
               onOpenChange={(isOpen) => {
                 pickerOpenRef.current = isOpen;
+                subPopoverOpenRef.current = isOpen || showHistory;
               }}
               placement="top-start"
             />
@@ -937,6 +1051,7 @@ interface FloatingAssistantPanelProps {
   onActiveSessionIdChange: (nextSessionId: string | null) => void;
   onClose: () => void;
   onNavigateToProviders?: () => void;
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
 }
 
 function FloatingAssistantPanel({
@@ -946,6 +1061,7 @@ function FloatingAssistantPanel({
   onActiveSessionIdChange,
   onClose,
   onNavigateToProviders,
+  triggerRef,
 }: FloatingAssistantPanelProps) {
   const { t } = useTranslation('settings');
   const { providers, apiKeys, providerVerifyStatus, projects, config } = useConfigData();
@@ -953,6 +1069,30 @@ function FloatingAssistantPanel({
   const helperDefaults = useHelperAgentModelDefaults();
   const [localOverride, setLocalOverride] = useState<{ providerId: string; model: string } | null>(null);
   const [resolvedHelperDir, setResolvedHelperDir] = useState<string>('');
+  const panelRef = useRef<HTMLElement>(null);
+  const subPopoverOpenRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const handleOutsidePress = (e: PointerEvent | MouseEvent) => {
+      if (isInsideAssistantInteractiveLayer(e.target, panelRef.current, triggerRef.current)) {
+        return;
+      }
+      if (subPopoverOpenRef.current) {
+        return;
+      }
+      onCloseRef.current();
+    };
+    document.addEventListener('pointerdown', handleOutsidePress, true);
+    document.addEventListener('mousedown', handleOutsidePress, true);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePress, true);
+      document.removeEventListener('mousedown', handleOutsidePress, true);
+    };
+  }, [triggerRef]);
   const ensuringWorkspaceRef = useRef(false);
   const restoredInitialSessionRef = useRef(false);
   const mountedRef = useRef(true);
@@ -1067,6 +1207,7 @@ function FloatingAssistantPanel({
 
   return (
     <section
+      ref={panelRef}
       role="dialog"
       aria-label={t('helper.title')}
       data-floating-assistant-panel
@@ -1103,6 +1244,7 @@ function FloatingAssistantPanel({
           onModelChange={handleModelChange}
           permissionMode={permissionMode}
           ensureWorkspaceReady={ensureWorkspaceReady}
+          subPopoverOpenRef={subPopoverOpenRef}
         />
       </TabProvider>
     </section>
@@ -1131,6 +1273,7 @@ export function FloatingAssistant({
   const [isDragging, setIsDragging] = useState(false);
   const [contextMenuPos, setContextMenuPos] = useState<FloatingPoint | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => loadSavedSessionId());
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const position = useMemo(
     () => dragPosition ?? ratioToFloatingPosition(ratio, viewport),
@@ -1301,6 +1444,7 @@ export function FloatingAssistant({
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
         data-floating-assistant-trigger
         aria-label={t('helper.title')}
@@ -1362,6 +1506,7 @@ export function FloatingAssistant({
           onActiveSessionIdChange={handleActiveSessionIdChange}
           onClose={() => setOpen(false)}
           onNavigateToProviders={onNavigateToProviders}
+          triggerRef={triggerRef}
         />
       )}
     </>

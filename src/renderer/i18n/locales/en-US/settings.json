@@ -2451,7 +2451,9 @@
     "uploadImage": "Upload image",
     "attachmentAlt": "Attachment",
     "feedbackEmptyTip": "Describe the issue or add an image",
-    "feedbackPlaceholder": "Describe the issue you ran into, or share feedback and suggestions"
+    "feedbackPlaceholder": "Describe the issue you ran into, or share feedback and suggestions",
+    "toolCallsSummary": "{{count}} steps",
+    "toolCallsRunning": "Running · {{count}}"
   },
   "teamAppearance": {
     "title": "Team look",

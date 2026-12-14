@@ -2451,7 +2451,9 @@
     "uploadImage": "上传图片",
     "attachmentAlt": "附件",
     "feedbackEmptyTip": "请输入问题描述或添加图片",
-    "feedbackPlaceholder": "描述您遇到的问题、提出您的意见或建议"
+    "feedbackPlaceholder": "描述您遇到的问题、提出您的意见或建议",
+    "toolCallsSummary": "已执行 {{count}} 步",
+    "toolCallsRunning": "执行中 · {{count}} 步"
   },
   "teamAppearance": {
     "title": "团队形象",
