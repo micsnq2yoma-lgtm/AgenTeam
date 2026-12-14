@@ -21,6 +21,7 @@ import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, use
 import { useTranslation } from 'react-i18next';
 
 import Tip from '@/components/Tip';
+import { useEgressSendBlocked } from '@/components/EgressRestriction';
 import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
@@ -474,7 +475,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const currentModelId = selectedModel ?? provider?.primaryModel;
   const managedModelSelectionMissing = !isExternalRuntime && isRuntimeBackedProvider(provider) && !currentModelId?.trim();
   // External runtimes (Claude Code / Codex) authenticate via their own CLI — no AgenTeam provider required.
-  const canSendMessage = !sendBlocked && !managedModelSelectionMissing && (isExternalRuntime || isCurrentProviderAvailable);
+  const egressSendBlocked = useEgressSendBlocked();
+  const egressSendBlockedRef = useRef(egressSendBlocked);
+  egressSendBlockedRef.current = egressSendBlocked;
+  const canSendMessage = !sendBlocked && !egressSendBlocked && !managedModelSelectionMissing && (isExternalRuntime || isCurrentProviderAvailable);
   const canSendMessageRef = useRef(canSendMessage);
   canSendMessageRef.current = canSendMessage;
   const availableProviderIdSet = useMemo(
@@ -1334,6 +1338,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     // WebView. Do not let button-click or stale-keydown paths submit while
     // the textarea is still in an active composition.
     if (isComposingRef.current) return;
+    if (egressSendBlockedRef.current) return;
 
     const text = inputValue.trim();
     const wireText = serializeInputWithSessionMentions(text, sessionMentionBindingsRef.current);

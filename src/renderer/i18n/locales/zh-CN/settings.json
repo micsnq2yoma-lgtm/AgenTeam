@@ -185,7 +185,11 @@
       "reopening": "正在重新打开 AgenTeam…",
       "invalidIp": "请输入单个公网 IPv4 或 IPv6 地址。",
       "readError": "无法读取限制模式状态，请重试。",
-      "saveError": "操作未完成，请重试。"
+      "saveError": "操作未完成，请重试。",
+      "bannerVerifying": "正在核验网络出口…",
+      "bannerRestricted": "网络出口受限",
+      "bannerRetry": "重试",
+      "bannerSettings": "网络设置"
     }
   },
   "shortcuts": {
