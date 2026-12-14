@@ -208,7 +208,7 @@ pub fn network_interrupted(
                     tauri::async_runtime::spawn(async move {
                         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                         if !crate::egress_shell::is_business_parked()
-                            && crate::egress_restriction::current_status().is_allowed()
+                            && crate::egress_restriction::is_allowed()
                         {
                             resume_after_egress_recovery(app_clone).await;
                         }

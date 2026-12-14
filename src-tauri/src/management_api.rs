@@ -7087,6 +7087,8 @@ mod session_activity_tests {
             Json(SessionActivityRequest {
                 activity: crate::session_activity::ActivityReport::Running,
                 turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
+                turn_id: None,
+                queued_messages: Vec::new(),
             }),
         ).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
