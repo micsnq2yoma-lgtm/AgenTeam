@@ -17,8 +17,8 @@ import {
 } from '../../shared/workspacePath';
 import type { AgentConfig } from '../../shared/types/agent';
 import { randomUUID } from 'node:crypto';
-import { lstatSync } from 'node:fs';
-import { basename, isAbsolute, parse, resolve } from 'node:path';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, parse, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { broadcastAppConfigChanged } from './app-config-events';
 import {
@@ -109,7 +109,79 @@ export class WorkspaceAgentRegistrationError extends Error {
   }
 }
 
-function validateWorkspaceForRegistration(rawPath: string): string {
+const WINDOWS_RESERVED_BASENAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function isSafeSingleDirName(segment: string): boolean {
+  if (!segment || segment === '.' || segment === '..') return false;
+  if (segment.includes('/') || segment.includes('\\') || hasControlChar(segment)) {
+    return false;
+  }
+  if (WINDOWS_RESERVED_BASENAME_RE.test(segment)) return false;
+  if (segment.endsWith(' ') || segment.endsWith('.')) return false;
+  return true;
+}
+
+/**
+ * True iff `candidateIdentity` is a direct single-level child directory under
+ * `<privateDataIdentity>/projects/<name>`, matching desktop GUI team creation.
+ * Explicitly rejects `<privateDataIdentity>` itself, `<privateDataIdentity>/projects`
+ * itself, multi-level nested subdirectories, traversal segments, and reserved names.
+ */
+export function isManagedTeamProjectSubdir(
+  candidateIdentity: string,
+  privateDataIdentity: string,
+): boolean {
+  const managedProjectsPrefix = `${privateDataIdentity}/projects/`;
+  if (!candidateIdentity.startsWith(managedProjectsPrefix)) {
+    return false;
+  }
+  const remainder = candidateIdentity.slice(managedProjectsPrefix.length);
+  return isSafeSingleDirName(remainder);
+}
+
+function resolveCanonicalWithExistingAncestor(targetPath: string): string {
+  const resolved = resolve(targetPath);
+  const missingSegments: string[] = [];
+  let current = resolved;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) {
+      return resolved;
+    }
+    const seg = current.slice(parent.length).replace(/^[/\\]+/, '');
+    missingSegments.unshift(seg);
+    current = parent;
+  }
+  let realAncestor: string;
+  try {
+    realAncestor = realpathSync(current);
+  } catch {
+    return resolved;
+  }
+  return missingSegments.length > 0
+    ? resolve(realAncestor, ...missingSegments)
+    : resolve(realAncestor);
+}
+
+export interface ValidateWorkspacePathOptions {
+  /** Require the target directory to already exist on disk (default: true). */
+  requireExisting?: boolean;
+  /** Override `~/.agenteam` root (primarily for isolated tests). */
+  dataDir?: string;
+}
+
+export function validateWorkspaceForRegistration(
+  rawPath: string,
+  options: ValidateWorkspacePathOptions = {},
+): string {
   const workspacePath = rawPath.trim();
   if (!workspacePath || !isAbsolute(workspacePath)) {
     throw new WorkspaceAgentRegistrationError(
@@ -117,45 +189,87 @@ function validateWorkspaceForRegistration(rawPath: string): string {
       '--workspacePath must be an absolute path.',
     );
   }
-  const safety = validateExternalReadPathNode(workspacePath);
+  const requireExisting = options.requireExisting ?? true;
+  const targetExists = existsSync(workspacePath);
+  const safety = validateExternalReadPathNode(workspacePath, {
+    canonicalizeSymlinks: requireExisting || targetExists,
+  });
   if (!safety.ok) {
     throw new WorkspaceAgentRegistrationError(
       'WORKSPACE_PATH_UNSAFE',
       safety.reason,
     );
   }
-  let metadata: ReturnType<typeof lstatSync>;
-  try {
-    metadata = lstatSync(safety.canonical);
-  } catch {
-    throw new WorkspaceAgentRegistrationError(
-      'WORKSPACE_PATH_NOT_FOUND',
-      `Workspace directory does not exist or is not accessible: ${workspacePath}`,
-    );
+
+  if (requireExisting || targetExists) {
+    let metadata: ReturnType<typeof lstatSync>;
+    try {
+      metadata = lstatSync(safety.canonical);
+    } catch {
+      throw new WorkspaceAgentRegistrationError(
+        'WORKSPACE_PATH_NOT_FOUND',
+        `Workspace directory does not exist or is not accessible: ${workspacePath}`,
+      );
+    }
+    if (metadata.isSymbolicLink()) {
+      throw new WorkspaceAgentRegistrationError(
+        'WORKSPACE_PATH_UNSAFE',
+        'Access denied: symbolic link target not allowed',
+      );
+    }
+    if (!metadata.isDirectory()) {
+      throw new WorkspaceAgentRegistrationError(
+        'WORKSPACE_PATH_NOT_DIRECTORY',
+        `Workspace path is not a directory: ${workspacePath}`,
+      );
+    }
   }
-  if (!metadata.isDirectory()) {
-    throw new WorkspaceAgentRegistrationError(
-      'WORKSPACE_PATH_NOT_DIRECTORY',
-      `Workspace path is not a directory: ${workspacePath}`,
-    );
+
+  const normalized = targetExists
+    ? resolve(safety.canonical)
+    : resolveCanonicalWithExistingAncestor(safety.canonical);
+  if (!targetExists) {
+    const ancestorSafety = validateExternalReadPathNode(normalized, {
+      canonicalizeSymlinks: false,
+    });
+    if (!ancestorSafety.ok) {
+      throw new WorkspaceAgentRegistrationError(
+        'WORKSPACE_PATH_UNSAFE',
+        ancestorSafety.reason,
+      );
+    }
   }
-  const normalized = resolve(safety.canonical);
+
   const identity = normalizeWorkspacePathIdentity(normalized);
   const rootIdentity = normalizeWorkspacePathIdentity(parse(normalized).root);
-  const privateDataIdentity = normalizeWorkspacePathIdentity(
-    resolve(homedir(), '.agenteam'),
-  );
-  if (
-    !identity ||
-    identity === rootIdentity ||
-    identity === privateDataIdentity ||
-    identity.startsWith(`${privateDataIdentity}/`)
-  ) {
+  if (!identity || identity === rootIdentity) {
     throw new WorkspaceAgentRegistrationError(
       'WORKSPACE_PATH_UNSAFE',
       'Filesystem roots and the AgenTeam private data directory cannot be registered as Agent workspaces.',
     );
   }
+
+  // Enforce private data boundary against both the active dataDir and the real ~/.agenteam root.
+  const privateDataRoots = new Set<string>([
+    normalizeWorkspacePathIdentity(resolve(homedir(), '.agenteam')),
+  ]);
+  if (options.dataDir) {
+    privateDataRoots.add(normalizeWorkspacePathIdentity(resolve(options.dataDir)));
+  }
+
+  for (const privateDataIdentity of privateDataRoots) {
+    if (!privateDataIdentity) continue;
+    const insidePrivateData =
+      identity === privateDataIdentity ||
+      identity.startsWith(`${privateDataIdentity}/`);
+    if (insidePrivateData && !isManagedTeamProjectSubdir(identity, privateDataIdentity)) {
+      throw new WorkspaceAgentRegistrationError(
+        'WORKSPACE_PATH_UNSAFE',
+        'Filesystem roots and the AgenTeam private data directory cannot be registered as Agent workspaces.',
+      );
+    }
+  }
+
   return normalized;
 }
 
@@ -186,8 +300,12 @@ export interface RegisterWorkspaceAgentResult {
  */
 export async function registerWorkspaceAgent(
   requestedPath: string,
+  options?: { dataDir?: string },
 ): Promise<RegisterWorkspaceAgentResult> {
-  const workspacePath = validateWorkspaceForRegistration(requestedPath);
+  const workspacePath = validateWorkspaceForRegistration(requestedPath, {
+    requireExisting: true,
+    dataDir: options?.dataDir,
+  });
   return withAgentConfigIntentLock(async () => {
     const initialProjects = loadProjects();
     const initialConfig = loadConfig();

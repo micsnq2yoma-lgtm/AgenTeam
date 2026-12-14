@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 
 import { isProjectArchived, isProjectVisibleToUser, type WorkspaceTemplateSource } from '../../shared/config-types';
@@ -25,6 +25,7 @@ import {
   agentWorkspaceIdentityFailure,
   registerWorkspaceAgent,
   resolvePersistedAgentWorkspaceRegistry,
+  validateWorkspaceForRegistration,
 } from '../utils/agent-workspace-identity';
 import {
   atomicModifyConfig,
@@ -152,7 +153,6 @@ function sanitizeTeamDirName(rawName: string): string {
 
 function resolveDefaultTeamWorkspacePath(name: string, homeDir?: string): string {
   const baseDir = join(resolveAgenTeamHomeDir(homeDir), 'projects');
-  mkdirSync(baseDir, { recursive: true });
   const baseName = sanitizeTeamDirName(name);
   let candidate = join(baseDir, baseName);
   let suffix = 2;
@@ -215,15 +215,50 @@ export async function handleTeamCreate(
     ? payload.permissionMode.trim()
     : undefined;
 
-  const targetWorkspacePath = rawWorkspacePath
+  const dataDir = resolveAgenTeamHomeDir(deps?.homeDir);
+  const candidateWorkspacePath = rawWorkspacePath
     ? resolve(rawWorkspacePath)
     : resolveDefaultTeamWorkspacePath(name, deps?.homeDir);
-  mkdirSync(targetWorkspacePath, { recursive: true });
+
+  // Validate workspace path safety BEFORE creating any directory so unsafe paths never leave orphan dirs.
+  let targetWorkspacePath: string;
+  try {
+    targetWorkspacePath = validateWorkspaceForRegistration(candidateWorkspacePath, {
+      requireExisting: false,
+      dataDir,
+    });
+  } catch (error) {
+    const failure = agentWorkspaceIdentityFailure(error);
+    return {
+      success: false,
+      code: failure.code ?? 'TEAM_CREATE_FAILED',
+      error: failure.error,
+    };
+  }
+
+  const existedBefore = existsSync(targetWorkspacePath);
+  let createdDirByUs = false;
+  if (!existedBefore) {
+    mkdirSync(targetWorkspacePath, { recursive: true });
+    createdDirByUs = true;
+  }
+
+  const rollbackCreatedDir = (): void => {
+    if (!createdDirByUs) return;
+    try {
+      rmSync(targetWorkspacePath, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup; never mask the original error.
+    }
+  };
 
   let registered: Awaited<ReturnType<typeof registerWorkspaceAgent>>;
   try {
-    registered = await (deps?.registerWorkspace ?? registerWorkspaceAgent)(targetWorkspacePath);
+    registered = deps?.registerWorkspace
+      ? await deps.registerWorkspace(targetWorkspacePath)
+      : await registerWorkspaceAgent(targetWorkspacePath, { dataDir });
   } catch (error) {
+    rollbackCreatedDir();
     const failure = agentWorkspaceIdentityFailure(error);
     return {
       success: false,
@@ -236,39 +271,49 @@ export async function handleTeamCreate(
   const modifyProjects = deps?.modifyProjects ?? atomicModifyProjects;
   const modifyConfig = deps?.modifyConfig ?? atomicModifyConfig;
 
-  await modifyProjects((projects) =>
-    projects.map((project) => {
-      if (project.id !== projectId && project.agentId !== agentId) return project;
-      const next = {
-        ...project,
-        name,
-        displayName: name,
-        templateSource,
-        ...(icon ? { icon } : {}),
-        ...(permissionMode ? { permissionMode } : {}),
-      };
-      // Imported / user teams must never carry a built-in templateId.
-      if (templateSource !== 'builtin') {
-        delete next.templateId;
-      }
-      return next;
-    }),
-  );
+  try {
+    await modifyProjects((projects) =>
+      projects.map((project) => {
+        if (project.id !== projectId && project.agentId !== agentId) return project;
+        const next = {
+          ...project,
+          name,
+          displayName: name,
+          templateSource,
+          ...(icon ? { icon } : {}),
+          ...(permissionMode ? { permissionMode } : {}),
+        };
+        // Imported / user teams must never carry a built-in templateId.
+        if (templateSource !== 'builtin') {
+          delete next.templateId;
+        }
+        return next;
+      }),
+    );
 
-  await modifyConfig((config) => {
-    const agents = Array.isArray(config.agents) ? config.agents : [];
-    const nextAgents = agents.map((agent) => {
-      if (agent.id !== agentId) return agent;
-      return {
-        ...agent,
-        ...buildProactiveAgentTogglePatch(agent, false),
-        name,
-        ...(icon ? { icon } : {}),
-        ...(permissionMode ? { permissionMode } : {}),
-      };
+    await modifyConfig((config) => {
+      const agents = Array.isArray(config.agents) ? config.agents : [];
+      const nextAgents = agents.map((agent) => {
+        if (agent.id !== agentId) return agent;
+        return {
+          ...agent,
+          ...buildProactiveAgentTogglePatch(agent, false),
+          name,
+          ...(icon ? { icon } : {}),
+          ...(permissionMode ? { permissionMode } : {}),
+        };
+      });
+      return { ...config, agents: nextAgents };
     });
-    return { ...config, agents: nextAgents };
-  });
+  } catch (error) {
+    rollbackCreatedDir();
+    const failure = agentWorkspaceIdentityFailure(error);
+    return {
+      success: false,
+      code: failure.code ?? 'TEAM_CREATE_FAILED',
+      error: failure.error,
+    };
+  }
 
   const data = {
     ok: true,
