@@ -1924,22 +1924,29 @@ mod tests {
             .unwrap();
         let calls = std::fs::read_to_string(base.join("calls")).unwrap();
         let lines: Vec<_> = calls.lines().collect();
-        assert_eq!(lines.len(), 12);
+        assert_eq!(lines.len(), 14);
         assert_eq!(
             Path::new(lines[1]).canonicalize().unwrap(),
             base.canonicalize().unwrap()
         );
         assert_eq!(
-            &lines[2..6],
-            &[npm.to_str().unwrap(), "install", "fixture@1", "--omit=peer"]
+            &lines[2..7],
+            &[
+                npm.to_str().unwrap(),
+                "install",
+                "fixture@1",
+                "--omit=peer",
+                "--legacy-peer-deps",
+            ]
         );
         assert_eq!(
-            &lines[8..12],
+            &lines[9..14],
             &[
                 npm.to_str().unwrap(),
                 "install",
                 "--ignore-scripts",
-                "--omit=peer"
+                "--omit=peer",
+                "--legacy-peer-deps",
             ]
         );
 
@@ -1958,8 +1965,47 @@ mod tests {
                 .unwrap()
                 .lines()
                 .count(),
-            6
+            7
         );
+    }
+
+    #[test]
+    fn plugin_npm_args_include_omit_peer_and_legacy_peer_deps() {
+        assert_eq!(
+            plugin_npm_install_args("@sliverp/qqbot@latest"),
+            [
+                "install",
+                "@sliverp/qqbot@latest",
+                "--omit=peer",
+                "--legacy-peer-deps",
+            ]
+        );
+        assert_eq!(
+            plugin_npm_repair_args(),
+            [
+                "install",
+                "--ignore-scripts",
+                "--omit=peer",
+                "--legacy-peer-deps",
+            ]
+        );
+    }
+
+    #[test]
+    fn plugin_npm_command_sets_non_interactive_git_and_node_options() {
+        let root = std::env::temp_dir().join("plugin-npm-env-test");
+        let node = root.join("node");
+        let npm = root.join("npm-cli.js");
+        let cmd = plugin_npm_command(&node, &npm, &root).unwrap();
+        let envs: std::collections::HashMap<_, _> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?, v?.to_str()?)))
+            .collect();
+        assert_eq!(
+            envs.get("NODE_OPTIONS"),
+            Some(&"--no-experimental-require-module")
+        );
+        assert_eq!(envs.get("GIT_TERMINAL_PROMPT"), Some(&"0"));
     }
 
     #[cfg(unix)]
@@ -2904,9 +2950,24 @@ fn plugin_npm_command(
         .arg(npm_cli)
         .current_dir(cwd)
         // Existing Node v24 CJS/ESM compatibility setting.
-        .env("NODE_OPTIONS", "--no-experimental-require-module");
+        .env("NODE_OPTIONS", "--no-experimental-require-module")
+        // Prevent git-backed transitive dependencies from hanging headless installs on credential prompts.
+        .env("GIT_TERMINAL_PROMPT", "0");
     apply_proxy_env(&mut command);
     Ok(command)
+}
+
+fn plugin_npm_install_args(npm_spec: &str) -> [&str; 4] {
+    ["install", npm_spec, "--omit=peer", "--legacy-peer-deps"]
+}
+
+fn plugin_npm_repair_args() -> [&'static str; 4] {
+    [
+        "install",
+        "--ignore-scripts",
+        "--omit=peer",
+        "--legacy-peer-deps",
+    ]
 }
 
 /// Execute the existing install/repair sequence after the Rust owner has
@@ -2918,9 +2979,11 @@ async fn install_plugin_package(
     npm_spec: &str,
 ) -> Result<(), String> {
     let mut install = plugin_npm_command(node_bin, npm_cli, base_dir)?;
-    // Avoid installing the full OpenClaw peer dependency; our SDK shim is
-    // installed last. Initial install retains package lifecycle scripts.
-    install.args(["install", npm_spec, "--omit=peer"]);
+    // Avoid installing the full OpenClaw peer dependency and prevent npm v7+
+    // ERESOLVE failures on peerDependency conflicts (e.g. @sliverp/qqbot or
+    // existing openclaw SDK shim); our SDK shim is installed last. Initial
+    // install retains package lifecycle scripts.
+    install.args(plugin_npm_install_args(npm_spec));
     let output = tokio::task::spawn_blocking(move || install.output())
         .await
         .map_err(|error| format!("Plugin npm install task failed: {error}"))?
@@ -2942,7 +3005,7 @@ async fn install_plugin_package(
     // Reuse the distribution selected for this installation; repair retains
     // its existing best-effort semantics and does not rerun lifecycle scripts.
     let mut repair = plugin_npm_command(node_bin, npm_cli, base_dir)?;
-    repair.args(["install", "--ignore-scripts", "--omit=peer"]);
+    repair.args(plugin_npm_repair_args());
     match tokio::task::spawn_blocking(move || repair.output()).await {
         Ok(Ok(output)) if output.status.success() => {
             ulog_info!("[bridge] Dependency repair succeeded");
