@@ -503,6 +503,12 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
         NODE_TARGET_ARCH="x64"
     fi
 
+    echo -e "  ${CYAN}准备并校验 Cuse 锁定清单 (${TARGET})...${NC}"
+    node "${PROJECT_DIR}/scripts/prepare-cuse-bundle.mjs" "$TARGET" --locked
+    if [ "$UNSIGNED_MODE" != true ]; then
+        codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "${PROJECT_DIR}/bundled-skills/cuse/scripts/cuse"
+    fi
+
     echo -e "  ${CYAN}确保 Node.js 匹配目标架构 (${NODE_TARGET_ARCH})...${NC}"
     "${PROJECT_DIR}/scripts/download_nodejs.sh" --target "$NODE_TARGET_ARCH"
     npm run build:assets
@@ -606,10 +612,6 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
 
     echo -e "  ${CYAN}准备离线文档处理资源 (${TARGET})...${NC}"
     node "${PROJECT_DIR}/scripts/prepare-native-inference.mjs" "$TARGET"
-    node "${PROJECT_DIR}/scripts/prepare-cuse-bundle.mjs" "$TARGET" --locked
-    if [ "$UNSIGNED_MODE" != true ]; then
-        codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "${PROJECT_DIR}/bundled-skills/cuse/scripts/cuse"
-    fi
 
     if [ "$UNSIGNED_MODE" = true ]; then
         echo -e "  ${CYAN}构建未签名 macOS App + DMG (${TARGET})...${NC}"
