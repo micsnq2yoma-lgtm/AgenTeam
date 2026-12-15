@@ -1021,8 +1021,9 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
         deps,
       );
       expect(res.success).toBe(true);
-      expect(res.employee?.permissionMode).toBe(item.expected);
-      const savedMeta = savedMetas.find((m) => m.id === res.employee?.activeSessionId);
+      const emp = res.employee as { activeSessionId: string; permissionMode?: string };
+      expect(emp.permissionMode).toBe(item.expected);
+      const savedMeta = savedMetas.find((m) => m.id === emp.activeSessionId);
       expect(savedMeta?.permissionMode).toBe(item.expected);
     }
 
@@ -1047,8 +1048,9 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       { ...deps, resolveRegistry: vi.fn(async () => planRegistry) },
     );
     expect(planRes.success).toBe(true);
-    expect(planRes.employee?.permissionMode).toBe('plan');
-    expect(savedMetas.find((m) => m.id === planRes.employee?.activeSessionId)?.permissionMode).toBe('plan');
+    const planEmp = planRes.employee as { activeSessionId: string; permissionMode?: string };
+    expect(planEmp.permissionMode).toBe('plan');
+    expect(savedMetas.find((m) => m.id === planEmp.activeSessionId)?.permissionMode).toBe('plan');
 
     // 3) Explicit caller --permission-mode always has highest precedence
     const explicitRes = await handleEmployeeHire(
@@ -1063,7 +1065,8 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       deps,
     );
     expect(explicitRes.success).toBe(true);
-    expect(explicitRes.employee?.permissionMode).toBe('plan');
-    expect(savedMetas.find((m) => m.id === explicitRes.employee?.activeSessionId)?.permissionMode).toBe('plan');
+    const explicitEmp = explicitRes.employee as { activeSessionId: string; permissionMode?: string };
+    expect(explicitEmp.permissionMode).toBe('plan');
+    expect(savedMetas.find((m) => m.id === explicitEmp.activeSessionId)?.permissionMode).toBe('plan');
   });
 });
