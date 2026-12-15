@@ -14,6 +14,7 @@ import { MeetingComposer, type MeetingComposerHandle } from './MeetingComposer';
 import {
   MeetingMessageList,
   resolveMeetingMessageBottomPaddingPx,
+  type MeetingMentionSpeakerInfo,
   type MeetingQuoteTarget,
   type MeetingThinkingSpeaker,
   type MeetingTimelineMessage,
@@ -217,6 +218,47 @@ export function MeetingView({
     });
   }, []);
 
+  const handleMentionSpeaker = useCallback(
+    (speaker: MeetingMentionSpeakerInfo) => {
+      if (speaker.isEunuch) {
+        handleSelectEunuch();
+        composerRef.current?.focus();
+        return;
+      }
+      let matched = visibleEmployees.find(
+        (emp) =>
+          (speaker.employeeId && emp.id === speaker.employeeId)
+          || (speaker.sourceSessionId && emp.activeSessionId === speaker.sourceSessionId),
+      );
+      if (!matched && speaker.speakerName) {
+        const teamNameById = new Map(visibleTeams.map((team) => [team.agentId, team.name]));
+        const nameMatches = visibleEmployees.filter((emp) => emp.name === speaker.speakerName);
+        if (speaker.teamName) {
+          const teamMatches = nameMatches.filter(
+            (emp) => teamNameById.get(emp.teamAgentId) === speaker.teamName,
+          );
+          if (teamMatches.length === 1) {
+            matched = teamMatches[0];
+          }
+        } else if (nameMatches.length === 1) {
+          matched = nameMatches[0];
+        }
+      }
+      if (!matched) return;
+      const teamName = visibleTeams.find((t) => t.agentId === matched.teamAgentId)?.name ?? speaker.teamName;
+      setErrorMessage(null);
+      composerRef.current?.addMention({
+        kind: 'employee',
+        employeeId: matched.id,
+        displayName: resolveEmployeeMentionDisplayName(matched, teamName, visibleEmployees),
+        teamAgentId: matched.teamAgentId,
+        teamName,
+      });
+      composerRef.current?.focus();
+    },
+    [handleSelectEunuch, visibleEmployees, visibleTeams],
+  );
+
   const handleModelSelect = useCallback(
     (option: MeetingModelOption) => {
       setErrorMessage(null);
@@ -364,6 +406,7 @@ export function MeetingView({
             bottomPaddingPx={resolveMeetingMessageBottomPaddingPx(composerHeight)}
             onOpenSession={onOpenSession}
             onQuoteMessage={handleQuoteMessage}
+            onMentionSpeaker={handleMentionSpeaker}
           />
 
           <MeetingComposer

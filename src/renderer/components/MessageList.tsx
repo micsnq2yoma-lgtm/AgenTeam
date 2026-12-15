@@ -23,7 +23,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import { citationScope, createWebSearchCitationIndex } from '@/utils/webSearchCitations';
-import { isSilentAssistantSentinelMessage } from '@/utils/chatTimelineRows';
+import { silentReplyDisplay } from '@/utils/chatTimelineRows';
 import type { CitationSources } from '@/utils/runtimeCitations';
 import Message from '@/components/Message';
 import {
@@ -531,7 +531,7 @@ export const StreamingMessageRow = memo(function StreamingMessageRow({
     return selectStableCitations(historyScope, tailScope);
   }, [historyCitationSources, indexRowCitations, resolvedMessage, selectStableCitations]);
 
-  if (isSilentAssistantSentinelMessage(resolvedMessage, { allowStreamingPrefix: isLoading })) {
+  if (silentReplyDisplay(resolvedMessage, isLoading) === 'hidden') {
     return null;
   }
 

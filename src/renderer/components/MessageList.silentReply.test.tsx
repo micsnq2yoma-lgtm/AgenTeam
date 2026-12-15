@@ -2,39 +2,20 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { Message as MessageType } from '@/types/chat';
 import {
   isVisibleChatTimelineRow,
   projectVisibleChatTimelineRows,
 } from '@/utils/chatTimelineRows';
+import { useChatScrollModel } from '@/hooks/useChatScrollModel';
+import Message from './Message';
+import { estimateMessageRowHeight } from '@/utils/chatRowLayout';
 import { StreamingMessageRow } from './MessageList';
 import { createTabStreamingStore } from '@/context/tabStreamingStore';
 
-vi.mock('@/components/Message', () => ({
-  default: ({
-    message,
-    imDeliveryReceipts,
-  }: {
-    message: MessageType;
-    imDeliveryReceipts?: readonly { status: string }[];
-  }) => {
-    const text =
-      typeof message.content === 'string'
-        ? message.content
-        : message.content
-            .map((b) => (b.type === 'text' ? b.text ?? '' : b.type === 'tool_use' ? `[tool:${b.tool?.name ?? ''}]` : ''))
-            .join('');
-    return (
-      <div data-testid={`msg-${message.id}`} data-role={message.role}>
-        <span>{text}</span>
-        {imDeliveryReceipts?.some((r) => r.status === 'failed') ? (
-          <span data-testid={`failed-badge-${message.id}`}>delivery-failed</span>
-        ) : null}
-      </div>
-    );
-  },
-}));
+vi.mock('@/context/ImagePreviewContext', () => ({ useImagePreview: () => ({ openPreview: vi.fn() }) }));
+vi.mock('@/analytics', () => ({ track: vi.fn() }));
 
 function makeAssistantMessage(
   id: string,
@@ -136,7 +117,7 @@ describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
     );
 
     // Prefix of <NO_REPLY> while streaming -> suppressed
-    expect(screen.queryByTestId('msg-stream-1')).toBeNull();
+    expect(document.querySelector('[data-message-id="stream-1"]')).toBeNull();
 
     // Complete <NO_REPLY> while still loading -> suppressed
     store.setSnapshot(makeAssistantMessage('stream-1', '<NO_REPLY>'));
@@ -155,7 +136,7 @@ describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
         initialUserCollapsed={false}
       />,
     );
-    expect(screen.queryByTestId('msg-stream-1')).toBeNull();
+    expect(document.querySelector('[data-message-id="stream-1"]')).toBeNull();
 
     // Once real prose follows, it is no longer a sentinel -> immediately visible
     store.setSnapshot(makeAssistantMessage('stream-1', '<NO_REPLY> 是静默协议标签'));
@@ -174,6 +155,102 @@ describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
         initialUserCollapsed={false}
       />,
     );
-    expect(screen.getByTestId('msg-stream-1')).toHaveTextContent('<NO_REPLY> 是静默协议标签');
+    expect(document.querySelector('[data-message-id="stream-1"]')).toHaveTextContent('<NO_REPLY> 是静默协议标签');
+  });
+
+  function withTool(text: string) {
+    return makeAssistantMessage('tool-turn', [
+      { type: 'thinking', thinking: 'dispatch', isComplete: true },
+      { type: 'tool_use', tool: { id: 't1', name: 'Read', input: { file_path: '/tmp/report.md' }, streamIndex: 0, result: 'done' } },
+      { type: 'text', text: text.slice(0, 2), isComplete: true },
+      { type: 'text', text: text.slice(2) },
+    ]);
+  }
+
+  it('folds silent work, preserving real process rows without reply actions', () => {
+    const { container } = render(<Message message={withTool(' <NO_REPLY> ')} />);
+    expect(container).not.toHaveTextContent('NO_REPLY');
+    expect(container.querySelector('[class~="group/actions"]')).toBeNull();
+    expect(container.querySelector('[data-process-status-dot]')).toBeNull();
+    const toggle = screen.getByRole('button', { expanded: false });
+    fireEvent.click(toggle);
+    expect(container.querySelectorAll('[data-process-status-dot]')).toHaveLength(2);
+    fireEvent.click(screen.getByText('Read'));
+    expect(container).toHaveTextContent('report.md');
+    fireEvent.click(toggle);
+    expect(container.querySelector('[data-process-status-dot]')).toBeNull();
+  });
+
+  it('suppresses each streamed tool suffix and restores real discussion', () => {
+    const store = createTabStreamingStore();
+    const row = () => <StreamingMessageRow sessionId="sess" fallbackMessage={withTool('')}
+      streamingStore={store} historyCitationSources={new Map()} isLoading canRewind={false}
+      canFork={false} hasPendingExitPlanMode={false} exitPlanModeAnchorId={null}
+      exitPlanModeSlot={null} initialUserCollapsed={false} />;
+    const { container, rerender } = render(row());
+    for (const token of ['<NO_REPLY>', 'NO_REPLY']) {
+      for (let i = 1; i <= token.length; i++) {
+        store.setSnapshot(withTool(token.slice(0, i)));
+        rerender(row());
+        expect(container.querySelector('.ai-message-content')).toBeNull();
+      }
+    }
+    store.setSnapshot(withTool('NO_REPLY is a control token'));
+    rerender(row());
+    expect(container).toHaveTextContent('is a control token');
+  });
+
+  it('keeps the artifact and counts local and provider operations in one collapsed row', () => {
+    const { container } = render(<Message message={makeAssistantMessage('mixed', [
+      { type: 'server_tool_use', tool: { id: 'web', name: 'web_search', input: {}, streamIndex: 0 } },
+      { type: 'text', text: 'NO_' },
+      { type: 'tool_use', tool: { id: 'read', name: 'Read', input: {}, streamIndex: 1 } },
+      { type: 'text', text: 'REPLY' },
+    ], { attachments: [{ id: 'a', name: 'receipt.pdf', size: 12, mimeType: 'application/pdf' }] })} />);
+    expect(screen.getByRole('button', { expanded: false })).toHaveTextContent('2');
+    expect(container).toHaveTextContent('receipt.pdf');
+    expect(container).not.toHaveTextContent('REPLY');
+  });
+
+  it('keeps attachments without sentinel prose or actions', () => {
+    const { container } = render(<Message message={makeAssistantMessage('a', 'NO_REPLY', {
+      attachments: [{ id: 'a', name: 'report.pdf', size: 12, mimeType: 'application/pdf' }],
+    })} />);
+    expect(container).toHaveTextContent('report.pdf');
+    expect(container).not.toHaveTextContent('NO_REPLY');
+    expect(container.querySelector('[class~="group/actions"]')).toBeNull();
+  });
+
+  it('removes silent streaming placeholders and restores the row when a prefix diverges', () => {
+    const store = createTabStreamingStore();
+    const historyMessages = [makeAssistantMessage('old', [
+      { type: 'thinking', thinking: 'internal' }, { type: 'text', text: 'NO_REPLY' },
+    ])];
+    const { result } = renderHook(() => useChatScrollModel({
+      historyMessages, streamingMessageId: 'live', streamingStore: store,
+    }));
+    act(() => store.setSnapshot(makeAssistantMessage('live', '<N')));
+    expect(result.current.data).toHaveLength(0);
+    expect(result.current.heightEstimateSeed).toHaveLength(0);
+    act(() => store.setSnapshot(makeAssistantMessage('live', 'Normal answer')));
+    expect(result.current.data.map(row => row.id)).toEqual(['live']);
+  });
+
+  it('hides thinking-only replies and keeps user text and completed partial matches', () => {
+    const { container, rerender } = render(<Message message={makeAssistantMessage('a', [
+      { type: 'thinking', thinking: 'internal' }, { type: 'text', text: 'NO_REPLY' },
+    ])} />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<Message message={makeAssistantMessage('u', 'NO_REPLY', { role: 'user' })} />);
+    expect(container).toHaveTextContent('NO_REPLY');
+    rerender(<Message message={makeAssistantMessage('a', 'NO')} />);
+    expect(container).toHaveTextContent('NO');
+  });
+
+  it('distinguishes folded height from ordinary tool replies with the same text length', () => {
+    const folded = estimateMessageRowHeight(withTool('NO_REPLY'), 800);
+    const normal = estimateMessageRowHeight(withTool('finished'), 800);
+    expect(folded.fingerprint).not.toEqual(normal.fingerprint);
+    expect(folded.estimatedHeight).toBeLessThan(normal.estimatedHeight);
   });
 });
