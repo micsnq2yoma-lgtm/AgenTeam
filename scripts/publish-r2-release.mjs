@@ -330,7 +330,9 @@ export class R2S3Client {
     if (contentType) headers['content-type'] = contentType;
     if (cacheControl) headers['cache-control'] = cacheControl;
     if (ifNoneMatch !== undefined) headers['if-none-match'] = ifNoneMatch;
-    if (ifMatch !== undefined) headers['if-match'] = ifMatch;
+    if (ifMatch !== undefined) {
+      headers['if-match'] = assertStrongEtag(ifMatch, `PUT ${key} If-Match`);
+    }
     return this.sendSigned({
       method: 'PUT',
       key,
@@ -384,11 +386,14 @@ export class R2S3Client {
       ifMatch,
     } = {},
   ) {
+    const strongIfMatch = ifMatch !== undefined
+      ? assertStrongEtag(ifMatch, `multipart upload ${key} If-Match`)
+      : undefined;
     const initHeaders = { ...extraHeaders };
     if (contentType) initHeaders['content-type'] = contentType;
     if (cacheControl) initHeaders['cache-control'] = cacheControl;
     if (ifNoneMatch !== undefined) initHeaders['if-none-match'] = ifNoneMatch;
-    if (ifMatch !== undefined) initHeaders['if-match'] = ifMatch;
+    if (strongIfMatch !== undefined) initHeaders['if-match'] = strongIfMatch;
 
     const initRes = await this.sendSigned({
       method: 'POST',
@@ -464,7 +469,7 @@ export class R2S3Client {
 
       const completeHeaders = { 'content-type': 'application/xml' };
       if (ifNoneMatch !== undefined) completeHeaders['if-none-match'] = ifNoneMatch;
-      if (ifMatch !== undefined) completeHeaders['if-match'] = ifMatch;
+      if (strongIfMatch !== undefined) completeHeaders['if-match'] = strongIfMatch;
       await this.sendSigned({
         method: 'POST',
         key,
@@ -491,6 +496,9 @@ export class R2S3Client {
     const res = await this.sendSigned({
       method: 'GET',
       key,
+      // Disable transparent gzip/br compression on JSON objects so Cloudflare R2
+      // preserves a strong ETag instead of downgrading it to a Weak ETag (W/"...").
+      headers: { 'accept-encoding': 'identity' },
       acceptStatuses: acceptNotFound ? [404] : [],
     });
     if (res.status === 404) return null;
@@ -877,6 +885,59 @@ export function assertMonotonicVersion(candidateVersion, currentVersion) {
   }
 }
 
+const STRONG_ETAG_RE = /^"[^"\r\n]+"$/;
+
+export function isWeakEtag(etag) {
+  return typeof etag === 'string' && /^W\//i.test(etag.trim());
+}
+
+export function assertStrongEtag(etag, context = 'If-Match') {
+  if (typeof etag !== 'string' || !etag.trim()) {
+    throw new Error(`Missing strong ETag for ${context}; refusing conditional write`);
+  }
+  const trimmed = etag.trim();
+  if (isWeakEtag(trimmed)) {
+    throw new Error(
+      `Weak ETag (${trimmed}) cannot be used for ${context}; RFC 9110 If-Match requires a strong entity-tag`,
+    );
+  }
+  if (!STRONG_ETAG_RE.test(trimmed)) {
+    throw new Error(
+      `Invalid strong ETag (${trimmed}) for ${context}; expected a quoted strong entity-tag ("...")`,
+    );
+  }
+  return trimmed;
+}
+
+export async function resolveStrongEtagForConditionalWrite(client, key, candidateEtag) {
+  const trimmed = typeof candidateEtag === 'string' ? candidateEtag.trim() : '';
+  if (trimmed && !isWeakEtag(trimmed)) {
+    return assertStrongEtag(trimmed, `conditional write for ${key}`);
+  }
+  if (client && typeof client.headObject === 'function') {
+    const head = await client.headObject(key);
+    if (!head) {
+      throw new Error(`Object ${key} disappeared during HEAD strong-ETag fallback; refusing conditional write`);
+    }
+    const headTrimmed = typeof head.etag === 'string' ? head.etag.trim() : '';
+    if (isWeakEtag(headTrimmed)) {
+      throw new Error(
+        `Weak ETag (${headTrimmed}) returned by both GET and HEAD for ${key}; refusing conditional write`,
+      );
+    }
+    if (!headTrimmed) {
+      throw new Error(
+        `Missing strong ETag for ${key} after HEAD fallback; refusing unconditional manifest update`,
+      );
+    }
+    return assertStrongEtag(headTrimmed, `HEAD strong-ETag fallback for ${key}`);
+  }
+  if (isWeakEtag(trimmed)) {
+    return assertStrongEtag(trimmed, `conditional write for ${key}`);
+  }
+  throw new Error(`Missing ETag for ${key}; refusing unconditional manifest update`);
+}
+
 export async function putConditionalBuffer({
   client,
   key,
@@ -886,18 +947,21 @@ export async function putConditionalBuffer({
   ifNoneMatch,
   ifMatch,
 }) {
+  const validatedIfMatch = ifMatch !== undefined
+    ? assertStrongEtag(ifMatch, `conditional PUT ${key} If-Match`)
+    : undefined;
   try {
     const result = await client.putObjectBuffer(key, buffer, {
       contentType,
       cacheControl,
       ...(ifNoneMatch !== undefined ? { ifNoneMatch } : {}),
-      ...(ifMatch !== undefined ? { ifMatch } : {}),
+      ...(validatedIfMatch !== undefined ? { ifMatch: validatedIfMatch } : {}),
     });
     return result ?? { key, bytes: buffer.length };
   } catch (err) {
     if (err?.status === 412) {
-      const condition = ifMatch !== undefined
-        ? `If-Match: ${ifMatch}`
+      const condition = validatedIfMatch !== undefined
+        ? `If-Match: ${validatedIfMatch}`
         : 'If-None-Match: *';
       const wrapped = new Error(
         `Conditional write conflict (HTTP 412) for ${key} (${condition})`,
@@ -1231,10 +1295,7 @@ export async function publishReleaseToR2(directory, options = {}) {
       throw new Error(`Invalid current production manifest version in ${manifestKey}`);
     }
     assertMonotonicVersion(version, currentManifest.version);
-    if (typeof current.etag !== 'string' || !current.etag.trim()) {
-      throw new Error(`Missing ETag for ${manifestKey}; refusing unconditional manifest update`);
-    }
-    prevEtag = current.etag;
+    prevEtag = await resolveStrongEtagForConditionalWrite(client, manifestKey, current.etag);
   }
 
   const versionPrefix = `releases/v${version}`;
@@ -1484,10 +1545,7 @@ export async function publishMacosReleaseToR2(directory, options = {}) {
       throw new Error(`Invalid current production manifest version in ${manifestKey}`);
     }
     assertMonotonicVersion(version, currentManifest.version);
-    if (typeof current.etag !== 'string' || !current.etag.trim()) {
-      throw new Error(`Missing ETag for ${manifestKey}; refusing unconditional manifest update`);
-    }
-    prevEtag = current.etag;
+    prevEtag = await resolveStrongEtagForConditionalWrite(client, manifestKey, current.etag);
   }
 
   const versionPrefix = `releases/v${version}`;
