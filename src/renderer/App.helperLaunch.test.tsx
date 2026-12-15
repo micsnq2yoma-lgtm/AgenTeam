@@ -12,7 +12,7 @@ import { useTabStateOptional } from '@/context/TabContext';
 
 const tauriCoreMocks = vi.hoisted(() => ({
   invoke: vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(
-    async () => undefined,
+    async (command) => (command === 'cmd_all_agents_status' ? {} : undefined),
   ),
 }));
 
@@ -250,10 +250,13 @@ vi.mock('@/api/SseConnection', () => ({
 
 vi.mock('@/api/apiFetch', () => ({
   apiGetJson: vi.fn(async () => ({ success: true })),
+  apiPostJson: vi.fn(async () => ({ success: true, items: [] })),
 }));
 
 vi.mock('@/api/cronTaskClient', () => ({
   getAllCronTasks: vi.fn(async () => []),
+  getBackgroundSessions: vi.fn(async () => []),
+  getUnmigratedLegacyCronTasks: vi.fn(async () => []),
   getTabCronTask: vi.fn(async () => null),
   updateCronTaskTab: vi.fn(async () => undefined),
 }));
@@ -513,8 +516,23 @@ vi.mock('@/utils/tauriListen', () => ({
   }),
 }));
 
+vi.mock('@/hooks/taskCenterStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/taskCenterStore')>();
+  return {
+    ...actual,
+    ensureWorkspaceSessions: vi.fn(),
+    markBackgroundSessionCompleted: vi.fn(),
+    refresh: vi.fn(async () => undefined),
+    registerPassiveWorkspaceSessionDemand: vi.fn(() => () => undefined),
+    setSidebarWorkspaceSessionDemand: vi.fn(),
+    subscribe: vi.fn(() => () => undefined),
+    subscribePassive: vi.fn(() => () => undefined),
+  };
+});
+
 vi.mock('@/config/configService', () => ({
   ensureSelfAwarenessWorkspace: vi.fn(async () => mocks.selfAwarenessProject),
+  loadAppConfig: vi.fn(async () => ({ agents: [] })),
   resolveBuiltinSelection: mocks.resolveBuiltinSelection,
   pairBuiltinSelection: vi.fn((_provider, model) => ({ providerId: mocks.provider.id, model })),
   isProviderAvailable: vi.fn(() => true),
@@ -552,7 +570,9 @@ describe('App helper launch', () => {
     mocks.tauriEnvironment = false;
     mocks.isTauriRuntime = false;
     mocks.listeners.clear();
-    tauriCoreMocks.invoke.mockImplementation(async () => undefined);
+    tauriCoreMocks.invoke.mockImplementation(
+      async (command) => (command === 'cmd_all_agents_status' ? {} : undefined),
+    );
     mocks.sessionSidecarFetch.mockReset();
     mocks.agent.runtime = 'builtin';
     mocks.agent.providerId = undefined;

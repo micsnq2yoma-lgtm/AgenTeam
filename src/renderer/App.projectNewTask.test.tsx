@@ -139,10 +139,13 @@ vi.mock('@/api/tauriClient', () => ({
 
 vi.mock('@/api/apiFetch', () => ({
   apiGetJson: vi.fn(async () => ({ success: true })),
+  apiPostJson: vi.fn(async () => ({ success: true, items: [] })),
 }));
 
 vi.mock('@/api/cronTaskClient', () => ({
   getAllCronTasks: vi.fn(async () => []),
+  getBackgroundSessions: vi.fn(async () => []),
+  getUnmigratedLegacyCronTasks: vi.fn(async () => []),
   getTabCronTask: vi.fn(async () => null),
   updateCronTaskTab: vi.fn(async () => undefined),
   createCronTask: vi.fn(),
@@ -293,6 +296,7 @@ vi.mock('@/config/configService', () => ({
   getEnabledMcpServerIds: vi.fn(async () => []),
   isImageUnderstandingSelectionAvailable: vi.fn(() => false),
   isProviderAvailable: vi.fn(() => true),
+  loadAppConfig: vi.fn(async () => ({ agents: [mocks.agentA, mocks.agentB] })),
   loadConfig: vi.fn(async () => ({
     defaultWorkspacePath: mocks.projectA.path,
     defaultPermissionMode: 'auto',
@@ -474,13 +478,19 @@ vi.mock('@/features/agent-network/store', () => ({
   useAgentNetworkDirectoryVersion: () => 0,
 }));
 
-vi.mock('@/hooks/taskCenterStore', () => ({
-  ensureWorkspaceSessions: vi.fn(),
-  getTaskCenterSnapshot: () => ({ sessions: [], tasks: [] }),
-  markBackgroundSessionCompleted: vi.fn(),
-  refreshTaskCenterData: vi.fn(async () => undefined),
-  useTaskCenterNotificationCounts: () => new Map(),
-}));
+vi.mock('@/hooks/taskCenterStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/taskCenterStore')>();
+  return {
+    ...actual,
+    ensureWorkspaceSessions: vi.fn(),
+    markBackgroundSessionCompleted: vi.fn(),
+    refresh: vi.fn(async () => undefined),
+    registerPassiveWorkspaceSessionDemand: vi.fn(() => () => undefined),
+    setSidebarWorkspaceSessionDemand: vi.fn(),
+    subscribe: vi.fn(() => () => undefined),
+    subscribePassive: vi.fn(() => () => undefined),
+  };
+});
 
 vi.mock('@/utils/frontendLogger', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/utils/frontendLogger')>();
