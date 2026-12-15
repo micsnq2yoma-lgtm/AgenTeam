@@ -81,6 +81,12 @@ describe('MeetingMessageList group-chat bubbles & avatars', () => {
       sourceSessionId: 's1',
       isEunuch: false,
     });
+
+    // Both default assistant (eunuch) and agent-reply bubbles render Markdown with compact density
+    const assistantReply = screen.getByTestId('meeting-assistant-reply');
+    const agentReply = screen.getByTestId('meeting-agent-reply');
+    expect(assistantReply.querySelector('.markdown-content.markdown-content--compact')).toBeTruthy();
+    expect(agentReply.querySelector('.markdown-content.markdown-content--compact')).toBeTruthy();
   });
 
   it('inserts centered time dividers on first message, >= 5 min gap, and cross-day boundaries', () => {

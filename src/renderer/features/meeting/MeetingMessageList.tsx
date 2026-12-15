@@ -663,7 +663,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                     className={`meeting-bubble-left ${isGrouped ? '' : 'has-tail'} max-w-full border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)]`}
                   >
                     <div className="min-w-0">
-                      <Markdown>{cleanContent}</Markdown>
+                      <Markdown compact>{cleanContent}</Markdown>
                     </div>
                   </div>
 
