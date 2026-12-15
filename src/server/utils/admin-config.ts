@@ -2258,8 +2258,12 @@ export function resolveWorkspaceConfig(
     const rawPermissionMode = sessionMeta
       ? sessionMeta.permissionMode
       : ((usesManagedCodexExecution ? agentProductPermissionMode : undefined) ??
-        (isLegacyDirtyRuntimeAutoUnderFullAgency(agent)
-          ? resolveInheritedAgentPermissionMode(agent, resolvedRuntime)
+        (isLegacyDirtyRuntimeAutoUnderFullAgency(agent, {
+          defaultPermissionMode: config.defaultPermissionMode,
+        })
+          ? resolveInheritedAgentPermissionMode(agent, resolvedRuntime, {
+              defaultPermissionMode: config.defaultPermissionMode,
+            })
           : agentRuntimeConfig?.permissionMode));
     const coercedPermissionMode = usesManagedCodexExecution
       ? projectManagedCodexPermissionToRuntime(rawPermissionMode)

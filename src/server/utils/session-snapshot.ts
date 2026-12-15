@@ -323,7 +323,16 @@ export function snapshotForOwnedSession(
             ?? (options?.permissionPolicy
               ? getDefaultNewSessionPermissionMode(runtime, options.permissionPolicy.defaultPermissionMode)
               : undefined)))
-      : (resolveInheritedAgentPermissionMode(snapshotAgent, 'builtin')
+      : (resolveInheritedAgentPermissionMode(
+          snapshotAgent,
+          'builtin',
+          options?.permissionPolicy
+            ? {
+                defaultPermissionMode: options.permissionPolicy.defaultPermissionMode,
+                fallbackToDefault: false,
+              }
+            : undefined,
+        )
         ?? (options?.permissionPolicy
           ? (projectPermissionModeForRuntime(options.permissionPolicy.projectPermissionMode, 'builtin')
             ?? getDefaultNewSessionPermissionMode('builtin', options.permissionPolicy.defaultPermissionMode))

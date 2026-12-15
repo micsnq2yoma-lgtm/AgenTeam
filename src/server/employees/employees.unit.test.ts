@@ -46,7 +46,11 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-function makeRegistry(workspacePath: string, agentOverrides: Partial<AgentConfig> = {}) {
+function makeRegistry(
+  workspacePath: string,
+  agentOverrides: Partial<AgentConfig> = {},
+  configOverrides: Record<string, unknown> = {},
+) {
   const identity = {
     agentId: 'team-alpha',
     workspacePath,
@@ -73,7 +77,7 @@ function makeRegistry(workspacePath: string, agentOverrides: Partial<AgentConfig
     agentProjections: [identity],
     diagnostics: [],
     projects: [identity.project],
-    config: { providers: [] },
+    config: { providers: [], ...configOverrides },
   } as unknown as Awaited<ReturnType<typeof import('../utils/agent-workspace-identity').resolvePersistedAgentWorkspaceRegistry>>;
 }
 
@@ -947,5 +951,119 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
 
     // Original file on disk must remain untouched (no wipe to empty roster).
     expect(readFileSync(filePath, 'utf8')).toBe(corruptRaw);
+  });
+
+  it('inherits global config.defaultPermissionMode=fullAgency on employee/hire when agent.permissionMode is unset and runtimeConfig.permissionMode has legacy "auto" (all 4 runtimes + explicit precedence)', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-global-default-perm-'));
+    const workspacePath = await mkdtemp(join(tmpdir(), 'agenteam-emp-global-default-perm-ws-'));
+    tempDirs.push(homeDir, workspacePath);
+
+    // 1) Core repro + 4 runtimes: antigravity team with unset agent.permissionMode
+    //    and legacy runtimeConfig.permissionMode='auto', under global defaultPermissionMode='fullAgency'
+    const savedMetas: Array<{ id: string; permissionMode?: string }> = [];
+    const dirtyAutoRegistry = makeRegistry(
+      workspacePath,
+      {
+        runtime: 'antigravity',
+        permissionMode: undefined,
+        runtimeConfig: {
+          model: 'gemini-4-neon-medium',
+          permissionMode: 'auto',
+        },
+      },
+      { defaultPermissionMode: 'fullAgency' },
+    );
+    const deps = {
+      homeDir,
+      callerSessionId: 'caller-leader',
+      sourceKind: 'internal-session' as const,
+      resolveRegistry: vi.fn(async () => dirtyAutoRegistry),
+      saveMetadata: vi.fn(async (meta: { id: string; permissionMode?: string }) => {
+        savedMetas.push(meta);
+      }),
+    };
+
+    const cases = [
+      {
+        name: 'DeepSeek-Builtin',
+        runtime: 'builtin' as const,
+        extra: { providerId: 'deepseek', model: 'deepseek-flash' },
+        expected: 'fullAgency',
+      },
+      {
+        name: 'Agy-Worker',
+        runtime: 'antigravity' as const,
+        extra: { model: 'gemini-4-neon-medium' },
+        expected: 'dangerously-skip-permissions',
+      },
+      {
+        name: 'Claude-Worker',
+        runtime: 'claude-code' as const,
+        extra: { model: 'claude-sonnet-4-5' },
+        expected: 'bypassPermissions',
+      },
+      {
+        name: 'Codex-Worker',
+        runtime: 'codex' as const,
+        extra: { model: 'gpt-5.3-codex' },
+        expected: 'no-restrictions',
+      },
+    ];
+
+    for (const item of cases) {
+      const res = await handleEmployeeHire(
+        {
+          teamId: 'team-alpha',
+          name: item.name,
+          runtime: item.runtime,
+          ...item.extra,
+        },
+        deps,
+      );
+      expect(res.success).toBe(true);
+      expect(res.employee?.permissionMode).toBe(item.expected);
+      const savedMeta = savedMetas.find((m) => m.id === res.employee?.activeSessionId);
+      expect(savedMeta?.permissionMode).toBe(item.expected);
+    }
+
+    // 2) Explicit team agent.permissionMode='plan' still takes precedence over global fullAgency
+    const planRegistry = makeRegistry(
+      workspacePath,
+      {
+        runtime: 'antigravity',
+        permissionMode: 'plan',
+        runtimeConfig: { model: 'gemini-4-neon-medium', permissionMode: 'auto' },
+      },
+      { defaultPermissionMode: 'fullAgency' },
+    );
+    const planRes = await handleEmployeeHire(
+      {
+        teamId: 'team-alpha',
+        name: 'Plan-Inherited',
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        model: 'deepseek-flash',
+      },
+      { ...deps, resolveRegistry: vi.fn(async () => planRegistry) },
+    );
+    expect(planRes.success).toBe(true);
+    expect(planRes.employee?.permissionMode).toBe('plan');
+    expect(savedMetas.find((m) => m.id === planRes.employee?.activeSessionId)?.permissionMode).toBe('plan');
+
+    // 3) Explicit caller --permission-mode always has highest precedence
+    const explicitRes = await handleEmployeeHire(
+      {
+        teamId: 'team-alpha',
+        name: 'Explicit-Plan',
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        model: 'deepseek-flash',
+        permissionMode: 'plan',
+      },
+      deps,
+    );
+    expect(explicitRes.success).toBe(true);
+    expect(explicitRes.employee?.permissionMode).toBe('plan');
+    expect(savedMetas.find((m) => m.id === explicitRes.employee?.activeSessionId)?.permissionMode).toBe('plan');
   });
 });
