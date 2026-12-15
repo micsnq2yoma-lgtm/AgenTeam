@@ -175,29 +175,39 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       }
     }, [draftKey, selectedMentions, text]);
 
+    const findPopoverBoundary = useCallback((root: HTMLElement): Element | null => {
+      // Bound popovers by the MeetingView header bottom (falling back to the view top),
+      // so an expanded stage never collapses popover headroom to zero; popovers can float
+      // upward over the stage while staying below the header.
+      const meetingView = root.closest('[data-testid="meeting-view"]');
+      if (meetingView) {
+        return meetingView.querySelector('header') ?? meetingView;
+      }
+      let ancestor: Element | null = root.parentElement;
+      while (ancestor) {
+        const overflowY = window.getComputedStyle(ancestor).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'hidden' || overflowY === 'clip') {
+          return ancestor;
+        }
+        ancestor = ancestor.parentElement;
+      }
+      return null;
+    }, []);
+
     const syncPopoverAvailableHeight = useCallback(() => {
       const root = wrapperRef.current;
       const inner = innerRef.current;
       if (!root || !inner) return;
-      // Bound popovers by the meeting split viewport, not the full window: header
-      // and stage above the split must never be covered or clip the popover top.
-      let boundary: Element | null = root.closest('[data-testid="meeting-split"]');
-      if (!boundary) {
-        let ancestor = root.parentElement;
-        while (ancestor) {
-          const overflowY = window.getComputedStyle(ancestor).overflowY;
-          if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'hidden' || overflowY === 'clip') {
-            boundary = ancestor;
-            break;
-          }
-          ancestor = ancestor.parentElement;
-        }
-      }
-      const boundaryTop = Math.max(0, boundary?.getBoundingClientRect().top ?? 0);
+      const boundary = findPopoverBoundary(root);
+      const boundaryRect = boundary?.getBoundingClientRect();
+      const boundaryTop = Math.max(
+        0,
+        boundary?.tagName === 'HEADER' ? (boundaryRect?.bottom ?? 0) : (boundaryRect?.top ?? 0),
+      );
       const composerTop = inner.getBoundingClientRect().top;
       const available = resolveMeetingPickerMaxHeightPx(composerTop, boundaryTop);
       root.style.setProperty('--meeting-picker-max-height', `${available}px`);
-    }, []);
+    }, [findPopoverBoundary]);
 
     // Measure the actual floating composer height (multiline input, chips, quote bar)
     // so the message list can reserve exactly enough bottom scroll clearance.
@@ -230,14 +240,21 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       if (typeof ResizeObserver !== 'undefined') {
         observer = new ResizeObserver(syncPopoverAvailableHeight);
         observer.observe(root);
-        const boundary = root.closest('[data-testid="meeting-split"]');
-        if (boundary) observer.observe(boundary);
+        const meetingView = root.closest('[data-testid="meeting-view"]');
+        if (meetingView) {
+          observer.observe(meetingView);
+          const header = meetingView.querySelector('header');
+          if (header) observer.observe(header);
+        } else {
+          const boundary = findPopoverBoundary(root);
+          if (boundary) observer.observe(boundary);
+        }
       }
       return () => {
         window.removeEventListener('resize', syncPopoverAvailableHeight);
         observer?.disconnect();
       };
-    }, [modelMenuOpen, pickerOpen, syncPopoverAvailableHeight]);
+    }, [findPopoverBoundary, modelMenuOpen, pickerOpen, syncPopoverAvailableHeight]);
 
     // Close popovers on outside click
     useEffect(() => {

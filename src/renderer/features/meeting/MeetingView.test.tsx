@@ -862,7 +862,7 @@ describe('MeetingView', () => {
     }
   });
 
-  it('clamps popover max-height to the measured space between composer anchor and meeting viewport top', () => {
+  it('clamps popover max-height to the space between composer anchor and meeting header bottom', () => {
     render(
       <MeetingView
         messages={[]}
@@ -872,36 +872,63 @@ describe('MeetingView', () => {
         onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
       />,
     );
-    const split = screen.getByTestId('meeting-split');
+    const view = screen.getByTestId('meeting-view');
+    const header = view.querySelector('header');
+    expect(header).toBeTruthy();
     const inner = screen.getByTestId('meeting-composer-inner');
     const overlay = screen.getByTestId('meeting-composer-overlay');
-    let splitTop = 100;
+    let headerBottom = 100;
     let innerTop = 340;
-    vi.spyOn(split, 'getBoundingClientRect').mockImplementation(() => ({ top: splitTop } as DOMRect));
+    vi.spyOn(header as HTMLElement, 'getBoundingClientRect').mockImplementation(
+      () => ({ top: 48, bottom: headerBottom } as DOMRect),
+    );
+    vi.spyOn(view, 'getBoundingClientRect').mockImplementation(() => ({ top: 48 } as DOMRect));
     vi.spyOn(inner, 'getBoundingClientRect').mockImplementation(() => ({ top: innerTop } as DOMRect));
 
     fireEvent.click(screen.getByTestId('meeting-mention-button'));
     expect(screen.getByTestId('meeting-mention-picker')).toBeTruthy();
     expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('220px');
 
-    splitTop = 260;
+    headerBottom = 260;
     fireEvent(window, new Event('resize'));
     expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('60px');
 
     fireEvent.click(screen.getByTestId('meeting-mention-button'));
-    splitTop = 120;
+    headerBottom = 120;
     innerTop = 400;
     fireEvent.click(screen.getByTestId('eunuch-model-button'));
     expect(screen.getByTestId('eunuch-model-menu')).toBeTruthy();
     expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('260px');
 
-    splitTop = 300;
+    headerBottom = 300;
     fireEvent(window, new Event('resize'));
     expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('80px');
 
-    splitTop = 400;
+    headerBottom = 400;
     fireEvent(window, new Event('resize'));
     expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('0px');
+  });
+
+  it('falls back to the MeetingView top when the header is absent', () => {
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        modelOptions={MODEL_OPTIONS}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+    const view = screen.getByTestId('meeting-view');
+    const inner = screen.getByTestId('meeting-composer-inner');
+    const overlay = screen.getByTestId('meeting-composer-overlay');
+    vi.spyOn(view, 'querySelector').mockReturnValue(null);
+    vi.spyOn(view, 'getBoundingClientRect').mockImplementation(() => ({ top: 120 } as DOMRect));
+    vi.spyOn(inner, 'getBoundingClientRect').mockImplementation(() => ({ top: 340 } as DOMRect));
+
+    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    expect(screen.getByTestId('meeting-mention-picker')).toBeTruthy();
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('200px');
   });
 
   it('keeps the last message pinned to the bottom as composer height grows only while stuck to bottom', () => {
