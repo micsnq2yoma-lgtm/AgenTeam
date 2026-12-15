@@ -317,8 +317,19 @@ export function snapshotForOwnedSession(
       ? coerceReasoningEffortSettingForRuntime(snapshotAgent.runtimeConfig?.reasoningEffort, runtime)
       : snapshotAgent.reasoningEffort,
     permissionMode: isExternal
-      ? (isLegacyDirtyRuntimeAutoUnderFullAgency(agent)
-          ? resolveInheritedAgentPermissionMode(agent, runtime)
+      ? (isLegacyDirtyRuntimeAutoUnderFullAgency(
+          agent,
+          options?.permissionPolicy
+            ? { defaultPermissionMode: options.permissionPolicy.defaultPermissionMode }
+            : undefined,
+        )
+          ? resolveInheritedAgentPermissionMode(
+              agent,
+              runtime,
+              options?.permissionPolicy
+                ? { defaultPermissionMode: options.permissionPolicy.defaultPermissionMode }
+                : undefined,
+            )
           : (projectPermissionModeForRuntime(snapshotAgent.runtimeConfig?.permissionMode, runtime)
             ?? (options?.permissionPolicy
               ? getDefaultNewSessionPermissionMode(runtime, options.permissionPolicy.defaultPermissionMode)

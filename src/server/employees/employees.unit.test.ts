@@ -1028,6 +1028,7 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     }
 
     // 2) Explicit team agent.permissionMode='plan' still takes precedence over global fullAgency
+    //    and stale runtimeConfig.permissionMode='auto' on both cross-runtime (builtin) and same-runtime (antigravity / claude-code)
     const planRegistry = makeRegistry(
       workspacePath,
       {
@@ -1051,6 +1052,85 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     const planEmp = planRes.employee as { activeSessionId: string; permissionMode?: string };
     expect(planEmp.permissionMode).toBe('plan');
     expect(savedMetas.find((m) => m.id === planEmp.activeSessionId)?.permissionMode).toBe('plan');
+
+    const sameRuntimeAgyPlanRes = await handleEmployeeHire(
+      {
+        teamId: 'team-alpha',
+        name: 'Plan-SameRuntime-Agy',
+        runtime: 'antigravity',
+        model: 'gemini-4-neon-medium',
+      },
+      { ...deps, resolveRegistry: vi.fn(async () => planRegistry) },
+    );
+    expect(sameRuntimeAgyPlanRes.success).toBe(true);
+    const sameRuntimeAgyPlanEmp = sameRuntimeAgyPlanRes.employee as { activeSessionId: string; permissionMode?: string };
+    expect(sameRuntimeAgyPlanEmp.permissionMode).toBe('plan');
+    expect(savedMetas.find((m) => m.id === sameRuntimeAgyPlanEmp.activeSessionId)?.permissionMode).toBe('plan');
+
+    const claudePlanRegistry = makeRegistry(
+      workspacePath,
+      {
+        runtime: 'claude-code',
+        permissionMode: 'plan',
+        runtimeConfig: { model: 'claude-sonnet-4-5', permissionMode: 'auto' },
+      },
+      { defaultPermissionMode: 'fullAgency' },
+    );
+    const sameRuntimeClaudePlanRes = await handleEmployeeHire(
+      {
+        teamId: 'team-alpha',
+        name: 'Plan-SameRuntime-Claude',
+        runtime: 'claude-code',
+        model: 'claude-sonnet-4-5',
+      },
+      { ...deps, resolveRegistry: vi.fn(async () => claudePlanRegistry) },
+    );
+    expect(sameRuntimeClaudePlanRes.success).toBe(true);
+    const sameRuntimeClaudePlanEmp = sameRuntimeClaudePlanRes.employee as { activeSessionId: string; permissionMode?: string };
+    expect(sameRuntimeClaudePlanEmp.permissionMode).toBe('plan');
+    expect(savedMetas.find((m) => m.id === sameRuntimeClaudePlanEmp.activeSessionId)?.permissionMode).toBe('plan');
+
+    // 2b) resolveSessionConfig inherits global defaultPermissionMode on legacy snapshotless sessions
+    const legacyResolvedAgy = resolveSessionConfig(
+      null,
+      {
+        id: 'team-alpha',
+        name: 'Alpha Team',
+        workspacePath,
+        enabled: false,
+        runtime: 'antigravity',
+        permissionMode: undefined,
+        runtimeConfig: { model: 'gemini-4-neon-medium', permissionMode: 'auto' },
+      } as unknown as AgentConfig,
+      undefined,
+      'owned',
+      { defaultPermissionMode: 'fullAgency' },
+    );
+    expect(legacyResolvedAgy.permissionMode).toBe('dangerously-skip-permissions');
+
+    const legacyResolvedBuiltin = resolveSessionConfig(
+      {
+        id: 'legacy-builtin-sess',
+        agentDir: workspacePath,
+        title: 'Legacy Builtin',
+        createdAt: '2026-12-15T00:00:00.000Z',
+        lastActiveAt: '2026-12-15T00:00:00.000Z',
+        runtime: 'builtin',
+      },
+      {
+        id: 'team-alpha',
+        name: 'Alpha Team',
+        workspacePath,
+        enabled: false,
+        runtime: 'antigravity',
+        permissionMode: undefined,
+        runtimeConfig: { model: 'gemini-4-neon-medium', permissionMode: 'auto' },
+      } as unknown as AgentConfig,
+      undefined,
+      'owned',
+      { defaultPermissionMode: 'fullAgency' },
+    );
+    expect(legacyResolvedBuiltin.permissionMode).toBe('fullAgency');
 
     // 3) Explicit caller --permission-mode always has highest precedence
     const explicitRes = await handleEmployeeHire(

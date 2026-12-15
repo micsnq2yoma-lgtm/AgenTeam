@@ -248,8 +248,18 @@ export function resolveInheritedAgentPermissionMode(
   }
 
   // External target runtime:
-  // 1) Guard against legacy dirty `'auto'` left in `runtimeConfig.permissionMode`
-  //    when the team's canonical `agent.permissionMode` is `'fullAgency'` or unset
+  // 1) Explicit team-level `agent.permissionMode` takes precedence over any
+  //    per-runtime or legacy dirty `runtimeConfig.permissionMode` (e.g. stale `'auto'`).
+  if (rawAgentPerm) {
+    const mappedFromAgent = translatePermissionModeBetweenRuntimes(
+      rawAgentPerm,
+      'builtin',
+      targetRuntime,
+    );
+    if (mappedFromAgent) return mappedFromAgent;
+  }
+
+  // 2) Fall back to `runtimeConfig.permissionMode` unless it is a legacy dirty `'auto'`
   //    under a global `'fullAgency'` default.
   if (
     rawRuntimePerm &&
@@ -258,15 +268,6 @@ export function resolveInheritedAgentPermissionMode(
     isRuntimePermissionMode(rawRuntimePerm, targetRuntime)
   ) {
     return rawRuntimePerm;
-  }
-
-  if (rawAgentPerm) {
-    const mappedFromAgent = translatePermissionModeBetweenRuntimes(
-      rawAgentPerm,
-      'builtin',
-      targetRuntime,
-    );
-    if (mappedFromAgent) return mappedFromAgent;
   }
 
   if (

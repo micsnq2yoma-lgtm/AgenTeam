@@ -134,8 +134,20 @@ describe('isLegacyDirtyRuntimeAutoUnderFullAgency & resolveInheritedAgentPermiss
       resolveInheritedAgentPermissionMode(explicitPlanAgent, 'builtin', { defaultPermissionMode: 'fullAgency' }),
     ).toBe('plan');
     expect(
+      resolveInheritedAgentPermissionMode(explicitPlanAgent, 'antigravity', { defaultPermissionMode: 'fullAgency' }),
+    ).toBe('plan');
+    expect(
       resolveInheritedAgentPermissionMode(explicitPlanAgent, 'codex', { defaultPermissionMode: 'fullAgency' }),
     ).toBe('suggest');
+
+    const explicitClaudePlanAgent = {
+      runtime: 'claude-code' as const,
+      permissionMode: 'plan',
+      runtimeConfig: { model: 'claude-sonnet-4-5', permissionMode: 'auto' },
+    };
+    expect(
+      resolveInheritedAgentPermissionMode(explicitClaudePlanAgent, 'claude-code', { defaultPermissionMode: 'fullAgency' }),
+    ).toBe('plan');
 
     const explicitRuntimePlanAgent = {
       runtime: 'antigravity' as const,

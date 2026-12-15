@@ -652,7 +652,8 @@ export function createBuiltinSessionEngine(): SessionEngine {
 
       const operation = request.operation;
       try {
-        const managedCodexReady = isManagedCodexProviderReady(loadConfig());
+        const adminConfig = loadConfig();
+        const managedCodexReady = isManagedCodexProviderReady(adminConfig);
         const metadata = getSessionMetadata(request.sessionId);
         const agent = findProjectAgentByWorkspacePath(request.workspacePath) as AgentConfig | undefined;
         let model = operation.model;
@@ -670,6 +671,7 @@ export function createBuiltinSessionEngine(): SessionEngine {
         } else if (metadata) {
           const resolved = resolveSessionConfig(metadata, agent, undefined, 'owned', {
             managedCodexProviderReady: managedCodexReady,
+            defaultPermissionMode: adminConfig.defaultPermissionMode,
           });
           model = resolved.model;
           if (isConcreteProviderRoute(resolved.providerRoute)) {
