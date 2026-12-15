@@ -723,10 +723,18 @@ describe('GlobalSidebar rail flyout', () => {
     expect(meetingBtn).toHaveAttribute('aria-current', 'page');
 
     const cardsGrid = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-nav-cards]')!;
-    expect(cardsGrid).toHaveClass('grid-cols-2');
+    expect(cardsGrid).toHaveClass('grid-cols-3');
 
     const tasksCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) });
     expect(tasksCard).toHaveClass('global-sidebar-nav-card');
+    expect(tasksCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.tasks')));
+    expect(tasksCard.querySelector('.global-sidebar-nav-adaptive-icon')).not.toBeNull();
+    expect(tasksCard.querySelector('.global-sidebar-nav-label-short')?.textContent).toBe(
+      String(i18n.t('app:globalSidebar.tasksShort')),
+    );
+    expect(tasksCard.querySelector('.global-sidebar-nav-label-full')?.textContent).toBe(
+      String(i18n.t('app:globalSidebar.tasks')),
+    );
     fireEvent.click(tasksCard);
     expect(onOpenTaskCenter).toHaveBeenCalledTimes(1);
 
@@ -736,14 +744,30 @@ describe('GlobalSidebar rail flyout', () => {
 
     const knowledgeCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) });
     expect(knowledgeCard).toHaveClass('global-sidebar-nav-card');
+    expect(knowledgeCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.knowledge')));
+    expect(knowledgeCard.querySelector('.global-sidebar-nav-adaptive-icon')).not.toBeNull();
+    expect(knowledgeCard.querySelector('.global-sidebar-nav-label-short')?.textContent).toBe(
+      String(i18n.t('app:globalSidebar.knowledgeShort')),
+    );
+    expect(knowledgeCard.querySelector('.global-sidebar-nav-label-full')?.textContent).toBe(
+      String(i18n.t('app:globalSidebar.knowledge')),
+    );
     fireEvent.click(knowledgeCard);
     expect(onOpenKnowledge).toHaveBeenCalledTimes(1);
 
-    // Row 3: Morandi warm-clay Project Management card + dynamic alert badge.
-    const pmCard = within(primaryNav).getByRole('button', {
+    // 3rd cell in Row 2: Morandi warm-clay Project Management card + dynamic alert badge.
+    const pmCard = within(cardsGrid).getByRole('button', {
       name: String(i18n.t('app:globalSidebar.projectManagement')),
     });
     expect(pmCard).toHaveClass('global-sidebar-pm-card');
+    expect(pmCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.projectManagement')));
+    expect(pmCard.querySelector('.global-sidebar-nav-adaptive-icon')).not.toBeNull();
+    expect(pmCard.querySelector('.global-sidebar-nav-label-short')?.textContent).toBe(
+      String(i18n.t('app:globalSidebar.projectManagementShort')),
+    );
+    expect(pmCard.querySelector('.global-sidebar-nav-label-full')?.textContent).toBe(
+      String(i18n.t('app:globalSidebar.projectManagement')),
+    );
     expect(pmCard.querySelector('[data-global-sidebar-pm-badge]')?.textContent).toBe('3');
     fireEvent.click(pmCard);
     expect(onOpenProjectManagement).toHaveBeenCalledTimes(1);
@@ -3534,6 +3558,24 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const reducedMotionBlock = indexCss.slice(reducedMotionStart, reducedMotionStart + 800);
     expect(reducedMotionBlock).not.toContain('.global-sidebar-nav-card:hover:not(:disabled)');
     expect(reducedMotionBlock).not.toContain('.global-sidebar-nav-card:active:not(:disabled)');
+
+    // Width-adaptive 3-column nav row driven by CSS Container Query on .global-sidebar-nav-tray.
+    const trayIdx = indexCss.indexOf('.global-sidebar-nav-tray {');
+    expect(trayIdx).toBeGreaterThan(-1);
+    const trayBlock = indexCss.slice(trayIdx, trayIdx + 160);
+    expect(trayBlock).toContain('container-type: inline-size;');
+    expect(trayBlock).toContain('container-name: global-sidebar-nav;');
+    expect(indexCss).toContain('@container global-sidebar-nav (min-width: 262px)');
+    expect(indexCss).toContain('@container global-sidebar-nav (min-width: 332px)');
+
+    // Team card avatar status dot anchored to top-left corner (not bottom-right).
+    const activitySlotIdx = indexCss.indexOf('.global-sidebar-team-activity-slot {');
+    expect(activitySlotIdx).toBeGreaterThan(-1);
+    const activitySlotBlock = indexCss.slice(activitySlotIdx, activitySlotIdx + 200);
+    expect(activitySlotBlock).toContain('left: -1px;');
+    expect(activitySlotBlock).toContain('top: -1px;');
+    expect(activitySlotBlock).not.toContain('right: -1px;');
+    expect(activitySlotBlock).not.toContain('bottom: -1px;');
   });
 
   it('defaults team cards to collapsed, opens leader session on card click, expands avatar-free members via count pill, and creates a real member via confirmation modal', async () => {

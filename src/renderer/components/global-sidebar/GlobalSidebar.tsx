@@ -1707,18 +1707,22 @@ export default memo(function GlobalSidebar({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5" data-global-sidebar-nav-cards>
+              <div className="global-sidebar-nav-row-3 grid grid-cols-3 gap-1.5" data-global-sidebar-nav-cards>
                 <button
                   type="button"
                   onClick={handleOpenTaskCenter}
                   aria-current={activeView === 'taskcenter' ? 'page' : undefined}
                   aria-label={t('globalSidebar.tasks')}
+                  title={t('globalSidebar.tasks')}
                   data-global-sidebar-nav-button
                   data-global-sidebar-nav-card="tasks"
-                  className="global-sidebar-nav-card flex w-full items-center justify-center gap-1.5 px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="global-sidebar-nav-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
-                  <TasksIcon className="global-sidebar-nav-card-icon h-3.5 w-3.5 shrink-0" />
-                  <span className="min-w-0 truncate">{t('globalSidebar.tasks')}</span>
+                  <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
+                    <TasksIcon className="global-sidebar-nav-card-icon h-[13px] w-[13px]" />
+                  </span>
+                  <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.tasksShort')}</span>
+                  <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.tasks')}</span>
                 </button>
 
                 <button
@@ -1727,42 +1731,48 @@ export default memo(function GlobalSidebar({
                   disabled={!onOpenKnowledge}
                   aria-current={isKnowledgeActive ? 'page' : undefined}
                   aria-label={t('globalSidebar.knowledge')}
+                  title={t('globalSidebar.knowledge')}
                   data-global-sidebar-nav-button
                   data-global-sidebar-nav-card="knowledge"
-                  className={`global-sidebar-nav-card flex w-full items-center justify-center gap-1.5 px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  className={`global-sidebar-nav-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     !onOpenKnowledge ? 'cursor-not-allowed opacity-45' : ''
                   }`}
                 >
-                  <BookIcon className="global-sidebar-nav-card-icon h-3.5 w-3.5 shrink-0" />
-                  <span className="min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
+                  <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
+                    <BookIcon className="global-sidebar-nav-card-icon h-[13px] w-[13px]" />
+                  </span>
+                  <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.knowledgeShort')}</span>
+                  <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenProjectManagement?.()}
+                  disabled={!onOpenProjectManagement}
+                  aria-current={isProjectManagementActive ? 'page' : undefined}
+                  aria-label={t('globalSidebar.projectManagement')}
+                  title={t('globalSidebar.projectManagement')}
+                  data-global-sidebar-nav-button
+                  data-global-sidebar-nav-card="project-management"
+                  className={`global-sidebar-pm-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    !onOpenProjectManagement ? 'cursor-not-allowed opacity-45' : ''
+                  }`}
+                >
+                  <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
+                    <GanttIcon className="global-sidebar-pm-icon h-[13px] w-[13px]" />
+                  </span>
+                  <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.projectManagementShort')}</span>
+                  <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.projectManagement')}</span>
+                  {projectManagementAlertCount > 0 && (
+                    <span
+                      className="global-sidebar-pm-badge shrink-0"
+                      data-global-sidebar-pm-badge
+                    >
+                      {projectManagementAlertCount > 99 ? '99+' : projectManagementAlertCount}
+                    </span>
+                  )}
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={() => onOpenProjectManagement?.()}
-                disabled={!onOpenProjectManagement}
-                aria-current={isProjectManagementActive ? 'page' : undefined}
-                aria-label={t('globalSidebar.projectManagement')}
-                data-global-sidebar-nav-button
-                data-global-sidebar-nav-card="project-management"
-                className={`global-sidebar-pm-card flex w-full items-center justify-between gap-2 pl-3 pr-2.5 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                  !onOpenProjectManagement ? 'cursor-not-allowed opacity-45' : ''
-                }`}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <GanttIcon className="global-sidebar-pm-icon h-3.5 w-3.5 shrink-0" />
-                  <span className="min-w-0 truncate">{t('globalSidebar.projectManagement')}</span>
-                </span>
-                {projectManagementAlertCount > 0 && (
-                  <span
-                    className="global-sidebar-pm-badge shrink-0"
-                    data-global-sidebar-pm-badge
-                  >
-                    {projectManagementAlertCount > 99 ? '99+' : projectManagementAlertCount}
-                  </span>
-                )}
-              </button>
             </div>
           ) : (
             <>
