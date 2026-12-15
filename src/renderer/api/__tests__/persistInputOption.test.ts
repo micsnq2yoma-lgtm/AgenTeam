@@ -6,6 +6,7 @@ import type { AgentConfig } from '../../../shared/types/agent';
 import {
   persistInputOptionChange,
   resolveDefaultsWriteModeForSession,
+  resolveOriginEmployeeIdForSession,
 } from '../persistInputOption';
 
 function makeMocks() {
@@ -975,7 +976,58 @@ describe('resolveDefaultsWriteModeForSession — team member isolation', () => {
     expect(m.patchAgentProjectConfig).not.toHaveBeenCalled();
   });
 
+  it('falls back to activeEmployeeId when UI-created member session metadata omits employeeId and never writes AgentConfig defaults', async () => {
+    const m = makeMocks();
+    const sessionId = 'sess-ui-created-member';
+    const employees = [
+      { id: 'emp-ui-member-1', activeSessionId: sessionId },
+      { id: 'emp-other', activeSessionId: 'sess-other' },
+    ];
+    const activeEmployee = employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
+    const originEmployeeId = resolveOriginEmployeeIdForSession({
+      sessionId,
+      sessionMeta: { id: sessionId, employeeId: undefined },
+      activeEmployeeId: activeEmployee?.id,
+    });
+    expect(originEmployeeId).toBe('emp-ui-member-1');
+
+    const defaultsWriteMode = resolveDefaultsWriteModeForSession(originEmployeeId);
+    expect(defaultsWriteMode).toBe('disabled');
+
+    const res = await persistInputOptionChange({
+      workspaceId: 'ws-team-1',
+      agentId: 'agent-team-1',
+      originSessionId: sessionId,
+      originEmployeeId,
+      isExternalRuntime: false,
+      fields: { providerId: 'deepseek', builtinModel: 'deepseek-flash' },
+      defaultsWriteMode,
+      patchProject: m.patchProject,
+      patchAgentConfig: m.patchAgentConfig,
+      patchAgentProjectConfig: m.patchAgentProjectConfig,
+      patchSnapshot: m.patchSnapshot,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(m.patchSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: 'deepseek',
+        model: 'deepseek-flash',
+      }),
+    );
+    expect(m.patchAgentConfig).not.toHaveBeenCalled();
+    expect(m.patchProject).not.toHaveBeenCalled();
+    expect(m.patchAgentProjectConfig).not.toHaveBeenCalled();
+  });
+
   it('keeps defaultsWriteMode enabled for non-employee workspace sessions', () => {
+    expect(
+      resolveOriginEmployeeIdForSession({
+        sessionId: 'sess-plain',
+        sessionMeta: { id: 'sess-plain' },
+        activeEmployeeId: undefined,
+      }),
+    ).toBeUndefined();
     expect(resolveDefaultsWriteModeForSession(undefined)).toBe('enabled');
     expect(resolveDefaultsWriteModeForSession(null)).toBe('enabled');
     expect(resolveDefaultsWriteModeForSession('   ')).toBe('enabled');

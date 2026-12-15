@@ -1806,6 +1806,34 @@ pub async fn cmd_all_agents_status(
     Ok(result)
 }
 
+/// Derive per-channel hot-reload updates from the persisted Agent config.
+/// Intentionally pure and silent: never emits proactive "default model changed"
+/// IM notifications.
+fn collect_channel_hot_reload_updates(
+    updated_agent: &AgentConfigRust,
+    running_channel_ids: &[String],
+) -> Vec<(String, ImConfig, types::ImRuntimeIdentity)> {
+    let mut channel_updates = Vec::new();
+    for channel_id in running_channel_ids {
+        let Some(channel_config) = updated_agent
+            .channels
+            .iter()
+            .find(|channel| channel.id == *channel_id)
+        else {
+            ulog_warn!(
+                "[agent] Running channel {} missing from updated config for agent {}; keeping its live runtime",
+                channel_id,
+                updated_agent.id
+            );
+            continue;
+        };
+        let next_config = channel_config.to_im_config(updated_agent);
+        let new_identity = next_config.runtime_identity();
+        channel_updates.push((channel_id.clone(), next_config, new_identity));
+    }
+    channel_updates
+}
+
 /// Update an agent's config (hot-reload where possible, persist to disk).
 #[tauri::command]
 #[allow(non_snake_case)]
@@ -1985,26 +2013,12 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
         // that was just persisted. Never push proactive "default model changed"
         // notices to IM chats; users who want to inspect or change models in IM
         // invoke /model or /new directly.
-        let mut channel_updates = Vec::new();
-        if should_refresh_effective_channel {
-            for channel_id in agent.channels.keys() {
-                let Some(channel_config) = updated_agent
-                    .channels
-                    .iter()
-                    .find(|channel| channel.id == *channel_id)
-                else {
-                    ulog_warn!(
-                        "[agent] Running channel {} missing from updated config for agent {}; keeping its live runtime",
-                        channel_id,
-                        agent_id
-                    );
-                    continue;
-                };
-                let next_config = channel_config.to_im_config(&updated_agent);
-                let new_identity = next_config.runtime_identity();
-                channel_updates.push((channel_id.clone(), next_config, new_identity));
-            }
-        }
+        let channel_updates = if should_refresh_effective_channel {
+            let running_channel_ids: Vec<String> = agent.channels.keys().cloned().collect();
+            collect_channel_hot_reload_updates(&updated_agent, &running_channel_ids)
+        } else {
+            Vec::new()
+        };
 
         if patch.provider_id.is_some() {
             agent.config.provider_id = updated_agent.provider_id.clone();
@@ -2431,6 +2445,70 @@ mod group_access_tests {
             )
             .as_deref(),
             Some("sess-direct")
+        );
+    }
+
+    #[test]
+    fn channel_hot_reload_updates_model_and_runtime_silently_without_proactive_im_notices() {
+        let updated_builtin: AgentConfigRust = serde_json::from_value(json!({
+            "id": "team-butler",
+            "name": "管家团队",
+            "workspacePath": "/ws/team-butler",
+            "enabled": true,
+            "runtime": "builtin",
+            "providerId": "deepseek",
+            "model": "deepseek-flash",
+            "channels": [{
+                "id": "ch-feishu",
+                "type": "feishu",
+                "enabled": true,
+                "setupCompleted": true,
+                "boundEmployeeId": "emp-leader",
+                "defaultSessionId": "sess-leader"
+            }]
+        }))
+        .unwrap();
+
+        let builtin_updates = collect_channel_hot_reload_updates(
+            &updated_builtin,
+            &["ch-feishu".to_string(), "ch-missing".to_string()],
+        );
+        assert_eq!(builtin_updates.len(), 1);
+        let (ch_id, next_cfg, next_identity) = &builtin_updates[0];
+        assert_eq!(ch_id, "ch-feishu");
+        assert_eq!(next_cfg.model.as_deref(), Some("deepseek-flash"));
+        assert_eq!(next_identity.runtime, "builtin");
+
+        let updated_agy: AgentConfigRust = serde_json::from_value(json!({
+            "id": "team-butler",
+            "name": "管家团队",
+            "workspacePath": "/ws/team-butler",
+            "enabled": true,
+            "runtime": "antigravity",
+            "runtimeConfig": { "source": "system-cli", "model": "gemini-4-neon" },
+            "channels": [{
+                "id": "ch-feishu",
+                "type": "feishu",
+                "enabled": true,
+                "setupCompleted": true,
+                "boundEmployeeId": "emp-leader",
+                "defaultSessionId": "sess-leader"
+            }]
+        }))
+        .unwrap();
+
+        let agy_updates =
+            collect_channel_hot_reload_updates(&updated_agy, &["ch-feishu".to_string()]);
+        assert_eq!(agy_updates.len(), 1);
+        assert_eq!(agy_updates[0].2.runtime, "antigravity");
+        assert_eq!(
+            agy_updates[0]
+                .1
+                .runtime_config
+                .as_ref()
+                .and_then(|cfg| cfg.get("model"))
+                .and_then(|v| v.as_str()),
+            Some("gemini-4-neon")
         );
     }
 }

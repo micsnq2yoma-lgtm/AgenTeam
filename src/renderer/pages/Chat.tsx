@@ -202,6 +202,7 @@ import {
 import {
   persistInputOptionChange,
   resolveDefaultsWriteModeForSession,
+  resolveOriginEmployeeIdForSession,
   type BuiltinModelSelection,
   type BuiltinProviderEnvPolicy,
 } from '@/api/persistInputOption';
@@ -1789,6 +1790,7 @@ export default function Chat({
         })();
   const quotedMessageRef = useRef<QuotedMessageReference | null>(quotedMessage);
   const activeEmployeeNameRef = useRef<string | undefined>(undefined);
+  const activeEmployeeIdRef = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     quotedMessageRef.current = quotedMessage;
   }, [quotedMessage]);
@@ -3636,10 +3638,11 @@ export default function Chat({
           toastRef.current.warning(t('shell.toasts.extensionsUnsupported'));
         }
       };
-      const originEmployeeId =
-        sessionMetaRef.current?.id === sessionId
-          ? sessionMetaRef.current?.employeeId
-          : undefined;
+      const originEmployeeId = resolveOriginEmployeeIdForSession({
+        sessionId,
+        sessionMeta: sessionMetaRef.current,
+        activeEmployeeId: activeEmployeeIdRef.current,
+      });
       const result = await persistInputOptionChange({
         workspaceId: currentProject.id,
         agentId: currentProject.agentId ?? null,
@@ -4237,10 +4240,11 @@ export default function Chat({
     if (modelIds.includes(selectedModel)) return;
     const fallback = currentProvider.primaryModel;
     if (fallback) {
-      const originEmployeeId =
-        sessionMetaRef.current?.id === sessionId
-          ? sessionMetaRef.current?.employeeId
-          : undefined;
+      const originEmployeeId = resolveOriginEmployeeIdForSession({
+        sessionId,
+        sessionMeta: sessionMetaRef.current,
+        activeEmployeeId: activeEmployeeIdRef.current,
+      });
       setSelectedModel(fallback);
       void persistInputOptionChange({
         workspaceId: currentProject.id,
@@ -5888,10 +5892,11 @@ export default function Chat({
       if (targetEffort !== reasoningEffort)
         toastRef.current.info(t('input.reasoningModelReset'));
       if (currentProject) {
-        const originEmployeeId =
-          sessionMetaRef.current?.id === sessionId
-            ? sessionMetaRef.current?.employeeId
-            : undefined;
+        const originEmployeeId = resolveOriginEmployeeIdForSession({
+          sessionId,
+          sessionMeta: sessionMetaRef.current,
+          activeEmployeeId: activeEmployeeIdRef.current,
+        });
         const defaultWriteResult = await persistInputOptionChange({
           workspaceId: currentProject.id,
           agentId: currentProject.agentId,
@@ -6994,7 +6999,8 @@ export default function Chat({
   }, [employees, sessionId]);
   useLayoutEffect(() => {
     activeEmployeeNameRef.current = activeEmployee?.name;
-  }, [activeEmployee?.name]);
+    activeEmployeeIdRef.current = activeEmployee?.id;
+  }, [activeEmployee?.id, activeEmployee?.name]);
 
   useEffect(() => {
     if (!sessionId || isPendingSessionId(sessionId)) {
