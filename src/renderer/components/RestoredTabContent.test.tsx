@@ -62,10 +62,17 @@ function bindings(overrides: Partial<BuiltinTabBindings> = {}): BuiltinTabBindin
   const updater = {
     updateReady: false,
     updateVersion: null,
+    updateChannel: 'stable' as const,
+    updateSelectedChannel: 'stable' as const,
+    updateBetaAllowed: false,
+    updateErrorCode: null,
+    updateProgress: null,
     updateChecking: false,
     updateDownloading: false,
     updateInstalling: false,
     updatePreparing: false,
+    onUpdateChannelChange: vi.fn(async () => {}),
+    onCheckUpdaterEligibility: vi.fn(async () => null),
     onCheckForUpdate: vi.fn(async () => 'up-to-date' as const),
     onRestartAndUpdate: vi.fn(),
   };

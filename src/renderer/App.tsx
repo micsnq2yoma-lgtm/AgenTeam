@@ -394,18 +394,41 @@ function ActiveSessionResultAcknowledger({ sessionId }: { sessionId: string | nu
 export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: { rendererAttachment?: RendererAttachment } = {}) {
   const { t } = useTranslation('app');
   // Auto-update state (silent background updates)
+  const updater = useUpdater();
   const {
-    updateReady,
-    updateVersion,
+    updateReady = false,
+    updateVersion = null,
     restartAndUpdate,
-    checking: updateChecking,
-    downloading: updateDownloading,
-    installing: updateInstalling,
-    preparing: updatePreparing,
+    checking: updateChecking = false,
+    downloading: updateDownloading = false,
+    installing: updateInstalling = false,
+    preparing: updatePreparing = false,
     checkForUpdate,
-    pendingUpdateOnStartup,
+    pendingUpdateOnStartup = null,
     dismissPendingUpdate,
-  } = useUpdater();
+  } = updater;
+  const updateChannel = updater.updateChannel ?? 'stable';
+  const updateSelectedChannel = updater.updateSelectedChannel ?? updateChannel;
+  const updateBetaAllowed = updater.updateBetaAllowed ?? false;
+  const updateErrorCode = updater.updateErrorCode ?? null;
+  const updateProgress = updater.updateProgress ?? null;
+  const updaterSurface = updater.surface;
+  const titlebarUpdateReady = updaterSurface
+    ? updaterSurface.topbarUpdateVisible
+    : updateReady;
+  const titlebarUpdateVersion = updaterSurface
+    ? updaterSurface.readyVersion
+    : updateVersion;
+  const titlebarUpdateChannel = updaterSurface
+    ? updaterSurface.readyChannel
+    : updateChannel;
+  const startupPendingVersion = updaterSurface
+    ? updaterSurface.startupPromptVisible
+      ? updaterSurface.readyVersion
+      : null
+    : updatePreparing
+      ? null
+      : pendingUpdateOnStartup;
 
   // Stable callback for Settings prop — ref pattern ensures memo comparator correctness
   const restartAndUpdateRef = useRef(restartAndUpdate);
@@ -881,10 +904,16 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         await clearOpenTabsDurable();
       }
     }
-    if (outcome === 'network-error') {
-      toastRef.current?.error(t('appChrome.updateVerifyFailed'));
-    } else if (outcome === 'version-mismatch') {
-      toastRef.current?.info(t('appChrome.updateExpiredRedownloading'));
+    if (outcome === 'revoked') {
+      toastRef.current?.error(t('appChrome.updateRevoked'));
+    } else if (outcome === 'integrity') {
+      toastRef.current?.error(t('appChrome.updateIntegrityFailed'));
+    } else if (
+      outcome === 'transient' ||
+      outcome === 'network-error' ||
+      outcome === 'version-mismatch'
+    ) {
+      toastRef.current?.error(t('appChrome.updateRetryLater'));
     } else if (outcome === 'blocked') {
       toastRef.current?.info(t('appChrome.updateInstallBlocked'));
     } else if (outcome === 'error') {
@@ -5200,22 +5229,38 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     () => ({
       updateReady,
       updateVersion,
+      updateChannel,
+      updateSelectedChannel,
+      updateBetaAllowed,
+      updateErrorCode,
+      updateProgress,
       updateChecking,
       updateDownloading,
       updateInstalling,
       updatePreparing,
+      onUpdateChannelChange:
+        updater.setUpdateChannel ?? (async () => undefined),
+      onCheckUpdaterEligibility:
+        updater.checkEligibility ?? (async () => null),
       onCheckForUpdate: checkForUpdate,
       onRestartAndUpdate: () => void handleRestartAndUpdate(),
     }),
     [
       checkForUpdate,
       handleRestartAndUpdate,
+      updateBetaAllowed,
+      updateChannel,
       updateChecking,
       updateDownloading,
+      updateErrorCode,
       updateInstalling,
       updatePreparing,
+      updateProgress,
       updateReady,
+      updateSelectedChannel,
       updateVersion,
+      updater.checkEligibility,
+      updater.setUpdateChannel,
     ],
   );
   const settingsBinding = useMemo<BuiltinTabBindings['settings']>(
@@ -5357,8 +5402,9 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           <div className="flex min-w-0 flex-1 flex-col" data-tab-workspace>
             {/* Chrome-style titlebar with tabs */}
             <CustomTitleBar
-              updateReady={updateReady}
-              updateVersion={updateVersion}
+              updateReady={titlebarUpdateReady}
+              updateVersion={titlebarUpdateVersion}
+              updateChannel={titlebarUpdateChannel}
               updateInstalling={updateInstalling}
               updatePreparing={updatePreparing}
               onRestartAndUpdate={() => void handleRestartAndUpdate()}
@@ -5465,11 +5511,11 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           cache/disk state. Comes back into view automatically when the
           download completes (the dialog reads pendingUpdateOnStartup, which
           is unchanged; only the visibility gate is `updatePreparing`). */}
-          {pendingUpdateOnStartup && !updatePreparing && (
+          {startupPendingVersion && !updatePreparing && (
             <ConfirmDialog
               title={t('appChrome.newVersionTitle')}
               message={t('appChrome.newVersionMessage', {
-                version: pendingUpdateOnStartup,
+                version: startupPendingVersion,
               })}
               confirmText={t('appChrome.install')}
               cancelText={t('appChrome.later')}

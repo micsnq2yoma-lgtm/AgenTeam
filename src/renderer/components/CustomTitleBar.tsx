@@ -20,6 +20,7 @@ import {
 import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isTauri } from '@/api/tauriClient';
+import type { UpdateChannel } from '@/hooks/useUpdater';
 
 interface CustomTitleBarProps {
     /** Optional titlebar content; without it the whole middle stays draggable. */
@@ -28,6 +29,8 @@ interface CustomTitleBarProps {
     updateReady?: boolean;
     /** Version of the update ready to install */
     updateVersion?: string | null;
+    /** Effective update channel that owns the ready package */
+    updateChannel?: UpdateChannel;
     /** Whether an install is currently in flight (post-click). When true the
      *  button shows a spinner and is disabled to prevent double-clicks. */
     updateInstalling?: boolean;
@@ -68,6 +71,7 @@ export default function CustomTitleBar({
     children,
     updateReady,
     updateVersion,
+    updateChannel = 'stable',
     updateInstalling,
     updatePreparing,
     onRestartAndUpdate,
@@ -241,11 +245,24 @@ export default function CustomTitleBar({
                             className="flex h-7 items-center gap-1.5 px-3 rounded-full text-xs font-medium text-[var(--on-success)] bg-[var(--success)] shadow-sm transition-all hover:bg-[var(--success)] active:scale-95 disabled:opacity-80 disabled:cursor-wait"
                             title={updateInstalling
                                 ? t('titlebar.installingUpdate')
-                                : (updateVersion ? t('titlebar.updateToVersion', { version: updateVersion }) : t('titlebar.restartAndUpdate'))}
+                                : (updateVersion
+                                    ? (updateChannel === 'beta'
+                                        ? t('titlebar.updateToBetaVersion', { version: updateVersion })
+                                        : t('titlebar.updateToVersion', { version: updateVersion }))
+                                    : t('titlebar.restartAndUpdate'))}
                             data-no-drag
                         >
                             <RefreshIcon className={`h-3.5 w-3.5 ${updateInstalling ? 'animate-spin' : ''}`} />
-                            <span>{updateInstalling ? t('titlebar.installing') : t('titlebar.restartUpdate')}</span>
+                            {!updateInstalling && updateChannel === 'beta' && updateVersion && (
+                                <span>{t('titlebar.updateToBetaVersion', { version: updateVersion })}</span>
+                            )}
+                            <span>
+                                {updateInstalling
+                                    ? t('titlebar.installing')
+                                    : updateChannel === 'beta'
+                                        ? t('titlebar.restartInstall')
+                                        : t('titlebar.restartUpdate')}
+                            </span>
                         </button>
                         <TitlebarDragSpacer className="w-1" />
                     </>
