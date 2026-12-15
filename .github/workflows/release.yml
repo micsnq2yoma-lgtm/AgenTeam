@@ -352,7 +352,7 @@ jobs:
           if (!body || body.status !== 'STAGED' || body.release_id !== expected.release_id || body.target !== expected.target) {
             throw new Error('Hub candidate registration did not confirm STAGED status for the expected candidate');
           }
-          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 200);
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
           const outputs = {
             release_id: summary.release_id,
             artifact_key: summary.artifact_key,
@@ -572,7 +572,7 @@ jobs:
           if (recomputed.sha256 !== expectedSha || recomputed.sizeBytes !== expectedSize) {
             throw new Error('Candidate digest/size changed after evidence pack creation');
           }
-          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 200);
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             `### Windows QA gate PASS (${sanitize(baseline)})`,
             '',
@@ -629,7 +629,7 @@ jobs:
           if (!body || body.status !== 'ACTIVE' || body.release_id !== releaseId || body.active_release_id !== releaseId || body.target !== target) {
             throw new Error('Hub activate did not confirm ACTIVE beta head for the expected candidate');
           }
-          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 200);
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             `### Beta head activated (${sanitize(target)})`,
             '',
@@ -938,7 +938,7 @@ jobs:
           if (!body || body.status !== 'STAGED' || body.release_id !== expected.release_id || body.target !== expected.target) {
             throw new Error('Hub candidate registration did not confirm STAGED status for the expected macOS candidate');
           }
-          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 200);
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
           const outputs = {
             release_id: summary.release_id,
             sha256: summary.sha256,
@@ -1011,7 +1011,7 @@ jobs:
           if (!body || body.status !== 'ACTIVE' || body.release_id !== releaseId || body.active_release_id !== releaseId || body.target !== target) {
             throw new Error('Hub activate did not confirm ACTIVE beta head for the expected macOS candidate');
           }
-          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 200);
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             `### Beta head activated (${sanitize(target)})`,
             '',

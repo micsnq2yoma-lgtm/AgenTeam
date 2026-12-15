@@ -93,7 +93,8 @@ jobs:
             throw new Error('Hub revoke returned an invalid active_release_id');
           }
 
-          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 240);
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+          const sanitizeMarkdown = (value) => (sanitize(value) || '(none)').replace(/[\\`*_{}[\]()#+\-!<>|]/g, (ch) => `\\${ch}`);
           const activeSummary = activeReleaseId === null
             ? 'null (active beta head cleared for this target)'
             : `other head retained: ${activeReleaseId}`;
@@ -107,7 +108,7 @@ jobs:
             `- Active release ID: \`${sanitize(activeSummary)}\``,
             `- Generation: \`${sanitize(body.generation ?? 'unknown')}\``,
             `- Revoked at: \`${sanitize(body.revoked_at ?? 'unknown')}\``,
-            `- Reason: ${sanitize(body.revoked_reason ?? reason) || '(none)'}`,
+            `- Reason: ${sanitizeMarkdown(body.revoked_reason ?? reason)}`,
             '',
           ].join('\n'));
           NODE

@@ -214,7 +214,7 @@ jobs:
           if (!/^https?:\/\/[^\s]+$/.test(manifestUrl) || !manifestUrl.endsWith(expectedManifestSuffix)) {
             throw new Error('Promote summary returned an unexpected public manifest URL');
           }
-          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 240);
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
           const outputs = {
             artifact_url: artifactUrl,
             manifest_url: manifestUrl,
@@ -380,7 +380,7 @@ jobs:
           node --input-type=module <<'NODE'
           import { appendFileSync } from 'node:fs';
 
-          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 240);
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             '### Metadata-only GitHub Release created',
             '',

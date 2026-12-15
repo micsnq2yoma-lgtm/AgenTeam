@@ -407,6 +407,39 @@ test('ISS-023 candidate, promote, and yank workflows enforce private sealing, ga
   assert.doesNotMatch(yankWorkflow, /contents:\s*write/);
 });
 
+test('workflow Summary sanitizers fold ASCII controls and yank reason escapes Markdown', async () => {
+  const repoRoot = resolve(import.meta.dirname, '..');
+  for (const file of ['release.yml', 'promote-release.yml', 'yank-beta.yml']) {
+    const text = await readFile(join(repoRoot, '.github/workflows', file), 'utf8');
+    const definitions = [...text.matchAll(/const sanitize = [^\r\n]+;/g)].map(match => match[0]);
+    assert.ok(definitions.length > 0, `${file} must define an inline sanitize helper`);
+    for (const definition of definitions) {
+      const sanitize = new Function(`${definition}\nreturn sanitize;`)();
+      const dirty = 'a\u0000b\u0001c\u001fd\u007fe\rf\ng\th  i';
+      assert.equal(sanitize(dirty), 'a b c d e f g h i');
+      assert.doesNotMatch(sanitize(dirty), /[\u0000-\u001f\u007f]/);
+      assert.ok(sanitize('x'.repeat(500)).length <= 240);
+      assert.equal(sanitize(undefined), '');
+    }
+  }
+
+  const yankWorkflow = await readFile(join(repoRoot, '.github/workflows/yank-beta.yml'), 'utf8');
+  const sanitizeLine = yankWorkflow.match(/const sanitize = [^\r\n]+;/);
+  const markdownLine = yankWorkflow.match(/const sanitizeMarkdown = [^\r\n]+;/);
+  assert.ok(sanitizeLine && markdownLine, 'yank-beta.yml must define sanitize and sanitizeMarkdown');
+  const { sanitizeMarkdown } = new Function(
+    `${sanitizeLine[0]}\n${markdownLine[0]}\nreturn { sanitizeMarkdown };`,
+  )();
+  const injected = '[click](https://evil.example) ![img](https://evil.example/a.png) # Fake heading';
+  const escaped = sanitizeMarkdown(injected);
+  assert.ok(escaped.includes('\\[click\\]\\(https://evil.example\\)'));
+  assert.ok(escaped.includes('\\!\\[img\\]\\(https://evil.example/a.png\\)'));
+  assert.ok(escaped.includes('\\# Fake heading'));
+  assert.doesNotMatch(escaped, /(?<!\\)\[/);
+  assert.equal(sanitizeMarkdown('\u0000\u0007  '), '\\(none\\)');
+  assert.match(yankWorkflow, /- Reason: \$\{sanitizeMarkdown\(body\.revoked_reason \?\? reason\)\}/);
+});
+
 test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/latest-macos.json', async t => {
   const dir = await scratch(t);
   const version = '0.8.11';
