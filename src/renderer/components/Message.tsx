@@ -30,7 +30,8 @@ import type { ImDeliveryReceipt } from '@/hooks/useImDeliveryReceipts';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
 import { buildReplyMarkdown, downloadMarkdown, localDateStr } from '@/utils/markdownExport';
 import { formatDuration, formatTokens } from '@/utils/formatTokens';
-import { groupContentBlocksForDisplay } from '@/utils/contentBlockDisplay';
+import { silentReplyDisplay } from '@/utils/chatTimelineRows';
+import { groupContentBlocksForDisplay, isToolContentBlock } from '@/utils/contentBlockDisplay';
 import { parseBackgroundTaskNotificationContent } from '@/utils/backgroundTaskStatus';
 import { copyPlainText } from '@/utils/clipboard';
 import { useImagePreview } from '@/context/ImagePreviewContext';
@@ -344,6 +345,42 @@ function renderWidgetSegments(text: string, isLoading: boolean, unclosedNotice: 
   });
 }
 
+function attachmentItems(message: MessageType) {
+  return message.attachments?.map((attachment) => ({
+    id: attachment.id,
+    name: attachment.name,
+    size: attachment.size,
+    isImage: attachment.isImage ?? attachment.mimeType.startsWith('image/'),
+    previewUrl: attachment.previewUrl,
+    footnoteLines: [attachment.relativePath ?? attachment.savedPath].filter(
+      (line): line is string => Boolean(line)
+    )
+  })) ?? [];
+}
+
+function SilentProcess({ count, children }: { count: number; children: ReactNode }) {
+  const { t } = useTranslation('app');
+  const [expanded, setExpanded] = useState(false);
+  const notify = useNotifyRowLayoutChanged();
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className="inline-flex items-center gap-1 rounded-md px-1 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--paper-inset)]"
+        onClick={() => {
+          notify(expanded ? 'process-row-collapse' : 'process-row-expand');
+          setExpanded(!expanded);
+        }}
+      >
+        {t('message.silentProcess', { count })}
+        <ChevronDownIcon className={expanded ? 'h-3 w-3 rotate-180' : 'h-3 w-3'} />
+      </button>
+      {expanded && children}
+    </div>
+  );
+}
+
 /**
  * Message component with memo optimization.
  * History messages won't re-render when streaming message updates.
@@ -445,18 +482,6 @@ const Message = memo(function Message({
       .replace(/<\/?MEETING_CONTEXT>/g, '')
       .replace(/<\/?(?:agenteam|myagents)-space-issue>/g, '')
       .trim();
-    const attachmentItems =
-      message.attachments?.map((attachment) => ({
-        id: attachment.id,
-        name: attachment.name,
-        size: attachment.size,
-        isImage: attachment.isImage ?? attachment.mimeType.startsWith('image/'),
-        previewUrl: attachment.previewUrl,
-        footnoteLines: [attachment.relativePath ?? attachment.savedPath].filter(
-          (line): line is string => Boolean(line)
-        )
-      })) ?? [];
-
     // Check if this is a background task notification
     const taskNotif = parseBackgroundTaskNotificationContent(userContent);
     if (taskNotif) {
@@ -552,7 +577,7 @@ const Message = memo(function Message({
                 {hasAttachments && (
                   <div className={hasText ? 'mb-2' : ''}>
                     <AttachmentPreviewList
-                      attachments={attachmentItems}
+                      attachments={attachmentItems(message)}
                       compact
                       cardClassName="border-[var(--user-bubble-line)]"
                       onPreview={openPreview}
@@ -644,8 +669,13 @@ const Message = memo(function Message({
     );
   }
 
-  // Assistant message
-  if (typeof message.content === 'string') {
+  // Keep the canonical transcript intact for replay and subsequent streaming deltas.
+  const silent = silentReplyDisplay(message, isLoading);
+  if (silent === 'hidden') return null;
+  const attachments = silent && message.attachments?.length
+    ? <AttachmentPreviewList attachments={attachmentItems(message)} compact onPreview={openPreview} />
+    : null;
+  if (typeof message.content === 'string' && !silent) {
     const hasWidgets = hasWidgetTags(message.content);
     return (
       <div className="flex justify-start w-full px-4 py-2 select-none" data-role="assistant" data-message-id={message.id}>
@@ -690,14 +720,21 @@ const Message = memo(function Message({
     );
   }
 
-  const groupedBlocks = groupContentBlocksForDisplay(message.content);
+  const blocks = typeof message.content === 'string' ? [] : message.content;
+  const visibleBlocks = silent
+    ? blocks.flatMap((block): ContentBlock[] => {
+        if (block.type !== 'text') return [block];
+        return block.asyncQuestions ? [{ ...block, text: '' }] : [];
+      })
+    : blocks;
+  const groupedBlocks = groupContentBlocksForDisplay(visibleBlocks);
 
   // Determine which BlockGroup is the latest active section
   // Find the last BlockGroup index
   const lastBlockGroupIndex = groupedBlocks.findLastIndex((item) => Array.isArray(item));
 
   // Check if there are any incomplete blocks (still streaming)
-  const hasIncompleteBlocks = message.content.some((block) => {
+  const hasIncompleteBlocks = blocks.some((block) => {
     if (block.type === 'thinking') {
       return !block.isComplete;
     }
@@ -734,6 +771,7 @@ const Message = memo(function Message({
       <div className="w-full">
         <article className="w-full px-3 py-2">
           <div className="space-y-3">
+            {attachments}
             {groupedBlocks.map((item, index) => {
               // Single text block — may contain <widget> tags for inline rendering
               if (!Array.isArray(item)) {
@@ -792,14 +830,20 @@ const Message = memo(function Message({
                   ? (b.tool?.attachments ?? []).filter((a) => a.presentation !== 'process')
                   : []
               );
+              const toolCount = silent ? item.filter(isToolContentBlock).length : 0;
+              const processGroup = (
+                <BlockGroup
+                  blocks={item}
+                  messageId={message.id}
+                  isLatestActiveSection={isLatestActiveSection}
+                  isStreaming={isAssistantStreaming}
+                />
+              );
               return (
                 <Fragment key={`group-${index}`}>
-                  <BlockGroup
-                    blocks={item}
-                    messageId={message.id}
-                    isLatestActiveSection={isLatestActiveSection}
-                    isStreaming={isAssistantStreaming}
-                  />
+                  {toolCount > 0 ? (
+                    <SilentProcess count={toolCount}>{processGroup}</SilentProcess>
+                  ) : processGroup}
                   {groupAttachments.length > 0 && (
                     <div className="px-1">
                       <ToolAttachmentGallery attachments={groupAttachments} />
@@ -811,7 +855,7 @@ const Message = memo(function Message({
             })}
           </div>
         </article>
-        {!isLoading ? (
+        {!isLoading && !silent ? (
           <AssistantActions
             citationSources={citationSources}
             className="px-4"

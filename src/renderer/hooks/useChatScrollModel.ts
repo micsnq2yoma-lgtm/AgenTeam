@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
+import type { TabStreamingStore } from '@/context/tabStreamingStore';
 import type { Message as MessageType } from '@/types/chat';
 import {
   buildMessageLayoutFingerprint,
   estimateMessageRowHeight,
   type RowLayoutContract,
 } from '@/utils/chatRowLayout';
-import { isVisibleChatTimelineRow, projectVisibleChatTimelineRows } from '@/utils/chatTimelineRows';
+import { isVisibleChatTimelineRow, silentReplyDisplay, projectVisibleChatTimelineRows } from '@/utils/chatTimelineRows';
 
 export interface ChatScrollModel {
   data: readonly MessageType[];
@@ -27,6 +28,7 @@ export interface UseChatScrollModelOptions {
    * streaming row subscribes directly to TabStreamingStore.
    */
   streamingMessageId?: string | null;
+  streamingStore?: TabStreamingStore | null;
   firstItemIndex?: number;
   sessionId?: string | null;
 }
@@ -85,10 +87,13 @@ function createHeightEstimateSeedSelector() {
   };
 }
 
+const noopSubscribe = () => () => {};
+
 export function useChatScrollModel({
   historyMessages,
   streamingMessage = null,
   streamingMessageId = null,
+  streamingStore,
   firstItemIndex,
   sessionId,
 }: UseChatScrollModelOptions): ChatScrollModel {
@@ -117,9 +122,14 @@ export function useChatScrollModel({
         : null,
     [streamingMessage, streamingMessageId],
   );
+  // Subscribe only to visibility transitions. Token updates stay local to the row.
+  const hidePlaceholder = useSyncExternalStore(streamingStore?.subscribe ?? noopSubscribe, () => {
+    const live = streamingStore?.getSnapshot();
+    return Boolean(live && live.id === streamingMessageId && silentReplyDisplay(live, true) === 'hidden');
+  });
   const tail = streamingMessage
-    ? (isVisibleChatTimelineRow(streamingMessage) ? streamingMessage : null)
-    : placeholderTail;
+    ? (isVisibleChatTimelineRow(streamingMessage, true) ? streamingMessage : null)
+    : (hidePlaceholder ? null : placeholderTail);
   const data = useMemo(() => tail ? [...visibleHistory, tail] : visibleHistory, [visibleHistory, tail]);
   const historyKeys = useMemo(() => JSON.stringify(visibleHistory.map(row => row.id)), [visibleHistory]);
   const tailId = tail?.id;
