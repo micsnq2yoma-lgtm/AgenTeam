@@ -2773,6 +2773,10 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     // Center (Plugins): Feishu / Notion / GitHub official icons expanded side-by-side by default + label.
     expect(pluginsBtn).toHaveClass('sidebar-island-plugins', 'flex-1', 'min-w-0', 'justify-center');
     expect(pluginsBtn).toHaveTextContent('插件');
+    const pluginsLabel = pluginsBtn.querySelector('[data-global-sidebar-plugins-label]') as HTMLElement;
+    expect(pluginsLabel).not.toBeNull();
+    expect(pluginsLabel).toHaveClass('sidebar-island-plugin-label', 'shrink-0', 'whitespace-nowrap');
+    expect(pluginsLabel).not.toHaveClass('truncate');
     const stack = pluginsBtn.querySelector('[data-sidebar-plugin-icon-stack]') as HTMLElement;
     expect(stack).not.toBeNull();
     expect(stack).toHaveAttribute('data-plugin-stack-expanded', 'true');

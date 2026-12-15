@@ -1933,7 +1933,12 @@ export default memo(function GlobalSidebar({
                   {expanded ? (
                     <>
                       <SidebarPluginIconStack />
-                      <span className="sidebar-island-plugin-label truncate">{t('globalSidebar.capabilities')}</span>
+                      <span
+                        className="sidebar-island-plugin-label shrink-0 whitespace-nowrap"
+                        data-global-sidebar-plugins-label
+                      >
+                        {t('globalSidebar.capabilities')}
+                      </span>
                     </>
                   ) : (
                     <CapabilitiesIcon className="h-4 w-4" />
