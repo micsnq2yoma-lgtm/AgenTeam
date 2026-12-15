@@ -1143,4 +1143,116 @@ describe('NewAgentPanel AgenTeam templates', () => {
     expect(await screen.findByRole('button', { name: 'Claude Code' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Codex CLI' })).toBeInTheDocument();
   });
+
+  it('does not flash duplicate-name error while template team creation is in flight or settling after addProject updates projects', async () => {
+    let resolveEmployee!: (value: Record<string, unknown>) => void;
+    const employeePromise = new Promise<Record<string, unknown>>((resolve) => {
+      resolveEmployee = resolve;
+    });
+    mocks.createEmployee.mockImplementationOnce(() => employeePromise);
+
+    const onClose = vi.fn();
+    const onCreated = vi.fn();
+    const { rerender } = render(<NewAgentPanel onClose={onClose} onCreated={onCreated} />);
+
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
+    const nameInput = await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
+    const teamName = (nameInput as HTMLInputElement).value;
+
+    mocks.addProject.mockImplementationOnce(async (path: string, options?: { displayName?: string }) => {
+      const created = {
+        id: 'proj-template-live',
+        name: path.split('/').pop() ?? 'proj',
+        displayName: options?.displayName ?? teamName,
+        path,
+        agentId: 'agent-template-live',
+        lastOpened: '',
+        providerId: null,
+        permissionMode: null,
+      };
+      mocks.projects = [...mocks.projects, created];
+      return created;
+    });
+
+    fireEvent.click(createButton());
+    await waitFor(() => expect(mocks.createEmployee).toHaveBeenCalledTimes(1));
+
+    // Simulate ConfigProvider propagating the updated `projects` list while provisioning is still in flight.
+    rerender(<NewAgentPanel onClose={onClose} onCreated={onCreated} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(nameInput).not.toHaveAttribute('aria-invalid', 'true');
+
+    // Resolve provisioning; even before parent unmounts the dialog on `onClose`, there must be zero duplicate flash.
+    resolveEmployee({
+      id: 'emp-lead-1',
+      teamAgentId: 'agent-template-live',
+      name: '项目负责人',
+      activeSessionId: 'sess-lead-1',
+      archivedSessionIds: [],
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    rerender(<NewAgentPanel onClose={onClose} onCreated={onCreated} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') })).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('does not flash duplicate-name error during blank team creation or before onClose unmounts, and restores validation on failure', async () => {
+    const onClose = vi.fn();
+    const onCreated = vi.fn();
+    const { rerender } = render(<NewAgentPanel onClose={onClose} onCreated={onCreated} />);
+
+    fireEvent.click(document.querySelector('[data-new-agent-blank-team]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
+    const nameInput = await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
+    fireEvent.change(nameInput, { target: { value: '星辰团队' } });
+
+    mocks.addProject.mockImplementationOnce(async (path: string, options?: { displayName?: string }) => {
+      const created = {
+        id: 'proj-blank-live',
+        name: '星辰团队',
+        displayName: options?.displayName ?? '星辰团队',
+        path,
+        lastOpened: '',
+        providerId: null,
+        permissionMode: null,
+      };
+      mocks.projects = [...mocks.projects, created];
+      return created;
+    });
+
+    fireEvent.click(createButton());
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+    // Parent has not unmounted yet after onClose() — must still NOT show duplicate-name alert or invalid input.
+    rerender(<NewAgentPanel onClose={onClose} onCreated={onCreated} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(nameInput).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('restores live duplicate-name validation and error display after a failed creation attempt', async () => {
+    mocks.projects = [
+      { id: 'p-existing', name: 'existing', displayName: '已有团队', path: '/Users/me/.agenteam/projects/existing', lastOpened: '', providerId: null, permissionMode: null },
+    ];
+    const { nameInput } = await openTeam('新锐团队');
+    mocks.addProject.mockRejectedValueOnce(new Error('network timeout'));
+
+    fireEvent.click(createButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent('network timeout');
+    expect(createButton()).toBeEnabled();
+
+    // After failure, typing an existing team name must immediately trigger live duplicate validation again.
+    fireEvent.change(nameInput, { target: { value: '已有团队' } });
+    expect(screen.getByRole('alert')).toHaveTextContent(tl('newAgentPanel.errors.duplicateName'));
+    expect(nameInput).toHaveAttribute('aria-invalid', 'true');
+    expect(createButton()).toBeDisabled();
+
+    // Changing to a unique name clears the duplicate error.
+    fireEvent.change(nameInput, { target: { value: '新锐团队二号' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(nameInput).not.toHaveAttribute('aria-invalid', 'true');
+    expect(createButton()).toBeEnabled();
+  });
 });

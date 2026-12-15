@@ -812,4 +812,59 @@ describe('TeamEmployeesTab', () => {
     );
     await waitFor(() => expect(rowPill).toHaveTextContent('Gemini 4 Neon · 低'));
   });
+
+  it('does not flash duplicate-name alert while creating a new employee when roster refreshes mid-flight, and restores validation on failure', async () => {
+    let resolvePin!: () => void;
+    const pinPromise = new Promise<void>((resolve) => {
+      resolvePin = resolve;
+    });
+    const newlyCreatedEmployee = {
+      id: 'emp-new-race',
+      teamAgentId: 'team-agent-1',
+      name: '架构师小王',
+      roleTitle: '负责人',
+      activeSessionId: 'sess-new-race',
+      archivedSessionIds: [],
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+    mocks.createSession.mockResolvedValueOnce({
+      id: 'sess-new-race',
+      agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+      title: '架构师小王',
+      createdAt: '2026-12-15T00:00:00Z',
+      lastActiveAt: '2026-12-15T00:00:00Z',
+    });
+    mocks.createEmployee.mockImplementationOnce(async () => {
+      // Pause post-create leader pin while an external refresh reloads employees containing the newly created member.
+      mocks.updateSession.mockImplementationOnce(() => pinPromise);
+      return newlyCreatedEmployee;
+    });
+    mocks.listEmployees.mockResolvedValueOnce(INITIAL_EMPLOYEES).mockResolvedValue([
+      ...INITIAL_EMPLOYEES,
+      newlyCreatedEmployee,
+    ]);
+
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+    await screen.findByText('员工一号');
+
+    fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
+    const nameInput = screen.getByLabelText('智能体名称');
+    fireEvent.change(nameInput, { target: { value: '架构师小王' } });
+    fireEvent.click(screen.getByLabelText('设为团队负责人'));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(mocks.createEmployee).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.updateSession).toHaveBeenCalledWith('sess-new-race', { pinned: true }));
+
+    // Trigger external roster reload while create is still in flight (saving === true).
+    window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, { detail: { sessionId: 'sess-new-race' } }));
+    await waitFor(() => expect(mocks.listEmployees.mock.calls.length).toBeGreaterThanOrEqual(2));
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(nameInput).not.toHaveAttribute('aria-invalid', 'true');
+
+    resolvePin();
+    await waitFor(() => expect(screen.queryByLabelText('智能体名称')).not.toBeInTheDocument());
+  });
 });

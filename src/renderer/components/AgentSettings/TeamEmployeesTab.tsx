@@ -502,6 +502,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   }, [i18n.language]);
 
   const duplicateNameError = useMemo(() => {
+    if (saving || !formOpen) return null;
     const trimmedName = form.name.trim();
     if (!trimmedName || !teamAgentId) return null;
     const duplicate = findDuplicateEmployeeInTeam(
@@ -511,13 +512,19 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       form.id || undefined,
     );
     return duplicate ? formatDuplicateEmployeeNameError(trimmedName) : null;
-  }, [employees, form.id, form.name, teamAgentId]);
+  }, [employees, form.id, form.name, formOpen, saving, teamAgentId]);
 
   const handleSubmit = useCallback(async () => {
     const trimmedName = form.name.trim();
     if (!trimmedName || !teamAgentId || saving) return;
-    if (duplicateNameError) {
-      toastRef.current.error(duplicateNameError);
+    const duplicate = findDuplicateEmployeeInTeam(
+      employees,
+      teamAgentId,
+      trimmedName,
+      form.id || undefined,
+    );
+    if (duplicate) {
+      toastRef.current.error(formatDuplicateEmployeeNameError(trimmedName));
       return;
     }
     setSaving(true);
@@ -658,7 +665,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setSaving(false);
     }
-  }, [agentDir, duplicateNameError, employees, form, getEffectiveTarget, i18n.language, saving, teamAgentId, teamDefaultRuntime, upsertLocalSession]);
+  }, [agentDir, employees, form, getEffectiveTarget, i18n.language, saving, teamAgentId, teamDefaultRuntime, upsertLocalSession]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
