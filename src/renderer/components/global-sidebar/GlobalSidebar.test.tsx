@@ -2777,6 +2777,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(pluginsLabel).not.toBeNull();
     expect(pluginsLabel).toHaveClass('sidebar-island-plugin-label', 'shrink-0', 'whitespace-nowrap');
     expect(pluginsLabel).not.toHaveClass('truncate');
+    expect(footer).toHaveAttribute('data-global-sidebar-footer-actions');
     const stack = pluginsBtn.querySelector('[data-sidebar-plugin-icon-stack]') as HTMLElement;
     expect(stack).not.toBeNull();
     expect(stack).toHaveAttribute('data-plugin-stack-expanded', 'true');
