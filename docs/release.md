@@ -1,6 +1,49 @@
-# AgenTeam 桌面端内测发布与 Promote 运维手册（ISS-023）
+# AgenTeam 桌面端内测发布、加速治理与 Promote 运维手册（ISS-023 / ISS-024）
 
 正式版与内测版共用同一套升级公钥与 Tauri 清单格式，但凭据、存储桶与审批权限完全隔离。任何公开仓工作流都不得通过 `push.tags: ['v*']` 直发生产，也不得把候选安装包上传为 GitHub Actions Artifact。
+
+## 零、`PR-0` 运维安全基线操作清单（合并 PR `#293` 前后由管理员按序手动执行）
+
+> 以下操作均涉及 GitHub 分支保护、Environments、Cloudflare R2/Secrets 或生产 Hub 服务，严禁由 CI 或自动化脚本擅自改动；请按序逐项核对勾选。
+
+### 0.1 GitHub 仓库分支保护与 Tag Ruleset
+- [ ] 为 `main` 开启 Branch Protection / Ruleset：禁止直接推送与强制推送（`Block force pushes`）、要求通过 PR 合入，并绑定必需状态检查（Require status checks：`ci-verdict` / `Test` 核心门禁）。
+- [ ] 为 `v*` 创建受保护 Tag Ruleset：仅允许发布工作流 / Owner 创建，禁止更新与删除，作为 `promote-release.yml` 末步创建正式 Tag 的外部护栏。
+
+### 0.2 GitHub Environments 与 Cloudflare R2 最小权限 Token
+- [ ] 在 Cloudflare R2 新建私有候选桶 `agenteam-releases-private`（关闭 Public Access 与 `r2.dev` 域名，配置 30 天生命周期回收规则）。
+- [ ] 在 Cloudflare 生成 **4 枚最小权限隔离 Token**（严禁复用旧全局写密钥）：
+  - [ ] 私有桶读写 Token（仅 `agenteam-releases-private` Object Read & Write）→ 配置到 `agenteam-beta-publish` 的 `BETA_R2_*`；
+  - [ ] 私有桶只读 Token（仅 `agenteam-releases-private` Object Read）→ 配置到 `production-release` 的 `BETA_R2_*` 与生产 Hub `.env`；
+  - [ ] 公开桶条件写 Token（仅 `agenteam-downloads` `releases/*` Object Read & Write）→ 配置到 `production-release` 的 `R2_*`；
+  - [ ] 组件专用 Token（仅 `agenteam-downloads` `components/codex/*` Object Read & Write）→ 配置到 `agenteam-components-publish` 的 `R2_COMPONENTS_*`。
+- [ ] 在 GitHub **Settings → Environments** 创建并锁定以下 3 个环境（均限定 Deployment branches = `main` only）：
+  - [ ] `agenteam-beta-publish`（配置 `BETA_R2_*` 读写、`DESKTOP_RELEASE_ADMIN_TOKEN` 非 `pt_`、`HUB_API_BASE_URL`、`TAURI_SIGNING_PRIVATE_KEY*` 及可选 Apple 签名公证密钥）；
+  - [ ] `production-release`（开启 `Required reviewers`、关闭管理员绕过，仅配 `BETA_R2_*` 只读 + `R2_*` 公开条件写 + `DESKTOP_RELEASE_ADMIN_TOKEN` + `HUB_API_BASE_URL`，**严禁**存入任何签名私钥或 Apple 证书）；
+  - [ ] `agenteam-components-publish`（配置 `R2_COMPONENTS_*` 与组件签名密钥）。
+
+### 0.3 审批清退 `~3.8 GiB` 历史 Tag 孤儿缓存（只读核查 → 审批后逐项清退）
+- [ ] 先只读盘点当前仓库 Actions 缓存占用（尤其旧 `refs/tags/v*` 产生的孤儿 Rust/docproc 缓存）：
+  ```bash
+  gh actions-cache list -R micsnq2yoma-lgtm/AgenTeam --limit 100 --sort size-in-bytes --order desc
+  ```
+- [ ] 人工确认仅筛选 `ref` 为 `refs/tags/*` 或已淘汰旧键的孤儿条目（**勿删当前 `refs/heads/main` 有效热缓存**），经审批后按 ID 逐项清理：
+  ```bash
+  # 示例：仅替换 <cache-id> 为上述只读列表确认的孤儿缓存 ID
+  gh actions-cache delete <cache-id> -R micsnq2yoma-lgtm/AgenTeam --confirm
+  ```
+- [ ] 清理后再次运行 `gh actions-cache list` 核实总占用回落至安全水位（远低于 10 GiB 淘汰红线）。
+
+### 0.4 生产 Hub `.env` 补齐与 `AgenTeam-Hub main` 平滑部署
+- [ ] 在生产 Hub 服务器 `.env`（或 systemd `EnvironmentFile`）补齐 `BETA_R2_ACCOUNT_ID`、`BETA_R2_BUCKET=agenteam-releases-private`、`BETA_R2_ACCESS_KEY_ID`、`BETA_R2_SECRET_ACCESS_KEY`、`DESKTOP_RELEASE_ADMIN_TOKEN`、`DESKTOP_BETA_ORG_SLUG=agenteam-dev`（详情见第二节第 3 项）。
+- [ ] 平滑部署 `AgenTeam-Hub main` 并重启服务，验证管理控制面鉴权与内测 `latest` / `authorize-install` 接口健康。
+
+### 0.5 `D-07A` A/B 验收达标标准与旧全局 `agenteam-signing` 轮换撤销
+- [ ] 合并 PR `#293` 后，执行 **≥5 对交错运行**（A/B 对比，记录每次 `release.yml` 写入 `$GITHUB_STEP_SUMMARY` 的 `cache_key`、`cache_hit_status`（`Exact / Partial / Miss`）、`npm ci` / `docproc` / `rust_build` / `bundle` / `gate` 阶段秒数与 `cargo --timings` 摘要），以中位数确认：
+  - [ ] 正常业务改动的 `release.yml` 热构建 `cache_hit_status` 稳定命中 `Exact` 或 `Partial`（无因 `1.100.1` 工具链漂移或 Tag 孤儿缓存导致的整库冷编译）；
+  - [ ] 同 `source_sha` 未通过 `Test` 时 `prepare` 秒级 Fail-Closed 阻断，零白跑构建；
+  - [ ] Windows 双基线（`Stable → Candidate` 与真实 `ActiveBeta → Candidate`）与 macOS `macos_gate` 均全绿。
+- [ ] 全链路内测发布 → `agenteam-dev` 真机验收 → Owner 审批 Promote → Yank 演练全部通过后，按第二节第 4 项时序轮换并撤销 Cloudflare 中旧全局 `agenteam-signing` 的生产 R2 写密钥，记录撤销时间与操作人。
 
 ## 一、总体流程
 
@@ -20,10 +63,18 @@
 
 - 仅支持受保护 `main` 上手动 `workflow_dispatch`；所有任务带 `github.repository == 'micsnq2yoma-lgtm/AgenTeam'` 与 `github.ref == 'refs/heads/main'` 双护栏，顶层权限仅 `contents: read`。
 - 输入：
-  - `source_sha`（必填）：已在 `main` 历史中的完整 40 位提交 SHA；`prepare` 会校验其等于 checkout HEAD 且是 `origin/main` 祖先。
+  - `source_sha`（必填）：已在 `main` 历史中的完整 40 位提交 SHA；`prepare`（拥有 `actions: read`）除校验其等于 checkout HEAD 且是 `origin/main` 祖先外，还会查询同仓 `.github/workflows/test.yml` 在该 `source_sha` 上的最新 Run 最新 `run_attempt`，强制要求 `status == "completed"` 且 `conclusion == "success"`（存在 `ci-verdict` Job 时亦须 `success`），否则立即 Fail-Closed 阻断。
   - `release_id`（可选）：留空时每个 target 自动生成 `rel_<32 位小写十六进制>`。Hub 的 `beta_releases.release_id` 是主键，同一 release_id 只能对应一个 target；当 `targets=all` 且显式传入 `release_id` 时，工作流自动派生 `<release_id>w`（Windows）与 `<release_id>m`（macOS），因此显式值需足够短以通过 `^rel_[a-z0-9]{16,48}$` 校验。
   - `targets`：`windows-x86_64` / `darwin-aarch64` / `all`，各 target 独立推进。
   - `activate_beta`：布尔，默认 `true`。只有门禁全绿才会调用 Hub activate；设为 `false` 时只封存并注册 `STAGED`。
+  - `mode`：`candidate`（默认）或 `warm-cache-only`。`warm-cache-only` 仅按需预热 `refs/heads/main` 缓存（对齐 `--features tauri/custom-protocol --bins`），不绑定签名环境、零签名密钥参与。
+- **构建与签名隔离及缓存治理（ISS-024）**：
+  - 5 个发布/打包工作流全部第三方 Action 均固定官方 40 位 commit SHA；`Swatinem/rust-cache` 前置显式固定 Rust `1.92.0`，保持多行 `workspaces`，统一关闭 `cache-on-failure` / `cache-workspace-crates` / `cache-bin`，且仅允许 `refs/heads/main` 写入缓存；`macos-unsigned-dmg.yml` 彻底隔离为只读 `ephemeral` 键，严禁读写正式发布缓存。
+  - Windows 与 macOS 编译步骤均在零签名密钥环境下执行；Tauri updater 私钥与 Apple 证书/公证密钥仅在编译后的独立签名步骤注入。
+  - 各构建、门禁与预热 Job 末尾均以 `if: always()` 向 `$GITHUB_STEP_SUMMARY` 输出结构化 A/B 指标（`cache_key`、`cache_hit_status`、各阶段秒数与 `cargo --timings` 摘要）。
+- **自动门禁 Job**（`windows_gate` 矩阵 `Stable` / `ActiveBeta` + `macos_gate`）：
+  - `windows_gate` 从私有桶 `beta-heads/windows-x86_64.json` 指针解析真实上一活跃 Beta 基线（存在则下载并验签后执行 `ActiveBeta → Candidate` 真实升级烟测；仅首轮无指针或已 Yank 清空时才显式走 `N/A`），且 `qa/verify-windows-candidate-upgrade.ps1` 强制校验候选 `.sig`（已移除过渡期 `SkipLegacy` 旁路）。
+  - `macos_gate` 在 `macos_arm64` 封存后独立从私有桶下载候选，复算 SHA-256 与 Minisign 签名，校验 `stapler validate`、`spctl`、`codesign --verify --deep --strict`、全量 Mach-O 审计（零 `get-task-allow`）并生成/复核证据包；`activate_beta_macos` 仅在 `macos_gate` 通过后执行。
 - **Windows Job**（`windows_candidate`，`agenteam-beta-publish` 环境）：
   - 使用既有 `build_windows.ps1 -Candidate -SkipPortable` 构建并做 NSIS 安装/启动烟测。
   - 使用 Tauri updater 私钥为候选 `.exe` 签名。

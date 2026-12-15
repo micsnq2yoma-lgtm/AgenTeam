@@ -32,6 +32,14 @@ on:
         type: boolean
         required: false
         default: true
+      mode:
+        description: 'Run the candidate release pipeline or warm caches only (warm-cache-only has zero signing secrets)'
+        type: choice
+        required: false
+        default: 'candidate'
+        options:
+          - 'candidate'
+          - 'warm-cache-only'
 
 permissions:
   contents: read
@@ -44,6 +52,9 @@ jobs:
   prepare:
     if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 10
     outputs:
       source_sha: ${{ steps.validate.outputs.source_sha }}
@@ -52,8 +63,9 @@ jobs:
       build_macos: ${{ steps.validate.outputs.build_macos }}
       windows_release_id: ${{ steps.validate.outputs.windows_release_id }}
       macos_release_id: ${{ steps.validate.outputs.macos_release_id }}
+      mode: ${{ steps.validate.outputs.mode }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           fetch-depth: 0
@@ -65,6 +77,7 @@ jobs:
           INPUT_SOURCE_SHA: ${{ inputs.source_sha }}
           INPUT_RELEASE_ID: ${{ inputs.release_id }}
           INPUT_TARGETS: ${{ inputs.targets }}
+          INPUT_MODE: ${{ inputs.mode }}
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -94,8 +107,13 @@ jobs:
             echo "Unsupported targets value: $INPUT_TARGETS" >&2
             exit 1
           fi
+          if [[ "$INPUT_MODE" != "candidate" && "$INPUT_MODE" != "warm-cache-only" ]]; then
+            echo "Unsupported mode value: $INPUT_MODE" >&2
+            exit 1
+          fi
           export INPUT_RELEASE_ID
           export INPUT_TARGETS
+          export INPUT_MODE
           export RELEASE_VERSION="$version"
           export SOURCE_SHA="$source_sha"
           node --input-type=module <<'NODE'
@@ -103,6 +121,7 @@ jobs:
           import { appendFileSync } from 'node:fs';
 
           const targets = process.env.INPUT_TARGETS;
+          const mode = process.env.INPUT_MODE;
           const buildWindows = targets === 'windows-x86_64' || targets === 'all';
           const buildMacos = targets === 'darwin-aarch64' || targets === 'all';
           const inputId = (process.env.INPUT_RELEASE_ID || '').trim();
@@ -144,13 +163,102 @@ jobs:
             `build_macos=${buildMacos}`,
             `windows_release_id=${windowsId}`,
             `macos_release_id=${macosId}`,
+            `mode=${mode}`,
           ];
           appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
+          NODE
+      - name: Require latest same-source_sha main Test run attempt green
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ steps.validate.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test -n "$SOURCE_SHA"
+          test -n "$GH_TOKEN"
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+
+          const repo = (process.env.GITHUB_REPOSITORY || '').trim();
+          const sha = (process.env.SOURCE_SHA || '').trim().toLowerCase();
+          const token = (process.env.GH_TOKEN || '').trim();
+          if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('Invalid GITHUB_REPOSITORY');
+          if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Invalid SOURCE_SHA for Test gate');
+          if (!token) throw new Error('Missing GitHub token for Test gate');
+          const apiBase = `${(process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '')}/repos/${repo}`;
+          const githubFetch = async (url) => {
+            const response = await fetch(url, {
+              headers: {
+                accept: 'application/vnd.github+json',
+                authorization: `Bearer ${token}`,
+                'x-github-api-version': '2022-11-28',
+              },
+            });
+            const text = await response.text();
+            let body = null;
+            try { body = JSON.parse(text); } catch { body = null; }
+            if (!response.ok) {
+              throw new Error(`GitHub API failed (${response.status}) for ${url}: ${text.slice(0, 240)}`);
+            }
+            return body;
+          };
+          const runsBody = await githubFetch(
+            `${apiBase}/actions/workflows/test.yml/runs?head_sha=${sha}&per_page=30`,
+          );
+          const sameShaRuns = (runsBody?.workflow_runs || []).filter((run) => (
+            run
+            && String(run.head_sha || '').toLowerCase() === sha
+            && String(run.path || '.github/workflows/test.yml') === '.github/workflows/test.yml'
+          ));
+          if (sameShaRuns.length === 0) {
+            throw new Error(`No Test workflow run found for source_sha ${sha}; refusing to build before main Test is green`);
+          }
+          sameShaRuns.sort((a, b) => {
+            const aTime = Date.parse(a.created_at || a.updated_at || 0) || 0;
+            const bTime = Date.parse(b.created_at || b.updated_at || 0) || 0;
+            return bTime - aTime || (Number(b.id) - Number(a.id));
+          });
+          const latest = sameShaRuns[0];
+          const attemptNumber = Number(latest.run_attempt || 1);
+          if (!Number.isInteger(attemptNumber) || attemptNumber < 1) {
+            throw new Error(`Invalid Test run attempt for run ${latest.id}`);
+          }
+          const runAttempt = await githubFetch(
+            `${apiBase}/actions/runs/${latest.id}/attempts/${attemptNumber}`,
+          );
+          if (runAttempt?.status !== 'completed' || runAttempt?.conclusion !== 'success') {
+            throw new Error(
+              `Latest main Test run ${latest.id} attempt ${attemptNumber} for ${sha} is not green `
+              + `(status=${runAttempt?.status ?? 'unknown'}, conclusion=${runAttempt?.conclusion ?? 'unknown'}); refusing to build`,
+            );
+          }
+          const jobsBody = await githubFetch(
+            `${apiBase}/actions/runs/${latest.id}/attempts/${attemptNumber}/jobs?per_page=100`,
+          );
+          const jobs = jobsBody?.jobs || [];
+          const verdict = jobs.find((job) => job && job.name === 'ci-verdict');
+          if (verdict && (verdict.status !== 'completed' || verdict.conclusion !== 'success')) {
+            throw new Error(
+              `ci-verdict job in Test run ${latest.id} attempt ${attemptNumber} is not green `
+              + `(status=${verdict.status ?? 'unknown'}, conclusion=${verdict.conclusion ?? 'unknown'}); refusing to build`,
+            );
+          }
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### Same-source_sha main Test gate PASS',
+            '',
+            `- Source SHA: \`${sanitize(sha)}\``,
+            `- Test run: \`${sanitize(latest.id)}#attempt-${sanitize(attemptNumber)}\``,
+            `- Run conclusion: \`${sanitize(runAttempt.conclusion)}\``,
+            `- ci-verdict: \`${verdict ? sanitize(verdict.conclusion) : 'not present (run-level success enforced)'}\``,
+            '',
+          ].join('\n'));
           NODE
 
   windows_candidate:
     needs: prepare
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.build_windows == 'true'
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'candidate' && needs.prepare.outputs.build_windows == 'true'
     runs-on: windows-2022
     environment: agenteam-beta-publish
     timeout-minutes: 240
@@ -165,8 +273,9 @@ jobs:
       CARGO_INCREMENTAL: '0'
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
       NODE_OPTIONS: '--max-old-space-size=4096'
+      CARGO_BUILD_TIMINGS: 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
@@ -178,11 +287,13 @@ jobs:
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
           if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Invalid release version' }
           if ($version -ne $env:EXPECTED_VERSION) { throw "package.json version $version does not match validated release version $($env:EXPECTED_VERSION)" }
-      - uses: actions/setup-node@v4
+      - uses: dtolnay/rust-toolchain@8cab4547655b62d0ed0d7dbbfdf65b310593c75c # 1.92.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
           cache: 'npm'
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        id: rust_cache
         with:
           # Cache both Cargo workspaces: the Tauri app and its document-worker
           # sidecar (a separate workspace with its own Cargo.lock/target).
@@ -190,23 +301,59 @@ jobs:
             src-tauri
             src-tauri/document-worker
           shared-key: 'windows-release'
-          cache-on-failure: true
+          cache-on-failure: false
+          cache-workspace-crates: false
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Cache prepared document-processing resources
+        id: docproc_cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: src-tauri/resources/document-processing-cache/prepared
+          key: docproc-prepared-${{ runner.os }}-x86_64-pc-windows-msvc-${{ hashFiles('src-tauri/document-worker/resource-lock.json', 'scripts/prepare-document-processing.mjs') }}
+          restore-keys: |
+            docproc-prepared-${{ runner.os }}-x86_64-pc-windows-msvc-
       - name: Prepare locked dependencies
         shell: pwsh
         run: |
           . ./scripts/windows-build-environment.ps1
           & ./scripts/download_nodejs.ps1
           Use-BundledNodeBuildTools -ProjectDir $env:GITHUB_WORKSPACE
-          npm ci --no-audit --no-fund
       - name: Build NSIS installer
         shell: pwsh
-        run: ./build_windows.ps1 -Candidate -SkipPortable
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metricsDir = Join-Path $env:RUNNER_TEMP 'ab-metrics'
+          New-Item -ItemType Directory -Path $metricsDir -Force | Out-Null
+          $docStart = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          & node scripts/prepare-native-inference.mjs 'x86_64-pc-windows-msvc'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $docEnd = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          Set-Content -LiteralPath (Join-Path $metricsDir 'docproc.seconds') -Value ([string]($docEnd - $docStart)) -Encoding ascii
+          $supportsSkipNpmCi = (Get-Content -Raw -LiteralPath './build_windows.ps1') -match '\[switch\]\$SkipNpmCi\b'
+          $buildArgs = @('-Candidate', '-SkipPortable')
+          if ($supportsSkipNpmCi) {
+            $npmStart = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            npm ci --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $npmEnd = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            Set-Content -LiteralPath (Join-Path $metricsDir 'npm_ci.seconds') -Value ([string]($npmEnd - $npmStart)) -Encoding ascii
+            $buildArgs += '-SkipNpmCi'
+          }
+          $buildStart = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          & ./build_windows.ps1 @buildArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $buildEnd = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          Set-Content -LiteralPath (Join-Path $metricsDir 'rust_build.seconds') -Value ([string]($buildEnd - $buildStart)) -Encoding ascii
       - name: Check package identity and record installer digest
         id: package
         shell: pwsh
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
+          $metricsDir = Join-Path $env:RUNNER_TEMP 'ab-metrics'
+          New-Item -ItemType Directory -Path $metricsDir -Force | Out-Null
+          $bundleStart = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
           $name = "AgenTeam_${env:VERSION}_x64-setup.exe"
           $installer = Get-Item -LiteralPath "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/$name"
           New-Item -ItemType Directory candidate | Out-Null
@@ -214,6 +361,8 @@ jobs:
           $sdkHash = (Get-FileHash -LiteralPath 'src-tauri/resources/claude-agent-sdk/claude.exe').Hash
           "sdk_sha256=$sdkHash" >> $env:GITHUB_OUTPUT
           (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  $name" | Set-Content candidate/SHA256SUMS -Encoding ascii
+          $bundleEnd = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          Set-Content -LiteralPath (Join-Path $metricsDir 'bundle.seconds') -Value ([string]($bundleEnd - $bundleStart)) -Encoding ascii
       - name: Check updater signing and profile import
         run: node --test scripts/agenteam-release.test.mjs
       - name: Install and launch the candidate on the disposable runner
@@ -374,6 +523,78 @@ jobs:
             '',
           ].join('\n'));
           NODE
+      - name: Append A/B build metrics to job summary
+        if: always()
+        shell: bash
+        env:
+          METRICS_JOB: windows_candidate
+          RUST_CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
+          RUST_CACHE_KEY: ${{ steps.rust_cache.outputs.cache-key }}
+          DOCPROC_CACHE_HIT: ${{ steps.docproc_cache.outputs.cache-hit }}
+          DOCPROC_CACHE_KEY: ${{ steps.docproc_cache.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const workspace = (process.env.GITHUB_WORKSPACE || '.').trim();
+          const metricsDir = join((process.env.RUNNER_TEMP || '').trim(), 'ab-metrics');
+          const readStage = (name) => {
+            try { return readFileSync(join(metricsDir, `${name}.seconds`), 'utf8').trim(); } catch { return 'n/a'; }
+          };
+          const hasNonEmptyDir = (dir) => {
+            try { return statSync(dir).isDirectory() && readdirSync(dir).length > 0; } catch { return false; }
+          };
+          const targetDirs = [
+            join(workspace, 'src-tauri', 'target'),
+            join(workspace, 'src-tauri', 'document-worker', 'target'),
+          ];
+          const exactHit = String(process.env.RUST_CACHE_HIT || '').trim().toLowerCase() === 'true';
+          const cacheHitStatus = exactHit ? 'Exact' : (targetDirs.some(hasNonEmptyDir) ? 'Partial' : 'Miss');
+          const cacheKey = (process.env.RUST_CACHE_KEY || '').trim() || `rust-cache:${(process.env.METRICS_JOB || 'job').trim()}`;
+          const docprocKey = (process.env.DOCPROC_CACHE_KEY || '').trim() || 'n/a';
+          const docprocHit = String(process.env.DOCPROC_CACHE_HIT || '').trim().toLowerCase() === 'true';
+          const timings = [];
+          const scanTimings = (dir, depth = 0) => {
+            if (depth > 4) return;
+            let entries = [];
+            try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+            for (const entry of entries) {
+              const full = join(dir, entry.name);
+              if (entry.isDirectory()) {
+                if (entry.name === 'cargo-timings') {
+                  try {
+                    for (const file of readdirSync(full)) {
+                      if (file.endsWith('.html')) {
+                        try { timings.push(`${file} (${statSync(join(full, file)).size} bytes)`); } catch {}
+                      }
+                    }
+                  } catch {}
+                } else if (depth < 4) {
+                  scanTimings(full, depth + 1);
+                }
+              }
+            }
+          };
+          for (const dir of targetDirs) scanTimings(dir);
+          const npmCi = readStage('npm_ci');
+          const docproc = readStage('docproc');
+          const rustBuild = readStage('rust_build');
+          const bundle = readStage('bundle');
+          const gate = readStage('gate');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            `### A/B build metrics (${(process.env.METRICS_JOB || 'job').trim()})`,
+            '',
+            `- cache_key: \`${cacheKey}\``,
+            `- cache_hit_status: \`${cacheHitStatus}\``,
+            `- docproc_cache_key: \`${docprocKey}\``,
+            `- docproc_cache_hit: \`${docprocHit}\``,
+            `- stage_seconds: \`npm_ci=${npmCi} npm ci=${npmCi} docproc=${docproc} rust_build=${rustBuild} bundle=${bundle} gate=${gate}\``,
+            `- cargo --timings summary: \`${timings.length ? timings.join('; ') : 'n/a'}\``,
+            '',
+          ].join('\n'));
+          NODE
 
   # ---------------------------------------------------------------------------
   # Automated gate: two fresh disposable Windows runners run the upgrade smoke
@@ -385,7 +606,7 @@ jobs:
   # ---------------------------------------------------------------------------
   windows_gate:
     needs: [prepare, windows_candidate]
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.build_windows == 'true' && needs.windows_candidate.result == 'success'
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'candidate' && needs.prepare.outputs.build_windows == 'true' && needs.windows_candidate.result == 'success'
     runs-on: windows-2022
     environment: agenteam-beta-publish
     timeout-minutes: 35
@@ -396,14 +617,14 @@ jobs:
           - baseline: Stable
             label: 'Stable -> Candidate'
           - baseline: ActiveBeta
-            label: 'Active Beta -> Candidate (N/A baseline when no prior beta)'
+            label: 'Active Beta -> Candidate (real active-head baseline; N/A only when no prior active beta)'
     name: Windows gate (${{ matrix.label }})
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
       - name: Download sealed candidate from private R2 and verify digest
@@ -419,6 +640,8 @@ jobs:
           BETA_R2_SECRET_ACCESS_KEY: ${{ secrets.BETA_R2_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/ab-metrics"
+          date +%s > "${RUNNER_TEMP}/ab-metrics/gate.start"
           test -n "$ARTIFACT_KEY"
           test -n "$SIG_KEY"
           test -n "$EXPECTED_SHA256"
@@ -447,12 +670,155 @@ jobs:
           writeFileSync(`${destination}.sig`, signature.body);
           console.log(`Downloaded and verified private candidate ${destination} (${downloaded.size} bytes, ${downloaded.sha256}).`);
           NODE
+      - name: Resolve real Active Beta baseline from private R2 active-head pointer
+        id: active_beta
+        if: matrix.baseline == 'ActiveBeta'
+        shell: bash
+        env:
+          CURRENT_RELEASE_ID: ${{ needs.windows_candidate.outputs.release_id }}
+          TARGET: 'windows-x86_64'
+          CANDIDATE_VERSION: ${{ needs.prepare.outputs.version }}
+          BETA_R2_ACCOUNT_ID: ${{ secrets.BETA_R2_ACCOUNT_ID }}
+          BETA_R2_BUCKET: ${{ secrets.BETA_R2_BUCKET || vars.BETA_R2_BUCKET || 'agenteam-releases-private' }}
+          BETA_R2_ACCESS_KEY_ID: ${{ secrets.BETA_R2_ACCESS_KEY_ID }}
+          BETA_R2_SECRET_ACCESS_KEY: ${{ secrets.BETA_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+          import { basename } from 'node:path';
+          import { verifyInstaller, TAURI_UPDATER_PUBKEY } from './scripts/agenteam-release.mjs';
+          import { R2S3Client, resolveBetaR2Config } from './scripts/publish-r2-release.mjs';
+
+          const setOutputs = (outputs) => {
+            const lines = Object.entries(outputs).map(([key, value]) => `${key}=${String(value)}`);
+            appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
+          };
+          const parseSemver = (value) => {
+            const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(String(value || '').trim());
+            return match ? match.slice(1).map(Number) : null;
+          };
+          const compareSemver = (left, right) => {
+            for (let i = 0; i < 3; i += 1) {
+              if (left[i] !== right[i]) return left[i] - right[i];
+            }
+            return 0;
+          };
+
+          const target = (process.env.TARGET || '').trim();
+          const candidateReleaseId = (process.env.CURRENT_RELEASE_ID || '').trim();
+          const candidateVersion = parseSemver(process.env.CANDIDATE_VERSION);
+          if (target !== 'windows-x86_64') throw new Error(`Unexpected target ${target}`);
+          if (!candidateVersion) throw new Error('Invalid candidate version');
+          const pointerKey = `beta-heads/${target}.json`;
+          const config = resolveBetaR2Config(process.env);
+          const client = new R2S3Client({ ...config, credentialLabel: 'BETA_R2' });
+          const pointerObject = await client.getObject(pointerKey, { acceptNotFound: true });
+          if (!pointerObject) {
+            setOutputs({
+              status: 'N/A',
+              installer_path: 'N/A',
+              signature_path: '',
+              version: '',
+              detail: 'No prior Windows beta active-head pointer exists in private R2; explicit N/A baseline only for first beta round',
+            });
+            console.log('Active Beta baseline: N/A (no active-head pointer in private R2).');
+            process.exit(0);
+          }
+          let pointer;
+          try {
+            pointer = JSON.parse(pointerObject.body.toString('utf8'));
+          } catch {
+            throw new Error(`Active-head pointer ${pointerKey} is not valid JSON; refusing N/A fallback`);
+          }
+          if (!pointer || typeof pointer !== 'object' || Array.isArray(pointer)) {
+            throw new Error(`Active-head pointer ${pointerKey} must be a JSON object`);
+          }
+          if (pointer.target !== target) {
+            throw new Error(`Active-head pointer target mismatch: expected ${target}`);
+          }
+          if (!Object.prototype.hasOwnProperty.call(pointer, 'release_id')) {
+            throw new Error('Active-head pointer is missing release_id');
+          }
+          if (pointer.release_id === null) {
+            setOutputs({
+              status: 'N/A',
+              installer_path: 'N/A',
+              signature_path: '',
+              version: '',
+              detail: 'Private R2 active-head pointer is explicitly cleared (yanked); explicit N/A baseline for first active beta round',
+            });
+            console.log('Active Beta baseline: N/A (active-head pointer explicitly cleared).');
+            process.exit(0);
+          }
+          const activeReleaseId = String(pointer.release_id || '').trim();
+          if (!/^rel_[a-z0-9]{16,48}$/.test(activeReleaseId)) {
+            throw new Error('Active-head pointer has invalid release_id');
+          }
+          if (activeReleaseId === candidateReleaseId) {
+            setOutputs({
+              status: 'N/A',
+              installer_path: 'N/A',
+              signature_path: '',
+              version: '',
+              detail: 'Private R2 active-head pointer already references the current candidate; no prior active beta baseline remains',
+            });
+            console.log('Active Beta baseline: N/A (pointer references current candidate).');
+            process.exit(0);
+          }
+          const activeVersionText = String(pointer.version || '').trim();
+          const activeVersion = parseSemver(activeVersionText);
+          if (!activeVersion) throw new Error('Active-head pointer has invalid version');
+          if (compareSemver(activeVersion, candidateVersion) >= 0) {
+            throw new Error(`Active Beta baseline ${activeVersionText} must be strictly lower than candidate ${process.env.CANDIDATE_VERSION}`);
+          }
+          const sha256 = String(pointer.sha256 || '').trim().toLowerCase();
+          if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('Active-head pointer has invalid sha256');
+          const sizeBytes = Number(pointer.size_bytes);
+          if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new Error('Active-head pointer has invalid size_bytes');
+          const artifactKey = String(pointer.artifact_key || '').trim();
+          const expectedPrefix = `candidates/${activeReleaseId}/${target}/${sha256}/`;
+          const expectedFilename = `AgenTeam_${activeVersionText}_x64-setup.exe`;
+          if (!artifactKey.startsWith(expectedPrefix) || basename(artifactKey) !== expectedFilename) {
+            throw new Error('Active-head pointer artifact_key does not match its release/version/digest identity');
+          }
+          const sigKey = String(pointer.sig_key || '').trim();
+          if (sigKey !== `${artifactKey}.sig`) throw new Error('Active-head pointer sig_key does not match artifact_key');
+          mkdirSync('active-beta', { recursive: true });
+          const destination = `active-beta/${basename(artifactKey)}`;
+          const downloaded = await client.downloadFile(artifactKey, destination);
+          if (downloaded.sha256 !== sha256 || downloaded.size !== sizeBytes) {
+            throw new Error(`Active Beta baseline download digest/size mismatch: got ${downloaded.sha256}/${downloaded.size}, expected ${sha256}/${sizeBytes}`);
+          }
+          const signature = await client.getObject(sigKey, { acceptNotFound: false });
+          if (!signature || !signature.body || signature.body.length === 0) {
+            throw new Error(`Active Beta baseline signature not found: ${sigKey}`);
+          }
+          const signatureText = signature.body.toString('utf8').trim();
+          if (!signatureText) throw new Error('Active Beta baseline signature is empty');
+          await verifyInstaller(destination, signatureText, TAURI_UPDATER_PUBKEY);
+          const signaturePath = `${destination}.sig`;
+          writeFileSync(signaturePath, signature.body);
+          setOutputs({
+            status: 'REAL',
+            installer_path: destination,
+            signature_path: signaturePath,
+            version: activeVersionText,
+            detail: `Active Beta baseline ${activeVersionText} (${activeReleaseId}) resolved from private R2 active-head pointer`,
+          });
+          console.log(`Active Beta baseline resolved: ${activeVersionText} (${activeReleaseId}) -> ${destination}`);
+          NODE
       - name: Run baseline to candidate upgrade verification
         shell: pwsh
         timeout-minutes: 10
         env:
           EXPECTED_SDK_SHA256: ${{ needs.windows_candidate.outputs.sdk_sha256 }}
           BASELINE_MODE: ${{ matrix.baseline }}
+          ACTIVE_BETA_STATUS: ${{ steps.active_beta.outputs.status }}
+          ACTIVE_BETA_INSTALLER_PATH: ${{ steps.active_beta.outputs.installer_path }}
+          ACTIVE_BETA_SIGNATURE_PATH: ${{ steps.active_beta.outputs.signature_path }}
+          ACTIVE_BETA_VERSION: ${{ steps.active_beta.outputs.version }}
+          ACTIVE_BETA_DETAIL: ${{ steps.active_beta.outputs.detail }}
         run: |
           $ErrorActionPreference = 'Stop'
           $candidate = Get-ChildItem -LiteralPath candidate -Filter '*-setup.exe' | Select-Object -First 1
@@ -461,7 +827,15 @@ jobs:
           $signaturePath = "$candidatePath.sig"
           if (-not (Test-Path -LiteralPath $signaturePath)) { throw 'Candidate signature was not downloaded from private R2' }
           if ($env:BASELINE_MODE -eq 'ActiveBeta') {
-            ./qa/verify-windows-candidate-upgrade.ps1 -BaselineMode ActiveBeta -ActiveBetaInstallerPath 'N/A' -CandidateInstallerPath $candidatePath -CandidateSignaturePath $signaturePath -ExpectedSdkSha256 $env:EXPECTED_SDK_SHA256
+            if ($env:ACTIVE_BETA_STATUS -eq 'REAL') {
+              if ([string]::IsNullOrWhiteSpace($env:ACTIVE_BETA_INSTALLER_PATH) -or $env:ACTIVE_BETA_INSTALLER_PATH -eq 'N/A') { throw 'Active Beta pointer resolved without a real installer path' }
+              ./qa/verify-windows-candidate-upgrade.ps1 -BaselineMode ActiveBeta -ActiveBetaInstallerPath $env:ACTIVE_BETA_INSTALLER_PATH -ActiveBetaSignaturePath $env:ACTIVE_BETA_SIGNATURE_PATH -ActiveBetaVersion $env:ACTIVE_BETA_VERSION -CandidateInstallerPath $candidatePath -CandidateSignaturePath $signaturePath -ExpectedSdkSha256 $env:EXPECTED_SDK_SHA256
+            } elseif ($env:ACTIVE_BETA_STATUS -eq 'N/A') {
+              # Explicit N/A comes only from the private R2 active-head pointer resolver above.
+              ./qa/verify-windows-candidate-upgrade.ps1 -BaselineMode ActiveBeta -ActiveBetaInstallerPath 'N/A' -CandidateInstallerPath $candidatePath -CandidateSignaturePath $signaturePath -ExpectedSdkSha256 $env:EXPECTED_SDK_SHA256
+            } else {
+              throw 'Active Beta baseline status was not resolved fail-closed'
+            }
           } else {
             ./qa/verify-windows-candidate-upgrade.ps1 -BaselineMode Stable -CandidateInstallerPath $candidatePath -CandidateSignaturePath $signaturePath -ExpectedSdkSha256 $env:EXPECTED_SDK_SHA256
           }
@@ -512,6 +886,8 @@ jobs:
           CANDIDATE_SHA256: ${{ needs.windows_candidate.outputs.sha256 }}
           CANDIDATE_SIZE_BYTES: ${{ needs.windows_candidate.outputs.size_bytes }}
           BASELINE_MODE: ${{ matrix.baseline }}
+          ACTIVE_BETA_STATUS: ${{ steps.active_beta.outputs.status }}
+          ACTIVE_BETA_DETAIL: ${{ steps.active_beta.outputs.detail }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
@@ -533,6 +909,16 @@ jobs:
           if (!/^[0-9a-f]{64}$/.test(expectedSha) || !Number.isFinite(expectedSize) || expectedSize <= 0) {
             throw new Error('Missing or invalid sealed candidate digest/size for evidence pack verification');
           }
+          const activeBetaStatus = (process.env.ACTIVE_BETA_STATUS || '').trim();
+          const activeBetaDetail = (process.env.ACTIVE_BETA_DETAIL || '').trim();
+          if (baseline === 'ActiveBeta' && !['REAL', 'N/A'].includes(activeBetaStatus)) {
+            throw new Error('ActiveBeta gate missing explicit resolved baseline status');
+          }
+          const dualBaselineDetail = baseline === 'ActiveBeta'
+            ? (activeBetaStatus === 'REAL'
+              ? `${activeBetaDetail}; Active Beta -> Candidate /UPDATE upgrade and launch smoke passed`
+              : `${activeBetaDetail || 'No prior active Windows beta head; explicit N/A baseline'}; stable upgrade path passed`)
+            : 'Stable baseline -> Candidate /UPDATE upgrade and launch smoke passed';
           const independent = hashFileStreaming(candidatePath);
           if (independent.sha256 !== expectedSha || independent.sizeBytes !== expectedSize) {
             throw new Error(`Candidate disk digest/size mismatch: ${independent.sha256}/${independent.sizeBytes} vs sealed ${expectedSha}/${expectedSize}`);
@@ -548,9 +934,7 @@ jobs:
               {
                 name: 'dual-baseline-upgrade',
                 status: 'PASS',
-                detail: baseline === 'ActiveBeta'
-                  ? 'Active Beta baseline N/A (no prior beta installer supplied); stable baseline upgrade path passed'
-                  : 'Stable baseline -> Candidate /UPDATE upgrade and launch smoke passed',
+                detail: dualBaselineDetail,
               },
               {
                 name: 'qa-sandbox-hard-gate',
@@ -560,6 +944,8 @@ jobs:
             ],
             metadata: {
               baselineMode: baseline,
+              activeBetaStatus: baseline === 'ActiveBeta' ? activeBetaStatus : undefined,
+              activeBetaDetail: baseline === 'ActiveBeta' ? activeBetaDetail : undefined,
               gate: 'windows-candidate-gate',
               qaSandbox: true,
             },
@@ -580,33 +966,137 @@ jobs:
             `- Evidence run ID: \`${sanitize(verified.runId)}\``,
             `- Verdict: \`${sanitize(verified.verdict)}\``,
             `- Independent digest recheck: \`${sanitize(recomputed.sha256)}\``,
+            `- Dual baseline detail: ${sanitize(dualBaselineDetail)}`,
+            '',
+          ].join('\n'));
+          NODE
+          start="$(cat "${RUNNER_TEMP}/ab-metrics/gate.start" 2>/dev/null || true)"
+          if [ -n "$start" ]; then
+            now="$(date +%s)"
+            echo $((now - start)) > "${RUNNER_TEMP}/ab-metrics/gate.seconds"
+          fi
+      - name: Append A/B gate metrics to job summary
+        if: always()
+        shell: bash
+        env:
+          METRICS_JOB: windows_gate
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const workspace = (process.env.GITHUB_WORKSPACE || '.').trim();
+          const metricsDir = join((process.env.RUNNER_TEMP || '').trim(), 'ab-metrics');
+          const readStage = (name) => {
+            try { return readFileSync(join(metricsDir, `${name}.seconds`), 'utf8').trim(); } catch { return 'n/a'; }
+          };
+          const hasNonEmptyDir = (dir) => {
+            try { return statSync(dir).isDirectory() && readdirSync(dir).length > 0; } catch { return false; }
+          };
+          const targetDirs = [
+            join(workspace, 'src-tauri', 'target'),
+            join(workspace, 'src-tauri', 'document-worker', 'target'),
+          ];
+          const cacheHitStatus = targetDirs.some(hasNonEmptyDir) ? 'Partial' : 'Miss';
+          const timings = [];
+          const scanTimings = (dir, depth = 0) => {
+            if (depth > 4) return;
+            let entries = [];
+            try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+            for (const entry of entries) {
+              const full = join(dir, entry.name);
+              if (entry.isDirectory()) {
+                if (entry.name === 'cargo-timings') {
+                  try {
+                    for (const file of readdirSync(full)) {
+                      if (file.endsWith('.html')) {
+                        try { timings.push(`${file} (${statSync(join(full, file)).size} bytes)`); } catch {}
+                      }
+                    }
+                  } catch {}
+                } else if (depth < 4) {
+                  scanTimings(full, depth + 1);
+                }
+              }
+            }
+          };
+          for (const dir of targetDirs) scanTimings(dir);
+          const npmCi = readStage('npm_ci');
+          const docproc = readStage('docproc');
+          const rustBuild = readStage('rust_build');
+          const bundle = readStage('bundle');
+          const gate = readStage('gate');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### A/B build metrics (windows_gate)',
+            '',
+            '- cache_key: `n/a (gate job does not restore Rust cache)`',
+            `- cache_hit_status: \`${cacheHitStatus}\``,
+            '- docproc_cache_key: `n/a`',
+            '- docproc_cache_hit: `false`',
+            `- stage_seconds: \`npm_ci=${npmCi} npm ci=${npmCi} docproc=${docproc} rust_build=${rustBuild} bundle=${bundle} gate=${gate}\``,
+            `- cargo --timings summary: \`${timings.length ? timings.join('; ') : 'n/a'}\``,
             '',
           ].join('\n'));
           NODE
 
   activate_beta_windows:
     needs: [prepare, windows_candidate, windows_gate]
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.build_windows == 'true' && needs.windows_gate.result == 'success' && inputs.activate_beta == true
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'candidate' && needs.prepare.outputs.build_windows == 'true' && needs.windows_gate.result == 'success' && inputs.activate_beta == true
     runs-on: ubuntu-latest
     environment: agenteam-beta-publish
     timeout-minutes: 10
     steps:
       - name: Activate windows-x86_64 beta head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+      - name: Activate beta head in Hub and record private R2 active-head pointer
         shell: bash
         env:
           RELEASE_ID: ${{ needs.windows_candidate.outputs.release_id }}
           TARGET: 'windows-x86_64'
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          ARTIFACT_KEY: ${{ needs.windows_candidate.outputs.artifact_key }}
+          SIG_KEY: ${{ needs.windows_candidate.outputs.sig_key }}
+          SHA256: ${{ needs.windows_candidate.outputs.sha256 }}
+          SIZE_BYTES: ${{ needs.windows_candidate.outputs.size_bytes }}
           HUB_API_BASE_URL: ${{ vars.HUB_API_BASE_URL || secrets.HUB_API_BASE_URL || 'https://api.agenteamhub.com' }}
           DESKTOP_RELEASE_ADMIN_TOKEN: ${{ secrets.DESKTOP_RELEASE_ADMIN_TOKEN }}
+          BETA_R2_ACCOUNT_ID: ${{ secrets.BETA_R2_ACCOUNT_ID }}
+          BETA_R2_BUCKET: ${{ secrets.BETA_R2_BUCKET || vars.BETA_R2_BUCKET || 'agenteam-releases-private' }}
+          BETA_R2_ACCESS_KEY_ID: ${{ secrets.BETA_R2_ACCESS_KEY_ID }}
+          BETA_R2_SECRET_ACCESS_KEY: ${{ secrets.BETA_R2_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
           import { appendFileSync } from 'node:fs';
+          import { basename } from 'node:path';
+          import { R2S3Client, resolveBetaR2Config } from './scripts/publish-r2-release.mjs';
 
           const releaseId = (process.env.RELEASE_ID || '').trim();
           if (!/^rel_[a-z0-9]{16,48}$/.test(releaseId)) throw new Error('Missing or invalid candidate release_id for activation');
           const target = (process.env.TARGET || '').trim();
           if (!['windows-x86_64', 'darwin-aarch64'].includes(target)) throw new Error('Invalid target');
+          const version = (process.env.VERSION || '').trim();
+          if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Error('Invalid activation version');
+          const sourceSha = (process.env.SOURCE_SHA || '').trim().toLowerCase();
+          if (!/^[0-9a-f]{40}$/.test(sourceSha)) throw new Error('Invalid activation source_sha');
+          const artifactKey = (process.env.ARTIFACT_KEY || '').trim();
+          const sigKey = (process.env.SIG_KEY || '').trim();
+          const sha256 = (process.env.SHA256 || '').trim().toLowerCase();
+          if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('Invalid activation sha256');
+          const sizeBytes = Number(process.env.SIZE_BYTES);
+          if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new Error('Invalid activation size_bytes');
+          const expectedFilename = target === 'windows-x86_64'
+            ? `AgenTeam_${version}_x64-setup.exe`
+            : `AgenTeam_${version}_aarch64.app.tar.gz`;
+          if (!artifactKey.startsWith(`candidates/${releaseId}/${target}/${sha256}/`) || basename(artifactKey) !== expectedFilename) {
+            throw new Error('Activation artifact_key does not match release/version/digest identity');
+          }
+          if (sigKey !== `${artifactKey}.sig`) throw new Error('Activation sig_key does not match artifact_key');
           const hubUrl = (process.env.HUB_API_BASE_URL || '').trim().replace(/\/+$/, '');
           if (!/^https?:\/\/[^\s]+$/.test(hubUrl)) throw new Error('Invalid HUB_API_BASE_URL');
           const token = (process.env.DESKTOP_RELEASE_ADMIN_TOKEN || '').trim();
@@ -629,6 +1119,38 @@ jobs:
           if (!body || body.status !== 'ACTIVE' || body.release_id !== releaseId || body.active_release_id !== releaseId || body.target !== target) {
             throw new Error('Hub activate did not confirm ACTIVE beta head for the expected candidate');
           }
+          const config = resolveBetaR2Config(process.env);
+          const client = new R2S3Client({ ...config, credentialLabel: 'BETA_R2' });
+          const pointerKey = `beta-heads/${target}.json`;
+          const pointer = {
+            schema: 1,
+            target,
+            release_id: releaseId,
+            version,
+            artifact_key: artifactKey,
+            sig_key: sigKey,
+            sha256,
+            size_bytes: sizeBytes,
+            source_sha: sourceSha,
+            activated_at: new Date().toISOString(),
+          };
+          await client.putObjectBuffer(
+            pointerKey,
+            Buffer.from(`${JSON.stringify(pointer, null, 2)}\n`, 'utf8'),
+            { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' },
+          );
+          const readback = await client.getObject(pointerKey, { acceptNotFound: false });
+          if (!readback || !readback.body) throw new Error(`Active-head pointer verified readback missing: ${pointerKey}`);
+          let parsed = null;
+          try { parsed = JSON.parse(readback.body.toString('utf8')); } catch { parsed = null; }
+          if (
+            !parsed
+            || parsed.release_id !== releaseId
+            || parsed.target !== target
+            || parsed.sha256 !== sha256
+          ) {
+            throw new Error(`Active-head pointer readback mismatch: ${pointerKey}`);
+          }
           const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             `### Beta head activated (${sanitize(target)})`,
@@ -637,25 +1159,31 @@ jobs:
             `- Version: \`${sanitize(body.version)}\``,
             `- Generation: \`${sanitize(body.generation)}\``,
             `- Active head: \`${sanitize(body.active_release_id)}\``,
+            `- Active-head pointer: \`${sanitize(pointerKey)}\` (verified readback)`,
             '',
           ].join('\n'));
           NODE
 
+
   macos_arm64:
     needs: prepare
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.build_macos == 'true'
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'candidate' && needs.prepare.outputs.build_macos == 'true'
     runs-on: macos-26
     environment: agenteam-beta-publish
     outputs:
       target_status: ${{ steps.signing_gate.outputs.target_status }}
       release_id: ${{ steps.seal.outputs.release_id }}
       sha256: ${{ steps.seal.outputs.sha256 }}
+      artifact_key: ${{ steps.seal.outputs.artifact_key }}
+      sig_key: ${{ steps.seal.outputs.sig_key }}
+      size_bytes: ${{ steps.seal.outputs.size_bytes }}
     timeout-minutes: 240
     env:
       CARGO_INCREMENTAL: '0'
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
       NODE_OPTIONS: '--max-old-space-size=4096'
       TARGET: 'aarch64-apple-darwin'
+      CARGO_BUILD_TIMINGS: 'true'
     steps:
       - name: Check Apple Developer ID and Notary secrets
         id: signing_gate
@@ -690,7 +1218,7 @@ jobs:
               echo '- Configure Apple Developer ID / Notary and Tauri updater secrets in `agenteam-beta-publish` to enable macOS.'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: steps.signing_gate.outputs.signing_ready == 'true'
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
@@ -713,31 +1241,75 @@ jobs:
             exit 1
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
+      - uses: dtolnay/rust-toolchain@8cab4547655b62d0ed0d7dbbfdf65b310593c75c # 1.92.0
+        if: steps.signing_gate.outputs.signing_ready == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: steps.signing_gate.outputs.signing_ready == 'true'
         with:
           node-version: '24'
           cache: 'npm'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         if: steps.signing_gate.outputs.signing_ready == 'true'
         with:
           python-version: '3.12'
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        id: rust_cache
         if: steps.signing_gate.outputs.signing_ready == 'true'
         with:
           workspaces: |
             src-tauri
             src-tauri/document-worker
           shared-key: 'macos-release-aarch64-apple-darwin'
-          cache-on-failure: true
+          cache-on-failure: false
+          cache-workspace-crates: false
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache prepared document-processing resources
+        id: docproc_cache
         if: steps.signing_gate.outputs.signing_ready == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: src-tauri/resources/document-processing-cache/prepared
           key: docproc-prepared-${{ runner.os }}-aarch64-apple-darwin-${{ hashFiles('src-tauri/document-worker/resource-lock.json', 'scripts/prepare-document-processing.mjs') }}
           restore-keys: |
             docproc-prepared-${{ runner.os }}-aarch64-apple-darwin-
+      - name: Cache macOS ONNX Runtime base layer
+        id: ort_cache
+        if: steps.signing_gate.outputs.signing_ready == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            src-tauri/resources/document-processing-cache/source
+            src-tauri/resources/document-processing-cache/source-build
+          key: macos-ort-base-aarch64-${{ hashFiles('src-tauri/document-worker/resource-lock.json') }}
+          restore-keys: |
+            macos-ort-base-aarch64-
+      - name: Install locked npm dependencies
+        if: steps.signing_gate.outputs.signing_ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          METRICS_DIR="${RUNNER_TEMP}/ab-metrics"
+          mkdir -p "$METRICS_DIR"
+          npm_start=$(date +%s)
+          npm ci --no-audit --no-fund
+          npm_end=$(date +%s)
+          echo $((npm_end - npm_start)) > "$METRICS_DIR/npm_ci.seconds"
+      - name: Compile unsigned AgenTeam.app (aarch64) with zero signing keys
+        if: steps.signing_gate.outputs.signing_ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          METRICS_DIR="${RUNNER_TEMP}/ab-metrics"
+          mkdir -p "$METRICS_DIR"
+          doc_start=$(date +%s)
+          node scripts/prepare-native-inference.mjs aarch64-apple-darwin
+          doc_end=$(date +%s)
+          echo $((doc_end - doc_start)) > "$METRICS_DIR/docproc.seconds"
+          build_start=$(date +%s)
+          ./build_macos.sh --ci --unsigned --target aarch64-apple-darwin
+          build_end=$(date +%s)
+          echo $((build_end - build_start)) > "$METRICS_DIR/rust_build.seconds"
       - name: Import Apple Developer ID certificate and API key into ephemeral keychain
         if: steps.signing_gate.outputs.signing_ready == 'true'
         shell: bash
@@ -766,28 +1338,71 @@ jobs:
           rm -f "$CERT_PATH"
 
           echo "APPLE_API_KEY_PATH=${API_KEY_PATH}" >> "$GITHUB_ENV"
-      - name: Install locked npm dependencies
-        if: steps.signing_gate.outputs.signing_ready == 'true'
-        run: npm ci --no-audit --no-fund
-      - name: Build, sign, and notarize AgenTeam.app (aarch64)
+      - name: Sign AgenTeam.app and all nested Mach-O binaries after compile
         if: steps.signing_gate.outputs.signing_ready == 'true'
         shell: bash
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          test -n "$TAURI_SIGNING_PRIVATE_KEY"
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD#"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%%[!$'\r\n']*}"}"
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD##*[!$'\r\n']}"}"
-          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-          ./build_macos.sh --ci --target aarch64-apple-darwin
-      - name: Package stapled updater archive, notarize DMG, and run full Mach-O signature audit
+          BUNDLE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle"
+          APP_PATH="${BUNDLE_DIR}/macos/AgenTeam.app"
+          APP_PLIST="src-tauri/Entitlements.plist"
+          SIDECAR_PLIST="src-tauri/Entitlements.sidecar.plist"
+          test -d "$APP_PATH"
+          test -f "$APP_PLIST"
+          test -f "$SIDECAR_PLIST"
+          SIGN_LIST="$(mktemp "${RUNNER_TEMP}/macos-sign-list.XXXXXX")"
+          while IFS= read -r bin; do
+            if file -b "$bin" | grep -q "Mach-O"; then
+              depth="$(awk -F/ '{print NF}' <<< "$bin")"
+              printf '%s\t%s\n' "$depth" "$bin" >> "$SIGN_LIST"
+            fi
+          done < <(find "$APP_PATH" -type f)
+          while IFS=$'\t' read -r depth bin; do
+            case "$bin" in
+              "$APP_PATH/Contents/MacOS/AgenTeam")
+                continue
+                ;;
+              "$APP_PATH/Contents/Resources/nodejs/bin/node"|"$APP_PATH/Contents/Resources/claude-agent-sdk/claude")
+                echo "Signing sidecar with sidecar entitlements: $bin"
+                codesign --force --options runtime --timestamp --entitlements "$SIDECAR_PLIST" --sign "$APPLE_SIGNING_IDENTITY" "$bin"
+                ;;
+              *)
+                codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$bin"
+                ;;
+            esac
+          done < <(sort -rn -k1,1 "$SIGN_LIST")
+          rm -f "$SIGN_LIST"
+          echo "Signing main app bundle with app entitlements: $APP_PATH"
+          codesign --force --options runtime --timestamp --entitlements "$APP_PLIST" --sign "$APPLE_SIGNING_IDENTITY" "$APP_PATH"
+          codesign --verify --deep --strict "$APP_PATH"
+      - name: Notarize and staple signed AgenTeam.app (aarch64)
+        if: steps.signing_gate.outputs.signing_ready == 'true'
+        shell: bash
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle"
+          APP_PATH="${BUNDLE_DIR}/macos/AgenTeam.app"
+          test -d "$APP_PATH"
+          test -n "${APPLE_API_KEY_PATH:-}"
+          test -f "$APPLE_API_KEY_PATH"
+          ZIP_PATH="${RUNNER_TEMP}/AgenTeam_${{ steps.identity.outputs.version }}_aarch64_app_notary.zip"
+          rm -f "$ZIP_PATH"
+          ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
+          PATH="${GITHUB_WORKSPACE}/scripts/macos-notary-tools:$PATH" xcrun notarytool submit "$ZIP_PATH" \
+            --key "$APPLE_API_KEY_PATH" \
+            --key-id "$APPLE_API_KEY" \
+            --issuer "$APPLE_API_ISSUER" \
+            --wait
+          rm -f "$ZIP_PATH"
+          xcrun stapler staple "$APP_PATH"
+          xcrun stapler validate "$APP_PATH"
+          spctl --assess --type exec -vv "$APP_PATH"
+      - name: Package stapled updater archive, rebuild and notarize DMG, and run full Mach-O signature audit
         if: steps.signing_gate.outputs.signing_ready == 'true'
         shell: bash
         env:
@@ -797,12 +1412,14 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
         run: |
           set -euo pipefail
+          METRICS_DIR="${RUNNER_TEMP}/ab-metrics"
+          mkdir -p "$METRICS_DIR"
+          bundle_start=$(date +%s)
           BUNDLE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle"
           APP_PATH="${BUNDLE_DIR}/macos/AgenTeam.app"
-          RAW_DMG="$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' -print -quit)"
           test -d "$APP_PATH"
-          test -n "$RAW_DMG"
-          test -f "$RAW_DMG"
+          test -n "${APPLE_API_KEY_PATH:-}"
+          test -f "$APPLE_API_KEY_PATH"
 
           # 1. Verify .app is notarized and stapled (never re-sign document-processing/v1/** after manifest generation)
           xcrun stapler validate "$APP_PATH"
@@ -831,10 +1448,17 @@ jobs:
           spctl --assess --type exec "${VERIFY_TMP}/AgenTeam.app"
           rm -rf "$VERIFY_TMP"
 
-          # 4. Sign, notarize, staple, and validate the DMG independently (Tauri v2 only notarizes .app)
+          # 4. Rebuild the DMG from the signed + stapled .app (never ship the compile-time unsigned DMG),
+          # then sign, notarize, staple, and validate the DMG independently.
           DMG_NAME="AgenTeam_${VERSION}_aarch64.dmg"
           DMG_PATH="candidate-macos/${DMG_NAME}"
-          cp "$RAW_DMG" "$DMG_PATH"
+          STAGING="$(mktemp -d "${RUNNER_TEMP}/dmg-staging-XXXXXX")"
+          trap 'rm -rf "$STAGING"' EXIT
+          ditto "$APP_PATH" "${STAGING}/AgenTeam.app"
+          ln -s /Applications "${STAGING}/Applications"
+          hdiutil create -volname "AgenTeam ${VERSION}" -srcfolder "$STAGING" -ov -format UDZO "$DMG_PATH"
+          rm -rf "$STAGING"
+          trap - EXIT
           codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$DMG_PATH"
           PATH="${GITHUB_WORKSPACE}/scripts/macos-notary-tools:$PATH" xcrun notarytool submit "$DMG_PATH" \
             --key "$APPLE_API_KEY_PATH" \
@@ -847,6 +1471,8 @@ jobs:
 
           (cd candidate-macos && shasum -a 256 "$DMG_NAME" "$TAR_NAME" > SHA256SUMS.macos)
           cat candidate-macos/SHA256SUMS.macos
+          bundle_end=$(date +%s)
+          echo $((bundle_end - bundle_start)) > "$METRICS_DIR/bundle.seconds"
       - name: Sign macOS updater archive with Tauri updater key
         if: steps.signing_gate.outputs.signing_ready == 'true'
         shell: bash
@@ -941,7 +1567,10 @@ jobs:
           const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
           const outputs = {
             release_id: summary.release_id,
+            artifact_key: summary.artifact_key,
+            sig_key: summary.sig_key,
             sha256: summary.sha256,
+            size_bytes: String(summary.size_bytes),
           };
           const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`);
           appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
@@ -965,30 +1594,370 @@ jobs:
           if [ -f "${RUNNER_TEMP}/agenteam-release-signing.keychain-db" ]; then
             security delete-keychain "${RUNNER_TEMP}/agenteam-release-signing.keychain-db" || true
           fi
+      - name: Append A/B build metrics to job summary
+        if: always() && steps.signing_gate.outputs.signing_ready == 'true'
+        shell: bash
+        env:
+          METRICS_JOB: macos_arm64
+          RUST_CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
+          RUST_CACHE_KEY: ${{ steps.rust_cache.outputs.cache-key }}
+          DOCPROC_CACHE_HIT: ${{ steps.docproc_cache.outputs.cache-hit }}
+          DOCPROC_CACHE_KEY: ${{ steps.docproc_cache.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const workspace = (process.env.GITHUB_WORKSPACE || '.').trim();
+          const metricsDir = join((process.env.RUNNER_TEMP || '').trim(), 'ab-metrics');
+          const readStage = (name) => {
+            try { return readFileSync(join(metricsDir, `${name}.seconds`), 'utf8').trim(); } catch { return 'n/a'; }
+          };
+          const hasNonEmptyDir = (dir) => {
+            try { return statSync(dir).isDirectory() && readdirSync(dir).length > 0; } catch { return false; }
+          };
+          const targetDirs = [
+            join(workspace, 'src-tauri', 'target'),
+            join(workspace, 'src-tauri', 'document-worker', 'target'),
+          ];
+          const exactHit = String(process.env.RUST_CACHE_HIT || '').trim().toLowerCase() === 'true';
+          const cacheHitStatus = exactHit ? 'Exact' : (targetDirs.some(hasNonEmptyDir) ? 'Partial' : 'Miss');
+          const cacheKey = (process.env.RUST_CACHE_KEY || '').trim() || `rust-cache:${(process.env.METRICS_JOB || 'job').trim()}`;
+          const docprocKey = (process.env.DOCPROC_CACHE_KEY || '').trim() || 'n/a';
+          const docprocHit = String(process.env.DOCPROC_CACHE_HIT || '').trim().toLowerCase() === 'true';
+          const timings = [];
+          const scanTimings = (dir, depth = 0) => {
+            if (depth > 4) return;
+            let entries = [];
+            try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+            for (const entry of entries) {
+              const full = join(dir, entry.name);
+              if (entry.isDirectory()) {
+                if (entry.name === 'cargo-timings') {
+                  try {
+                    for (const file of readdirSync(full)) {
+                      if (file.endsWith('.html')) {
+                        try { timings.push(`${file} (${statSync(join(full, file)).size} bytes)`); } catch {}
+                      }
+                    }
+                  } catch {}
+                } else if (depth < 4) {
+                  scanTimings(full, depth + 1);
+                }
+              }
+            }
+          };
+          for (const dir of targetDirs) scanTimings(dir);
+          const npmCi = readStage('npm_ci');
+          const docproc = readStage('docproc');
+          const rustBuild = readStage('rust_build');
+          const bundle = readStage('bundle');
+          const gate = readStage('gate');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### A/B build metrics (macos_arm64)',
+            '',
+            `- cache_key: \`${cacheKey}\``,
+            `- cache_hit_status: \`${cacheHitStatus}\``,
+            `- docproc_cache_key: \`${docprocKey}\``,
+            `- docproc_cache_hit: \`${docprocHit}\``,
+            `- stage_seconds: \`npm_ci=${npmCi} npm ci=${npmCi} docproc=${docproc} rust_build=${rustBuild} bundle=${bundle} gate=${gate}\``,
+            `- cargo --timings summary: \`${timings.length ? timings.join('; ') : 'n/a'}\``,
+            '',
+          ].join('\n'));
+          NODE
+
+  macos_gate:
+    needs: [prepare, macos_arm64]
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'candidate' && needs.prepare.outputs.build_macos == 'true' && needs.macos_arm64.outputs.target_status == 'AVAILABLE' && needs.macos_arm64.result == 'success'
+    runs-on: macos-26
+    environment: agenteam-beta-publish
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Download sealed macOS candidate from private R2 and verify digest and Minisign signature
+        id: download
+        shell: bash
+        env:
+          ARTIFACT_KEY: ${{ needs.macos_arm64.outputs.artifact_key }}
+          SIG_KEY: ${{ needs.macos_arm64.outputs.sig_key }}
+          EXPECTED_SHA256: ${{ needs.macos_arm64.outputs.sha256 }}
+          EXPECTED_SIZE_BYTES: ${{ needs.macos_arm64.outputs.size_bytes }}
+          BETA_R2_ACCOUNT_ID: ${{ secrets.BETA_R2_ACCOUNT_ID }}
+          BETA_R2_BUCKET: ${{ secrets.BETA_R2_BUCKET || vars.BETA_R2_BUCKET || 'agenteam-releases-private' }}
+          BETA_R2_ACCESS_KEY_ID: ${{ secrets.BETA_R2_ACCESS_KEY_ID }}
+          BETA_R2_SECRET_ACCESS_KEY: ${{ secrets.BETA_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/ab-metrics"
+          date +%s > "${RUNNER_TEMP}/ab-metrics/gate.start"
+          test -n "$ARTIFACT_KEY"
+          test -n "$SIG_KEY"
+          test -n "$EXPECTED_SHA256"
+          test -n "$EXPECTED_SIZE_BYTES"
+          node --input-type=module <<'NODE'
+          import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+          import { basename, resolve } from 'node:path';
+          import { verifyInstaller, TAURI_UPDATER_PUBKEY } from './scripts/agenteam-release.mjs';
+          import { R2S3Client, resolveBetaR2Config } from './scripts/publish-r2-release.mjs';
+
+          const config = resolveBetaR2Config(process.env);
+          const client = new R2S3Client({ ...config, credentialLabel: 'BETA_R2' });
+          const artifactKey = process.env.ARTIFACT_KEY;
+          const sigKey = process.env.SIG_KEY;
+          const expectedSha = process.env.EXPECTED_SHA256.trim().toLowerCase();
+          const expectedSize = Number(process.env.EXPECTED_SIZE_BYTES);
+          if (!/^[0-9a-f]{64}$/.test(expectedSha) || !Number.isSafeInteger(expectedSize) || expectedSize <= 0) {
+            throw new Error('Missing or invalid sealed macOS candidate digest/size');
+          }
+          mkdirSync('candidate-macos', { recursive: true });
+          const destination = `candidate-macos/${basename(artifactKey)}`;
+          const downloaded = await client.downloadFile(artifactKey, destination);
+          if (downloaded.sha256 !== expectedSha || downloaded.size !== expectedSize) {
+            throw new Error(`Private macOS candidate download digest/size mismatch: got ${downloaded.sha256}/${downloaded.size}, expected ${expectedSha}/${expectedSize}`);
+          }
+          const signature = await client.getObject(sigKey, { acceptNotFound: false });
+          if (!signature || !signature.body || signature.body.length === 0) {
+            throw new Error(`Private macOS candidate signature not found: ${sigKey}`);
+          }
+          const signatureText = signature.body.toString('utf8').trim();
+          if (!signatureText) throw new Error('Private macOS candidate signature is empty');
+          await verifyInstaller(destination, signatureText, TAURI_UPDATER_PUBKEY);
+          writeFileSync(`${destination}.sig`, signature.body);
+          appendFileSync(process.env.GITHUB_OUTPUT, `candidate_path=${resolve(destination)}\n`);
+          console.log(`Downloaded and verified sealed macOS candidate ${destination} (${downloaded.size} bytes, ${downloaded.sha256}).`);
+          NODE
+      - name: Verify macOS staple, Gatekeeper, strict codesign, entitlements, Info.plist and independently recompute evidence pack
+        shell: bash
+        env:
+          CANDIDATE_PATH: ${{ steps.download.outputs.candidate_path }}
+          CANDIDATE_SHA256: ${{ needs.macos_arm64.outputs.sha256 }}
+          CANDIDATE_SIZE_BYTES: ${{ needs.macos_arm64.outputs.size_bytes }}
+          TARGET: 'darwin-aarch64'
+        run: |
+          set -euo pipefail
+          test -f "$CANDIDATE_PATH"
+          EXTRACT_DIR="$(mktemp -d "${RUNNER_TEMP}/verify-macos-sealed-XXXXXX")"
+          trap 'rm -rf "$EXTRACT_DIR"' EXIT
+          tar -xzf "$CANDIDATE_PATH" -C "$EXTRACT_DIR"
+          APP_PATH="$(find "$EXTRACT_DIR" -maxdepth 3 -type d -name 'AgenTeam.app' -print -quit)"
+          test -n "$APP_PATH"
+          test -d "$APP_PATH"
+          INFO_PLIST="${APP_PATH}/Contents/Info.plist"
+          test -f "$INFO_PLIST"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST")"
+          MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$INFO_PLIST")"
+          if [ "$BUNDLE_ID" != 'com.agenteam.desktop' ]; then
+            echo "Unexpected macOS bundle identifier: $BUNDLE_ID" >&2
+            exit 1
+          fi
+          if [ "$MIN_OS" != '13.5' ]; then
+            echo "Unexpected macOS minimum system version: $MIN_OS" >&2
+            exit 1
+          fi
+          xcrun stapler validate "$APP_PATH"
+          spctl --assess --type exec -vv "$APP_PATH"
+          codesign --verify --deep --strict "$APP_PATH"
+          MACHO_COUNT=0
+          while IFS= read -r bin; do
+            if file -b "$bin" | grep -q "Mach-O"; then
+              MACHO_COUNT=$((MACHO_COUNT + 1))
+              codesign --verify --strict "$bin"
+              if codesign -d --entitlements - "$bin" 2>&1 | grep -q "com.apple.security.get-task-allow"; then
+                echo "ERROR: Forbidden get-task-allow entitlement on $bin" >&2
+                exit 1
+              fi
+            fi
+          done < <(find "$APP_PATH" -type f)
+          if [ "$MACHO_COUNT" -lt 1 ]; then
+            echo 'No Mach-O binaries found in sealed macOS app bundle' >&2
+            exit 1
+          fi
+          if [ -f "${APP_PATH}/Contents/MacOS/AgenTeam" ]; then
+            codesign --verify --strict "${APP_PATH}/Contents/MacOS/AgenTeam"
+          fi
+          export MACHO_COUNT BUNDLE_ID MIN_OS
+          node --input-type=module <<'NODE'
+          import { appendFileSync, existsSync } from 'node:fs';
+          import { resolve } from 'node:path';
+          import {
+            hashFileStreaming,
+            verifyEvidencePack,
+            writeEvidencePack,
+          } from './qa/harness/evidence-pack.mjs';
+
+          const candidatePath = resolve(process.env.CANDIDATE_PATH || '');
+          if (!process.env.CANDIDATE_PATH || !existsSync(candidatePath)) {
+            throw new Error(`Sealed macOS candidate missing for evidence pack: ${candidatePath}`);
+          }
+          const expectedSha = (process.env.CANDIDATE_SHA256 || '').trim().toLowerCase();
+          const expectedSize = Number(process.env.CANDIDATE_SIZE_BYTES);
+          if (!/^[0-9a-f]{64}$/.test(expectedSha) || !Number.isFinite(expectedSize) || expectedSize <= 0) {
+            throw new Error('Missing or invalid sealed macOS candidate digest/size for evidence pack verification');
+          }
+          const independent = hashFileStreaming(candidatePath);
+          if (independent.sha256 !== expectedSha || independent.sizeBytes !== expectedSize) {
+            throw new Error(`Candidate disk digest/size mismatch: ${independent.sha256}/${independent.sizeBytes} vs sealed ${expectedSha}/${expectedSize}`);
+          }
+          const target = (process.env.TARGET || 'darwin-aarch64').trim();
+          const outputDir = resolve(`qa-evidence/macos-${target}`);
+          const created = writeEvidencePack({
+            outputDir,
+            verdict: 'PASS',
+            candidatePath,
+            candidateSha256: expectedSha,
+            summary: 'macOS arm64 sealed candidate staple/Gatekeeper/codesign/Minisign gate passed',
+            checks: [
+              {
+                name: 'sealed-candidate-digest',
+                status: 'PASS',
+                detail: 'Independent streaming SHA-256 and size recomputation matched the sealed private R2 candidate summary',
+              },
+              {
+                name: 'minisign-updater-signature',
+                status: 'PASS',
+                detail: 'Tauri updater Minisign signature verified against src-tauri/tauri.conf.json public key',
+              },
+              {
+                name: 'notarization-staple-spctl',
+                status: 'PASS',
+                detail: 'xcrun stapler validate and spctl --assess --type exec passed on the unpacked app bundle',
+              },
+              {
+                name: 'codesign-strict-macho-audit',
+                status: 'PASS',
+                detail: `codesign --verify --deep --strict plus strict per-binary verification on ${process.env.MACHO_COUNT || 'n/a'} Mach-O binaries with zero get-task-allow entitlements; bundle=${process.env.BUNDLE_ID} minOS=${process.env.MIN_OS}`,
+              },
+            ],
+            metadata: {
+              target,
+              gate: 'macos-candidate-gate',
+              machoCount: Number(process.env.MACHO_COUNT || 0),
+              bundleId: process.env.BUNDLE_ID || '',
+              minimumSystemVersion: process.env.MIN_OS || '',
+            },
+          });
+          const verified = verifyEvidencePack(created.outputDir);
+          if (!verified.ok || verified.verdict !== 'PASS' || verified.candidateSha256 !== expectedSha) {
+            throw new Error(`Evidence pack independent verification failed: ${(verified.errors || []).join('; ')}`);
+          }
+          const recomputed = hashFileStreaming(candidatePath);
+          if (recomputed.sha256 !== expectedSha || recomputed.sizeBytes !== expectedSize) {
+            throw new Error('Candidate digest/size changed after evidence pack creation');
+          }
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### macOS candidate gate PASS (darwin-aarch64)',
+            '',
+            `- Candidate SHA-256: \`${sanitize(verified.candidateSha256)}\``,
+            `- Evidence run ID: \`${sanitize(verified.runId)}\``,
+            `- Verdict: \`${sanitize(verified.verdict)}\``,
+            `- Independent digest recheck: \`${sanitize(recomputed.sha256)}\``,
+            `- Mach-O binaries verified: \`${sanitize(process.env.MACHO_COUNT)}\``,
+            '',
+          ].join('\n'));
+          NODE
+          start="$(cat "${RUNNER_TEMP}/ab-metrics/gate.start" 2>/dev/null || true)"
+          if [ -n "$start" ]; then
+            now="$(date +%s)"
+            echo $((now - start)) > "${RUNNER_TEMP}/ab-metrics/gate.seconds"
+          fi
+      - name: Append A/B gate metrics to job summary
+        if: always()
+        shell: bash
+        env:
+          METRICS_JOB: macos_gate
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const metricsDir = join((process.env.RUNNER_TEMP || '').trim(), 'ab-metrics');
+          const readStage = (name) => {
+            try { return readFileSync(join(metricsDir, `${name}.seconds`), 'utf8').trim(); } catch { return 'n/a'; }
+          };
+          const npmCi = readStage('npm_ci');
+          const docproc = readStage('docproc');
+          const rustBuild = readStage('rust_build');
+          const bundle = readStage('bundle');
+          const gate = readStage('gate');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### A/B build metrics (macos_gate)',
+            '',
+            '- cache_key: `n/a (gate job does not restore Rust cache)`',
+            '- cache_hit_status: `Miss`',
+            '- docproc_cache_key: `n/a`',
+            '- docproc_cache_hit: `false`',
+            `- stage_seconds: \`npm_ci=${npmCi} npm ci=${npmCi} docproc=${docproc} rust_build=${rustBuild} bundle=${bundle} gate=${gate}\``,
+            '- cargo --timings summary: `n/a`',
+            '',
+          ].join('\n'));
+          NODE
 
   activate_beta_macos:
-    needs: [prepare, macos_arm64]
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.build_macos == 'true' && needs.macos_arm64.outputs.target_status == 'AVAILABLE' && needs.macos_arm64.result == 'success' && inputs.activate_beta == true
+    needs: [prepare, macos_arm64, macos_gate]
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'candidate' && needs.prepare.outputs.build_macos == 'true' && needs.macos_arm64.outputs.target_status == 'AVAILABLE' && needs.macos_arm64.result == 'success' && needs.macos_gate.result == 'success' && inputs.activate_beta == true
     runs-on: ubuntu-latest
     environment: agenteam-beta-publish
     timeout-minutes: 10
     steps:
-      - name: Activate darwin-aarch64 beta head
+      - name: Checkout release activation scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+      - name: Activate darwin-aarch64 beta head in Hub and record private R2 active-head pointer
         shell: bash
         env:
           RELEASE_ID: ${{ needs.macos_arm64.outputs.release_id }}
           TARGET: 'darwin-aarch64'
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          ARTIFACT_KEY: ${{ needs.macos_arm64.outputs.artifact_key }}
+          SIG_KEY: ${{ needs.macos_arm64.outputs.sig_key }}
+          SHA256: ${{ needs.macos_arm64.outputs.sha256 }}
+          SIZE_BYTES: ${{ needs.macos_arm64.outputs.size_bytes }}
           HUB_API_BASE_URL: ${{ vars.HUB_API_BASE_URL || secrets.HUB_API_BASE_URL || 'https://api.agenteamhub.com' }}
           DESKTOP_RELEASE_ADMIN_TOKEN: ${{ secrets.DESKTOP_RELEASE_ADMIN_TOKEN }}
+          BETA_R2_ACCOUNT_ID: ${{ secrets.BETA_R2_ACCOUNT_ID }}
+          BETA_R2_BUCKET: ${{ secrets.BETA_R2_BUCKET || vars.BETA_R2_BUCKET || 'agenteam-releases-private' }}
+          BETA_R2_ACCESS_KEY_ID: ${{ secrets.BETA_R2_ACCESS_KEY_ID }}
+          BETA_R2_SECRET_ACCESS_KEY: ${{ secrets.BETA_R2_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
           import { appendFileSync } from 'node:fs';
+          import { basename } from 'node:path';
+          import { R2S3Client, resolveBetaR2Config } from './scripts/publish-r2-release.mjs';
 
           const releaseId = (process.env.RELEASE_ID || '').trim();
           if (!/^rel_[a-z0-9]{16,48}$/.test(releaseId)) throw new Error('Missing or invalid candidate release_id for activation');
           const target = (process.env.TARGET || '').trim();
           if (!['windows-x86_64', 'darwin-aarch64'].includes(target)) throw new Error('Invalid target');
+          const version = (process.env.VERSION || '').trim();
+          if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Error('Invalid activation version');
+          const sourceSha = (process.env.SOURCE_SHA || '').trim().toLowerCase();
+          if (!/^[0-9a-f]{40}$/.test(sourceSha)) throw new Error('Invalid activation source_sha');
+          const artifactKey = (process.env.ARTIFACT_KEY || '').trim();
+          const sigKey = (process.env.SIG_KEY || '').trim();
+          const sha256 = (process.env.SHA256 || '').trim().toLowerCase();
+          if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('Invalid activation sha256');
+          const sizeBytes = Number(process.env.SIZE_BYTES);
+          if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new Error('Invalid activation size_bytes');
+          const expectedFilename = target === 'windows-x86_64'
+            ? `AgenTeam_${version}_x64-setup.exe`
+            : `AgenTeam_${version}_aarch64.app.tar.gz`;
+          if (!artifactKey.startsWith(`candidates/${releaseId}/${target}/${sha256}/`) || basename(artifactKey) !== expectedFilename) {
+            throw new Error('Activation artifact_key does not match release/version/digest identity');
+          }
+          if (sigKey !== `${artifactKey}.sig`) throw new Error('Activation sig_key does not match artifact_key');
           const hubUrl = (process.env.HUB_API_BASE_URL || '').trim().replace(/\/+$/, '');
           if (!/^https?:\/\/[^\s]+$/.test(hubUrl)) throw new Error('Invalid HUB_API_BASE_URL');
           const token = (process.env.DESKTOP_RELEASE_ADMIN_TOKEN || '').trim();
@@ -1011,6 +1980,38 @@ jobs:
           if (!body || body.status !== 'ACTIVE' || body.release_id !== releaseId || body.active_release_id !== releaseId || body.target !== target) {
             throw new Error('Hub activate did not confirm ACTIVE beta head for the expected macOS candidate');
           }
+          const config = resolveBetaR2Config(process.env);
+          const client = new R2S3Client({ ...config, credentialLabel: 'BETA_R2' });
+          const pointerKey = `beta-heads/${target}.json`;
+          const pointer = {
+            schema: 1,
+            target,
+            release_id: releaseId,
+            version,
+            artifact_key: artifactKey,
+            sig_key: sigKey,
+            sha256,
+            size_bytes: sizeBytes,
+            source_sha: sourceSha,
+            activated_at: new Date().toISOString(),
+          };
+          await client.putObjectBuffer(
+            pointerKey,
+            Buffer.from(`${JSON.stringify(pointer, null, 2)}\n`, 'utf8'),
+            { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' },
+          );
+          const readback = await client.getObject(pointerKey, { acceptNotFound: false });
+          if (!readback || !readback.body) throw new Error(`Active-head pointer verified readback missing: ${pointerKey}`);
+          let parsed = null;
+          try { parsed = JSON.parse(readback.body.toString('utf8')); } catch { parsed = null; }
+          if (
+            !parsed
+            || parsed.release_id !== releaseId
+            || parsed.target !== target
+            || parsed.sha256 !== sha256
+          ) {
+            throw new Error(`Active-head pointer readback mismatch: ${pointerKey}`);
+          }
           const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
             `### Beta head activated (${sanitize(target)})`,
@@ -1019,6 +2020,290 @@ jobs:
             `- Version: \`${sanitize(body.version)}\``,
             `- Generation: \`${sanitize(body.generation)}\``,
             `- Active head: \`${sanitize(body.active_release_id)}\``,
+            `- Active-head pointer: \`${sanitize(pointerKey)}\` (verified readback)`,
+            '',
+          ].join('\n'));
+          NODE
+
+  warm_cache_windows:
+    needs: prepare
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'warm-cache-only' && needs.prepare.outputs.build_windows == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: '0'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      NODE_OPTIONS: '--max-old-space-size=4096'
+      CARGO_BUILD_TIMINGS: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@8cab4547655b62d0ed0d7dbbfdf65b310593c75c # 1.92.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        id: rust_cache
+        with:
+          workspaces: |
+            src-tauri
+            src-tauri/document-worker
+          shared-key: 'windows-release'
+          cache-on-failure: false
+          cache-workspace-crates: false
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Cache prepared document-processing resources
+        id: docproc_cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: src-tauri/resources/document-processing-cache/prepared
+          key: docproc-prepared-${{ runner.os }}-x86_64-pc-windows-msvc-${{ hashFiles('src-tauri/document-worker/resource-lock.json', 'scripts/prepare-document-processing.mjs') }}
+          restore-keys: |
+            docproc-prepared-${{ runner.os }}-x86_64-pc-windows-msvc-
+      - name: Warm Windows cache with zero signing keys
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./scripts/windows-build-environment.ps1
+          & ./scripts/download_nodejs.ps1
+          Use-BundledNodeBuildTools -ProjectDir $env:GITHUB_WORKSPACE
+          $metricsDir = Join-Path $env:RUNNER_TEMP 'ab-metrics'
+          New-Item -ItemType Directory -Path $metricsDir -Force | Out-Null
+          $npmStart = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $npmEnd = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          Set-Content -LiteralPath (Join-Path $metricsDir 'npm_ci.seconds') -Value ([string]($npmEnd - $npmStart)) -Encoding ascii
+          $docStart = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          & node scripts/prepare-native-inference.mjs 'x86_64-pc-windows-msvc'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $docEnd = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          Set-Content -LiteralPath (Join-Path $metricsDir 'docproc.seconds') -Value ([string]($docEnd - $docStart)) -Encoding ascii
+          $buildStart = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          & cargo build --release --locked --manifest-path src-tauri/Cargo.toml --timings --features tauri/custom-protocol --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cargo build --release --locked --manifest-path src-tauri/document-worker/Cargo.toml --timings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $buildEnd = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          Set-Content -LiteralPath (Join-Path $metricsDir 'rust_build.seconds') -Value ([string]($buildEnd - $buildStart)) -Encoding ascii
+      - name: Append A/B build metrics to job summary
+        if: always()
+        shell: bash
+        env:
+          METRICS_JOB: warm_cache_windows
+          RUST_CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
+          RUST_CACHE_KEY: ${{ steps.rust_cache.outputs.cache-key }}
+          DOCPROC_CACHE_HIT: ${{ steps.docproc_cache.outputs.cache-hit }}
+          DOCPROC_CACHE_KEY: ${{ steps.docproc_cache.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const workspace = (process.env.GITHUB_WORKSPACE || '.').trim();
+          const metricsDir = join((process.env.RUNNER_TEMP || '').trim(), 'ab-metrics');
+          const readStage = (name) => {
+            try { return readFileSync(join(metricsDir, `${name}.seconds`), 'utf8').trim(); } catch { return 'n/a'; }
+          };
+          const hasNonEmptyDir = (dir) => {
+            try { return statSync(dir).isDirectory() && readdirSync(dir).length > 0; } catch { return false; }
+          };
+          const targetDirs = [
+            join(workspace, 'src-tauri', 'target'),
+            join(workspace, 'src-tauri', 'document-worker', 'target'),
+          ];
+          const exactHit = String(process.env.RUST_CACHE_HIT || '').trim().toLowerCase() === 'true';
+          const cacheHitStatus = exactHit ? 'Exact' : (targetDirs.some(hasNonEmptyDir) ? 'Partial' : 'Miss');
+          const cacheKey = (process.env.RUST_CACHE_KEY || '').trim() || `rust-cache:${(process.env.METRICS_JOB || 'job').trim()}`;
+          const docprocKey = (process.env.DOCPROC_CACHE_KEY || '').trim() || 'n/a';
+          const docprocHit = String(process.env.DOCPROC_CACHE_HIT || '').trim().toLowerCase() === 'true';
+          const timings = [];
+          const scanTimings = (dir, depth = 0) => {
+            if (depth > 4) return;
+            let entries = [];
+            try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+            for (const entry of entries) {
+              const full = join(dir, entry.name);
+              if (entry.isDirectory()) {
+                if (entry.name === 'cargo-timings') {
+                  try {
+                    for (const file of readdirSync(full)) {
+                      if (file.endsWith('.html')) {
+                        try { timings.push(`${file} (${statSync(join(full, file)).size} bytes)`); } catch {}
+                      }
+                    }
+                  } catch {}
+                } else if (depth < 4) {
+                  scanTimings(full, depth + 1);
+                }
+              }
+            }
+          };
+          for (const dir of targetDirs) scanTimings(dir);
+          const npmCi = readStage('npm_ci');
+          const docproc = readStage('docproc');
+          const rustBuild = readStage('rust_build');
+          const bundle = readStage('bundle');
+          const gate = readStage('gate');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### A/B build metrics (warm_cache_windows)',
+            '',
+            `- cache_key: \`${cacheKey}\``,
+            `- cache_hit_status: \`${cacheHitStatus}\``,
+            `- docproc_cache_key: \`${docprocKey}\``,
+            `- docproc_cache_hit: \`${docprocHit}\``,
+            `- stage_seconds: \`npm_ci=${npmCi} npm ci=${npmCi} docproc=${docproc} rust_build=${rustBuild} bundle=${bundle} gate=${gate}\``,
+            `- cargo --timings summary: \`${timings.length ? timings.join('; ') : 'n/a'}\``,
+            '',
+          ].join('\n'));
+          NODE
+
+  warm_cache_macos:
+    needs: prepare
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'warm-cache-only' && needs.prepare.outputs.build_macos == 'true'
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: '0'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      NODE_OPTIONS: '--max-old-space-size=4096'
+      TARGET: 'aarch64-apple-darwin'
+      CARGO_BUILD_TIMINGS: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@8cab4547655b62d0ed0d7dbbfdf65b310593c75c # 1.92.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        id: rust_cache
+        with:
+          workspaces: |
+            src-tauri
+            src-tauri/document-worker
+          shared-key: 'macos-release-aarch64-apple-darwin'
+          cache-on-failure: false
+          cache-workspace-crates: false
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Cache prepared document-processing resources
+        id: docproc_cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: src-tauri/resources/document-processing-cache/prepared
+          key: docproc-prepared-${{ runner.os }}-aarch64-apple-darwin-${{ hashFiles('src-tauri/document-worker/resource-lock.json', 'scripts/prepare-document-processing.mjs') }}
+          restore-keys: |
+            docproc-prepared-${{ runner.os }}-aarch64-apple-darwin-
+      - name: Cache macOS ONNX Runtime base layer
+        id: ort_cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            src-tauri/resources/document-processing-cache/source
+            src-tauri/resources/document-processing-cache/source-build
+          key: macos-ort-base-aarch64-${{ hashFiles('src-tauri/document-worker/resource-lock.json') }}
+          restore-keys: |
+            macos-ort-base-aarch64-
+      - name: Warm macOS cache with zero signing keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          METRICS_DIR="${RUNNER_TEMP}/ab-metrics"
+          mkdir -p "$METRICS_DIR"
+          npm_start=$(date +%s)
+          npm ci --no-audit --no-fund
+          npm_end=$(date +%s)
+          echo $((npm_end - npm_start)) > "$METRICS_DIR/npm_ci.seconds"
+          doc_start=$(date +%s)
+          node scripts/prepare-native-inference.mjs aarch64-apple-darwin
+          doc_end=$(date +%s)
+          echo $((doc_end - doc_start)) > "$METRICS_DIR/docproc.seconds"
+          build_start=$(date +%s)
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml --timings --features tauri/custom-protocol --bins
+          cargo build --release --locked --manifest-path src-tauri/document-worker/Cargo.toml --timings
+          build_end=$(date +%s)
+          echo $((build_end - build_start)) > "$METRICS_DIR/rust_build.seconds"
+      - name: Append A/B build metrics to job summary
+        if: always()
+        shell: bash
+        env:
+          METRICS_JOB: warm_cache_macos
+          RUST_CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
+          RUST_CACHE_KEY: ${{ steps.rust_cache.outputs.cache-key }}
+          DOCPROC_CACHE_HIT: ${{ steps.docproc_cache.outputs.cache-hit }}
+          DOCPROC_CACHE_KEY: ${{ steps.docproc_cache.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const workspace = (process.env.GITHUB_WORKSPACE || '.').trim();
+          const metricsDir = join((process.env.RUNNER_TEMP || '').trim(), 'ab-metrics');
+          const readStage = (name) => {
+            try { return readFileSync(join(metricsDir, `${name}.seconds`), 'utf8').trim(); } catch { return 'n/a'; }
+          };
+          const hasNonEmptyDir = (dir) => {
+            try { return statSync(dir).isDirectory() && readdirSync(dir).length > 0; } catch { return false; }
+          };
+          const targetDirs = [
+            join(workspace, 'src-tauri', 'target'),
+            join(workspace, 'src-tauri', 'document-worker', 'target'),
+          ];
+          const exactHit = String(process.env.RUST_CACHE_HIT || '').trim().toLowerCase() === 'true';
+          const cacheHitStatus = exactHit ? 'Exact' : (targetDirs.some(hasNonEmptyDir) ? 'Partial' : 'Miss');
+          const cacheKey = (process.env.RUST_CACHE_KEY || '').trim() || `rust-cache:${(process.env.METRICS_JOB || 'job').trim()}`;
+          const docprocKey = (process.env.DOCPROC_CACHE_KEY || '').trim() || 'n/a';
+          const docprocHit = String(process.env.DOCPROC_CACHE_HIT || '').trim().toLowerCase() === 'true';
+          const timings = [];
+          const scanTimings = (dir, depth = 0) => {
+            if (depth > 4) return;
+            let entries = [];
+            try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+            for (const entry of entries) {
+              const full = join(dir, entry.name);
+              if (entry.isDirectory()) {
+                if (entry.name === 'cargo-timings') {
+                  try {
+                    for (const file of readdirSync(full)) {
+                      if (file.endsWith('.html')) {
+                        try { timings.push(`${file} (${statSync(join(full, file)).size} bytes)`); } catch {}
+                      }
+                    }
+                  } catch {}
+                } else if (depth < 4) {
+                  scanTimings(full, depth + 1);
+                }
+              }
+            }
+          };
+          for (const dir of targetDirs) scanTimings(dir);
+          const npmCi = readStage('npm_ci');
+          const docproc = readStage('docproc');
+          const rustBuild = readStage('rust_build');
+          const bundle = readStage('bundle');
+          const gate = readStage('gate');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### A/B build metrics (warm_cache_macos)',
+            '',
+            `- cache_key: \`${cacheKey}\``,
+            `- cache_hit_status: \`${cacheHitStatus}\``,
+            `- docproc_cache_key: \`${docprocKey}\``,
+            `- docproc_cache_hit: \`${docprocHit}\``,
+            `- stage_seconds: \`npm_ci=${npmCi} npm ci=${npmCi} docproc=${docproc} rust_build=${rustBuild} bundle=${bundle} gate=${gate}\``,
+            `- cargo --timings summary: \`${timings.length ? timings.join('; ') : 'n/a'}\``,
             '',
           ].join('\n'));
           NODE

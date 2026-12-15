@@ -193,16 +193,16 @@ test('evidence pack independently hashes candidatePath, rejects mismatched exter
   assert.equal(verifyEvidencePack(digestOnlyDir).ok, true);
 });
 
-test('verify-windows-candidate-upgrade.ps1 allows legacy unsigned transition only when no .sig is present or required, and enforces verification otherwise', (t) => {
+test('verify-windows-candidate-upgrade.ps1 enforces mandatory candidate .sig verification with no legacy skip', (t) => {
   const repoRoot = resolve(import.meta.dirname, '../..');
   const scriptPath = join(repoRoot, 'qa/verify-windows-candidate-upgrade.ps1');
   const scriptText = readFileSync(scriptPath, 'utf8');
 
-  // Cross-platform static contract checks
-  assert.match(scriptText, /\[switch\]\$RequireSignature/);
-  assert.match(scriptText, /AGENTEAM_REQUIRE_CANDIDATE_SIGNATURE/);
+  // Cross-platform static contract checks: legacy bypass must be fully removed.
+  assert.doesNotMatch(scriptText, /SkipLegacy/);
+  assert.doesNotMatch(scriptText, /RequireSignature/);
+  assert.doesNotMatch(scriptText, /Write-Warning\s+"Candidate signature file not found/);
   assert.match(scriptText, /function Resolve-CandidateSignatureAction/);
-  assert.match(scriptText, /Write-Warning\s+"Candidate signature file not found/);
   assert.match(scriptText, /Assert-Signature \$candidate\.FullName \$candidateSignature 'candidate'/);
 
   if (process.platform !== 'win32') return;
@@ -228,30 +228,24 @@ test('verify-windows-candidate-upgrade.ps1 allows legacy unsigned transition onl
     'New-Item -ItemType Directory -Path $signatureDir -Force | Out-Null',
     `$tauriConf = Get-Content -Raw -LiteralPath '${join(repoRoot, 'src-tauri/tauri.conf.json').replace(/'/g, "''")}' | ConvertFrom-Json`,
     '$updaterPubkey = $tauriConf.plugins.updater.pubkey',
-    // Case 1: Legacy release.yml transition (no .sig, no -RequireSignature, no env, no explicit path) -> SkipLegacy
-    '$r1 = Resolve-CandidateSignatureAction -CandidatePath $cand -ExplicitSignaturePath "" -RequireSignatureFlag $false -RequireSignatureEnv ""',
-    'if ($r1.Action -ne "SkipLegacy") { throw "Case 1 expected SkipLegacy, got $($r1.Action)" }',
-    // Case 2: -RequireSignature without .sig -> throw Candidate signature file not found
-    '$threw2 = $false; try { Resolve-CandidateSignatureAction -CandidatePath $cand -ExplicitSignaturePath "" -RequireSignatureFlag $true -RequireSignatureEnv "" | Out-Null } catch { if ($_.Exception.Message -match "Candidate signature file not found") { $threw2 = $true } else { throw } }',
-    'if (-not $threw2) { throw "Case 2 expected throw for -RequireSignature" }',
-    // Case 3: AGENTEAM_REQUIRE_CANDIDATE_SIGNATURE=1 without .sig -> throw
-    '$threw3 = $false; try { Resolve-CandidateSignatureAction -CandidatePath $cand -ExplicitSignaturePath "" -RequireSignatureFlag $false -RequireSignatureEnv "1" | Out-Null } catch { if ($_.Exception.Message -match "Candidate signature file not found") { $threw3 = $true } else { throw } }',
-    'if (-not $threw3) { throw "Case 3 expected throw for AGENTEAM_REQUIRE_CANDIDATE_SIGNATURE=1" }',
-    // Case 4: Explicit -CandidateSignaturePath missing -> throw
-    '$threw4 = $false; try { Resolve-CandidateSignatureAction -CandidatePath $cand -ExplicitSignaturePath $explicitMissing -RequireSignatureFlag $false -RequireSignatureEnv "" | Out-Null } catch { if ($_.Exception.Message -match "Candidate signature file not found") { $threw4 = $true } else { throw } }',
-    'if (-not $threw4) { throw "Case 4 expected throw for missing explicit -CandidateSignaturePath" }',
-    // Case 5a: Adjacent .sig exists but is empty -> Verify -> Assert-Signature throws
+    // Case 1: Missing adjacent .sig is always fatal (no legacy skip path).
+    '$threw1 = $false; try { Resolve-CandidateSignatureAction -CandidatePath $cand -ExplicitSignaturePath "" | Out-Null } catch { if ($_.Exception.Message -match "Candidate signature file not found") { $threw1 = $true } else { throw } }',
+    'if (-not $threw1) { throw "Case 1 expected throw for missing adjacent .sig" }',
+    // Case 2: Explicit missing signature path is fatal.
+    '$threw2 = $false; try { Resolve-CandidateSignatureAction -CandidatePath $cand -ExplicitSignaturePath $explicitMissing | Out-Null } catch { if ($_.Exception.Message -match "Candidate signature file not found") { $threw2 = $true } else { throw } }',
+    'if (-not $threw2) { throw "Case 2 expected throw for missing explicit -CandidateSignaturePath" }',
+    // Case 3: Adjacent .sig exists but is empty -> Verify -> Assert-Signature throws.
     '[System.IO.File]::WriteAllText("$cand.sig", "   ", [System.Text.UTF8Encoding]::new($false))',
-    '$r5a = Resolve-CandidateSignatureAction -CandidatePath $cand -ExplicitSignaturePath "" -RequireSignatureFlag $false -RequireSignatureEnv ""',
-    'if ($r5a.Action -ne "Verify") { throw "Case 5a expected Verify when adjacent .sig exists" }',
-    '$threw5a = $false; try { Assert-Signature $cand (Get-Content -Raw -LiteralPath $r5a.Path) "candidate" } catch { if ($_.Exception.Message -match "signature is missing") { $threw5a = $true } else { throw } }',
-    'if (-not $threw5a) { throw "Case 5a expected throw for empty adjacent .sig" }',
-    // Case 5b: Adjacent .sig exists but is corrupted -> Verify -> Assert-Signature throws
+    '$r3 = Resolve-CandidateSignatureAction -CandidatePath $cand -ExplicitSignaturePath ""',
+    'if ($r3.Action -ne "Verify") { throw "Case 3 expected Verify when adjacent .sig exists" }',
+    '$threw3 = $false; try { Assert-Signature $cand (Get-Content -Raw -LiteralPath $r3.Path) "candidate" } catch { if ($_.Exception.Message -match "signature is missing") { $threw3 = $true } else { throw } }',
+    'if (-not $threw3) { throw "Case 3 expected throw for empty adjacent .sig" }',
+    // Case 4: Adjacent .sig exists but is corrupted -> Verify -> Assert-Signature throws.
     '[System.IO.File]::WriteAllText("$cand.sig", "corrupted-invalid-minisign-payload", [System.Text.UTF8Encoding]::new($false))',
-    '$r5b = Resolve-CandidateSignatureAction -CandidatePath $cand -ExplicitSignaturePath "" -RequireSignatureFlag $false -RequireSignatureEnv ""',
-    'if ($r5b.Action -ne "Verify") { throw "Case 5b expected Verify when adjacent .sig exists" }',
-    '$threw5b = $false; try { Assert-Signature $cand (Get-Content -Raw -LiteralPath $r5b.Path) "candidate" } catch { if ($_.Exception.Message -match "signature verification failed") { $threw5b = $true } else { throw } }',
-    'if (-not $threw5b) { throw "Case 5b expected throw for corrupted adjacent .sig" }',
+    '$r4 = Resolve-CandidateSignatureAction -CandidatePath $cand -ExplicitSignaturePath ""',
+    'if ($r4.Action -ne "Verify") { throw "Case 4 expected Verify when adjacent .sig exists" }',
+    '$threw4 = $false; try { Assert-Signature $cand (Get-Content -Raw -LiteralPath $r4.Path) "candidate" } catch { if ($_.Exception.Message -match "signature verification failed") { $threw4 = $true } else { throw } }',
+    'if (-not $threw4) { throw "Case 4 expected throw for corrupted adjacent .sig" }',
     'Write-Output "ALL_PS_SIG_CASES_PASSED"',
   ].join('\n');
 

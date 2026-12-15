@@ -30,6 +30,10 @@ jobs:
     environment: agenteam-beta-publish
     timeout-minutes: 10
     steps:
+      - name: Checkout release control scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Revoke candidate in Hub and confirm REVOKED tombstone
         shell: bash
         env:
@@ -37,10 +41,15 @@ jobs:
           YANK_REASON: ${{ inputs.reason }}
           HUB_API_BASE_URL: ${{ vars.HUB_API_BASE_URL || secrets.HUB_API_BASE_URL || 'https://api.agenteamhub.com' }}
           DESKTOP_RELEASE_ADMIN_TOKEN: ${{ secrets.DESKTOP_RELEASE_ADMIN_TOKEN }}
+          BETA_R2_ACCOUNT_ID: ${{ secrets.BETA_R2_ACCOUNT_ID }}
+          BETA_R2_BUCKET: ${{ secrets.BETA_R2_BUCKET || vars.BETA_R2_BUCKET || 'agenteam-releases-private' }}
+          BETA_R2_ACCESS_KEY_ID: ${{ secrets.BETA_R2_ACCESS_KEY_ID }}
+          BETA_R2_SECRET_ACCESS_KEY: ${{ secrets.BETA_R2_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
           import { appendFileSync } from 'node:fs';
+          import { R2S3Client, resolveBetaR2Config } from './scripts/publish-r2-release.mjs';
 
           const releaseId = (process.env.RELEASE_ID || '').trim();
           if (!/^rel_[a-z0-9]{16,48}$/.test(releaseId)) {
@@ -93,6 +102,55 @@ jobs:
             throw new Error('Hub revoke returned an invalid active_release_id');
           }
 
+          let pointerSummary = 'retained (another active beta head exists)';
+          if (activeReleaseId === null) {
+            const target = body.target;
+            if (!target || !['windows-x86_64', 'darwin-aarch64'].includes(target)) {
+              throw new Error('Hub cleared active beta head but did not return a known target for pointer cleanup');
+            }
+            const pointerKey = `beta-heads/${target}.json`;
+            const config = resolveBetaR2Config(process.env);
+            const client = new R2S3Client({ ...config, credentialLabel: 'BETA_R2' });
+            const existing = await client.getObject(pointerKey, { acceptNotFound: true });
+            if (!existing || !existing.body || existing.body.length === 0) {
+              pointerSummary = `absent (${pointerKey})`;
+            } else {
+              let parsed = null;
+              try { parsed = JSON.parse(existing.body.toString('utf8')); } catch { parsed = null; }
+              if (!parsed || typeof parsed !== 'object') {
+                throw new Error(`Active-head pointer is invalid JSON: ${pointerKey}`);
+              }
+              if (parsed.target !== undefined && parsed.target !== target) {
+                throw new Error(`Active-head pointer target mismatch: ${pointerKey}`);
+              }
+              if (parsed.release_id === releaseId) {
+                const cleared = {
+                  schema: 1,
+                  target,
+                  release_id: null,
+                  cleared_release_id: releaseId,
+                  updated_at: new Date().toISOString(),
+                };
+                await client.putObjectBuffer(
+                  pointerKey,
+                  Buffer.from(`${JSON.stringify(cleared, null, 2)}\n`, 'utf8'),
+                  { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' },
+                );
+                const readback = await client.getObject(pointerKey, { acceptNotFound: false });
+                let parsedReadback = null;
+                try { parsedReadback = readback && readback.body ? JSON.parse(readback.body.toString('utf8')) : null; } catch { parsedReadback = null; }
+                if (!parsedReadback || parsedReadback.target !== target || parsedReadback.release_id !== null) {
+                  throw new Error(`Active-head pointer clear readback mismatch: ${pointerKey}`);
+                }
+                pointerSummary = `cleared (${pointerKey})`;
+              } else if (parsed.release_id === null) {
+                pointerSummary = `already null (${pointerKey})`;
+              } else {
+                throw new Error(`Active-head pointer does not match revoked candidate: ${pointerKey}`);
+              }
+            }
+          }
+
           const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
           const sanitizeMarkdown = (value) => (sanitize(value) || '(none)').replace(/[\\`*_{}[\]()#+\-!<>|]/g, (ch) => `\\${ch}`);
           const activeSummary = activeReleaseId === null
@@ -106,6 +164,7 @@ jobs:
             `- Version: \`${sanitize(body.version ?? 'unknown')}\``,
             `- Status: \`${sanitize(body.status)}\``,
             `- Active release ID: \`${sanitize(activeSummary)}\``,
+            `- Active-head pointer: \`${sanitize(pointerSummary)}\``,
             `- Generation: \`${sanitize(body.generation ?? 'unknown')}\``,
             `- Revoked at: \`${sanitize(body.revoked_at ?? 'unknown')}\``,
             `- Reason: ${sanitizeMarkdown(body.revoked_reason ?? reason)}`,

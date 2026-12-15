@@ -133,9 +133,9 @@ test('self-hosted release mirror, updater endpoint, upgrade feed, and release CI
   assert.match(publishScript, /--base-url\s+\$BaseUrl/);
   assert.match(
     releaseWorkflow,
-    /Swatinem\/rust-cache@v2[\s\S]*workspaces:\s*\|\s*\r?\n\s*src-tauri\s*\r?\n\s*src-tauri\/document-worker\s*\r?\n[\s\S]*cache-on-failure:\s*true/,
+    /Swatinem\/rust-cache@[0-9a-f]{40}[\s\S]*workspaces:\s*\|\s*\r?\n\s*src-tauri\s*\r?\n\s*src-tauri\/document-worker\s*\r?\n[\s\S]*cache-on-failure:\s*false/,
   );
-  assert.match(releaseWorkflow, /actions\/setup-node@v4[\s\S]*cache:\s*'npm'/);
+  assert.match(releaseWorkflow, /actions\/setup-node@[0-9a-f]{40}[\s\S]*cache:\s*'npm'/);
   assert.doesNotMatch(releaseWorkflow, /branches:\s*\[codex\/agenteam-release\]/);
   assert.doesNotMatch(releaseWorkflow, /^ {2}draft:\r?$/m);
   assert.doesNotMatch(releaseWorkflow, /publish_r2:/);
@@ -160,10 +160,12 @@ test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphol
     'https://download.agenteamhub.com/releases/latest-macos.json',
   ]);
 
-  // macos-unsigned-dmg.yml: free macos-26 runner, never self-hosted, dual caches, Info.plist checks, no public candidate artifact
+  // macos-unsigned-dmg.yml: free macos-26 runner, never self-hosted, isolated ephemeral caches, Info.plist checks, no public candidate artifact
   assert.match(unsignedWorkflow, /runs-on:\s*macos-26/);
   assert.doesNotMatch(unsignedWorkflow, /self-hosted/i);
-  assert.match(unsignedWorkflow, /Swatinem\/rust-cache@v2[\s\S]*src-tauri[\s\S]*src-tauri\/document-worker/);
+  assert.match(unsignedWorkflow, /Swatinem\/rust-cache@[0-9a-f]{40}[\s\S]*src-tauri[\s\S]*src-tauri\/document-worker/);
+  assert.match(unsignedWorkflow, /shared-key:\s*macos-unsigned-dmg-ephemeral-/);
+  assert.match(unsignedWorkflow, /save-if:\s*false/);
   assert.match(unsignedWorkflow, /path:\s*src-tauri\/resources\/document-processing-cache\/prepared/);
   assert.match(unsignedWorkflow, /\.\/build_macos\.sh\s+--ci\s+--unsigned\s+--target/);
   assert.match(unsignedWorkflow, /CFBundleIdentifier/);
@@ -184,7 +186,7 @@ test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphol
   assert.doesNotMatch(releaseWorkflow, /publish_macos_r2:\r?\n(?:\s+[^\r\n]+\r?\n){0,4}\s+type:\s*boolean/);
   assert.match(
     releaseWorkflow,
-    /macos_arm64:\s*\r?\n\s*needs:\s*prepare\s*\r?\n\s*if:\s*github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && github\.ref == 'refs\/heads\/main' && needs\.prepare\.outputs\.build_macos == 'true'\s*\r?\n\s*runs-on:\s*macos-26\s*\r?\n\s*environment:\s*agenteam-beta-publish/,
+    /macos_arm64:\s*\r?\n\s*needs:\s*prepare\s*\r?\n\s*if:\s*github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && github\.ref == 'refs\/heads\/main' && needs\.prepare\.outputs\.mode == 'candidate' && needs\.prepare\.outputs\.build_macos == 'true'\s*\r?\n\s*runs-on:\s*macos-26\s*\r?\n\s*environment:\s*agenteam-beta-publish/,
   );
   const signingGateStep = extractWorkflowStep(releaseWorkflow, 'Check Apple Developer ID and Notary secrets');
   assert.match(signingGateStep, /id:\s*signing_gate/);
@@ -202,12 +204,15 @@ test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphol
   assert.match(keychainStep, /printf '%s' "\$APPLE_API_KEY_BASE64" \| base64 -D > "\$API_KEY_PATH"/);
   assert.match(managedCodexWorkflow, /printf '%s' "\$APPLE_CERTIFICATE_BASE64" \| base64 -D > "\$CERT_PATH"/);
 
-  // Signed macOS Tauri build step must supply TAURI_SIGNING_PRIVATE_KEY(+PASSWORD) for createUpdaterArtifacts: true
-  const signedBuildStep = extractWorkflowStep(releaseWorkflow, 'Build, sign, and notarize AgenTeam.app (aarch64)');
-  assert.match(signedBuildStep, /TAURI_SIGNING_PRIVATE_KEY:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY\s*\}\}/);
-  assert.match(signedBuildStep, /TAURI_SIGNING_PRIVATE_KEY_PASSWORD:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY_PASSWORD\s*\}\}/);
-  assert.match(signedBuildStep, /\.\/build_macos\.sh --ci --target aarch64-apple-darwin(?:\r?\n|$)/);
-  assert.doesNotMatch(signedBuildStep, /--allow-missing-updater-key/);
+  // Build-vs-signing isolation (D-01A): unsigned compile runs with zero signing keys;
+  // Apple Developer ID signing/notarization and Tauri updater signing run in dedicated post-compile steps.
+  const unsignedCompileStep = extractWorkflowStep(releaseWorkflow, 'Compile unsigned AgenTeam.app (aarch64) with zero signing keys');
+  assert.match(unsignedCompileStep, /\.\/build_macos\.sh --ci --unsigned --target aarch64-apple-darwin(?:\r?\n|$)/);
+  assert.doesNotMatch(unsignedCompileStep, /TAURI_SIGNING_PRIVATE_KEY|APPLE_/);
+  const tauriSignMacStep = extractWorkflowStep(releaseWorkflow, 'Sign macOS updater archive with Tauri updater key');
+  assert.match(tauriSignMacStep, /TAURI_SIGNING_PRIVATE_KEY:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY\s*\}\}/);
+  assert.match(tauriSignMacStep, /TAURI_SIGNING_PRIVATE_KEY_PASSWORD:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY_PASSWORD\s*\}\}/);
+  assert.match(tauriSignMacStep, /tauri\.js signer sign candidate-macos\/\*_aarch64\.app\.tar\.gz/);
 
   // Unsigned and --allow-missing-updater-key paths must disable createUpdaterArtifacts so Tauri CLI 2.11+ never hard-fails without a key
   const unsignedFnMatch = buildMacosScript.match(/build_unsigned_target\(\)\s*\{[\s\S]{0,400}?\r?\n\}/);
@@ -291,8 +296,11 @@ test('ISS-023 candidate, promote, and yank workflows enforce private sealing, ga
   assert.deepEqual(releaseDoc.jobs.activate_beta_windows.needs, ['prepare', 'windows_candidate', 'windows_gate']);
   assert.match(String(releaseDoc.jobs.activate_beta_windows.if), /needs\.windows_gate\.result == 'success'/);
   assert.match(String(releaseDoc.jobs.activate_beta_windows.if), /inputs\.activate_beta == true/);
-  assert.deepEqual(releaseDoc.jobs.activate_beta_macos.needs, ['prepare', 'macos_arm64']);
+  assert.deepEqual(releaseDoc.jobs.macos_gate.needs, ['prepare', 'macos_arm64']);
+  assert.equal(releaseDoc.jobs.macos_gate.environment, 'agenteam-beta-publish');
+  assert.deepEqual(releaseDoc.jobs.activate_beta_macos.needs, ['prepare', 'macos_arm64', 'macos_gate']);
   assert.match(String(releaseDoc.jobs.activate_beta_macos.if), /needs\.macos_arm64\.outputs\.target_status == 'AVAILABLE'/);
+  assert.match(String(releaseDoc.jobs.activate_beta_macos.if), /needs\.macos_gate\.result == 'success'/);
   assert.match(String(releaseDoc.jobs.activate_beta_macos.if), /inputs\.activate_beta == true/);
 
   assert.match(releaseWorkflow, /node scripts\/publish-r2-release\.mjs candidate --private-candidate --release-id "\$RELEASE_ID" --target "\$TARGET" --version "\$VERSION" --source-sha "\$SOURCE_SHA"/);
@@ -309,6 +317,8 @@ test('ISS-023 candidate, promote, and yank workflows enforce private sealing, ga
   assert.match(releaseWorkflow, /pt_/);
   assert.match(releaseWorkflow, /TARGET_DISABLED/);
   assert.match(releaseWorkflow, /qa\/verify-windows-candidate-upgrade\.ps1/);
+  assert.match(releaseWorkflow, /Resolve real Active Beta baseline from private R2 active-head pointer/);
+  assert.match(releaseWorkflow, /-BaselineMode ActiveBeta -ActiveBetaInstallerPath \$env:ACTIVE_BETA_INSTALLER_PATH/);
   assert.match(releaseWorkflow, /-BaselineMode ActiveBeta -ActiveBetaInstallerPath 'N\/A'/);
   assert.match(releaseWorkflow, /-BaselineMode Stable/);
   assert.match(releaseWorkflow, /--qa-sandbox/);
@@ -553,4 +563,159 @@ test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/la
   assert.equal(uploadedOptions.get('releases/latest-macos.json').ifNoneMatch, '*');
   assert.equal(uploadedOptions.get('releases/latest.json'), undefined);
   assert.equal(result.tarReadback.signatureVerified, true);
+});
+
+test('ISS-024 PR-1 structural YAML contracts: 40-char SHA pinning, rust-cache governance, cache isolation, Test gate, warm-cache-only, and A/B metrics', async () => {
+  const repoRoot = resolve(import.meta.dirname, '..');
+  const workflowNames = [
+    'release.yml',
+    'macos-unsigned-dmg.yml',
+    'promote-release.yml',
+    'yank-beta.yml',
+    'linux-package.yml',
+  ];
+  const docs = new Map();
+  const texts = new Map();
+  for (const name of workflowNames) {
+    const text = await readFile(join(repoRoot, '.github/workflows', name), 'utf8');
+    texts.set(name, text);
+    docs.set(name, parseWorkflow(text, name));
+  }
+
+  // 1. Every third-party action reference in all 5 workflows must be pinned to a 40-char lowercase commit SHA.
+  const pinnedShaRe = /^[^@]+@[0-9a-f]{40}$/;
+  for (const name of workflowNames) {
+    const doc = docs.get(name);
+    for (const [jobId, job] of Object.entries(doc.jobs)) {
+      const steps = job.steps ?? [];
+      for (const step of steps) {
+        if (!step.uses) continue;
+        assert.match(
+          String(step.uses),
+          pinnedShaRe,
+          `${name} job ${jobId} must pin action to a 40-char commit SHA: ${step.uses}`,
+        );
+      }
+
+      // 2. Every job using Swatinem/rust-cache must install Rust 1.92.0 before it,
+      //    keep multiline workspaces (no '->'), and enforce strict cache hygiene.
+      const rustCacheIdx = steps.findIndex((s) => String(s.uses ?? '').startsWith('Swatinem/rust-cache@'));
+      if (rustCacheIdx !== -1) {
+        const rustToolchainIdx = steps.findIndex((s) => String(s.uses ?? '').startsWith('dtolnay/rust-toolchain@'));
+        assert.ok(
+          rustToolchainIdx !== -1 && rustToolchainIdx < rustCacheIdx,
+          `${name} job ${jobId} must run dtolnay/rust-toolchain before Swatinem/rust-cache`,
+        );
+        const rcWith = steps[rustCacheIdx].with ?? {};
+        const workspaces = String(rcWith.workspaces ?? '');
+        assert.ok(workspaces.includes('src-tauri'), `${name} job ${jobId} rust-cache must include src-tauri`);
+        assert.ok(
+          workspaces.includes('src-tauri/document-worker'),
+          `${name} job ${jobId} rust-cache must include src-tauri/document-worker`,
+        );
+        assert.doesNotMatch(workspaces, /->/, `${name} job ${jobId} rust-cache workspaces must keep multiline syntax without '->'`);
+        assert.equal(rcWith['cache-on-failure'], false, `${name} job ${jobId} must set cache-on-failure: false`);
+        assert.equal(rcWith['cache-workspace-crates'], false, `${name} job ${jobId} must set cache-workspace-crates: false`);
+        assert.equal(rcWith['cache-bin'], false, `${name} job ${jobId} must set cache-bin: false`);
+        if (name === 'macos-unsigned-dmg.yml') {
+          assert.equal(rcWith['save-if'], false, 'macos-unsigned-dmg.yml must never save rust-cache');
+          assert.match(String(rcWith['shared-key'] ?? ''), /^macos-unsigned-dmg-ephemeral-/);
+          assert.doesNotMatch(String(rcWith['shared-key'] ?? ''), /^macos-release-/);
+        } else {
+          assert.equal(
+            rcWith['save-if'],
+            "${{ github.ref == 'refs/heads/main' }}",
+            `${name} job ${jobId} must restrict rust-cache save-if to refs/heads/main`,
+          );
+        }
+      }
+    }
+  }
+
+  // 3. macos-unsigned-dmg.yml must never share formal release cache keys or write caches.
+  const unsignedDoc = docs.get('macos-unsigned-dmg.yml');
+  for (const step of unsignedDoc.jobs.build_unsigned_dmg.steps ?? []) {
+    const uses = String(step.uses ?? '');
+    if (uses.startsWith('actions/cache')) {
+      assert.ok(
+        uses.startsWith('actions/cache/restore@'),
+        `macos-unsigned-dmg.yml cache step "${step.name}" must be read-only actions/cache/restore`,
+      );
+      const key = String(step.with?.key ?? '');
+      assert.match(key, /ephemeral/, `macos-unsigned-dmg.yml cache key must be isolated ephemeral key: ${key}`);
+      assert.doesNotMatch(key, /^docproc-prepared-\$\{\{/, 'macos-unsigned-dmg.yml must not share formal docproc-prepared key');
+      assert.doesNotMatch(key, /^macos-ort-base-/, 'macos-unsigned-dmg.yml must not share formal macos-ort-base key');
+    }
+  }
+
+  // 4. release.yml D-03A: prepare has actions: read and enforces latest same-source_sha Test run attempt green.
+  const releaseDoc = docs.get('release.yml');
+  const releaseText = texts.get('release.yml');
+  assert.equal(releaseDoc.jobs.prepare.permissions?.actions, 'read');
+  const testGateStep = (releaseDoc.jobs.prepare.steps ?? []).find((s) =>
+    String(s.name ?? '').includes('same-source_sha main Test'),
+  );
+  assert.ok(testGateStep, 'release.yml prepare must enforce same-source_sha Test gate');
+  assert.match(String(testGateStep.run), /actions\/workflows\/test\.yml\/runs\?head_sha=/);
+  assert.match(String(testGateStep.run), /\/attempts\/\$\{attemptNumber\}/);
+  assert.match(String(testGateStep.run), /runAttempt\?\.status !== 'completed' \|\| runAttempt\?\.conclusion !== 'success'/);
+  assert.match(String(testGateStep.run), /ci-verdict/);
+
+  // 5. release.yml mode: candidate | warm-cache-only with zero signing secrets on warm jobs and --features tauri/custom-protocol --bins.
+  const modeInput = releaseDoc.on.workflow_dispatch.inputs.mode;
+  assert.equal(modeInput.default, 'candidate');
+  assert.deepEqual(modeInput.options, ['candidate', 'warm-cache-only']);
+  for (const warmJobId of ['warm_cache_windows', 'warm_cache_macos']) {
+    const warmJob = releaseDoc.jobs[warmJobId];
+    assert.ok(warmJob, `release.yml must define ${warmJobId}`);
+    assert.equal(warmJob.environment, undefined, `${warmJobId} must not attach signing environment`);
+    assert.match(String(warmJob.if), /needs\.prepare\.outputs\.mode == 'warm-cache-only'/);
+    const warmYaml = yaml.dump(warmJob);
+    assert.doesNotMatch(warmYaml, /TAURI_SIGNING_PRIVATE_KEY|APPLE_|BETA_R2_|DESKTOP_RELEASE_ADMIN_TOKEN/);
+    assert.match(warmYaml, /--features tauri\/custom-protocol --bins/);
+  }
+
+  // 6. Build vs signing key isolation: compile steps never receive signing secrets.
+  const winBuildStep = (releaseDoc.jobs.windows_candidate.steps ?? []).find((s) => s.name === 'Build NSIS installer');
+  assert.ok(winBuildStep, 'windows_candidate must define Build NSIS installer step');
+  assert.doesNotMatch(yaml.dump(winBuildStep), /TAURI_SIGNING_PRIVATE_KEY|BETA_R2_|DESKTOP_RELEASE_ADMIN_TOKEN/);
+  assert.match(String(winBuildStep.run), /SkipNpmCi/);
+
+  const macBuildStep = (releaseDoc.jobs.macos_arm64.steps ?? []).find((s) =>
+    String(s.name ?? '').includes('Compile unsigned AgenTeam.app'),
+  );
+  assert.ok(macBuildStep, 'macos_arm64 must compile unsigned app before loading Apple certs');
+  assert.doesNotMatch(yaml.dump(macBuildStep), /TAURI_SIGNING_PRIVATE_KEY|APPLE_|BETA_R2_|DESKTOP_RELEASE_ADMIN_TOKEN/);
+
+  // 7. D-07A A/B metrics summary steps exist on all build, gate, and warm-cache jobs.
+  for (const metricsJobId of [
+    'windows_candidate',
+    'windows_gate',
+    'macos_arm64',
+    'macos_gate',
+    'warm_cache_windows',
+    'warm_cache_macos',
+  ]) {
+    const job = releaseDoc.jobs[metricsJobId];
+    const metricsStep = (job.steps ?? []).find((s) => String(s.name ?? '').includes('A/B'));
+    assert.ok(metricsStep, `${metricsJobId} must append A/B metrics to GITHUB_STEP_SUMMARY`);
+    if (metricsJobId === 'macos_arm64') {
+      assert.equal(metricsStep.if, "always() && steps.signing_gate.outputs.signing_ready == 'true'");
+    } else {
+      assert.equal(metricsStep.if, 'always()');
+    }
+    assert.match(String(metricsStep.run), /GITHUB_STEP_SUMMARY/);
+    assert.match(String(metricsStep.run), /cache_key/);
+    assert.match(String(metricsStep.run), /cache_hit_status/);
+    assert.match(String(metricsStep.run), /cargo --timings summary/);
+  }
+
+  // 8. Windows docproc-prepared cache and macOS ORT base cache are wired in release.yml.
+  assert.match(releaseText, /docproc-prepared-\$\{\{ runner\.os \}\}-x86_64-pc-windows-msvc-/);
+  assert.match(releaseText, /macos-ort-base-aarch64-/);
+
+  // 9. qa/verify-windows-candidate-upgrade.ps1 has removed #296 SkipLegacy transition bypass.
+  const upgradeScript = await readFile(join(repoRoot, 'qa/verify-windows-candidate-upgrade.ps1'), 'utf8');
+  assert.doesNotMatch(upgradeScript, /SkipLegacy/);
+  assert.doesNotMatch(upgradeScript, /RequireSignature/);
 });
