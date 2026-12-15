@@ -1951,8 +1951,6 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
             }
         }
     }
-    let mut notifications = Vec::new();
-
     // Hot-reload running instance if present (runtime only — disk persistence
     // is handled by the TypeScript patchAgentConfig service)
     let mut agents_guard = agent_state.lock().await;
@@ -1983,12 +1981,13 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
             || patch.provider_env_json.is_some()
             || patch.permission_mode.is_some();
 
-        // A raw Agent default is provider-facing configuration, not an
-        // execution identity. Derive both sides at the Channel owner: old from
-        // its live hot state, new from the full config that was just persisted.
+        // Derive each Channel's effective runtime/model from the full config
+        // that was just persisted. Never push proactive "default model changed"
+        // notices to IM chats; users who want to inspect or change models in IM
+        // invoke /model or /new directly.
         let mut channel_updates = Vec::new();
         if should_refresh_effective_channel {
-            for (channel_id, channel_instance) in &agent.channels {
+            for channel_id in agent.channels.keys() {
                 let Some(channel_config) = updated_agent
                     .channels
                     .iter()
@@ -2002,82 +2001,8 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
                     continue;
                 };
                 let next_config = channel_config.to_im_config(&updated_agent);
-                let old_runtime = channel_instance.bot_instance.runtime.read().await.clone();
-                let old_runtime_config = channel_instance
-                    .bot_instance
-                    .runtime_config
-                    .read()
-                    .await
-                    .clone();
-                let old_identity = types::ImRuntimeIdentity::from_runtime_config(
-                    &old_runtime,
-                    old_runtime_config.as_ref(),
-                );
                 let new_identity = next_config.runtime_identity();
-                let old_provider_id =
-                    agent
-                        .config
-                        .channels
-                        .iter()
-                        .find(|channel| channel.id == *channel_id)
-                        .map(|channel| channel.to_im_config(&agent.config).provider_id)
-                        .unwrap_or_else(|| {
-                            agent.config.provider_id.clone().or_else(|| {
-                                channel_instance.bot_instance.config.provider_id.clone()
-                            })
-                        });
-                let old_model = channel_instance
-                    .bot_instance
-                    .current_model
-                    .read()
-                    .await
-                    .clone();
-                // Native CLI selection ignores dormant Product Provider/model fields.
-                let old_product = old_identity.runtime == "builtin"
-                    || old_identity.runtime_source.as_deref() == Some("managed-provider");
-                let next_product = new_identity.runtime == "builtin"
-                    || new_identity.runtime_source.as_deref() == Some("managed-provider");
-                let old_model = if is_external_runtime_type(&old_identity.runtime) {
-                    old_runtime_config
-                        .as_ref()
-                        .and_then(|value| value.get("model"))
-                        .and_then(|value| value.as_str())
-                        .map(str::to_string)
-                } else {
-                    old_model
-                };
-                let next_model = if is_external_runtime_type(&new_identity.runtime) {
-                    next_config
-                        .runtime_config
-                        .as_ref()
-                        .and_then(|value| value.get("model"))
-                        .and_then(|value| value.as_str())
-                        .map(str::to_string)
-                } else {
-                    next_config.model.clone()
-                };
-                let old_choice = (
-                    old_identity.clone(),
-                    if old_product { old_provider_id } else { None },
-                    old_model,
-                );
-                let next_choice = (
-                    new_identity.clone(),
-                    if next_product {
-                        next_config.provider_id.clone()
-                    } else {
-                        None
-                    },
-                    next_model,
-                );
-                if old_choice != next_choice {
-                    notifications.push((
-                        channel_id.clone(),
-                        channel_instance.bot_instance.adapter.clone(),
-                        channel_instance.bot_instance.router.clone(),
-                    ));
-                }
-                channel_updates.push((channel_id.clone(), next_config, old_identity, new_identity));
+                channel_updates.push((channel_id.clone(), next_config, new_identity));
             }
         }
 
@@ -2131,7 +2056,7 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
             agent.config.runtime_config = updated_agent.runtime_config.clone();
             *agent.runtime_config.write().await = updated_agent.runtime_config.clone();
         }
-        for (channel_id, next_config, _old_identity, new_identity) in channel_updates {
+        for (channel_id, next_config, new_identity) in channel_updates {
             let Some(channel_instance) = agent.channels.get(&channel_id) else {
                 continue;
             };
@@ -2214,48 +2139,6 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
     }
     drop(agents_guard);
     drop(_lifecycle_guards);
-    // Platform delivery owns no lifecycle, peer, Router or ManagedAgents lock.
-    for (channel_id, adapter, router) in notifications {
-        let peers = super::model_commands::private_notice_peers(
-            router.lock().await.peer_sessions_iter().cloned(),
-        );
-        // Shared Team Agents: any employee conversation can rewrite the Agent
-        // defaults. Announce the change only on the Channel whose bound
-        // employee/session (or whose currently bound peer conversation) owns
-        // the initiator; an unscoped write (Agent settings, CLI) still reaches
-        // every binding as before.
-        if !super::model_commands::notice_scope_allows(
-            patch.origin_session_id.as_deref(),
-            patch.origin_employee_id.as_deref(),
-            super::config_store::read_channel_effective_default_session_id(&agent_id, &channel_id)
-                .as_deref(),
-            super::config_store::read_channel_bound_employee_id(&agent_id, &channel_id).as_deref(),
-            peers.iter().map(|peer| peer.session_id.as_str()),
-        ) {
-            continue;
-        }
-        let manager = sidecar_manager.clone();
-        let notice_agent_id = agent_id.clone();
-        // One best-effort delivery task per changed Channel. Platform latency
-        // must not delay an already committed /model or desktop config update.
-        tauri::async_runtime::spawn(async move {
-            let client = crate::local_http::json_client(Duration::from_secs(5));
-            for peer in peers {
-                if let Err(error) = super::model_commands::notify_default_change(
-                    &client,
-                    &manager,
-                    &notice_agent_id,
-                    &channel_id,
-                    &peer,
-                    adapter.as_ref(),
-                )
-                .await
-                {
-                    ulog_warn!("[im] Default-change notice delivery failed: {}", error);
-                }
-            }
-        });
-    }
 
     if patch.enabled.is_some()
         || patch.memory_auto_update_config_json.is_some()
