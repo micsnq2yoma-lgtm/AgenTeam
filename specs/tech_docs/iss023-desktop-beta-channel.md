@@ -126,7 +126,7 @@ Hub 对每个用户端请求按以下顺序校验，任一失败均返回 `401` 
 - 公钥 raw（32 字节 hex）：`d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a`
 - 公钥无填充 Base64url：`11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo`
 
-#### 向量 V1：合格性查询（`GET`，空 body）
+#### 向量 V1：内测更新检查（`GET`，空 body）
 
 输入：
 
@@ -312,7 +312,7 @@ updates/quarantine/legacy-v1-<epoch_ms>/                      # 旧版无来源�
 ```
 
 - `scope` 规则：`channel = stable` 时为 `stable`；`channel = beta` 时为 `beta-<org_slug>-<user_id>`，其中 `org_slug` 匹配 `^[a-z0-9-]{1,64}$`、`user_id` 匹配 `^[A-Za-z0-9_-]{1,64}$`；整体必须匹配 `^(stable|beta-[a-z0-9-]{1,64}-[A-Za-z0-9_-]{1,64})$`。任何来自 Hub 或本地偏好的 scope/target/release_id 必须重新按正则校验，拒绝路径分隔符与 `..`。
-- `release_id` 规则：内测候选直接使用 Hub `release_id`；稳定版缓存使用确定性 ID `rel_stable_<sha256 前 24 位小写 hex>`（同样匹配 `^rel_[a-z0-9]{16,48}$`，稳定版 `generation` 固定 `0`）。
+- `release_id` 规则：内测候选直接使用 Hub `release_id`；稳定版缓存使用确定性 ID `rel_stable<sha256 前 24 位小写 hex>`（同样匹配 `^rel_[a-z0-9]{16,48}$`，稳定版 `generation` 固定 `0`）。
 - 落盘顺序（必须全部满足）：在目标目录同卷创建 `.tmp-*` 目录 → 流式写入 `package.bin`（同步计算字节数与 SHA-256，超 `size_bytes` 立即中止）→ 校验长度 == `size_bytes`、SHA-256 == `sha256`、Minisign 签名用内置公钥验签通过 → 对 `package.bin` 执行 `sync_all()` → 写入 `meta.json` 并 `sync_all()` → 将临时目录原子重命名为 `<release_id>/`（Unix `rename` + 目录 `fsync`；Windows 瞬锁重试）→ 最后把完整 JSON 写入同卷 `active.json.tmp`、`sync_all()`、原子替换 `active.json`（Windows 瞬锁重试）。任一步失败必须删除临时目录与残留半成品，原 `active.json` 保持不变。
 - 只有 `active.json` 指向的候选可被安装；`package.bin` 路径由字段推导并再次校验其位于 `updates/v2/<scope>/<target>/<release_id>/` 内。下载前/安装前均需重新核对 `active.json` 与 `meta.json` 均通过 Schema 且字段完全一致。
 
@@ -387,8 +387,8 @@ updates/quarantine/legacy-v1-<epoch_ms>/                      # 旧版无来源�
 语义补充：
 
 - `channel = beta` 时：`scope` 必须是 `beta-<org_slug>-<user_id>`，`generation >= 1`；`active.json` 必须与同目录 `<release_id>/meta.json` 全字段相等，并且与 Hub `authorize-install` 返回及本次安装身份 `(release_id, version, sha256)` 一致。
-- `channel = stable` 时：`scope` 必须是 `stable`，`generation` 固定 `0`，`release_id = "rel_stable_" + sha256[0..24]`；其余校验规则相同。
-- 反序列化必须忽略未知字段但拒绝缺失/类型不符/正则不符（`additionalProperties: false` 用于写盘校验；读盘遇未知字段按损坏处理并拒绝加载）。
+- `channel = stable` 时：`scope` 必须是 `stable`，`generation` 固定 `0`，`release_id = "rel_stable" + sha256[0..24]`；其余校验规则相同。
+- 写盘与读盘均执行 `additionalProperties: false`（`#[serde(deny_unknown_fields)]`），遇未知字段按损坏处理并拒绝加载；缺失字段、类型不符、正则不符同样拒绝加载。
 
 ### 4.3 旧版无来源缓存一次性隔离清理
 
