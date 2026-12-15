@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { RefreshIcon } from '@/components/icons';
 import { parseBackgroundTaskNotificationContent } from '@/utils/backgroundTaskStatus';
 import type { Message } from '../../types/chat';
+import { parseQuotedMessageReminder } from '../../../shared/quotedMessage';
 import {
   parseLeadingSystemReminder,
   parseSessionSendRequestDisplay,
@@ -61,57 +62,108 @@ function normalizePreviewText(text: string): string {
     .replace(/\s+/g, ' ');
 }
 
+/** Matches Message.tsx `parseLocalCommandOutput` (any-position tag match). */
+const LOCAL_COMMAND_STDOUT_RE = /<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/;
+
+function isLocalCommandOutput(content: string): boolean {
+  return (
+    LOCAL_COMMAND_STDOUT_RE.test(content) ||
+    content.trimStart().startsWith('<local-command-stdout>')
+  );
+}
+
+/** Matches Message.tsx wrapper tag stripping so terminal filters see identical userContent. */
+function stripSystemWrapperTags(displaySource: string, reminderBody: string): string {
+  if (reminderBody.includes('<CHANNEL_CONTEXT version="1">')) {
+    return displaySource.trim();
+  }
+  return displaySource
+    .replace(/<\/?system-reminder>/g, '')
+    .replace(/<\/?HEARTBEAT>/g, '')
+    .replace(/<\/?MEMORY_UPDATE>/g, '')
+    .replace(/<\/?CRON_TASK>/g, '')
+    .replace(/<\/?TASK_COMMENT>/g, '')
+    .replace(/<\/?FLOATING_BALL_CONTEXT>/g, '')
+    .replace(/<\/?GOAL_CONTINUATION>/g, '')
+    .replace(/<\/?GOAL_CONTEXT>/g, '')
+    .replace(/<\/?MEETING_CONTEXT>/g, '')
+    .replace(/<\/?agenteam-space-issue>/g, '')
+    .trim();
+}
+
 function formatAttachmentPreview(attachments: Message['attachments']): string | null {
   if (!attachments || attachments.length === 0) return null;
-  const names = attachments
-    .map(att => normalizePreviewText(att.name || att.id))
-    .filter(Boolean);
-  if (names.length === 0) return null;
-  return names.length === 1 ? names[0] : `${names[0]} (+${names.length - 1})`;
+  const labels = attachments.map(
+    (att, index) =>
+      normalizePreviewText(att.name ?? '') ||
+      normalizePreviewText(att.id ?? '') ||
+      `#${index + 1}`,
+  );
+  return labels.length === 1 ? labels[0] : `${labels[0]} (+${labels.length - 1})`;
 }
 
 /**
  * Extract single-line outline preview text for a visible user message,
- * aligned with `Message.tsx` (including `send.request` dispatch bubbles and
- * attachment-only user messages while filtering `send.result`, pure hidden
- * `<system-reminder>`, `<local-command-stdout>`, and background task notices).
+ * mirroring `Message.tsx` (including `send.request` dispatch bubbles,
+ * attachment-only messages, and quote-only bubbles while applying the exact
+ * same terminal filters for `send.result`, pure hidden `<system-reminder>`,
+ * `<task-notification>`, and `<local-command-stdout>`).
  */
 export function extractQueryPreviewText(message: Message): string | null {
   if (message.role !== 'user') return null;
 
   const rawText = getQueryText(message);
-  const trimmed = rawText.trim();
-  if (trimmed.startsWith('<local-command-stdout>')) return null;
+  const reminder = parseLeadingSystemReminder(rawText);
+  const sessionSendRequest = parseSessionSendRequestDisplay(reminder);
+  const quotedMessage = parseQuotedMessageReminder(rawText);
+  const hasAttachments = Boolean(message.attachments?.length);
 
-  const reminder = parseLeadingSystemReminder(trimmed);
-  if (reminder.hasReminder) {
-    const visible = reminder.visibleText.trim();
-    if (visible) {
-      if (visible.startsWith('<local-command-stdout>') || parseBackgroundTaskNotificationContent(visible)) {
-        return null;
-      }
-      return normalizePreviewText(visible);
-    }
+  if (
+    reminder.hasReminder &&
+    !reminder.visibleText.trim() &&
+    !sessionSendRequest &&
+    !hasAttachments &&
+    !quotedMessage
+  ) {
+    return null;
+  }
 
-    const sessionSendRequest = parseSessionSendRequestDisplay(reminder);
-    if (sessionSendRequest) {
-      const payload = normalizePreviewText(sessionSendRequest.payload);
-      const sourceLabel = sessionSendRequest.sourceLabel
-        ? normalizePreviewText(sessionSendRequest.sourceLabel)
-        : '';
-      if (sourceLabel && payload) return `[${sourceLabel}] ${payload}`;
-      return payload || sourceLabel || null;
-    }
+  const displaySource = reminder.hasReminder
+    ? (reminder.visibleText || sessionSendRequest?.payload || '')
+    : rawText;
+  const userContent = stripSystemWrapperTags(displaySource, reminder.body);
 
+  // Apply the exact same terminal filters as Message.tsx (covers both direct
+  // user content and send.request payloads so ghost outline items never appear).
+  if (parseBackgroundTaskNotificationContent(userContent)) return null;
+  if (isLocalCommandOutput(userContent)) return null;
+
+  if (reminder.hasReminder && !reminder.visibleText.trim() && sessionSendRequest) {
+    const payload = normalizePreviewText(userContent);
+    const sourceLabel = sessionSendRequest.sourceLabel
+      ? normalizePreviewText(sessionSendRequest.sourceLabel)
+      : '';
+    if (sourceLabel && payload) return `[${sourceLabel}] ${payload}`;
+    return payload || sourceLabel || null;
+  }
+
+  if (userContent) {
+    return normalizePreviewText(userContent);
+  }
+
+  if (hasAttachments) {
     return formatAttachmentPreview(message.attachments);
   }
 
-  if (trimmed) {
-    if (parseBackgroundTaskNotificationContent(trimmed)) return null;
-    return normalizePreviewText(rawText);
+  if (quotedMessage) {
+    const preview = normalizePreviewText(quotedMessage.preview);
+    if (preview) return preview;
+    const author = quotedMessage.author ? normalizePreviewText(quotedMessage.author) : '';
+    if (author) return author;
+    return quotedMessage.hasImage ? '[image]' : normalizePreviewText(quotedMessage.messageId) || 'quote';
   }
 
-  return formatAttachmentPreview(message.attachments);
+  return null;
 }
 
 function createQuerySelector() {

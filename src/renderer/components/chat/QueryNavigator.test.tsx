@@ -5,6 +5,7 @@ import { i18n } from '@/i18n';
 import QueryNavigator from './QueryNavigator';
 import type { Message } from '../../types/chat';
 import { SPACE_ISSUE_CONTEXT_TAG, buildFloatingBallContextReminder } from '../../../shared/systemReminder';
+import { buildQuotedMessageEnvelope } from '../../../shared/quotedMessage';
 import { projectVisibleChatTimelineRows } from '@/utils/chatTimelineRows';
 
 class IntersectionObserverMock {
@@ -657,5 +658,141 @@ describe('QueryNavigator', () => {
     );
 
     expect(container.firstElementChild).toBeNull();
+  });
+
+  it('B1: preserves whitespace-only attachment names via id/fallback and keeps accurate (+N) counts', () => {
+    const navigate = vi.fn();
+    const blankNameOnly: Message = {
+      id: 'att-blank-only',
+      role: 'user',
+      content: '',
+      timestamp: new Date('2026-05-26T00:00:00Z'),
+      attachments: [{ id: 'att-fallback-id', name: '   ', mimeType: 'application/octet-stream', size: 10 }],
+    };
+    const mixedWithBlank: Message = {
+      id: 'att-mixed-blank',
+      role: 'user',
+      content: '',
+      timestamp: new Date('2026-05-26T00:01:00Z'),
+      attachments: [
+        { id: 'a1', name: 'report.pdf', mimeType: 'application/pdf', size: 100 },
+        { id: 'a2', name: '   ', mimeType: 'text/plain', size: 20 },
+      ],
+    };
+    const emptyNameAndId: Message = {
+      id: 'att-both-empty',
+      role: 'user',
+      content: '',
+      timestamp: new Date('2026-05-26T00:02:00Z'),
+      attachments: [{ id: '  ', name: '  ', mimeType: 'application/octet-stream', size: 5 }],
+    };
+
+    const { container } = render(
+      <QueryNavigator
+        messages={[blankNameOnly, mixedWithBlank, emptyNameAndId]}
+        scrollContainerRef={{ current: document.createElement('div') }}
+        pauseAutoScroll={vi.fn()}
+        onNavigateToQuery={navigate}
+      />,
+    );
+
+    const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]');
+    expect(rail).not.toBeNull();
+    fireEvent.mouseEnter(rail!);
+
+    const rows = container.querySelectorAll<HTMLButtonElement>('button[data-query-index]');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].querySelector('[data-query-brief]')?.textContent).toBe('att-fallback-id');
+    expect(rows[1].querySelector('[data-query-brief]')?.textContent).toBe('report.pdf (+1)');
+    expect(rows[2].querySelector('[data-query-brief]')?.textContent).toBeTruthy();
+  });
+
+  it('B2: filters send.request payloads containing task-notification or local-command-stdout and prefixed local-command-stdout', () => {
+    const sendReqTaskNotif = [
+      '<system-reminder>',
+      '<agenteam-session-event version="1" type="send.request" source_label="助理">',
+      '<payload><task-notification>{"taskId":"bg-2","status":"completed"}</task-notification></payload>',
+      '</agenteam-session-event>',
+      '</system-reminder>',
+    ].join('\n');
+    const sendReqLocalCmd = [
+      '<system-reminder>',
+      '<agenteam-session-event version="1" type="send.request" source_label="助理">',
+      '<payload><local-command-stdout>Cost: $0.02</local-command-stdout></payload>',
+      '</agenteam-session-event>',
+      '</system-reminder>',
+    ].join('\n');
+    const prefixedLocalCmd = 'prefix text <local-command-stdout>Context usage</local-command-stdout>';
+
+    const { container } = render(
+      <QueryNavigator
+        messages={[
+          userMessage('u-1', '有效提问 1'),
+          userMessage('ghost-1', sendReqTaskNotif),
+          userMessage('ghost-2', sendReqLocalCmd),
+          userMessage('ghost-3', prefixedLocalCmd),
+          userMessage('u-2', '有效提问 2'),
+          userMessage('u-3', '有效提问 3'),
+        ]}
+        scrollContainerRef={{ current: document.createElement('div') }}
+        pauseAutoScroll={vi.fn()}
+      />,
+    );
+
+    fireEvent.mouseEnter(container.querySelector<HTMLElement>('[data-query-navigator-rail]')!);
+    const rows = container.querySelectorAll<HTMLButtonElement>('button[data-query-index]');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].querySelector('[data-query-brief]')?.textContent).toBe('有效提问 1');
+    expect(rows[1].querySelector('[data-query-brief]')?.textContent).toBe('有效提问 2');
+    expect(rows[2].querySelector('[data-query-brief]')?.textContent).toBe('有效提问 3');
+  });
+
+  it('B3: includes quote-only user bubbles produced by buildQuotedMessageEnvelope(quote, "")', () => {
+    const navigate = vi.fn();
+    const quoteOnly = buildQuotedMessageEnvelope(
+      {
+        messageId: 'm-prev',
+        role: 'assistant',
+        author: '架构师',
+        preview: '这是被引用的关键结论\n第二行补充',
+      },
+      '',
+    );
+    const quoteImageOnly = buildQuotedMessageEnvelope(
+      {
+        messageId: 'm-img',
+        role: 'user',
+        preview: '',
+        hasImage: true,
+      },
+      '',
+    );
+
+    const { container } = render(
+      <QueryNavigator
+        messages={[
+          userMessage('q-only-1', quoteOnly),
+          userMessage('q-only-2', quoteImageOnly),
+          userMessage('u-3', '普通后续提问'),
+        ]}
+        scrollContainerRef={{ current: document.createElement('div') }}
+        pauseAutoScroll={vi.fn()}
+        onNavigateToQuery={navigate}
+      />,
+    );
+
+    const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]');
+    expect(rail).not.toBeNull();
+    fireEvent.mouseEnter(rail!);
+
+    const rows = container.querySelectorAll<HTMLButtonElement>('button[data-query-index]');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].querySelector('[data-query-brief]')?.textContent).toBe(
+      '这是被引用的关键结论 第二行补充',
+    );
+    expect(rows[1].querySelector('[data-query-brief]')?.textContent).toBeTruthy();
+
+    fireEvent.click(rows[0]);
+    expect(navigate).toHaveBeenCalledWith('q-only-1');
   });
 });
