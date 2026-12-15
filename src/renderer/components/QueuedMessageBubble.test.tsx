@@ -118,4 +118,40 @@ describe('QueuedMessagesPanel', () => {
     expect(screen.getByText('only-photo.jpg')).toBeInTheDocument();
     expect(screen.queryByAltText('only-photo.jpg')).not.toBeInTheDocument();
   });
+
+  it('never renders a blank row when text is empty and no images are attached', () => {
+    render(
+      <QueuedMessagesPanel
+        messages={[
+          {
+            queueId: 'q-empty-array',
+            text: '',
+            images: [],
+            timestamp: Date.now(),
+          },
+          {
+            queueId: 'q-whitespace',
+            text: '   ',
+            timestamp: Date.now(),
+          },
+          {
+            queueId: 'q-with-image',
+            text: '',
+            images: [{
+              id: 'img-keep',
+              name: 'diagram.png',
+              mimeType: 'image/png',
+              preview: '',
+            }],
+            timestamp: Date.now(),
+          },
+        ]}
+        onCancel={vi.fn()}
+        onForceExecute={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText('系统消息')).toHaveLength(2);
+    expect(screen.getByText('diagram.png')).toBeInTheDocument();
+  });
 });

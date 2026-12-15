@@ -1014,4 +1014,62 @@ describe('builtin-session owners', () => {
       }),
     ]);
   });
+
+  it('produces readable non-XML previews for queued session-event reminders while keeping image-only items empty', () => {
+    const resultEvent = queueItem('q-session-result');
+    resultEvent.wasQueued = true;
+    resultEvent.messageText = [
+      '<system-reminder>',
+      '<agenteam-session-event',
+      '  version="1"',
+      '  type="send.result"',
+      '  source_label="GPT 顾问">',
+      '<event-summary>delivered</event-summary>',
+      '<payload>评审意见全文</payload>',
+      '</agenteam-session-event>',
+      '</system-reminder>',
+    ].join('\n');
+    pushMessage(resultEvent);
+
+    const singleQuotedRequest = queueItem('q-session-request');
+    singleQuotedRequest.wasQueued = true;
+    singleQuotedRequest.messageText =
+      "<system-reminder><agenteam-session-event type='send.request' source_label='  Gemini\t\n顾问  '><payload>hi</payload></agenteam-session-event></system-reminder>";
+    pushMessage(singleQuotedRequest);
+
+    const pureSystem = queueItem('q-pure-system');
+    pureSystem.wasQueued = true;
+    pureSystem.messageText = '<system-reminder><GOAL_CONTINUATION>keep going</GOAL_CONTINUATION></system-reminder>';
+    pushMessage(pureSystem);
+
+    const imageOnly = queueItem('q-img-only');
+    imageOnly.wasQueued = true;
+    imageOnly.messageText = '';
+    imageOnly.attachments = [{
+      id: 'att-only',
+      name: 'clip.png',
+      mimeType: 'image/png',
+      size: 128,
+      relativePath: 'attachments/clip.png',
+    }];
+    pushMessage(imageOnly);
+
+    const status = getQueueStatus();
+    const byId = new Map(status.map(item => [item.id, item]));
+
+    const resultPreview = byId.get('q-session-result')?.messagePreview ?? '';
+    expect(resultPreview).toContain('GPT 顾问');
+    expect(resultPreview).not.toMatch(/<system-reminder|<agenteam-session-event/i);
+
+    const reqPreview = byId.get('q-session-request')?.messagePreview ?? '';
+    expect(reqPreview).toContain('Gemini 顾问');
+    expect(reqPreview).not.toMatch(/<system-reminder|<agenteam-session-event/i);
+
+    // Pure non-session-event reminder must not leak internal XML or payload.
+    const purePreview = byId.get('q-pure-system')?.messagePreview ?? '';
+    expect(purePreview).not.toMatch(/GOAL_CONTINUATION|keep going|<system-reminder/i);
+
+    // Image-only item keeps empty preview so the UI renders the image filename.
+    expect(byId.get('q-img-only')?.messagePreview).toBe('');
+  });
 });

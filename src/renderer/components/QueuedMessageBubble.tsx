@@ -17,7 +17,7 @@ interface QueuedMessagesPanelProps {
  * Right-aligned, semi-transparent background, compact layout.
  */
 export default function QueuedMessagesPanel({ messages, onCancel, onForceExecute, stopsCurrentTurn = false }: QueuedMessagesPanelProps) {
-  const { t } = useTranslation('chat');
+  const { t } = useTranslation(['chat', 'app']);
   if (messages.length === 0) return null;
 
   // 卡片级 DOM——父级是 SimpleChatInput 里的 `flex items-end justify-end gap-2`
@@ -43,10 +43,10 @@ export default function QueuedMessagesPanel({ messages, onCancel, onForceExecute
           const canForceExecute = qm.canForceExecute !== false && !qm.queueId.startsWith('opt-');
 
           const trimmedText = qm.text.trim();
-          const fallbackLabel = !trimmedText && qm.images && qm.images.length > 0
+          const imageNamesFallback = !trimmedText && qm.images && qm.images.length > 0
             ? qm.images.map((img) => img.name).filter(Boolean).join(', ')
             : '';
-          const displayText = trimmedText || fallbackLabel;
+          const displayText = trimmedText || imageNamesFallback || t('app:tabProvider.hiddenSystemMessage');
 
           return (
             <div key={qm.queueId} className="group flex items-center gap-1.5">

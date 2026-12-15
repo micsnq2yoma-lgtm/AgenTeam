@@ -18,6 +18,7 @@ import {
   parseLeadingSystemReminder,
   parseSessionSendRequestDisplay,
   stripLeadingSystemReminder,
+  summarizeQueuedMessagePreview,
 } from './systemReminder';
 
 describe('systemReminder', () => {
@@ -358,5 +359,53 @@ describe('systemReminder', () => {
       payload: 'still shown',
       sourceLabel: 'Old',
     });
+  });
+
+  it('summarizes queued session-event reminders safely without leaking XML tags', () => {
+    // 1. Standard send.result with double-quoted source_label
+    const sendResult = [
+      '<system-reminder>',
+      '<agenteam-session-event version="1" type="send.result" source_label="GPT 顾问">',
+      '<event-summary>delivered</event-summary>',
+      '<payload>sensitive details</payload>',
+      '</agenteam-session-event>',
+      '</system-reminder>',
+    ].join('\n');
+    expect(summarizeQueuedMessagePreview(sendResult)).toBe('来自 GPT 顾问 的回复');
+
+    // 2. Single-quoted attributes + control chars + XML angle brackets inside source_label
+    const dirtyLabel =
+      "<system-reminder><agenteam-session-event type='send.request' source_label='  <b>Gemini\u0007\n顾问</b>  '><payload>p</payload></agenteam-session-event></system-reminder>";
+    const dirtyPreview = summarizeQueuedMessagePreview(dirtyLabel);
+    expect(dirtyPreview).toContain('Gemini');
+    expect(dirtyPreview).toContain('顾问');
+    expect(dirtyPreview).not.toMatch(/[<>]/);
+
+    // 3. Coalesced multi-source session events
+    const coalesced = [
+      '<system-reminder>',
+      '<agenteam-session-event type="send.result" source_label="GPT 顾问"><payload>1</payload></agenteam-session-event>',
+      '<agenteam-session-event type="send.result" source_label="DeepSeek 复核"><payload>2</payload></agenteam-session-event>',
+      '</system-reminder>',
+    ].join('\n');
+    expect(summarizeQueuedMessagePreview(coalesced)).toBe('来自 GPT 顾问、DeepSeek 复核');
+
+    // 4. Watch event with target_label
+    const watchCompleted =
+      '<system-reminder><agenteam-session-event type="watch.completed" target_label="版本发布"><latest-result>ok</latest-result></agenteam-session-event></system-reminder>';
+    expect(summarizeQueuedMessagePreview(watchCompleted)).toBe('版本发布 状态更新');
+
+    // 5. Reminder + visible user text preserves visible tail
+    expect(
+      summarizeQueuedMessagePreview('<system-reminder><GOAL_CONTEXT>meta</GOAL_CONTEXT></system-reminder>\n继续执行'),
+    ).toBe('继续执行');
+
+    // 6. Pure non-session-event reminder stays empty (frontend displays localized hiddenSystemMessage)
+    expect(
+      summarizeQueuedMessagePreview('<system-reminder><GOAL_CONTINUATION>keep going</GOAL_CONTINUATION></system-reminder>'),
+    ).toBe('');
+
+    // 7. Image-only empty message stays empty
+    expect(summarizeQueuedMessagePreview('', { hasImages: true })).toBe('');
   });
 });

@@ -686,4 +686,53 @@ describe('external operation queue owner', () => {
     queue.markExternalUserMessageSurfaced(reserved);
     expect(queue.getExternalQueueStatusSnapshot().map(item => item.id)).toEqual([textOnlyQueued.queueId]);
   });
+
+  it('produces readable non-XML previews for queued external session-event reminders while keeping image-only previews empty', async () => {
+    const queue = await loadFreshQueueOwner();
+    const resultQueued = enqueueMessage(queue, {
+      text: [
+        '<system-reminder>',
+        '<agenteam-session-event version="1" type="send.result" source_label="GPT 顾问">',
+        '<event-summary>done</event-summary>',
+        '<payload>secret details</payload>',
+        '</agenteam-session-event>',
+        '</system-reminder>',
+      ].join('\n'),
+      context: context(),
+      runtimeConfig: snapshot(),
+    });
+    const watchQueued = enqueueMessage(queue, {
+      text: "<system-reminder><agenteam-session-event type='watch.completed' target_label='DeepSeek 复核'><latest-result>ok</latest-result></agenteam-session-event></system-reminder>",
+      context: context(),
+      runtimeConfig: snapshot(),
+    });
+    const pureReminderQueued = enqueueMessage(queue, {
+      text: '<system-reminder><GOAL_CONTINUATION>internal</GOAL_CONTINUATION></system-reminder>',
+      context: context(),
+      runtimeConfig: snapshot(),
+    });
+    const imgOnlyQueued = enqueueMessage(queue, {
+      text: '',
+      images: [{ id: 'img-ext-only', name: 'only.png', mimeType: 'image/png', data: 'AAAA', sizeBytes: 4 }],
+      context: context(),
+      runtimeConfig: snapshot(),
+    });
+    if (!resultQueued.queued || !watchQueued.queued || !pureReminderQueued.queued || !imgOnlyQueued.queued) {
+      throw new Error('expected queued operations');
+    }
+
+    const byId = new Map(queue.getExternalQueueStatusSnapshot().map(item => [item.id, item]));
+    const resultPreview = byId.get(resultQueued.queueId)?.messagePreview ?? '';
+    expect(resultPreview).toContain('GPT 顾问');
+    expect(resultPreview).not.toMatch(/<system-reminder|<agenteam-session-event|secret details/i);
+
+    const watchPreview = byId.get(watchQueued.queueId)?.messagePreview ?? '';
+    expect(watchPreview).toContain('DeepSeek 复核');
+    expect(watchPreview).not.toMatch(/<system-reminder|<agenteam-session-event/i);
+
+    const purePreview = byId.get(pureReminderQueued.queueId)?.messagePreview ?? '';
+    expect(purePreview).not.toMatch(/GOAL_CONTINUATION|internal|<system-reminder/i);
+
+    expect(byId.get(imgOnlyQueued.queueId)?.messagePreview).toBe('');
+  });
 });

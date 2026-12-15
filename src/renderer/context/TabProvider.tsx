@@ -143,7 +143,7 @@ import type { LogEntry } from '@/types/log';
 import { applySubagentLifecycleToContent } from '@/components/tools/subagentActivity';
 import type { ProviderRoute } from '../../shared/providerRoute';
 import type { ProductSystemSkillRequirement } from '../../shared/systemSkills';
-import { stripLeadingSystemReminder } from '../../shared/systemReminder';
+import { summarizeQueuedMessagePreview } from '../../shared/systemReminder';
 import { deriveSessionTitle } from '../../shared/sessionTitle';
 import {
   reduceMcpEffectiveSnapshot,
@@ -274,9 +274,10 @@ function appText(key: string, options?: Record<string, unknown>): string {
   return String(i18n.t(`app:${key}`, options));
 }
 
-function queueDisplayText(raw: string): string {
-  const visible = stripLeadingSystemReminder(raw).trim();
-  return visible || appText('tabProvider.hiddenSystemMessage');
+function queueDisplayText(raw: string, hasImages = false): string {
+  const visible = summarizeQueuedMessagePreview(raw, { hasImages }).trim();
+  if (visible) return visible;
+  return hasImages ? '' : appText('tabProvider.hiddenSystemMessage');
 }
 
 function analyticsRuntimeSource(
@@ -347,10 +348,11 @@ function hydrateQueuedMessage(
 ): QueuedMessageInfo {
   const { images: wireImages, id, messagePreview, ...rest } = item;
   const images = hydrateQueuedImages(wireImages, existing?.images);
+  const hasImages = Boolean(images && images.length > 0);
   return {
     ...rest,
     queueId: id,
-    text: messagePreview,
+    text: queueDisplayText(messagePreview, hasImages),
     ...(images ? { images } : {}),
     timestamp: existing?.timestamp ?? Date.now(),
   };
@@ -5656,7 +5658,6 @@ export default function TabProvider({
               );
               break;
             }
-            const visibleMessageText = queueDisplayText(payload.messageText);
             console.log(
               `[TabProvider] queue:added queueId=${payload.queueId} isInFlight=${!!payload.isInFlight}`,
             );
@@ -5696,7 +5697,12 @@ export default function TabProvider({
                 const nextCanForceExecute =
                   payload.canForceExecute ?? prev[existingIdx].canForceExecute;
                 const nextImages = hydrateQueuedImages(payload.images, prev[existingIdx].images);
+                const nextVisibleText = queueDisplayText(
+                  payload.messageText,
+                  Boolean(nextImages && nextImages.length > 0),
+                );
                 if (
+                  prev[existingIdx].text === nextVisibleText &&
                   prev[existingIdx].isInFlight === !!payload.isInFlight &&
                   prev[existingIdx].deliveryMode === nextDeliveryMode &&
                   prev[existingIdx].canCancel === nextCanCancel &&
@@ -5714,7 +5720,7 @@ export default function TabProvider({
                 const next = [...prev];
                 next[existingIdx] = {
                   ...prev[existingIdx],
-                  text: visibleMessageText,
+                  text: nextVisibleText,
                   ...(nextImages ? { images: nextImages } : {}),
                   asyncQuestionReply: payload.asyncQuestionReply,
                   agentMentions: payload.agentMentions ?? prev[existingIdx].agentMentions,
@@ -5729,6 +5735,10 @@ export default function TabProvider({
               // Optimistic entry exists — .then() will reconcile with real queueId
               if (prev.some((q) => q.queueId.startsWith('opt-'))) return prev;
               const hydratedImages = hydrateQueuedImages(payload.images);
+              const visibleMessageText = queueDisplayText(
+                payload.messageText,
+                Boolean(hydratedImages && hydratedImages.length > 0),
+              );
               return [
                 ...prev,
                 {
@@ -6802,12 +6812,12 @@ export default function TabProvider({
         const materialized = await onEnsureSessionSidecarRef.current();
         if (!materialized || !isMountedRef.current) return false;
       }
-      const visibleQueueText = queueDisplayText(trimmed);
+      const hasImages = !!(images && images.length > 0);
+      const visibleQueueText = queueDisplayText(trimmed, hasImages);
 
       // Detect skill/slash command: /command at start of message (for analytics)
       const skillMatch = trimmed.match(/^\/([a-zA-Z][a-zA-Z0-9_-]*)/);
       const skill = skillMatch ? skillMatch[1] : null;
-      const hasImages = !!(images && images.length > 0);
       const sessionIdForSend = currentSessionIdRef.current ?? sessionId;
       const releaseSendTransition = sessionIdForSend
         ? claimSessionOpeningTransition(sessionIdForSend)
