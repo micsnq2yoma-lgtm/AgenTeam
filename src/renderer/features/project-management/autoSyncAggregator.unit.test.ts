@@ -12,6 +12,15 @@ import { aggregateProjectManagementItems } from './autoSyncAggregator';
 const NOW_ISO = '2026-12-15T12:00:00.000Z';
 const NOW_MS = Date.parse(NOW_ISO);
 
+/**
+ * Build an ISO timestamp anchored at local noon so deadline fixtures keep the
+ * same local calendar date in every timezone (DEF-002: UTC midnight could fall
+ * on the previous local day in negative-offset zones).
+ */
+function localNoonIso(year: number, month: number, day: number): string {
+  return new Date(year, month - 1, day, 12, 0, 0).toISOString();
+}
+
 const PROJECTS: Project[] = [
   { id: 'proj-atm', name: 'ATM修改', path: '/work/atm', agentId: 'agent-atm', providerId: 'default', permissionMode: 'auto' },
   { id: 'proj-hidden', name: '隐藏项目', path: '/work/hidden', agentId: 'agent-hidden', hidden: true, providerId: 'default', permissionMode: 'auto' },
@@ -157,6 +166,77 @@ describe('aggregateProjectManagementItems', () => {
     expect(items[0].dueDate).toBe('2026-12-22');
   });
 
+  it('lets live running/waiting/error states supersede a historical done override with live progress and blockers', () => {
+    const doneOverride = {
+      status: 'done' as const,
+      progressPercent: 100,
+      blockerNote: null,
+      snoozedUntil: null,
+    };
+    const autoOverrides = {
+      'session:sess-reactivated': doneOverride,
+      'session:sess-reactivated-wait': doneOverride,
+      'session:sess-reactivated-error': doneOverride,
+      'session:sess-still-done': doneOverride,
+      'task:task-reactivated': doneOverride,
+    };
+    const activity = new Map<string, SessionActivity>([
+      ['sess-reactivated', 'running'],
+      ['sess-reactivated-wait', 'waiting_for_user'],
+      ['sess-reactivated-error', 'error'],
+      ['sess-still-done', 'completed'],
+    ]);
+
+    const items = aggregateProjectManagementItems({
+      projects: PROJECTS,
+      employees: EMPLOYEES,
+      sessions: [
+        makeSession({ id: 'sess-reactivated', title: '重新活跃的会话' }),
+        makeSession({ id: 'sess-reactivated-wait', title: '重新等待的会话' }),
+        makeSession({ id: 'sess-reactivated-error', title: '重新报错的会话' }),
+        makeSession({ id: 'sess-still-done', title: '仍然完成的会话' }),
+      ],
+      sessionActivity: activity,
+      tasks: [
+        makeTask({
+          id: 'task-reactivated',
+          name: '重新运行的任务',
+          status: 'running',
+          sessionIds: [],
+        }),
+      ],
+      manualItems: [],
+      autoOverrides,
+      nowMs: NOW_MS,
+    });
+
+    const byKey = new Map(items.map((item) => [item.autoKey, item]));
+    const reactivated = byKey.get('session:sess-reactivated')!;
+    expect(reactivated.status).toBe('in_progress');
+    expect(reactivated.progressPercent).toBe(55);
+    expect(reactivated.blockerNote).toBeUndefined();
+
+    const waiting = byKey.get('session:sess-reactivated-wait')!;
+    expect(waiting.status).toBe('waiting_user');
+    expect(waiting.progressPercent).toBe(80);
+    expect(waiting.blockerNote).toBe('该会话正在等待你确认或输入');
+
+    const errored = byKey.get('session:sess-reactivated-error')!;
+    expect(errored.status).toBe('waiting_user');
+    expect(errored.progressPercent).toBe(70);
+    expect(errored.blockerNote).toBe('该会话上次运行出错，请查看处理');
+
+    const task = byKey.get('task:task-reactivated')!;
+    expect(task.status).toBe('in_progress');
+    expect(task.progressPercent).toBe(55);
+
+    // A completed source still honors the persisted done override.
+    const stillDone = byKey.get('session:sess-still-done')!;
+    expect(stillDone.status).toBe('done');
+    expect(stillDone.progressPercent).toBe(100);
+    expect(stillDone.blockerNote).toBeUndefined();
+  });
+
   it('uses canonical session visibility (keeps desktop session with cronTaskId, filters assistant/prepared/archived/automation)', () => {
     const employeesWithArchived: EmployeeRecord[] = [
       {
@@ -227,7 +307,7 @@ describe('aggregateProjectManagementItems', () => {
         internalSessionId: 'sess-cron-internal',
         prompt: '检查服务状态',
         intervalMinutes: 30,
-        endConditions: { aiCanExit: false, deadline: '2026-12-20T00:00:00.000Z' },
+        endConditions: { aiCanExit: false, deadline: localNoonIso(2026, 12, 20) },
         runMode: 'single_session',
         status: 'running',
         executionCount: 3,
@@ -304,7 +384,7 @@ describe('aggregateProjectManagementItems', () => {
         name: '带 ISO 截止日期的任务',
         status: 'running',
         sessionIds: [],
-        endConditions: { aiCanExit: false, deadline: '2026-12-24T12:00:00.000Z' as unknown as number },
+        endConditions: { aiCanExit: false, deadline: localNoonIso(2026, 12, 24) as unknown as number },
       }),
     ];
 

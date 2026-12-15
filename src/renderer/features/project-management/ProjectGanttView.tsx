@@ -1,8 +1,9 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   addCalendarDays,
   diffCalendarDays,
   formatLocalDateIso,
+  isProjectItemAlertable,
   isProjectItemOverdue,
   type ProjectItem,
   type ProjectItemStatus,
@@ -14,24 +15,191 @@ export interface ProjectGanttViewProps {
   items: readonly ProjectItem[];
   scale: GanttTimeScale;
   selectedItemId: string | null;
+  showDone: boolean;
+  onToggleShowDone: () => void;
   onSelectItem: (item: ProjectItem) => void;
 }
 
-const MORANDI_TEAM_DOTS = [
-  '#B85C38',
-  '#447EB5',
-  '#3D8E5E',
-  '#9A6B4C',
-  '#7B68A6',
-  '#B5843A',
+const TEAM_DOT_TOKENS = [
+  'var(--accent)',
+  'var(--info)',
+  'var(--success)',
+  'var(--warning)',
+  'var(--accent-cool)',
+  'var(--error)',
 ] as const;
+
+const FOCUS_GROUP_KEY = '__focus__';
 
 function getTeamDotColor(teamName: string): string {
   let hash = 0;
   for (let i = 0; i < teamName.length; i += 1) {
     hash = (hash * 31 + teamName.charCodeAt(i)) >>> 0;
   }
-  return MORANDI_TEAM_DOTS[hash % MORANDI_TEAM_DOTS.length];
+  return TEAM_DOT_TOKENS[hash % TEAM_DOT_TOKENS.length];
+}
+
+interface BarFontMetrics {
+  font: string;
+  fontSizePx: number;
+  letterSpacingPx: number;
+  horizontalChromePx: number;
+}
+
+interface BarTextLayout {
+  titleFits: boolean;
+  shortLabelFits: boolean;
+  externalLabelWidth: number;
+}
+
+function parsePx(value: string | undefined, fallbackPx: number): number {
+  if (!value) return fallbackPx;
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : fallbackPx;
+}
+
+function readTextFontMetrics(
+  probe: HTMLElement | null,
+  fallbackWeight: string,
+  includeHorizontalChrome: boolean,
+): BarFontMetrics {
+  if (!probe || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return {
+      font: `${fallbackWeight} 12px sans-serif`,
+      fontSizePx: 12,
+      letterSpacingPx: 0,
+      horizontalChromePx: includeHorizontalChrome ? 18 : 0,
+    };
+  }
+  const style = window.getComputedStyle(probe);
+  const fontSizePx = parsePx(style.fontSize, 12);
+  const fontWeight = style.fontWeight?.trim() || fallbackWeight;
+  const fontFamily = style.fontFamily?.trim() || 'sans-serif';
+  const fontStyle = style.fontStyle && style.fontStyle !== 'normal' ? `${style.fontStyle} ` : '';
+  const letterSpacingPx =
+    style.letterSpacing && style.letterSpacing !== 'normal'
+      ? parsePx(style.letterSpacing, 0)
+      : 0;
+  const horizontalChromePx = includeHorizontalChrome
+    ? parsePx(style.paddingLeft, 8)
+      + parsePx(style.paddingRight, 8)
+      + parsePx(style.borderLeftWidth, 1)
+      + parsePx(style.borderRightWidth, 1)
+    : 0;
+  return {
+    font: `${fontStyle}${fontWeight} ${fontSizePx}px ${fontFamily}`,
+    fontSizePx,
+    letterSpacingPx,
+    horizontalChromePx,
+  };
+}
+
+function estimateFallbackTextWidthPx(text: string, fontSizePx: number): number {
+  let width = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0x2e80) width += fontSizePx;
+    else if (code >= 0x41 && code <= 0x5a) width += fontSizePx * 0.78;
+    else if (ch === ' ') width += fontSizePx * 0.3;
+    else width += fontSizePx * 0.58;
+  }
+  return width;
+}
+
+function measureBarTextWidthPx(
+  text: string,
+  metrics: BarFontMetrics,
+  context: CanvasRenderingContext2D | null,
+): number {
+  const fallbackWidth = estimateFallbackTextWidthPx(text, metrics.fontSizePx);
+  if (!context) return fallbackWidth;
+  try {
+    context.font = metrics.font;
+    const measured = context.measureText(text).width;
+    if (!Number.isFinite(measured)) return fallbackWidth;
+    return measured + Array.from(text).length * metrics.letterSpacingPx;
+  } catch {
+    return fallbackWidth;
+  }
+}
+
+function computeBarTextLayout(
+  title: string,
+  shortLabel: string,
+  availableWidthPx: number,
+  metrics: BarFontMetrics,
+  externalMetrics: BarFontMetrics,
+  context: CanvasRenderingContext2D | null,
+): BarTextLayout {
+  // Keep a sub-pixel safety margin so text that is exactly at the edge is
+  // shown externally instead of being clipped by browser sub-pixel rounding.
+  const fitWidthPx = Math.max(0, availableWidthPx - 0.5);
+  const titleFits = measureBarTextWidthPx(title, metrics, context) <= fitWidthPx;
+  const shortLabelFits =
+    !titleFits && measureBarTextWidthPx(shortLabel, metrics, context) <= fitWidthPx;
+  const externalLabelWidth = measureBarTextWidthPx(title, externalMetrics, context);
+  return { titleFits, shortLabelFits, externalLabelWidth };
+}
+
+function createCanvasMeasureContext(): CanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const canvas = document.createElement('canvas');
+    return canvas.getContext('2d');
+  } catch {
+    return null;
+  }
+}
+
+interface GanttTimeline {
+  rangeStart: string;
+  totalDays: number;
+  colWidthPx: number;
+}
+
+interface BarGeometry {
+  barLeftPx: number;
+  barWidthPx: number;
+  barRightPx: number;
+}
+
+function computeBarGeometry(
+  item: ProjectItem,
+  timeline: GanttTimeline,
+  pxPerDay: number,
+  totalTimelineWidth: number,
+): BarGeometry {
+  const startOff = diffCalendarDays(item.startDate, timeline.rangeStart);
+  const rawSpan = Math.max(1, diffCalendarDays(item.dueDate, item.startDate) + 1);
+  const clampedStart = Math.min(
+    Math.max(0, timeline.totalDays - 1),
+    Math.max(0, startOff),
+  );
+  const barLeftPx = clampedStart * pxPerDay + 3;
+  const desiredBarWidth = Math.max(48, rawSpan * pxPerDay - 6);
+  const maxBarWidth = Math.max(24, totalTimelineWidth - barLeftPx - 3);
+  const barWidthPx = Math.min(desiredBarWidth, maxBarWidth);
+  return { barLeftPx, barWidthPx, barRightPx: barLeftPx + barWidthPx };
+}
+
+function areBarTextLayoutsEqual(
+  prev: Record<string, BarTextLayout>,
+  next: Record<string, BarTextLayout>,
+): boolean {
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) return false;
+  for (const key of nextKeys) {
+    const a = prev[key];
+    const b = next[key];
+    if (!a || !b || a.titleFits !== b.titleFits || a.shortLabelFits !== b.shortLabelFits) {
+      return false;
+    }
+    if (Math.abs(a.externalLabelWidth - b.externalLabelWidth) > 0.01) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function getStatusMeta(status: ProjectItemStatus, overdue: boolean): {
@@ -43,46 +211,46 @@ export function getStatusMeta(status: ProjectItemStatus, overdue: boolean): {
   if (overdue && status !== 'done') {
     return {
       label: '已超期',
-      badgeClass: 'bg-[#FCE9DD] text-[#A84E2B] border-[#E2A688] dark:bg-[#B85C38]/25 dark:text-[#F4A98B] dark:border-[#E07E58]/40',
-      barClass: 'bg-[#FCE9DD] border-[#E2A688] text-[#A84E2B] dark:bg-[#B85C38]/30 dark:border-[#E07E58]/50 dark:text-[#F4A98B]',
-      dotColor: '#D4643B',
+      badgeClass: 'bg-[var(--error-bg)] text-[var(--error)] border-[color-mix(in_srgb,var(--error)_35%,var(--line))]',
+      barClass: 'bg-[var(--error-bg)] border-[color-mix(in_srgb,var(--error)_45%,var(--line))] text-[var(--error)]',
+      dotColor: 'var(--error)',
     };
   }
   switch (status) {
     case 'waiting_user':
       return {
         label: '待我处理',
-        badgeClass: 'bg-[#FCE9DD] text-[#A84E2B] border-[#E2A688] dark:bg-[#B85C38]/25 dark:text-[#F4A98B] dark:border-[#E07E58]/40',
-        barClass: 'bg-[#FCE9DD] border-[#E2A688] text-[#A84E2B] dark:bg-[#B85C38]/30 dark:border-[#E07E58]/50 dark:text-[#F4A98B]',
-        dotColor: '#D4643B',
+        badgeClass: 'bg-[var(--error-bg)] text-[var(--error)] border-[color-mix(in_srgb,var(--error)_35%,var(--line))]',
+        barClass: 'bg-[var(--error-bg)] border-[color-mix(in_srgb,var(--error)_45%,var(--line))] text-[var(--error)]',
+        dotColor: 'var(--error)',
       };
     case 'due_soon':
       return {
         label: '临期',
-        badgeClass: 'bg-[#FDF2D8] text-[#8E5E14] border-[#E2BE72] dark:bg-[#C78A22]/25 dark:text-[#F0CA7B] dark:border-[#E0AE4C]/40',
-        barClass: 'bg-[#FDF2D8] border-[#E2BE72] text-[#8E5E14] dark:bg-[#C78A22]/30 dark:border-[#E0AE4C]/50 dark:text-[#F0CA7B]',
-        dotColor: '#C78A22',
+        badgeClass: 'bg-[var(--warning-bg)] text-[var(--warning)] border-[color-mix(in_srgb,var(--warning)_35%,var(--line))]',
+        barClass: 'bg-[var(--warning-bg)] border-[color-mix(in_srgb,var(--warning)_45%,var(--line))] text-[var(--warning)]',
+        dotColor: 'var(--warning)',
       };
     case 'in_progress':
       return {
         label: '进行中',
-        badgeClass: 'bg-[#E6EFF8] text-[#2C5D8C] border-[#A0BFE0] dark:bg-[#447EB5]/25 dark:text-[#9BC5F0] dark:border-[#6FA8E3]/40',
-        barClass: 'bg-[#E6EFF8] border-[#A0BFE0] text-[#2C5D8C] dark:bg-[#447EB5]/25 dark:border-[#6FA8E3]/45 dark:text-[#9BC5F0]',
-        dotColor: '#447EB5',
+        badgeClass: 'bg-[var(--info-bg)] text-[var(--info)] border-[color-mix(in_srgb,var(--info)_35%,var(--line))]',
+        barClass: 'bg-[var(--info-bg)] border-[color-mix(in_srgb,var(--info)_45%,var(--line))] text-[var(--info)]',
+        dotColor: 'var(--info)',
       };
     case 'paused':
       return {
         label: '暂缓',
-        badgeClass: 'bg-[#EFEBE4] text-[#736A5F] border-[#CFC6B8] dark:bg-white/10 dark:text-[#B8AEA3] dark:border-white/20',
-        barClass: 'bg-[#EFEBE4] border-[#CFC6B8] text-[#736A5F] dark:bg-white/10 dark:border-white/20 dark:text-[#B8AEA3]',
-        dotColor: '#9E9488',
+        badgeClass: 'bg-[var(--paper-inset)] text-[var(--ink-secondary)] border-[var(--line)]',
+        barClass: 'bg-[var(--paper-inset)] border-[var(--line)] text-[var(--ink-secondary)]',
+        dotColor: 'var(--ink-muted)',
       };
     case 'done':
       return {
         label: '已完成',
-        badgeClass: 'bg-[#E3F2E8] text-[#2B6F47] border-[#A4D1B4] dark:bg-[#3D8E5E]/25 dark:text-[#87D5A7] dark:border-[#5CC086]/40',
-        barClass: 'bg-[#E3F2E8] border-[#A4D1B4] text-[#2B6F47] dark:bg-[#3D8E5E]/25 dark:border-[#5CC086]/45 dark:text-[#87D5A7]',
-        dotColor: '#3D8E5E',
+        badgeClass: 'bg-[var(--success-bg)] text-[var(--success)] border-[color-mix(in_srgb,var(--success)_35%,var(--line))]',
+        barClass: 'bg-[var(--success-bg)] border-[color-mix(in_srgb,var(--success)_45%,var(--line))] text-[var(--success)]',
+        dotColor: 'var(--success)',
       };
   }
 }
@@ -184,26 +352,50 @@ export const ProjectGanttView = memo(function ProjectGanttView({
   items,
   scale,
   selectedItemId,
+  showDone,
+  onToggleShowDone,
   onSelectItem,
 }: ProjectGanttViewProps) {
   const [collapsedTeams, setCollapsedTeams] = useState<Set<string>>(() => new Set());
+  const probeRef = useRef<HTMLSpanElement | null>(null);
+  const externalProbeRef = useRef<HTMLSpanElement | null>(null);
+  const [fontRevision, setFontRevision] = useState(0);
+  const [barTextLayout, setBarTextLayout] = useState<Record<string, BarTextLayout>>({});
   const todayIso = useMemo(() => formatLocalDateIso(), []);
+  const todayDate = useMemo(() => {
+    const [year, month, day] = todayIso.split('-').map(Number);
+    return new Date(year, month - 1, day, 12, 0, 0);
+  }, [todayIso]);
 
-  const grouped = useMemo(() => {
-    const map = new Map<string, ProjectItem[]>();
+  const { focusItems, activeGroups, doneItems } = useMemo(() => {
+    const focus: ProjectItem[] = [];
+    const done: ProjectItem[] = [];
+    const teamMap = new Map<string, ProjectItem[]>();
     for (const item of items) {
+      if (item.status === 'done') {
+        done.push(item);
+        continue;
+      }
+      if (isProjectItemAlertable(item, todayDate)) {
+        focus.push(item);
+        continue;
+      }
       const key = item.teamName || '未分配团队';
-      const list = map.get(key);
+      const list = teamMap.get(key);
       if (list) list.push(item);
-      else map.set(key, [item]);
+      else teamMap.set(key, [item]);
     }
-    return Array.from(map.entries());
-  }, [items]);
+    return {
+      focusItems: focus,
+      activeGroups: Array.from(teamMap.entries()),
+      doneItems: done,
+    };
+  }, [items, todayDate]);
 
-  const timeline = useMemo(
-    () => buildTimeline(items, scale, todayIso),
-    [items, scale, todayIso],
-  );
+  const timeline = useMemo(() => {
+    const timelineItems = showDone ? items : items.filter((item) => item.status !== 'done');
+    return buildTimeline(timelineItems, scale, todayIso);
+  }, [items, scale, showDone, todayIso]);
 
   const totalTimelineWidth = timeline.columns.length * timeline.colWidthPx;
   const pxPerDay = totalTimelineWidth / timeline.totalDays;
@@ -212,6 +404,67 @@ export const ProjectGanttView = memo(function ProjectGanttView({
     todayOffsetDays >= 0 && todayOffsetDays < timeline.totalDays
       ? (todayOffsetDays + 0.5) * pxPerDay
       : null;
+
+  const measureBarTextLayouts = useCallback(() => {
+    const metrics = readTextFontMetrics(probeRef.current, '600', true);
+    const externalMetrics = readTextFontMetrics(externalProbeRef.current, '500', false);
+    const context = createCanvasMeasureContext();
+    const nextLayout: Record<string, BarTextLayout> = {};
+    for (const item of items) {
+      const { barWidthPx } = computeBarGeometry(
+        item,
+        timeline,
+        pxPerDay,
+        totalTimelineWidth,
+      );
+      const meta = getStatusMeta(item.status, isProjectItemOverdue(item, todayDate));
+      const shortLabel =
+        item.progressPercent > 0 && item.progressPercent < 100
+          ? `${item.progressPercent}%`
+          : meta.label;
+      const availableWidthPx = Math.max(0, barWidthPx - metrics.horizontalChromePx);
+      nextLayout[item.id] = computeBarTextLayout(
+        item.title,
+        shortLabel,
+        availableWidthPx,
+        metrics,
+        externalMetrics,
+        context,
+      );
+    }
+    setBarTextLayout((prev) =>
+      areBarTextLayoutsEqual(prev, nextLayout) ? prev : nextLayout,
+    );
+  }, [items, pxPerDay, timeline, todayDate, totalTimelineWidth]);
+
+  useEffect(() => {
+    const bump = () => setFontRevision((prev) => prev + 1);
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (fonts?.ready) {
+      fonts.ready.then(bump).catch(() => {});
+    }
+    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+    const observer = new MutationObserver(bump);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-font-size', 'data-theme', 'class', 'style'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    // Measure after commit (and whenever font settings change) via a microtask
+    // so layout updates land before paint without synchronous setState in an effect.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) measureBarTextLayouts();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fontRevision, measureBarTextLayouts]);
 
   const toggleTeam = (teamName: string) => {
     setCollapsedTeams((prev) => {
@@ -222,16 +475,228 @@ export const ProjectGanttView = memo(function ProjectGanttView({
     });
   };
 
+  const renderGroupTrack = () => (
+    <div
+      className="relative shrink-0"
+      style={{ width: `${totalTimelineWidth}px` }}
+    >
+      {todayLineLeftPx !== null && (
+        <div
+          className="pointer-events-none absolute inset-y-0 w-[1.5px] bg-[var(--accent)] opacity-60"
+          style={{ left: `${todayLineLeftPx}px` }}
+          aria-hidden="true"
+        />
+      )}
+    </div>
+  );
+
+  const renderItemRow = (item: ProjectItem, rowKind: 'focus' | 'team' | 'done') => {
+    const overdue = isProjectItemOverdue(item, todayDate);
+    const meta = getStatusMeta(item.status, overdue);
+    const isFocus = rowKind === 'focus';
+    const isSelected = selectedItemId === item.id;
+    const { barLeftPx, barWidthPx, barRightPx } = computeBarGeometry(
+      item,
+      timeline,
+      pxPerDay,
+      totalTimelineWidth,
+    );
+    const shortLabel =
+      item.progressPercent > 0 && item.progressPercent < 100
+        ? `${item.progressPercent}%`
+        : meta.label;
+    const {
+      titleFits,
+      shortLabelFits,
+      externalLabelWidth,
+    } = barTextLayout[item.id] ?? {
+      titleFits: false,
+      shortLabelFits: false,
+      externalLabelWidth: Number.POSITIVE_INFINITY,
+    };
+    const rightLabelSpace = Math.max(0, totalTimelineWidth - barRightPx - 10);
+    const leftLabelSpace = Math.max(0, barLeftPx - 10);
+    const rightFits = externalLabelWidth <= Math.max(0, rightLabelSpace - 0.5);
+    const leftFits = externalLabelWidth <= Math.max(0, leftLabelSpace - 0.5);
+    const externalSide = rightFits
+      ? 'right'
+      : leftFits
+        ? 'left'
+        : rightLabelSpace >= leftLabelSpace
+          ? 'right'
+          : 'left';
+    const externalStyle =
+      externalSide === 'right'
+        ? {
+            left: `${barRightPx + 6}px`,
+            maxWidth: `${Math.max(24, rightLabelSpace)}px`,
+          }
+        : {
+            right: `${totalTimelineWidth - barLeftPx + 6}px`,
+            maxWidth: `${Math.max(24, leftLabelSpace)}px`,
+            textAlign: 'right' as const,
+          };
+
+    const rowToneClass = isFocus
+      ? 'bg-[color-mix(in_srgb,var(--error)_6%,var(--paper))]'
+      : item.status === 'in_progress'
+        ? 'bg-[color-mix(in_srgb,var(--info)_5%,var(--paper))]'
+        : item.status === 'paused'
+          ? 'bg-[color-mix(in_srgb,var(--accent)_4%,var(--paper))]'
+          : '';
+    const indicatorClass = isFocus
+      ? 'bg-[var(--error)]'
+      : item.status === 'in_progress'
+        ? 'bg-[var(--info)]'
+        : item.status === 'paused'
+          ? 'bg-[var(--accent)]'
+          : item.status === 'done'
+            ? 'bg-[var(--success)]'
+            : '';
+    const badgeLabel =
+      !overdue && item.status === 'in_progress'
+        ? `${meta.label} ${item.progressPercent}%`
+        : meta.label;
+    const leftButtonClass = isSelected
+      ? 'bg-[color-mix(in_srgb,var(--accent)_10%,var(--paper))]'
+      : rowToneClass
+        ? `${rowToneClass} hover:bg-[var(--paper-inset)]/45`
+        : 'bg-[var(--paper)] hover:bg-[var(--paper-inset)]/45';
+
+    return (
+      <div
+        key={item.id}
+        data-project-gantt-row={item.id}
+        data-project-gantt-row-kind={rowKind}
+        className={`relative flex border-b border-[var(--line-subtle)] transition-colors ${
+          isSelected
+            ? 'bg-[color-mix(in_srgb,var(--accent)_10%,var(--paper))]'
+            : rowToneClass || 'hover:bg-[var(--paper-inset)]/35'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => onSelectItem(item)}
+          className={`sticky left-0 z-10 flex w-[280px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] px-4 py-2.5 text-left transition-colors ${leftButtonClass}`}
+        >
+          {indicatorClass && (
+            <span
+              className={`absolute inset-y-0 left-0 w-[3px] ${indicatorClass}`}
+              aria-hidden="true"
+            />
+          )}
+          <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--ink)]">
+            {item.title}
+          </span>
+          <span
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: meta.dotColor }}
+              aria-hidden="true"
+            />
+            {badgeLabel}
+          </span>
+        </button>
+
+        <div
+          className="relative flex h-11 shrink-0 items-center overflow-hidden"
+          style={{ width: `${totalTimelineWidth}px` }}
+        >
+          {/* Subtle grid columns */}
+          <div className="pointer-events-none absolute inset-0 flex">
+            {timeline.columns.map((col) => (
+              <div
+                key={col.key}
+                className={`h-full shrink-0 border-r border-[var(--line-subtle)]/70 ${
+                  col.isToday
+                    ? 'bg-[var(--accent-warm-subtle)]/75'
+                    : col.isWeekend
+                      ? 'bg-[var(--paper-inset)]/30'
+                      : ''
+                }`}
+                style={{ width: `${timeline.colWidthPx}px` }}
+              />
+            ))}
+          </div>
+
+          {/* Today vertical indicator */}
+          {todayLineLeftPx !== null && (
+            <div
+              className="pointer-events-none absolute inset-y-0 z-[1] w-[1.5px] bg-[var(--accent)] opacity-75"
+              style={{ left: `${todayLineLeftPx}px` }}
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Rounded Gantt bar */}
+          <button
+            type="button"
+            onClick={() => onSelectItem(item)}
+            data-project-gantt-bar={item.id}
+            className={`relative z-[2] flex h-7 items-center overflow-hidden rounded-lg border px-2 text-left text-xs font-semibold shadow-xs transition-transform hover:-translate-y-px ${meta.barClass} ${
+              isSelected ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--paper)]' : ''
+            }`}
+            style={{
+              marginLeft: `${barLeftPx}px`,
+              width: `${barWidthPx}px`,
+            }}
+            title={`${item.title} (${item.startDate} ~ ${item.dueDate})`}
+          >
+            {item.progressPercent > 0 && item.progressPercent < 100 && (
+              <span
+                className="pointer-events-none absolute inset-y-0 left-0 bg-current opacity-15"
+                style={{ width: `${item.progressPercent}%` }}
+                aria-hidden="true"
+              />
+            )}
+            {(titleFits || shortLabelFits) && (
+              <span className="relative truncate">
+                {titleFits ? item.title : shortLabel}
+              </span>
+            )}
+          </button>
+
+          {!titleFits && (
+            <span
+              data-project-gantt-external-label={item.id}
+              className={`pointer-events-none absolute top-1/2 z-[2] block -translate-y-1/2 truncate text-xs font-medium ${
+                isFocus ? 'text-[var(--error)]' : 'text-[var(--ink-secondary)]'
+              }`}
+              style={externalStyle}
+              title={item.title}
+            >
+              {item.title}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const focusCollapsed = collapsedTeams.has(FOCUS_GROUP_KEY);
+
   return (
     <div
-      className="flex min-h-0 flex-1 overflow-auto"
+      className="relative flex min-h-0 flex-1 overflow-auto"
       data-project-gantt-view
     >
+      <span
+        ref={probeRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap border px-2 text-xs font-semibold"
+      />
+      <span
+        ref={externalProbeRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap text-xs font-medium"
+      />
       <div className="flex min-w-full flex-col">
         {/* Sticky header row */}
         <div className="sticky top-0 z-10 flex border-b border-[var(--line)] bg-[var(--paper-elevated)]">
           <div className="sticky left-0 z-20 flex w-[280px] shrink-0 items-center justify-between border-r border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2 text-xs font-semibold text-[var(--ink-secondary)]">
-            <span>团队 / 事项</span>
+            <span>焦点分组 / 事项</span>
             <span className="text-xs font-normal text-[var(--ink-muted)]">
               共 {items.length} 项
             </span>
@@ -263,7 +728,35 @@ export const ProjectGanttView = memo(function ProjectGanttView({
 
         {/* Grouped rows */}
         <div className="flex flex-1 flex-col">
-          {grouped.map(([teamName, teamItems]) => {
+          {focusItems.length > 0 && (
+            <div className="flex flex-col">
+              <div className="flex border-b border-[color-mix(in_srgb,var(--error)_22%,var(--line-subtle))] bg-[color-mix(in_srgb,var(--error)_7%,var(--paper-inset))]">
+                <button
+                  type="button"
+                  onClick={() => toggleTeam(FOCUS_GROUP_KEY)}
+                  className="sticky left-0 z-10 flex w-[280px] shrink-0 items-center gap-2 border-r border-[var(--line)] bg-[var(--error-bg)] px-4 py-2 text-left text-xs font-semibold text-[var(--error)]"
+                  aria-expanded={!focusCollapsed}
+                >
+                  <span className="text-xs opacity-80">
+                    {focusCollapsed ? '▸' : '▾'}
+                  </span>
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--error)]"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 truncate">需立即处理 / 逾期</span>
+                  <span className="rounded-full bg-[var(--paper-elevated)] px-1.5 py-0.5 text-xs font-medium text-[var(--error)]">
+                    {focusItems.length}
+                  </span>
+                </button>
+                {renderGroupTrack()}
+              </div>
+
+              {!focusCollapsed && focusItems.map((item) => renderItemRow(item, 'focus'))}
+            </div>
+          )}
+
+          {activeGroups.map(([teamName, teamItems]) => {
             const isCollapsed = collapsedTeams.has(teamName);
             const dotColor = getTeamDotColor(teamName);
             return (
@@ -289,137 +782,40 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                       {teamItems.length}
                     </span>
                   </button>
-                  <div
-                    className="relative shrink-0"
-                    style={{ width: `${totalTimelineWidth}px` }}
-                  >
-                    {todayLineLeftPx !== null && (
-                      <div
-                        className="pointer-events-none absolute inset-y-0 w-[1.5px] bg-[var(--accent)] opacity-60"
-                        style={{ left: `${todayLineLeftPx}px` }}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </div>
+                  {renderGroupTrack()}
                 </div>
 
                 {/* Team items */}
-                {!isCollapsed &&
-                  teamItems.map((item) => {
-                    const overdue = isProjectItemOverdue(item);
-                    const meta = getStatusMeta(item.status, overdue);
-                    const isSelected = selectedItemId === item.id;
-                    const startOff = diffCalendarDays(item.startDate, timeline.rangeStart);
-                    const rawSpan = Math.max(1, diffCalendarDays(item.dueDate, item.startDate) + 1);
-                    const clampedStart = Math.min(
-                      Math.max(0, timeline.totalDays - 1),
-                      Math.max(0, startOff),
-                    );
-                    const barLeftPx = clampedStart * pxPerDay + 3;
-                    const barWidthPx = Math.max(
-                      48,
-                      Math.min(
-                        Math.max(48, (timeline.totalDays - clampedStart) * pxPerDay - 6),
-                        rawSpan * pxPerDay - 6,
-                      ),
-                    );
-
-                    return (
-                      <div
-                        key={item.id}
-                        data-project-gantt-row={item.id}
-                        className={`flex border-b border-[var(--line-subtle)] transition-colors ${
-                          isSelected
-                            ? 'bg-[color-mix(in_srgb,var(--accent)_10%,var(--paper))]'
-                            : 'hover:bg-[var(--paper-inset)]/35'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectItem(item)}
-                          className={`sticky left-0 z-10 flex w-[280px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] px-4 py-2.5 text-left transition-colors ${
-                            isSelected
-                              ? 'bg-[color-mix(in_srgb,var(--accent)_10%,var(--paper))]'
-                              : 'bg-[var(--paper)] hover:bg-[var(--paper-inset)]/45'
-                          }`}
-                        >
-                          <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--ink)]">
-                            {item.title}
-                          </span>
-                          <span
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
-                          >
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: meta.dotColor }}
-                              aria-hidden="true"
-                            />
-                            {meta.label}
-                          </span>
-                        </button>
-
-                        <div
-                          className="relative flex h-11 shrink-0 items-center"
-                          style={{ width: `${totalTimelineWidth}px` }}
-                        >
-                          {/* Subtle grid columns */}
-                          <div className="pointer-events-none absolute inset-0 flex">
-                            {timeline.columns.map((col) => (
-                              <div
-                                key={col.key}
-                                className={`h-full shrink-0 border-r border-[var(--line-subtle)]/70 ${
-                                  col.isToday
-                                    ? 'bg-[var(--accent-warm-subtle)]/75'
-                                    : col.isWeekend
-                                      ? 'bg-[var(--paper-inset)]/30'
-                                      : ''
-                                }`}
-                                style={{ width: `${timeline.colWidthPx}px` }}
-                              />
-                            ))}
-                          </div>
-
-                          {/* Today vertical indicator */}
-                          {todayLineLeftPx !== null && (
-                            <div
-                              className="pointer-events-none absolute inset-y-0 z-[1] w-[1.5px] bg-[var(--accent)] opacity-75"
-                              style={{ left: `${todayLineLeftPx}px` }}
-                              aria-hidden="true"
-                            />
-                          )}
-
-                          {/* Rounded Gantt bar */}
-                          <button
-                            type="button"
-                            onClick={() => onSelectItem(item)}
-                            data-project-gantt-bar={item.id}
-                            className={`relative z-[2] flex h-7 items-center overflow-hidden rounded-lg border px-2 text-left text-xs font-semibold shadow-xs transition-transform hover:-translate-y-px ${meta.barClass} ${
-                              isSelected ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--paper)]' : ''
-                            }`}
-                            style={{
-                              marginLeft: `${barLeftPx}px`,
-                              width: `${barWidthPx}px`,
-                            }}
-                            title={`${item.title} (${item.startDate} ~ ${item.dueDate})`}
-                          >
-                            {item.progressPercent > 0 && item.progressPercent < 100 && (
-                              <span
-                                className="pointer-events-none absolute inset-y-0 left-0 bg-current opacity-15"
-                                style={{ width: `${item.progressPercent}%` }}
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span className="relative truncate">
-                              {item.title}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                {!isCollapsed && teamItems.map((item) => renderItemRow(item, 'team'))}
               </div>
             );
           })}
+
+          {doneItems.length > 0 && (
+            <div className="flex flex-col" data-project-gantt-done-archive>
+              <div className="flex border-b border-[var(--line-subtle)] bg-[var(--paper-inset)]/55">
+                <button
+                  type="button"
+                  data-project-gantt-done-toggle
+                  aria-expanded={showDone}
+                  onClick={onToggleShowDone}
+                  className="sticky left-0 z-10 flex w-[280px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)]/80"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="text-[var(--ink-muted)]">
+                      {showDone ? '▾' : '▸'}
+                    </span>
+                    <span className="truncate">已完成归档 · {doneItems.length} 项</span>
+                  </span>
+                  <span className="shrink-0 text-xs font-medium text-[var(--success)]">
+                    {showDone ? '收起' : '展开'}
+                  </span>
+                </button>
+                {renderGroupTrack()}
+              </div>
+              {showDone && doneItems.map((item) => renderItemRow(item, 'done'))}
+            </div>
+          )}
         </div>
       </div>
     </div>
