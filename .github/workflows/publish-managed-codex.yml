@@ -1,8 +1,31 @@
 name: Publish Managed Codex runtime to R2
-# Required secrets in `agenteam-signing` environment:
+# This workflow only writes under the `components/codex/` R2 key prefix. The publishing script
+# enforces that prefix and rejects any key targeting `releases/` or containing `..` path traversal.
+#
+# Transitional R2 component credentials (ISS-023 PR-C0, advisory P-03 / §4.3):
+#   Preferred component-scoped secrets:
+#     - R2_COMPONENTS_ACCOUNT_ID
+#     - R2_COMPONENTS_BUCKET (optional variable/secret, defaults to `agenteam-downloads`)
+#     - R2_COMPONENTS_ACCESS_KEY_ID
+#     - R2_COMPONENTS_SECRET_ACCESS_KEY
+#   Legacy fallback secrets in `agenteam-signing` (kept until the old global production R2 write
+#   credentials are retired):
+#     - R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+#   The upload steps pass `R2_COMPONENTS_*` with `||` fallback to the legacy names, and the script
+#   itself prefers `R2_COMPONENTS_*` while falling back per variable to `R2_*`. This keeps
+#   publishing uninterrupted while the component credentials are provisioned.
+#
+# Operations cutover checklist (after provisioning a Cloudflare R2 token restricted to bucket
+# prefix `components/codex/*` with Object Read & Write only):
+#   1. Create the `agenteam-components-publish` GitHub Environment and store the
+#      `R2_COMPONENTS_*` secrets plus `AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY` there.
+#   2. Switch `environment: agenteam-signing` on publish_windows / publish_macos to
+#      `agenteam-components-publish`.
+#   3. Drop the `|| secrets.R2_*` / `|| vars.R2_*` legacy fallbacks from the Upload steps.
+#   4. Rotate/revoke the old global production R2 write credentials once no workflow uses them.
+#
+# Required signing secrets in `agenteam-signing` environment:
 #   - AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY (+ optional AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD)
-#   - R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
-#   - R2_BUCKET (optional variable/secret, defaults to `agenteam-downloads`)
 # Optional macOS secrets when publishing darwin-* platforms with unsigned helpers (e.g. rg):
 #   - APPLE_SIGNING_IDENTITY
 #   - APPLE_CERTIFICATE_BASE64
@@ -100,10 +123,11 @@ jobs:
         shell: pwsh
         env:
           CODEX_VERSION: ${{ needs.resolve.outputs.codex_version }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
+          # Transitional fallback: prefer component-scoped secrets, fall back to legacy R2_* until cutover.
+          R2_COMPONENTS_ACCOUNT_ID: ${{ secrets.R2_COMPONENTS_ACCOUNT_ID || secrets.R2_ACCOUNT_ID }}
+          R2_COMPONENTS_BUCKET: ${{ secrets.R2_COMPONENTS_BUCKET || vars.R2_COMPONENTS_BUCKET || secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
+          R2_COMPONENTS_ACCESS_KEY_ID: ${{ secrets.R2_COMPONENTS_ACCESS_KEY_ID || secrets.R2_ACCESS_KEY_ID }}
+          R2_COMPONENTS_SECRET_ACCESS_KEY: ${{ secrets.R2_COMPONENTS_SECRET_ACCESS_KEY || secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           $ErrorActionPreference = 'Stop'
           node scripts/publish-r2-managed-codex.mjs dist/managed-codex --codex-version $env:CODEX_VERSION --platforms win32-x64
@@ -189,10 +213,11 @@ jobs:
         env:
           CODEX_VERSION: ${{ needs.resolve.outputs.codex_version }}
           TARGET_PLATFORMS: ${{ inputs.platforms == 'all' && 'darwin-arm64,darwin-x64' || inputs.platforms }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
+          # Transitional fallback: prefer component-scoped secrets, fall back to legacy R2_* until cutover.
+          R2_COMPONENTS_ACCOUNT_ID: ${{ secrets.R2_COMPONENTS_ACCOUNT_ID || secrets.R2_ACCOUNT_ID }}
+          R2_COMPONENTS_BUCKET: ${{ secrets.R2_COMPONENTS_BUCKET || vars.R2_COMPONENTS_BUCKET || secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
+          R2_COMPONENTS_ACCESS_KEY_ID: ${{ secrets.R2_COMPONENTS_ACCESS_KEY_ID || secrets.R2_ACCESS_KEY_ID }}
+          R2_COMPONENTS_SECRET_ACCESS_KEY: ${{ secrets.R2_COMPONENTS_SECRET_ACCESS_KEY || secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           node scripts/publish-r2-managed-codex.mjs dist/managed-codex --codex-version "$CODEX_VERSION" --platforms "$TARGET_PLATFORMS"

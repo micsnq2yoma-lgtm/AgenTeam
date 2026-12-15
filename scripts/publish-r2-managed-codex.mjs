@@ -12,9 +12,99 @@ import {
 export const DEFAULT_MANAGED_CODEX_PUBLIC_BASE_URL =
   'https://download.agenteamhub.com/components/codex/runtime-sets';
 export const DEFAULT_MANAGED_CODEX_R2_PREFIX = 'components/codex/runtime-sets';
+export const MANAGED_CODEX_R2_KEY_PREFIX = 'components/codex/';
 
 const SUPPORTED_PLATFORMS = new Set(['win32-x64', 'darwin-arm64', 'darwin-x64']);
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
+const R2_KEY_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function pickNonEmpty(...values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim() !== '') {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+export function resolveManagedCodexR2Config(env = process.env, options = {}) {
+  const config = {
+    accountId: pickNonEmpty(options.accountId, env.R2_COMPONENTS_ACCOUNT_ID, env.R2_ACCOUNT_ID),
+    accessKeyId: pickNonEmpty(
+      options.accessKeyId,
+      env.R2_COMPONENTS_ACCESS_KEY_ID,
+      env.R2_ACCESS_KEY_ID,
+    ),
+    secretAccessKey: pickNonEmpty(
+      options.secretAccessKey,
+      env.R2_COMPONENTS_SECRET_ACCESS_KEY,
+      env.R2_SECRET_ACCESS_KEY,
+    ),
+    bucket: pickNonEmpty(
+      options.bucket,
+      env.R2_COMPONENTS_BUCKET,
+      env.R2_BUCKET,
+      DEFAULT_R2_BUCKET,
+    ),
+    endpointUrl: pickNonEmpty(options.endpointUrl, env.R2_COMPONENTS_ENDPOINT_URL, env.R2_ENDPOINT_URL),
+  };
+
+  const missing = [];
+  if (!config.accountId && !config.endpointUrl) {
+    missing.push('R2_COMPONENTS_ACCOUNT_ID or R2_ACCOUNT_ID');
+  }
+  if (!config.accessKeyId) {
+    missing.push('R2_COMPONENTS_ACCESS_KEY_ID or R2_ACCESS_KEY_ID');
+  }
+  if (!config.secretAccessKey) {
+    missing.push('R2_COMPONENTS_SECRET_ACCESS_KEY or R2_SECRET_ACCESS_KEY');
+  }
+  if (missing.length > 0) {
+    throw new Error(`Missing Managed Codex R2 credentials: ${missing.join('; ')}`);
+  }
+  return config;
+}
+
+function assertValidManagedCodexKeySegments(key, kind) {
+  const segments = key.split('/');
+  for (const segment of segments) {
+    if (
+      segment === ''
+      || segment === '.'
+      || segment === '..'
+      || segment.includes('\\')
+      || !R2_KEY_SEGMENT_RE.test(segment)
+    ) {
+      throw new Error(
+        `Invalid Managed Codex ${kind} (path traversal or invalid segment): ${JSON.stringify(key)}`,
+      );
+    }
+  }
+}
+
+export function assertManagedCodexObjectKey(key) {
+  if (typeof key !== 'string' || key.length === 0) {
+    throw new Error('Invalid Managed Codex R2 object key: key must be a non-empty string');
+  }
+  if (!key.startsWith(MANAGED_CODEX_R2_KEY_PREFIX)) {
+    throw new Error(
+      `Refusing to write Managed Codex object outside ${MANAGED_CODEX_R2_KEY_PREFIX}: ${JSON.stringify(key)}`,
+    );
+  }
+  assertValidManagedCodexKeySegments(key, 'R2 object key');
+  return key;
+}
+
+function normalizeManagedCodexR2Prefix(rawPrefix) {
+  const prefix = String(rawPrefix ?? '').trim().replace(/^\/+|\/+$/g, '');
+  if (prefix !== 'components/codex' && !prefix.startsWith(MANAGED_CODEX_R2_KEY_PREFIX)) {
+    throw new Error(
+      `Refusing Managed Codex R2 prefix outside ${MANAGED_CODEX_R2_KEY_PREFIX}: ${JSON.stringify(prefix)}`,
+    );
+  }
+  assertValidManagedCodexKeySegments(prefix, 'R2 prefix');
+  return prefix;
+}
 
 async function readDefaultCodexVersion(repoRoot) {
   const raw = await readFile(join(repoRoot, 'src/shared/managed-codex-runtime.json'), 'utf8');
@@ -110,9 +200,9 @@ export async function publishManagedCodexToR2(outDir, options = {}) {
     throw new Error(`Invalid publicBaseUrl: ${publicBaseUrl}`);
   }
 
-  const r2Prefix = String(
+  const r2Prefix = normalizeManagedCodexR2Prefix(
     options.r2Prefix ?? env.MANAGED_CODEX_R2_PREFIX ?? DEFAULT_MANAGED_CODEX_R2_PREFIX,
-  ).trim().replace(/^\/+|\/+$/g, '');
+  );
 
   const componentPubKey = (
     options.componentPublicKey
@@ -120,11 +210,7 @@ export async function publishManagedCodexToR2(outDir, options = {}) {
   ).trim();
 
   const client = options.client ?? new R2S3Client({
-    accountId: options.accountId ?? env.R2_ACCOUNT_ID,
-    accessKeyId: options.accessKeyId ?? env.R2_ACCESS_KEY_ID,
-    secretAccessKey: options.secretAccessKey ?? env.R2_SECRET_ACCESS_KEY,
-    bucket: options.bucket ?? env.R2_BUCKET ?? DEFAULT_R2_BUCKET,
-    endpointUrl: options.endpointUrl ?? env.R2_ENDPOINT_URL,
+    ...resolveManagedCodexR2Config(env, options),
     fetchImpl,
     sleep,
     multipartThresholdBytes: options.multipartThresholdBytes,
@@ -171,17 +257,21 @@ export async function publishManagedCodexToR2(outDir, options = {}) {
     await stat(sha256Path);
 
     const platformPrefix = `${r2Prefix}/${runtimeSet}/${platform}`;
+    const zipKey = assertManagedCodexObjectKey(`${platformPrefix}/artifacts/${zipName}`);
+    const sha256Key = assertManagedCodexObjectKey(`${zipKey}.sha256`);
+    const manifestKey = assertManagedCodexObjectKey(`${platformPrefix}/manifest-v1.json`);
+    const manifestSigKey = assertManagedCodexObjectKey(`${manifestKey}.sig`);
     const uploaded = [];
 
     // 2. Upload immutable zip + sha256 first
     uploaded.push(
-      await client.uploadFile(`${platformPrefix}/artifacts/${zipName}`, zipPath, {
+      await client.uploadFile(zipKey, zipPath, {
         contentType: 'application/zip',
         cacheControl: IMMUTABLE_CACHE_CONTROL,
       }),
     );
     uploaded.push(
-      await client.uploadFile(`${platformPrefix}/artifacts/${zipName}.sha256`, sha256Path, {
+      await client.uploadFile(sha256Key, sha256Path, {
         contentType: 'text/plain; charset=utf-8',
         cacheControl: IMMUTABLE_CACHE_CONTROL,
       }),
@@ -198,13 +288,13 @@ export async function publishManagedCodexToR2(outDir, options = {}) {
 
     // 4. Upload manifest-v1.json + manifest-v1.json.sig
     uploaded.push(
-      await client.uploadFile(`${platformPrefix}/manifest-v1.json`, manifestPath, {
+      await client.uploadFile(manifestKey, manifestPath, {
         contentType: 'application/json; charset=utf-8',
         cacheControl: LATEST_CACHE_CONTROL,
       }),
     );
     uploaded.push(
-      await client.uploadFile(`${platformPrefix}/manifest-v1.json.sig`, manifestSigPath, {
+      await client.uploadFile(manifestSigKey, manifestSigPath, {
         contentType: 'text/plain; charset=utf-8',
         cacheControl: LATEST_CACHE_CONTROL,
       }),
