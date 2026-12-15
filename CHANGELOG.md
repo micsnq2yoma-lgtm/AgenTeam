@@ -37,6 +37,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.16] - 2026-12-15
+
+> 本版本正式对外发布，完整包含未对外上架的 `v0.8.15` 全部功能与修复（见下方 `0.8.15` 条目），并额外纳入以下修复：
+
+### Fixed
+
+- **左侧历史消息大纲轨（QueryNavigator）完整可见性修复**：修复跨会话 `send.request` 与附件消息被遗漏、以及存在更早历史（`hasMoreBefore`）时左侧导航轨意外消失的问题（PR `#295`）。
+- **Windows 覆盖升级验证桥接兼容修复**：修复 `qa/verify-windows-candidate-upgrade.ps1` 在旧 `release.yml` 未预签 `.sig` 桥接阶段无条件报错的问题，保持与后续签名流水线兼容（PR `#296`）。
+
+---
+
 ## [0.8.15] - 2026-12-15
 
 ### Added
