@@ -414,22 +414,37 @@ jobs:
       run_macos: ${{ steps.filter.outputs.run_macos }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
           fetch-depth: 0
       - name: Detect macOS-relevant changes
         id: filter
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+          MACOS_PATH_REGEX='^(src-tauri/|vendor/|scripts/build_macos|scripts/prepare-|scripts/macos-|\.github/workflows/(test|release)\.yml$|rust-toolchain\.toml$)'
+          ZERO_SHA='0000000000000000000000000000000000000000'
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            changed=$(git diff --name-only "$PR_BASE_SHA...$PR_HEAD_SHA")
+          elif [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ -z "$PUSH_BEFORE_SHA" || "$PUSH_BEFORE_SHA" == "$ZERO_SHA" ]] || ! git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+              echo "run_macos=true" >> "$GITHUB_OUTPUT"
+              echo "Push base commit unavailable (initial or force push); conservatively running macOS gate."
+              exit 0
+            fi
+            changed=$(git diff --name-only "$PUSH_BEFORE_SHA" "$PUSH_HEAD_SHA")
+          else
             echo "run_macos=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR/push event ($EVENT_NAME); conservatively running macOS gate."
             exit 0
           fi
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          changed=$(git diff --name-only "$base...$head")
-          if printf '%s\n' "$changed" | grep -Eq '^(src-tauri/|vendor/|scripts/build_macos|scripts/prepare-|scripts/macos-|\.github/workflows/(test|release)\.yml$|rust-toolchain\.toml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq "$MACOS_PATH_REGEX"; then
             echo "run_macos=true" >> "$GITHUB_OUTPUT"
             echo "Matched macOS-relevant paths."
           else

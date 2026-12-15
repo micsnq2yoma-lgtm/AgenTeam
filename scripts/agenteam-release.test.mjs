@@ -102,7 +102,7 @@ test('self-hosted release mirror, updater endpoint, upgrade feed, and release CI
   assert.match(publishScript, /--base-url\s+\$BaseUrl/);
   assert.match(
     releaseWorkflow,
-    /Swatinem\/rust-cache@v2[\s\S]*workspaces:\s*\|\s*\r?\n\s*src-tauri\s*\r?\n\s*src-tauri\/document-worker\s*\r?\n[\s\S]*cache-on-failure:\s*true/,
+    /Swatinem\/rust-cache@v2[\s\S]*workspaces:\s*\|\s*\r?\n\s*src-tauri -> target\s*\r?\n\s*src-tauri\/document-worker -> target\s*\r?\n[\s\S]*shared-key:\s*'windows-release'[\s\S]*cache-all-crates:\s*true[\s\S]*cache-on-failure:\s*true/,
   );
   assert.match(releaseWorkflow, /actions\/setup-node@v4[\s\S]*cache:\s*'npm'/);
   assert.match(releaseWorkflow, /publish_r2:[\s\S]*default:\s*false/);
@@ -328,4 +328,113 @@ test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/la
   assert.equal(uploadedOptions.get('releases/latest-macos.json').ifNoneMatch, '*');
   assert.equal(uploadedOptions.get('releases/latest.json'), undefined);
   assert.equal(result.tarReadback.signatureVerified, true);
+});
+
+test('CI speedup: test.yml push macOS path filter and Windows release Rust cache warming stay aligned', async () => {
+  const repoRoot = resolve(import.meta.dirname, '..');
+  const testWorkflow = await readFile(join(repoRoot, '.github/workflows/test.yml'), 'utf8');
+  const releaseWorkflow = await readFile(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+  const warmWorkflow = await readFile(join(repoRoot, '.github/workflows/warm-windows-release-cache.yml'), 'utf8');
+
+  // 1. test.yml macos-path-filter covers pull_request and push safely via env vars
+  const filterJobStart = testWorkflow.indexOf('  macos-path-filter:');
+  const filterJobEnd = testWorkflow.indexOf('  macos-cliproxy:');
+  assert.ok(filterJobStart !== -1 && filterJobEnd > filterJobStart, 'macos-path-filter job must exist before macos-cliproxy');
+  const filterJob = testWorkflow.slice(filterJobStart, filterJobEnd);
+  assert.match(filterJob, /if:\s*github\.event_name == 'pull_request' \|\| github\.event_name == 'push'/);
+  assert.match(filterJob, /fetch-depth:\s*0/);
+  assert.match(filterJob, /EVENT_NAME:\s*\$\{\{\s*github\.event_name\s*\}\}/);
+  assert.match(filterJob, /PUSH_BEFORE_SHA:\s*\$\{\{\s*github\.event\.before\s*\}\}/);
+  assert.match(filterJob, /PUSH_HEAD_SHA:\s*\$\{\{\s*github\.sha\s*\}\}/);
+  const filterRunIndex = filterJob.indexOf('        run: |');
+  assert.notEqual(filterRunIndex, -1);
+  const filterRunScript = filterJob.slice(filterRunIndex);
+  assert.doesNotMatch(filterRunScript, /\$\{\{/, 'macos-path-filter run script must pass GitHub expressions through env');
+  assert.match(filterRunScript, /0000000000000000000000000000000000000000/);
+  assert.match(filterRunScript, /git cat-file -e "\$\{PUSH_BEFORE_SHA\}\^\{commit\}"/);
+  assert.match(filterRunScript, /git diff --name-only "\$PUSH_BEFORE_SHA" "\$PUSH_HEAD_SHA"/);
+  assert.match(filterRunScript, /else[\s\S]*echo "run_macos=true" >> "\$GITHUB_OUTPUT"/);
+
+  const regexMatch = filterRunScript.match(/MACOS_PATH_REGEX='([^']+)'/);
+  assert.ok(regexMatch, 'macos-path-filter must define a shared MACOS_PATH_REGEX');
+  const pathRegex = new RegExp(regexMatch[1]);
+  for (const skipped of [
+    'src/renderer/App.tsx',
+    'CHANGELOG.md',
+    'docs/release.md',
+    'scripts/agenteam-release.test.mjs',
+  ]) {
+    assert.equal(pathRegex.test(skipped), false, `expected ${skipped} to skip macOS gate`);
+  }
+  for (const matched of [
+    'src-tauri/Cargo.toml',
+    'vendor/tao/Cargo.toml',
+    'scripts/build_macos.sh',
+    'scripts/prepare-cliproxy.mjs',
+    'scripts/macos-notary.sh',
+    '.github/workflows/test.yml',
+    '.github/workflows/release.yml',
+    'rust-toolchain.toml',
+  ]) {
+    assert.equal(pathRegex.test(matched), true, `expected ${matched} to trigger macOS gate`);
+  }
+
+  // 2. release.yml windows job and warm-windows-release-cache.yml share identical Rust cache & build inputs
+  const releaseWinStart = releaseWorkflow.indexOf('  windows:');
+  const releaseWinEnd = releaseWorkflow.indexOf('  upgrade:');
+  assert.ok(releaseWinStart !== -1 && releaseWinEnd > releaseWinStart);
+  const releaseWinJob = releaseWorkflow.slice(releaseWinStart, releaseWinEnd);
+
+  for (const [label, block] of [
+    ['release.yml windows job', releaseWinJob],
+    ['warm-windows-release-cache.yml', warmWorkflow],
+  ]) {
+    assert.match(block, /runs-on:\s*windows-2022/, `${label} must run on windows-2022`);
+    assert.match(block, /CARGO_INCREMENTAL:\s*'0'/, `${label} must set CARGO_INCREMENTAL: '0'`);
+    assert.match(block, /CMAKE_BUILD_PARALLEL_LEVEL:\s*'4'/, `${label} must set CMAKE_BUILD_PARALLEL_LEVEL: '4'`);
+    assert.match(
+      block,
+      /uses:\s*dtolnay\/rust-toolchain@1\.92\.0\r?\n\s+with:\r?\n\s+targets:\s*x86_64-pc-windows-msvc/,
+      `${label} must pin dtolnay/rust-toolchain@1.92.0 with x86_64-pc-windows-msvc`,
+    );
+    assert.match(
+      block,
+      /uses:\s*Swatinem\/rust-cache@v2[\s\S]*workspaces:\s*\|\r?\n\s+src-tauri -> target\r?\n\s+src-tauri\/document-worker -> target\r?\n\s+shared-key:\s*'windows-release'\r?\n\s+cache-all-crates:\s*true\r?\n\s+cache-on-failure:\s*true/,
+      `${label} must share identical dual-workspace windows-release rust-cache settings`,
+    );
+  }
+  assert.match(
+    releaseWinJob,
+    /uses:\s*actions\/cache@v4[\s\S]*path:\s*src-tauri\/resources\/document-processing-cache\/prepared[\s\S]*key:\s*docproc-prepared-\$\{\{\s*runner\.os\s*\}\}-x86_64-pc-windows-msvc-/,
+  );
+
+  // 3. warm-windows-release-cache.yml security & trigger guardrails
+  assert.match(warmWorkflow, /permissions:\s*\r?\n\s+contents:\s*read/);
+  assert.doesNotMatch(warmWorkflow, /contents:\s*write/);
+  assert.doesNotMatch(warmWorkflow, /\bsecrets\./);
+  assert.doesNotMatch(warmWorkflow, /^\s*environment:/m);
+  assert.match(warmWorkflow, /if:\s*github\.repository == 'micsnq2yoma-lgtm\/AgenTeam'/);
+  assert.match(
+    warmWorkflow,
+    /concurrency:\s*\r?\n\s+group:\s*warm-windows-release-cache-\$\{\{\s*github\.ref\s*\}\}\r?\n\s+cancel-in-progress:\s*true/,
+  );
+  assert.match(warmWorkflow, /workflow_dispatch:/);
+  for (const triggerPath of [
+    'src-tauri/Cargo.lock',
+    'src-tauri/Cargo.toml',
+    'src-tauri/document-worker/Cargo.lock',
+    'src-tauri/document-worker/Cargo.toml',
+    'rust-toolchain.toml',
+    '.github/workflows/warm-windows-release-cache.yml',
+  ]) {
+    assert.ok(warmWorkflow.includes(`'${triggerPath}'`), `warm workflow must watch ${triggerPath}`);
+  }
+  assert.match(
+    warmWorkflow,
+    /cargo build --manifest-path src-tauri\/document-worker\/Cargo\.toml --locked --release --target x86_64-pc-windows-msvc/,
+  );
+  assert.match(
+    warmWorkflow,
+    /cargo build --manifest-path src-tauri\/Cargo\.toml --locked --release --target x86_64-pc-windows-msvc/,
+  );
 });

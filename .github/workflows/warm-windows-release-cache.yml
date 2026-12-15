@@ -1,0 +1,101 @@
+name: Warm Windows release Rust cache
+
+# Pre-warms the Windows Release Cargo cache (`shared-key: windows-release`) on
+# `refs/heads/main` so subsequent `refs/tags/v*` release runs inherit all
+# third-party Release build artifacts instead of starting cold due to GitHub
+# Actions tag-to-tag cache scope isolation.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/document-worker/Cargo.lock'
+      - 'src-tauri/document-worker/Cargo.toml'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/warm-windows-release-cache.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-windows-release-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm_windows_release_cache:
+    name: Warm Windows Release Rust cache
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      NODE_OPTIONS: '--max-old-space-size=4096'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - uses: dtolnay/rust-toolchain@1.92.0
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Must match `.github/workflows/release.yml` (`windows` job) exactly so
+          # `refs/tags/v*` builds inherit the warmed `refs/heads/main` cache.
+          workspaces: |
+            src-tauri -> target
+            src-tauri/document-worker -> target
+          shared-key: 'windows-release'
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Prepare CLIProxy and inert Tauri build placeholders
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/prepare-cliproxy.mjs win32-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
+          Set-Content dist/index.html '<!doctype html><title>AgenTeam CI warm</title>'
+          $resourceDirs = @(
+            'src-tauri/resources/claude-agent-sdk',
+            'src-tauri/resources/sharp-runtime',
+            'src-tauri/resources/tsx-runtime',
+            'src-tauri/resources/nodejs',
+            'src-tauri/resources/cli',
+            'src-tauri/resources/document-processing',
+            'src-tauri/resources/playwright-control/@playwright/mcp',
+            'src-tauri/resources/playwright-control/playwright',
+            'src-tauri/resources/playwright-control/playwright-core'
+          )
+          foreach ($directory in $resourceDirs) {
+            New-Item -ItemType Directory -Path $directory -Force | Out-Null
+          }
+          Set-Content src-tauri/resources/server-dist.js 'console.log("ci server-dist placeholder");'
+          Set-Content src-tauri/resources/plugin-bridge-dist.mjs 'console.log("ci plugin-bridge placeholder");'
+          Set-Content src-tauri/resources/claude-agent-sdk/.ci-placeholder 'ci placeholder'
+          Set-Content src-tauri/resources/sharp-runtime/.ci-placeholder 'ci placeholder'
+          Set-Content src-tauri/resources/tsx-runtime/.ci-placeholder 'ci placeholder'
+          Set-Content src-tauri/resources/nodejs/.ci-placeholder 'ci placeholder'
+          Set-Content src-tauri/resources/cli/.ci-placeholder 'ci placeholder'
+          Set-Content src-tauri/resources/document-processing/.ci-placeholder 'ci placeholder'
+          Set-Content src-tauri/resources/playwright-control/@playwright/mcp/.ci-placeholder 'ci placeholder'
+          Set-Content src-tauri/resources/playwright-control/playwright/.ci-placeholder 'ci placeholder'
+          Set-Content src-tauri/resources/playwright-control/playwright-core/.ci-placeholder 'ci placeholder'
+          Copy-Item (Join-Path $env:WINDIR 'System32\vcruntime140.dll') src-tauri/resources/vcruntime140.dll
+          Copy-Item (Join-Path $env:WINDIR 'System32\vcruntime140_1.dll') src-tauri/resources/vcruntime140_1.dll
+      - name: Warm Release Cargo caches for document-worker and desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --manifest-path src-tauri/document-worker/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --manifest-path src-tauri/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

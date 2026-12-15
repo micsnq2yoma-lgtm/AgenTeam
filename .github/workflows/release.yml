@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 240
     env:
       CARGO_INCREMENTAL: '0'
-      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
       NODE_OPTIONS: '--max-old-space-size=4096'
     steps:
       - uses: actions/checkout@v4
@@ -55,15 +55,26 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
+      - uses: dtolnay/rust-toolchain@1.92.0
+        with:
+          targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
         with:
           # Cache both Cargo workspaces: the Tauri app and its document-worker
           # sidecar (a separate workspace with its own Cargo.lock/target).
           workspaces: |
-            src-tauri
-            src-tauri/document-worker
+            src-tauri -> target
+            src-tauri/document-worker -> target
           shared-key: 'windows-release'
+          cache-all-crates: true
           cache-on-failure: true
+      - name: Cache prepared document-processing resources
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/document-processing-cache/prepared
+          key: docproc-prepared-${{ runner.os }}-x86_64-pc-windows-msvc-${{ hashFiles('src-tauri/document-worker/resource-lock.json', 'scripts/prepare-document-processing.mjs') }}
+          restore-keys: |
+            docproc-prepared-${{ runner.os }}-x86_64-pc-windows-msvc-
       - name: Prepare locked dependencies
         shell: pwsh
         run: |
