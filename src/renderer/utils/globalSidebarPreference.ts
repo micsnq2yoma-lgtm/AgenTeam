@@ -2,6 +2,56 @@ import { normalizeWorkspacePathIdentity } from '../../shared/workspacePath';
 import { LEGACY_STORAGE_KEY_RENAMES } from './legacyStorageMigration';
 
 export const GLOBAL_SIDEBAR_PREFERENCE_KEY = 'agenteam.globalSidebar.v1';
+export const SIDEBAR_WORKSPACE_MODE_KEY = 'agenteam:sidebar-workspace-mode:v1';
+export type SidebarWorkspaceMode = 'chat' | 'meeting';
+
+export function loadSidebarWorkspaceMode(
+  storage?: Pick<Storage, 'getItem'>,
+): SidebarWorkspaceMode {
+  try {
+    const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    return target?.getItem(SIDEBAR_WORKSPACE_MODE_KEY) === 'meeting' ? 'meeting' : 'chat';
+  } catch {
+    return 'chat';
+  }
+}
+
+export type ChatModeReturnAction =
+  | { kind: 'noop' }
+  | { kind: 'focus'; tabId: string }
+  | { kind: 'open-launcher' };
+
+/**
+ * Determine where the main canvas should navigate when leaving `meeting` sidebar
+ * mode back to `chat` mode so the user is never trapped on a meeting tab.
+ */
+export function resolveChatModeReturnTarget(
+  tabs: ReadonlyArray<{ id: string; view: string }>,
+  activeTabId: string | null | undefined,
+): ChatModeReturnAction {
+  const current = tabs.find((tab) => tab.id === activeTabId);
+  if (current?.view !== 'meeting') return { kind: 'noop' };
+  const target =
+    tabs.find((tab) => tab.view === 'chat')
+    ?? tabs.find((tab) => tab.view === 'launcher')
+    ?? tabs.find((tab) => tab.view !== 'meeting');
+  return target ? { kind: 'focus', tabId: target.id } : { kind: 'open-launcher' };
+}
+
+export function saveSidebarWorkspaceMode(
+  mode: SidebarWorkspaceMode,
+  storage?: Pick<Storage, 'setItem'>,
+): boolean {
+  try {
+    const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    if (!target) return false;
+    target.setItem(SIDEBAR_WORKSPACE_MODE_KEY, mode);
+    return true;
+  } catch (error) {
+    console.warn('[GlobalSidebar] Failed to save sidebar workspace mode:', error);
+    return false;
+  }
+}
 export const LEGACY_AUTOMATION_HISTORY_KEY = 'myagents.launcher.showAutomationHistorySessions';
 export const LEGACY_CHAT_AUTOMATION_HISTORY_KEY = 'agenteam.chat.showAutomationHistorySessions';
 export const LEGACY_PRE_RENAME_CHAT_AUTOMATION_KEY = LEGACY_STORAGE_KEY_RENAMES.find(
@@ -34,7 +84,7 @@ export interface GlobalSidebarPreferenceV1 {
   expandedWidth: number;
   /** Projects the user folded away; every other project shows its tasks. */
   collapsedWorkspaceKeys: string[];
-  /** Teams explicitly expanded in chat-mode sidebar cards (default empty = all collapsed). */
+  /** Teams explicitly expanded in meeting-mode sidebar cards (default empty = all collapsed). */
   expandedTeamCardKeys?: string[];
   showAutomationSessions: boolean;
   sessionView: 'all' | 'favorites';
@@ -270,7 +320,7 @@ export function resolveExpandedWorkspaceKeys(
     .filter((key) => !collapsed.has(key));
 }
 
-/** Expanded team cards in chat mode (default empty = all collapsed). */
+/** Expanded team cards in meeting mode (default empty = all collapsed). */
 export function resolveExpandedTeamCardKeys(
   preference: GlobalSidebarPreferenceV1,
   validWorkspacePaths: readonly string[],

@@ -4,7 +4,10 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __resetEmployeeStoreForTest } from '@/config/services/employeeService';
-import { __resetShowAutomationSessionsForTest } from '@/utils/globalSidebarPreference';
+import {
+  __resetShowAutomationSessionsForTest,
+  SIDEBAR_WORKSPACE_MODE_KEY,
+} from '@/utils/globalSidebarPreference';
 
 const mocks = vi.hoisted(() => ({
   getSessions: null as null | ((...args: unknown[]) => Promise<Array<Record<string, unknown>>>),
@@ -456,6 +459,7 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('opens the create team member modal from the + button and navigates to the team card fallback when clicked with no sessions', async () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     const onNewTaskInWorkspace = vi.fn(async () => true);
     const onOpenWorkspace = vi.fn(async () => true);
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
@@ -534,6 +538,7 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('keeps the flyout open when collapsing a workspace removes the focused Session under a stationary pointer', () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     mocks.taskData.sessions.push({
       id: 'session-1',
@@ -712,10 +717,10 @@ describe('GlobalSidebar rail flyout', () => {
     expect(within(primaryNav).queryByRole('button', { name: String(i18n.t('app:globalSidebar.teamOffice')) })).toBeNull();
 
     const meetingBtn = within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
-    expect(meetingBtn).toHaveClass('global-sidebar-meeting-btn');
-    expect(meetingBtn).toHaveAttribute('aria-current', 'page');
+    expect(meetingBtn).toHaveClass('global-sidebar-mode-btn');
     fireEvent.click(meetingBtn);
     expect(onOpenMeeting).toHaveBeenCalledTimes(1);
+    expect(meetingBtn).toHaveAttribute('aria-current', 'page');
 
     const cardsGrid = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-nav-cards]')!;
     expect(cardsGrid).toHaveClass('grid-cols-2');
@@ -786,7 +791,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(primaryNav).toHaveClass('global-sidebar-rail-stack');
     const railButtons = within(primaryNav).getAllByRole('button');
     expect(railButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
-      String(i18n.t('app:globalSidebar.meeting')),
+      String(i18n.t('app:globalSidebar.agentChat')),
       String(i18n.t('app:globalSidebar.tasks')),
       String(i18n.t('app:globalSidebar.knowledge')),
       String(i18n.t('app:globalSidebar.projectManagement')),
@@ -798,6 +803,7 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('uses instant portaled tooltips for workspace header and row actions', () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     renderSidebar();
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
@@ -1396,6 +1402,7 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('does not let an old workspace completion close a newly reopened flyout', async () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     let resolveOpen!: (opened: boolean) => void;
     const onNewTaskInWorkspace = vi.fn(() => new Promise<boolean>((resolve) => {
@@ -1547,6 +1554,7 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('keeps compact geometry and stable workspace weight across selection and menus', () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push(
       { id: 'project-1', name: 'Project one', path: '/work/project-one' },
@@ -1561,8 +1569,8 @@ describe('GlobalSidebar rail flyout', () => {
     }));
     renderSidebar({ activeWorkspacePath: '/work/project-one' });
 
-    const meetingAction = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
-    expect(meetingAction).toHaveClass('global-sidebar-meeting-btn');
+    const meetingAction = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.agentChat')) });
+    expect(meetingAction).toHaveClass('global-sidebar-mode-btn');
     for (const label of [
       i18n.t('app:globalSidebar.tasks'),
       i18n.t('app:globalSidebar.knowledge'),
@@ -1621,6 +1629,7 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('animates workspace branches in the expanded sidebar and cancels a pending collapse when reopened', () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     mocks.taskData.sessions.push({
@@ -1983,6 +1992,7 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('projects five prioritized session states and keeps them after the active Tab is replaced', () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
@@ -2090,6 +2100,7 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it.each(['expanded', 'rail'] as const)('keeps collapsed workspace activity live without history in %s mode', (preferredMode) => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push(
       { id: 'project-a', name: 'Project A', path: 'C:\\Work\\Agent' },
@@ -2129,6 +2140,7 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('includes activity beyond the session page and behind favorites or automation filters', () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-a', name: 'Project A', path: '/work/a' });
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
@@ -2210,6 +2222,7 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('renders dedicated status dots for running/waiting/completed/error/idle, keeps a stable slot, and excludes completed from workspace running summary', () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     mocks.taskData.sessions.push(
@@ -3027,6 +3040,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
   });
 
   it('promotes the team leader row above the member tree while keeping members inside the tree line', async () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.isTauri = true;
     const nowIso = new Date().toISOString();
@@ -3523,6 +3537,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
   });
 
   it('defaults team cards to collapsed, opens leader session on card click, expands avatar-free members via count pill, and creates a real member via confirmation modal', async () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.isTauri = true;
     const onOpenSession = vi.fn(async () => true);
@@ -3684,6 +3699,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
   });
 
   it('propagates team external runtime & native permissionMode, rolls back orphan session on createEmployee failure, and auto-expands team on search hit without mutating persisted keys', async () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.isTauri = true;
     const onOpenSession = vi.fn(async () => true);
@@ -3781,6 +3797,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
   });
 
   it('preserves managed-provider identity when creating a member with global default on a managed Codex (codex-sub) team', async () => {
+    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.isTauri = true;
     const onOpenSession = vi.fn(async () => true);

@@ -1,5 +1,6 @@
 import { startAgentNetworkStore } from '@/features/agent-network/store';
 import { useProjectManagementReminders } from '@/features/project-management/useProjectManagementReminders';
+import { resolveChatModeReturnTarget } from '@/utils/globalSidebarPreference';
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -4849,6 +4850,16 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     }
   }, [attachMeetingTab, ensureMeetingSidecar, t, tabWorkspaceController]);
 
+  const handleSwitchToChatMode = useCallback(() => {
+    const snapshot = tabWorkspaceController.getSnapshot();
+    const action = resolveChatModeReturnTarget(snapshot.tabs, snapshot.activeTabId);
+    if (action.kind === 'focus') {
+      tabWorkspaceController.focus(action.tabId);
+    } else if (action.kind === 'open-launcher') {
+      tabWorkspaceController.open('launcher', {});
+    }
+  }, [tabWorkspaceController]);
+
   const handleOpenMeetingTargetSession = useCallback(
     (sessionId: string) => {
       void getSessions()
@@ -5328,6 +5339,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onOpenTaskCenter={handleOpenTaskCenter}
             onOpenTeamOffice={() => tabWorkspaceController.open('teamoffice', { title: t('tabs.teamOffice') })}
             onOpenMeeting={() => void handleOpenMeeting()}
+            onSwitchToChatMode={handleSwitchToChatMode}
             onOpenKnowledge={handleOpenKnowledgeManager}
             onOpenProjectManagement={handleOpenProjectManagement}
             projectManagementAlertCount={projectManagementAlertCount}
