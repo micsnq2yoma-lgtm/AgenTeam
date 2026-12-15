@@ -283,7 +283,8 @@ function validateIntegrityFile(root, resource) {
   );
 }
 
-export function validatePreparedBundle(root, expected) {
+export function validatePreparedBundle(root, expected, options = {}) {
+  const hostPlatform = options.hostPlatform ?? process.platform;
   try {
     const manifestPath = join(root, "manifest.json");
     const manifestMetadata = lstatSync(manifestPath);
@@ -319,7 +320,11 @@ export function validatePreparedBundle(root, expected) {
         return false;
     }
     const workerMetadata = lstatSync(resolve(root, manifest.worker.path));
-    if (expected.platform !== "windows" && (workerMetadata.mode & 0o111) === 0)
+    if (
+      expected.platform !== "windows" &&
+      hostPlatform !== "win32" &&
+      (workerMetadata.mode & 0o111) === 0
+    )
       return false;
 
     if (!Array.isArray(manifest.legalFiles) || manifest.legalFiles.length === 0)
@@ -364,8 +369,8 @@ export function validatePreparedBundle(root, expected) {
   }
 }
 
-export function documentRuntimeFromPreparedBundle(root, expected) {
-  if (!validatePreparedBundle(root, expected)) return null;
+export function documentRuntimeFromPreparedBundle(root, expected, options = {}) {
+  if (!validatePreparedBundle(root, expected, options)) return null;
   const manifest = JSON.parse(
     readFileSync(join(root, "manifest.json"), "utf8"),
   );
