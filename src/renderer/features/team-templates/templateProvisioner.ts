@@ -24,9 +24,11 @@ import {
 import { atomicModifyConfig } from '@/config/services/appConfigService';
 import {
   createEmployee,
+  deleteEmployee,
   type EmployeeDefaultTarget,
   type EmployeeRecord,
 } from '@/config/services/employeeService';
+import { removeOrHideProject } from '@/config/services/projectService';
 import type { AddProjectOptions } from '@/config/ConfigProvider';
 import {
   CODEX_SUBSCRIPTION_PROVIDER_ID,
@@ -582,6 +584,7 @@ export interface ProvisionTeamFromTemplateInput {
   selectedImBot?: BindableImBotCandidate | null;
   language?: string;
   addProject: (path: string, options?: AddProjectOptions) => Promise<Project>;
+  removeProject?: (projectId: string) => Promise<void>;
   refreshConfig?: () => Promise<void>;
 }
 
@@ -615,6 +618,7 @@ export async function provisionTeamFromTemplate(
     selectedImBot,
     language,
     addProject,
+    removeProject,
     refreshConfig,
   } = input;
 
@@ -667,81 +671,172 @@ export async function provisionTeamFromTemplate(
   }
   if (!teamAgentId) teamAgentId = project.id;
 
-  // 2. Write team soul files sequentially (L1 primary + legacy Claude mirrors) to avoid concurrent mkdir races.
-  const finalTeamMd = buildTeamMdWithWorkDir(teamMd, linkedWorkDir, language);
-  const soulFiles: Array<[string, string]> = [
-    ['TEAM.md', finalTeamMd],
-    ['CLAUDE.md', finalTeamMd],
-    ['soul/SOUL.md', soulMd],
-    ['.claude/rules/02-SOUL.md', soulMd],
-    ['soul/MEMORY.md', memoryMd],
-    ['.claude/rules/04-MEMORY.md', memoryMd],
-  ];
-  for (const [relativePath, fileContent] of soulFiles) {
-    await writeWorkspaceTextFile(destPath, relativePath, fileContent);
-  }
-
-  // 3. Create a real persisted SessionMetadata + EmployeeRecord (1:1 bound via activeSessionId)
-  //    and write each member's isolated L2 IDENTITY.md.
   const employees: EmployeeRecord[] = [];
   const sessions: SessionMetadata[] = [];
   let leadEmployee: EmployeeRecord | null = null;
   let leadSession: SessionMetadata | null = null;
-
-  const validMembers = members.filter((member) => member.name.trim().length > 0);
-  const designatedLeadIndex = validMembers.findIndex(
-    (member) => member.imDefaultReceiver || member.roleKind === 'lead',
-  );
-  const leadIndex = designatedLeadIndex >= 0 ? designatedLeadIndex : 0;
-
-  for (let index = 0; index < validMembers.length; index += 1) {
-    const member = validMembers[index];
-    const trimmedName = member.name.trim();
-    const isLead = index === leadIndex;
-    const defaultTarget = buildEmployeeDefaultTarget(member);
-
-    const session = await provisionEmployeeSession({
-      agentDir: destPath,
-      name: trimmedName,
-      runtime: member.runtime,
-      providerId: member.providerId,
-      model: member.model,
-      reasoningEffort: member.reasoningEffort,
-      permissionMode: member.permissionMode,
-      pin: isLead,
-    });
-    sessions.push(session);
-
-    const created = await createEmployee({
-      teamAgentId,
-      name: trimmedName,
-      ...(member.roleTitle.trim() ? { roleTitle: member.roleTitle.trim() } : {}),
-      ...(defaultTarget ? { defaultTarget } : {}),
-      permissionMode: mapTemplatePermissionToEmployeeMode(member.permissionMode),
-      activeSessionId: session.id,
-    });
-    employees.push(created);
-
-    if (isLead) {
-      leadEmployee = created;
-      leadSession = session;
-    }
-
-    const identityContent = member.identityPrompt.trim();
-    if (identityContent) {
-      await writeWorkspaceTextFile(destPath, `employees/${created.id}/IDENTITY.md`, `${identityContent}\n`);
-    }
-  }
-
-  // 4. Bind selected IM bot channel to the new team's lead employee.
   let boundChannel: ChannelConfig | null = null;
-  if (selectedImBot && leadEmployee) {
-    boundChannel = await bindImBotToTeamLead({
-      candidate: selectedImBot,
-      targetAgentId: teamAgentId,
-      leadEmployee,
-    });
-    await refreshConfig?.();
+
+  try {
+    // 2. Write team soul files sequentially (L1 primary + legacy Claude mirrors) to avoid concurrent mkdir races.
+    const finalTeamMd = buildTeamMdWithWorkDir(teamMd, linkedWorkDir, language);
+    const soulFiles: Array<[string, string]> = [
+      ['TEAM.md', finalTeamMd],
+      ['CLAUDE.md', finalTeamMd],
+      ['soul/SOUL.md', soulMd],
+      ['.claude/rules/02-SOUL.md', soulMd],
+      ['soul/MEMORY.md', memoryMd],
+      ['.claude/rules/04-MEMORY.md', memoryMd],
+    ];
+    for (const [relativePath, fileContent] of soulFiles) {
+      await writeWorkspaceTextFile(destPath, relativePath, fileContent);
+    }
+
+    // 3. Create a real persisted SessionMetadata + EmployeeRecord (1:1 bound via activeSessionId)
+    //    and write each member's isolated L2 IDENTITY.md.
+    const validMembers = members.filter((member) => member.name.trim().length > 0);
+    const designatedLeadIndex = validMembers.findIndex(
+      (member) => member.imDefaultReceiver || member.roleKind === 'lead',
+    );
+    const leadIndex = designatedLeadIndex >= 0 ? designatedLeadIndex : 0;
+
+    for (let index = 0; index < validMembers.length; index += 1) {
+      const member = validMembers[index];
+      const trimmedName = member.name.trim();
+      const isLead = index === leadIndex;
+      const defaultTarget = buildEmployeeDefaultTarget(member);
+
+      const session = await provisionEmployeeSession({
+        agentDir: destPath,
+        name: trimmedName,
+        runtime: member.runtime,
+        providerId: member.providerId,
+        model: member.model,
+        reasoningEffort: member.reasoningEffort,
+        permissionMode: member.permissionMode,
+        pin: isLead,
+      });
+      sessions.push(session);
+
+      const created = await createEmployee({
+        teamAgentId,
+        name: trimmedName,
+        ...(member.roleTitle.trim() ? { roleTitle: member.roleTitle.trim() } : {}),
+        ...(defaultTarget ? { defaultTarget } : {}),
+        permissionMode: mapTemplatePermissionToEmployeeMode(member.permissionMode),
+        activeSessionId: session.id,
+      });
+      employees.push(created);
+
+      if (isLead) {
+        leadEmployee = created;
+        leadSession = session;
+      }
+
+      const identityContent = member.identityPrompt.trim();
+      if (identityContent) {
+        await writeWorkspaceTextFile(destPath, `employees/${created.id}/IDENTITY.md`, `${identityContent}\n`);
+      }
+    }
+
+    // 4. Bind selected IM bot channel to the new team's lead employee.
+    if (selectedImBot && leadEmployee) {
+      boundChannel = await bindImBotToTeamLead({
+        candidate: selectedImBot,
+        targetAgentId: teamAgentId,
+        leadEmployee,
+      });
+      await refreshConfig?.();
+    }
+  } catch (err) {
+    // Best-effort reverse-order rollback of every resource created by this attempt
+    // so a failure in Steps 2-4 never leaves behind a half-provisioned team,
+    // orphan employees/sessions, or a stale project blocking immediate retry.
+    if (boundChannel && selectedImBot) {
+      try {
+        const channelId = selectedImBot.channel.id;
+        const sourceAgentId = selectedImBot.sourceAgentId;
+        await atomicModifyConfig((config) => {
+          const agents = [...(config.agents ?? [])];
+          const targetIdx = agents.findIndex((a) => a.id === teamAgentId);
+          if (targetIdx >= 0) {
+            agents[targetIdx] = {
+              ...agents[targetIdx],
+              channels: (agents[targetIdx].channels ?? []).filter((c) => c.id !== channelId),
+            };
+          }
+          const sourceIdx = agents.findIndex((a) => a.id === sourceAgentId);
+          if (sourceIdx >= 0 && sourceIdx !== targetIdx) {
+            const existing = (agents[sourceIdx].channels ?? []).filter((c) => c.id !== channelId);
+            agents[sourceIdx] = {
+              ...agents[sourceIdx],
+              channels: [...existing, { ...selectedImBot.channel }],
+            };
+          }
+          return { ...config, agents };
+        });
+      } catch {
+        // Best-effort rollback; keep cleaning remaining resources.
+      }
+    }
+
+    for (const emp of [...employees].reverse()) {
+      try {
+        await deleteEmployee(emp.id);
+      } catch {
+        // Best-effort rollback; preserve original error.
+      }
+    }
+
+    for (const sess of [...sessions].reverse()) {
+      try {
+        await deleteSession(sess.id);
+      } catch {
+        // Best-effort rollback; preserve original error.
+      }
+    }
+
+    try {
+      if (removeProject) {
+        await removeProject(project.id);
+      } else {
+        await removeOrHideProject(project.id);
+      }
+    } catch {
+      // Best-effort rollback; preserve original error.
+    }
+
+    if (teamAgentId) {
+      try {
+        await atomicModifyConfig((config) => {
+          const agents = config.agents ?? [];
+          if (!agents.some((a) => a.id === teamAgentId)) return config;
+          return {
+            ...config,
+            agents: agents.filter((a) => a.id !== teamAgentId),
+          };
+        });
+      } catch {
+        // Best-effort rollback; preserve original error.
+      }
+    }
+
+    await removePreparedTeamFolder(destPath);
+
+    try {
+      await refreshConfig?.();
+    } catch {
+      // Best-effort config refresh after rollback.
+    }
+    if (sessions.length > 0) {
+      try {
+        taskCenterActions.refreshSessions();
+      } catch {
+        // Best-effort session store refresh after rollback.
+      }
+    }
+
+    throw err;
   }
 
   // 5. Immediately refresh taskCenterStore so GlobalSidebar and TeamOffice

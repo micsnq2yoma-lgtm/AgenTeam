@@ -191,6 +191,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     apiKeys = {},
     providerVerifyStatus = {},
     addProject,
+    removeProject,
     refreshConfig,
   } = useConfig();
 
@@ -856,6 +857,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         selectedImBot: page.draft.imBinding.kind === 'existing' ? page.draft.imBinding.candidate : null,
         language: i18n.language,
         addProject,
+        removeProject,
         refreshConfig,
       });
       track('workspace_create', {
@@ -886,7 +888,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     } finally {
       createInFlightRef.current = false;
     }
-  }, [activeBuiltinTemplate, addProject, busy, canCreateTemplateTeam, i18n.language, onClose, onCreated, page, refreshConfig, t]);
+  }, [activeBuiltinTemplate, addProject, busy, canCreateTemplateTeam, i18n.language, onClose, onCreated, page, refreshConfig, removeProject, t]);
 
   // ---------- keyboard ----------
 
