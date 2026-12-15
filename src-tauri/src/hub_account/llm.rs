@@ -428,6 +428,9 @@ pub async fn sync(force: bool) -> Result<(), HubAccountError> {
 
 /// Best-effort background sync used by account transitions.
 pub fn spawn_sync() {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return;
+    }
     tauri::async_runtime::spawn(async {
         if let Err(error) = sync(false).await {
             crate::ulog_info!("[hub-llm] background sync failed code={}", error.code);

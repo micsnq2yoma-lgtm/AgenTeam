@@ -149,6 +149,15 @@ impl OsKeychainVault {
 
 impl TokenVault for OsKeychainVault {
     fn load(&self, key: &str) -> Result<Option<TokenSet>, VaultUnavailable> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            let Some(bytes) = crate::qa_sandbox::vault_get_bytes(KEYCHAIN_SERVICE, key)
+                .map_err(|_| VaultUnavailable)?
+            else {
+                return Ok(None);
+            };
+            let bytes = Zeroizing::new(bytes);
+            return Ok(serde_json::from_slice(&bytes).ok());
+        }
         match Self::entry(key)?.get_secret() {
             Ok(bytes) => {
                 let bytes = Zeroizing::new(bytes);
@@ -162,12 +171,20 @@ impl TokenVault for OsKeychainVault {
 
     fn save(&self, key: &str, tokens: &TokenSet) -> Result<(), VaultUnavailable> {
         let bytes = Zeroizing::new(serde_json::to_vec(tokens).map_err(|_| VaultUnavailable)?);
+        if crate::qa_sandbox::is_qa_sandbox() {
+            return crate::qa_sandbox::vault_set_bytes(KEYCHAIN_SERVICE, key, &bytes)
+                .map_err(|_| VaultUnavailable);
+        }
         Self::entry(key)?
             .set_secret(&bytes)
             .map_err(|_| VaultUnavailable)
     }
 
     fn delete(&self, key: &str) -> Result<(), VaultUnavailable> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            return crate::qa_sandbox::vault_delete(KEYCHAIN_SERVICE, key)
+                .map_err(|_| VaultUnavailable);
+        }
         match Self::entry(key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(VaultUnavailable),

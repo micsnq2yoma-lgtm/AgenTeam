@@ -148,15 +148,16 @@ pub(crate) fn allocate_sidecar_port(counter: &AtomicU16) -> Result<u16, String> 
 }
 
 fn next_sidecar_port_candidate(counter: &AtomicU16) -> u16 {
+    let base = effective_base_port();
     let mut observed = counter.load(Ordering::SeqCst);
     loop {
-        let candidate = if (BASE_PORT..=BASE_PORT + PORT_RANGE).contains(&observed) {
+        let candidate = if (base..=base + PORT_RANGE).contains(&observed) {
             observed
         } else {
-            BASE_PORT
+            base
         };
-        let next = if candidate == BASE_PORT + PORT_RANGE {
-            BASE_PORT
+        let next = if candidate == base + PORT_RANGE {
+            base
         } else {
             candidate + 1
         };
@@ -164,6 +165,17 @@ fn next_sidecar_port_candidate(counter: &AtomicU16) -> u16 {
             Ok(_) => return candidate,
             Err(actual) => observed = actual,
         }
+    }
+}
+
+/// Inject QA sandbox environment variables into a spawned Node Sidecar
+/// `Command` and clear conflicting legacy home/config overrides.
+pub(crate) fn apply_qa_sandbox_sidecar_env(cmd: &mut std::process::Command) {
+    if let Some(sandbox_dir) = crate::qa_sandbox::data_dir() {
+        cmd.env("AGENTEAM_DATA_DIR", sandbox_dir);
+        cmd.env("AGENTEAM_QA_SANDBOX", "1");
+        cmd.env_remove("AGENTEAM_HOME");
+        cmd.env_remove("AGENTEAM_CONFIG_DIR");
     }
 }
 pub(crate) use types::{
@@ -232,6 +244,15 @@ fn ensure_high_file_descriptor_limit() {
 
 // Configuration constants
 const BASE_PORT: u16 = 31415;
+const QA_SANDBOX_BASE_PORT: u16 = 32415;
+
+pub(crate) fn effective_base_port() -> u16 {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        QA_SANDBOX_BASE_PORT
+    } else {
+        BASE_PORT
+    }
+}
 // Health check: exponential backoff 50ms → 500ms, capped. Wall-clock ceiling ≈ 5 min.
 // Node cold start is ~2s (tsx boot + module load), so the first 5 attempts at
 // 50/100/200/400/500ms (cumulative 1.25s) usually arrive before listen — cheap,
@@ -271,8 +292,7 @@ fn resolve_node_compile_cache_dir() -> Option<PathBuf> {
     static CACHE_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     CACHE_DIR
         .get_or_init(|| {
-            let dir = dirs::home_dir()?
-                .join(".agenteam")
+            let dir = crate::app_dirs::agenteam_data_dir()?
                 .join("cache")
                 .join("node-compile-cache");
             let _ = std::fs::create_dir_all(&dir);

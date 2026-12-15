@@ -99,6 +99,16 @@ impl OsKeychainVault {
 
 impl MailVault for OsKeychainVault {
     fn load(&self, account_id: &str) -> Result<Option<MailSecret>, VaultUnavailable> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            let key = entry_key(account_id);
+            let Some(bytes) = crate::qa_sandbox::vault_get_bytes(KEYCHAIN_SERVICE, &key)
+                .map_err(|_| VaultUnavailable)?
+            else {
+                return Ok(None);
+            };
+            let bytes = Zeroizing::new(bytes);
+            return Ok(serde_json::from_slice(&bytes).ok());
+        }
         match Self::entry(account_id)?.get_secret() {
             Ok(bytes) => {
                 let bytes = Zeroizing::new(bytes);
@@ -112,12 +122,22 @@ impl MailVault for OsKeychainVault {
 
     fn save(&self, account_id: &str, secret: &MailSecret) -> Result<(), VaultUnavailable> {
         let bytes = Zeroizing::new(serde_json::to_vec(secret).map_err(|_| VaultUnavailable)?);
+        if crate::qa_sandbox::is_qa_sandbox() {
+            let key = entry_key(account_id);
+            return crate::qa_sandbox::vault_set_bytes(KEYCHAIN_SERVICE, &key, &bytes)
+                .map_err(|_| VaultUnavailable);
+        }
         Self::entry(account_id)?
             .set_secret(&bytes)
             .map_err(|_| VaultUnavailable)
     }
 
     fn delete(&self, account_id: &str) -> Result<(), VaultUnavailable> {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            let key = entry_key(account_id);
+            return crate::qa_sandbox::vault_delete(KEYCHAIN_SERVICE, &key)
+                .map_err(|_| VaultUnavailable);
+        }
         match Self::entry(account_id)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(VaultUnavailable),

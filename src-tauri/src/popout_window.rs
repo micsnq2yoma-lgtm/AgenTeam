@@ -234,9 +234,11 @@ pub async fn cmd_open_session_window(
     let label = build_popout_window_label(&trimmed_session_id)?;
 
     if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.unminimize();
-        let _ = existing.show();
-        let _ = existing.set_focus();
+        let _ = crate::webview_policy::show_window_respecting_qa_no_focus(&existing);
+        if !crate::qa_sandbox::no_focus() {
+            let _ = existing.unminimize();
+            let _ = existing.set_focus();
+        }
         ulog_info!(
             "[popout] Reused existing session window label={} session_id={}",
             label,
@@ -273,9 +275,12 @@ pub async fn cmd_open_session_window(
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| "AgenTeam".to_string());
 
-    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(PathBuf::from(url_path)))
-        .scroll_bar_style(crate::webview_policy::scroll_bar_style())
-        .title(&window_title)
+    let mut builder = crate::webview_policy::apply_qa_sandbox_window_builder(
+        WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(PathBuf::from(url_path)))
+            .scroll_bar_style(crate::webview_policy::scroll_bar_style())
+            .title(&window_title),
+        Some(&window_title),
+    )
         .inner_size(POPOUT_DEFAULT_WIDTH, POPOUT_DEFAULT_HEIGHT)
         .min_inner_size(POPOUT_MIN_WIDTH, POPOUT_MIN_HEIGHT)
         .resizable(true)
@@ -353,8 +358,10 @@ pub async fn cmd_open_session_window(
     }
     emit_popout_state_changed(&app, registry.inner());
 
-    let _ = popout_window.show();
-    let _ = popout_window.set_focus();
+    let _ = crate::webview_policy::show_window_respecting_qa_no_focus(&popout_window);
+    if !crate::qa_sandbox::no_focus() {
+        let _ = popout_window.set_focus();
+    }
 
     ulog_info!(
         "[popout] Opened session window label={} session_id={}",

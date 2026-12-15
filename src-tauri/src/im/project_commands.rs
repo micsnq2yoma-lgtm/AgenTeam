@@ -377,8 +377,9 @@ async fn execute_project_switch_inner<R: Runtime>(
     let channel_for_commit = channel_id.clone();
     let binding_for_commit = req.binding.clone();
     let commit_result = tokio::task::spawn_blocking(move || {
-        let home = dirs::home_dir().ok_or_else(|| "无法访问配置目录".to_string())?;
-        let config_path = home.join(".agenteam").join("config.json");
+        let data_dir = crate::app_dirs::agenteam_data_dir()
+            .ok_or_else(|| "无法访问配置目录".to_string())?;
+        let config_path = data_dir.join("config.json");
         let projects = config_store::read_projects_for_agent_projection();
         with_config_lock(&config_path, true, |config| {
             let current_projects = config_store::list_switchable_projects_with(&projects, config);

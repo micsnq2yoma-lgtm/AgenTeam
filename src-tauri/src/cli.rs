@@ -292,6 +292,9 @@ pub(crate) fn ensure_launcher() -> Result<bool, String> {
 
     #[cfg(not(test))]
     {
+        if crate::qa_sandbox::is_qa_sandbox() {
+            return Ok(false);
+        }
         let runtime = resolve_cli_runtime().map_err(|error| error.to_string())?;
         let executable = std::env::current_exe().map_err(|error| {
             CliBootstrapError::new(

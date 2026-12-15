@@ -418,8 +418,8 @@ fn inject_terminal_env(cmd: &mut CommandBuilder, app: &AppHandle, sidecar_port: 
     let mut extra_paths: Vec<String> = Vec::new();
 
     // ~/.agenteam/bin (CLI launchers and registered tools)
-    if let Some(home) = dirs::home_dir() {
-        let cli_bin = home.join(".agenteam").join("bin");
+    if let Some(data_dir) = crate::app_dirs::agenteam_data_dir() {
+        let cli_bin = data_dir.join("bin");
         extra_paths.push(cli_bin.to_string_lossy().into());
     }
 

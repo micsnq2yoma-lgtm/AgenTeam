@@ -229,7 +229,7 @@ fn sanitize_session_filename(session_id: &str) -> Option<String> {
 }
 
 fn default_receipts_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".agenteam").join(RECEIPTS_DIR_NAME))
+    crate::app_dirs::agenteam_data_dir().map(|dir| dir.join(RECEIPTS_DIR_NAME))
 }
 
 fn is_sending_stale(updated_at: &str, now: DateTime<Utc>) -> bool {

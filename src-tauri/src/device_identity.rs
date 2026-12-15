@@ -107,8 +107,9 @@ pub fn local_device_name() -> Option<String> {
 }
 
 fn device_id_path() -> Result<PathBuf, String> {
-    let home_dir = dirs::home_dir().ok_or_else(|| "Failed to get home directory".to_string())?;
-    Ok(home_dir.join(".agenteam").join("device_id"))
+    let data_dir = crate::app_dirs::agenteam_data_dir()
+        .ok_or_else(|| "Failed to get AgenTeam data directory".to_string())?;
+    Ok(data_dir.join("device_id"))
 }
 
 fn normalize_device_name(value: Option<String>) -> Option<String> {

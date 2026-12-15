@@ -128,7 +128,7 @@ fn is_managed_codex_runtime_backed_birth(session: &Value) -> bool {
 /// A Session not yet in `sessions.json` (first turn of a new chat) is judged by
 /// the owner check alone.
 pub(crate) fn session_born_on_desktop(session_id: &str) -> bool {
-    let Some(path) = dirs::home_dir().map(|home| home.join(".agenteam").join("sessions.json"))
+    let Some(path) = crate::app_dirs::agenteam_data_dir().map(|dir| dir.join("sessions.json"))
     else {
         return false;
     };
@@ -172,7 +172,7 @@ pub(crate) fn session_born_on_desktop_from_json(session_id: &str, content: &str)
 /// NOTE: `session_born_on_desktop` remains narrower on purpose for private-data
 /// capability gates (e.g. `management_api::mail`).
 pub(crate) fn session_eligible_for_network_resume(session_id: &str) -> bool {
-    let Some(path) = dirs::home_dir().map(|home| home.join(".agenteam").join("sessions.json"))
+    let Some(path) = crate::app_dirs::agenteam_data_dir().map(|dir| dir.join("sessions.json"))
     else {
         return false;
     };

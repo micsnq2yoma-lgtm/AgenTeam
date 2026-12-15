@@ -433,6 +433,7 @@ fn start_tab_sidecar_admitted<R: Runtime>(
         );
     }
     cmd.env("AGENTEAM_SIDECAR_ID", tab_id);
+    apply_qa_sandbox_sidecar_env(&mut cmd);
     cmd.env(
         "AGENTEAM_SIDECAR_GENERATION",
         sidecar_generation.to_string(),

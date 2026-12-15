@@ -711,8 +711,10 @@ pub async fn cmd_browser_create(
     let app_new_win = app.clone();
     let label_new_win = label.clone();
 
-    let builder = WebviewBuilder::new(&label, tauri::WebviewUrl::External(parsed_url.clone()))
-        .scroll_bar_style(crate::webview_policy::scroll_bar_style())
+    let builder = crate::webview_policy::apply_qa_sandbox_webview_builder(
+        WebviewBuilder::new(&label, tauri::WebviewUrl::External(parsed_url.clone()))
+            .scroll_bar_style(crate::webview_policy::scroll_bar_style()),
+    )
         .user_agent(BROWSER_USER_AGENT)
         .initialization_script(BROWSER_INIT_SCRIPT)
         .on_navigation(move |nav_url| {

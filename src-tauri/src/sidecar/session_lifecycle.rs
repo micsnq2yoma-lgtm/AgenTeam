@@ -1523,6 +1523,7 @@ fn create_new_session_sidecar<'a, R: Runtime>(
         activity_binding.token.to_string(),
     );
     cmd.env("AGENTEAM_SIDECAR_ID", session_id);
+    apply_qa_sandbox_sidecar_env(&mut cmd);
     cmd.env(
         "AGENTEAM_SIDECAR_GENERATION",
         sidecar_generation.to_string(),

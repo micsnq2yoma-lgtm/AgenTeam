@@ -4,6 +4,15 @@
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
+    // ISS-022 Q-01: Freeze `--qa-sandbox` at the very earliest entry point
+    // before CLI dispatch, stderr redirection, or Tauri builder init.
+    // Fail-closed: invalid sandbox arguments abort immediately without ever
+    // touching the real `~/.agenteam` directory.
+    if let Err(error) = app_lib::init_qa_sandbox_from_args(&args) {
+        eprintln!("[qa-sandbox] fatal: {error}");
+        std::process::exit(2);
+    }
+
     // CLI mode: the canonical HOME launcher supplies a private marker; known
     // app-binary subcommands/flags remain backwards-compatible.
     // This avoids starting the GUI, running cleanup_stale_sidecars (which kills

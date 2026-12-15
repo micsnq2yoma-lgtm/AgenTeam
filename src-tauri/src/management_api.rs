@@ -3691,9 +3691,9 @@ async fn list_im_channels_handler() -> Json<serde_json::Value> {
     let mut snapshots: Vec<ChannelSnapshot> = Vec::new();
 
     // Metadata reads must not run the startup reader's persistent migrations.
-    let configured = dirs::home_dir()
-        .and_then(|home| {
-            im::config_store::read_channel_discovery_configs(&home.join(".agenteam/config.json"))
+    let configured = crate::app_dirs::agenteam_data_dir()
+        .and_then(|dir| {
+            im::config_store::read_channel_discovery_configs(&dir.join("config.json"))
                 .ok()
         })
         .unwrap_or_default();

@@ -665,8 +665,8 @@ fn rebuild_state(entities: &BTreeMap<String, Value>) -> Result<Value, String> {
 }
 
 fn identity_root() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or_else(|| "Cannot determine user home".to_string())?;
-    let root = home.join(".agenteam");
+    let root = crate::app_dirs::agenteam_data_dir()
+        .ok_or_else(|| "Cannot determine AgenTeam data directory".to_string())?;
     fs::create_dir_all(&root)
         .map_err(|_| "Cannot create Browser Identity Store root".to_string())?;
     let metadata = fs::symlink_metadata(&root)
@@ -674,12 +674,16 @@ fn identity_root() -> Result<PathBuf, String> {
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err("Browser Identity Store root is not a trusted directory".to_string());
     }
-    let canonical_home =
-        fs::canonicalize(home).map_err(|_| "Cannot resolve user home".to_string())?;
     let canonical_root = fs::canonicalize(&root)
         .map_err(|_| "Cannot resolve Browser Identity Store root".to_string())?;
-    if !canonical_root.starts_with(canonical_home) {
-        return Err("Browser Identity Store root escapes the user home".to_string());
+    if !crate::qa_sandbox::is_qa_sandbox() {
+        let home = crate::app_dirs::user_home_dir()
+            .ok_or_else(|| "Cannot determine user home".to_string())?;
+        let canonical_home =
+            fs::canonicalize(home).map_err(|_| "Cannot resolve user home".to_string())?;
+        if !canonical_root.starts_with(canonical_home) {
+            return Err("Browser Identity Store root escapes the user home".to_string());
+        }
     }
     Ok(root)
 }

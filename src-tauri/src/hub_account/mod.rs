@@ -43,6 +43,13 @@ static SKILLS: OnceLock<Arc<HubSkills>> = OnceLock::new();
 /// The Hub this build talks to. An invalid override falls back to the official
 /// Hub rather than leaving the account unusable.
 fn resolve_hub_url() -> String {
+    // ISS-022 Q-06: Only in `--qa-sandbox` mode with an explicit loopback
+    // `--qa-mock-hub-url` override do we redirect Hub traffic to a local mock.
+    // Production release builds stay strictly locked to the compile-time URL.
+    if let Some(qa_mock) = crate::qa_sandbox::mock_hub_url() {
+        crate::ulog_info!("[hub-account] using QA sandbox loopback Hub {}", qa_mock);
+        return qa_mock.to_string();
+    }
     let compiled = option_env!("AGENTEAM_HUB_BASE_URL").map(str::to_string);
     let runtime = if cfg!(debug_assertions) {
         std::env::var(HUB_URL_ENV).ok()
@@ -89,7 +96,7 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
         }
         // A fresh login installs required team Skills right away and pulls the
         // organization model catalogue (throttled: profile refreshes reuse it).
-        if signed_in {
+        if signed_in && !crate::qa_sandbox::is_qa_sandbox() {
             tauri::async_runtime::spawn(sync_required_skills());
             llm::spawn_sync();
         }
@@ -255,10 +262,12 @@ pub async fn cmd_hub_avatar() -> Result<Option<String>, HubAccountError> {
 #[tauri::command]
 pub async fn cmd_hub_join_team(code: String) -> Result<HubAccountStatus, HubAccountError> {
     let status = ready().await?.join_team(&code).await?;
-    tauri::async_runtime::spawn(sync_required_skills());
-    // Joining may unlock an organization model catalogue; refresh immediately.
-    if let Err(error) = llm::sync(true).await {
-        crate::ulog_info!("[hub-llm] join sync failed code={}", error.code);
+    if !crate::qa_sandbox::is_qa_sandbox() {
+        tauri::async_runtime::spawn(sync_required_skills());
+        // Joining may unlock an organization model catalogue; refresh immediately.
+        if let Err(error) = llm::sync(true).await {
+            crate::ulog_info!("[hub-llm] join sync failed code={}", error.code);
+        }
     }
     Ok(status)
 }
@@ -267,10 +276,12 @@ pub async fn cmd_hub_join_team(code: String) -> Result<HubAccountStatus, HubAcco
 #[tauri::command]
 pub async fn cmd_hub_leave_team(team_id: String) -> Result<HubAccountStatus, HubAccountError> {
     let status = ready().await?.leave_team(&team_id).await?;
-    tauri::async_runtime::spawn(sync_required_skills());
-    // Leaving revokes the organization's models; drop the projection now.
-    if let Err(error) = llm::sync(true).await {
-        crate::ulog_info!("[hub-llm] leave sync failed code={}", error.code);
+    if !crate::qa_sandbox::is_qa_sandbox() {
+        tauri::async_runtime::spawn(sync_required_skills());
+        // Leaving revokes the organization's models; drop the projection now.
+        if let Err(error) = llm::sync(true).await {
+            crate::ulog_info!("[hub-llm] leave sync failed code={}", error.code);
+        }
     }
     Ok(status)
 }
@@ -331,6 +342,9 @@ async fn skills_ready() -> Result<Arc<HubSkills>, HubAccountError> {
 
 /// Install / update required team Skills if signed in; silent otherwise.
 async fn sync_required_skills() {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return;
+    }
     let Ok(account) = ready().await else { return };
     if account.status().await.state != AccountState::SignedIn {
         return;
@@ -348,12 +362,18 @@ async fn sync_required_skills() {
 /// Periodic organization model catalogue refresh (today's quota percentages
 /// live in the catalogue, so it follows a short cadence).
 pub fn start_background_llm_catalog_sync() {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return;
+    }
     llm::start_background_sync();
 }
 
 /// Periodic catalog check while the app runs (first run shortly after start,
 /// so startup never waits on the network or the keychain).
 pub fn start_background_skill_sync() {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return;
+    }
     tauri::async_runtime::spawn(async {
         tokio::time::sleep(Duration::from_secs(30)).await;
         loop {

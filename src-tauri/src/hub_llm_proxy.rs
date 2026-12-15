@@ -377,7 +377,7 @@ async fn upstream_response(upstream: reqwest::Response) -> Response {
     let status = upstream.status();
     // A quota rejection means the settings card's percentage is stale; refresh
     // the catalogue in the background (Rust throttles this).
-    if status == StatusCode::TOO_MANY_REQUESTS {
+    if status == StatusCode::TOO_MANY_REQUESTS && !crate::qa_sandbox::is_qa_sandbox() {
         crate::hub_account::llm::spawn_sync();
     }
     let forwarded: Vec<(axum::http::HeaderName, HeaderValue)> = upstream

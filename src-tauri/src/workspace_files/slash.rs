@@ -92,8 +92,8 @@ pub async fn cmd_list_slash_commands(workspace: String) -> Result<SlashCommandsR
     };
     let workspace_exists = workspace_root.is_dir();
 
-    let home_dir = dirs::home_dir().ok_or_else(|| "home dir unavailable".to_string())?;
-    let agenteam_root = home_dir.join(".agenteam");
+    let agenteam_root = crate::app_dirs::agenteam_data_dir()
+        .ok_or_else(|| "AgenTeam data dir unavailable".to_string())?;
 
     let disabled = disabled_skill_names_for_slash(&agenteam_root);
 
