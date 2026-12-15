@@ -2804,6 +2804,9 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   bottom: calc(100% + 16px);
   left: 0;
   width: min(430px, 100%);
+  max-height: max(0px, min(45vh, calc(100vh - var(--meeting-composer-height, 144px) - 24px)));
+  display: flex;
+  flex-direction: column;
   background-color: var(--paper-elevated);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
@@ -2818,7 +2821,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   left: 0;
   z-index: 40;
   min-width: 245px;
-  max-height: 260px;
+  max-height: max(0px, min(260px, 45vh, calc(100vh - var(--meeting-composer-height, 144px) - 24px)));
   overflow-y: auto;
   background-color: var(--paper-elevated);
   border: 1px solid var(--line-strong);
@@ -2879,7 +2882,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 30;
+  z-index: 25;
   width: 300px;
   max-width: 100%;
   border-left: 1px solid var(--line);

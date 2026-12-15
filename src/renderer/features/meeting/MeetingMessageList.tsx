@@ -53,8 +53,19 @@ export interface MeetingMessageListProps {
   eunuchThinking?: boolean;
   /** Dispatched ministers/members currently thinking in this meeting round. */
   thinkingSpeakers?: readonly MeetingThinkingSpeaker[];
+  /** Measured height of the floating MeetingComposer overlay; converted to bottom scroll clearance. */
+  bottomPaddingPx?: number | null;
   onOpenSession?: (sessionId: string) => void;
   onQuoteMessage?: (quote: MeetingQuoteTarget) => void;
+}
+
+export const MEETING_MESSAGE_MIN_BOTTOM_PADDING_PX = 144;
+
+export function resolveMeetingMessageBottomPaddingPx(composerHeight?: number | null): number {
+  const measured = typeof composerHeight === 'number' && Number.isFinite(composerHeight) && composerHeight > 0
+    ? composerHeight
+    : MEETING_MESSAGE_MIN_BOTTOM_PADDING_PX;
+  return Math.max(MEETING_MESSAGE_MIN_BOTTOM_PADDING_PX, Math.ceil(measured));
 }
 
 export function formatMeetingTimestamp(iso: string): string {
@@ -204,10 +215,13 @@ export const MeetingMessageList = memo(function MeetingMessageList({
   runningSessionIds,
   eunuchThinking = false,
   thinkingSpeakers = [],
+  bottomPaddingPx = null,
   onOpenSession,
   onQuoteMessage,
 }: MeetingMessageListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const bottomPadding = resolveMeetingMessageBottomPaddingPx(bottomPaddingPx);
 
   const visibleMessages = messages.filter((msg) => {
     if (msg.role === 'user') {
@@ -237,8 +251,26 @@ export const MeetingMessageList = memo(function MeetingMessageList({
     const el = scrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
+      stickToBottomRef.current = true;
     }
   }, [visibleMessages.length, activeThinkingList.length, lastMessageLength]);
+
+  // Keep the last message fully visible when the floating composer grows
+  // (multiline input, mention chips, quote bar), but never yank a user who
+  // deliberately scrolled up to read history.
+  useEffect(() => {
+    if (!stickToBottomRef.current) return;
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [bottomPadding]);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+  }, []);
 
   if (visibleMessages.length === 0 && activeThinkingList.length === 0) {
     return (
@@ -257,7 +289,10 @@ export const MeetingMessageList = memo(function MeetingMessageList({
   return (
     <div
       ref={scrollRef}
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-36 pt-5"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-5"
+      style={{ paddingBottom: `${bottomPadding}px` }}
+      onScroll={handleScroll}
+      data-bottom-padding={bottomPadding}
       data-testid="meeting-message-list"
     >
       <div

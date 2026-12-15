@@ -52,6 +52,8 @@ export interface MeetingComposerProps {
   onSelectModel?: (option: MeetingModelOption) => void;
   quotedMessage?: MeetingQuoteTarget | null;
   onClearQuote?: () => void;
+  /** Receives the rendered floating composer height so the message list can reserve scroll clearance. */
+  onHeightChange?: (height: number) => void;
   onSend: (payload: {
     clientRequestId: string;
     text: string;
@@ -120,6 +122,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       onSelectModel,
       quotedMessage = null,
       onClearQuote,
+      onHeightChange,
       onSend,
     },
     ref,
@@ -160,6 +163,26 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
         draftCache.delete(draftKey);
       }
     }, [draftKey, selectedMentions, text]);
+
+    // Measure the actual floating composer height (multiline input, chips, quote bar)
+    // so the message list can reserve exactly enough bottom scroll clearance.
+    useEffect(() => {
+      const root = wrapperRef.current;
+      if (!root || !onHeightChange || typeof ResizeObserver === 'undefined') return;
+      const emitHeight = () => {
+        const height = root.getBoundingClientRect().height;
+        if (!Number.isFinite(height) || height <= 0) return;
+        const rounded = Math.ceil(height);
+        // Popovers size themselves against the measured composer so a short
+        // window or multiline input never pushes their top above the viewport.
+        root.style.setProperty('--meeting-composer-height', `${rounded}px`);
+        onHeightChange(rounded);
+      };
+      emitHeight();
+      const observer = new ResizeObserver(emitHeight);
+      observer.observe(root);
+      return () => observer.disconnect();
+    }, [onHeightChange]);
 
     // Close popovers on outside click
     useEffect(() => {
@@ -504,7 +527,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     return (
       <div
         ref={wrapperRef}
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center px-4 pb-4"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center px-4 pb-4"
         data-testid="meeting-composer-overlay"
       >
         <div
@@ -547,9 +570,9 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
                 data-testid="meeting-picker-search"
               />
             </div>
-            <div className="grid h-56 grid-cols-[152px_1fr]">
+            <div className="grid h-56 min-h-0 shrink grid-cols-[152px_1fr]">
               <div
-                className="overflow-y-auto border-r border-[var(--line)] bg-[var(--paper-inset)]/40 p-1.5"
+                className="min-h-0 overflow-y-auto border-r border-[var(--line)] bg-[var(--paper-inset)]/40 p-1.5"
                 data-testid="meeting-picker-teams-col"
               >
                 {visibleTeams.map((team) => {
@@ -595,7 +618,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
               </div>
 
               <div
-                className="overflow-y-auto p-1.5"
+                className="min-h-0 overflow-y-auto p-1.5"
                 data-testid="meeting-picker-members-col"
               >
                 <div className="px-1.5 pb-1.5 pt-1 text-xs font-semibold text-[var(--ink-muted)]">

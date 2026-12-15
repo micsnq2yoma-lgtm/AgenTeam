@@ -670,8 +670,10 @@ describe('MeetingView', () => {
     expect(screen.getByTestId('meeting-split')).toHaveClass('meeting-split', 'relative');
 
     const scrollOuter = screen.getByTestId('meeting-message-list');
-    expect(scrollOuter).toHaveClass('overflow-y-auto', 'px-4', 'pt-5', 'pb-36');
-    expect(scrollOuter).not.toHaveClass('max-w-3xl', 'px-6');
+    expect(scrollOuter).toHaveClass('overflow-y-auto', 'px-4', 'pt-5');
+    expect(scrollOuter).not.toHaveClass('pb-36', 'max-w-3xl', 'px-6');
+    expect(scrollOuter).toHaveStyle({ paddingBottom: '144px' });
+    expect(scrollOuter).toHaveAttribute('data-bottom-padding', '144');
 
     const msgInner = screen.getByTestId('meeting-message-list-inner');
     expect(msgInner).toHaveClass('mx-auto', 'w-full', 'max-w-3xl', 'px-3');
@@ -682,7 +684,7 @@ describe('MeetingView', () => {
       'absolute',
       'inset-x-0',
       'bottom-0',
-      'z-20',
+      'z-30',
       'px-4',
       'pb-4',
     );
@@ -699,5 +701,189 @@ describe('MeetingView', () => {
     expect(screen.queryByText(/未指定成员/)).toBeNull();
     expect(screen.queryByText(/本次发送给/)).toBeNull();
     expect(screen.getByTestId('eunuch-model-button')).toBeTruthy();
+  });
+
+  it('measures MeetingComposer with ResizeObserver and dynamically updates message-list bottom padding with a 144px floor', () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    let resizeCallback: ResizeObserverCallback | null = null;
+    const observed: Element[] = [];
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallback = callback;
+      }
+      observe(target: Element) {
+        observed.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver as unknown as typeof ResizeObserver);
+
+    try {
+      render(
+        <MeetingView
+          messages={[
+            {
+              id: 'm1',
+              role: 'user',
+              content: '最后一条消息必须完整可见',
+              timestamp: '2026-12-15T05:00:00.000Z',
+            },
+          ]}
+          employees={EMPLOYEES}
+          teams={TEAMS}
+          onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+        />,
+      );
+
+      const overlay = screen.getByTestId('meeting-composer-overlay');
+      const scrollOuter = screen.getByTestId('meeting-message-list');
+      expect(observed).toContain(overlay);
+      let measuredHeight = 112;
+      expect(resizeCallback).toBeTypeOf('function');
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '144px' });
+
+      const rectSpy = vi.spyOn(overlay, 'getBoundingClientRect');
+      rectSpy.mockImplementation(() => ({ height: measuredHeight } as DOMRect));
+
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      // Heights below the floor keep the 144px minimum clearance.
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '144px' });
+      expect(scrollOuter).toHaveAttribute('data-bottom-padding', '144');
+
+      measuredHeight = 236.2;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '237px' });
+      expect(scrollOuter).toHaveAttribute('data-bottom-padding', '237');
+
+      measuredHeight = 168;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '168px' });
+    } finally {
+      vi.stubGlobal('ResizeObserver', originalResizeObserver);
+    }
+  });
+
+  it('keeps the last message pinned to the bottom as composer height grows only while stuck to bottom', () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    let resizeCallback: ResizeObserverCallback | null = null;
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallback = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver as unknown as typeof ResizeObserver);
+
+    try {
+      render(
+        <MeetingView
+          messages={[
+            {
+              id: 'm1',
+              role: 'user',
+              content: '历史消息',
+              timestamp: '2026-12-15T05:00:00.000Z',
+            },
+          ]}
+          employees={EMPLOYEES}
+          teams={TEAMS}
+          onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+        />,
+      );
+
+      const overlay = screen.getByTestId('meeting-composer-overlay');
+      const scrollOuter = screen.getByTestId('meeting-message-list');
+      let scrollHeight = 900;
+      Object.defineProperty(scrollOuter, 'scrollHeight', {
+        configurable: true,
+        get: () => scrollHeight,
+      });
+      Object.defineProperty(scrollOuter, 'clientHeight', {
+        configurable: true,
+        value: 400,
+      });
+
+      let measuredHeight = 240;
+      const rectSpy = vi.spyOn(overlay, 'getBoundingClientRect');
+      rectSpy.mockImplementation(() => ({ height: measuredHeight } as DOMRect));
+      scrollHeight = 980;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      // Still at bottom: growing composer padding keeps the tail fully visible.
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '240px' });
+      expect(scrollOuter.scrollTop).toBe(980);
+
+      // User scrolls up to read history; a later composer resize must not yank them back.
+      scrollOuter.scrollTop = 120;
+      fireEvent.scroll(scrollOuter);
+      measuredHeight = 300;
+      scrollHeight = 1100;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '300px' });
+      expect(scrollOuter.scrollTop).toBe(120);
+    } finally {
+      vi.stubGlobal('ResizeObserver', originalResizeObserver);
+    }
+  });
+
+  it('keeps composer and popovers above the roster drawer and allows selecting a member then sending without blocking input', async () => {
+    const onSendRequest = vi.fn(
+      async (_req: { clientRequestId: string; text: string }) => ({ ok: true, dispatches: [], assistantTriggered: false }),
+    );
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        modelOptions={MODEL_OPTIONS}
+        onSendRequest={onSendRequest}
+      />,
+    );
+
+    const overlay = screen.getByTestId('meeting-composer-overlay');
+    expect(overlay).toHaveClass('z-30');
+    expect(overlay).not.toHaveClass('z-20');
+
+    fireEvent.click(screen.getByTestId('meeting-toggle-roster'));
+    const roster = screen.getByTestId('meeting-roster-panel');
+    expect(within(roster).getByTestId('meeting-roster-close')).toBeTruthy();
+
+    // Pick a member from the still-open drawer: focus returns to the input and typing/sending works.
+    fireEvent.click(within(roster).getByTestId('meeting-roster-row-e1'));
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    expect(input.value).toBe('@研发负责人 ');
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: '@研发负责人 请汇报' } });
+
+    // Both popovers stay inside the elevated composer stacking context above the drawer.
+    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    const picker = screen.getByTestId('meeting-mention-picker');
+    expect(picker.closest('[data-testid="meeting-composer-overlay"]')).not.toBeNull();
+    expect(picker).toHaveClass('meeting-at-picker');
+
+    fireEvent.click(screen.getByTestId('eunuch-model-button'));
+    const modelMenu = screen.getByTestId('eunuch-model-menu');
+    expect(modelMenu.closest('[data-testid="meeting-composer-overlay"]')).not.toBeNull();
+    expect(modelMenu).toHaveClass('meeting-model-menu');
+    expect(screen.queryByTestId('meeting-mention-picker')).toBeNull();
+
+    // Sending while the drawer is open still reaches the meeting send pipeline.
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+    await waitFor(() => {
+      expect(onSendRequest).toHaveBeenCalledTimes(1);
+    });
+    expect(onSendRequest.mock.calls[0]![0].text).toContain('@研发负责人 请汇报');
   });
 });

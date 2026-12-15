@@ -13,6 +13,7 @@ import { CourtMeetingStage } from './CourtMeetingStage';
 import { MeetingComposer, type MeetingComposerHandle } from './MeetingComposer';
 import {
   MeetingMessageList,
+  resolveMeetingMessageBottomPaddingPx,
   type MeetingQuoteTarget,
   type MeetingThinkingSpeaker,
   type MeetingTimelineMessage,
@@ -95,7 +96,12 @@ export function MeetingView({
   const [eunuchBoostTick, setEunuchBoostTick] = useState(0);
   const [optimisticMessages, setOptimisticMessages] = useState<OptimisticMeetingMessage[]>([]);
   const [quotedMessage, setQuotedMessage] = useState<MeetingQuoteTarget | null>(null);
+  const [composerHeight, setComposerHeight] = useState<number | null>(null);
   const composerRef = useRef<MeetingComposerHandle | null>(null);
+  const handleComposerHeightChange = useCallback((height: number) => {
+    const next = Math.ceil(height);
+    setComposerHeight((prev) => (prev === next ? prev : next));
+  }, []);
 
   // Drop optimistic bubbles once the canonical backend message arrives (dedupe by clientRequestId / messageId).
   useEffect(() => {
@@ -355,6 +361,7 @@ export function MeetingView({
             runningSessionIds={runningSessionIds}
             eunuchThinking={eunuchThinking}
             thinkingSpeakers={thinkingSpeakers}
+            bottomPaddingPx={resolveMeetingMessageBottomPaddingPx(composerHeight)}
             onOpenSession={onOpenSession}
             onQuoteMessage={handleQuoteMessage}
           />
@@ -371,6 +378,7 @@ export function MeetingView({
             onSelectModel={onSelectModel ? handleModelSelect : undefined}
             quotedMessage={quotedMessage}
             onClearQuote={handleClearQuote}
+            onHeightChange={handleComposerHeightChange}
             onSend={handleSend}
           />
         </div>
