@@ -257,6 +257,7 @@ describe('SidebarBrandElectric', () => {
     expect(container.querySelector('[data-electric-logo="true"]')).toBeInTheDocument();
     expect(container.querySelector('[data-electric-arc="nt"]')).toBeInTheDocument();
     expect(container.querySelector('[data-electric-arc="te"]')).toBeInTheDocument();
+    expect(container.querySelector('.agenteam-wordmark-tail')).toHaveTextContent('M');
     expect(rafSpy).not.toHaveBeenCalled();
   });
 

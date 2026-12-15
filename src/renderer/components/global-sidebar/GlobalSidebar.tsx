@@ -1585,7 +1585,7 @@ export default memo(function GlobalSidebar({
           />
 
           <div
-            className="custom-titlebar global-sidebar-brand-row relative flex h-12 shrink-0 items-center"
+            className="custom-titlebar global-sidebar-brand-row relative flex h-14 shrink-0 items-center"
             data-global-sidebar-brand-row
             data-tauri-drag-region
           >
@@ -1659,11 +1659,11 @@ export default memo(function GlobalSidebar({
         {/* Always shown when expanded; history search needs the desktop backend,
             so the browser preview shows it disabled instead of hiding it. */}
         <nav
-          className={`shrink-0 ${expanded ? 'px-3 pb-1 pt-2' : 'global-sidebar-rail-stack pb-1 pt-0'}`}
+          className={`shrink-0 ${expanded ? 'px-3 pb-0 pt-0' : 'global-sidebar-rail-stack pb-1 pt-0'}`}
           data-global-sidebar-primary-nav
         >
           {expanded ? (
-            <div className="global-sidebar-nav-tray flex flex-col gap-1.5" data-global-sidebar-nav-tray>
+            <div className="global-sidebar-nav-tray flex flex-col gap-2" data-global-sidebar-nav-tray>
               <div className="global-sidebar-mode-switch-wrap">
                 <button
                   type="button"
@@ -1810,7 +1810,7 @@ export default memo(function GlobalSidebar({
           )}
         </nav>
 
-        {expanded && <div className="mx-3 mb-3 mt-4 h-px shrink-0 bg-[var(--line)]" aria-hidden="true" data-global-sidebar-divider />}
+        {expanded && <div className="mx-3 mb-3 mt-2 h-px shrink-0 bg-[var(--line)]" aria-hidden="true" data-global-sidebar-divider />}
         <div className="relative min-h-0 flex-1" data-global-sidebar-workspace-shell>
           {expandedWorkspaceMounted && (
             <div

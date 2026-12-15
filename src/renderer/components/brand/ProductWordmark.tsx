@@ -10,7 +10,7 @@ export function ProductWordmark({ name = productName, showMark = true }: {
   return (
     <span className="agenteam-wordmark" role="img" aria-label={name}>
       {showMark && <img src={mark} alt="" className="agenteam-wordmark-icon" />}
-      <span aria-hidden="true">AGEN<span className="agenteam-wordmark-accent">T</span>EAM</span>
+      <span aria-hidden="true">AGEN<span className="agenteam-wordmark-accent">T</span>EA<span className="agenteam-wordmark-tail">M</span></span>
     </span>
   );
 }

@@ -1532,11 +1532,16 @@ describe('GlobalSidebar rail flyout', () => {
     expect(search).toHaveAttribute('inert');
     expect(screen.getByRole('button', { name: '设置' })).toBe(settings);
     expect(navigation.querySelector('[data-global-sidebar-brand-row]')).toBe(brandRow);
+    expect(brandRow).toHaveClass('h-14');
     expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).not.toHaveClass('global-sidebar-rail-stack');
+    expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).toHaveClass('px-3', 'pb-0', 'pt-0');
+    expect(navigation.querySelector('[data-global-sidebar-nav-tray]')).toHaveClass('gap-2');
+    expect(navigation.querySelector('[data-global-sidebar-divider]')).toHaveClass('mt-2');
     expect(navigation.querySelector('[data-global-sidebar-workspace-rail]')).not.toBeInTheDocument();
     expect(navigation.querySelector('[data-global-sidebar-workspace-region]')).not.toHaveClass('border-t', 'border-[var(--line-subtle)]');
     expect(navigation.querySelector('[data-global-sidebar-footer-actions]')).not.toHaveClass('global-sidebar-rail-stack');
     expect(within(brandName as HTMLElement).getByRole('img', { name: 'AgenTeam' })).toBeInTheDocument();
+    expect(brandName?.querySelector('.agenteam-wordmark-tail')).toHaveTextContent('M');
     expect(brandName).toHaveClass('theme-product-wordmark', 'text-sm', 'font-medium');
     expect(brandName).not.toHaveClass('font-semibold', 'tracking-wide', 'theme-launcher-hero-title');
     expect(brandName).toHaveAttribute('aria-hidden', 'false');

@@ -252,7 +252,7 @@ html[data-font-size='xl'] {
   --global-sidebar-rail-width: 64px;
   --global-sidebar-toggle-left: 84px;
   --global-sidebar-tabbar-toggle-inset: 60px;
-  --global-sidebar-brand-icon-size: 36px;
+  --global-sidebar-brand-icon-size: 40px;
   --global-sidebar-brand-icon-left: 22px;
   --global-sidebar-rail-button-left: 12px;
   --global-sidebar-action-inset: 16px;
@@ -473,7 +473,7 @@ html[data-color-scheme='dark'] {
 
 .global-sidebar-brand {
   position: absolute;
-  top: var(--space-1);
+  top: var(--space-2);
   left: var(--global-sidebar-rail-button-left);
   right: var(--global-sidebar-rail-button-left);
   column-gap: var(--space-2-5, 0.625rem);
@@ -502,8 +502,8 @@ html[data-color-scheme='dark'] {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   transform: translate(-50%, -50%);
 }
 
@@ -513,7 +513,7 @@ html[data-color-scheme='dark'] {
   min-width: 0;
   align-items: center;
   justify-content: flex-start;
-  font-size: 1.375rem;
+  font-size: clamp(24px, calc(31.18px - (256px - var(--global-sidebar-expanded-width)) * 0.175), 31.18px);
   line-height: 1;
 }
 
@@ -533,6 +533,10 @@ html[data-color-scheme='dark'] .global-sidebar-brand [data-global-sidebar-brand-
 
 .global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark-accent {
   color: var(--accent);
+}
+
+.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark-tail {
+  letter-spacing: 0;
 }
 
 .global-sidebar-brand-electric-wordmark {
@@ -582,7 +586,7 @@ html[data-color-scheme='dark'] .global-sidebar-brand [data-global-sidebar-brand-
 /* Search keeps its rail control mounted across mode switches. */
 .global-sidebar-search-slot {
   position: absolute;
-  top: var(--space-1);
+  top: var(--space-3);
   left: calc((var(--global-sidebar-rail-width) - var(--global-sidebar-action-size)) / 2);
   width: var(--global-sidebar-action-size);
   transform: translateX(calc(
