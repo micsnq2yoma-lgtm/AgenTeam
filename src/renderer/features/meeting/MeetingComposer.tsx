@@ -504,10 +504,19 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     return (
       <div
         ref={wrapperRef}
-        className="shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-6 pb-3.5 pt-2.5"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center px-4 pb-4"
+        data-testid="meeting-composer-overlay"
       >
         <div
-          className="relative mx-auto w-full max-w-3xl"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-32"
+          style={{
+            background: 'linear-gradient(to bottom, var(--paper-elevated-a0), var(--paper-elevated) 60%)',
+          }}
+          aria-hidden="true"
+          data-testid="meeting-composer-fade"
+        />
+        <div
+          className="pointer-events-auto relative w-full max-w-3xl"
           data-testid="meeting-composer-inner"
         >
         {/* Two-column Model-Selector-Style @ Member Popover */}
@@ -656,100 +665,33 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
           </div>
         )}
 
-        {/* ABOVE textarea: Eunuch Model Selector (default Global) + Synced Send-To Chips */}
-        <div className="mb-2 flex flex-wrap items-center gap-2">
-          <div className="relative inline-flex items-center">
-            <button
-              type="button"
-              onClick={() => {
-                setModelMenuOpen((prev) => !prev);
-                setPickerOpen(false);
-              }}
-              aria-expanded={modelMenuOpen}
-              aria-haspopup="listbox"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)]"
-              data-testid="eunuch-model-button"
-            >
-              <span>公公模型</span>
-              {currentModel.isGlobal && (
+        {selectedMentions.length > 0 && (
+          <div
+            className="mb-2 flex flex-wrap items-center gap-1.5 px-1"
+            data-testid="meeting-selected-mentions"
+          >
+            {selectedMentions.map((mention) => {
+              const key = mentionTargetKey(mention);
+              const label = mentionTargetToken(mention);
+              return (
                 <span
-                  className="rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
-                  data-testid="eunuch-model-global-badge"
+                  key={key}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
                 >
-                  全局默认
-                </span>
-              )}
-              <span className="max-w-[160px] truncate">{currentModel.label}</span>
-              <ChevronDownIcon className="h-3 w-3 opacity-60" />
-            </button>
-
-            {modelMenuOpen && (
-              <div
-                role="listbox"
-                aria-label="公公模型选择"
-                className="meeting-model-menu"
-                data-testid="eunuch-model-menu"
-              >
-                {resolvedModelOptions.map((opt) => {
-                  const selected = opt.id === currentModel.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onClick={() => {
-                        setModelMenuOpen(false);
-                        onSelectModel?.(opt);
-                      }}
-                      className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                        selected
-                          ? 'bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
-                          : 'text-[var(--ink)] hover:bg-[var(--paper-inset)]'
-                      }`}
-                      data-testid={`eunuch-model-option-${opt.id}`}
-                    >
-                      <span className="truncate">{opt.label}</span>
-                      <span className="shrink-0 text-xs font-normal text-[var(--ink-muted)]">{opt.sub}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="h-4 w-px bg-[var(--line-strong)]" aria-hidden="true" />
-
-          <span className="text-xs text-[var(--ink-muted)]">本次发送给:</span>
-          <div className="flex flex-wrap items-center gap-1.5" data-testid="meeting-selected-mentions">
-            {selectedMentions.length > 0 ? (
-              selectedMentions.map((mention) => {
-                const key = mentionTargetKey(mention);
-                const label = mentionTargetToken(mention);
-                return (
-                  <span
-                    key={key}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
+                  <span>{label}</span>
+                  <button
+                    type="button"
+                    aria-label={`移除 ${label}`}
+                    onClick={() => removeMention(key)}
+                    className="opacity-75 hover:opacity-100"
                   >
-                    <span>{label}</span>
-                    <button
-                      type="button"
-                      aria-label={`移除 ${label}`}
-                      onClick={() => removeMention(key)}
-                      className="opacity-75 hover:opacity-100"
-                    >
-                      <CloseIcon className="h-3 w-3" />
-                    </button>
-                  </span>
-                );
-              })
-            ) : (
-              <span className="text-xs italic text-[var(--ink-muted)]">
-                未指定成员（点击下方按钮、大殿人物或右侧成员 @）
-              </span>
-            )}
+                    <CloseIcon className="h-3 w-3" />
+                  </button>
+                </span>
+              );
+            })}
           </div>
-        </div>
+        )}
 
         {/* Unified Rounded Input Card */}
         <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-3 pb-2 pt-2.5 transition-colors focus-within:border-[var(--accent)]">
@@ -832,6 +774,65 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
               >
                 @ 成员
               </button>
+              <div className="relative inline-flex items-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setModelMenuOpen((prev) => !prev);
+                  setPickerOpen(false);
+                }}
+                aria-expanded={modelMenuOpen}
+                aria-haspopup="listbox"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)]"
+                data-testid="eunuch-model-button"
+              >
+                <span>公公模型</span>
+                {currentModel.isGlobal && (
+                  <span
+                    className="rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
+                    data-testid="eunuch-model-global-badge"
+                  >
+                    全局默认
+                  </span>
+                )}
+                <span className="max-w-[160px] truncate">{currentModel.label}</span>
+                <ChevronDownIcon className="h-3 w-3 opacity-60" />
+              </button>
+
+              {modelMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label="公公模型选择"
+                  className="meeting-model-menu"
+                  data-testid="eunuch-model-menu"
+                >
+                  {resolvedModelOptions.map((opt) => {
+                    const selected = opt.id === currentModel.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => {
+                          setModelMenuOpen(false);
+                          onSelectModel?.(opt);
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          selected
+                            ? 'bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
+                            : 'text-[var(--ink)] hover:bg-[var(--paper-inset)]'
+                        }`}
+                        data-testid={`eunuch-model-option-${opt.id}`}
+                      >
+                        <span className="truncate">{opt.label}</span>
+                        <span className="shrink-0 text-xs font-normal text-[var(--ink-muted)]">{opt.sub}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              </div>
               <button
                 type="button"
                 onClick={clearAllMentions}

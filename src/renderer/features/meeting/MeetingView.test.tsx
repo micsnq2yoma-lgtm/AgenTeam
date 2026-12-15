@@ -151,33 +151,34 @@ describe('MeetingView', () => {
     );
 
     const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
-    const chipsBox = screen.getByTestId('meeting-selected-mentions');
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
 
-    // 1. Add @公公（会议助理） -> chip + text both appear
+    // 1. Add @公公（会议助理） -> compact chips row appears + text both appear
     fireEvent.click(screen.getByTestId('mention-option-assistant'));
     expect(input.value).toBe('@公公（会议助理） ');
+    const chipsBox = screen.getByTestId('meeting-selected-mentions');
     expect(within(chipsBox).getByText('@公公（会议助理）')).toBeTruthy();
 
-    // 2. Clicking chip × removes both chip AND token from textarea
+    // 2. Clicking chip × removes both chip AND token from textarea; empty row unmounts
     fireEvent.click(within(chipsBox).getByRole('button', { name: '移除 @公公（会议助理）' }));
     expect(input.value).toBe('');
-    expect(within(chipsBox).queryByText('@公公（会议助理）')).toBeNull();
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
 
     // 3. Typing legacy @会议助理 syncs chip, and manually deleting text removes chip
     fireEvent.change(input, { target: { value: '@会议助理 总结一下' } });
-    expect(within(chipsBox).getByText('@公公（会议助理）')).toBeTruthy();
+    expect(within(screen.getByTestId('meeting-selected-mentions')).getByText('@公公（会议助理）')).toBeTruthy();
     fireEvent.change(input, { target: { value: '总结一下' } });
-    expect(within(chipsBox).queryByText('@公公（会议助理）')).toBeNull();
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
 
     // 4. Atomic Backspace removes the entire @token + trailing space and syncs chip
     fireEvent.change(input, { target: { value: '' } });
     fireEvent.click(screen.getByTestId('court-plaque-team-1'));
     expect(input.value).toBe('@研发负责人 ');
-    expect(within(chipsBox).getByText('@研发负责人')).toBeTruthy();
+    expect(within(screen.getByTestId('meeting-selected-mentions')).getByText('@研发负责人')).toBeTruthy();
     input.setSelectionRange(input.value.length, input.value.length);
     fireEvent.keyDown(input, { key: 'Backspace' });
     expect(input.value).toBe('');
-    expect(within(chipsBox).queryByText('@研发负责人')).toBeNull();
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
 
     // 5. "清空 @" removes all mentions and tokens
     fireEvent.click(screen.getByTestId('mention-option-all'));
@@ -186,8 +187,7 @@ describe('MeetingView', () => {
     expect(input.value).toContain('@公公（会议助理）');
     fireEvent.click(screen.getByTestId('meeting-clear-mentions'));
     expect(input.value).toBe('');
-    expect(within(chipsBox).queryByText('@所有人')).toBeNull();
-    expect(within(chipsBox).queryByText('@公公（会议助理）')).toBeNull();
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
   });
 
   it('renders court stage plaques dynamically, supports fold/expand toggle, and wires roster search + click-to-mention', () => {
@@ -220,7 +220,9 @@ describe('MeetingView', () => {
     fireEvent.click(foldBtn);
     expect(stage).toHaveAttribute('data-collapsed', 'false');
 
-    // 3. Right roster panel: leaders vs members + team chip + search filter + click to @
+    // 3. Right roster panel defaults to collapsed and opens as an overlay drawer
+    expect(screen.queryByTestId('meeting-roster-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('meeting-toggle-roster'));
     const roster = screen.getByTestId('meeting-roster-panel');
     expect(within(roster).getByTestId('meeting-roster-row-e1')).toHaveAttribute('data-roster-section', 'leader');
     expect(within(roster).getByTestId('meeting-roster-row-e2')).toHaveAttribute('data-roster-section', 'member');
@@ -339,7 +341,9 @@ describe('MeetingView', () => {
     expect(reply.querySelector('h3')).toHaveTextContent('进度汇总');
     expect(reply.querySelector('strong')).toHaveTextContent('核心结论');
 
-    // 3. Roster row without meta omits empty 2nd line even when running, and places 奏报中/思考中 inline on row 1
+    // 3. Roster drawer opens on demand; row without meta omits empty 2nd line even when running, and places 奏报中/思考中 inline on row 1
+    expect(screen.queryByTestId('meeting-roster-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('meeting-toggle-roster'));
     expect(screen.queryByTestId('meeting-roster-meta-plain-no-meta')).toBeNull();
     expect(screen.getByTestId('meeting-roster-row-plain-no-meta')).toHaveClass('is-compact');
     const leaderPrimary = screen.getByTestId('meeting-roster-primary-dup-1');
@@ -658,14 +662,42 @@ describe('MeetingView', () => {
       />,
     );
 
+    const view = screen.getByTestId('meeting-view');
+    expect(view).toHaveClass('bg-[var(--paper-elevated)]');
+    expect(view.querySelector('header')).toHaveClass('bg-[var(--paper-elevated)]');
+    expect(view.querySelector('header svg')).toHaveClass('app-icon-team', 'h-4', 'w-4', 'text-[var(--accent)]');
+    expect(view.querySelector('header svg')).not.toHaveClass('app-icon-message-circle');
+    expect(screen.getByTestId('meeting-split')).toHaveClass('meeting-split', 'relative');
+
     const scrollOuter = screen.getByTestId('meeting-message-list');
-    expect(scrollOuter).toHaveClass('overflow-y-auto');
-    expect(scrollOuter).not.toHaveClass('max-w-3xl');
+    expect(scrollOuter).toHaveClass('overflow-y-auto', 'px-4', 'pt-5', 'pb-36');
+    expect(scrollOuter).not.toHaveClass('max-w-3xl', 'px-6');
 
     const msgInner = screen.getByTestId('meeting-message-list-inner');
-    expect(msgInner).toHaveClass('mx-auto', 'w-full', 'max-w-3xl');
+    expect(msgInner).toHaveClass('mx-auto', 'w-full', 'max-w-3xl', 'px-3');
+
+    const composerOverlay = screen.getByTestId('meeting-composer-overlay');
+    expect(composerOverlay).toHaveClass(
+      'pointer-events-none',
+      'absolute',
+      'inset-x-0',
+      'bottom-0',
+      'z-20',
+      'px-4',
+      'pb-4',
+    );
+    expect(composerOverlay).not.toHaveClass('border-t', 'shrink-0');
+
+    const fade = screen.getByTestId('meeting-composer-fade');
+    expect(fade).toHaveClass('pointer-events-none', 'absolute', 'inset-x-0', 'bottom-0', 'h-32');
+    expect(fade.getAttribute('style') ?? '').toContain('var(--paper-elevated-a0)');
+    expect(fade.getAttribute('style') ?? '').not.toContain('transparent');
 
     const composerInner = screen.getByTestId('meeting-composer-inner');
-    expect(composerInner).toHaveClass('mx-auto', 'w-full', 'max-w-3xl');
+    expect(composerInner).toHaveClass('pointer-events-auto', 'relative', 'w-full', 'max-w-3xl');
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
+    expect(screen.queryByText(/未指定成员/)).toBeNull();
+    expect(screen.queryByText(/本次发送给/)).toBeNull();
+    expect(screen.getByTestId('eunuch-model-button')).toBeTruthy();
   });
 });

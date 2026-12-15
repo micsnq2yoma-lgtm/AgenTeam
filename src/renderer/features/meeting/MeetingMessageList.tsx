@@ -257,11 +257,11 @@ export const MeetingMessageList = memo(function MeetingMessageList({
   return (
     <div
       ref={scrollRef}
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-4 pt-5"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-36 pt-5"
       data-testid="meeting-message-list"
     >
       <div
-        className="mx-auto flex w-full max-w-3xl flex-col gap-3.5"
+        className="mx-auto flex w-full max-w-3xl flex-col gap-3.5 px-3"
         data-testid="meeting-message-list-inner"
       >
       {visibleMessages.map((msg) => {

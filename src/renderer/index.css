@@ -2875,11 +2875,18 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 
 /* Right-side full roster panel (Plan B + Palette 3 + Native Sidebar Status Dots) */
 .meeting-roster-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
   width: 300px;
-  flex-shrink: 0;
+  max-width: 100%;
   border-left: 1px solid var(--line);
-  background-color: var(--paper);
-  background-color: color-mix(in srgb, var(--paper-inset) 38%, var(--paper));
+  background-color: var(--paper-elevated);
+  background-color: color-mix(in srgb, var(--paper-elevated) 96%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: -8px 0 28px rgb(0 0 0 / 0.14);
   display: flex;
   flex-direction: column;
   min-height: 0;
