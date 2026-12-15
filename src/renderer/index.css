@@ -523,6 +523,7 @@ html[data-color-scheme='dark'] {
 
 .global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark {
   gap: 0;
+  font-size: inherit;
   letter-spacing: 0.06em;
   color: var(--ink);
 }
@@ -646,10 +647,6 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 .agenteam-wordmark-accent {
   color: #e3876a;
   -webkit-text-fill-color: currentColor;
-}
-
-.global-sidebar-copy .agenteam-wordmark {
-  font-size: 1.5rem;
 }
 
 /* Sidebar disclosure reaches its final expanded/rail slot in one commit so Chat,
@@ -3257,10 +3254,12 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
    Zero permanent will-change; full prefers-reduced-motion fallback.
    ========================================================================== */
 .global-sidebar-mode-switch-wrap {
+  display: flex;
   perspective: 900px;
 }
 
 .global-sidebar-mode-btn {
+  display: block;
   position: relative;
   height: 2.375rem;
   border: none;
