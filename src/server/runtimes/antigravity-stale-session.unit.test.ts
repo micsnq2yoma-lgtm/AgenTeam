@@ -4,6 +4,10 @@ import {
   classifyAntigravityRpcError,
   isAcpSessionNotFoundError,
 } from './antigravity';
+import {
+  ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE,
+  InlineMediaBudgetExceededError,
+} from './media-budget-guard';
 import { StaleRuntimeSessionError } from './types';
 
 describe('antigravity ACP -32002 / Session not found classification', () => {
@@ -59,5 +63,31 @@ describe('antigravity ACP -32002 / Session not found classification', () => {
     );
     expect(authErr).not.toBeInstanceOf(StaleRuntimeSessionError);
     expect(authErr.message).toContain('登录');
+  });
+
+  it('classifies request inline media budget exceeded in RequestError message or data into InlineMediaBudgetExceededError', () => {
+    const exactDetail =
+      'agent executor error: generating and executing: resolving message[44] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824';
+
+    const fromMessage = classifyAntigravityRpcError(
+      new RequestError(-32603, exactDetail),
+      'session/prompt',
+      'acp-sess-media-1',
+    );
+    expect(fromMessage).toBeInstanceOf(InlineMediaBudgetExceededError);
+    expect((fromMessage as InlineMediaBudgetExceededError).source).toBe('runtime');
+    expect((fromMessage as InlineMediaBudgetExceededError).rawDetail).toContain(
+      '25165824',
+    );
+    expect(fromMessage.message).toBe(ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE);
+
+    const fromData = classifyAntigravityRpcError(
+      new RequestError(-32603, 'Internal error', { detail: exactDetail }),
+      'session/prompt',
+      'acp-sess-media-2',
+    );
+    expect(fromData).toBeInstanceOf(InlineMediaBudgetExceededError);
+    expect((fromData as InlineMediaBudgetExceededError).source).toBe('runtime');
+    expect(fromData.message).toBe(ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE);
   });
 });

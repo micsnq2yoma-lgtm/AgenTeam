@@ -47,4 +47,14 @@ describe('runtime-terminal-guard (ISS-021 P0-3)', () => {
     expect(empty.code).toBe('RESUME_CATALOG_EMPTY');
     expect(empty.modelId).toBe('gemini-4-neon');
   });
+
+  it('intercepts streamed Antigravity inline media budget executor failure as inline_media_budget', () => {
+    const res = detectAdapterExecutorFailure({
+      text: 'agent executor error: generating and executing: resolving message[44] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824',
+      toolCount: 0,
+    });
+    expect(res).not.toBeNull();
+    expect(res?.kind).toBe('inline_media_budget');
+    expect(res?.reason).toContain('request inline media budget exceeded');
+  });
 });

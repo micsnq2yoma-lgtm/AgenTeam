@@ -21,6 +21,14 @@ import {
 } from '../../shared/asyncUserQuestions';
 import { getExternalPendingMessageOperations } from './external-session/operation-queue';
 import { detectAdapterExecutorFailure } from './runtime-terminal-guard';
+import {
+  ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE,
+  MEDIA_BUDGET_RECOVERY_STATUS_TEXT,
+  buildMediaBudgetRecoveryPrompt,
+  classifyRuntimeMediaOrPayloadTooLargeError,
+  formatMediaBudgetUserError,
+  isPreSendInlineMediaBudgetError,
+} from './media-budget-guard';
 // External Runtime Session Handler (v0.1.59)
 //
 // Manages the lifecycle of an external CLI runtime session (Claude Code, Codex).
@@ -4377,20 +4385,35 @@ export async function waitForExternalSessionIdle(
   // is no lifecycle evidence at all, retain a brief grace period for callers
   // racing a fire-and-forget startExternalSession invocation before its
   // startingPromise has been installed.
-  if (!isExternalLifecycleStarting() && !isExternalTurnBusy()) {
+  if (
+    !externalMediaBudgetRecoveryInFlight &&
+    !isExternalLifecycleStarting() &&
+    !isExternalTurnBusy()
+  ) {
     if (isExternalLifecycleRunning() || getExternalActiveProcess()) {
       return finalized();
     }
     const graceMs = Math.min(200, Math.max(0, deadline - Date.now()));
     if (graceMs > 0) await new Promise((r) => setTimeout(r, graceMs));
-    if (!isExternalLifecycleStarting() && !isExternalTurnBusy())
+    if (
+      !externalMediaBudgetRecoveryInFlight &&
+      !isExternalLifecycleStarting() &&
+      !isExternalTurnBusy()
+    )
       return finalized();
   }
   while (Date.now() < deadline) {
     const activeProcess = getExternalActiveProcess();
-    if (!isExternalLifecycleStarting() && !isExternalTurnBusy())
+    if (
+      !externalMediaBudgetRecoveryInFlight &&
+      !isExternalLifecycleStarting() &&
+      !isExternalTurnBusy()
+    )
       return finalized();
-    if (!isExternalTurnPromotionInFlight()) {
+    if (
+      !externalMediaBudgetRecoveryInFlight &&
+      !isExternalTurnPromotionInFlight()
+    ) {
       if (!isExternalLifecycleRunning() && !activeProcess) return finalized();
       if (activeProcess?.exited) return finalized();
     }
@@ -4467,6 +4490,8 @@ export async function startExternalSession(options: {
   requiredSystemSkill?: SystemSkillAdmissionRequirement;
   /** Internal: allow fresh Antigravity session creation after a stale-session (-32002) recovery. */
   allowFreshAfterStaleSession?: boolean;
+  /** Internal: fresh native restart during inline-media-budget auto-recovery (preserves messages & active turn). */
+  mediaBudgetRecovery?: boolean;
 }): Promise<void> {
   // Concurrency guard — wait for any in-flight start to finish
   await awaitExternalLifecycleStarting();
@@ -4517,6 +4542,7 @@ async function _doStartExternalSession(options: {
   skillAdmission?: ExternalSkillAdmission;
   requiredSystemSkill?: SystemSkillAdmissionRequirement;
   allowFreshAfterStaleSession?: boolean;
+  mediaBudgetRecovery?: boolean;
 }): Promise<void> {
   const runtimeType = getCurrentRuntimeType();
   const runtimeSource = getCurrentRuntimeSource();
@@ -4546,7 +4572,7 @@ async function _doStartExternalSession(options: {
   // Generative-UI widget guidance is universal (no MCP equivalent) and is
   // selected for desktop scenarios without a Channel binding.
   const existingMetadataAtStart = getExternalSessionMetadata(options.sessionId);
-  if (runtimeType === 'antigravity' && !options.resumeSessionId && !options.allowFreshAfterStaleSession && existingMetadataAtStart
+  if (runtimeType === 'antigravity' && !options.resumeSessionId && !options.allowFreshAfterStaleSession && !options.mediaBudgetRecovery && existingMetadataAtStart
     && (existingMetadataAtStart.runtimeBinding?.id === 'antigravity' || existingMetadataAtStart.runtime === 'antigravity')
     && ((existingMetadataAtStart.stats?.messageCount ?? 0) > 0 ||
       (getExternalLifecycleSessionId() === options.sessionId && getExternalSessionMessageCount() > 0))) {
@@ -4832,7 +4858,7 @@ async function _doStartExternalSession(options: {
   // Detect pre-warm: prewarmExternalSession calls us with initialMessage=undefined.
   // Stamp this onto the session_init broadcast so the frontend doesn't enter the
   // "loading" state for a process that hasn't started processing any turn yet.
-  setExternalPrewarmingSession(!hasInitialInput);
+  setExternalPrewarmingSession(!hasInitialInput && !options.mediaBudgetRecovery);
   setExternalTurnCompleted(false);
   setExternalLastTurnSucceeded(false); // Reset — success only set after turn_complete
   resetTurnAccumulators();
@@ -4856,8 +4882,8 @@ async function _doStartExternalSession(options: {
         : {}),
     });
   }
-  // Only clear message history for new sessions, not resumes
-  if (!options.resumeSessionId) {
+  // Only clear message history for new sessions, not resumes or media-budget recoveries
+  if (!options.resumeSessionId && !options.mediaBudgetRecovery) {
     clearExternalSessionMessages(options.sessionId);
   }
 
@@ -4963,6 +4989,21 @@ async function _doStartExternalSession(options: {
     } else {
       await persistInitialMessage();
     }
+    captureExternalTurnRecoverySnapshot({
+      sessionId: options.sessionId,
+      workspacePath: options.workspacePath,
+      runtimeType,
+      runtimeSource,
+      scenario: options.scenario,
+      model: startModel || undefined,
+      permissionMode: startPermissionMode || undefined,
+      reasoningEffort: startReasoningEffort || undefined,
+      userMessageId: userMsg.id,
+      currentUserText: initialText,
+      currentRuntimeText: options.initialRuntimeMessage ?? initialText,
+      images: options.initialImages,
+      operationGeneration: initialOperationGeneration,
+    });
     assertExternalTurnPromotionCurrent(options.dispatchPromotion ?? null);
     return messageOperation.userProjection.message.id;
   };
@@ -5362,7 +5403,9 @@ async function _doStartExternalSession(options: {
     ) {
       const stopped = await stopExternalSession({
         reason: failure instanceof ExternalTurnPromotionCanceledError ? 'user' : 'failure',
-        error: failure instanceof Error ? failure.message : String(failure),
+        error:
+          formatMediaBudgetUserError(failure, runtimeType) ??
+          (failure instanceof Error ? failure.message : String(failure)),
         preserveQueue:
           failure instanceof ExternalTurnPromotionCanceledError
             ? options.dispatchPromotion?.preserveQueueOnCancel === true
@@ -5414,7 +5457,9 @@ async function _doStartExternalSession(options: {
       }
       return;
     }
-    const message = failure instanceof Error ? failure.message : String(failure);
+    const message =
+      formatMediaBudgetUserError(failure, runtimeType) ??
+      (failure instanceof Error ? failure.message : String(failure));
     if (managedCodexExtensionSnapshot) {
       markManagedCodexExtensionFailed(message);
       broadcastManagedCodexExtensionDiagnostics(true);
@@ -6156,7 +6201,8 @@ async function dispatchExternalMessageOperation(
           terminationUnconfirmed: true,
         };
       }
-      const msg = err instanceof Error ? err.message : String(err);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+      const msg = formatMediaBudgetUserError(err, getCurrentRuntimeType()) ?? rawMsg;
       clearExternalInboxMetaOnRejection({
         sessionId: getExternalLifecycleSessionId(),
         errorCode: 'start_failed',
@@ -6242,7 +6288,8 @@ async function dispatchExternalMessageOperation(
           terminationUnconfirmed: true,
         };
       }
-      const msg = err instanceof Error ? err.message : String(err);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+      const msg = formatMediaBudgetUserError(err, getCurrentRuntimeType()) ?? rawMsg;
       clearExternalInboxMetaOnRejection({
         sessionId: getExternalLifecycleSessionId(),
         errorCode: 'resume_failed',
@@ -6445,6 +6492,23 @@ async function dispatchExternalMessageOperation(
       return { queued: !operation.context.asyncQuestionReply };
     }
     runtimeDispatchStarted = true;
+    captureExternalTurnRecoverySnapshot({
+      sessionId: operation.context.sessionId,
+      workspacePath: getExternalLifecycleWorkspacePath(),
+      runtimeType: activeRuntime.type,
+      runtimeSource: getCurrentRuntimeSource(),
+      scenario: getExternalLifecycleScenario(),
+      model:
+        (_model ?? context?.model ?? getExternalRuntimeDesiredModel()) ||
+        undefined,
+      permissionMode: turnPermissionMode || undefined,
+      reasoningEffort: resolveTurnReasoningEffort(context) || undefined,
+      userMessageId: userMsg.id,
+      currentUserText: text,
+      currentRuntimeText: runtimeText,
+      images: hasImages ? resolvedImages : undefined,
+      operationGeneration,
+    });
     await activeRuntime.sendMessage(
       activeProcess,
       runtimeText,
@@ -6486,8 +6550,24 @@ async function dispatchExternalMessageOperation(
       if (dispatchPromotion) finishExternalTurnPromotion(dispatchPromotion);
       return { queued: false };
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    if (runtimeDispatchStarted) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const msg = formatMediaBudgetUserError(err, getCurrentRuntimeType()) ?? rawMsg;
+    const isPreSendBudgetRejection = isPreSendInlineMediaBudgetError(err);
+    if (isPreSendBudgetRejection && turnAdmissionActivated) {
+      if (dispatchPromotion) {
+        finishExternalTurnPromotion(dispatchPromotion, {
+          status: 'not-dispatched',
+        });
+      }
+      clearExternalTurnRecoverySnapshot(true);
+      await finalizeAcceptedExternalFailure(msg);
+      clearWatchdog();
+      clearExternalTurnStartTime();
+      resetTurnAccumulators();
+      clearExternalTurnTrace();
+      setExternalSessionState('idle');
+      scheduleExternalQueueDrainAfterTurnBoundary();
+    } else if (runtimeDispatchStarted) {
       const stopped = await stopExternalSession({ reason: 'failure', error: msg, preserveQueue: true });
       if (!stopped && hasExternalRuntimeProcess()) {
         if (dispatchPromotion) {
@@ -7696,7 +7776,281 @@ export async function cancelExternalImRequest(
   return { aborted: false, mode: 'unknown' };
 }
 
-type ExternalStopReason = 'user' | 'config-restart' | 'conversation-mutation' | 'failure';
+type ExternalStopReason =
+  | 'user'
+  | 'config-restart'
+  | 'conversation-mutation'
+  | 'media-budget-recovery'
+  | 'failure';
+
+type ExternalTurnRecoverySnapshot = {
+  sessionId: string;
+  workspacePath: string;
+  runtimeType: RuntimeType;
+  runtimeSource?: RuntimeSource;
+  scenario: InteractionScenario;
+  model?: string;
+  permissionMode?: string;
+  reasoningEffort?: string;
+  userMessageId: string;
+  currentUserText: string;
+  currentRuntimeText: string;
+  images?: ResolvedImagePayload[];
+  mediaBudgetRetried: boolean;
+  operationGeneration: number;
+};
+
+let activeExternalTurnRecoverySnapshot: ExternalTurnRecoverySnapshot | null = null;
+let externalMediaBudgetRecoveryInFlight = false;
+
+function captureExternalTurnRecoverySnapshot(
+  input: Omit<ExternalTurnRecoverySnapshot, 'mediaBudgetRetried'>,
+): void {
+  activeExternalTurnRecoverySnapshot = {
+    ...input,
+    mediaBudgetRetried: false,
+  };
+}
+
+function clearExternalTurnRecoverySnapshot(clearStatusHint = false): void {
+  const wasRetried = Boolean(activeExternalTurnRecoverySnapshot?.mediaBudgetRetried);
+  activeExternalTurnRecoverySnapshot = null;
+  if (clearStatusHint && wasRetried) {
+    broadcast('chat:system-status', { status: null });
+  }
+}
+
+function getExternalCurrentTurnToolCount(): number {
+  const productTranscript = getExternalProductContent();
+  if (productTranscript) {
+    return [...productTranscript.writer.projection.messages.values()]
+      .filter(
+        (message) =>
+          message.role === 'assistant' &&
+          message.turnId === productTranscript.currentTurn?.id,
+      )
+      .reduce(
+        (count, message) =>
+          count +
+          (Array.isArray(message.content)
+            ? message.content.filter(
+                (block) =>
+                  block.type === 'tool_use' ||
+                  block.type === 'server_tool_use',
+              ).length
+            : 0),
+        0,
+      );
+  }
+  return getExternalTurnContentSnapshotToolCount(
+    captureExternalTurnContentSnapshot(),
+  );
+}
+
+async function recoverExternalTurnFromMediaBudgetOverflow(input: {
+  snapshot: ExternalTurnRecoverySnapshot;
+  rawError: string;
+  source: 'turn_complete' | 'disguised_assistant_text' | 'session_complete';
+}): Promise<void> {
+  const { snapshot, rawError, source } = input;
+  // Strict single-retry circuit breaker: mark retried synchronously before any await.
+  snapshot.mediaBudgetRetried = true;
+  externalMediaBudgetRecoveryInFlight = true;
+  const recoveryExecutionTurnId = getExternalExecutionTurnId() ?? undefined;
+
+  console.warn(
+    `[external-session] ${snapshot.runtimeType} hit inline media/payload budget overflow (${source}); resetting poisoned native session and retrying once with text-only history (sessionId=${snapshot.sessionId})`,
+  );
+
+  broadcast('chat:system-status', { status: MEDIA_BUDGET_RECOVERY_STATUS_TEXT });
+
+  try {
+    // Discard any staged channel mirror and retract disguised executor-error assistant text.
+    discardExternalAssistantChannelDelivery(
+      captureExternalAssistantChannelDelivery(),
+    );
+    if (source === 'disguised_assistant_text') {
+      getTranscriptPresentation()?.closeText();
+      getTranscriptPresentation()?.closeThinking();
+      const disguisedAssistantId = getExternalProductContent()?.currentAssistantId;
+      if (disguisedAssistantId) {
+        await removeAndPersistExternalSessionMessage(
+          snapshot.sessionId,
+          disguisedAssistantId,
+          '[external-session] Failed to retract disguised media-budget error message',
+        ).catch((err) => {
+          console.warn(
+            '[external-session] Failed to retract disguised assistant error message:',
+            err,
+          );
+        });
+        broadcast('chat:messages-retracted', {
+          messageIds: [disguisedAssistantId],
+          retractedStreamingTail: true,
+          cause: 'dispatch_failed',
+        });
+      }
+    }
+
+    // 1. Invalidate poisoned native session pointer (memory + disk).
+    clearExternalRuntimeSessionId();
+    try {
+      await updateSessionMetadata(snapshot.sessionId, { runtimeSessionId: '' });
+    } catch (metaErr) {
+      console.warn(
+        '[external-session] Failed to clear poisoned runtimeSessionId on disk:',
+        metaErr,
+      );
+    }
+
+    // 2. Load full text history (stripping all historical inline image binaries).
+    let historyMessages = getExternalSessionMessagesSnapshot();
+    try {
+      const diskTranscript = await loadSessionTranscript(snapshot.sessionId);
+      if (diskTranscript.messages.length >= historyMessages.length) {
+        historyMessages = diskTranscript.messages;
+      }
+    } catch {
+      /* fallback to in-memory snapshot */
+    }
+
+    const recoveryPrompt = buildMediaBudgetRecoveryPrompt({
+      sessionId: snapshot.sessionId,
+      messages: historyMessages,
+      excludeMessageId: snapshot.userMessageId,
+      currentUserText: snapshot.currentRuntimeText,
+    });
+
+    // 3. Stop poisoned native process silently (preserving active turn binding & queue).
+    if (hasExternalRuntimeProcess()) {
+      const stopped = await stopExternalSession({
+        reason: 'media-budget-recovery',
+        preserveQueue: true,
+      });
+      if (
+        !isCurrentExternalOperationGeneration(snapshot.operationGeneration) ||
+        getExternalStopInProgress()
+      ) {
+        return;
+      }
+      if (!stopped && hasExternalRuntimeProcess()) {
+        throw new Error(
+          '未能停止已超限的底层运行时进程，请稍后重试或开启新对话继续。',
+        );
+      }
+    }
+
+    // 4. Start a fresh native process (resumeSessionId=undefined, keep existing messages).
+    await startExternalSession({
+      sessionId: snapshot.sessionId,
+      workspacePath: snapshot.workspacePath,
+      scenario: snapshot.scenario,
+      model: snapshot.model,
+      permissionMode: snapshot.permissionMode,
+      reasoningEffort: snapshot.reasoningEffort,
+      recordConfigState: false,
+      allowFreshAfterStaleSession: true,
+      mediaBudgetRecovery: true,
+    });
+
+    if (
+      !isCurrentExternalOperationGeneration(snapshot.operationGeneration) ||
+      getExternalStopInProgress()
+    ) {
+      return;
+    }
+
+    const freshPair = getExternalActivePair();
+    if (!freshPair) {
+      throw new Error('重建干净的底层会话后进程未就绪，请重试。');
+    }
+
+    // 5. Re-arm turn accumulators & watchdog without duplicating user message admission.
+    resetTurnAccumulators();
+    setExternalTurnCompleted(false);
+    setExternalLastTurnSucceeded(false);
+    setExternalSessionState('running');
+    seedTurnWatchdogEstimate();
+    resetWatchdog();
+    markExternalTurnStarted();
+
+    await freshPair.runtime.sendMessage(
+      freshPair.process,
+      recoveryPrompt,
+      snapshot.images?.length ? snapshot.images : undefined,
+      { clientUserMessageId: snapshot.userMessageId },
+    );
+  } catch (err) {
+    if (!isCurrentExternalOperationGeneration(snapshot.operationGeneration)) {
+      return;
+    }
+    const finalMessage =
+      formatMediaBudgetUserError(err, snapshot.runtimeType) ??
+      formatMediaBudgetUserError(rawError, snapshot.runtimeType) ??
+      (err instanceof Error ? err.message : String(err));
+
+    console.error(
+      `[external-session] ${snapshot.runtimeType} media-budget recovery failed: ${summarizeExternalRuntimeMessageForLog(err)}`,
+    );
+    clearExternalTurnRecoverySnapshot(true);
+    clearWatchdog();
+
+    const terminalGenerationBefore = getExternalTurnTerminalGeneration();
+    markExternalTurnComplete(
+      { kind: 'turn_complete', status: 'failed', error: finalMessage },
+      { intentionalStopInProgress: false },
+    );
+    const terminalGeneration = getExternalTurnTerminalGeneration();
+    const completionTerminal =
+      terminalGeneration > terminalGenerationBefore
+        ? notifyFailedExternalTurn(
+            terminalGeneration,
+            currentExternalTurnTextSnapshot(),
+            finalMessage,
+          )
+        : null;
+
+    broadcast('chat:agent-error', {
+      message: finalMessage,
+      userMessageId: snapshot.userMessageId,
+    });
+    broadcast(
+      'chat:message-error',
+      withSessionCompletionTerminal(finalMessage, completionTerminal),
+    );
+    fireExternalImCallback('error', buildImErrorPayload(finalMessage));
+    finalizeExternalActiveRequest('failed');
+    deliverExternalWatchError({
+      turnId: recoveryExecutionTurnId,
+      sessionId: snapshot.sessionId,
+      text: currentExternalTurnTextSnapshot(),
+      errorCode: 'turn_failed',
+      errorMessage: finalMessage,
+    });
+    clearExternalInboxMetaOnRejection({
+      turnId: recoveryExecutionTurnId,
+      sessionId: snapshot.sessionId,
+      errorCode: 'turn_failed',
+      errorMessage: finalMessage,
+    });
+    const partialPersistence = persistExternalPartialAssistantProjection(
+      'error',
+      `Error: ${finalMessage}`,
+    ).catch((persistErr) => {
+      console.error(
+        '[external-session] failed to persist partial assistant projection after recovery failure:',
+        persistErr,
+      );
+    });
+    resetTurnAccumulators();
+    clearExternalPermissionSuggestions();
+    drainPendingInteractiveRequestsAsExpired('error');
+    setExternalSessionState('idle');
+    void partialPersistence.then(scheduleExternalQueueDrainAfterTurnBoundary);
+  } finally {
+    externalMediaBudgetRecoveryInFlight = false;
+  }
+}
 
 /**
  * Stop the active external session.
@@ -7739,7 +8093,14 @@ async function performExternalSessionStop(options?: ExternalStopOptions): Promis
   const reason = options?.reason ?? 'user';
   const isFailure = reason === 'failure';
   const failureMessage = options?.error ?? 'External runtime failed. Work did not complete.';
-  const isConfigRestart = reason === 'config-restart' || reason === 'conversation-mutation';
+  const isRecoveryRestart = reason === 'media-budget-recovery';
+  const isConfigRestart =
+    reason === 'config-restart' ||
+    reason === 'conversation-mutation' ||
+    isRecoveryRestart;
+  if (!isRecoveryRestart) {
+    clearExternalTurnRecoverySnapshot(true);
+  }
   if (!active) {
     if (!canceledPromotion) {
       clearPendingExternalProcessConfigRestarts();
@@ -7909,7 +8270,7 @@ async function performExternalSessionStop(options?: ExternalStopOptions): Promis
   let completionTerminal: SessionCompletionTerminal | null = null;
   // Confirmed process death also owns children launched before a parent continuation.
   finalizeExternalSubagentLifecycleProjection(isFailure ? 'failed' : 'interrupted', 'process');
-  if (!turnWasCompleted) {
+  if (!turnWasCompleted && !isRecoveryRestart) {
     if (isFailure) {
       markExternalTurnComplete(
         { kind: 'turn_complete', status: 'failed', error: failureMessage },
@@ -7961,7 +8322,11 @@ async function performExternalSessionStop(options?: ExternalStopOptions): Promis
   } else {
     clearPendingRealtimeSteeredUserMessagesWithCancellation();
   }
-  setExternalSessionState('idle');
+  if (!isRecoveryRestart) {
+    setExternalSessionState('idle');
+  } else {
+    resetExternalStopInProgress();
+  }
   if (!isConfigRestart && !turnWasCompleted) {
     if (isFailure) {
       broadcast('chat:agent-error', { message: failureMessage });
@@ -7973,11 +8338,13 @@ async function performExternalSessionStop(options?: ExternalStopOptions): Promis
   if (preserveQueue && !isConfigRestart) {
     setTimeout(drainExternalQueueAfterTurn, 0);
   }
-  emitExternalTurnTrace('final', {
-    status: isConfigRestart ? 'ok' : 'error',
-    detail: { source: 'stop_external_session', reason },
-  });
-  clearExternalTurnTrace();
+  if (!isRecoveryRestart) {
+    emitExternalTurnTrace('final', {
+      status: isConfigRestart ? 'ok' : 'error',
+      detail: { source: 'stop_external_session', reason },
+    });
+    clearExternalTurnTrace();
+  }
   return true;
 }
 
@@ -7990,6 +8357,7 @@ export function isExternalSessionActive(): boolean {
 export function isExternalSessionBusy(): boolean {
   return (
     externalSessionMutationInFlight ||
+    externalMediaBudgetRecoveryInFlight ||
     hasPendingAntigravityWork() ||
     isExternalTurnBusy() ||
     hasExternalSendInFlight() ||
@@ -9334,7 +9702,10 @@ async function persistTurnResult(
         })
       : null;
     if (adapterFailure) {
-      adapterFailureReason = `模型不可用 · 请重试：${adapterFailure.reason}`;
+      adapterFailureReason =
+        adapterFailure.kind === 'inline_media_budget'
+          ? ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE
+          : `模型不可用 · 请重试：${adapterFailure.reason}`;
     }
     const effectiveTurnSucceeded = turnSucceededAtTerminal && !adapterFailure;
     if (adapterFailure && isExternalTurnGenerationCurrent(terminalGeneration)) {
@@ -9407,12 +9778,20 @@ async function persistTurnResult(
         withSessionCompletionTerminal(message, completionTerminal),
       );
     } else if (adapterFailure) {
-      const message = `模型不可用 · 请重试：${adapterFailure.reason}`;
+      const message =
+        adapterFailure.kind === 'inline_media_budget'
+          ? ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE
+          : `模型不可用 · 请重试：${adapterFailure.reason}`;
       console.warn(
         `[assistant-output] runtime=${runtimeType} status=error adapterFailure=${adapterFailure.kind} ` +
           formatTextPreviewForLog(capturedReplyText),
       );
-      broadcast('chat:agent-error', { message, code: 'MODEL_BLOCKED' });
+      broadcast('chat:agent-error', {
+        message,
+        ...(adapterFailure.kind === 'inline_media_budget'
+          ? {}
+          : { code: 'MODEL_BLOCKED' }),
+      });
       broadcast(
         'chat:message-error',
         withSessionCompletionTerminal(message, completionTerminal),
@@ -9516,6 +9895,7 @@ async function persistTurnResult(
       // ordering reservation without exposing incomplete assistant output.
       discardExternalAssistantChannelDelivery(assistantChannelDeliveryBatch);
     }
+    clearExternalTurnRecoverySnapshot(true);
     if (terminalActivityAt && !activityOwnedByTranscriptPersist) {
       try {
         const sessionId = getExternalLifecycleSessionId();
@@ -11059,6 +11439,66 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
     case 'turn_complete': {
       // The host owns a pending teardown, including watchdog failure.
       if (getExternalStopInProgress()) break;
+
+      // Controlled single-retry recovery when accumulated historical media
+      // overflows the runtime's inline media / request payload ceiling.
+      const currentRuntimeType = getCurrentRuntimeType();
+      let effectiveTurnEvent = event;
+      if (event.status === 'failed') {
+        const rawFailureText =
+          event.error ||
+          event.result ||
+          'External runtime turn failed';
+        const mediaClassification = classifyRuntimeMediaOrPayloadTooLargeError(
+          rawFailureText,
+          currentRuntimeType,
+        );
+        if (mediaClassification) {
+          if (
+            mediaClassification.recoverableWithFreshSession &&
+            activeExternalTurnRecoverySnapshot &&
+            !activeExternalTurnRecoverySnapshot.mediaBudgetRetried &&
+            !externalMediaBudgetRecoveryInFlight
+          ) {
+            clearWatchdog();
+            void recoverExternalTurnFromMediaBudgetOverflow({
+              snapshot: activeExternalTurnRecoverySnapshot,
+              rawError: rawFailureText,
+              source: 'turn_complete',
+            });
+            break;
+          }
+          effectiveTurnEvent = {
+            ...event,
+            error: mediaClassification.userMessage,
+          };
+        }
+      } else if (
+        !event.status ||
+        event.status === 'completed' ||
+        event.status === 'success' ||
+        event.status === 'succeeded'
+      ) {
+        const disguisedFailure = detectAdapterExecutorFailure({
+          text: currentExternalTurnTextSnapshot(),
+          toolCount: getExternalCurrentTurnToolCount(),
+        });
+        if (
+          disguisedFailure?.kind === 'inline_media_budget' &&
+          activeExternalTurnRecoverySnapshot &&
+          !activeExternalTurnRecoverySnapshot.mediaBudgetRetried &&
+          !externalMediaBudgetRecoveryInFlight
+        ) {
+          clearWatchdog();
+          void recoverExternalTurnFromMediaBudgetOverflow({
+            snapshot: activeExternalTurnRecoverySnapshot,
+            rawError: disguisedFailure.reason,
+            source: 'disguised_assistant_text',
+          });
+          break;
+        }
+      }
+
       refreshSubscriptionQuotaAfterTurn();
       // Mark turn complete — session_complete will follow for CC -p mode
       if (!hasExternalSendInFlight()) clearWatchdog();
@@ -11075,7 +11515,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       }
       const terminalGenerationBefore = getExternalTurnTerminalGeneration();
       const forceTransferInProgress = externalForceTransferQueueId !== null;
-      const turnPlan = markExternalTurnComplete(event, {
+      const turnPlan = markExternalTurnComplete(effectiveTurnEvent, {
         intentionalStopInProgress: getExternalStopInProgress(),
         forceTransferInProgress,
       });
@@ -11083,6 +11523,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       const terminalGeneration = getExternalTurnTerminalGeneration();
 
       if (turnPlan.kind !== 'persist-success') {
+        clearExternalTurnRecoverySnapshot(true);
         const message = turnPlan.message;
         let completionTerminal: SessionCompletionTerminal | null = null;
         if (
@@ -11210,7 +11651,41 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
 
     case 'session_complete': {
       // Do not settle or clear the process while the host is still stopping it.
-      if (getExternalStopInProgress()) break;
+      if (getExternalStopInProgress() || externalMediaBudgetRecoveryInFlight) break;
+      let effectiveSessionEvent = event;
+      if (
+        event.subtype !== 'success' &&
+        !isExternalTurnCompleted() &&
+        !isExternalTurnFinalizationInFlight()
+      ) {
+        const mediaClassification = classifyRuntimeMediaOrPayloadTooLargeError(
+          event.result ?? '',
+          getCurrentRuntimeType(),
+        );
+        if (mediaClassification) {
+          if (
+            mediaClassification.recoverableWithFreshSession &&
+            activeExternalTurnRecoverySnapshot &&
+            !activeExternalTurnRecoverySnapshot.mediaBudgetRetried
+          ) {
+            clearWatchdog();
+            releaseManagedCodexExtensionGeneration(
+              getExternalActiveProcess()?.runtimeGeneration,
+            );
+            clearExternalActiveRuntimeProcess();
+            void recoverExternalTurnFromMediaBudgetOverflow({
+              snapshot: activeExternalTurnRecoverySnapshot,
+              rawError: event.result ?? '',
+              source: 'session_complete',
+            });
+            break;
+          }
+          effectiveSessionEvent = {
+            ...event,
+            result: mediaClassification.userMessage,
+          };
+        }
+      }
       clearWatchdog();
       finalizeExternalSubagentLifecycleProjection(
         'failed', 'process',
@@ -11237,7 +11712,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       const terminalGenerationBefore = getExternalTurnTerminalGeneration();
       const forceTransferInProgress = externalForceTransferQueueId !== null;
       const presentedAssistantText = currentExternalTurnTextSnapshot();
-      const sessionPlan = markExternalSessionComplete(event, {
+      const sessionPlan = markExternalSessionComplete(effectiveSessionEvent, {
         hasAssistantText: !!presentedAssistantText.trim(),
         isUserRequestedStop: () => getExternalStopInProgress() || forceTransferInProgress,
       });

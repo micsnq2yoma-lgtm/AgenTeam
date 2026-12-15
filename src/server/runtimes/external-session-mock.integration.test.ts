@@ -9722,4 +9722,267 @@ describe('external watchdog terminal ownership', () => {
       }),
     });
   });
+
+  it('recovers Antigravity session once with text-only history when turn_complete fails with inline media budget exceeded (24 MiB) and never duplicates user messages', async () => {
+    const EXACT_BUDGET_ERROR =
+      'agent executor error: generating and executing: resolving message[44] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824';
+    const harness = await createHarness(
+      [
+        { kind: 'success', text: '已分析架构图要点。' },
+        { kind: 'failure', error: EXACT_BUDGET_ERROR },
+        { kind: 'success', text: '清理历史图片后已恢复并给出方案。' },
+      ],
+      { runtimeType: 'antigravity' },
+    );
+    const sessionId = 'agy-media-budget-auto-recover';
+    const workspacePath = join(harness.home, 'workspace');
+
+    const onePixelPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aU3kAAAAASUVORK5CYII=';
+
+    const first = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, '请分析这张架构图'),
+      images: [
+        {
+          name: 'arch-diagram.png',
+          mimeType: 'image/png',
+          data: onePixelPngBase64,
+        },
+      ],
+      permissionMode: 'auto',
+    });
+    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+
+    const stopSpy = vi.spyOn(harness.runtime, 'stopSession');
+    broadcastEvents.length = 0;
+
+    const second = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, '请继续分析下一步方案'),
+      clientRequestId: 'req-media-budget-recover',
+      permissionMode: 'auto',
+    });
+    await expect(second.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(3_000, 10)).resolves.toBe(true);
+
+    // Poisoned process stopped once, fresh session started with resumeSessionId=undefined.
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(harness.runtime.startSessionResumeIds).toEqual([undefined, undefined]);
+    // 1 warm-up + 1 failed attempt + 1 recovered attempt = 3 sends total.
+    expect(harness.runtime.sentMessages).toHaveLength(3);
+    expect(harness.runtime.sentMessages[1]).toBe('请继续分析下一步方案');
+    expect(harness.runtime.sentMessages[2]).toContain('<system-reminder>');
+    expect(harness.runtime.sentMessages[2]).toContain('请分析这张架构图');
+    expect(harness.runtime.sentMessages[2]).toContain('[历史图片附件:');
+    expect(harness.runtime.sentMessages[2]).toContain('请继续分析下一步方案');
+
+    // No error banner emitted; concise recovery status shown and cleared.
+    expect(
+      broadcastEvents.filter((e) => e.event === 'chat:agent-error'),
+    ).toEqual([]);
+    expect(
+      broadcastEvents.filter((e) => e.event === 'chat:message-error'),
+    ).toEqual([]);
+    expect(broadcastEvents).toContainEqual({
+      event: 'chat:system-status',
+      data: expect.objectContaining({
+        status: expect.stringContaining('清理上下文重试'),
+      }),
+    });
+    expect(broadcastEvents).toContainEqual({
+      event: 'chat:system-status',
+      data: { status: null },
+    });
+
+    // Transcript must NOT duplicate the user message and must persist the recovered answer.
+    const sessionData = await harness.sessionStore.getSessionData(sessionId);
+    const messages = sessionData?.messages ?? [];
+    const matchingUserMsgs = messages.filter(
+      (m) => m.role === 'user' && String(m.content).includes('请继续分析下一步方案'),
+    );
+    expect(matchingUserMsgs).toHaveLength(1);
+    const lastAssistant = [...messages]
+      .reverse()
+      .find((m) => m.role === 'assistant');
+    expect(String(lastAssistant?.content ?? '')).toContain('清理历史图片后已恢复并给出方案');
+  });
+
+  it('recovers Antigravity session once when inline media budget error is streamed as disguised assistant text', async () => {
+    const EXACT_BUDGET_ERROR =
+      'agent executor error: generating and executing: resolving message[44] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824';
+    const harness = await createHarness(
+      [
+        { kind: 'success', text: '第一轮完成。' },
+        { kind: 'success', text: EXACT_BUDGET_ERROR },
+        { kind: 'success', text: '伪装错误恢复后的真实回复。' },
+      ],
+      { runtimeType: 'antigravity' },
+    );
+    const sessionId = 'agy-media-budget-disguised-text';
+    const workspacePath = join(harness.home, 'workspace');
+
+    const first = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, '首轮问题'),
+      permissionMode: 'auto',
+    });
+    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+
+    const stopSpy = vi.spyOn(harness.runtime, 'stopSession');
+    broadcastEvents.length = 0;
+
+    const second = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, '第二轮追问'),
+      permissionMode: 'auto',
+    });
+    await expect(second.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(3_000, 10)).resolves.toBe(true);
+
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(harness.runtime.sentMessages).toHaveLength(3);
+    expect(
+      broadcastEvents.filter((e) => e.event === 'chat:message-error'),
+    ).toEqual([]);
+
+    const sessionData = await harness.sessionStore.getSessionData(sessionId);
+    const messages = sessionData?.messages ?? [];
+    const secondUserMsgs = messages.filter(
+      (m) => m.role === 'user' && String(m.content).includes('第二轮追问'),
+    );
+    expect(secondUserMsgs).toHaveLength(1);
+    const assistantTexts = messages
+      .filter((m) => m.role === 'assistant')
+      .map((m) => JSON.stringify(m.content));
+    expect(assistantTexts.join('\n')).toContain('伪装错误恢复后的真实回复');
+    expect(assistantTexts.join('\n')).not.toContain('request inline media budget exceeded');
+  });
+
+  it('trips strict circuit breaker after 1 recovery retry (max 2 attempts) and surfaces clear 24 MB Chinese error', async () => {
+    const EXACT_BUDGET_ERROR =
+      'agent executor error: generating and executing: resolving message[44] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824';
+    const harness = await createHarness(
+      [
+        { kind: 'success', text: '首轮成功。' },
+        { kind: 'failure', error: EXACT_BUDGET_ERROR },
+        { kind: 'failure', error: EXACT_BUDGET_ERROR },
+        { kind: 'success', text: 'SHOULD_NEVER_REACH_ATTEMPT_3' },
+      ],
+      { runtimeType: 'antigravity' },
+    );
+    const sessionId = 'agy-media-budget-circuit-breaker';
+    const workspacePath = join(harness.home, 'workspace');
+
+    const first = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, '热身轮'),
+      permissionMode: 'auto',
+    });
+    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+
+    const stopSpy = vi.spyOn(harness.runtime, 'stopSession');
+    broadcastEvents.length = 0;
+
+    const second = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, '单轮超大图片请求'),
+      permissionMode: 'auto',
+    });
+    await expect(second.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(3_000, 10)).resolves.toBe(true);
+
+    // Strictly 2 attempts for turn 2 (1 warm-up + 2 attempts = 3 total sends); never loops!
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(harness.runtime.sentMessages).toHaveLength(3);
+    expect(broadcastEvents).toContainEqual({
+      event: 'chat:agent-error',
+      data: expect.objectContaining({
+        message: '请求包含的图片/媒体总大小超出模型上限（24 MB），请减少单次图片数量，或开启新对话继续。',
+      }),
+    });
+    expect(
+      broadcastEvents.some(
+        (e) =>
+          e.event === 'chat:message-error' &&
+          JSON.stringify(e.data).includes('超出模型上限（24 MB）'),
+      ),
+    ).toBe(true);
+  });
+
+  it('recovers Codex external session once on HTTP 413 Payload Too Large with text-only history', async () => {
+    const harness = await createHarness(
+      [
+        { kind: 'success', text: 'codex turn 1 ok' },
+        { kind: 'failure', error: 'HTTP status 413: Payload Too Large' },
+        { kind: 'success', text: 'codex recovered ok' },
+      ],
+      { runtimeType: 'codex' },
+    );
+    const sessionId = 'codex-413-payload-recover';
+    const workspacePath = join(harness.home, 'workspace');
+
+    const first = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'codex first turn'),
+      clientRequestId: 'req-codex-413-first',
+    });
+    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+
+    broadcastEvents.length = 0;
+
+    const second = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'codex second turn'),
+      clientRequestId: 'req-codex-413-second',
+    });
+    await expect(second.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(3_000, 10)).resolves.toBe(true);
+
+    expect(harness.runtime.sentMessages).toHaveLength(3);
+    expect(harness.runtime.sentMessages[2]).toContain('codex first turn');
+    expect(harness.runtime.sentMessages[2]).toContain('codex second turn');
+    expect(
+      broadcastEvents.filter((e) => e.event === 'chat:message-error'),
+    ).toEqual([]);
+  });
+
+  it('fails fast with clear 24 MB Chinese error without retrying fresh when pre-send Antigravity image budget check rejects', async () => {
+    const { InlineMediaBudgetExceededError } = await import('./media-budget-guard');
+    const harness = await createHarness(
+      [{ kind: 'success', text: 'first turn ok' }],
+      { runtimeType: 'antigravity' },
+    );
+    const sessionId = 'agy-presend-media-budget-failfast';
+    const workspacePath = join(harness.home, 'workspace');
+
+    const first = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'warm up'),
+      permissionMode: 'auto',
+    });
+    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+
+    const startSpy = vi.spyOn(harness.runtime, 'startSession');
+    const stopSpy = vi.spyOn(harness.runtime, 'stopSession');
+    vi.spyOn(harness.runtime, 'sendMessage').mockRejectedValueOnce(
+      new InlineMediaBudgetExceededError(
+        'antigravity',
+        'pre-send inline media total 26000000 bytes exceeds safe budget 20971520 bytes',
+        'presend',
+      ),
+    );
+    broadcastEvents.length = 0;
+
+    const second = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'oversized single turn'),
+      clientRequestId: 'req-presend-oversized',
+      permissionMode: 'auto',
+    });
+    await expect(second.dispatchAcceptance).resolves.toEqual({
+      accepted: false,
+      error: '请求包含的图片/媒体总大小超出模型上限（24 MB），请减少单次图片数量，或开启新对话继续。',
+    });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+
+    // Pre-send overflow MUST NOT waste a fresh native session restart or kill the healthy process.
+    expect(startSpy).not.toHaveBeenCalled();
+    expect(stopSpy).not.toHaveBeenCalled();
+  });
 });

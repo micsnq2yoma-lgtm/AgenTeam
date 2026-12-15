@@ -1,3 +1,4 @@
+import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { trackInboxDelivery } from './inbox/delivery-tracker';
 import { notifySessionActivityTransition } from './session-engine/activity-reporter';
@@ -6216,6 +6217,10 @@ function localizeImError(rawError: string): string {
   // Image content not supported by model
   if (rawError.includes('unknown variant') && rawError.includes('image')) {
     return '当前模型不支持图片，请发送文字消息';
+  }
+  const mediaBudgetMessage = formatMediaBudgetUserError(rawError, 'builtin');
+  if (mediaBudgetMessage) {
+    return mediaBudgetMessage;
   }
   // Model validation error (SDK rejects unknown model for the configured provider)
   if (rawError.includes('issue with the selected model')) {
@@ -14338,7 +14343,10 @@ async function startStreamingSession(preWarm = false): Promise<void> {
 
     // Cross-platform SDK subprocess diagnostics. Deterministic executable
     // denials also carry the Rust circuit's next legal probe delay.
-    let userFacingError = nativeResumeBoundaryRecoveryMessage(errorMessage) ?? errorMessage;
+    let userFacingError =
+      formatMediaBudgetUserError(errorMessage, 'builtin') ??
+      nativeResumeBoundaryRecoveryMessage(errorMessage) ??
+      errorMessage;
     const sdkSubprocessDiagnostic = diagnoseSdkSubprocessFailure({
       error,
       errorMessage,
