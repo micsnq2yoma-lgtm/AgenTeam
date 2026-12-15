@@ -6,8 +6,12 @@
 import { memo, useLayoutEffect, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RefreshIcon } from '@/components/icons';
+import { parseBackgroundTaskNotificationContent } from '@/utils/backgroundTaskStatus';
 import type { Message } from '../../types/chat';
-import { parseLeadingSystemReminder } from '../../../shared/systemReminder';
+import {
+  parseLeadingSystemReminder,
+  parseSessionSendRequestDisplay,
+} from '../../../shared/systemReminder';
 
 /** Minimum user queries to show the navigator */
 const MIN_QUERIES = 3;
@@ -50,23 +54,6 @@ function getQueryText(msg: Message): string {
   return '';
 }
 
-/** Extract the real user query from a mixed system-reminder + user message. */
-function getVisibleQueryText(text: string): string {
-  const trimmed = text.trim();
-  const reminder = parseLeadingSystemReminder(trimmed);
-  if (reminder.hasReminder) return reminder.visibleText;
-  return text;
-}
-
-/** Match Message.tsx's non-bubble system render paths. */
-function isNonUserQueryMessage(text: string): boolean {
-  const trimmed = text.trim();
-  return (
-    trimmed.startsWith('<local-command-stdout>') ||
-    getVisibleQueryText(trimmed).trim() === ''
-  );
-}
-
 /** Normalize raw query text for compact single-line preview (trim + collapse newlines/whitespace). */
 function normalizePreviewText(text: string): string {
   return text
@@ -74,15 +61,65 @@ function normalizePreviewText(text: string): string {
     .replace(/\s+/g, ' ');
 }
 
+function formatAttachmentPreview(attachments: Message['attachments']): string | null {
+  if (!attachments || attachments.length === 0) return null;
+  const names = attachments
+    .map(att => normalizePreviewText(att.name || att.id))
+    .filter(Boolean);
+  if (names.length === 0) return null;
+  return names.length === 1 ? names[0] : `${names[0]} (+${names.length - 1})`;
+}
+
+/**
+ * Extract single-line outline preview text for a visible user message,
+ * aligned with `Message.tsx` (including `send.request` dispatch bubbles and
+ * attachment-only user messages while filtering `send.result`, pure hidden
+ * `<system-reminder>`, `<local-command-stdout>`, and background task notices).
+ */
+export function extractQueryPreviewText(message: Message): string | null {
+  if (message.role !== 'user') return null;
+
+  const rawText = getQueryText(message);
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith('<local-command-stdout>')) return null;
+
+  const reminder = parseLeadingSystemReminder(trimmed);
+  if (reminder.hasReminder) {
+    const visible = reminder.visibleText.trim();
+    if (visible) {
+      if (visible.startsWith('<local-command-stdout>') || parseBackgroundTaskNotificationContent(visible)) {
+        return null;
+      }
+      return normalizePreviewText(visible);
+    }
+
+    const sessionSendRequest = parseSessionSendRequestDisplay(reminder);
+    if (sessionSendRequest) {
+      const payload = normalizePreviewText(sessionSendRequest.payload);
+      const sourceLabel = sessionSendRequest.sourceLabel
+        ? normalizePreviewText(sessionSendRequest.sourceLabel)
+        : '';
+      if (sourceLabel && payload) return `[${sourceLabel}] ${payload}`;
+      return payload || sourceLabel || null;
+    }
+
+    return formatAttachmentPreview(message.attachments);
+  }
+
+  if (trimmed) {
+    if (parseBackgroundTaskNotificationContent(trimmed)) return null;
+    return normalizePreviewText(rawText);
+  }
+
+  return formatAttachmentPreview(message.attachments);
+}
+
 function createQuerySelector() {
   let previous: { id: string; text: string }[] = [];
   return (messages: readonly Message[]) => {
     const next = messages.flatMap(message => {
-      if (message.role !== 'user') return [];
-      const text = getVisibleQueryText(getQueryText(message));
-      return text.trim() && !isNonUserQueryMessage(text)
-        ? [{ id: message.id, text: normalizePreviewText(text) }]
-        : [];
+      const text = extractQueryPreviewText(message);
+      return text ? [{ id: message.id, text }] : [];
     });
     if (previous.length !== next.length || next.some((row, i) =>
       row.id !== previous[i].id || row.text !== previous[i].text)) previous = next;
@@ -128,7 +165,7 @@ const QueryNavigator = memo(function QueryNavigator({
   const focusedIndex = focusedId ? queryIndices.get(focusedId) ?? -1 : -1;
   const pointedId = hoveredId ?? focusedId;
   const pointedIndex = pointedId ? queryIndices.get(pointedId) ?? -1 : -1;
-  const hasRail = queries.length >= MIN_QUERIES || (queries.length > 0 && hasMoreBefore);
+  const hasRail = queries.length >= MIN_QUERIES || hasMoreBefore;
   const isLoadingOlder = isExpanded && hasMoreBefore && !olderPageFailed && Boolean(onLoadOlder);
   const oldestMessageId = messages[0]?.id ?? null;
   const messageCount = messages.length;
@@ -344,6 +381,11 @@ const QueryNavigator = memo(function QueryNavigator({
     handleQueryClick(queries[0].id);
   }, [queries, hasMoreBefore, onLoadOlder, handleQueryClick]);
 
+  const handleJumpLatest = useCallback(() => {
+    if (queries.length === 0) return;
+    handleQueryClick(queries[queries.length - 1].id);
+  }, [queries, handleQueryClick]);
+
   const handleRetryOlder = useCallback(() => {
     if (!onLoadOlder) return;
     void onLoadOlder();
@@ -351,20 +393,27 @@ const QueryNavigator = memo(function QueryNavigator({
 
   if (!hasRail) return null;
 
-  const start = Math.min(queries.length - 1, Math.max(0, Math.floor(viewport.top / viewport.stride) - 3));
-  const end = Math.min(queries.length, start + Math.ceil(viewport.height / viewport.stride) + 7);
-  const mounted = Array.from({ length: end - start }, (_, offset) => start + offset);
-  if (focusedIndex >= 0 && (focusedIndex < start || focusedIndex >= end)) mounted.push(focusedIndex);
-  if (!mounted.includes(0)) mounted.unshift(0);
-  if (!mounted.includes(queries.length - 1)) mounted.push(queries.length - 1);
-  mounted.sort((a, b) => a - b);
+  const mounted: number[] = [];
+  if (queries.length > 0) {
+    const start = Math.min(queries.length - 1, Math.max(0, Math.floor(viewport.top / viewport.stride) - 3));
+    const end = Math.min(queries.length, start + Math.ceil(viewport.height / viewport.stride) + 7);
+    for (let offset = 0; offset < end - start; offset += 1) {
+      mounted.push(start + offset);
+    }
+    if (focusedIndex >= 0 && (focusedIndex < start || focusedIndex >= end)) mounted.push(focusedIndex);
+    if (!mounted.includes(0)) mounted.unshift(0);
+    if (!mounted.includes(queries.length - 1)) mounted.push(queries.length - 1);
+    mounted.sort((a, b) => a - b);
+  }
 
   const totalListHeight = Math.max(0, queries.length * viewport.stride - EXPANDED_ROW_GAP);
   const indexWidthClass = queries.length >= 100 ? 'w-6' : 'w-[18px]';
 
-  const tickCount = Math.min(queries.length, MAX_COMPACT_TICKS);
-  const effectiveActive = activeIndex >= 0 ? activeIndex : queries.length - 1;
-  const activeTickIndex = tickCount <= 1
+  const tickCount = Math.min(Math.max(1, queries.length), MAX_COMPACT_TICKS);
+  const effectiveActive = queries.length === 0
+    ? -1
+    : (activeIndex >= 0 ? activeIndex : queries.length - 1);
+  const activeTickIndex = tickCount <= 1 || queries.length === 0
     ? 0
     : Math.round((effectiveActive / Math.max(1, queries.length - 1)) * (tickCount - 1));
 
@@ -419,7 +468,9 @@ const QueryNavigator = memo(function QueryNavigator({
             <div className="flex items-center justify-between border-b border-[var(--line)]/70 px-3 py-2 text-xs">
               <span className="font-bold text-[var(--ink)]">{t('queryNavigator.title')}</span>
               <span className="tabular-nums text-[var(--ink-muted)]">
-                {effectiveActive + 1} / {queries.length}{hasMoreBefore ? '+' : ''}
+                {queries.length > 0
+                  ? `${effectiveActive + 1} / ${queries.length}${hasMoreBefore ? '+' : ''}`
+                  : '0+'}
               </span>
             </div>
 
@@ -523,15 +574,17 @@ const QueryNavigator = memo(function QueryNavigator({
             <div className="flex items-center justify-between border-t border-[var(--line)]/70 bg-[var(--paper)]/60 px-2.5 py-1.5">
               <button
                 type="button"
+                disabled={queries.length === 0}
                 onClick={handleJumpTop}
-                className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {t('queryNavigator.jumpTop')}
               </button>
               <button
                 type="button"
-                onClick={() => handleQueryClick(queries[queries.length - 1].id)}
-                className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                disabled={queries.length === 0}
+                onClick={handleJumpLatest}
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {t('queryNavigator.jumpLatest')}
               </button>

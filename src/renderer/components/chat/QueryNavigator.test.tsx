@@ -435,4 +435,227 @@ describe('QueryNavigator', () => {
     fireEvent.click(retryBtn);
     expect(onLoadOlder).toHaveBeenCalledTimes(1);
   });
+
+  it('includes send.request dispatch messages (with and without source_label) in the outline and navigates on click', () => {
+    const navigate = vi.fn();
+    const reqWithSource = [
+      '<system-reminder>',
+      '<agenteam-session-event version="1" type="send.request" source_label="前端体验助理">',
+      '<payload>修复 QueryNavigator 左侧大纲条\n并补齐单测</payload>',
+      '</agenteam-session-event>',
+      '</system-reminder>',
+    ].join('\n');
+    const reqWithoutSource = [
+      '<system-reminder>',
+      '<agenteam-session-event version="1" type="send.request">',
+      '<payload>核查附件预览逻辑</payload>',
+      '</agenteam-session-event>',
+      '</system-reminder>',
+    ].join('\n');
+
+    const { container } = render(
+      <QueryNavigator
+        messages={[
+          userMessage('req-1', reqWithSource),
+          userMessage('req-2', reqWithoutSource),
+          userMessage('u-3', '手工确认消息'),
+        ]}
+        scrollContainerRef={{ current: document.createElement('div') }}
+        pauseAutoScroll={vi.fn()}
+        onNavigateToQuery={navigate}
+      />,
+    );
+
+    const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]');
+    expect(rail).not.toBeNull();
+    fireEvent.mouseEnter(rail!);
+
+    const rows = container.querySelectorAll<HTMLButtonElement>('button[data-query-index]');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].querySelector('[data-query-brief]')?.textContent).toBe(
+      '[前端体验助理] 修复 QueryNavigator 左侧大纲条 并补齐单测',
+    );
+    expect(rows[1].querySelector('[data-query-brief]')?.textContent).toBe('核查附件预览逻辑');
+    expect(rows[2].querySelector('[data-query-brief]')?.textContent).toBe('手工确认消息');
+
+    fireEvent.click(rows[0]);
+    expect(navigate).toHaveBeenCalledWith('req-1');
+  });
+
+  it('keeps filtering send.result callbacks, pure hidden system-reminders, local-command-stdout, and task notifications', () => {
+    const sendResult = [
+      '<system-reminder>',
+      '<agenteam-session-event version="1" type="send.result" source_label="执行员工">',
+      '<payload>任务已完成</payload>',
+      '</agenteam-session-event>',
+      '</system-reminder>',
+    ].join('\n');
+    const hiddenReminder = '<system-reminder><HEARTBEAT>ping</HEARTBEAT></system-reminder>';
+    const localCmd = '<local-command-stdout>Cost: $0.01</local-command-stdout>';
+    const bgTaskNotif = '<task-notification>{"taskId":"bg-1","status":"completed"}</task-notification>';
+
+    const { container } = render(
+      <QueryNavigator
+        messages={[
+          userMessage('u-1', '真实问题 1'),
+          userMessage('res-1', sendResult),
+          userMessage('hid-1', hiddenReminder),
+          userMessage('cmd-1', localCmd),
+          userMessage('bg-1', bgTaskNotif),
+          userMessage('u-2', '真实问题 2'),
+          userMessage('u-3', '真实问题 3'),
+        ]}
+        scrollContainerRef={{ current: document.createElement('div') }}
+        pauseAutoScroll={vi.fn()}
+      />,
+    );
+
+    fireEvent.mouseEnter(container.querySelector<HTMLElement>('[data-query-navigator-rail]')!);
+    const rows = container.querySelectorAll<HTMLButtonElement>('button[data-query-index]');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].querySelector('[data-query-brief]')?.textContent).toBe('真实问题 1');
+    expect(rows[1].querySelector('[data-query-brief]')?.textContent).toBe('真实问题 2');
+    expect(rows[2].querySelector('[data-query-brief]')?.textContent).toBe('真实问题 3');
+    expect(container).not.toHaveTextContent('任务已完成');
+    expect(container).not.toHaveTextContent('Cost: $0.01');
+  });
+
+  it('includes attachment-only user messages in the outline with compact attachment previews', () => {
+    const navigate = vi.fn();
+    const singleAttachmentMsg: Message = {
+      id: 'att-1',
+      role: 'user',
+      content: '',
+      timestamp: new Date('2026-05-26T00:00:00Z'),
+      attachments: [{ id: 'a1', name: '设计稿.png', mimeType: 'image/png', size: 1024 }],
+    };
+    const multiAttachmentMsg: Message = {
+      id: 'att-2',
+      role: 'user',
+      content: '   ',
+      timestamp: new Date('2026-05-26T00:01:00Z'),
+      attachments: [
+        { id: 'a2', name: 'report.pdf', mimeType: 'application/pdf', size: 2048 },
+        { id: 'a3', name: 'data.csv', mimeType: 'text/csv', size: 512 },
+        { id: 'a4', name: 'notes.md', mimeType: 'text/markdown', size: 256 },
+      ],
+    };
+
+    const { container } = render(
+      <QueryNavigator
+        messages={[singleAttachmentMsg, multiAttachmentMsg, userMessage('u-3', '请分析附件')]}
+        scrollContainerRef={{ current: document.createElement('div') }}
+        pauseAutoScroll={vi.fn()}
+        onNavigateToQuery={navigate}
+      />,
+    );
+
+    const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]');
+    expect(rail).not.toBeNull();
+    fireEvent.mouseEnter(rail!);
+
+    const rows = container.querySelectorAll<HTMLButtonElement>('button[data-query-index]');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].querySelector('[data-query-brief]')?.textContent).toBe('设计稿.png');
+    expect(rows[1].querySelector('[data-query-brief]')?.textContent).toBe('report.pdf (+2)');
+    expect(rows[2].querySelector('[data-query-brief]')?.textContent).toBe('请分析附件');
+
+    fireEvent.click(rows[0]);
+    expect(navigate).toHaveBeenCalledWith('att-1');
+  });
+
+  it('keeps the rail visible when queries.length === 0 and hasMoreBefore === true, stays null-safe on expand/clicks, and populates after loading older pages', async () => {
+    const navigate = vi.fn();
+    const loadOlderSpy = vi.fn();
+    const sendResultOnly = [
+      '<system-reminder>',
+      '<agenteam-session-event version="1" type="send.result" source_label="员工">',
+      '<payload>回调结果</payload>',
+      '</agenteam-session-event>',
+      '</system-reminder>',
+    ].join('\n');
+
+    function ZeroVisibleHarness() {
+      const [messages, setMessages] = useState<Message[]>([
+        userMessage('res-1', sendResultOnly),
+        userMessage('res-2', sendResultOnly),
+      ]);
+      const [hasMoreBefore, setHasMoreBefore] = useState(true);
+
+      const handleLoadOlder = async () => {
+        loadOlderSpy();
+        await Promise.resolve();
+        setMessages(prev => [
+          userMessage('old-1', '更早历史提问 1'),
+          userMessage('old-2', '更早历史提问 2'),
+          userMessage('old-3', '更早历史提问 3'),
+          ...prev,
+        ]);
+        setHasMoreBefore(false);
+      };
+
+      return (
+        <QueryNavigator
+          sessionId="session-zero-visible"
+          messages={messages}
+          scrollContainerRef={{ current: document.createElement('div') }}
+          pauseAutoScroll={vi.fn()}
+          onNavigateToQuery={navigate}
+          hasMoreBefore={hasMoreBefore}
+          onLoadOlder={hasMoreBefore ? handleLoadOlder : undefined}
+        />
+      );
+    }
+
+    const { container } = render(<ZeroVisibleHarness />);
+
+    // Resting state shows at least 1 micro-tick instead of vanishing.
+    const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]');
+    expect(rail).not.toBeNull();
+    expect(container.querySelectorAll('[data-compact-tick]').length).toBeGreaterThanOrEqual(1);
+
+    // Expanding while queries.length === 0 must not crash, must not show "0 / 0" or "1 / 0",
+    // and clicking footer buttons while empty must stay null-safe.
+    fireEvent.mouseEnter(rail!);
+    const card = container.querySelector('[data-query-outline-card]');
+    expect(card).not.toBeNull();
+    expect(card).not.toHaveTextContent('0 / 0');
+    expect(card).not.toHaveTextContent('1 / 0');
+
+    const jumpTopBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '↑ 回到顶部');
+    const jumpLatestBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '↓ 跳到最新');
+    if (jumpTopBtn) fireEvent.click(jumpTopBtn);
+    if (jumpLatestBtn) fireEvent.click(jumpLatestBtn);
+
+    await waitFor(() => {
+      expect(loadOlderSpy).toHaveBeenCalledTimes(1);
+      expect(container.querySelectorAll('button[data-query-index]')).toHaveLength(3);
+    });
+
+    const firstLoaded = container.querySelector<HTMLButtonElement>('button[data-query-index="0"]')!;
+    expect(firstLoaded.querySelector('[data-query-brief]')?.textContent).toBe('更早历史提问 1');
+    fireEvent.click(firstLoaded);
+    expect(navigate).toHaveBeenCalledWith('old-1');
+  });
+
+  it('stays hidden when queries.length === 0 and hasMoreBefore === false', () => {
+    const sendResultOnly = [
+      '<system-reminder>',
+      '<agenteam-session-event version="1" type="send.result" source_label="员工">',
+      '<payload>回调结果</payload>',
+      '</agenteam-session-event>',
+      '</system-reminder>',
+    ].join('\n');
+
+    const { container } = render(
+      <QueryNavigator
+        messages={[userMessage('res-1', sendResultOnly)]}
+        scrollContainerRef={{ current: document.createElement('div') }}
+        pauseAutoScroll={vi.fn()}
+        hasMoreBefore={false}
+      />,
+    );
+
+    expect(container.firstElementChild).toBeNull();
+  });
 });
