@@ -18,7 +18,7 @@ import type { InitialMessage } from '@/types/tab';
 
 const tauriCoreMocks = vi.hoisted(() => ({
   invoke: vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(
-    async () => undefined,
+    async (command) => (command === 'cmd_all_agents_status' ? {} : undefined),
   ),
 }));
 
@@ -137,10 +137,13 @@ vi.mock('@/api/tauriClient', () => ({
 
 vi.mock('@/api/apiFetch', () => ({
   apiGetJson: vi.fn(async () => ({ success: true })),
+  apiPostJson: vi.fn(async () => ({ success: true, items: [] })),
 }));
 
 vi.mock('@/api/cronTaskClient', () => ({
   getAllCronTasks: vi.fn(async () => []),
+  getBackgroundSessions: vi.fn(async () => []),
+  getUnmigratedLegacyCronTasks: vi.fn(async () => []),
   getTabCronTask: vi.fn(async () => null),
   updateCronTaskTab: vi.fn(async () => undefined),
   createCronTask: vi.fn(),
@@ -471,6 +474,7 @@ vi.mock('@/config/configService', () => ({
   getAllMcpServers: vi.fn(async () => []),
   getEnabledMcpServerIds: vi.fn(async () => []),
   isImageUnderstandingSelectionAvailable: vi.fn(() => false),
+  loadAppConfig: vi.fn(async () => ({ agents: [] })),
   resolveProvider: vi.fn(() => mocks.provider),
 }));
 
