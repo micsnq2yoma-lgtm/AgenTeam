@@ -213,7 +213,7 @@ jobs:
           test -n "$R2_ACCOUNT_ID"
           test -n "$R2_ACCESS_KEY_ID"
           test -n "$R2_SECRET_ACCESS_KEY"
-          node scripts/publish-r2-release.mjs candidate
+          node scripts/publish-r2-release.mjs candidate --confirm-direct-production-publish
       # Runs only after the R2 upload and latest.json flip succeed, so the GitHub
       # Release never points users at a not-yet-live installer. Attaches the
       # metadata only (latest.json, signature, checksums) — never the 422 MB exe.
@@ -500,4 +500,4 @@ jobs:
           test -n "$R2_ACCOUNT_ID"
           test -n "$R2_ACCESS_KEY_ID"
           test -n "$R2_SECRET_ACCESS_KEY"
-          node scripts/publish-r2-release.mjs candidate-macos --platform darwin-aarch64
+          node scripts/publish-r2-release.mjs candidate-macos --platform darwin-aarch64 --confirm-direct-production-publish

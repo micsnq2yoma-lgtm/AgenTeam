@@ -113,7 +113,10 @@ test('self-hosted release mirror, updater endpoint, upgrade feed, and release CI
     /publish_r2:\s*\r?\n\s*if:\s*github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_r2 == true\)/,
   );
   assert.match(releaseWorkflow, /needs:\s*\[windows,\s*upgrade\]/);
-  assert.match(releaseWorkflow, /node scripts\/publish-r2-release\.mjs candidate/);
+  assert.match(
+    releaseWorkflow,
+    /node scripts\/publish-r2-release\.mjs candidate --confirm-direct-production-publish(?:\r?\n|$)/,
+  );
   assert.match(
     releaseWorkflow,
     /files=\(candidate\/latest\.json candidate\/\*-setup\.exe\.sig candidate\/SHA256SUMS\)/,
@@ -212,7 +215,10 @@ test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphol
     /publish_macos_r2:\s*\r?\n\s*if:\s*needs\.macos_arm64\.outputs\.artifact_ready == 'true' && \(github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_macos_r2 == true\)\)\s*\r?\n\s*needs:\s*\[macos_arm64\]/,
   );
   assert.match(releaseWorkflow, /node scripts\/agenteam-release\.mjs candidate-macos --platform darwin-aarch64/);
-  assert.match(releaseWorkflow, /node scripts\/publish-r2-release\.mjs candidate-macos --platform darwin-aarch64/);
+  assert.match(
+    releaseWorkflow,
+    /node scripts\/publish-r2-release\.mjs candidate-macos --platform darwin-aarch64 --confirm-direct-production-publish(?:\r?\n|$)/,
+  );
 });
 
 test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/latest-macos.json', async t => {
