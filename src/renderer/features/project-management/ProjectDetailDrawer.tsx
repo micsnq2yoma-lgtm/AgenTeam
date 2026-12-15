@@ -45,6 +45,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
   const overdue = isProjectItemOverdue(item);
   const meta = getStatusMeta(item.status, overdue);
   const needsAck = isProjectItemAlertable(item);
+  const isAutoSynced = Boolean(item.autoKey && item.source && item.source !== 'manual');
 
   return (
     <aside
@@ -55,7 +56,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
       {/* Header */}
       <div className="flex items-start justify-between gap-3 border-b border-[var(--line-subtle)] px-5 py-4">
         <div className="min-w-0 flex-1">
-          <div className="mb-1.5 flex items-center gap-2">
+          <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
             <span className="truncate rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
               {item.teamName}
             </span>
@@ -64,6 +65,14 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
             >
               {meta.label}
             </span>
+            {isAutoSynced && (
+              <span
+                data-pm-auto-badge
+                className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--paper)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]"
+              >
+                自动同步
+              </span>
+            )}
           </div>
           <h2 className="text-sm font-bold leading-snug text-[var(--ink)]">
             {item.title}
@@ -197,7 +206,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
           onClick={() => onJumpToLeader(item)}
           className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ink)] px-3 text-xs font-semibold text-[var(--paper)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
         >
-          <span>跳去负责人对话 →</span>
+          <span>{isAutoSynced ? '跳去对应对话 →' : '跳去负责人对话 →'}</span>
         </button>
 
         <div className="grid grid-cols-2 gap-2">
@@ -229,7 +238,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
           onClick={() => onDelete(item)}
           className="mt-0.5 text-center text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--error)] disabled:opacity-45"
         >
-          删除事项
+          {isAutoSynced ? '隐藏此自动项' : '删除事项'}
         </button>
       </div>
     </aside>

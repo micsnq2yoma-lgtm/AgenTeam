@@ -10,6 +10,8 @@ import {
   listProjectItems,
   markProjectItemNotified,
   routeProjectManagementAdmin,
+  setAutoProjectItemHidden,
+  setAutoProjectItemOverride,
   snoozeProjectItemReminder,
   updateProjectItem,
 } from './store';
@@ -34,13 +36,15 @@ describe('project-management store', () => {
 
   it('backs up corrupt store file to .corrupt-* before overwriting on next mutation', async () => {
     const empty = await listProjectItems(storePath);
-    expect(empty.version).toBe(1);
+    expect(empty.version).toBe(2);
     expect(empty.items).toEqual([]);
+    expect(empty.autoOverrides).toEqual({});
+    expect(empty.hiddenAutoKeys).toEqual([]);
 
     const corruptPayload = '{ not valid json - original user content';
     writeFileSync(storePath, corruptPayload, 'utf8');
     const recovered = await listProjectItems(storePath);
-    expect(recovered.version).toBe(1);
+    expect(recovered.version).toBe(2);
     expect(recovered.items).toEqual([]);
 
     // Next mutation must preserve original corrupt bytes in a .corrupt-* backup.
@@ -100,12 +104,12 @@ describe('project-management store', () => {
     expect(snoozed.snoozedUntil).toBeTruthy();
     expect(Date.parse(snoozed.snoozedUntil!)).toBeGreaterThan(Date.now());
     // Snoozing must not reset updatedAt (preserves waiting_user wait timer).
-    expect(snoozed.updatedAt).toBe(updatedAtBeforeSnooze);
+    expect('updatedAt' in snoozed ? snoozed.updatedAt : undefined).toBe(updatedAtBeforeSnooze);
 
     const notifiedIso = new Date(Date.now() - 60_000).toISOString();
     const notified = await markProjectItemNotified(created.id, notifiedIso, storePath);
     expect(notified.lastNotifiedAt).toBe(notifiedIso);
-    expect(notified.updatedAt).toBe(updatedAtBeforeSnooze);
+    expect('updatedAt' in notified ? notified.updatedAt : undefined).toBe(updatedAtBeforeSnooze);
 
     const acked = await acknowledgeProjectItem(created.id, 'in_progress', storePath);
     expect(acked.status).toBe('in_progress');
@@ -205,5 +209,39 @@ describe('project-management store', () => {
     );
     expect(safeUpdated.title).toBe(item.title);
     expect(safeUpdated.teamName).toBe('测试');
+  });
+
+  it('upgrades v1 files cleanly and persists autoOverrides, hiddenAutoKeys, and autoKey mutations with validation', async () => {
+    // Write a legacy v1 file without autoOverrides / hiddenAutoKeys.
+    writeFileSync(
+      storePath,
+      JSON.stringify({ version: 1, updatedAt: '2026-12-14T00:00:00.000Z', items: [] }),
+      'utf8',
+    );
+    const upgraded = await listProjectItems(storePath);
+    expect(upgraded.version).toBe(2);
+    expect(upgraded.autoOverrides).toEqual({});
+    expect(upgraded.hiddenAutoKeys).toEqual([]);
+
+    // Override + snooze + acknowledge + hide an autoKey.
+    await setAutoProjectItemOverride(
+      'session:sess-live-1',
+      { reminderEnabled: true, dueDate: '2026-12-25', status: 'waiting_user' },
+      storePath,
+    );
+    await snoozeProjectItemReminder('session:sess-live-1', 30, storePath);
+    await acknowledgeProjectItem('session:sess-live-1', 'in_progress', storePath);
+    const hiddenRes = await setAutoProjectItemHidden('task:task-old-1', true, storePath);
+    expect(hiddenRes.hiddenAutoKeys).toEqual(['task:task-old-1']);
+
+    // Invalid autoKey prefix is rejected.
+    await expect(
+      setAutoProjectItemHidden('evil:key', true, storePath),
+    ).rejects.toThrow(/Invalid autoKey/);
+
+    const persisted = await listProjectItems(storePath);
+    expect(persisted.autoOverrides?.['session:sess-live-1']?.reminderEnabled).toBe(true);
+    expect(persisted.autoOverrides?.['session:sess-live-1']?.status).toBe('in_progress');
+    expect(persisted.hiddenAutoKeys).toEqual(['task:task-old-1']);
   });
 });

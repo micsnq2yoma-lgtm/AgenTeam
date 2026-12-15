@@ -12,10 +12,12 @@ import { randomUUID } from 'crypto';
 import {
   diffCalendarDays,
   formatLocalDateIso,
+  isValidAutoKey,
   isValidCalendarDate,
   PROJECT_ITEM_LIMITS,
   PROJECT_ITEM_STATUSES,
   type CreateProjectItemInput,
+  type ProjectAutoOverride,
   type ProjectItem,
   type ProjectItemStatus,
   type ProjectItemUpdate,
@@ -36,10 +38,85 @@ export function resolveProjectManagementFilePath(overridePath?: string): string 
 
 function emptyDocument(): ProjectManagementDocument {
   return {
-    version: 1,
+    version: 2,
     updatedAt: new Date().toISOString(),
     items: [],
+    autoOverrides: {},
+    hiddenAutoKeys: [],
   };
+}
+
+function normalizeAutoOverride(raw: unknown): ProjectAutoOverride | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const out: ProjectAutoOverride = {};
+  if (typeof obj.status === 'string' && VALID_STATUS_SET.has(obj.status)) {
+    out.status = obj.status as ProjectItemStatus;
+  }
+  if (typeof obj.reminderEnabled === 'boolean') {
+    out.reminderEnabled = obj.reminderEnabled;
+  }
+  if (obj.remindAfterHours !== undefined) {
+    out.remindAfterHours = clampRemindAfterHours(obj.remindAfterHours, 2);
+  }
+  if (obj.snoozedUntil === null) {
+    out.snoozedUntil = null;
+  } else if (typeof obj.snoozedUntil === 'string') {
+    const normalized = normalizeIsoTimestamp(obj.snoozedUntil);
+    if (normalized) out.snoozedUntil = normalized;
+  }
+  if (obj.lastNotifiedAt === null) {
+    out.lastNotifiedAt = null;
+  } else if (typeof obj.lastNotifiedAt === 'string') {
+    const normalized = normalizeIsoTimestamp(obj.lastNotifiedAt);
+    if (normalized) out.lastNotifiedAt = normalized;
+  }
+  if (obj.progressPercent !== undefined) {
+    out.progressPercent = clampProgress(obj.progressPercent, 0);
+  }
+  if (obj.blockerNote === null) {
+    out.blockerNote = null;
+  } else if (typeof obj.blockerNote === 'string') {
+    out.blockerNote = trimBounded(obj.blockerNote, PROJECT_ITEM_LIMITS.maxBlockerLen) || null;
+  }
+  if (isValidCalendarDate(obj.dueDate)) {
+    out.dueDate = obj.dueDate.trim();
+  }
+  if (typeof obj.title === 'string') {
+    const title = trimBounded(obj.title, PROJECT_ITEM_LIMITS.maxTitleLen);
+    if (title) out.title = title;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function normalizeAutoOverrides(raw: unknown): Record<string, ProjectAutoOverride> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, ProjectAutoOverride> = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= PROJECT_ITEM_LIMITS.maxAutoOverrides) break;
+    if (!isValidAutoKey(key)) continue;
+    const normalized = normalizeAutoOverride(value);
+    if (!normalized) continue;
+    result[key.trim()] = normalized;
+    count += 1;
+  }
+  return result;
+}
+
+function normalizeHiddenAutoKeys(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const entry of raw) {
+    if (keys.length >= PROJECT_ITEM_LIMITS.maxHiddenAutoKeys) break;
+    if (!isValidAutoKey(entry)) continue;
+    const trimmed = entry.trim();
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    keys.push(trimmed);
+  }
+  return keys;
 }
 
 function clampProgress(value: unknown, fallback = 0): number {
@@ -202,9 +279,11 @@ function readDocumentUnlocked(
       if (normalized) items.push(normalized);
     }
     return {
-      version: 1,
+      version: 2,
       updatedAt: normalizeIsoTimestamp(parsed.updatedAt) ?? new Date().toISOString(),
       items,
+      autoOverrides: normalizeAutoOverrides(parsed.autoOverrides),
+      hiddenAutoKeys: normalizeHiddenAutoKeys(parsed.hiddenAutoKeys),
     };
   } catch (error) {
     console.warn('[project-management] Failed to parse store file, falling back to empty:', error);
@@ -492,11 +571,128 @@ export async function deleteProjectItem(id: string, overridePath?: string): Prom
   });
 }
 
+export async function setAutoProjectItemOverride(
+  autoKey: string,
+  patch: ProjectAutoOverride,
+  overridePath?: string,
+): Promise<ProjectAutoOverride> {
+  if (!isValidAutoKey(autoKey)) {
+    throw new Error(`Invalid autoKey: ${String(autoKey)}`);
+  }
+  if (!patch || typeof patch !== 'object') {
+    throw new Error('Invalid auto override patch');
+  }
+  const key = autoKey.trim();
+  const filePath = resolveProjectManagementFilePath(overridePath);
+  return await mutateDocument(filePath, (doc) => {
+    doc.version = 2;
+    const overrides = doc.autoOverrides ?? {};
+    const prev = overrides[key] ?? {};
+    const next: ProjectAutoOverride = { ...prev };
+
+    if (patch.status !== undefined) {
+      next.status = normalizeStatus(patch.status, prev.status ?? 'in_progress');
+    }
+    if (typeof patch.reminderEnabled === 'boolean') {
+      next.reminderEnabled = patch.reminderEnabled;
+    }
+    if (patch.remindAfterHours !== undefined) {
+      next.remindAfterHours = clampRemindAfterHours(
+        patch.remindAfterHours,
+        prev.remindAfterHours ?? 2,
+      );
+    }
+    if (patch.snoozedUntil !== undefined) {
+      if (patch.snoozedUntil === null) {
+        next.snoozedUntil = null;
+      } else {
+        const normalized = normalizeIsoTimestamp(patch.snoozedUntil);
+        if (!normalized) throw new Error('Invalid snoozedUntil timestamp');
+        next.snoozedUntil = normalized;
+      }
+    }
+    if (patch.lastNotifiedAt !== undefined) {
+      if (patch.lastNotifiedAt === null) {
+        next.lastNotifiedAt = null;
+      } else {
+        const normalized = normalizeIsoTimestamp(patch.lastNotifiedAt, {
+          rejectFutureMs: 5 * 60 * 1000,
+        });
+        if (!normalized) throw new Error('Invalid lastNotifiedAt timestamp');
+        next.lastNotifiedAt = normalized;
+      }
+    }
+    if (patch.progressPercent !== undefined) {
+      next.progressPercent = clampProgress(patch.progressPercent, prev.progressPercent ?? 0);
+    }
+    if (patch.blockerNote !== undefined) {
+      next.blockerNote =
+        patch.blockerNote === null
+          ? null
+          : trimBounded(patch.blockerNote, PROJECT_ITEM_LIMITS.maxBlockerLen) || null;
+    }
+    if (patch.dueDate !== undefined) {
+      if (!isValidCalendarDate(patch.dueDate)) {
+        throw new Error(`Invalid dueDate: ${String(patch.dueDate)}`);
+      }
+      next.dueDate = patch.dueDate.trim();
+    }
+    if (patch.title !== undefined) {
+      const bounded = trimBounded(patch.title, PROJECT_ITEM_LIMITS.maxTitleLen);
+      if (bounded) next.title = bounded;
+    }
+
+    if (!(key in overrides) && Object.keys(overrides).length >= PROJECT_ITEM_LIMITS.maxAutoOverrides) {
+      const oldestKey = Object.keys(overrides)[0];
+      if (oldestKey) delete overrides[oldestKey];
+    }
+    overrides[key] = next;
+    doc.autoOverrides = overrides;
+    return next;
+  });
+}
+
+export async function setAutoProjectItemHidden(
+  autoKey: string,
+  hidden = true,
+  overridePath?: string,
+): Promise<{ autoKey: string; hidden: boolean; hiddenAutoKeys: string[] }> {
+  if (!isValidAutoKey(autoKey)) {
+    throw new Error(`Invalid autoKey: ${String(autoKey)}`);
+  }
+  const key = autoKey.trim();
+  const filePath = resolveProjectManagementFilePath(overridePath);
+  return await mutateDocument(filePath, (doc) => {
+    doc.version = 2;
+    const current = new Set(doc.hiddenAutoKeys ?? []);
+    if (hidden) {
+      current.add(key);
+    } else {
+      current.delete(key);
+    }
+    const list = Array.from(current).slice(-PROJECT_ITEM_LIMITS.maxHiddenAutoKeys);
+    doc.hiddenAutoKeys = list;
+    return { autoKey: key, hidden, hiddenAutoKeys: list };
+  });
+}
+
 export async function acknowledgeProjectItem(
   id: string,
   nextStatus: 'in_progress' | 'done' = 'in_progress',
   overridePath?: string,
-): Promise<ProjectItem> {
+): Promise<ProjectItem | ProjectAutoOverride> {
+  if (isValidAutoKey(id)) {
+    return await setAutoProjectItemOverride(
+      id,
+      {
+        status: nextStatus,
+        blockerNote: null,
+        snoozedUntil: null,
+        ...(nextStatus === 'done' ? { progressPercent: 100 } : {}),
+      },
+      overridePath,
+    );
+  }
   return await updateProjectItem(
     id,
     {
@@ -517,7 +713,7 @@ export async function snoozeProjectItemReminder(
   id: string,
   minutes = 30,
   overridePath?: string,
-): Promise<ProjectItem> {
+): Promise<ProjectItem | ProjectAutoOverride> {
   if (
     typeof minutes !== 'number'
     || !Number.isFinite(minutes)
@@ -529,6 +725,9 @@ export async function snoozeProjectItemReminder(
     );
   }
   const snoozedUntil = new Date(Date.now() + minutes * 60 * 1000).toISOString();
+  if (isValidAutoKey(id)) {
+    return await setAutoProjectItemOverride(id, { snoozedUntil }, overridePath);
+  }
   return await updateProjectItem(
     id,
     {
@@ -547,13 +746,16 @@ export async function markProjectItemNotified(
   id: string,
   notifiedAtIso?: string,
   overridePath?: string,
-): Promise<ProjectItem> {
+): Promise<ProjectItem | ProjectAutoOverride> {
   const resolved =
     notifiedAtIso !== undefined
       ? normalizeIsoTimestamp(notifiedAtIso, { rejectFutureMs: 5 * 60 * 1000 })
       : new Date().toISOString();
   if (!resolved) {
     throw new Error('Invalid notifiedAt timestamp');
+  }
+  if (isValidAutoKey(id)) {
+    return await setAutoProjectItemOverride(id, { lastNotifiedAt: resolved }, overridePath);
   }
   return await updateProjectItem(
     id,
@@ -614,6 +816,22 @@ export async function routeProjectManagementAdmin(
       const notifiedAt = typeof payload.notifiedAt === 'string' ? payload.notifiedAt : undefined;
       const item = await markProjectItemNotified(id, notifiedAt);
       return { success: true, data: item };
+    }
+    if (route === 'project-management/override-auto') {
+      const autoKey = typeof payload.autoKey === 'string' ? payload.autoKey : '';
+      if (!autoKey) return { success: false, error: 'Missing autoKey' };
+      const patch = (payload.patch && typeof payload.patch === 'object'
+        ? payload.patch
+        : payload) as ProjectAutoOverride;
+      const override = await setAutoProjectItemOverride(autoKey, patch);
+      return { success: true, data: override };
+    }
+    if (route === 'project-management/hide-auto') {
+      const autoKey = typeof payload.autoKey === 'string' ? payload.autoKey : '';
+      if (!autoKey) return { success: false, error: 'Missing autoKey' };
+      const hidden = typeof payload.hidden === 'boolean' ? payload.hidden : true;
+      const result = await setAutoProjectItemHidden(autoKey, hidden);
+      return { success: true, data: result };
     }
     return { success: false, error: `Unknown project-management route: ${route}` };
   } catch (error) {

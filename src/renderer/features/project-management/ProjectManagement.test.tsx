@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import type { SessionMetadata } from '@/api/sessionClient';
+import type { SessionActivity } from '@/hooks/useSessionActivity';
+import type { Task } from '../../../shared/types/task';
 import {
   isProjectItemDueSoon,
   isProjectItemOverdue,
   isProjectItemReminderDue,
+  type ProjectAutoOverride,
   type ProjectItem,
 } from '../../../shared/types/projectManagement';
 import ProjectManagementPage from './ProjectManagementPage';
@@ -12,13 +16,22 @@ import { dispatchProjectManagementReminders } from './useProjectManagementRemind
 
 const mocks = vi.hoisted(() => ({
   items: [] as ProjectItem[],
+  autoOverrides: {} as Record<string, ProjectAutoOverride>,
+  hiddenAutoKeys: [] as string[],
+  sessions: [] as SessionMetadata[],
+  sessionActivity: new Map<string, SessionActivity>(),
+  liveTasks: [] as Task[],
   listProjectManagementItems: vi.fn(),
   createProjectManagementItem: vi.fn(),
   updateProjectManagementItem: vi.fn(),
   deleteProjectManagementItem: vi.fn(),
   acknowledgeProjectManagementItem: vi.fn(),
   snoozeProjectManagementItem: vi.fn(),
+  overrideAutoProjectManagementItem: vi.fn(),
+  hideAutoProjectManagementItem: vi.fn(),
   subscribeProjectManagementChanged: vi.fn(() => () => {}),
+  taskCenterAvailable: vi.fn(() => true),
+  taskList: vi.fn(),
 }));
 
 vi.mock('@/api/projectManagement', () => ({
@@ -28,7 +41,26 @@ vi.mock('@/api/projectManagement', () => ({
   deleteProjectManagementItem: mocks.deleteProjectManagementItem,
   acknowledgeProjectManagementItem: mocks.acknowledgeProjectManagementItem,
   snoozeProjectManagementItem: mocks.snoozeProjectManagementItem,
+  overrideAutoProjectManagementItem: mocks.overrideAutoProjectManagementItem,
+  hideAutoProjectManagementItem: mocks.hideAutoProjectManagementItem,
   subscribeProjectManagementChanged: mocks.subscribeProjectManagementChanged,
+}));
+
+vi.mock('@/api/taskCenter', () => ({
+  taskCenterAvailable: mocks.taskCenterAvailable,
+  taskList: mocks.taskList,
+}));
+
+vi.mock('@/hooks/useTaskCenterData', () => ({
+  usePassiveWorkspaceSessions: () => ({
+    sessions: mocks.sessions,
+    cronTasks: [],
+    loading: false,
+  }),
+}));
+
+vi.mock('@/hooks/useSessionActivity', () => ({
+  useSessionActivity: () => mocks.sessionActivity,
 }));
 
 vi.mock('@/hooks/useConfig', () => ({
@@ -92,6 +124,12 @@ function makeItem(overrides: Partial<ProjectItem> = {}): ProjectItem {
 describe('ProjectManagementPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.autoOverrides = {};
+    mocks.hiddenAutoKeys = [];
+    mocks.sessions = [];
+    mocks.sessionActivity = new Map();
+    mocks.liveTasks = [];
+    mocks.taskList.mockImplementation(async () => mocks.liveTasks);
     mocks.items = [
       makeItem({
         id: 'pm-waiting',
@@ -112,10 +150,21 @@ describe('ProjectManagementPage', () => {
     ];
 
     mocks.listProjectManagementItems.mockImplementation(async () => ({
-      version: 1,
+      version: 2,
       updatedAt: new Date().toISOString(),
       items: mocks.items,
+      autoOverrides: mocks.autoOverrides,
+      hiddenAutoKeys: mocks.hiddenAutoKeys,
     }));
+    mocks.overrideAutoProjectManagementItem.mockImplementation(async (autoKey: string, patch: ProjectAutoOverride) => {
+      const next = { ...(mocks.autoOverrides[autoKey] ?? {}), ...patch };
+      mocks.autoOverrides = { ...mocks.autoOverrides, [autoKey]: next };
+      return next;
+    });
+    mocks.hideAutoProjectManagementItem.mockImplementation(async (autoKey: string) => {
+      mocks.hiddenAutoKeys = Array.from(new Set([...mocks.hiddenAutoKeys, autoKey]));
+      return { autoKey, hidden: true, hiddenAutoKeys: mocks.hiddenAutoKeys };
+    });
     mocks.acknowledgeProjectManagementItem.mockImplementation(async (id: string) => {
       const target = mocks.items.find((i) => i.id === id)!;
       const updated: ProjectItem = {
@@ -223,6 +272,61 @@ describe('ProjectManagementPage', () => {
     await waitFor(() => {
       expect(mocks.createProjectManagementItem).toHaveBeenCalledTimes(1);
       expect(screen.getAllByText('上线前最终走查').length).toBeGreaterThan(0);
+    });
+  });
+
+  it('auto-syncs live sessions and tasks when manual store is empty, jumps to live session, and hides auto items persistently', async () => {
+    mocks.items = [];
+    mocks.sessions = [
+      {
+        id: 'sess-live-wait',
+        agentDir: '/work/atm',
+        title: '实时等待确认的会话',
+        createdAt: new Date().toISOString(),
+        lastActiveAt: new Date().toISOString(),
+      },
+    ];
+    mocks.sessionActivity = new Map<string, SessionActivity>([
+      ['sess-live-wait', 'waiting_for_user'],
+    ]);
+    mocks.liveTasks = [
+      {
+        id: 'task-live-run',
+        name: '实时运行中的自动化任务',
+        description: '',
+        status: 'running',
+        workspaceId: 'proj-course',
+        workspacePath: '/work/course',
+        sessionIds: ['sess-task-live'],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      } as unknown as Task,
+    ];
+
+    const onOpenSession = vi.fn();
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={onOpenSession} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-bar="session:sess-live-wait"]')).not.toBeNull();
+      expect(container.querySelector('[data-project-gantt-bar="task:task-live-run"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
+
+    // Open drawer for auto-synced session -> shows auto badge, jumps directly to live session, and can hide persistently.
+    fireEvent.click(container.querySelector('[data-project-gantt-bar="session:sess-live-wait"]')!);
+    const drawer = container.querySelector('[data-project-detail-drawer="session:sess-live-wait"]') as HTMLElement;
+    expect(drawer).not.toBeNull();
+    expect(drawer.querySelector('[data-pm-auto-badge]')?.textContent).toBe('自动同步');
+
+    fireEvent.click(within(drawer).getByRole('button', { name: /跳去对应对话/ }));
+    expect(onOpenSession).toHaveBeenCalledWith('sess-live-wait');
+
+    fireEvent.click(within(drawer).getByRole('button', { name: '隐藏此自动项' }));
+    await waitFor(() => {
+      expect(mocks.hideAutoProjectManagementItem).toHaveBeenCalledWith('session:sess-live-wait', true);
+      expect(container.querySelector('[data-project-gantt-bar="session:sess-live-wait"]')).toBeNull();
     });
   });
 });

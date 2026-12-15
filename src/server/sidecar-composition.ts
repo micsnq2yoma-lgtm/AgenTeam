@@ -192,6 +192,7 @@ const COMMON_ADMIN_PREFIXES = [
   'mcp/',
   'model/',
   'plugin/',
+  'project-management/',
   'readme/',
   'record/',
   'runtime/',

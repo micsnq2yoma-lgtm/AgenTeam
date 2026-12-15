@@ -17,13 +17,21 @@ import {
   markProjectManagementItemNotified,
   subscribeProjectManagementChanged,
 } from '@/api/projectManagement';
+import { taskCenterAvailable, taskList } from '@/api/taskCenter';
+import { useConfig } from '@/hooks/useConfig';
+import { useEmployees } from '@/hooks/useEmployees';
+import { useSessionActivity } from '@/hooks/useSessionActivity';
+import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import {
   countProjectManagementAlerts,
   isProjectItemOverdue,
   isProjectItemReminderDue,
+  type ProjectAutoOverride,
   type ProjectItem,
 } from '../../../shared/types/projectManagement';
+import type { Task } from '../../../shared/types/task';
+import { aggregateProjectManagementItems } from './autoSyncAggregator';
 
 const REMINDER_POLL_INTERVAL_MS = 60_000;
 const LOCAL_DEDUP_COOLDOWN_MS = 30 * 60 * 1000;
@@ -136,7 +144,20 @@ export function useProjectManagementReminders({
   alertCount: number;
   refresh: () => Promise<void>;
 } {
-  const [items, setItems] = useState<ProjectItem[]>([]);
+  const { projects } = useConfig();
+  const employees = useEmployees();
+  const visibleWorkspacePaths = useMemo(
+    () => projects.filter((p) => !p.hidden && !p.internal).map((p) => p.path),
+    [projects],
+  );
+  const { sessions } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
+  const sessionActivity = useSessionActivity();
+
+  const [manualItems, setManualItems] = useState<ProjectItem[]>([]);
+  const [autoOverrides, setAutoOverrides] = useState<Record<string, ProjectAutoOverride>>({});
+  const [hiddenAutoKeys, setHiddenAutoKeys] = useState<string[]>([]);
+  const [liveTasks, setLiveTasks] = useState<Task[]>([]);
+
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
   const pendingRefreshRef = useRef(false);
@@ -161,16 +182,19 @@ export function useProjectManagementReminders({
     }
     inFlightRef.current = true;
     try {
-      const doc = await listProjectManagementItems();
+      const [docResult, tasksResult] = await Promise.allSettled([
+        listProjectManagementItems(),
+        taskCenterAvailable() ? taskList() : Promise.resolve([] as Task[]),
+      ]);
       if (!mountedRef.current) return;
-      const nextItems = Array.isArray(doc?.items) ? doc.items : [];
-      setItems(nextItems);
-      await dispatchProjectManagementReminders({
-        items: nextItems,
-        osNotificationsEnabled: osNotificationsRef.current,
-        activeProjectManagementTabId: tabIdRef.current,
-        inMemoryLastFired: lastFiredRef.current,
-      });
+      if (docResult.status === 'fulfilled' && docResult.value) {
+        setManualItems(Array.isArray(docResult.value.items) ? docResult.value.items : []);
+        setAutoOverrides(docResult.value.autoOverrides ?? {});
+        setHiddenAutoKeys(docResult.value.hiddenAutoKeys ?? []);
+      }
+      if (tasksResult.status === 'fulfilled' && Array.isArray(tasksResult.value)) {
+        setLiveTasks(tasksResult.value);
+      }
     } catch {
       // Sidecar may not be ready yet during early app boot; ignore silently until next tick.
     } finally {
@@ -201,6 +225,31 @@ export function useProjectManagementReminders({
       window.clearInterval(timer);
     };
   }, [refresh]);
+
+  const items = useMemo(
+    () =>
+      aggregateProjectManagementItems({
+        projects,
+        employees,
+        sessions,
+        sessionActivity,
+        tasks: liveTasks,
+        manualItems,
+        autoOverrides,
+        hiddenAutoKeys,
+      }),
+    [autoOverrides, employees, hiddenAutoKeys, liveTasks, manualItems, projects, sessionActivity, sessions],
+  );
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    void dispatchProjectManagementReminders({
+      items,
+      osNotificationsEnabled: osNotificationsRef.current,
+      activeProjectManagementTabId: tabIdRef.current,
+      inMemoryLastFired: lastFiredRef.current,
+    });
+  }, [items]);
 
   const alertCount = useMemo(() => countProjectManagementAlerts(items), [items]);
 

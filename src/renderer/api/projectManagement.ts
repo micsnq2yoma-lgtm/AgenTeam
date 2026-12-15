@@ -6,6 +6,7 @@
 import { apiPostJson } from '@/api/apiFetch';
 import type {
   CreateProjectItemInput,
+  ProjectAutoOverride,
   ProjectItem,
   ProjectManagementDocument,
   UpdateProjectItemInput,
@@ -119,4 +120,29 @@ export async function markProjectManagementItemNotified(
   );
   emitProjectManagementChanged();
   return item;
+}
+
+export async function overrideAutoProjectManagementItem(
+  autoKey: string,
+  patch: ProjectAutoOverride,
+): Promise<ProjectAutoOverride> {
+  const override = await postProjectManagement<ProjectAutoOverride>(
+    '/api/admin/project-management/override-auto',
+    { autoKey, patch },
+  );
+  emitProjectManagementChanged();
+  return override;
+}
+
+export async function hideAutoProjectManagementItem(
+  autoKey: string,
+  hidden = true,
+): Promise<{ autoKey: string; hidden: boolean; hiddenAutoKeys: string[] }> {
+  const result = await postProjectManagement<{
+    autoKey: string;
+    hidden: boolean;
+    hiddenAutoKeys: string[];
+  }>('/api/admin/project-management/hide-auto', { autoKey, hidden });
+  emitProjectManagementChanged();
+  return result;
 }

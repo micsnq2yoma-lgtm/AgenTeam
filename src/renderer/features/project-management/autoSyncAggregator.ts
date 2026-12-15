@@ -1,0 +1,390 @@
+/**
+ * Pure real-time aggregator that derives live Project Management items from
+ * active team sessions, session activity states, and Task Center tasks, then
+ * merges them with persisted manual items, autoOverrides, and hiddenAutoKeys.
+ */
+
+import type { SessionMetadata } from '@/api/sessionClient';
+import type { EmployeeRecord } from '@/config/services/employeeService';
+import type { Project } from '@/config/types';
+import type { SessionActivity } from '@/hooks/useSessionActivity';
+import {
+  addCalendarDays,
+  diffCalendarDays,
+  formatLocalDateIso,
+  isProjectItemOverdue,
+  isValidCalendarDate,
+  type ProjectAutoOverride,
+  type ProjectItem,
+  type ProjectItemStatus,
+} from '../../../shared/types/projectManagement';
+import type { Task } from '../../../shared/types/task';
+import { workspacePathsEqual } from '../../../shared/workspacePath';
+
+export interface AutoSyncAggregateInput {
+  projects: readonly Project[];
+  employees: readonly EmployeeRecord[];
+  sessions: readonly SessionMetadata[];
+  sessionActivity: ReadonlyMap<string, SessionActivity>;
+  tasks: readonly Task[];
+  manualItems: readonly ProjectItem[];
+  autoOverrides?: Readonly<Record<string, ProjectAutoOverride>>;
+  hiddenAutoKeys?: readonly string[];
+  nowMs?: number;
+  recentCompletedWindowDays?: number;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const STATUS_SORT_WEIGHT: Record<ProjectItemStatus, number> = {
+  waiting_user: 0,
+  due_soon: 1,
+  in_progress: 2,
+  paused: 3,
+  done: 4,
+};
+
+function toLocalDateOrFallback(value?: string | number | null, fallbackDate?: string): string {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return formatLocalDateIso(new Date(value));
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed) {
+      if (isValidCalendarDate(trimmed)) return trimmed;
+      const parsed = Date.parse(trimmed);
+      if (!Number.isNaN(parsed)) {
+        return formatLocalDateIso(new Date(parsed));
+      }
+    }
+  }
+  return fallbackDate ?? formatLocalDateIso();
+}
+
+function toIsoTimestamp(value: string | number | undefined | null, fallbackIso: string): string {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return new Date(value).toISOString();
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value;
+  }
+  return fallbackIso;
+}
+
+function clampActiveStartDate(rawStartDate: string, todayIso: string, maxLookbackDays = 7): string {
+  const earliest = addCalendarDays(todayIso, -maxLookbackDays);
+  return diffCalendarDays(rawStartDate, earliest) < 0 ? earliest : rawStartDate;
+}
+
+function ensureDueAfterStart(startDate: string, dueDate: string): string {
+  return diffCalendarDays(dueDate, startDate) < 0 ? startDate : dueDate;
+}
+
+function applyAutoOverride(
+  item: ProjectItem,
+  override?: ProjectAutoOverride,
+): ProjectItem {
+  if (!override) return item;
+  const next: ProjectItem = { ...item };
+  if (override.status !== undefined) next.status = override.status;
+  if (typeof override.reminderEnabled === 'boolean') {
+    next.reminderEnabled = override.reminderEnabled;
+  }
+  if (override.remindAfterHours !== undefined) {
+    next.remindAfterHours = override.remindAfterHours;
+  }
+  if (override.snoozedUntil !== undefined) {
+    next.snoozedUntil = override.snoozedUntil;
+  }
+  if (override.lastNotifiedAt !== undefined) {
+    next.lastNotifiedAt = override.lastNotifiedAt;
+  }
+  if (override.progressPercent !== undefined) {
+    next.progressPercent = override.progressPercent;
+  }
+  if (override.blockerNote !== undefined) {
+    if (override.blockerNote === null) delete next.blockerNote;
+    else next.blockerNote = override.blockerNote;
+  }
+  if (override.dueDate && isValidCalendarDate(override.dueDate)) {
+    next.dueDate = ensureDueAfterStart(next.startDate, override.dueDate);
+  }
+  if (override.title?.trim()) {
+    next.title = override.title.trim();
+  }
+  return next;
+}
+
+function isWithinRecentWindow(value: string | number | undefined | null, nowMs: number, windowDays: number): boolean {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return nowMs - value <= windowDays * DAY_MS;
+  }
+  if (typeof value !== 'string' || !value) return false;
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return false;
+  return nowMs - parsed <= windowDays * DAY_MS;
+}
+
+export function aggregateProjectManagementItems({
+  projects,
+  employees,
+  sessions,
+  sessionActivity,
+  tasks,
+  manualItems,
+  autoOverrides = {},
+  hiddenAutoKeys = [],
+  nowMs = Date.now(),
+  recentCompletedWindowDays = 7,
+}: AutoSyncAggregateInput): ProjectItem[] {
+  const nowDate = new Date(nowMs);
+  const todayIso = formatLocalDateIso(nowDate);
+  const hiddenSet = new Set(hiddenAutoKeys);
+
+  const visibleProjects = projects.filter((p) => !p.hidden && !p.internal);
+  const findProjectByPath = (path?: string | null): Project | undefined => {
+    if (!path?.trim()) return undefined;
+    return visibleProjects.find((p) => workspacePathsEqual(p.path, path));
+  };
+  const findProjectById = (id?: string | null): Project | undefined => {
+    if (!id?.trim()) return undefined;
+    return visibleProjects.find((p) => p.id === id);
+  };
+
+  const employeeById = new Map<string, EmployeeRecord>();
+  const activeEmployeeSessionIds = new Set<string>();
+  for (const emp of employees) {
+    employeeById.set(emp.id, emp);
+    if (emp.activeSessionId) {
+      activeEmployeeSessionIds.add(emp.activeSessionId);
+    }
+  }
+
+  const claimedSessionIds = new Set<string>();
+  const autoItems: ProjectItem[] = [];
+
+  // 1. Task Center Tasks -> auto-task
+  for (const task of tasks) {
+    if (task.managedKind) continue;
+    if (task.status === 'archived') continue;
+
+    const autoKey = `task:${task.id}`;
+    const targetSessionId =
+      task.lastExecution?.sessionId
+      ?? task.preselectedSessionId
+      ?? task.sessionIds[0];
+
+    if (targetSessionId) {
+      claimedSessionIds.add(targetSessionId);
+    }
+
+    if (hiddenSet.has(autoKey)) continue;
+
+    const matchedProject =
+      findProjectByPath(task.workspacePath)
+      ?? findProjectById(task.workspaceId);
+
+    // Skip tasks belonging exclusively to a hidden/internal project that is not an independent automation task.
+    const rawProject =
+      projects.find((p) => (task.workspacePath && workspacePathsEqual(p.path, task.workspacePath)) || p.id === task.workspaceId);
+    if (rawProject?.internal) continue;
+
+    let status: ProjectItemStatus;
+    let progressPercent: number;
+    let blockerNote: string | undefined;
+
+    if (task.status === 'blocked') {
+      status = 'waiting_user';
+      progressPercent = 75;
+      blockerNote = task.lastExecution?.error?.trim() || '任务处于阻塞状态，需要你处理';
+    } else if (task.status === 'running') {
+      status = 'in_progress';
+      progressPercent = 55;
+    } else if (task.status === 'verifying') {
+      status = 'in_progress';
+      progressPercent = 85;
+    } else if (task.status === 'todo') {
+      status = 'in_progress';
+      progressPercent = 15;
+    } else if (task.status === 'stopped') {
+      if (!isWithinRecentWindow(task.updatedAt, nowMs, recentCompletedWindowDays)) {
+        continue;
+      }
+      status = 'paused';
+      progressPercent = 30;
+    } else {
+      // 'done'
+      const doneAt = task.lastExecutedAt ?? task.updatedAt;
+      if (!isWithinRecentWindow(doneAt, nowMs, recentCompletedWindowDays)) {
+        continue;
+      }
+      status = 'done';
+      progressPercent = 100;
+    }
+
+    // Elevate to waiting_user if its active session is currently waiting_for_user or errored.
+    const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
+    if (liveSessionAct === 'waiting_for_user' && status !== 'done') {
+      status = 'waiting_user';
+      blockerNote = blockerNote ?? '任务会话正在等待你确认';
+    } else if (liveSessionAct === 'error' && status !== 'done') {
+      status = 'waiting_user';
+      blockerNote = blockerNote ?? '任务最近一次执行出错';
+    }
+
+    const rawStart = toLocalDateOrFallback(task.lastExecutedAt ?? task.createdAt, todayIso);
+    const startDate = status === 'done' ? rawStart : clampActiveStartDate(rawStart, todayIso);
+    const rawDue =
+      task.endConditions?.deadline
+      ?? task.dispatchAt
+      ?? (status === 'done' ? toLocalDateOrFallback(task.updatedAt, todayIso) : todayIso);
+    const dueDate = ensureDueAfterStart(startDate, toLocalDateOrFallback(rawDue, todayIso));
+
+    const derived: ProjectItem = {
+      id: autoKey,
+      autoKey,
+      source: 'auto-task',
+      title: task.name?.trim() || '未命名自动化任务',
+      ...(matchedProject?.agentId ? { teamAgentId: matchedProject.agentId } : {}),
+      teamName: matchedProject?.name || '自动化任务',
+      ...(matchedProject?.path
+        ? { workspacePath: matchedProject.path }
+        : task.workspacePath
+          ? { workspacePath: task.workspacePath }
+          : {}),
+      ...(targetSessionId ? { targetSessionId } : {}),
+      status,
+      ...(blockerNote ? { blockerNote } : {}),
+      startDate,
+      dueDate,
+      reminderEnabled: false,
+      remindAfterHours: 2,
+      snoozedUntil: null,
+      lastNotifiedAt: null,
+      progressPercent,
+      updates: [],
+      createdAt: toIsoTimestamp(task.createdAt, nowDate.toISOString()),
+      updatedAt: toIsoTimestamp(task.updatedAt, nowDate.toISOString()),
+    };
+
+    autoItems.push(applyAutoOverride(derived, autoOverrides[autoKey]));
+  }
+
+  // 2. Active / Recent Team Sessions -> auto-session
+  for (const session of sessions) {
+    if (claimedSessionIds.has(session.id)) continue;
+    if (session.systemMaintenanceKind) continue;
+    if (session.sessionKind === 'meeting') continue;
+    if (session.cronTaskId) continue;
+
+    const matchedProject = findProjectByPath(session.agentDir);
+    if (!matchedProject) continue;
+
+    const autoKey = `session:${session.id}`;
+    if (hiddenSet.has(autoKey)) continue;
+
+    const activity = sessionActivity.get(session.id);
+    const isRecent = isWithinRecentWindow(session.lastActiveAt, nowMs, recentCompletedWindowDays);
+    const isEmployeeActive = activeEmployeeSessionIds.has(session.id);
+
+    let status: ProjectItemStatus;
+    let progressPercent: number;
+    let blockerNote: string | undefined;
+
+    if (activity === 'running') {
+      status = 'in_progress';
+      progressPercent = 55;
+    } else if (activity === 'waiting_for_user') {
+      status = 'waiting_user';
+      progressPercent = 80;
+      blockerNote = '该会话正在等待你确认或输入';
+    } else if (activity === 'error') {
+      status = 'waiting_user';
+      progressPercent = 70;
+      blockerNote = '该会话上次运行出错，请查看处理';
+    } else if (activity === 'completed' && isRecent) {
+      status = 'done';
+      progressPercent = 100;
+    } else if (isRecent && isEmployeeActive) {
+      // Recently active team member session (idle): surface as done so the Gantt chart reflects recent work.
+      status = 'done';
+      progressPercent = 100;
+    } else {
+      continue;
+    }
+
+    const emp = session.employeeId ? employeeById.get(session.employeeId) : undefined;
+    const rawTitle =
+      session.title?.trim()
+      || session.lastMessagePreview?.trim()
+      || emp?.name
+      || '未命名会话';
+
+    const rawStart = toLocalDateOrFallback(session.createdAt ?? session.lastActiveAt, todayIso);
+    const startDate = status === 'done'
+      ? toLocalDateOrFallback(session.lastActiveAt ?? session.createdAt, todayIso)
+      : clampActiveStartDate(rawStart, todayIso);
+    const dueDate = ensureDueAfterStart(
+      startDate,
+      status === 'done'
+        ? toLocalDateOrFallback(session.lastActiveAt, todayIso)
+        : todayIso,
+    );
+
+    const derived: ProjectItem = {
+      id: autoKey,
+      autoKey,
+      source: 'auto-session',
+      title: rawTitle,
+      ...(matchedProject.agentId ? { teamAgentId: matchedProject.agentId } : {}),
+      teamName: matchedProject.name,
+      workspacePath: matchedProject.path,
+      targetSessionId: session.id,
+      status,
+      ...(blockerNote ? { blockerNote } : {}),
+      startDate,
+      dueDate,
+      reminderEnabled: false,
+      remindAfterHours: 2,
+      snoozedUntil: null,
+      lastNotifiedAt: null,
+      progressPercent,
+      updates: [],
+      createdAt: session.createdAt || session.lastActiveAt || nowDate.toISOString(),
+      updatedAt: session.lastActiveAt || session.createdAt || nowDate.toISOString(),
+    };
+
+    autoItems.push(applyAutoOverride(derived, autoOverrides[autoKey]));
+  }
+
+  // 3. Merge manual items + auto items, deduplicating by autoKey.
+  const manualAutoKeys = new Set<string>();
+  const normalizedManual = manualItems.map((item) => {
+    if (item.autoKey) manualAutoKeys.add(item.autoKey);
+    return {
+      ...item,
+      source: item.source ?? ('manual' as const),
+    };
+  });
+
+  const merged = [
+    ...normalizedManual,
+    ...autoItems.filter((item) => !item.autoKey || !manualAutoKeys.has(item.autoKey)),
+  ];
+
+  // 4. Deterministic priority sort: waiting_user/overdue -> due_soon -> in_progress -> paused -> done, then updatedAt desc.
+  merged.sort((a, b) => {
+    const weightA =
+      a.status !== 'done' && isProjectItemOverdue(a, nowDate)
+        ? 0
+        : STATUS_SORT_WEIGHT[a.status];
+    const weightB =
+      b.status !== 'done' && isProjectItemOverdue(b, nowDate)
+        ? 0
+        : STATUS_SORT_WEIGHT[b.status];
+    if (weightA !== weightB) return weightA - weightB;
+    return Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || '');
+  });
+
+  return merged;
+}

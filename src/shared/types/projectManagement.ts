@@ -25,9 +25,26 @@ export interface ProjectItemUpdate {
   author?: string;
 }
 
+export type ProjectItemSource = 'manual' | 'auto-session' | 'auto-task' | 'auto-cron';
+
+export interface ProjectAutoOverride {
+  status?: ProjectItemStatus;
+  reminderEnabled?: boolean;
+  remindAfterHours?: number;
+  snoozedUntil?: string | null;
+  lastNotifiedAt?: string | null;
+  progressPercent?: number;
+  blockerNote?: string | null;
+  dueDate?: string;
+  title?: string;
+}
+
 export interface ProjectItem {
   id: string;
   title: string;
+  source?: ProjectItemSource;
+  /** Stable deterministic key for auto-synced items (e.g. `session:<id>`, `task:<id>`, `cron:<id>`). */
+  autoKey?: string;
   teamAgentId?: string;
   teamName: string;
   workspacePath?: string;
@@ -53,9 +70,11 @@ export interface ProjectItem {
 }
 
 export interface ProjectManagementDocument {
-  version: 1;
+  version: 1 | 2;
   updatedAt: string;
   items: ProjectItem[];
+  autoOverrides?: Record<string, ProjectAutoOverride>;
+  hiddenAutoKeys?: string[];
 }
 
 export interface CreateProjectItemInput {
@@ -101,11 +120,25 @@ export const PROJECT_ITEM_LIMITS = {
   maxUpdateTextLen: 500,
   maxArtifactPathLen: 500,
   maxUpdatesCount: 50,
+  maxHiddenAutoKeys: 500,
+  maxAutoOverrides: 500,
+  maxAutoKeyLen: 160,
   minRemindAfterHours: 0.5,
   maxRemindAfterHours: 168,
   minSnoozeMinutes: 1,
   maxSnoozeMinutes: 1440,
 } as const;
+
+export function isValidAutoKey(key?: unknown): key is string {
+  if (typeof key !== 'string') return false;
+  const trimmed = key.trim();
+  if (!trimmed || trimmed.length > PROJECT_ITEM_LIMITS.maxAutoKeyLen) return false;
+  return (
+    trimmed.startsWith('session:')
+    || trimmed.startsWith('task:')
+    || trimmed.startsWith('cron:')
+  );
+}
 
 /** Validate that a value is a real calendar date string in YYYY-MM-DD format. */
 export function isValidCalendarDate(dateStr?: unknown): dateStr is string {

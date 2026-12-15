@@ -4,22 +4,30 @@ import {
   acknowledgeProjectManagementItem,
   createProjectManagementItem,
   deleteProjectManagementItem,
+  hideAutoProjectManagementItem,
   listProjectManagementItems,
+  overrideAutoProjectManagementItem,
   snoozeProjectManagementItem,
   subscribeProjectManagementChanged,
   updateProjectManagementItem,
 } from '@/api/projectManagement';
+import { taskCenterAvailable, taskList } from '@/api/taskCenter';
 import { isLeaderEmployee } from '@/components/global-sidebar/leaderEmployee';
 import type { Project } from '@/config/types';
 import { useConfig } from '@/hooks/useConfig';
 import { useEmployees } from '@/hooks/useEmployees';
+import { useSessionActivity } from '@/hooks/useSessionActivity';
+import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import {
   countProjectManagementAlerts,
   isProjectItemAlertable,
   type CreateProjectItemInput,
+  type ProjectAutoOverride,
   type ProjectItem,
   type ProjectItemStatus,
 } from '../../../shared/types/projectManagement';
+import type { Task } from '../../../shared/types/task';
+import { aggregateProjectManagementItems } from './autoSyncAggregator';
 import { CreateProjectItemModal, type TeamOption } from './CreateProjectItemModal';
 import { ProjectDetailDrawer } from './ProjectDetailDrawer';
 import { ProjectGanttView, type GanttTimeScale } from './ProjectGanttView';
@@ -39,8 +47,17 @@ export default function ProjectManagementPage({
 }: ProjectManagementPageProps) {
   const { projects } = useConfig();
   const employees = useEmployees();
+  const visibleWorkspacePaths = useMemo(
+    () => projects.filter((p) => !p.hidden && !p.internal).map((p) => p.path),
+    [projects],
+  );
+  const { sessions } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
+  const sessionActivity = useSessionActivity();
 
-  const [items, setItems] = useState<ProjectItem[]>([]);
+  const [manualItems, setManualItems] = useState<ProjectItem[]>([]);
+  const [autoOverrides, setAutoOverrides] = useState<Record<string, ProjectAutoOverride>>({});
+  const [hiddenAutoKeys, setHiddenAutoKeys] = useState<string[]>([]);
+  const [liveTasks, setLiveTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -63,10 +80,24 @@ export default function ProjectManagementPage({
 
   const loadItems = useCallback(async () => {
     try {
-      const doc = await listProjectManagementItems();
+      const [docResult, tasksResult] = await Promise.allSettled([
+        listProjectManagementItems(),
+        taskCenterAvailable() ? taskList() : Promise.resolve([] as Task[]),
+      ]);
       if (!mountedRef.current) return;
-      setItems(Array.isArray(doc?.items) ? doc.items : []);
-      setLoadError(null);
+      if (docResult.status === 'fulfilled') {
+        const doc = docResult.value;
+        setManualItems(Array.isArray(doc?.items) ? doc.items : []);
+        setAutoOverrides(doc?.autoOverrides ?? {});
+        setHiddenAutoKeys(doc?.hiddenAutoKeys ?? []);
+        setLoadError(null);
+      } else {
+        const err = docResult.reason;
+        setLoadError(err instanceof Error ? err.message : '加载项目事项失败');
+      }
+      if (tasksResult.status === 'fulfilled' && Array.isArray(tasksResult.value)) {
+        setLiveTasks(tasksResult.value);
+      }
     } catch (err) {
       if (!mountedRef.current) return;
       setLoadError(err instanceof Error ? err.message : '加载项目事项失败');
@@ -76,6 +107,21 @@ export default function ProjectManagementPage({
       }
     }
   }, []);
+
+  const items = useMemo(
+    () =>
+      aggregateProjectManagementItems({
+        projects,
+        employees,
+        sessions,
+        sessionActivity,
+        tasks: liveTasks,
+        manualItems,
+        autoOverrides,
+        hiddenAutoKeys,
+      }),
+    [autoOverrides, employees, hiddenAutoKeys, liveTasks, manualItems, projects, sessionActivity, sessions],
+  );
 
   useEffect(() => {
     if (!isActive) return;
@@ -145,7 +191,11 @@ export default function ProjectManagementPage({
           || (item.workspacePath && p.path === item.workspacePath)
           || p.name === item.teamName,
       );
-      // Prefer the team leader's current live activeSessionId over a potentially stale snapshot.
+      // Auto-synced items jump directly to their own live session.
+      if (item.source && item.source !== 'manual' && item.targetSessionId?.trim()) {
+        return { sessionId: item.targetSessionId.trim(), project: matchedProject };
+      }
+      // Manual items prefer the team leader's current live activeSessionId over a potentially stale snapshot.
       if (matchedProject?.agentId) {
         const teamEmps = employees.filter((e) => e.teamAgentId === matchedProject.agentId);
         const leader = teamEmps.find((e) => isLeaderEmployee(e)) ?? teamEmps[0];
@@ -181,7 +231,7 @@ export default function ProjectManagementPage({
     try {
       const created = await createProjectManagementItem(input);
       if (!mountedRef.current) return;
-      setItems((prev) => [created, ...prev.filter((i) => i.id !== created.id)]);
+      setManualItems((prev) => [created, ...prev.filter((i) => i.id !== created.id)]);
       setSelectedItemId(created.id);
     } finally {
       if (mountedRef.current) setBusy(false);
@@ -194,7 +244,19 @@ export default function ProjectManagementPage({
     try {
       const updated = await acknowledgeProjectManagementItem(item.id, 'in_progress');
       if (!mountedRef.current) return;
-      setItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+      if (item.autoKey) {
+        setAutoOverrides((prev) => ({
+          ...prev,
+          [item.autoKey!]: {
+            ...(prev[item.autoKey!] ?? {}),
+            status: 'in_progress',
+            blockerNote: null,
+            snoozedUntil: null,
+          },
+        }));
+      } else {
+        setManualItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+      }
     } catch (err) {
       if (mountedRef.current) {
         setActionError(err instanceof Error ? err.message : '标记已确认失败');
@@ -210,7 +272,20 @@ export default function ProjectManagementPage({
     try {
       const updated = await snoozeProjectManagementItem(item.id, minutes);
       if (!mountedRef.current) return;
-      setItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+      if (item.autoKey) {
+        const snoozedUntil =
+          (updated as unknown as ProjectAutoOverride)?.snoozedUntil
+          ?? new Date(Date.now() + minutes * 60_000).toISOString();
+        setAutoOverrides((prev) => ({
+          ...prev,
+          [item.autoKey!]: {
+            ...(prev[item.autoKey!] ?? {}),
+            snoozedUntil,
+          },
+        }));
+      } else {
+        setManualItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+      }
     } catch (err) {
       if (mountedRef.current) {
         setActionError(err instanceof Error ? err.message : '延后提醒失败');
@@ -225,9 +300,15 @@ export default function ProjectManagementPage({
       setBusy(true);
       setActionError(null);
       try {
-        const updated = await updateProjectManagementItem(item.id, { status: nextStatus });
-        if (!mountedRef.current) return;
-        setItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+        if (item.autoKey) {
+          const override = await overrideAutoProjectManagementItem(item.autoKey, { status: nextStatus });
+          if (!mountedRef.current) return;
+          setAutoOverrides((prev) => ({ ...prev, [item.autoKey!]: override }));
+        } else {
+          const updated = await updateProjectManagementItem(item.id, { status: nextStatus });
+          if (!mountedRef.current) return;
+          setManualItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+        }
       } catch (err) {
         if (mountedRef.current) {
           setActionError(err instanceof Error ? err.message : '更新状态失败');
@@ -243,9 +324,15 @@ export default function ProjectManagementPage({
     setBusy(true);
     setActionError(null);
     try {
-      const updated = await updateProjectManagementItem(item.id, { reminderEnabled: enabled });
-      if (!mountedRef.current) return;
-      setItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+      if (item.autoKey) {
+        const override = await overrideAutoProjectManagementItem(item.autoKey, { reminderEnabled: enabled });
+        if (!mountedRef.current) return;
+        setAutoOverrides((prev) => ({ ...prev, [item.autoKey!]: override }));
+      } else {
+        const updated = await updateProjectManagementItem(item.id, { reminderEnabled: enabled });
+        if (!mountedRef.current) return;
+        setManualItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+      }
     } catch (err) {
       if (mountedRef.current) {
         setActionError(err instanceof Error ? err.message : '更新提醒开关失败');
@@ -259,13 +346,19 @@ export default function ProjectManagementPage({
     setBusy(true);
     setActionError(null);
     try {
-      await deleteProjectManagementItem(item.id);
-      if (!mountedRef.current) return;
-      setItems((prev) => prev.filter((entry) => entry.id !== item.id));
+      if (item.autoKey) {
+        const res = await hideAutoProjectManagementItem(item.autoKey, true);
+        if (!mountedRef.current) return;
+        setHiddenAutoKeys(res.hiddenAutoKeys);
+      } else {
+        await deleteProjectManagementItem(item.id);
+        if (!mountedRef.current) return;
+        setManualItems((prev) => prev.filter((entry) => entry.id !== item.id));
+      }
       setSelectedItemId((prev) => (prev === item.id ? null : prev));
     } catch (err) {
       if (mountedRef.current) {
-        setActionError(err instanceof Error ? err.message : '删除事项失败');
+        setActionError(err instanceof Error ? err.message : item.autoKey ? '隐藏自动项失败' : '删除事项失败');
       }
     } finally {
       if (mountedRef.current) setBusy(false);
