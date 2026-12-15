@@ -219,7 +219,12 @@ describe('SidebarBrandElectric', () => {
     expect(container.querySelector('[data-electric-logo="true"]')).toBeInTheDocument();
     expect(container.querySelector('[data-electric-arc="nt"]')).toBeInTheDocument();
     expect(container.querySelector('[data-electric-arc="te"]')).toBeInTheDocument();
-    expect(within(brandName).getByRole('img', { name: 'AgenTeam' })).toBeInTheDocument();
+    // Electric mode renders only a single wordmark node (no duplicate sr-only ProductWordmark ghost).
+    const electricWordmark = within(brandName).getByRole('img', { name: 'AgenTeam' });
+    expect(electricWordmark).toHaveAttribute('data-electric-wordmark', 'true');
+    expect(brandName.querySelectorAll('.agenteam-wordmark')).toHaveLength(1);
+    expect(brandName.querySelector('.sr-only')).toBeNull();
+    expect((brandName.textContent ?? '').match(/AGEN/g)).toHaveLength(1);
     expect(rafSpy).toHaveBeenCalledTimes(1);
 
     // Dragging back to default narrow width immediately cancels rAF and restores calm state

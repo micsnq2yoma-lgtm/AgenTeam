@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { productName } from '@/assets/brand/brand';
 import { ProductWordmark } from '@/components/brand/ProductWordmark';
 import {
   computeElectricArcGapPx,
@@ -200,57 +201,56 @@ export function SidebarBrandElectric({
   }, [arcGapPx, intensity, isElectricActive, paintElectricFrame, prefersReducedMotion]);
 
   const wordmarkContent = isElectricActive ? (
-    <>
-      <span className="sr-only">
-        <ProductWordmark showMark={false} />
+    <span
+      className="agenteam-wordmark global-sidebar-brand-electric-wordmark"
+      role="img"
+      aria-label={productName}
+      data-electric-wordmark="true"
+    >
+      <span className="global-sidebar-brand-electric-group" aria-hidden="true">AGEN</span>
+      <span
+        className="global-sidebar-brand-electric-arc-slot"
+        style={{ width: `${arcGapPx}px` }}
+        aria-hidden="true"
+        data-electric-arc="nt"
+      >
+        <canvas
+          ref={ntArcCanvasRef}
+          className="global-sidebar-brand-electric-arc-canvas pointer-events-none"
+          style={{
+            width: `${arcGapPx + ELECTRIC_ARC_BLEED_X * 2}px`,
+            height: `${ELECTRIC_ARC_CANVAS_HEIGHT}px`,
+          }}
+        />
       </span>
       <span
-        className="agenteam-wordmark global-sidebar-brand-electric-wordmark"
+        className="agenteam-wordmark-accent global-sidebar-brand-electric-accent"
         aria-hidden="true"
-        data-electric-wordmark="true"
+        style={{
+          textShadow: intensity > 0.1
+            ? `0 0 ${Math.round(5 * intensity)}px rgba(255, 192, 32, 0.55)`
+            : undefined,
+        }}
       >
-        <span className="global-sidebar-brand-electric-group">AGEN</span>
-        <span
-          className="global-sidebar-brand-electric-arc-slot"
-          style={{ width: `${arcGapPx}px` }}
-          data-electric-arc="nt"
-        >
-          <canvas
-            ref={ntArcCanvasRef}
-            className="global-sidebar-brand-electric-arc-canvas pointer-events-none"
-            style={{
-              width: `${arcGapPx + ELECTRIC_ARC_BLEED_X * 2}px`,
-              height: `${ELECTRIC_ARC_CANVAS_HEIGHT}px`,
-            }}
-          />
-        </span>
-        <span
-          className="agenteam-wordmark-accent global-sidebar-brand-electric-accent"
-          style={{
-            textShadow: intensity > 0.1
-              ? `0 0 ${Math.round(5 * intensity)}px rgba(255, 192, 32, 0.55)`
-              : undefined,
-          }}
-        >
-          T
-        </span>
-        <span
-          className="global-sidebar-brand-electric-arc-slot"
-          style={{ width: `${arcGapPx}px` }}
-          data-electric-arc="te"
-        >
-          <canvas
-            ref={teArcCanvasRef}
-            className="global-sidebar-brand-electric-arc-canvas pointer-events-none"
-            style={{
-              width: `${arcGapPx + ELECTRIC_ARC_BLEED_X * 2}px`,
-              height: `${ELECTRIC_ARC_CANVAS_HEIGHT}px`,
-            }}
-          />
-        </span>
-        <span className="global-sidebar-brand-electric-group">EAM</span>
+        T
       </span>
-    </>
+      <span
+        className="global-sidebar-brand-electric-arc-slot"
+        style={{ width: `${arcGapPx}px` }}
+        aria-hidden="true"
+        data-electric-arc="te"
+      >
+        <canvas
+          ref={teArcCanvasRef}
+          className="global-sidebar-brand-electric-arc-canvas pointer-events-none"
+          style={{
+            width: `${arcGapPx + ELECTRIC_ARC_BLEED_X * 2}px`,
+            height: `${ELECTRIC_ARC_CANVAS_HEIGHT}px`,
+          }}
+        />
+      </span>
+      <span className="global-sidebar-brand-electric-group" aria-hidden="true">EAM</span>
+    </span>
   ) : (
     <ProductWordmark showMark={false} />
   );

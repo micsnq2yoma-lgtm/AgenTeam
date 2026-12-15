@@ -2632,7 +2632,7 @@ function WorkspaceTree({
                               <button
                                 type="button"
                                 onClick={() => onLoadMore(project, memberRecent.length)}
-                                className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                                className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                                 data-global-sidebar-load-more
                               >
                                 <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
@@ -2648,7 +2648,7 @@ function WorkspaceTree({
                                   type="button"
                                   onClick={() => onToggleEarlier(project)}
                                   aria-expanded={earlierExpanded}
-                                  className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                                  className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                                   data-global-sidebar-earlier-toggle
                                 >
                                   <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.earlier')}</span>
@@ -2672,7 +2672,7 @@ function WorkspaceTree({
                                       <button
                                         type="button"
                                         onClick={() => onLoadMoreEarlier(project, memberEarlier.length)}
-                                        className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                                        className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                                         data-global-sidebar-earlier-load-more
                                       >
                                         <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
@@ -3201,7 +3201,7 @@ function SessionRow({
       className={
         isLeader
           ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-[33px] select-none items-center gap-1.5 pl-[7px] pr-[3px] text-[var(--ink)]'
-          : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center pl-3 pr-1 transition-colors ${
+          : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center gap-1.5 pl-2 pr-1 transition-colors ${
               active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
             }`
       }
@@ -3221,17 +3221,12 @@ function SessionRow({
         setMenu(true);
       }}
     >
-      {/* C1: Branch container has ml-6 (24px) + border-l (1px) + pl-1.5 (6px) = 31px.
-          Positioning this 16px slot at -left-[15px] aligns it to 16-32px (center 24px),
-          matching WorkspaceRow's pl-4 (16px) + w-4 (16px) icon column without shifting titles.
-          Promoted leader cards sit in ml-2 (8px) with 1px border + pl-[7px] (6.5px when
-          selected with 1.5px border) so the inline 16px slot also spans 16-32px (center 24px). */}
+      {/* Both leader and member rows sit inside .global-sidebar-team-sublist and share
+          one unified inline status-dot axis (8px left + 16px slot = 16px dot center,
+          30px text left edge). Leader rows have a 1px border + pl-[7px] (= 8px); member
+          rows have 0px border + pl-2 (= 8px). */}
       <span
-        className={
-          isLeader
-            ? 'pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center'
-            : 'pointer-events-none absolute -left-[15px] top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center'
-        }
+        className="pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center"
         data-global-sidebar-session-status-slot
         aria-hidden="true"
       >

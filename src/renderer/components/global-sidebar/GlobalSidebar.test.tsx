@@ -1948,8 +1948,10 @@ describe('GlobalSidebar rail flyout', () => {
     expect(runningBgBadge).toHaveAttribute('data-session-tag-status', 'running');
     expect(runningBgBadge.querySelector('svg.app-icon-background-progress')).toHaveClass('animate-spin');
     const firstSessionRow = firstSession.closest('[data-global-sidebar-session-row]');
-    expect(firstSessionRow).toHaveClass('h-8', 'pl-3');
-    expect(firstSessionRow?.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('absolute', '-left-[15px]', 'w-4');
+    expect(firstSessionRow).toHaveClass('h-8', 'pl-2', 'gap-1.5');
+    const firstStatusSlot = firstSessionRow?.querySelector('[data-global-sidebar-session-status-slot]');
+    expect(firstStatusSlot).toHaveClass('flex', 'w-4', 'shrink-0');
+    expect(firstStatusSlot).not.toHaveClass('absolute', '-left-[15px]');
     expect(firstSessionRow?.querySelector('[data-session-status-dot="completed"]')).not.toBeNull();
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).toHaveClass('text-sm');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('text-xs');
@@ -2528,7 +2530,7 @@ describe('GlobalSidebar rail flyout', () => {
 
     const earlierToggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
     expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(earlierToggle).toHaveClass('pl-3', 'pr-3', 'text-sm', 'font-normal');
+    expect(earlierToggle).toHaveClass('pl-[30px]', 'pr-3', 'text-sm', 'font-normal');
     // Left slot starts directly with the text label (no leading chevron offsetting the left axis).
     expect(earlierToggle.firstElementChild?.tagName).toBe('SPAN');
     expect(earlierToggle.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.earlier')));
@@ -2546,7 +2548,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.queryByText('Old task 6')).not.toBeInTheDocument();
 
     const loadMoreEarlier = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-load-more]')!;
-    expect(loadMoreEarlier).toHaveClass('pl-3', 'pr-3', 'text-sm', 'font-normal');
+    expect(loadMoreEarlier).toHaveClass('pl-[30px]', 'pr-3', 'text-sm', 'font-normal');
     expect(loadMoreEarlier.firstElementChild?.tagName).toBe('SPAN');
     expect(loadMoreEarlier.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
     expect(loadMoreEarlier).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 1 })));
@@ -2675,7 +2677,7 @@ describe('GlobalSidebar rail flyout', () => {
     expandAllTeamCards();
     const loadMore = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
     expect(loadMore).toBeInTheDocument();
-    expect(loadMore).toHaveClass('pl-3', 'pr-3', 'text-sm', 'font-normal');
+    expect(loadMore).toHaveClass('pl-[30px]', 'pr-3', 'text-sm', 'font-normal');
     expect(loadMore.firstElementChild?.tagName).toBe('SPAN');
     expect(loadMore.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
     expect(loadMore).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 2 })));
@@ -3146,8 +3148,10 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(memberTree!.contains(memberRow)).toBe(true);
     expect(memberTree!.contains(pinnedPlainRow)).toBe(true);
     expect(memberRow).not.toHaveAttribute('data-global-sidebar-leader-row');
-    expect(memberRow).toHaveClass('global-sidebar-resource-row', 'pr-1');
-    expect(memberRow.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('absolute', '-left-[15px]', 'w-4');
+    expect(memberRow).toHaveClass('global-sidebar-resource-row', 'gap-1.5', 'pl-2', 'pr-1');
+    const memberStatusSlot = memberRow.querySelector('[data-global-sidebar-session-status-slot]');
+    expect(memberStatusSlot).toHaveClass('flex', 'w-4', 'shrink-0');
+    expect(memberStatusSlot).not.toHaveClass('absolute', '-left-[15px]');
     expect(pinnedPlainRow).not.toHaveAttribute('data-global-sidebar-leader-row');
     expect(pinnedPlainRow).toHaveClass('global-sidebar-resource-row');
 
@@ -3205,9 +3209,11 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(branch.querySelector('[data-global-sidebar-leader-section]')).toBeNull();
     expect(branch.querySelector('[data-global-sidebar-member-tree]')).toBeNull();
     const row = screen.getByText('普通会话').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
-    expect(row).toHaveClass('global-sidebar-resource-row');
+    expect(row).toHaveClass('global-sidebar-resource-row', 'gap-1.5', 'pl-2');
     expect(row).not.toHaveAttribute('data-global-sidebar-leader-row');
-    expect(row.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('absolute', '-left-[15px]', 'w-4');
+    const plainStatusSlot = row.querySelector('[data-global-sidebar-session-status-slot]');
+    expect(plainStatusSlot).toHaveClass('flex', 'w-4', 'shrink-0');
+    expect(plainStatusSlot).not.toHaveClass('absolute', '-left-[15px]');
   });
 
   it('opens a standalone popout window on double-click, context menu action, or dragging out of the sidebar', async () => {
