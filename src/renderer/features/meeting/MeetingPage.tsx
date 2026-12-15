@@ -53,6 +53,7 @@ function toTimelineMessage(message: Message): MeetingTimelineMessage {
     id: message.id,
     role: message.role,
     content: flattenMessageContent(message.content),
+    attachments: message.attachments,
     timestamp:
       message.timestamp instanceof Date
         ? message.timestamp.toISOString()

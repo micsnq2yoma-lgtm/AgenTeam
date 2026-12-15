@@ -60,6 +60,7 @@ export const ALLOWED_IMAGE_MIME_TYPES = [
 ];
 
 /** Product boundary for chat image attachments. Larger images are routed as @path file references. */
+export const USER_IMAGE_ATTACHMENT_MAX_COUNT = 8;
 export const USER_IMAGE_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 
 /**

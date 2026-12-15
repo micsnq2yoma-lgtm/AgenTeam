@@ -1,4 +1,5 @@
 import { detachChatTabResources } from '@/features/chat/tabLifecycle';
+import { meetingDrafts } from './meetingDrafts';
 import type { MeetingTab } from '@/features/meeting/tabContract';
 import type { TabLifecycleAdapter } from '@/tab-workspace/useTabCloseController';
 
@@ -20,6 +21,8 @@ export function createMeetingTabLifecycle(
 ): TabLifecycleAdapter<MeetingTab> {
   return {
     afterDetach: async (tab) => {
+      meetingDrafts.delete(tab.sessionId);
+      meetingDrafts.delete(tab.id);
       await detachChatTabResources(tab, deps);
     },
   };

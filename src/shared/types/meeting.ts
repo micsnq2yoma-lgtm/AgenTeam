@@ -113,7 +113,15 @@ export interface MeetingProviderEnv {
   orgSlug?: string;
 }
 
+export interface MeetingImage {
+  id: string;
+  name: string;
+  mimeType: string;
+  data: string;
+}
+
 export interface MeetingSendRequest {
+  images?: MeetingImage[];
   clientRequestId: string;
   text: string;
   mentions: MeetingMentionTarget[];
