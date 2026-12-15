@@ -225,8 +225,6 @@ test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/la
   const tarBytes = Buffer.from('fake-tar-payload-signed-content');
   const baseUrl = 'https://download.agenteamhub.com/releases';
   const tarUrl = `${baseUrl}/v${version}/${tarName}`;
-  const dmgUrl = `${baseUrl}/v${version}/${dmgName}`;
-  const sigUrl = `${tarUrl}.sig`;
   const latestUrl = `${baseUrl}/latest-macos.json`;
 
   const cli = resolve(import.meta.dirname, '../node_modules/@tauri-apps/cli/tauri.js');

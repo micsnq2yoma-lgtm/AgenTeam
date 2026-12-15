@@ -232,7 +232,7 @@ function createEnv(overrides = {}) {
   };
 }
 
-async function seedCandidate(mock, signed, { releaseId, target, version, sha256, artifactName, signature }) {
+async function seedCandidate(mock, signed, { releaseId, target, sha256, artifactName, signature }) {
   const key = `candidates/${releaseId}/${target}/${sha256}/${artifactName}`;
   const bytes = await readFile(signed.artifactPath);
   mock.seed(PRIVATE_BUCKET, key, { body: bytes, contentType: 'application/octet-stream' });
