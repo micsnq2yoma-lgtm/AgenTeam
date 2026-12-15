@@ -11,6 +11,23 @@ const alias = [
   { find: /^lucide-umd-source(?=$|\?)/, replacement: resolve(__dirname, 'node_modules/lucide/dist/umd/lucide.min.js') },
 ];
 
+// Defensive guard for Windows checkouts/editors that save executable `.mjs`/`.js`
+// scripts with CRLF line endings: strip leading shebangs (LF or CRLF) while
+// preserving line numbering so Vitest SSR transforms never fail with SyntaxError.
+const stripShebangPlugin = {
+  name: 'agenteam-strip-shebang',
+  enforce: 'pre' as const,
+  transform(code: string, id: string) {
+    const cleanId = id.split('?', 1)[0];
+    if (!/\.(?:[cm]?js|[cm]?ts)$/.test(cleanId)) return null;
+    if (!code.startsWith('#!')) return null;
+    return {
+      code: code.replace(/^#![^\r\n]*(?:\r?\n|$)/, '\n'),
+      map: null,
+    };
+  },
+};
+
 // Test projects are split by what a test TOUCHES — so the dev loop gets a
 // fast, parallel pure-logic pool while stateful integration tests keep their
 // required serial isolation without mixing in credentialed real-network smoke.
@@ -36,6 +53,7 @@ const alias = [
 // need canvas / real WebView (pdf.js render, etc.) are out of scope for jsdom —
 // extract their pure logic and test that in `unit` instead.
 export default defineConfig({
+  plugins: [stripShebangPlugin],
   resolve: { alias },
   test: {
     // Coverage is aggregated across projects. No hard % threshold on purpose —
@@ -49,6 +67,7 @@ export default defineConfig({
     },
     projects: [
       {
+        plugins: [stripShebangPlugin],
         resolve: { alias },
         test: {
           name: 'unit',

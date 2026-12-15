@@ -10,6 +10,8 @@ import {
   SuccessIcon,
   WarningIcon,
 } from '@/components/icons';
+import type { AttachmentPreviewItem } from '@/components/AttachmentPreviewList';
+import { MeetingImages } from './MeetingImages';
 import Markdown from '@/components/Markdown';
 import { copyPlainText } from '@/utils/clipboard';
 
@@ -26,6 +28,7 @@ import eunuchAvatar from './assets/eunuch-1.png';
 import ministerAvatar from './assets/minister-1.png';
 
 export interface MeetingTimelineMessage {
+  attachments?: AttachmentPreviewItem[];
   id: string;
   role: 'user' | 'assistant';
   content: string;
@@ -339,7 +342,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
       return true;
     }
     // Hide assistant messages that only contained thinking/tool blocks with no final text yet
-    return stripThinkingTags(msg.content).length > 0;
+    return Boolean(msg.attachments?.length) || stripThinkingTags(msg.content).length > 0;
   });
 
   const activeThinkingList: MeetingThinkingSpeaker[] = [];
@@ -426,7 +429,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
             const optimisticStatus = msg.optimisticStatus ?? 'confirmed';
 
             return (
-              <div key={msg.id} className={rowSpacingClass}>
+              <div key={msg.clientRequestId ?? (msg.meetingMeta?.kind === 'user-message' ? msg.meetingMeta.clientRequestId : msg.id)} className={rowSpacingClass}>
                 {showDivider && dividerLabel && (
                   <div className={dividerSpacingClass} data-testid="meeting-time-divider">
                     <span className="meeting-time-pill">{dividerLabel}</span>
@@ -445,6 +448,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                           optimisticStatus === 'failed' ? 'ring-1 ring-red-500/40' : ''
                         }`}
                       >
+                        {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
                         <div className="whitespace-pre-wrap break-words">{displayText}</div>
                       </div>
 
@@ -483,7 +487,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                           <MeetingMessageActionButtons
                             messageId={msg.id}
                             senderName="我"
-                            content={displayText}
+                            content={displayText || '[图片]'}
                             onQuoteMessage={onQuoteMessage}
                           />
                         </div>
@@ -624,7 +628,8 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                       } max-w-full border px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)]`}
                     >
                       <div className="min-w-0">
-                        <Markdown compact>{cleanContent}</Markdown>
+                        {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
+                        {cleanContent && <Markdown compact>{cleanContent}</Markdown>}
                       </div>
                     </div>
 
@@ -635,7 +640,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                       <MeetingMessageActionButtons
                         messageId={msg.id}
                         senderName={meta.speakerName}
-                        content={cleanContent}
+                        content={cleanContent || '[图片]'}
                         onQuoteMessage={onQuoteMessage}
                       />
                     </div>
@@ -701,7 +706,8 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                     className={`meeting-bubble-left ${isGrouped ? '' : 'has-tail'} max-w-full border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)]`}
                   >
                     <div className="min-w-0">
-                      <Markdown compact>{cleanContent}</Markdown>
+                      {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
+                      {cleanContent && <Markdown compact>{cleanContent}</Markdown>}
                     </div>
                   </div>
 
@@ -712,7 +718,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                     <MeetingMessageActionButtons
                       messageId={msg.id}
                       senderName="公公（会议助理）"
-                      content={cleanContent}
+                      content={cleanContent || '[图片]'}
                       onQuoteMessage={onQuoteMessage}
                     />
                   </div>

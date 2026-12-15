@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createMeetingDrafts, meetingDrafts } from './meetingDrafts';
 import type { MeetingTab } from './tabContract';
 import { createMeetingTabLifecycle } from './tabLifecycle';
 
@@ -34,7 +35,12 @@ describe('Meeting tab close lifecycle', () => {
       log: vi.fn(),
     });
 
+    const draft = { text: 'pending', images: [], mentions: [] };
+    meetingDrafts.set(tab().id, draft);
+    meetingDrafts.set(tab().sessionId, draft);
     await lifecycle.afterDetach?.(tab(), 'user');
+    expect(meetingDrafts.get(tab().id)).toBeUndefined();
+    expect(meetingDrafts.get(tab().sessionId)).toBeUndefined();
 
     expect(calls).toEqual([
       'background:meeting-session-1',
@@ -69,5 +75,34 @@ describe('Meeting tab close lifecycle', () => {
     );
     expect(appSource).toContain('createMeetingTabLifecycle');
     expect(appSource).toMatch(/meeting:\s*meetingTabLifecycle/);
+  });
+});
+
+describe('Meeting draft limits', () => {
+  const draft = { text: 'draft', mentions: [], images: [{ id: '1', name: 'x.png', mimeType: 'image/png', data: 'YWJj' }] };
+
+  it('evicts the least recently edited entry and releases bytes on replacement and deletion', () => {
+    const cache = createMeetingDrafts(2, 8);
+    cache.set('a', draft);
+    cache.set('b', draft);
+    cache.set('a', draft);
+    cache.set('c', draft);
+    expect(cache.get('b')).toBeUndefined();
+    expect(cache.get('a')).toEqual(draft);
+    cache.delete('a');
+    cache.set('d', draft);
+    expect(cache.get('c')).toEqual(draft);
+    expect(cache.get('d')).toEqual(draft);
+  });
+
+  it('limits total base64 bytes without mutating live drafts or evicting their text', () => {
+    const cache = createMeetingDrafts(4, 8);
+    cache.set('a', draft);
+    cache.set('b', { ...draft, text: '' });
+    cache.set('c', { ...draft, images: [...draft.images, ...draft.images] });
+    expect(cache.get('a')).toEqual({ ...draft, images: [] });
+    expect(cache.get('b')).toBeUndefined();
+    expect(cache.get('c')?.images).toHaveLength(2);
+    expect(draft.images).toHaveLength(1);
   });
 });

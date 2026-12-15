@@ -18,3 +18,7 @@ specs/handoff/upstream_cdn_migration/cuse/v0.4.8/*.json -text
 
 # Product Skill requirements are authored against canonical LF text.
 bundled-skills/** text eol=lf
+
+# ES module scripts may start with a POSIX shebang (`#!/usr/bin/env node`);
+# Windows checkouts must keep LF so Vitest/Node never see a CRLF shebang.
+*.mjs text eol=lf

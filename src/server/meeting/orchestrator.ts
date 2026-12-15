@@ -24,7 +24,11 @@ import {
   getActiveSessionTranscript,
   getSessionMetadata,
   updateSessionMetadataForBinding,
+  getAttachmentPath,
 } from '../SessionStore';
+import { messageAttachmentsFromImagePayloads } from '../runtimes/image-payload';
+import { detectImageMimeFromBase64 } from '../utils/image-mime';
+import { isImageMimeType, USER_IMAGE_ATTACHMENT_MAX_BYTES, USER_IMAGE_ATTACHMENT_MAX_COUNT } from '../../shared/fileTypes';
 import type { ActiveMeetingTranscript } from './inbox-receiver';
 import { resolveEmployeeActiveTarget } from '../employees/admin-handlers';
 import { listEmployees, type EmployeeStoreOptions } from '../employees/employee-store';
@@ -247,7 +251,19 @@ export async function handleMeetingSend(
       },
     };
   }
-  if (!text) {
+  const images = request.images ?? [];
+  if (!Array.isArray(images) || images.length > USER_IMAGE_ATTACHMENT_MAX_COUNT ||
+      images.some(img => !img || typeof img.id !== 'string' || typeof img.name !== 'string'
+        || !isImageMimeType(img.mimeType) || typeof img.data !== 'string'
+        || 'kind' in img || img.data.length > Math.ceil(USER_IMAGE_ATTACHMENT_MAX_BYTES / 3) * 4
+        || Buffer.byteLength(img.data, 'base64') > USER_IMAGE_ATTACHMENT_MAX_BYTES
+        || detectImageMimeFromBase64(img.data) !== (img.mimeType === 'image/jpg' ? 'image/jpeg' : img.mimeType))) {
+    return {
+      status: 400,
+      response: { ok: false, dispatches: [], assistantTriggered: false, code: 'invalid_args', error: '图片格式、大小或数量不符合要求' },
+    };
+  }
+  if (!text && !images.length) {
     return {
       status: 400,
       response: {
@@ -255,7 +271,7 @@ export async function handleMeetingSend(
         dispatches: [],
         assistantTriggered: false,
         code: 'invalid_args',
-        error: 'text is required',
+        error: 'text or images required',
       },
     };
   }
@@ -503,7 +519,10 @@ export async function handleMeetingSend(
       dispatches,
     };
 
+    const savedImages = messageAttachmentsFromImagePayloads(meetingSessionId, images);
+    const attachments = savedImages.map(({ id, name, mimeType, relativePath }) => ({ id, name, mimeType, path: relativePath }));
     const userMessage: TranscriptMessage = {
+      ...(attachments.length ? { attachments } : {}),
       id: userMessageId,
       role: 'user',
       content: text,
@@ -529,7 +548,12 @@ export async function handleMeetingSend(
 
     if (pendingIndices.length > 0) {
       const sendInbox = deps.sendInbox ?? handleAdminInbox;
-      const forwardPrompt = buildMeetingForwardPrompt(text);
+      // Internal inbox events are text-only. Reference only the current turn's
+      // server-generated files, never paths supplied by the sender.
+      const forwardPrompt = [
+        buildMeetingForwardPrompt(text),
+        ...attachments.map(image => '图片附件：' + getAttachmentPath(image.path)),
+      ].join('\n');
       const concurrency = deps.maxConcurrency ?? MAX_CONCURRENT_MEETING_DISPATCHES;
 
       let latestDispatchUpdateOp: TranscriptOperation | null = null;
@@ -635,6 +659,12 @@ export async function handleMeetingSend(
       const engine = deps.getEngine();
       const admission = await engine.sendDesktopMessage({
         text: reminderPrompt,
+        // Both runtime adapters persist inline input. Reuse the visible message's files.
+        ...(savedImages.length ? {
+          images: savedImages.map(({ id, name, mimeType, relativePath, size }) => ({
+            kind: 'attachment_ref' as const, id, name, mimeType, relativePath, sizeBytes: size,
+          })),
+        } : {}),
         sessionId: meetingSessionId,
         workspacePath: meetingMeta.agentDir,
         scenario: { type: 'desktop' },

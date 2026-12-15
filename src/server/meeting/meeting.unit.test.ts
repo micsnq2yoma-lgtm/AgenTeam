@@ -1,3 +1,10 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as dataRoot from '../utils/data-root';
+import { messageAttachmentsFromImagePayloads, resolveImagePayloads } from '../runtimes/image-payload';
+import type { ImagePayload } from '../runtimes/types';
+import * as store from '../SessionStore';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -96,6 +103,94 @@ describe('Agent Meeting orchestrator & inbox receiver (A1-A6)', () => {
     expect(sendInbox).not.toHaveBeenCalled();
     expect(sendDesktopMessage).not.toHaveBeenCalled();
     expect(transcript.writer.projection.messages.size).toBe(1);
+  });
+
+  it('rejects invalid image payloads before admitting a meeting message', async () => {
+    const image = { id: 'x', name: 'x.png', mimeType: 'image/png', data: 'iVBORw0KGgo=' };
+    const oversized = Buffer.alloc(10 * 1024 * 1024 + 1);
+    Buffer.from(image.data, 'base64').copy(oversized);
+    for (const images of [[{ ...image, data: oversized.toString('base64') }], [{ ...image, data: 'YWJj' }], Array(9).fill(image), [{ ...image, kind: 'attachment_ref' }]]) {
+      const result = await handleMeetingSend('meeting-1', { clientRequestId: 'invalid', text: '', mentions: [], images }, {});
+      expect(result.status).toBe(400);
+    }
+  });
+
+  it('persists image-only messages once and delivers images to both recipients', async () => {
+    const { transcript } = createInMemoryTranscript();
+    const sendInbox = vi.fn(async (_caller, req) => ({
+      status: 200,
+      response: { delivered: true, messageId: req.messageId, replyBack: true },
+    }));
+    const employees = [
+      {
+        id: 'emp-lead-1',
+        teamAgentId: 'team-1',
+        name: '研发负责人',
+        roleTitle: '项目负责人',
+        activeSessionId: 'sess-lead-1',
+        archivedSessionIds: [],
+        createdAt: '2026-12-09T08:00:00Z',
+        updatedAt: '2026-12-09T08:00:00Z',
+      },
+    ];
+    const deps = {
+      getSessionMeta: (id: string) =>
+        id === 'meeting-1' ? makeMeetingMeta() : id === 'sess-lead-1' ? makeTargetMeta(id) : null,
+      getTranscript: async () => transcript,
+      listAllEmployees: () => employees,
+      resolveEmployeeTarget: (empId: string) =>
+        empId === 'emp-lead-1'
+          ? { ok: true as const, employee: employees[0]!, activeSessionId: 'sess-lead-1' }
+          : { ok: false as const, code: 'employee_not_found' as const, error: 'not found' },
+      resolveWorkspaceRegistry: async () =>
+        ({
+          agentProjections: [
+            { agentId: 'team-1', workspacePath: '/tmp/team-1', agent: { name: '研发团队' } },
+          ],
+        }) as never,
+      sendInbox,
+    };
+
+    let resolvedData: string[] | undefined;
+    const sendDesktopMessage = vi.fn(async (request: { images?: ImagePayload[] }) => {
+      // Execute the same attachment persistence and resolution as both runtime adapters.
+      messageAttachmentsFromImagePayloads('meeting-1', request.images);
+      const resolved = resolveImagePayloads('meeting-1', request.images);
+      resolvedData = resolved?.map(img => img.data);
+      return { success: true };
+    });
+    const root = mkdtempSync(join(tmpdir(), 'meeting-images-'));
+    const dataDir = vi.spyOn(dataRoot, 'resolveAgenteamDataDir').mockReturnValue(root);
+    const images = Array.from({ length: 8 }, (_, i) => ({
+      id: String(i), name: 'clip.png', mimeType: 'image/png', data: 'iVBORw0KGgo=',
+    }));
+    try {
+      const request = {
+        clientRequestId: 'image-only', text: '', images,
+        mentions: [{ kind: 'assistant' as const }, { kind: 'all_leaders' as const }],
+      };
+      const options = { ...deps, getEngine: () => ({ sendDesktopMessage }) };
+      const result = await handleMeetingSend('meeting-1', request, options);
+      expect(result.status).toBe(200);
+      await handleMeetingSend('meeting-1', request, options);
+      expect(readdirSync(store.getAttachmentPath('meeting-1'))).toHaveLength(images.length);
+      expect(result.response.assistantError).toBeUndefined();
+      expect(resolvedData).toEqual(images.map(img => img.data));
+      expect(sendDesktopMessage).toHaveBeenCalledTimes(1);
+      const path = transcript.writer.projection.messages.get(result.response.messageId!)?.attachments?.[0]?.path;
+      expect(path).toMatch(/^meeting-1\//);
+      const absolute = store.getAttachmentPath(path!);
+      expect(absolute.startsWith(root)).toBe(true);
+      expect(readFileSync(absolute).toString('base64')).toBe(images[0]!.data);
+      const refs = sendDesktopMessage.mock.calls[0]![0].images;
+      expect(refs?.map(img => img.kind === 'attachment_ref' && img.relativePath)).toEqual(
+        transcript.writer.projection.messages.get(result.response.messageId!)?.attachments?.map(att => att.path),
+      );
+      expect(sendInbox.mock.calls[0]?.[1].prompt).toContain(absolute);
+    } finally {
+      dataDir.mockRestore();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('deduplicates replayed clientRequestId and overlapping @所有人 + @leader (A6)', async () => {

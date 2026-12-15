@@ -8,7 +8,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import { CheckIcon, ChevronDownIcon, CloseIcon, SendIcon } from '@/components/icons';
+import { ALLOWED_IMAGE_MIME_TYPES } from '../../../shared/fileTypes';
+import type { MeetingImage } from '../../../shared/types/meeting';
+import { meetingDrafts as draftCache } from './meetingDrafts';
+import { MeetingImages, imagePreview, useMeetingImages } from './MeetingImages';
+import { ImagePlusIcon, CheckIcon, ChevronDownIcon, CloseIcon, SendIcon } from '@/components/icons';
 
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
@@ -56,10 +60,11 @@ export interface MeetingComposerProps {
   /** Receives the rendered floating composer height so the message list can reserve scroll clearance. */
   onHeightChange?: (height: number) => void;
   onSend: (payload: {
+    images?: MeetingImage[];
     clientRequestId: string;
     text: string;
     mentions: MeetingMentionTarget[];
-  }) => Promise<void> | void;
+  }) => Promise<boolean | void> | void;
 }
 
 const DEFAULT_MODEL_OPTIONS: readonly MeetingModelOption[] = [
@@ -74,9 +79,6 @@ export function resolveMeetingPickerMaxHeightPx(composerTop: number, containerTo
   if (!Number.isFinite(available)) return 0;
   return Math.max(0, available);
 }
-
-// Lightweight in-memory draft cache so switching tabs never loses typed decree text.
-const draftCache = new Map<string, { text: string; mentions: MeetingMentionTarget[] }>();
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -159,6 +161,11 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     const wrapperRef = useRef<HTMLDivElement | null>(null);
     const innerRef = useRef<HTMLDivElement | null>(null);
 
+    const inputFile = useRef<HTMLInputElement>(null);
+    const submitting = useRef(false);
+    const { images, setImages, reading, imageError, addFiles, dragHandlers, dragging } =
+      useMeetingImages(initialDraft?.images, wrapperRef, sending);
+
     const resolvedModelOptions = modelOptions && modelOptions.length > 0
       ? modelOptions
       : DEFAULT_MODEL_OPTIONS;
@@ -168,12 +175,12 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     // Persist draft in memory across tab switches
     useEffect(() => {
       if (!draftKey) return;
-      if (text || selectedMentions.length > 0) {
-        draftCache.set(draftKey, { text, mentions: selectedMentions });
+      if (text || images.length || selectedMentions.length > 0) {
+        draftCache.set(draftKey, { text, mentions: selectedMentions, images });
       } else {
         draftCache.delete(draftKey);
       }
-    }, [draftKey, selectedMentions, text]);
+    }, [draftKey, images, selectedMentions, text]);
 
     const findPopoverBoundary = useCallback((root: HTMLElement): Element | null => {
       // Bound popovers by the MeetingView header bottom (falling back to the view top),
@@ -334,6 +341,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     }, [activeTeamId, employees, pickerQuery, teamNameMap, visibleTeams]);
 
     const addMention = useCallback((mention: MeetingMentionTarget) => {
+      if (submitting.current) return;
       const key = mentionTargetKey(mention);
       const token = mentionTargetToken(mention);
       setSelectedMentions((prev) =>
@@ -389,21 +397,28 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
 
     const commitSend = useCallback(
       async (payload: { clientRequestId: string; text: string; mentions: MeetingMentionTarget[] }) => {
-        setText('');
-        setSelectedMentions([]);
-        setPickerOpen(false);
-        setPickerQuery('');
+        if (submitting.current || sending || reading) return;
+        submitting.current = true;
         setPendingConfirm(null);
-        onClearQuote?.();
-        if (draftKey) draftCache.delete(draftKey);
-        await onSend(payload);
+        try {
+          if (await onSend({ ...payload, ...(images.length ? { images } : {}) }) === false) return;
+          setText('');
+          setImages([]);
+          setSelectedMentions([]);
+          setPickerOpen(false);
+          setPickerQuery('');
+          onClearQuote?.();
+          if (draftKey) draftCache.delete(draftKey);
+        } finally {
+          submitting.current = false;
+        }
       },
-      [draftKey, onClearQuote, onSend],
+      [draftKey, images, onClearQuote, onSend, reading, sending, setImages],
     );
 
     const handleSubmit = useCallback(() => {
       const trimmed = text.trim();
-      if (!trimmed || sending) return;
+      if ((!trimmed && !images.length) || sending || reading || pendingConfirm) return;
       const synced = syncMentionsWithText(trimmed, selectedMentions);
       const composedText = quotedMessage
         ? `> 引用 ${quotedMessage.senderName}：${quotedMessage.preview}\n\n${trimmed}`
@@ -429,7 +444,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
         text: composedText,
         mentions: synced,
       });
-    }, [commitSend, employees, quotedMessage, selectedMentions, sending, text, visibleTeams]);
+    }, [commitSend, employees, images, pendingConfirm, reading, quotedMessage, selectedMentions, sending, text, visibleTeams]);
 
     const handleChange = useCallback((value: string) => {
       setText(value);
@@ -437,6 +452,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       const match = value.match(/(?:^|\s)@([^\s@]*)$/u);
       if (match) {
         const q = match[1] ?? '';
+        setModelMenuOpen(false);
         setPickerOpen(true);
         setPickerQuery(q);
         setPickerFocusCol(q.trim() ? 'members' : 'members');
@@ -450,7 +466,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     // Unified dual-column keyboard navigation for @ picker (works from textarea or search input).
     const handlePickerKeyDown = useCallback(
       (e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>): boolean => {
-        if (!pickerOpen) return false;
+        if (!pickerOpen || isImeComposingEvent(e) || (e.key === 'Enter' && e.shiftKey)) return false;
         const hasQuery = Boolean(pickerQuery.trim());
         const effectiveCol: 'teams' | 'members' =
           hasQuery || visibleTeams.length === 0 ? 'members' : pickerFocusCol;
@@ -599,6 +615,8 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     return (
       <div
         ref={wrapperRef}
+        {...dragHandlers}
+        inert={sending}
         className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center px-4 pb-4"
         data-testid="meeting-composer-overlay"
       >
@@ -819,7 +837,23 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
               </button>
             </div>
           )}
+          {images.length > 0 && (
+            <MeetingImages attachments={images.map(imagePreview)} onRemove={id => setImages(prev => prev.filter(img => img.id !== id))} />
+          )}
+          {imageError && <div role="alert" className="text-xs text-[var(--ink-muted)]">{imageError}</div>}
+          {dragging && <div className="text-xs text-[var(--accent)]">松开添加图片</div>}
           <textarea
+            onPaste={event => {
+              const { items, files } = event.clipboardData;
+              const fromItems = Array.from(items ?? []).flatMap(item => {
+                const file = item.kind === 'file' && item.type.startsWith('image/') && item.getAsFile();
+                return file ? [file] : [];
+              });
+              const pasted = fromItems.length ? fromItems : Array.from(files ?? []).filter(file => file.type.startsWith('image/'));
+              if (!pasted.length) return;
+              event.preventDefault();
+              addFiles(pasted);
+            }}
             ref={textareaRef}
             rows={1}
             value={text}
@@ -941,12 +975,21 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
             </div>
 
             <div className="flex items-center gap-2.5">
+              <input hidden multiple type="file" ref={inputFile} accept={ALLOWED_IMAGE_MIME_TYPES.join(',')}
+                onChange={event => {
+                  addFiles(Array.from(event.target.files ?? []));
+                  event.target.value = '';
+                }} />
+              <button type="button" aria-label="添加图片" disabled={sending || reading}
+                className="text-[var(--ink-muted)] hover:text-[var(--accent)]" onClick={() => inputFile.current?.click()}>
+                <ImagePlusIcon className="h-4 w-4" />
+              </button>
               <span className="hidden text-xs text-[var(--ink-muted)] sm:inline">
                 Enter 发送 · Shift+Enter 换行
               </span>
               <button
                 type="button"
-                disabled={!text.trim() || sending}
+                disabled={(!text.trim() && !images.length) || sending || reading}
                 onClick={handleSubmit}
                 aria-label="发送"
                 title="发送"

@@ -238,7 +238,19 @@ test("prepared bundle validation closes warm-cache corruption and target drift",
   writeFileSync(manifestPath, JSON.stringify(manifest));
 
   chmodSync(join(root, manifest.worker.path), 0o644);
-  assert.equal(validatePreparedBundle(root, expected), false);
+  assert.equal(
+    validatePreparedBundle(root, expected, { hostPlatform: "darwin" }),
+    false,
+  );
+  assert.equal(
+    validatePreparedBundle(root, expected, { hostPlatform: "linux" }),
+    false,
+  );
+  if (process.platform !== "win32") {
+    assert.equal(validatePreparedBundle(root, expected), false);
+  } else {
+    assert.equal(validatePreparedBundle(root, expected), true);
+  }
   chmodSync(join(root, manifest.worker.path), 0o755);
 
   writeFileSync(join(root, "legal", "NOTICE"), "corrupt but nonempty");

@@ -550,4 +550,22 @@ describe('Portable QA Assembler (R-11)', () => {
     expect(failedVerify.ok).toBe(false);
     expect(failedVerify.target.mismatched).toHaveLength(1);
   });
+
+  it('loads .mjs modules containing CRLF shebangs without SyntaxError (DEF-004)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-crlf-shebang-'));
+    try {
+      const crlfModulePath = join(dir, 'crlf-shebang-fixture.mjs');
+      writeFileSync(
+        crlfModulePath,
+        "#!/usr/bin/env node\r\nexport const crlfShebangMarker = 'loaded-ok';\r\n",
+        'utf8',
+      );
+      const mod = (await import(/* @vite-ignore */ crlfModulePath)) as {
+        crlfShebangMarker: string;
+      };
+      expect(mod.crlfShebangMarker).toBe('loaded-ok');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

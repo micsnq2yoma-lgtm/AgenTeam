@@ -6,10 +6,12 @@ import { isLeaderEmployee } from '../../../shared/leaderEmployee';
 import type { MeetingTeamDirectoryEntry } from '../../../shared/meetingMentions';
 import type {
   MeetingMentionTarget,
+  MeetingImage,
   MeetingSendRequest,
   MeetingSendResponse,
 } from '../../../shared/types/meeting';
 import { CourtMeetingStage } from './CourtMeetingStage';
+import { imagePreview } from './MeetingImages';
 import { MeetingComposer, type MeetingComposerHandle } from './MeetingComposer';
 import {
   MeetingMessageList,
@@ -269,9 +271,10 @@ export function MeetingView({
   );
 
   const handleQuoteMessage = useCallback((quote: MeetingQuoteTarget) => {
+    if (sending) return;
     setQuotedMessage(quote);
     composerRef.current?.focus();
-  }, []);
+  }, [sending]);
 
   const handleClearQuote = useCallback(() => {
     setQuotedMessage(null);
@@ -282,6 +285,7 @@ export function MeetingView({
       clientRequestId: string;
       text: string;
       mentions: MeetingMentionTarget[];
+      images?: MeetingImage[];
     }) => {
       setSending(true);
       setErrorMessage(null);
@@ -291,6 +295,7 @@ export function MeetingView({
         id: `optimistic-${payload.clientRequestId}`,
         role: 'user',
         content: payload.text,
+        attachments: payload.images?.map(imagePreview),
         timestamp: new Date().toISOString(),
         clientRequestId: payload.clientRequestId,
         optimisticStatus: 'sending',
@@ -327,6 +332,7 @@ export function MeetingView({
             setErrorMessage(result.assistantError);
           }
         }
+        return result.ok;
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : '发送失败');
         setOptimisticMessages((prev) =>
@@ -336,6 +342,7 @@ export function MeetingView({
               : item,
           ),
         );
+        return false;
       } finally {
         setSending(false);
       }
