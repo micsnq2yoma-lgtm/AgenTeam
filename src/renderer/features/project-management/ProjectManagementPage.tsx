@@ -21,7 +21,6 @@ import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import type { CronTask } from '@/types/cronTask';
 import {
-  countProjectManagementAlerts,
   isProjectItemAlertable,
   type CreateProjectItemInput,
   type ProjectAutoOverride,
@@ -41,6 +40,29 @@ export interface ProjectManagementPageProps extends ProjectManagementBinding {
 }
 
 type ProjectViewMode = 'gantt' | 'board';
+type FocusFilter = 'attention' | 'in_progress' | 'pending' | 'done';
+
+const FOCUS_KPI_DEFS: readonly {
+  key: FocusFilter;
+  label: string;
+}[] = [
+  { key: 'attention', label: '待我/逾期' },
+  { key: 'in_progress', label: '进行中' },
+  { key: 'pending', label: '待开始/暂停' },
+  { key: 'done', label: '已完成' },
+];
+
+/** Hide noisy completed auto-synced chat sessions while keeping every active/waiting auto item and all manual items. */
+function isDenoisedAutoHistoryItem(item: ProjectItem): boolean {
+  return item.source === 'auto-session' && item.status === 'done';
+}
+
+function matchesFocusFilter(item: ProjectItem, filter: FocusFilter): boolean {
+  if (item.status === 'done') return filter === 'done';
+  if (isProjectItemAlertable(item)) return filter === 'attention';
+  if (item.status === 'in_progress') return filter === 'in_progress';
+  return filter === 'pending';
+}
 
 export default function ProjectManagementPage({
   isActive = true,
@@ -68,7 +90,9 @@ export default function ProjectManagementPage({
 
   const [viewMode, setViewMode] = useState<ProjectViewMode>('gantt');
   const [timeScale, setTimeScale] = useState<GanttTimeScale>('day');
-  const [onlyWaitingMine, setOnlyWaitingMine] = useState(false);
+  const [focusFilter, setFocusFilter] = useState<FocusFilter | 'all'>('all');
+  const [coreOnly, setCoreOnly] = useState(true);
+  const [doneExpanded, setDoneExpanded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -169,12 +193,31 @@ export default function ProjectManagementPage({
       });
   }, [employees, projects]);
 
-  const alertCount = useMemo(() => countProjectManagementAlerts(items), [items]);
+  const visibleSourceItems = useMemo(
+    () => (coreOnly ? items.filter((item) => !isDenoisedAutoHistoryItem(item)) : items),
+    [coreOnly, items],
+  );
+
+  const focusCounts = useMemo<Record<FocusFilter, number>>(() => {
+    const counts: Record<FocusFilter, number> = {
+      attention: 0,
+      in_progress: 0,
+      pending: 0,
+      done: 0,
+    };
+    for (const item of visibleSourceItems) {
+      if (item.status === 'done') counts.done += 1;
+      else if (isProjectItemAlertable(item)) counts.attention += 1;
+      else if (item.status === 'in_progress') counts.in_progress += 1;
+      else counts.pending += 1;
+    }
+    return counts;
+  }, [visibleSourceItems]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((item) => {
-      if (onlyWaitingMine && !isProjectItemAlertable(item)) {
+    return visibleSourceItems.filter((item) => {
+      if (focusFilter !== 'all' && !matchesFocusFilter(item, focusFilter)) {
         return false;
       }
       if (!q) return true;
@@ -184,7 +227,18 @@ export default function ProjectManagementPage({
         || (item.blockerNote?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [items, onlyWaitingMine, searchQuery]);
+  }, [focusFilter, searchQuery, visibleSourceItems]);
+
+  const handleKpiClick = useCallback(
+    (key: FocusFilter) => {
+      const next = focusFilter === key ? 'all' : key;
+      setFocusFilter(next);
+      if (next === 'done') {
+        setDoneExpanded(true);
+      }
+    },
+    [focusFilter],
+  );
 
   const selectedItem = useMemo(
     () => items.find((item) => item.id === selectedItemId) ?? null,
@@ -382,13 +436,6 @@ export default function ProjectManagementPage({
     }
   }, []);
 
-  const handleQuickLocateAlert = useCallback(() => {
-    const firstAlert = items.find((item) => isProjectItemAlertable(item));
-    if (firstAlert) {
-      setSelectedItemId(firstAlert.id);
-    }
-  }, [items]);
-
   const selectedLeaderTarget = selectedItem ? resolveLeaderTarget(selectedItem) : null;
   const canJumpToSelectedLeader = Boolean(
     selectedLeaderTarget?.sessionId || selectedLeaderTarget?.project,
@@ -437,30 +484,6 @@ export default function ProjectManagementPage({
               状态看板
             </button>
           </div>
-
-          {/* Filter: Only waiting mine */}
-          <button
-            type="button"
-            aria-pressed={onlyWaitingMine}
-            onClick={() => setOnlyWaitingMine((prev) => !prev)}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${
-              onlyWaitingMine
-                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)]'
-                : 'border-[color-mix(in_srgb,var(--accent)_35%,var(--line))] bg-[var(--accent-warm-subtle)] text-[var(--accent)] hover:brightness-97'
-            }`}
-          >
-            <span>⏳ 只看待我处理</span>
-            <span
-              data-pm-waiting-count
-              className={`inline-flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 text-xs font-bold ${
-                onlyWaitingMine
-                  ? 'bg-white/25 text-[var(--paper)]'
-                  : 'bg-[var(--accent)] text-[var(--paper)]'
-              }`}
-            >
-              {alertCount}
-            </span>
-          </button>
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -513,38 +536,82 @@ export default function ProjectManagementPage({
         </div>
       </header>
 
-      {/* Anti-forgetting Reminder Banner */}
+      {/* Status Focus KPI Strip */}
       {items.length > 0 && (
         <div className="shrink-0 px-5 pt-2.5">
-          {alertCount > 0 ? (
-            <div
-              data-pm-reminder-banner="alert"
-              className="flex items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--accent)_34%,var(--line))] bg-[var(--accent-warm-subtle)] px-3.5 py-2 text-xs"
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-pm-kpi-strip>
+            {FOCUS_KPI_DEFS.map(({ key, label }) => {
+              const isActive = focusFilter === key;
+              const count = focusCounts[key];
+              const activeClass =
+                key === 'attention'
+                  ? 'border-[color-mix(in_srgb,var(--error)_45%,var(--line))] bg-[var(--error-bg)]'
+                  : key === 'in_progress'
+                    ? 'border-[color-mix(in_srgb,var(--info)_45%,var(--line))] bg-[var(--info-bg)]'
+                    : key === 'pending'
+                      ? 'border-[color-mix(in_srgb,var(--warning)_45%,var(--line))] bg-[var(--warning-bg)]'
+                      : 'border-[color-mix(in_srgb,var(--success)_45%,var(--line))] bg-[var(--success-bg)]';
+              const countColor =
+                count === 0
+                  ? 'text-[var(--ink-muted)]'
+                  : key === 'attention'
+                    ? 'text-[var(--error)]'
+                    : key === 'in_progress'
+                      ? 'text-[var(--info)]'
+                      : key === 'pending'
+                        ? 'text-[var(--warning)]'
+                        : 'text-[var(--success)]';
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  data-pm-kpi={key}
+                  aria-pressed={isActive}
+                  onClick={() => handleKpiClick(key)}
+                  className={`flex min-w-0 flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left transition-colors ${
+                    isActive
+                      ? activeClass
+                      : 'border-[var(--line-subtle)] bg-[var(--paper-elevated)] hover:border-[var(--line)]'
+                  }`}
+                >
+                  <span className={`text-lg font-bold tabular-nums ${countColor}`}>
+                    {key === 'attention' ? (
+                      <span data-pm-waiting-count>{count}</span>
+                    ) : (
+                      count
+                    )}
+                  </span>
+                  <span className="text-xs font-semibold text-[var(--ink-secondary)]">
+                    {label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <span className="text-xs tabular-nums text-[var(--ink-muted)]">
+              显示 {filteredItems.length} / {items.length} 项
+            </span>
+            <button
+              type="button"
+              data-pm-core-only-toggle
+              aria-pressed={coreOnly}
+              onClick={() => setCoreOnly((prev) => !prev)}
+              className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition-colors ${
+                coreOnly
+                  ? 'border-[color-mix(in_srgb,var(--accent)_35%,var(--line))] bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
+                  : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+              }`}
             >
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 font-bold text-[var(--accent)]">
-                  防遗忘提醒
-                </span>
-                <span className="truncate text-[var(--ink-secondary)]">
-                  当前有 <strong className="text-[var(--ink)]">{alertCount}</strong> 项待你处理或临期/超期事项，避免阻塞团队推进
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={handleQuickLocateAlert}
-                className="shrink-0 font-semibold text-[var(--accent)] hover:underline"
-              >
-                点击快速定位 →
-              </button>
-            </div>
-          ) : (
-            <div
-              data-pm-reminder-banner="clear"
-              className="flex items-center justify-between rounded-xl border border-[color-mix(in_srgb,var(--success)_35%,var(--line))] bg-[color-mix(in_srgb,var(--success)_12%,var(--paper))] px-3.5 py-2 text-xs text-[var(--success)]"
-            >
-              <span>✓ 当前所有项目事项均已确认，暂无待处理卡点</span>
-            </div>
-          )}
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  coreOnly ? 'bg-[var(--accent)]' : 'bg-[var(--ink-muted)]'
+                }`}
+                aria-hidden="true"
+              />
+              仅活跃与核心事项
+            </button>
+          </div>
         </div>
       )}
 
@@ -580,7 +647,7 @@ export default function ProjectManagementPage({
               <p className="max-w-sm text-xs text-[var(--ink-muted)]">
                 {items.length === 0
                   ? '把各团队的关键里程碑、待你拍板的卡点与截止日期集中到甘特图里，到点自动桌面弹窗提醒，不再遗忘。'
-                  : '试试关闭「只看待我处理」或清空搜索关键词。'}
+                  : '试试切换状态聚焦或清空搜索关键词。'}
               </p>
               {items.length === 0 && (
                 <button
@@ -597,6 +664,8 @@ export default function ProjectManagementPage({
               items={filteredItems}
               scale={timeScale}
               selectedItemId={selectedItemId}
+              showDone={doneExpanded}
+              onToggleShowDone={() => setDoneExpanded((prev) => !prev)}
               onSelectItem={(item) => setSelectedItemId(item.id)}
             />
           ) : (

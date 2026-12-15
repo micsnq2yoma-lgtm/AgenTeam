@@ -6,6 +6,8 @@ import type { SessionActivity } from '@/hooks/useSessionActivity';
 import type { CronTask } from '@/types/cronTask';
 import type { Task } from '../../../shared/types/task';
 import {
+  addCalendarDays,
+  formatLocalDateIso,
   isProjectItemDueSoon,
   isProjectItemOverdue,
   isProjectItemReminderDue,
@@ -208,7 +210,7 @@ describe('ProjectManagementPage', () => {
     });
   });
 
-  it('defaults to Gantt view, switches to Kanban board, and filters by waiting_user', async () => {
+  it('defaults to Gantt view, pins focus items first, filters via KPI cards, and switches to Kanban board', async () => {
     const { container } = render(
       <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
     );
@@ -220,13 +222,47 @@ describe('ProjectManagementPage', () => {
     expect(screen.getAllByText('接入甘特图时间轴').length).toBeGreaterThan(0);
     expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
 
-    // Toggle "只看待我处理"
-    fireEvent.click(screen.getByRole('button', { name: /只看待我处理/ }));
+    // Four live KPI buckets and the pinned focus group.
+    expect(container.querySelector('[data-pm-kpi="attention"]')?.textContent).toContain('待我/逾期');
+    expect(container.querySelector('[data-pm-kpi="in_progress"]')?.textContent).toContain('进行中');
+    expect(container.querySelector('[data-pm-kpi="pending"]')?.textContent).toContain('待开始/暂停');
+    expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('已完成');
+    expect(screen.getByText('需立即处理 / 逾期')).not.toBeNull();
+    const rows = container.querySelectorAll('[data-project-gantt-row]');
+    expect(rows[0]?.getAttribute('data-project-gantt-row')).toBe('pm-waiting');
+    expect(rows[0]?.getAttribute('data-project-gantt-row-kind')).toBe('focus');
+    expect(rows[1]?.getAttribute('data-project-gantt-row-kind')).toBe('team');
+
+    // Toggle attention KPI focus filter and verify cooperation with search + time scale.
+    const attentionKpi = screen.getByRole('button', { name: /待我\/逾期/ });
+    fireEvent.click(attentionKpi);
+    expect(attentionKpi.getAttribute('aria-pressed')).toBe('true');
     expect(screen.getAllByText('审批侧栏暖陶方案').length).toBeGreaterThan(0);
     expect(screen.queryByText('接入甘特图时间轴')).toBeNull();
 
-    // Turn off filter & switch to Kanban board
-    fireEvent.click(screen.getByRole('button', { name: /只看待我处理/ }));
+    fireEvent.change(screen.getByLabelText('搜索项目事项'), {
+      target: { value: '不存在的关键词' },
+    });
+    expect(screen.getByText('当前筛选条件下没有匹配事项')).not.toBeNull();
+    fireEvent.change(screen.getByLabelText('搜索项目事项'), {
+      target: { value: '' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '周' }));
+    expect(screen.getByRole('button', { name: '周' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '日' }));
+
+    // Click again cancels focus filter; click in-progress KPI focuses active work.
+    fireEvent.click(attentionKpi);
+    expect(attentionKpi.getAttribute('aria-pressed')).toBe('false');
+    const progressKpi = container.querySelector('[data-pm-kpi="in_progress"]') as HTMLElement;
+    fireEvent.click(progressKpi);
+    expect(progressKpi.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getAllByText('接入甘特图时间轴').length).toBeGreaterThan(0);
+    expect(screen.queryByText('审批侧栏暖陶方案')).toBeNull();
+    fireEvent.click(progressKpi);
+
+    // Switch to Kanban board.
     fireEvent.click(screen.getByRole('tab', { name: '状态看板' }));
     expect(container.querySelector('[data-project-kanban-view]')).not.toBeNull();
     expect(container.querySelector('[data-kanban-column="waiting"]')).not.toBeNull();
@@ -256,7 +292,8 @@ describe('ProjectManagementPage', () => {
     await waitFor(() => {
       expect(mocks.acknowledgeProjectManagementItem).toHaveBeenCalledWith('pm-waiting', 'in_progress');
       expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('0');
-      expect(container.querySelector('[data-pm-reminder-banner="clear"]')).not.toBeNull();
+      expect(container.querySelector('[data-pm-reminder-banner]')).toBeNull();
+      expect(container.querySelector('[data-pm-kpi="attention"]')?.getAttribute('aria-pressed')).toBe('false');
     });
   });
 
@@ -388,6 +425,204 @@ describe('ProjectManagementPage', () => {
       expect(mocks.hideAutoProjectManagementItem).toHaveBeenCalledWith('session:sess-live-wait', true);
       expect(container.querySelector('[data-project-gantt-bar="session:sess-live-wait"]')).toBeNull();
     });
+  });
+
+  it('counts all four KPI buckets and folds completed items by default until the done KPI expands them', async () => {
+    mocks.items = [
+      makeItem({ id: 'pm-waiting', title: '等待确认事项', status: 'waiting_user' }),
+      makeItem({
+        id: 'pm-progress',
+        title: '进行中事项',
+        status: 'in_progress',
+        blockerNote: undefined,
+        dueDate: '2099-12-30',
+      }),
+      makeItem({
+        id: 'pm-paused',
+        title: '暂缓事项',
+        status: 'paused',
+        blockerNote: undefined,
+        dueDate: '2099-12-30',
+      }),
+      makeItem({
+        id: 'pm-done',
+        title: '已完成归档事项',
+        status: 'done',
+        blockerNote: undefined,
+        progressPercent: 100,
+        dueDate: '2026-12-14',
+      }),
+    ];
+
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-row="pm-waiting"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-pm-kpi="attention"]')?.textContent).toContain('1');
+    expect(container.querySelector('[data-pm-kpi="in_progress"]')?.textContent).toContain('1');
+    expect(container.querySelector('[data-pm-kpi="pending"]')?.textContent).toContain('1');
+    expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('1');
+
+    // Completed rows are folded into a single bottom archive bar by default.
+    expect(container.querySelector('[data-project-gantt-row="pm-done"]')).toBeNull();
+    const archive = container.querySelector('[data-project-gantt-done-archive]');
+    expect(archive?.textContent).toContain('已完成归档 · 1 项');
+    expect(container.querySelector('[data-project-gantt-done-toggle]')?.getAttribute('aria-expanded')).toBe('false');
+
+    // Clicking the done KPI focuses done items and auto-expands the archive.
+    const doneKpi = container.querySelector('[data-pm-kpi="done"]') as HTMLElement;
+    fireEvent.click(doneKpi);
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-row="pm-done"]')).not.toBeNull();
+    });
+    expect(doneKpi.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('[data-project-gantt-row="pm-done"]')?.getAttribute('data-project-gantt-row-kind')).toBe('done');
+    expect(container.querySelector('[data-project-gantt-done-toggle]')?.getAttribute('aria-expanded')).toBe('true');
+
+    // Archive bar also collapses completed rows again.
+    fireEvent.click(container.querySelector('[data-project-gantt-done-toggle]')!);
+    expect(container.querySelector('[data-project-gantt-row="pm-done"]')).toBeNull();
+
+    // Clicking the done KPI again cancels the focus filter and restores active rows.
+    fireEvent.click(doneKpi);
+    await waitFor(() => {
+      expect(doneKpi.getAttribute('aria-pressed')).toBe('false');
+      expect(container.querySelector('[data-project-gantt-row="pm-progress"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-project-gantt-row="pm-done"]')).toBeNull();
+  });
+
+  it('denoises completed auto-sync sessions by default while keeping manual and active/waiting items', async () => {
+    mocks.items = [
+      makeItem({
+        id: 'pm-manual-done',
+        title: '手动已完成里程碑',
+        source: 'manual',
+        status: 'done',
+        blockerNote: undefined,
+        dueDate: '2099-12-30',
+        progressPercent: 100,
+      }),
+    ];
+    const nowIso = new Date().toISOString();
+    mocks.sessions = [
+      {
+        id: 'sess-done-recent',
+        agentDir: '/work/atm',
+        title: '已完成的普通同步会话',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+      },
+      {
+        id: 'sess-run-running',
+        agentDir: '/work/atm',
+        title: '运行中的同步会话',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+      },
+      {
+        id: 'sess-wait-waiting',
+        agentDir: '/work/atm',
+        title: '等待确认的同步会话',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+      },
+    ];
+    mocks.sessionActivity = new Map<string, SessionActivity>([
+      ['sess-done-recent', 'completed'],
+      ['sess-run-running', 'running'],
+      ['sess-wait-waiting', 'waiting_for_user'],
+    ]);
+
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-bar="session:sess-run-running"]')).not.toBeNull();
+      expect(container.querySelector('[data-project-gantt-bar="session:sess-wait-waiting"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
+    expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('1');
+
+    const coreOnlyToggle = container.querySelector('[data-pm-core-only-toggle]') as HTMLElement;
+    expect(coreOnlyToggle.getAttribute('aria-pressed')).toBe('true');
+
+    // Focus done + expand archive: only the manual done item remains visible.
+    const doneKpi = container.querySelector('[data-pm-kpi="done"]') as HTMLElement;
+    fireEvent.click(doneKpi);
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-row="pm-manual-done"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-project-gantt-row="session:sess-done-recent"]')).toBeNull();
+
+    // Turning the denoise toggle off restores the completed auto-session history.
+    fireEvent.click(coreOnlyToggle);
+    expect(coreOnlyToggle.getAttribute('aria-pressed')).toBe('false');
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('2');
+      expect(container.querySelector('[data-project-gantt-row="session:sess-done-recent"]')).not.toBeNull();
+    });
+
+    // Turning it back on hides only that done auto-session, never the manual item.
+    fireEvent.click(coreOnlyToggle);
+    expect(coreOnlyToggle.getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('1');
+      expect(container.querySelector('[data-project-gantt-row="session:sess-done-recent"]')).toBeNull();
+      expect(container.querySelector('[data-project-gantt-row="pm-manual-done"]')).not.toBeNull();
+    });
+  });
+
+  it('renders external titles for narrow Gantt bars and falls back to the left near the right boundary', async () => {
+    const today = formatLocalDateIso();
+    const farFuture = addCalendarDays(today, 200);
+    const shortTitle = '这是一条无法塞进短甘特条内部的很长事项标题';
+    const edgeTitle = '靠近时间轴右侧边界需要左侧外显的标题';
+    mocks.items = [
+      makeItem({
+        id: 'pm-short',
+        title: shortTitle,
+        status: 'in_progress',
+        blockerNote: undefined,
+        startDate: today,
+        dueDate: today,
+        progressPercent: 55,
+      }),
+      makeItem({
+        id: 'pm-edge',
+        title: edgeTitle,
+        status: 'in_progress',
+        blockerNote: undefined,
+        startDate: farFuture,
+        dueDate: farFuture,
+        progressPercent: 30,
+      }),
+    ];
+
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-bar="pm-short"]')).not.toBeNull();
+    });
+    const shortBar = container.querySelector('[data-project-gantt-bar="pm-short"]')!;
+    const shortExternal = container.querySelector('[data-project-gantt-external-label="pm-short"]') as HTMLElement;
+    expect(shortExternal).not.toBeNull();
+    expect(shortExternal.textContent).toBe(shortTitle);
+    expect(shortBar.textContent).not.toContain(shortTitle);
+    expect(shortBar.textContent).toContain('55%');
+    expect(shortExternal.style.left).not.toBe('');
+
+    const edgeExternal = container.querySelector('[data-project-gantt-external-label="pm-edge"]') as HTMLElement;
+    expect(edgeExternal).not.toBeNull();
+    expect(edgeExternal.textContent).toBe(edgeTitle);
+    expect(edgeExternal.style.right).not.toBe('');
+    expect(edgeExternal.style.left).toBe('');
   });
 });
 

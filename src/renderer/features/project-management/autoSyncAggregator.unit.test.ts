@@ -12,6 +12,15 @@ import { aggregateProjectManagementItems } from './autoSyncAggregator';
 const NOW_ISO = '2026-12-15T12:00:00.000Z';
 const NOW_MS = Date.parse(NOW_ISO);
 
+/**
+ * Build an ISO timestamp anchored at local noon so deadline fixtures keep the
+ * same local calendar date in every timezone (DEF-002: UTC midnight could fall
+ * on the previous local day in negative-offset zones).
+ */
+function localNoonIso(year: number, month: number, day: number): string {
+  return new Date(year, month - 1, day, 12, 0, 0).toISOString();
+}
+
 const PROJECTS: Project[] = [
   { id: 'proj-atm', name: 'ATM修改', path: '/work/atm', agentId: 'agent-atm', providerId: 'default', permissionMode: 'auto' },
   { id: 'proj-hidden', name: '隐藏项目', path: '/work/hidden', agentId: 'agent-hidden', hidden: true, providerId: 'default', permissionMode: 'auto' },
@@ -227,7 +236,7 @@ describe('aggregateProjectManagementItems', () => {
         internalSessionId: 'sess-cron-internal',
         prompt: '检查服务状态',
         intervalMinutes: 30,
-        endConditions: { aiCanExit: false, deadline: '2026-12-20T00:00:00.000Z' },
+        endConditions: { aiCanExit: false, deadline: localNoonIso(2026, 12, 20) },
         runMode: 'single_session',
         status: 'running',
         executionCount: 3,
@@ -304,7 +313,7 @@ describe('aggregateProjectManagementItems', () => {
         name: '带 ISO 截止日期的任务',
         status: 'running',
         sessionIds: [],
-        endConditions: { aiCanExit: false, deadline: '2026-12-24T12:00:00.000Z' as unknown as number },
+        endConditions: { aiCanExit: false, deadline: localNoonIso(2026, 12, 24) as unknown as number },
       }),
     ];
 
