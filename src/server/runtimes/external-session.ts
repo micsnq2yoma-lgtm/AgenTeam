@@ -245,6 +245,7 @@ import {
   visibleDesktopMirrorText,
   type MirrorImage,
 } from '../utils/im-mirror';
+import { summarizeQueuedMessagePreview } from '../../shared/systemReminder';
 import { queryRuntimeModelsSingleFlight, type RuntimeModelCacheIdentity } from './runtime-model-singleflight';
 import {
   createRuntimeModelCatalogCache,
@@ -6668,7 +6669,7 @@ function deferRealtimeOperationToTurnBoundary(input: {
   const queueImages = externalOperationToQueueImages(input.operation);
   broadcast('queue:added', {
     queueId: input.queueId,
-    messageText: visibleDesktopMirrorText(input.text).slice(0, 100),
+    messageText: summarizeQueuedMessagePreview(input.text, { hasImages: Boolean(queueImages?.length) }),
     agentMentions: input.operation.context.desktopQuery?.agentMentions, primaryContext: desktopContextOf(input.operation.context.desktopQuery?.primaryContext),
     ...(queueImages ? { images: queueImages } : {}),
     asyncQuestionReply: input.operation.context.asyncQuestionReply,
@@ -6767,7 +6768,7 @@ function enqueueExternalQueuedMessage(
     : undefined;
   broadcast('queue:added', {
     queueId: queued.queueId,
-    messageText: visibleDesktopMirrorText(text).slice(0, 100),
+    messageText: summarizeQueuedMessagePreview(text, { hasImages: Boolean(queueImages && queueImages.length > 0) }),
     agentMentions: context.desktopQuery?.agentMentions, primaryContext: desktopContextOf(context.desktopQuery?.primaryContext),
     ...(queueImages && queueImages.length > 0 ? { images: queueImages } : {}),
     asyncQuestionReply: context.asyncQuestionReply,
@@ -6954,7 +6955,7 @@ function enqueueExternalInput(
     const steerImages = externalOperationToQueueImages(operation);
     broadcast('queue:added', {
       queueId,
-      messageText: visibleDesktopMirrorText(text).slice(0, 100),
+      messageText: summarizeQueuedMessagePreview(text, { hasImages: Boolean(steerImages?.length) }),
     agentMentions: context.desktopQuery?.agentMentions, primaryContext: desktopContextOf(context.desktopQuery?.primaryContext),
       ...(steerImages ? { images: steerImages } : {}),
       asyncQuestionReply: context.asyncQuestionReply,
@@ -7034,7 +7035,7 @@ function enqueueExternalInput(
     surfaceMode: context.asyncQuestionReply ? 'queue-started' : 'chat-replay',
   });
   if (context.asyncQuestionReply) {
-    broadcast('queue:added', { queueId: operation.queueId, messageText: visibleDesktopMirrorText(text).slice(0, 100),
+    broadcast('queue:added', { queueId: operation.queueId, messageText: summarizeQueuedMessagePreview(text, { hasImages: Boolean(images?.length) }),
     agentMentions: context.desktopQuery?.agentMentions, primaryContext: desktopContextOf(context.desktopQuery?.primaryContext),
       asyncQuestionReply: context.asyncQuestionReply, isInFlight: true, deliveryMode: 'turn', canCancel: false, canForceExecute: false });
   }
@@ -7392,7 +7393,7 @@ export function getExternalQueueStatus(): import('../session-engine/types').Queu
     const images = externalOperationToQueueImages(operation);
     queued.push({
       id: operation.queueId,
-      messagePreview: visibleDesktopMirrorText(operation.text).slice(0, 100),
+      messagePreview: summarizeQueuedMessagePreview(operation.text, { hasImages: Boolean(images?.length) }),
       agentMentions: operation.context.desktopQuery?.agentMentions,
       primaryContext: desktopContextOf(operation.context.desktopQuery?.primaryContext),
       ...(images ? { images } : {}),
@@ -7408,7 +7409,7 @@ export function getExternalQueueStatus(): import('../session-engine/types').Queu
     const images = externalOperationToQueueImages(operation);
     queued.push({
       id: operation.queueId,
-      messagePreview: visibleDesktopMirrorText(operation.text).slice(0, 100),
+      messagePreview: summarizeQueuedMessagePreview(operation.text, { hasImages: Boolean(images?.length) }),
       agentMentions: operation.context.desktopQuery?.agentMentions,
       primaryContext: desktopContextOf(operation.context.desktopQuery?.primaryContext),
       ...(images ? { images } : {}),

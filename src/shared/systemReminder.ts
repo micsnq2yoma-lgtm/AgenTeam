@@ -198,8 +198,140 @@ function decodeSystemReminderAttribute(value: string | undefined): string | unde
 }
 
 function sessionEventAttribute(openingAttributes: string, name: string): string | undefined {
-  const match = openingAttributes.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`));
-  return decodeSystemReminderAttribute(match?.[1]);
+  const match = openingAttributes.match(
+    new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`),
+  );
+  return decodeSystemReminderAttribute(match?.[1] ?? match?.[2]);
+}
+
+function sanitizeEventSummaryLabel(raw: string | undefined): string {
+  if (!raw) return '';
+  return raw
+    // Strip ASCII control characters and XML angle brackets so raw tags never leak.
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001F\u007F<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function collectLeadingSystemReminderBodies(raw: string): {
+  bodies: string[];
+  visibleText: string;
+} {
+  const bodies: string[] = [];
+  let cursor = raw;
+  for (let depth = 0; depth < 8; depth += 1) {
+    const parsed = parseSingleLeadingSystemReminder(cursor);
+    if (!parsed.hasReminder) break;
+    bodies.push(parsed.body);
+    cursor = parsed.visibleText;
+    if (parsed.body.includes('<CHANNEL_CONTEXT version="1">')) break;
+  }
+  return { bodies, visibleText: cursor };
+}
+
+const SESSION_EVENT_OPEN_TAG_PATTERN = `<(?:${SESSION_EVENT_TAG_SPELLINGS.join('|')})\\b((?:"[^"]*"|'[^']*'|[^>"'])*)>`;
+
+function summarizeSessionEventBodies(bodies: readonly string[]): string {
+  const events: Array<{ type?: string; label: string }> = [];
+  const tagPattern = new RegExp(SESSION_EVENT_OPEN_TAG_PATTERN, 'g');
+  for (const body of bodies) {
+    let match: RegExpExecArray | null;
+    while ((match = tagPattern.exec(body)) !== null) {
+      const attrs = match[1] ?? '';
+      const type = sanitizeEventSummaryLabel(sessionEventAttribute(attrs, 'type')) || undefined;
+      const sourceLabel = sanitizeEventSummaryLabel(sessionEventAttribute(attrs, 'source_label'));
+      const targetLabel = sanitizeEventSummaryLabel(sessionEventAttribute(attrs, 'target_label'));
+      const label =
+        sourceLabel ||
+        (type?.startsWith('watch.') ? targetLabel : '') ||
+        targetLabel;
+      events.push({ type, label });
+    }
+  }
+  if (events.length === 0) return '';
+
+  const uniqueLabels: string[] = [];
+  for (const event of events) {
+    if (event.label && !uniqueLabels.includes(event.label)) {
+      uniqueLabels.push(event.label);
+    }
+  }
+
+  if (uniqueLabels.length === 1) {
+    const label = uniqueLabels[0];
+    const eventType = events[0]?.type;
+    switch (eventType) {
+      case 'send.result':
+        return `来自 ${label} 的回复`;
+      case 'send.request':
+        return `来自 ${label}`;
+      case 'watch.completed':
+      case 'watch.already_idle':
+      case 'watch.error':
+        return `${label} 状态更新`;
+      case 'task.result':
+        return `任务结果 · ${label}`;
+      default:
+        return `来自 ${label}`;
+    }
+  }
+
+  if (uniqueLabels.length > 1) {
+    const head = uniqueLabels.slice(0, 2).join('、');
+    return events.length > 2 ? `来自 ${head} 等 ${events.length} 条` : `来自 ${head}`;
+  }
+
+  // Session event without explicit source/target label: return concise type hint.
+  switch (events[0]?.type) {
+    case 'task.result':
+      return '任务结果';
+    case 'send.result':
+      return '会话回复';
+    case 'send.request':
+      return '会话消息';
+    case 'watch.completed':
+    case 'watch.already_idle':
+    case 'watch.error':
+      return '会话状态更新';
+    case 'network.return_unavailable':
+      return '系统通知';
+    default:
+      return '';
+  }
+}
+
+/**
+ * Produce a concise, human-readable preview for a queued message across all
+ * runtimes and UI hydration paths.
+ *
+ * - Normal user messages (or reminder + visible tail) keep the existing
+ *   stripped visible text truncated to `maxLength`.
+ * - Image-only messages with no visible text return `''` so the UI renders the
+ *   image filename fallback.
+ * - Pure `<system-reminder>` session-event callbacks (e.g. `send.result`,
+ *   `send.request`, `watch.*`) extract a clean non-XML source summary instead
+ *   of collapsing to an empty string.
+ * - Other pure internal reminders return `''` (never leaking hidden prompt
+ *   text); frontend surfaces fall back to the localized `hiddenSystemMessage`.
+ */
+export function summarizeQueuedMessagePreview(
+  raw: string | null | undefined,
+  options?: { hasImages?: boolean; maxLength?: number },
+): string {
+  const maxLength = options?.maxLength ?? 100;
+  const text = raw ?? '';
+  const { bodies, visibleText } = collectLeadingSystemReminderBodies(text);
+  if (visibleText.trim().length > 0) {
+    return visibleText.slice(0, maxLength);
+  }
+  if (options?.hasImages) {
+    return '';
+  }
+  if (bodies.length === 0) {
+    return '';
+  }
+  return summarizeSessionEventBodies(bodies).slice(0, maxLength);
 }
 
 /**

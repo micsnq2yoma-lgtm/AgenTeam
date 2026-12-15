@@ -324,6 +324,7 @@ import {
 import { normalizeClaudeTranscriptCleanupPeriodDays, SUBSCRIPTION_PROVIDER_ID, type ProxySettings } from '../shared/config-types';
 import {
   LOCAL_COMMAND_OUTPUT_TAG,
+  summarizeQueuedMessagePreview,
   SYSTEM_REMINDER_CLOSE,
   SYSTEM_REMINDER_OPEN,
 } from '../shared/systemReminder';
@@ -2156,7 +2157,7 @@ function promoteNextFromPending(): void {
   const promotedImages = attachmentsToQueueImages(pending.sourceItem.attachments);
   broadcast('queue:added', {
     queueId: pending.queueId,
-    messageText: visibleDesktopMirrorText(promotedText).slice(0, 100),
+    messageText: summarizeQueuedMessagePreview(promotedText, { hasImages: Boolean(promotedImages?.length) }),
     agentMentions: pending.sourceItem.desktopQuery?.agentMentions,
     primaryContext: desktopContextOf(pending.sourceItem.desktopQuery?.primaryContext),
     ...(promotedImages ? { images: promotedImages } : {}),
@@ -10007,7 +10008,7 @@ export async function enqueueUserMessage(
       pushTurnBoundary(reservedTurnBoundaryItem);
       console.log(`[agent] Reserved turn-boundary queue slot: queueId=${queueId} requestId=${requestId ?? '-'} text="${trimmed.slice(0, 50)}"`);
       if (!deferVisibleAdmission) {
-        broadcast('queue:added', { queueId, messageText: visibleDesktopMirrorText(trimmed).slice(0, 100), agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), isInFlight: false, deliveryMode: 'turn' });
+        broadcast('queue:added', { queueId, messageText: summarizeQueuedMessagePreview(trimmed, { hasImages }), agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), isInFlight: false, deliveryMode: 'turn' });
       }
     }
   }
@@ -10228,11 +10229,12 @@ export async function enqueueUserMessage(
     // cancellable in queueState.pendingMidTurnQueue until this one is consumed
     // (signalled by SDKUserMessageReplay) and we promote the next.
     const queueImages = attachmentsToQueueImages(savedAttachments);
+    const queuedPreviewText = summarizeQueuedMessagePreview(trimmed, { hasImages: Boolean(queueImages?.length) });
     if (holdForWatchdogRecovery) {
       pushMessage(queueItem);
       console.log(`[agent] Message queued behind watchdog recovery reminder: queueId=${queueId} requestId=${requestId ?? '-'} text="${trimmed.slice(0, 50)}"`);
       if (!deferVisibleAdmission) {
-        broadcast('queue:added', { queueId, messageText: visibleDesktopMirrorText(trimmed).slice(0, 100), agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: false, deliveryMode: queueDeliveryMode });
+        broadcast('queue:added', { queueId, messageText: queuedPreviewText, agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: false, deliveryMode: queueDeliveryMode });
       }
     } else if (admissionAction === 'turn-boundary') {
       const turnItem = reservedTurnBoundaryItem;
@@ -10262,10 +10264,10 @@ export async function enqueueUserMessage(
       if (!turnItem) {
         pushTurnBoundary(readyTurnItem);
         if (!deferVisibleAdmission) {
-          broadcast('queue:added', { queueId, messageText: visibleDesktopMirrorText(trimmed).slice(0, 100), agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: false, deliveryMode: 'turn' });
+          broadcast('queue:added', { queueId, messageText: queuedPreviewText, agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: false, deliveryMode: 'turn' });
         }
       } else if (queueImages && !deferVisibleAdmission) {
-        broadcast('queue:added', { queueId, messageText: visibleDesktopMirrorText(trimmed).slice(0, 100), agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), images: queueImages, isInFlight: false, deliveryMode: 'turn' });
+        broadcast('queue:added', { queueId, messageText: queuedPreviewText, agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), images: queueImages, isInFlight: false, deliveryMode: 'turn' });
       }
       console.log(`[agent] Message queued for next turn boundary: queueId=${queueId} requestId=${requestId ?? '-'} text="${trimmed.slice(0, 50)}"`);
       startNextTurnQueuedItem('recovery');
@@ -10292,7 +10294,7 @@ export async function enqueueUserMessage(
         });
         console.log(`[agent] Message queued mid-turn (in-flight to CLI): queueId=${queueId} requestId=${requestId ?? '-'} text="${trimmed.slice(0, 50)}"`);
         if (!deferVisibleAdmission) {
-          broadcast('queue:added', { queueId, messageText: visibleDesktopMirrorText(trimmed).slice(0, 100), agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: true, deliveryMode: 'realtime' });
+          broadcast('queue:added', { queueId, messageText: queuedPreviewText, agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: true, deliveryMode: 'realtime' });
         }
         wakeGenerator(queueItem);
       } else {
@@ -10304,7 +10306,7 @@ export async function enqueueUserMessage(
         pushMessage(queueItem);
         console.log(`[agent] Message queued mid-turn (local until generator handoff): queueId=${queueId} requestId=${requestId ?? '-'} text="${trimmed.slice(0, 50)}"`);
         if (!deferVisibleAdmission) {
-          broadcast('queue:added', { queueId, messageText: visibleDesktopMirrorText(trimmed).slice(0, 100), agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: false, deliveryMode: 'realtime' });
+          broadcast('queue:added', { queueId, messageText: queuedPreviewText, agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: false, deliveryMode: 'realtime' });
         }
       }
     } else {
@@ -10333,7 +10335,7 @@ export async function enqueueUserMessage(
       });
       console.log(`[agent] Message queued mid-turn (pending — in-flight slot busy): queueId=${queueId} requestId=${requestId ?? '-'} (pending=${getPendingMidTurnQueue().length})`);
       if (!deferVisibleAdmission) {
-        broadcast('queue:added', { queueId, messageText: visibleDesktopMirrorText(trimmed).slice(0, 100), agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: false, deliveryMode: 'realtime' });
+        broadcast('queue:added', { queueId, messageText: queuedPreviewText, agentMentions: options?.desktopQuery?.agentMentions, primaryContext: desktopContextOf(options?.desktopQuery?.primaryContext), ...(queueImages ? { images: queueImages } : {}), isInFlight: false, deliveryMode: 'realtime' });
       }
     }
 
@@ -15274,7 +15276,7 @@ async function* messageGenerator(
       const recoveryImages = attachmentsToQueueImages(item.attachments);
       broadcast('queue:added', {
         queueId: item.id,
-        messageText: visibleDesktopMirrorText(item.messageText).slice(0, 100),
+        messageText: summarizeQueuedMessagePreview(item.messageText, { hasImages: Boolean(recoveryImages?.length) }),
         agentMentions: item.desktopQuery?.agentMentions,
         primaryContext: desktopContextOf(item.desktopQuery?.primaryContext),
         ...(recoveryImages ? { images: recoveryImages } : {}),

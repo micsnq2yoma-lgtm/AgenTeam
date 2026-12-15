@@ -3112,6 +3112,52 @@ describe('TabProvider session activity ownership', () => {
     expect(readQueueIds()).toEqual(['queued-text-only']);
   });
 
+  it('hydrates blank textless queued items with hiddenSystemMessage fallback while preserving empty text for image-only items', async () => {
+    const sessionId = 'session-queued-blank-fallback';
+    tauriHarness.proxyFetch.mockResolvedValue(new Response(JSON.stringify({
+      success: true,
+      session: {
+        id: sessionId,
+        agentDir: '/tmp/workspace',
+        runtime: 'antigravity',
+        transcriptFormat: 2,
+        messages: [],
+        snapshotRevision: 1,
+        liveSessionState: 'running',
+        queuedMessages: [
+          { id: 'q-empty-no-img', messagePreview: '' },
+          { id: 'q-spaces-no-img', messagePreview: '   ' },
+          {
+            id: 'q-empty-with-img',
+            messagePreview: '',
+            images: [{ id: 'img-1', name: 'snap.png', mimeType: 'image/png', relativePath: 'attachments/snap.png' }],
+          },
+          { id: 'q-readable', messagePreview: '来自 GPT 顾问 的回复' },
+        ],
+        hasMoreBefore: false,
+      },
+    })));
+
+    render(
+      <TabProvider tabId="tab-blank-fallback" agentDir="/tmp/workspace" sessionId={sessionId} claimSessionOpeningTransition={allowSessionOpening}>
+        <Probe />
+      </TabProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('session-loading')).toHaveTextContent('false'));
+    const hydrated = JSON.parse(screen.getByTestId('question-queue').textContent ?? '[]') as Array<{
+      queueId: string;
+      text: string;
+      images?: Array<{ name: string }>;
+    }>;
+    const byId = new Map(hydrated.map(item => [item.queueId, item]));
+    expect(byId.get('q-empty-no-img')?.text).toBe('系统消息');
+    expect(byId.get('q-spaces-no-img')?.text).toBe('系统消息');
+    expect(byId.get('q-empty-with-img')?.text).toBe('');
+    expect(byId.get('q-empty-with-img')?.images?.[0]?.name).toBe('snap.png');
+    expect(byId.get('q-readable')?.text).toBe('来自 GPT 顾问 的回复');
+  });
+
   it('restores the queue before replaying newer events during reconnect recovery', async () => {
     const sessionId = 'session-queue-gap';
     let reads = 0;

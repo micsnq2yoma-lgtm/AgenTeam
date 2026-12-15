@@ -1,5 +1,5 @@
 import { desktopContextOf } from '../../shared/agentMentions';
-import { stripLeadingSystemReminder } from "../../shared/systemReminder";
+import { summarizeQueuedMessagePreview } from "../../shared/systemReminder";
 import { findQueueLocation, moveQueueIndexToFront } from '../session-core/turn-queue';
 import type { QueueStatusImage, QueueStatusItem, QueuedWorkAttachment, QueuedWorkSnapshot, TurnIdentity, TurnOwner } from '../session-core/turn-queue';
 import type {
@@ -509,7 +509,7 @@ export function getQueueStatus(): QueueStatusItem[] {
     const images = attachmentsToQueueImages(inFlightMetadata.attachments);
     pushUnique({
       id: inFlightToCliId,
-      messagePreview: stripLeadingSystemReminder(inFlightMetadata.messageText).slice(0, 100),
+      messagePreview: summarizeQueuedMessagePreview(inFlightMetadata.messageText, { hasImages: Boolean(images?.length) }),
       agentMentions: inFlightMetadata.desktopQuery?.agentMentions,
       primaryContext: desktopContextOf(inFlightMetadata.desktopQuery?.primaryContext),
       ...(images ? { images } : {}),
@@ -523,7 +523,7 @@ export function getQueueStatus(): QueueStatusItem[] {
     const images = attachmentsToQueueImages(item.userMessage.attachments ?? item.sourceItem.attachments);
     pushUnique({
       id: item.queueId,
-      messagePreview: stripLeadingSystemReminder(item.sourceItem.messageText).slice(0, 100),
+      messagePreview: summarizeQueuedMessagePreview(item.sourceItem.messageText, { hasImages: Boolean(images?.length) }),
       agentMentions: item.sourceItem.desktopQuery?.agentMentions,
       primaryContext: desktopContextOf(item.sourceItem.desktopQuery?.primaryContext),
       ...(images ? { images } : {}),
@@ -540,7 +540,7 @@ export function getQueueStatus(): QueueStatusItem[] {
     const images = attachmentsToQueueImages(item.attachments);
     pushUnique({
       id: item.id,
-      messagePreview: stripLeadingSystemReminder(item.messageText).slice(0, 100),
+      messagePreview: summarizeQueuedMessagePreview(item.messageText, { hasImages: Boolean(images?.length) }),
       agentMentions: item.desktopQuery?.agentMentions,
       primaryContext: desktopContextOf(item.desktopQuery?.primaryContext),
       ...(images ? { images } : {}),
@@ -557,7 +557,7 @@ export function getQueueStatus(): QueueStatusItem[] {
     const images = attachmentsToQueueImages(item.attachments ?? item.sourceItem?.attachments);
     pushUnique({
       id: item.queueId,
-      messagePreview: stripLeadingSystemReminder(item.messageText).slice(0, 100),
+      messagePreview: summarizeQueuedMessagePreview(item.messageText, { hasImages: Boolean(images?.length) }),
       agentMentions: item.desktopQuery?.agentMentions,
       primaryContext: desktopContextOf(item.desktopQuery?.primaryContext),
       ...(images ? { images } : {}),
@@ -597,7 +597,7 @@ export function getBuiltinQueuedWorkSnapshot(): QueuedWorkSnapshot[] {
     const queuedAttachments = queuedWorkAttachments(attachments);
     if (!rawText && !queuedAttachments) return;
     seen.add(queueId);
-    const preview = stripLeadingSystemReminder(rawText).slice(0, 100)
+    const preview = summarizeQueuedMessagePreview(rawText, { hasImages: Boolean(queuedAttachments?.length) })
       || queuedAttachments?.map(att => att.name).join(', ').slice(0, 100)
       || '';
     items.push({

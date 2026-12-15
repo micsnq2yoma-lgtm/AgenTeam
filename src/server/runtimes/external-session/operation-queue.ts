@@ -1,5 +1,5 @@
 import { desktopContextOf } from '../../../shared/agentMentions';
-import { stripLeadingSystemReminder } from "../../../shared/systemReminder";
+import { summarizeQueuedMessagePreview } from "../../../shared/systemReminder";
 import type { ImagePayload } from '../types';
 import type { ExternalRuntimeConfigPatch, ExternalRuntimeConfigSnapshot } from '../types';
 import { canDrainExternalQueue, shouldQueueExternalSend } from '../external-queue-policy';
@@ -470,7 +470,7 @@ export function getExternalQueueStatusSnapshot(): QueueStatusItem[] {
     const images = externalOperationToQueueImages(q);
     items.push({
       id: q.queueId,
-      messagePreview: stripLeadingSystemReminder(q.text).slice(0, 100),
+      messagePreview: summarizeQueuedMessagePreview(q.text, { hasImages: Boolean(images?.length) }),
       agentMentions: q.context.desktopQuery?.agentMentions,
       primaryContext: desktopContextOf(q.context.desktopQuery?.primaryContext),
       ...(images ? { images } : {}),
@@ -532,7 +532,7 @@ export function getExternalQueuedWorkSnapshot(): QueuedWorkSnapshot[] {
     const attachments = externalQueuedWorkAttachments(q);
     if (!q.text && (!attachments || attachments.length === 0)) return;
     seen.add(q.queueId);
-    const preview = stripLeadingSystemReminder(q.text).slice(0, 100)
+    const preview = summarizeQueuedMessagePreview(q.text, { hasImages: Boolean(attachments?.length) })
       || attachments?.map(att => att.name).join(', ').slice(0, 100)
       || '';
     items.push({
