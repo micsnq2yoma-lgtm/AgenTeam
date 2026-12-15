@@ -593,12 +593,14 @@ export async function handleEmployeeHire(
     };
   }
 
+  const config = registry.config ?? loadConfig();
   const agent = identity.agent as unknown as AgentConfig;
   const baseRuntime: RuntimeType = (agent.runtime ?? 'builtin') as RuntimeType;
   const targetRuntimeForInheritance: RuntimeType = parsedOverrides.overrides.runtime ?? baseRuntime;
   const inheritedPermissionMode = resolveInheritedAgentPermissionMode(
     agent,
     targetRuntimeForInheritance,
+    { defaultPermissionMode: config.defaultPermissionMode },
   );
   const resolvedOverrides = resolveRuntimeSessionOverrides({
     runtime: baseRuntime,
@@ -714,7 +716,6 @@ export async function handleEmployeeHire(
     }
   } else {
     activeSessionId = randomUUID();
-    const config = registry.config ?? loadConfig();
     const metadata = createMaterializedSessionMetadata({
       agentDir: identity.workspacePath,
       sessionId: activeSessionId,

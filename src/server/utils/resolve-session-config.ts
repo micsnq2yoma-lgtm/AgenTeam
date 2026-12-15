@@ -61,6 +61,8 @@ export interface ResolveSessionConfigOptions {
   managedCodexProviderReady?: boolean;
   /** Optional ISS-005 employee-level heterogeneous overrides (applied when session snapshot does not already pin the field). */
   employeeOverride?: EmployeeSessionConfigOverride;
+  /** Optional system-wide `config.defaultPermissionMode` fallback when agent has no explicit permission mode. */
+  defaultPermissionMode?: unknown;
 }
 
 /**
@@ -190,15 +192,21 @@ export function resolveSessionConfig(
     model = coercedModel;
   }
 
+  const permissionInheritOptions =
+    'defaultPermissionMode' in options
+      ? { defaultPermissionMode: options.defaultPermissionMode }
+      : undefined;
   const rawPermissionMode = usesIntegratedProvider
     ? (snapshotOwnsConfig
       ? meta?.permissionMode
-      : (meta?.permissionMode ?? employeeOverride?.permissionMode ?? resolveInheritedAgentPermissionMode(agent, 'builtin')))
+      : (meta?.permissionMode
+        ?? employeeOverride?.permissionMode
+        ?? resolveInheritedAgentPermissionMode(agent, 'builtin', permissionInheritOptions)))
     : (meta
       ? (meta.permissionMode ?? (!snapshotOwnsConfig ? employeeOverride?.permissionMode : undefined))
       : (employeeOverride?.permissionMode ?? (managedCodexSession
         ? agent?.permissionMode
-        : resolveInheritedAgentPermissionMode(agent, runtime))));
+        : resolveInheritedAgentPermissionMode(agent, runtime, permissionInheritOptions))));
   const projectedPermissionMode = managedCodexSession
     ? (projectManagedCodexPermissionToRuntime(rawPermissionMode) ?? 'auto-edit')
     : projectPermissionModeForRuntime(rawPermissionMode, runtime);

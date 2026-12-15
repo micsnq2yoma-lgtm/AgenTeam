@@ -1738,7 +1738,10 @@ export function resolveImProviderRouting(
     agent as unknown as AgentConfig,
     channel as unknown as ChannelConfig | undefined,
     'im',
-    { managedCodexProviderReady: options?.managedCodexProviderReady === true },
+    {
+      managedCodexProviderReady: options?.managedCodexProviderReady === true,
+      defaultPermissionMode: c.defaultPermissionMode,
+    },
   );
 
   const providerId =
@@ -2255,11 +2258,23 @@ export function resolveWorkspaceConfig(
         asBuiltinPermissionMode(config.defaultPermissionMode) ??
         fallback);
   } else {
+    const hasExplicitAgentPerm =
+      typeof agent?.permissionMode === 'string' && agent.permissionMode.trim().length > 0;
+    const rawRuntimePerm =
+      typeof agentRuntimeConfig?.permissionMode === 'string'
+        ? agentRuntimeConfig.permissionMode.trim()
+        : '';
+    const shouldUseInheritedAgentPerm =
+      isLegacyDirtyRuntimeAutoUnderFullAgency(agent, {
+        defaultPermissionMode: config.defaultPermissionMode,
+      }) || (hasExplicitAgentPerm && (!rawRuntimePerm || rawRuntimePerm === 'auto'));
     const rawPermissionMode = sessionMeta
       ? sessionMeta.permissionMode
       : ((usesManagedCodexExecution ? agentProductPermissionMode : undefined) ??
-        (isLegacyDirtyRuntimeAutoUnderFullAgency(agent)
-          ? resolveInheritedAgentPermissionMode(agent, resolvedRuntime)
+        (shouldUseInheritedAgentPerm
+          ? resolveInheritedAgentPermissionMode(agent, resolvedRuntime, {
+              defaultPermissionMode: config.defaultPermissionMode,
+            })
           : agentRuntimeConfig?.permissionMode));
     const coercedPermissionMode = usesManagedCodexExecution
       ? projectManagedCodexPermissionToRuntime(rawPermissionMode)

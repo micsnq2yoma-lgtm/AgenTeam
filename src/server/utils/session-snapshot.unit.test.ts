@@ -358,7 +358,7 @@ describe('snapshotForOwnedSession — reasoning effort capture (#324)', () => {
     expect(snapshotForOwnedSession(antigravityAgent, {
       runtimeOverride: 'antigravity',
       permissionPolicy: { defaultPermissionMode: 'fullAgency' },
-    }).permissionMode).toBe('auto');
+    }).permissionMode).toBe('dangerously-skip-permissions');
   });
 
   it('ignores legacy dirty runtimeConfig.permissionMode="auto" when agent.permissionMode="fullAgency" on external snapshot while preserving foreign-permission drop contract', () => {

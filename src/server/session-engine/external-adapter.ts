@@ -699,12 +699,14 @@ export function createExternalSessionEngine(): SessionEngine {
       }
 
       const operation = request.operation;
-      const managedCodexReady = isManagedCodexProviderReady(loadAdminConfig());
+      const adminConfig = loadAdminConfig();
+      const managedCodexReady = isManagedCodexProviderReady(adminConfig);
       const agent = findProjectAgentByWorkspacePath(request.workspacePath) as AgentConfig | undefined;
       let runtimeConfig = operation.runtimeConfig;
       if (metadata) {
         const resolved = resolveSessionConfig(metadata, agent, undefined, 'owned', {
           managedCodexProviderReady: managedCodexReady,
+          defaultPermissionMode: adminConfig.defaultPermissionMode,
         });
         runtimeConfig = {
           ...(operation.runtimeConfig ?? {}),
