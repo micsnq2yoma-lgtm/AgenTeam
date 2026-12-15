@@ -35,6 +35,13 @@ import { onOAuthCredentialChange, resolveAuthHeaders } from "../mcp-oauth";
 import { supportsHostAskUserQuestion } from "../host-interaction";
 import { classifyMcpFailure } from "../../shared/mcpFailure";
 import {
+  classifyRuntimeMediaOrPayloadTooLargeError,
+  extractRequestErrorDetail,
+  InlineMediaBudgetExceededError,
+  isInlineMediaBudgetExceededError,
+  prepareAntigravityImagesWithinBudget,
+} from "./media-budget-guard";
+import {
   AntigravityModelBlockedError,
   AntigravityResumeCatalogEmptyError,
 } from "./runtime-terminal-guard";
@@ -1169,7 +1176,11 @@ class AntigravitySession implements RuntimeProcess {
       throw new Error("Antigravity 会话当前无法接收消息");
     if (images.length && !this.image)
       throw new Error("当前 Antigravity CLI 不支持图片输入");
-    const imageBlocks = images.map((i) => {
+    const budgetedImages =
+      images.length > 0
+        ? await prepareAntigravityImagesWithinBudget(images)
+        : images;
+    const imageBlocks = budgetedImages.map((i) => {
       if (!i.data) throw new Error("图片数据为空，无法发送");
       return {
         type: "image" as const,
@@ -1220,7 +1231,15 @@ class AntigravitySession implements RuntimeProcess {
         (e) => {
           const error = nativeError(e, "session/prompt", this.sessionId);
           this.dispatched?.reject(error);
-          if (!this.exited) this.finishTurn("failed", error.message);
+          if (!this.exited) {
+            this.finishTurn(
+              "failed",
+              error instanceof InlineMediaBudgetExceededError &&
+                error.source === "runtime"
+                ? error.rawDetail || error.message
+                : error.message,
+            );
+          }
         },
       );
     try {
@@ -1465,7 +1484,11 @@ export function classifyAntigravityRpcError(
 }
 
 function nativeError(error: unknown, method: string, runtimeSessionId = "") {
+  if (error instanceof InlineMediaBudgetExceededError) {
+    return error;
+  }
   if (error instanceof RequestError) {
+    const detail = extractRequestErrorDetail(error);
     console.warn(
       `[antigravity] ${method} RPC failed: code=${error.code} message=${error.message}`,
     );
@@ -1476,6 +1499,19 @@ function nativeError(error: unknown, method: string, runtimeSessionId = "") {
         runtimeSessionId,
         `Antigravity 原生会话已失效（${method}，ACP ${error.code}）`,
       );
+    if (isInlineMediaBudgetExceededError(detail))
+      return new InlineMediaBudgetExceededError(
+        "antigravity",
+        detail,
+        "runtime",
+      );
+    const payloadTooLarge = classifyRuntimeMediaOrPayloadTooLargeError(
+      detail,
+      "antigravity",
+    );
+    if (payloadTooLarge) {
+      return new Error(payloadTooLarge.userMessage);
+    }
     if (/quota|capacity|resource.exhausted|rate.limit|429/i.test(error.message))
       return new Error("Antigravity 账号额度不足或请求过于频繁，请稍后重试");
     if (/network|unavailable|connection|timeout/i.test(error.message))
@@ -1486,6 +1522,13 @@ function nativeError(error: unknown, method: string, runtimeSessionId = "") {
       );
     return new Error(
       "Antigravity " + method + " 失败（ACP " + error.code + "）",
+    );
+  }
+  if (isInlineMediaBudgetExceededError(error)) {
+    return new InlineMediaBudgetExceededError(
+      "antigravity",
+      extractRequestErrorDetail(error),
+      "runtime",
     );
   }
   return new Error("Antigravity " + method + " 连接失败，请检查本机 agy CLI");

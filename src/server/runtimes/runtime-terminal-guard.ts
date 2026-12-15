@@ -9,6 +9,8 @@
  * - NEVER flags legitimate zero-text pure tool turns as failures.
  */
 
+import { isInlineMediaBudgetExceededError } from './media-budget-guard';
+
 export class AntigravityModelBlockedError extends Error {
   readonly code = 'MODEL_BLOCKED' as const;
   readonly modelId: string;
@@ -33,7 +35,7 @@ export class AntigravityResumeCatalogEmptyError extends Error {
 }
 
 export interface AdapterExecutorFailure {
-  kind: 'model_blocked' | 'interrupted';
+  kind: 'model_blocked' | 'inline_media_budget' | 'interrupted';
   reason: string;
 }
 
@@ -75,6 +77,18 @@ export function detectAdapterExecutorFailure(input: {
         reason: trimmed.slice(0, 240),
       };
     }
+  }
+  if (
+    trimmed.length <= 2000 &&
+    /(?:agent executor error|mediaresolve:|request inline media budget exceeded|request media exceeds limit)/i.test(
+      trimmed,
+    ) &&
+    isInlineMediaBudgetExceededError(trimmed)
+  ) {
+    return {
+      kind: 'inline_media_budget',
+      reason: trimmed.slice(0, 240),
+    };
   }
   return null;
 }
