@@ -3333,7 +3333,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 
 .global-sidebar-mode-btn-badge-front {
   background-color: color-mix(in srgb, var(--accent) 24%, transparent);
-  color: color-mix(in srgb, var(--accent) 82%, var(--paper));
+  color: inherit;
 }
 
 /* Back face (Option B warm white terracotta border): shown in 智能体会议 mode -> displays 智能体会话 */
