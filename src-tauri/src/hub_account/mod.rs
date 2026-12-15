@@ -21,7 +21,7 @@ pub(crate) mod tests;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-pub use manager::{speech, HubAccountManager};
+pub use manager::{speech, HubAccountManager, UpdaterHubSession};
 use skills::{HubSkills, HubSkillsState};
 use types::{
     codes, AccountState, CodeSentView, HubAccountError, HubAccountStatus, LoginKind,
@@ -90,6 +90,10 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
     .map_err(|_| HubAccountError::new(codes::INTERNAL, "无法创建网络客户端"))?;
     let on_change: Arc<dyn Fn(HubAccountStatus) + Send + Sync> = Arc::new(|status| {
         let signed_in = status.state == AccountState::SignedIn;
+        // Synchronous, lock-order-safe coordinator hook: bumps account_epoch
+        // and drops cross-account beta cache references before renderers see
+        // the new account state. Must never re-enter the Hub account manager.
+        crate::updater::on_hub_account_changed(&status);
         if let Some(app) = crate::logger::get_app_handle() {
             use tauri::Emitter;
             let _ = app.emit(CHANGED_EVENT, status);
@@ -118,6 +122,28 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
     ))
 }
 
+/// Non-secret persisted Hub identity used by the updater at startup to decide
+/// whether a local beta preference still belongs to the signed-in account.
+/// Keychain tokens are intentionally never read here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PersistedHubIdentity {
+    pub signed_in: bool,
+    pub base_url: Option<String>,
+    pub user_id: Option<String>,
+    pub device_id: Option<String>,
+}
+
+pub(crate) fn persisted_hub_identity() -> Option<PersistedHubIdentity> {
+    let path = store::default_file_path()?;
+    let file = store::load_file(&path);
+    Some(PersistedHubIdentity {
+        signed_in: file.state == AccountState::SignedIn,
+        base_url: file.base_url,
+        user_id: file.user_id,
+        device_id: file.device_id,
+    })
+}
+
 /// The process-wide manager, created on first use (keychain is read lazily so
 /// app startup never waits on it).
 pub fn manager() -> Result<Arc<HubAccountManager>, HubAccountError> {
@@ -134,6 +160,19 @@ async fn ready() -> Result<Arc<HubAccountManager>, HubAccountError> {
     tauri::async_runtime::spawn_blocking(manager)
         .await
         .map_err(|_| HubAccountError::new(codes::INTERNAL, "Hub 账号服务内部错误"))?
+}
+
+/// After the updater has restored its startup state from the non-secret
+/// account file, reconcile against the authoritative manager (keychain state
+/// can downgrade to NeedsRelogin or be signed out even when the file says
+/// SignedIn). The updater's account-key dedup makes this a no-op when nothing
+/// changed and a cross-account reset otherwise.
+pub(crate) async fn reconcile_updater_account_on_startup() {
+    let Ok(account) = ready().await else {
+        return;
+    };
+    let status = account.status().await;
+    crate::updater::on_hub_account_changed(&status);
 }
 
 #[tauri::command]

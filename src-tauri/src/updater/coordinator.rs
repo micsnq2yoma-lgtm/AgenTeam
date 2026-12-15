@@ -1,0 +1,5596 @@
+//! ISS-023 Rust updater coordinator: state machine, channel gate, Hub PoP
+//! protocol, cache ownership and command/event integration.
+//!
+//! Contract: specs/tech_docs/iss023-desktop-beta-channel.md.
+//!
+//! Security invariants enforced here:
+//! - Every outbound Hub/feed/download request passes the egress restriction
+//!   gate (`subscribe_access` + `admit_async`) and every redirect hop is gated.
+//! - Direct download requests never carry Hub `Authorization` or `AT-UPD-POP-1`
+//!   headers; Hub request headers always use fresh timestamp + nonce.
+//! - Logs and diagnostic output never contain presigned URL query strings,
+//!   `Authorization`/`Bearer`, PoP signatures, admin tokens or R2 secrets.
+
+use super::cache::{self, CacheChannel, CacheMeta, ChannelPreference, StagedDownload};
+use super::pop::{self, PopHeaders, PopPurpose};
+use super::state::{
+    CoordinatorCore, OperationTicket, UpdaterChannel, UpdaterErrorCode, UpdaterSnapshot,
+};
+use super::version;
+use base64::Engine as _;
+use crate::egress_restriction::{self, EgressRestrictionStatus};
+use crate::hub_account::types::{codes as hub_codes, AccountState, HubAccountError, HubAccountStatus};
+use crate::hub_account::{self, UpdaterHubSession};
+use crate::proxy_config;
+use crate::ulog_info;
+use crate::ulog_warn;
+use chrono::{DateTime, NaiveDateTime, Utc};
+use futures_util::StreamExt;
+use reqwest::header::{HeaderName, HeaderValue, CONTENT_LENGTH, LOCATION};
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+use tauri_plugin_updater::{Update, UpdaterExt};
+use tokio::sync::watch;
+
+const UPDATER_STATE_EVENT: &str = "updater:state-changed";
+const LEGACY_DOWNLOAD_STARTED_EVENT: &str = "updater:download-started";
+const LEGACY_DOWNLOAD_FAILED_EVENT: &str = "updater:download-failed";
+const LEGACY_DOWNLOAD_PROGRESS_EVENT: &str = "updater:download-progress";
+const LEGACY_READY_TO_RESTART_EVENT: &str = "updater:ready-to-restart";
+
+const ELIGIBILITY_PATH: &str = "/v1/desktop-updates/eligibility";
+const AUTHORIZE_INSTALL_PATH: &str = "/v1/desktop-updates/beta/authorize-install";
+const HUB_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const MANIFEST_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const DOWNLOAD_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const STABLE_INSTALL_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_METADATA_BODY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_DOWNLOAD_REDIRECTS: usize = 5;
+
+// ---------------------------------------------------------------------------
+// Pure validation helpers
+// ---------------------------------------------------------------------------
+
+fn transport_loopback_allowed() -> bool {
+    cfg!(debug_assertions) || cfg!(test) || crate::qa_sandbox::is_qa_sandbox()
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]")
+}
+
+fn base_allowed_url(url: &reqwest::Url) -> bool {
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if host.is_empty() {
+        return false;
+    }
+    match url.scheme() {
+        "https" => true,
+        "http" => transport_loopback_allowed() && is_loopback_host(host),
+        _ => false,
+    }
+}
+
+fn is_allowed_hub_url(raw: &str) -> bool {
+    reqwest::Url::parse(raw)
+        .map(|url| base_allowed_url(&url))
+        .unwrap_or(false)
+}
+
+fn is_allowed_download_url(raw: &str) -> bool {
+    reqwest::Url::parse(raw)
+        .map(|url| base_allowed_url(&url))
+        .unwrap_or(false)
+}
+
+fn parse_utc_rfc3339(raw: &str) -> Option<DateTime<Utc>> {
+    let parsed = DateTime::parse_from_rfc3339(raw).ok()?;
+    if parsed.offset().local_minus_utc() != 0 {
+        return None;
+    }
+    Some(parsed.with_timezone(&Utc))
+}
+
+fn is_valid_rfc3339(raw: &str) -> bool {
+    DateTime::parse_from_rfc3339(raw).is_ok()
+}
+
+fn is_amz_date_format(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 16
+        && bytes[8] == b'T'
+        && bytes[15] == b'Z'
+        && bytes[..8].iter().all(|b| b.is_ascii_digit())
+        && bytes[9..15].iter().all(|b| b.is_ascii_digit())
+}
+
+fn is_valid_amz_credential(value: &str, expected_date: &str, signing_date: &str) -> bool {
+    let parts: Vec<&str> = value.split('/').collect();
+    if parts.len() != 5 {
+        return false;
+    }
+    let [access_key, date, region, service, terminator] = [parts[0], parts[1], parts[2], parts[3], parts[4]];
+    if access_key.is_empty()
+        || access_key.len() > 128
+        || !access_key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return false;
+    }
+    date == expected_date
+        && signing_date.starts_with(date)
+        && region == "auto"
+        && service == "s3"
+        && terminator == "aws4_request"
+}
+
+/// Validate the exact R2 presigned GET URL shape from contract §3:
+/// - host `https://<account_id>.r2.cloudflarestorage.com`
+/// - path `/<private_bucket>/<percent-encoded-key>` (>= 2 non-empty segments)
+/// - exactly six query parameters with the fixed values
+/// - `X-Amz-Expires=300` and `expires_at` == signing UTC time + 300s.
+fn validate_presigned_r2_url(raw_url: &str, expires_at: &str) -> Result<(), String> {
+    let url = reqwest::Url::parse(raw_url).map_err(|_| "invalid presigned URL".to_string())?;
+    if url.scheme() != "https" {
+        return Err("presigned URL must use https".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return Err("presigned URL must not contain userinfo or fragment".into());
+    }
+    if url.port().is_some() {
+        return Err("presigned URL must not use a custom port".into());
+    }
+    let host = url.host_str().ok_or_else(|| "presigned URL missing host".to_string())?;
+    let Some((account_id, suffix)) = host.split_once('.') else {
+        return Err("presigned URL host is not an R2 endpoint".into());
+    };
+    if suffix != "r2.cloudflarestorage.com"
+        || account_id.is_empty()
+        || !account_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err("presigned URL host is not an R2 endpoint".into());
+    }
+    let path = url.path();
+    if !path.starts_with('/') || path.len() <= 1 {
+        return Err("presigned URL path is invalid".into());
+    }
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    if segments.len() < 2
+        || segments.iter().any(|segment| {
+            segment.is_empty()
+                || *segment == "."
+                || *segment == ".."
+                || segment.to_ascii_lowercase().contains("%2e")
+        })
+    {
+        return Err("presigned URL path is invalid".into());
+    }
+
+    if url.query().map(str::is_empty).unwrap_or(true) {
+        return Err("presigned URL missing query".into());
+    }
+    let mut params: HashMap<String, String> = HashMap::new();
+    let mut count = 0usize;
+    for (key, value) in url.query_pairs() {
+        count += 1;
+        let key = key.into_owned();
+        if params.insert(key, value.into_owned()).is_some() {
+            return Err("presigned URL has duplicate query parameters".into());
+        }
+    }
+    if count != 6 || params.len() != 6 {
+        return Err("presigned URL must have exactly six query parameters".into());
+    }
+
+    let algorithm = params
+        .get("X-Amz-Algorithm")
+        .ok_or_else(|| "missing X-Amz-Algorithm".to_string())?;
+    if algorithm != "AWS4-HMAC-SHA256" {
+        return Err("invalid X-Amz-Algorithm".into());
+    }
+    let credential = params
+        .get("X-Amz-Credential")
+        .ok_or_else(|| "missing X-Amz-Credential".to_string())?;
+    let date = params
+        .get("X-Amz-Date")
+        .ok_or_else(|| "missing X-Amz-Date".to_string())?;
+    if !is_amz_date_format(date) {
+        return Err("invalid X-Amz-Date".into());
+    }
+    if !is_valid_amz_credential(credential, &date[..8], date) {
+        return Err("invalid X-Amz-Credential".into());
+    }
+    let expires = params
+        .get("X-Amz-Expires")
+        .ok_or_else(|| "missing X-Amz-Expires".to_string())?;
+    if expires != "300" {
+        return Err("X-Amz-Expires must be 300".into());
+    }
+    let signed_headers = params
+        .get("X-Amz-SignedHeaders")
+        .ok_or_else(|| "missing X-Amz-SignedHeaders".to_string())?;
+    if signed_headers != "host" {
+        return Err("X-Amz-SignedHeaders must be host".into());
+    }
+    let signature = params
+        .get("X-Amz-Signature")
+        .ok_or_else(|| "missing X-Amz-Signature".to_string())?;
+    if !version::is_valid_sha256(signature) {
+        return Err("invalid X-Amz-Signature".into());
+    }
+
+    let signing_naive = NaiveDateTime::parse_from_str(date, "%Y%m%dT%H%M%SZ")
+        .map_err(|_| "invalid X-Amz-Date".to_string())?;
+    let signing = signing_naive.and_utc();
+    let expires_dt = parse_utc_rfc3339(expires_at)
+        .ok_or_else(|| "invalid expires_at".to_string())?;
+    // Allow up to 2s cross-second skew between the Hub clock used to format
+    // `expires_at` and the signed `X-Amz-Date`, while X-Amz-Expires itself
+    // remains strictly 300.
+    if (expires_dt.timestamp() - (signing.timestamp() + 300)).abs() > 2 {
+        return Err("expires_at must equal presign time + 300s".into());
+    }
+    Ok(())
+}
+
+fn sanitize_url_for_diag(raw: &str) -> String {
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return "<invalid-url>".to_string();
+    };
+    let Some(host) = url.host_str() else {
+        return "<invalid-url>".to_string();
+    };
+    let port = url
+        .port()
+        .map(|port| format!(":{port}"))
+        .unwrap_or_default();
+    format!("{}://{}{}{}", url.scheme(), host, port, url.path())
+}
+
+fn build_authorize_install_body(
+    release_id: &str,
+    target: &str,
+    version: &str,
+    sha256: &str,
+) -> Result<String, String> {
+    if !version::is_valid_release_id(release_id)
+        || !version::is_valid_target(target)
+        || !version::is_strict_version(version)
+        || !version::is_valid_sha256(sha256)
+    {
+        return Err("invalid authorize-install body fields".into());
+    }
+    Ok(format!(
+        r#"{{"release_id":"{release_id}","target":"{target}","version":"{version}","sha256":"{sha256}"}}"#
+    ))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct BetaArtifactWire {
+    url: String,
+    signature: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct BetaManifestWire {
+    version: String,
+    notes: String,
+    pub_date: String,
+    platforms: HashMap<String, BetaArtifactWire>,
+    release_id: String,
+    channel: String,
+    sha256: String,
+    size_bytes: u64,
+    generation: u64,
+    expires_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BetaManifest {
+    version: String,
+    notes: String,
+    pub_date: String,
+    url: String,
+    signature: String,
+    release_id: String,
+    sha256: String,
+    size_bytes: u64,
+    generation: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct StableArtifactWire {
+    signature: String,
+    url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct StableManifestWire {
+    version: String,
+    platforms: HashMap<String, StableArtifactWire>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StableManifest {
+    version: String,
+    url: String,
+    signature: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ManifestDecision<T> {
+    NoUpdate { head_version: Option<String> },
+    Candidate(T),
+}
+
+fn evaluate_beta_manifest_value(
+    raw: &serde_json::Value,
+    expected_target: &str,
+    running_version: &str,
+) -> Result<ManifestDecision<BetaManifest>, String> {
+    if !version::is_valid_target(expected_target) {
+        return Err("invalid expected target".into());
+    }
+    if !version::is_strict_version(running_version) {
+        return Err("invalid running version".into());
+    }
+    let wire: BetaManifestWire =
+        serde_json::from_value(raw.clone()).map_err(|_| "invalid beta manifest shape".to_string())?;
+    if wire.channel != "beta" {
+        return Err("beta manifest channel must be beta".into());
+    }
+    if !version::is_strict_version(&wire.version) {
+        return Err("invalid manifest version".into());
+    }
+    if !version::is_valid_release_id(&wire.release_id) {
+        return Err("invalid manifest release_id".into());
+    }
+    if !version::is_valid_sha256(&wire.sha256) {
+        return Err("invalid manifest sha256".into());
+    }
+    if wire.size_bytes == 0 {
+        return Err("invalid manifest size_bytes".into());
+    }
+    if wire.generation == 0 {
+        return Err("invalid manifest generation".into());
+    }
+    if !is_valid_rfc3339(&wire.pub_date) {
+        return Err("invalid manifest pub_date".into());
+    }
+    if wire.platforms.len() != 1 {
+        return Err("manifest platforms must contain exactly the requested target".into());
+    }
+    let artifact = wire
+        .platforms
+        .get(expected_target)
+        .ok_or_else(|| "manifest target missing".to_string())?;
+    let signature = normalize_beta_signature(&artifact.signature)
+        .ok_or_else(|| "manifest signature invalid".to_string())?;
+    validate_presigned_r2_url(&artifact.url, &wire.expires_at)?;
+    let manifest = BetaManifest {
+        version: wire.version.clone(),
+        notes: wire.notes,
+        pub_date: wire.pub_date,
+        url: artifact.url.clone(),
+        signature,
+        release_id: wire.release_id,
+        sha256: wire.sha256,
+        size_bytes: wire.size_bytes,
+        generation: wire.generation,
+    };
+    if version::is_strict_newer(&manifest.version, running_version) {
+        Ok(ManifestDecision::Candidate(manifest))
+    } else {
+        Ok(ManifestDecision::NoUpdate {
+            head_version: Some(manifest.version),
+        })
+    }
+}
+
+fn evaluate_stable_manifest_value(
+    raw: &serde_json::Value,
+    expected_target: &str,
+    running_version: &str,
+) -> Result<ManifestDecision<StableManifest>, String> {
+    if !version::is_valid_target(expected_target) {
+        return Err("invalid expected target".into());
+    }
+    if !version::is_strict_version(running_version) {
+        return Err("invalid running version".into());
+    }
+    let wire: StableManifestWire =
+        serde_json::from_value(raw.clone()).map_err(|_| "invalid stable manifest shape".to_string())?;
+    if !version::is_strict_version(&wire.version) {
+        return Err("invalid stable manifest version".into());
+    }
+    let artifact = wire
+        .platforms
+        .get(expected_target)
+        .ok_or_else(|| "stable manifest target missing".to_string())?;
+    if !is_allowed_download_url(&artifact.url) {
+        return Err("stable manifest artifact URL not allowed".into());
+    }
+    if artifact.signature.trim().is_empty() {
+        return Err("stable manifest signature missing".into());
+    }
+    let manifest = StableManifest {
+        version: wire.version,
+        url: artifact.url.clone(),
+        signature: artifact.signature.clone(),
+    };
+    if version::is_strict_newer(&manifest.version, running_version) {
+        Ok(ManifestDecision::Candidate(manifest))
+    } else {
+        Ok(ManifestDecision::NoUpdate {
+            head_version: Some(manifest.version),
+        })
+    }
+}
+
+/// Hub beta manifests carry the raw Minisign `.sig` text, while the Tauri updater
+/// plugin and the cache verifier both expect the standard-base64-wrapped form.
+/// Normalize raw text into that wrapper and keep already-wrapped input unchanged.
+fn normalize_beta_signature(value: &str) -> Option<String> {
+    let raw_minisign_text = |text: &str| {
+        text.starts_with("untrusted comment:") && text.contains('\n')
+    };
+    if value.is_empty() {
+        return None;
+    }
+    if raw_minisign_text(value) {
+        return Some(base64::engine::general_purpose::STANDARD.encode(value.as_bytes()));
+    }
+    if value.bytes().any(|byte| byte.is_ascii_whitespace()) {
+        return None;
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(value)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .filter(|text| raw_minisign_text(text))
+        .map(|_| value.to_string())
+}
+
+/// Synthetic local-only placeholder artifact URL for the beta install manifest.
+/// Never fetched: the already verified bytes are handed to the plugin's
+/// `Update::install` directly. The extension mirrors the platform package.
+fn beta_install_placeholder_url(target: &str, version: &str) -> String {
+    let file_name = match target {
+        "windows-x86_64" => format!("AgenTeam_{version}_x64-setup.exe"),
+        "darwin-aarch64" => format!("AgenTeam_{version}_aarch64.app.tar.gz"),
+        _ => format!("AgenTeam_{version}_update.bin"),
+    };
+    format!("https://updates.invalid/{file_name}")
+}
+
+/// Build the loopback Tauri-updater manifest for beta install directly from the
+/// verified active cache metadata. Deliberately avoids a second `beta/latest`
+/// request after `authorize-install`: the release may already have been
+/// PROMOTED (204) or the beta head may have advanced, while the authorized and
+/// verified bytes remain installable.
+fn build_beta_install_manifest(
+    meta: &CacheMeta,
+    target: &str,
+) -> Result<serde_json::Value, String> {
+    if meta.channel != CacheChannel::Beta
+        || !version::is_valid_target(target)
+        || meta.target != target
+    {
+        return Err("beta install metadata mismatch".into());
+    }
+    let normalized = normalize_beta_signature(&meta.signature)
+        .ok_or_else(|| "beta install signature invalid".to_string())?;
+    if normalized != meta.signature {
+        return Err("beta install signature is not normalized".into());
+    }
+    if !is_valid_rfc3339(&meta.downloaded_at) {
+        return Err("beta install downloaded_at invalid".into());
+    }
+    Ok(serde_json::json!({
+        "version": meta.version,
+        "notes": "",
+        "pub_date": meta.downloaded_at,
+        "platforms": {
+            target: {
+                "url": beta_install_placeholder_url(target, &meta.version),
+                "signature": meta.signature,
+            }
+        }
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct HubErrorWire {
+    error: String,
+}
+
+fn extract_hub_error_code(body: &[u8]) -> Option<String> {
+    let wire: HubErrorWire = serde_json::from_slice(body).ok()?;
+    Some(wire.error)
+}
+
+fn sanitize_error_code(raw: &str) -> String {
+    raw.chars()
+        .take(64)
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
+        .collect()
+}
+
+#[derive(Debug, Deserialize)]
+struct EligibilityWire {
+    eligible: bool,
+    org_slug: String,
+    default_channel: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct AuthorizeInstallResponse {
+    authorized: bool,
+    release_id: String,
+    version: String,
+    generation: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EligibilityResponse {
+    pub eligible: bool,
+    pub org_slug: String,
+    pub default_channel: String,
+}
+
+impl EligibilityResponse {
+    fn denied_default() -> Self {
+        Self {
+            eligible: false,
+            org_slug: String::new(),
+            default_channel: "stable".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InstallReadyResponse {
+    pub started: bool,
+}
+
+fn now_rfc3339() -> String {
+    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn stable_template_meta(manifest: &StableManifest, target: &str, downloaded_at: String) -> CacheMeta {
+    let placeholder_sha = "0".repeat(64);
+    let release_id = version::stable_release_id(&placeholder_sha)
+        .unwrap_or_else(|| "rel_stable000000000000000000000000".to_string());
+    CacheMeta {
+        schema_version: cache::CACHE_SCHEMA_VERSION,
+        channel: CacheChannel::Stable,
+        target: target.to_string(),
+        scope: "stable".to_string(),
+        release_id,
+        version: manifest.version.clone(),
+        sha256: placeholder_sha,
+        size_bytes: 1,
+        signature: manifest.signature.clone(),
+        generation: 0,
+        downloaded_at,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Runtime state and cache cleanup
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AccountKey {
+    signed_in: bool,
+    base_url: Option<String>,
+    user_id: Option<String>,
+    device_id: Option<String>,
+}
+
+impl AccountKey {
+    fn from_status(status: &HubAccountStatus) -> Self {
+        Self {
+            signed_in: status.state == AccountState::SignedIn,
+            base_url: status
+                .base_url
+                .as_deref()
+                .map(|value| value.trim_end_matches('/').to_string()),
+            user_id: status.user_id.clone(),
+            device_id: status.device_id.clone(),
+        }
+    }
+
+    fn from_persisted(identity: crate::hub_account::PersistedHubIdentity) -> Self {
+        Self {
+            signed_in: identity.signed_in,
+            base_url: identity
+                .base_url
+                .as_deref()
+                .map(|value| value.trim_end_matches('/').to_string()),
+            user_id: identity.user_id,
+            device_id: identity.device_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BetaBinding {
+    base_url: String,
+    user_id: String,
+    device_id: String,
+    org_slug: String,
+    scope: String,
+    target: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CleanupTarget {
+    root: PathBuf,
+    scope: String,
+    target: String,
+}
+
+struct RuntimeState {
+    core: CoordinatorCore,
+    app: Option<AppHandle>,
+    updates_root: Option<PathBuf>,
+    running_version: String,
+    initialized: bool,
+    active_cancel: Option<Arc<AtomicBool>>,
+    account_key: Option<AccountKey>,
+    beta_binding: Option<BetaBinding>,
+    channel_preference: Option<ChannelPreference>,
+    pending_cleanup: Vec<CleanupTarget>,
+}
+
+impl RuntimeState {
+    fn new() -> Self {
+        Self {
+            core: CoordinatorCore::new("0.0.0"),
+            app: None,
+            updates_root: None,
+            running_version: "0.0.0".to_string(),
+            initialized: false,
+            active_cancel: None,
+            account_key: None,
+            beta_binding: None,
+            channel_preference: None,
+            pending_cleanup: Vec::new(),
+        }
+    }
+}
+
+static RUNTIME: OnceLock<Mutex<RuntimeState>> = OnceLock::new();
+
+fn runtime() -> &'static Mutex<RuntimeState> {
+    RUNTIME.get_or_init(|| Mutex::new(RuntimeState::new()))
+}
+
+fn lock_runtime() -> MutexGuard<'static, RuntimeState> {
+    runtime().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn emit_snapshot(app: &AppHandle, snapshot: &UpdaterSnapshot) {
+    let _ = app.emit(UPDATER_STATE_EVENT, snapshot);
+}
+
+fn emit_legacy_started(app: &AppHandle, version: &str) {
+    let _ = app.emit(
+        LEGACY_DOWNLOAD_STARTED_EVENT,
+        super::UpdateReadyInfo {
+            version: version.to_string(),
+        },
+    );
+}
+
+fn emit_legacy_failed(app: &AppHandle, version: &str) {
+    let _ = app.emit(
+        LEGACY_DOWNLOAD_FAILED_EVENT,
+        super::UpdateReadyInfo {
+            version: version.to_string(),
+        },
+    );
+}
+
+fn emit_legacy_ready(app: &AppHandle, version: &str) {
+    let _ = app.emit(
+        LEGACY_READY_TO_RESTART_EVENT,
+        super::UpdateReadyInfo {
+            version: version.to_string(),
+        },
+    );
+}
+
+fn emit_legacy_progress(app: &AppHandle, downloaded: u64, total: Option<u64>) {
+    let percent = total.and_then(|total| {
+        if total == 0 {
+            None
+        } else {
+            Some((downloaded.min(total).saturating_mul(100) / total) as u32)
+        }
+    });
+    let _ = app.emit(
+        LEGACY_DOWNLOAD_PROGRESS_EVENT,
+        super::DownloadProgress {
+            downloaded,
+            total,
+            percent,
+        },
+    );
+}
+
+fn cancel_active_locked(state: &mut RuntimeState) {
+    if let Some(token) = state.active_cancel.take() {
+        token.store(true, Ordering::SeqCst);
+    }
+}
+
+fn clear_active_cancel_if_same(state: &mut RuntimeState, cancel: &Arc<AtomicBool>) {
+    if state
+        .active_cancel
+        .as_ref()
+        .is_some_and(|active| Arc::ptr_eq(active, cancel))
+    {
+        state.active_cancel = None;
+    }
+}
+
+fn schedule_scope_cleanup_locked(state: &mut RuntimeState, scope: &str, target: &str) {
+    let Some(root) = state.updates_root.clone() else {
+        return;
+    };
+    if version::is_valid_scope(scope) && version::is_valid_target(target) {
+        let _ = cache::clear_active(&root, scope, target);
+        let target_entry = CleanupTarget {
+            root,
+            scope: scope.to_string(),
+            target: target.to_string(),
+        };
+        if !state.pending_cleanup.contains(&target_entry) {
+            state.pending_cleanup.push(target_entry);
+        }
+    }
+}
+
+fn cleanup_beta_binding_and_ready_locked(state: &mut RuntimeState) -> bool {
+    let mut scheduled = false;
+    if let Some(binding) = state.beta_binding.take() {
+        let scope = binding.scope.clone();
+        let target = binding.target.clone();
+        schedule_scope_cleanup_locked(state, &scope, &target);
+        scheduled = true;
+    }
+    if let Some(meta) = state.core.ready_meta() {
+        if meta.channel == CacheChannel::Beta {
+            let scope = meta.scope.clone();
+            let target = meta.target.clone();
+            schedule_scope_cleanup_locked(state, &scope, &target);
+            scheduled = true;
+        }
+    }
+    scheduled
+}
+
+fn flush_pending_cleanup_locked(state: &mut RuntimeState) {
+    let pending = std::mem::take(&mut state.pending_cleanup);
+    let mut retry = Vec::new();
+    for entry in pending {
+        if cache::clear_scope_artifacts(&entry.root, &entry.scope, &entry.target).is_err() {
+            retry.push(entry);
+        }
+    }
+    if !retry.is_empty() {
+        ulog_warn!(
+            "[updater] cache cleanup deferred pending_count={}",
+            retry.len()
+        );
+        retry.extend(state.pending_cleanup.drain(..));
+        state.pending_cleanup = retry;
+    }
+}
+
+fn spawn_cleanup_flush() {
+    let _ = tauri::async_runtime::spawn(async move {
+        let _ = tauri::async_runtime::spawn_blocking(|| {
+            let mut state = lock_runtime();
+            flush_pending_cleanup_locked(&mut state);
+        })
+        .await;
+    });
+}
+
+fn cleanup_beta_scopes_except(root: &Path, current_target: &str, keep_scope: Option<&str>) {
+    let v2 = cache::v2_root(root);
+    let Ok(entries) = std::fs::read_dir(&v2) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let scope_name = entry.file_name().to_string_lossy().to_string();
+        if !scope_name.starts_with("beta-") || !version::is_valid_scope(&scope_name) {
+            continue;
+        }
+        if keep_scope == Some(scope_name.as_str()) {
+            continue;
+        }
+        let Ok(targets) = std::fs::read_dir(entry.path()) else {
+            continue;
+        };
+        for target_entry in targets.flatten() {
+            let target_name = target_entry.file_name().to_string_lossy().to_string();
+            if !version::is_valid_target(&target_name) {
+                continue;
+            }
+            let _ = cache::clear_scope_artifacts(root, &scope_name, &target_name);
+        }
+    }
+    if version::is_valid_target(current_target) {
+        cache::cleanup_temp_dirs(root, "stable", current_target);
+    }
+}
+
+fn cleanup_beta_scopes(root: &Path, current_target: &str) {
+    cleanup_beta_scopes_except(root, current_target, None);
+}
+
+fn binding_is_valid_for_target(binding: &BetaBinding, target: &str) -> bool {
+    version::is_valid_target(target)
+        && binding.base_url == hub_account::OFFICIAL_HUB_URL
+        && version::is_valid_user_id(&binding.user_id)
+        && !binding.device_id.is_empty()
+        && binding.device_id.len() <= 128
+        && binding.device_id.bytes().all(|b| b.is_ascii_graphic())
+        && version::is_valid_org_slug(&binding.org_slug)
+        && binding.target == target
+        && version::beta_scope(&binding.org_slug, &binding.user_id).as_deref()
+            == Some(binding.scope.as_str())
+        && version::is_valid_scope(&binding.scope)
+}
+
+fn binding_valid(binding: &BetaBinding) -> bool {
+    let target = super::get_update_target();
+    binding_is_valid_for_target(binding, &target)
+}
+
+fn account_key_matches_preference(key: &AccountKey, preference: &ChannelPreference) -> bool {
+    key.signed_in
+        && key.base_url.as_deref() == Some(preference.official_origin.as_str())
+        && key.user_id.as_deref() == Some(preference.user_id.as_str())
+        && key.device_id.as_deref() == Some(preference.device_id.as_str())
+}
+
+fn preference_to_binding(
+    preference: &ChannelPreference,
+    target: &str,
+) -> Option<BetaBinding> {
+    preference.validate().ok()?;
+    let binding = BetaBinding {
+        base_url: preference.official_origin.clone(),
+        user_id: preference.user_id.clone(),
+        device_id: preference.device_id.clone(),
+        org_slug: preference.org_slug.clone(),
+        scope: preference.scope.clone(),
+        target: target.to_string(),
+    };
+    binding_is_valid_for_target(&binding, target).then_some(binding)
+}
+
+fn channel_preference_from_binding(
+    binding: &BetaBinding,
+    selected_channel: CacheChannel,
+) -> ChannelPreference {
+    ChannelPreference {
+        official_origin: binding.base_url.clone(),
+        user_id: binding.user_id.clone(),
+        device_id: binding.device_id.clone(),
+        org_slug: binding.org_slug.clone(),
+        scope: binding.scope.clone(),
+        selected_channel,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StartupChannelPlan {
+    Stable {
+        preference: Option<ChannelPreference>,
+        clear_preference: bool,
+    },
+    Beta {
+        preference: ChannelPreference,
+        binding: BetaBinding,
+    },
+}
+
+/// Pure startup channel decision: a persisted beta preference survives only
+/// when it is valid and bound to the currently signed-in official Hub account.
+/// Logged-out, stable or mismatched preferences force stable and zero beta
+/// requests; mismatched beta scopes are cleaned from disk.
+fn resolve_startup_channel(
+    preference: Option<ChannelPreference>,
+    identity: Option<&AccountKey>,
+    target: &str,
+) -> StartupChannelPlan {
+    let Some(preference) = preference else {
+        return StartupChannelPlan::Stable {
+            preference: None,
+            clear_preference: false,
+        };
+    };
+    let identity_matches = identity
+        .is_some_and(|key| account_key_matches_preference(key, &preference));
+    if preference.validate().is_err()
+        || !version::is_valid_target(target)
+        || !identity_matches
+    {
+        return StartupChannelPlan::Stable {
+            preference: None,
+            clear_preference: true,
+        };
+    }
+    match preference.selected_channel {
+        CacheChannel::Stable => StartupChannelPlan::Stable {
+            preference: Some(preference),
+            clear_preference: false,
+        },
+        CacheChannel::Beta => match preference_to_binding(&preference, target) {
+            Some(binding) => StartupChannelPlan::Beta {
+                preference,
+                binding,
+            },
+            None => StartupChannelPlan::Stable {
+                preference: None,
+                clear_preference: true,
+            },
+        },
+    }
+}
+
+fn persist_channel_preference_locked(
+    state: &mut RuntimeState,
+    preference: ChannelPreference,
+) {
+    if preference.validate().is_err() {
+        clear_channel_preference_locked(state);
+        return;
+    }
+    state.channel_preference = Some(preference.clone());
+    if let Some(root) = state.updates_root.as_ref() {
+        if cache::write_channel_preference_atomic(root, &preference).is_err() {
+            ulog_warn!("[updater] channel preference write failed");
+        }
+    }
+}
+
+fn clear_channel_preference_locked(state: &mut RuntimeState) {
+    state.channel_preference = None;
+    if let Some(root) = state.updates_root.as_ref() {
+        if cache::clear_channel_preference(root).is_err() {
+            ulog_warn!("[updater] channel preference remove failed");
+        }
+    }
+}
+
+/// Explicit beta loss / denial removes only a beta preference; a valid stable
+/// preference for the same account is harmless and kept.
+fn clear_beta_preference_locked(state: &mut RuntimeState) {
+    if state
+        .channel_preference
+        .as_ref()
+        .is_some_and(|preference| preference.selected_channel == CacheChannel::Beta)
+    {
+        clear_channel_preference_locked(state);
+    }
+}
+
+/// Persist the user's explicit stable switch, preserving the bound account
+/// identity when available.
+fn persist_stable_preference_locked(state: &mut RuntimeState) {
+    let existing_binding = state.beta_binding.clone();
+    let existing_preference = state.channel_preference.clone();
+    let next = existing_binding
+        .as_ref()
+        .map(|binding| channel_preference_from_binding(binding, CacheChannel::Stable))
+        .filter(|preference| preference.validate().is_ok())
+        .or_else(|| {
+            existing_preference.and_then(|mut preference| {
+                preference.selected_channel = CacheChannel::Stable;
+                preference.validate().ok().map(|_| preference)
+            })
+        });
+    match next {
+        Some(preference) => persist_channel_preference_locked(state, preference),
+        None => clear_channel_preference_locked(state),
+    }
+}
+
+fn session_matches_binding(session: &UpdaterHubSession, binding: &BetaBinding) -> bool {
+    session.base_url.trim_end_matches('/') == binding.base_url
+        && session.user_id == binding.user_id
+        && session.device_id == binding.device_id
+}
+
+fn updater_pubkey(app: &AppHandle) -> Option<String> {
+    super::updater_setting(app, "pubkey")
+        .ok()
+        .and_then(|value| value.as_str())
+        .map(|value| value.to_string())
+}
+
+fn restore_stable_startup_cache(
+    state: &mut RuntimeState,
+    root: &Path,
+    target: &str,
+    pubkey: Option<&str>,
+) {
+    if !version::is_valid_target(target) {
+        return;
+    }
+    let running = state.running_version.clone();
+    if let Some(pubkey_value) = pubkey {
+        let verified = {
+            let verifier = |bytes: &[u8], signature: &str| {
+                super::verify::verify_with_key(
+                    bytes,
+                    signature,
+                    pubkey_value,
+                    "Desktop update",
+                )
+            };
+            cache::load_verified_active(root, "stable", target, &verifier)
+        };
+        match verified {
+            Ok(Some((meta, _bytes))) => {
+                let valid_stable = meta.channel == CacheChannel::Stable
+                    && meta.scope == "stable"
+                    && meta.target == target
+                    && meta.generation == 0
+                    && version::stable_release_id(&meta.sha256).as_deref()
+                        == Some(meta.release_id.as_str())
+                    && version::is_strict_newer(&meta.version, &running);
+                if valid_stable {
+                    state.core.restore_ready_from_cache(meta);
+                } else {
+                    let _ = cache::clear_scope_artifacts(root, "stable", target);
+                }
+            }
+            Ok(None) => {}
+            Err(_) => {
+                let _ = cache::clear_scope_artifacts(root, "stable", target);
+            }
+        }
+    } else {
+        let _ = cache::clear_scope_artifacts(root, "stable", target);
+    }
+}
+
+fn restore_beta_startup_cache(
+    state: &mut RuntimeState,
+    root: &Path,
+    target: &str,
+    binding: &BetaBinding,
+    pubkey: Option<&str>,
+) {
+    if !version::is_valid_target(target) {
+        return;
+    }
+    let running = state.running_version.clone();
+    let Some(pubkey_value) = pubkey else {
+        let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
+        return;
+    };
+    let verified = {
+        let verifier = |bytes: &[u8], signature: &str| {
+            super::verify::verify_with_key(bytes, signature, pubkey_value, "Desktop update")
+        };
+        cache::load_verified_active(root, &binding.scope, target, &verifier)
+    };
+    match verified {
+        Ok(Some((meta, _bytes))) => {
+            let valid_beta = meta.channel == CacheChannel::Beta
+                && meta.scope == binding.scope
+                && meta.target == target
+                && meta.generation >= 1
+                && version::is_valid_release_id(&meta.release_id)
+                && meta.validate().is_ok()
+                && version::is_strict_newer(&meta.version, &running);
+            if valid_beta {
+                if !state.core.restore_ready_from_cache(meta) {
+                    let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
+                }
+            } else {
+                let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
+            }
+        }
+        Ok(None) => {}
+        Err(_) => {
+            let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
+        }
+    }
+}
+
+pub(crate) fn initialize_runtime(app: &AppHandle) {
+    let running = app.package_info().version.to_string();
+    let target = super::get_update_target().to_string();
+    let updates_root = crate::app_dirs::agenteam_data_dir().map(|dir| cache::updates_dir_from_data_dir(&dir));
+    let pubkey = updater_pubkey(app);
+
+    let mut state = lock_runtime();
+    if state.initialized {
+        state.app = Some(app.clone());
+        return;
+    }
+    state.app = Some(app.clone());
+    state.running_version = running.clone();
+    state.updates_root = updates_root.clone();
+    state.core = CoordinatorCore::new(running.clone());
+    state.active_cancel = None;
+    state.beta_binding = None;
+    state.channel_preference = None;
+    state.pending_cleanup.clear();
+
+    let existing_account_key = state.account_key.clone();
+    let identity = existing_account_key.or_else(|| {
+        hub_account::persisted_hub_identity().map(AccountKey::from_persisted)
+    });
+    state.account_key = identity.clone();
+
+    let loaded_preference = if let Some(root) = updates_root.as_ref() {
+        // Legacy v1 quarantine runs once at startup, inside the updater mutex,
+        // before any check/download/install can begin. Old JSON is never read.
+        let report = cache::quarantine_legacy_cache(root);
+        if report.quarantined_dir.is_some() || report.removed_files > 0 {
+            ulog_info!(
+                "[updater] legacy cache quarantined path={} removed_files={}",
+                report
+                    .quarantined_dir
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| "-".to_string()),
+                report.removed_files
+            );
+        }
+        match cache::read_channel_preference(root) {
+            Ok(preference) => preference,
+            Err(_) => {
+                ulog_warn!("[updater] ignoring invalid channel preference");
+                if cache::clear_channel_preference(root).is_err() {
+                    ulog_warn!("[updater] channel preference remove failed");
+                }
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let plan = resolve_startup_channel(loaded_preference, identity.as_ref(), &target);
+    match plan {
+        StartupChannelPlan::Stable {
+            preference,
+            clear_preference,
+        } => {
+            if clear_preference {
+                if let Some(root) = updates_root.as_ref() {
+                    if cache::clear_channel_preference(root).is_err() {
+                        ulog_warn!("[updater] channel preference remove failed");
+                    }
+                }
+            }
+            state.channel_preference = preference;
+            if let Some(root) = updates_root.as_ref() {
+                cleanup_beta_scopes(root, &target);
+                restore_stable_startup_cache(&mut state, root, &target, pubkey.as_deref());
+            }
+        }
+        StartupChannelPlan::Beta {
+            preference,
+            binding,
+        } => {
+            state.channel_preference = Some(preference);
+            state.beta_binding = Some(binding.clone());
+            state.core.restore_beta_preference(binding.org_slug.clone());
+            if let Some(root) = updates_root.as_ref() {
+                cleanup_beta_scopes_except(root, &target, Some(&binding.scope));
+                if version::is_valid_target(&target) {
+                    // Effective channel is beta; a leftover stable active.json
+                    // no longer matches the channel and must not be restorable.
+                    let _ = cache::clear_scope_artifacts(root, "stable", &target);
+                }
+                restore_beta_startup_cache(
+                    &mut state,
+                    root,
+                    &target,
+                    &binding,
+                    pubkey.as_deref(),
+                );
+            }
+        }
+    }
+    state.initialized = true;
+    let snapshot = state.core.snapshot();
+    drop(state);
+    emit_snapshot(app, &snapshot);
+}
+
+pub(crate) fn ensure_initialized(app: &AppHandle) {
+    let initialized = lock_runtime().initialized;
+    if !initialized {
+        initialize_runtime(app);
+    }
+}
+
+pub(crate) fn on_hub_account_changed(status: &HubAccountStatus) {
+    let key = AccountKey::from_status(status);
+    let mut state = lock_runtime();
+    if !state.initialized {
+        state.account_key = Some(key);
+        return;
+    }
+    if state.account_key.as_ref() == Some(&key) {
+        return;
+    }
+    state.account_key = Some(key.clone());
+    let app = state.app.clone();
+    cancel_active_locked(&mut state);
+    let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
+    clear_channel_preference_locked(&mut state);
+    state.core.on_account_session_changed(key.signed_in);
+    let snapshot = state.core.snapshot();
+    drop(state);
+    if let Some(app) = app {
+        emit_snapshot(&app, &snapshot);
+    }
+    if cleanup {
+        spawn_cleanup_flush();
+    }
+}
+
+pub(crate) fn snapshot_now(app: &AppHandle) -> UpdaterSnapshot {
+    ensure_initialized(app);
+    lock_runtime().core.snapshot()
+}
+
+pub(crate) fn pending_ready_version(app: &AppHandle) -> Option<String> {
+    ensure_initialized(app);
+    let state = lock_runtime();
+    if state.core.is_renderable_ready() {
+        state.core.snapshot().version
+    } else {
+        None
+    }
+}
+
+fn current_snapshot() -> UpdaterSnapshot {
+    lock_runtime().core.snapshot()
+}
+
+// ---------------------------------------------------------------------------
+// Egress gate, HTTP transport, PoP signed Hub requests
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GateError {
+    Blocked,
+    Cancelled,
+}
+
+async fn wait_for_cancel(cancel: &Arc<AtomicBool>) {
+    if cancel.load(Ordering::SeqCst) {
+        return;
+    }
+    loop {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        if cancel.load(Ordering::SeqCst) {
+            return;
+        }
+    }
+}
+
+async fn race_admission<F>(
+    cancel: &Arc<AtomicBool>,
+    admit: F,
+    rx: watch::Receiver<EgressRestrictionStatus>,
+) -> Result<watch::Receiver<EgressRestrictionStatus>, GateError>
+where
+    F: Future<Output = Result<Option<std::net::IpAddr>, String>>,
+{
+    if cancel.load(Ordering::SeqCst) {
+        return Err(GateError::Cancelled);
+    }
+    tokio::pin!(admit);
+    tokio::select! {
+        biased;
+        _ = wait_for_cancel(cancel) => Err(GateError::Cancelled),
+        result = &mut admit => match result {
+            Ok(_) if egress_restriction::is_allowed() => Ok(rx),
+            _ => Err(GateError::Blocked),
+        }
+    }
+}
+
+async fn admit_gate(cancel: &Arc<AtomicBool>) -> Result<watch::Receiver<EgressRestrictionStatus>, GateError> {
+    // `admit_async` already implements the finite Suspect hold and immediately
+    // returns Err for hard-locked Mismatch/Unavailable states. Never wait on
+    // `rx.changed()` without a deadline here: a locked gate would hang forever.
+    let rx = egress_restriction::subscribe_access();
+    let admit = egress_restriction::admit_async(egress_restriction::ADMISSION_HOLD_TIMEOUT);
+    race_admission(cancel, admit, rx).await
+}
+
+async fn await_with_gate<F>(
+    future: F,
+    cancel: &Arc<AtomicBool>,
+    rx: &mut watch::Receiver<EgressRestrictionStatus>,
+) -> Result<F::Output, GateError>
+where
+    F: Future,
+{
+    tokio::pin!(future);
+    loop {
+        tokio::select! {
+            biased;
+            _ = wait_for_cancel(cancel) => return Err(GateError::Cancelled),
+            changed = rx.changed() => {
+                if changed.is_err() {
+                    return Err(GateError::Blocked);
+                }
+                let allowed = rx.borrow().is_allowed();
+                if !allowed {
+                    return Err(GateError::Blocked);
+                }
+            }
+            output = &mut future => {
+                if !egress_restriction::is_allowed() {
+                    return Err(GateError::Blocked);
+                }
+                return Ok(output);
+            }
+        }
+    }
+}
+
+fn classify_reqwest_error(error: &reqwest::Error) -> UpdaterErrorCode {
+    if error.is_timeout() || error.is_connect() || error.is_request() {
+        UpdaterErrorCode::Offline
+    } else {
+        UpdaterErrorCode::ServerError
+    }
+}
+
+fn build_external_client(running: &str, timeout: Duration) -> Result<reqwest::Client, ()> {
+    #[allow(clippy::disallowed_methods)]
+    let builder = reqwest::Client::builder()
+        .user_agent(format!("AgenTeam-Updater/{running}"))
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(timeout);
+    proxy_config::build_client_with_proxy(builder).map_err(|_| ())
+}
+
+struct LoopbackManifestServer {
+    url: String,
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for LoopbackManifestServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn start_loopback_manifest_server(body: Vec<u8>) -> Result<LoopbackManifestServer, String> {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .map_err(|_| "manifest loopback bind failed".to_string())?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|_| "manifest loopback config failed".to_string())?;
+    let addr = listener
+        .local_addr()
+        .map_err(|_| "manifest loopback addr failed".to_string())?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_thread = Arc::clone(&stop);
+    let handle = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !stop_thread.load(Ordering::SeqCst) && Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                    let mut buffer = [0u8; 2048];
+                    let _ = stream.read(&mut buffer);
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(&body);
+                    let _ = stream.flush();
+                    return;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    Ok(LoopbackManifestServer {
+        url: format!("http://127.0.0.1:{}/manifest.json", addr.port()),
+        stop,
+        handle: Some(handle),
+    })
+}
+
+/// Build the plugin `Update` object for an already fetched/validated manifest
+/// by serving that manifest once over an ephemeral loopback listener. The
+/// plugin version in Cargo.lock has no public constructor for `Update`; this
+/// keeps private fields (config, extract path) plugin-owned while all external
+/// manifest/download traffic stays in the gated coordinator paths.
+async fn build_plugin_update_from_manifest(
+    app: &AppHandle,
+    target: &str,
+    raw: &serde_json::Value,
+    timeout: Duration,
+) -> Result<tauri_plugin_updater::Update, String> {
+    let body = serde_json::to_vec(raw).map_err(|_| "manifest encode failed".to_string())?;
+    let server = start_loopback_manifest_server(body)?;
+    let endpoint = reqwest::Url::parse(&server.url)
+        .map_err(|_| "manifest loopback URL invalid".to_string())?;
+    let check_timeout = timeout.min(Duration::from_secs(10));
+    let updater = app
+        .updater_builder()
+        .target(target.to_string())
+        .timeout(check_timeout)
+        .clear_headers()
+        .no_proxy()
+        .version_comparator(|_, _| true)
+        .endpoints(vec![endpoint])
+        .map_err(|_| "UPDATER_BUILD_FAILED".to_string())?
+        .build()
+        .map_err(|_| "UPDATER_BUILD_FAILED".to_string())?;
+    let checked = updater
+        .check()
+        .await
+        .map_err(|_| "UPDATER_RESTORE_FAILED".to_string())?;
+    drop(server);
+    let mut update = checked.ok_or_else(|| "UPDATER_RESTORE_FAILED".to_string())?;
+    update.headers.clear();
+    Ok(update)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SessionOutcome {
+    SignedOut,
+    Offline,
+    ServerError,
+    Gate(GateError),
+}
+
+fn is_egress_hub_error(error: &HubAccountError) -> bool {
+    error.message.contains("出口受限") || error.message.to_ascii_lowercase().contains("egress")
+}
+
+fn classify_hub_error(error: &HubAccountError) -> SessionOutcome {
+    match error.code.as_str() {
+        hub_codes::SIGNED_OUT | hub_codes::NEEDS_RELOGIN => SessionOutcome::SignedOut,
+        hub_codes::NETWORK => {
+            if is_egress_hub_error(error) {
+                SessionOutcome::Gate(GateError::Blocked)
+            } else {
+                SessionOutcome::Offline
+            }
+        }
+        _ => SessionOutcome::ServerError,
+    }
+}
+
+enum SessionResult {
+    Session(UpdaterHubSession),
+    Error(SessionOutcome),
+}
+
+async fn fetch_hub_session(cancel: &Arc<AtomicBool>) -> SessionResult {
+    let mut rx = match admit_gate(cancel).await {
+        Ok(rx) => rx,
+        Err(error) => return SessionResult::Error(SessionOutcome::Gate(error)),
+    };
+    let manager = {
+        let future = tauri::async_runtime::spawn_blocking(crate::hub_account::manager);
+        match await_with_gate(future, cancel, &mut rx).await {
+            Ok(Ok(Ok(manager))) => manager,
+            Ok(Ok(Err(error))) => return SessionResult::Error(classify_hub_error(&error)),
+            Ok(Err(_)) => return SessionResult::Error(SessionOutcome::ServerError),
+            Err(error) => return SessionResult::Error(SessionOutcome::Gate(error)),
+        }
+    };
+    let session = match await_with_gate(manager.updater_session(), cancel, &mut rx).await {
+        Ok(Ok(session)) => session,
+        Ok(Err(error)) => return SessionResult::Error(classify_hub_error(&error)),
+        Err(error) => return SessionResult::Error(SessionOutcome::Gate(error)),
+    };
+    let base_url = session.base_url.trim_end_matches('/').to_string();
+    let base_valid = reqwest::Url::parse(hub_account::OFFICIAL_HUB_URL)
+        .ok()
+        .is_some_and(|official| {
+            reqwest::Url::parse(&base_url).ok().is_some_and(|actual| {
+                actual.scheme() == official.scheme()
+                    && actual.host_str() == official.host_str()
+                    && actual.port() == official.port()
+                    && actual.path() == "/"
+                    && actual.query().is_none()
+                    && actual.username().is_empty()
+                    && actual.password().is_none()
+            })
+        });
+    let valid = base_valid
+        && !session.access_token.is_empty()
+        && version::is_valid_user_id(&session.user_id)
+        && !session.device_id.is_empty()
+        && session.device_id.len() <= 128
+        && session.device_id.bytes().all(|byte| byte.is_ascii_graphic());
+    if !valid {
+        return SessionResult::Error(SessionOutcome::SignedOut);
+    }
+    SessionResult::Session(UpdaterHubSession {
+        base_url,
+        access_token: session.access_token,
+        user_id: session.user_id,
+        device_id: session.device_id,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyReadError {
+    Gate(GateError),
+    Network(UpdaterErrorCode),
+}
+
+async fn read_capped_body(
+    response: reqwest::Response,
+    cancel: &Arc<AtomicBool>,
+    rx: &mut watch::Receiver<EgressRestrictionStatus>,
+    limit: usize,
+) -> Result<Vec<u8>, BodyReadError> {
+    let mut stream = Box::pin(response.bytes_stream());
+    let mut buffer: Vec<u8> = Vec::new();
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = wait_for_cancel(cancel) => return Err(BodyReadError::Gate(GateError::Cancelled)),
+            changed = rx.changed() => {
+                if changed.is_err() {
+                    return Err(BodyReadError::Gate(GateError::Blocked));
+                }
+                if !rx.borrow().is_allowed() {
+                    return Err(BodyReadError::Gate(GateError::Blocked));
+                }
+                continue;
+            }
+            next = stream.next() => next,
+        };
+        match next {
+            Some(Ok(chunk)) => {
+                if !egress_restriction::is_allowed() {
+                    return Err(BodyReadError::Gate(GateError::Blocked));
+                }
+                if buffer.len().saturating_add(chunk.len()) > limit {
+                    return Err(BodyReadError::Network(UpdaterErrorCode::ServerError));
+                }
+                buffer.extend_from_slice(&chunk);
+            }
+            Some(Err(error)) => return Err(BodyReadError::Network(classify_reqwest_error(&error))),
+            None => return Ok(buffer),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HubHttpOutcome {
+    Response { status: u16 },
+    SignedOut,
+    Offline,
+    ServerError,
+    Gate(GateError),
+}
+
+struct HubHttpResult {
+    outcome: HubHttpOutcome,
+    body: Vec<u8>,
+}
+
+fn hub_outcome_from_error(error: &HubAccountError) -> (HubHttpOutcome, Vec<u8>) {
+    match classify_hub_error(error) {
+        SessionOutcome::SignedOut => (HubHttpOutcome::SignedOut, Vec::new()),
+        SessionOutcome::Offline => (HubHttpOutcome::Offline, Vec::new()),
+        SessionOutcome::ServerError => (HubHttpOutcome::ServerError, Vec::new()),
+        SessionOutcome::Gate(error) => (HubHttpOutcome::Gate(error), Vec::new()),
+    }
+}
+
+async fn hub_signed_request(
+    session: &UpdaterHubSession,
+    method: Method,
+    path_and_query: &str,
+    body: &[u8],
+    purpose: PopPurpose,
+    running_version: &str,
+    cancel: &Arc<AtomicBool>,
+) -> HubHttpResult {
+    let fail = |outcome: HubHttpOutcome| HubHttpResult {
+        outcome,
+        body: Vec::new(),
+    };
+    let url_string = format!("{}{}", session.base_url, path_and_query);
+    if !is_allowed_hub_url(&url_string) {
+        return fail(HubHttpOutcome::ServerError);
+    }
+    let timestamp = Utc::now().timestamp().to_string();
+    let nonce = pop::generate_nonce();
+    let (canonical, _digest) = pop::canonical_string_for_body(
+        method.as_str(),
+        path_and_query,
+        &timestamp,
+        &nonce,
+        body,
+        &session.device_id,
+        purpose,
+    );
+
+    let mut rx = match admit_gate(cancel).await {
+        Ok(rx) => rx,
+        Err(error) => return fail(HubHttpOutcome::Gate(error)),
+    };
+    let manager = {
+        let future = tauri::async_runtime::spawn_blocking(crate::hub_account::manager);
+        match await_with_gate(future, cancel, &mut rx).await {
+            Ok(Ok(Ok(manager))) => manager,
+            Ok(Ok(Err(error))) => {
+                let (outcome, body) = hub_outcome_from_error(&error);
+                return HubHttpResult { outcome, body };
+            }
+            Ok(Err(_)) => return fail(HubHttpOutcome::ServerError),
+            Err(error) => return fail(HubHttpOutcome::Gate(error)),
+        }
+    };
+    let signature = match await_with_gate(
+        manager.updater_pop_signature(&canonical),
+        cancel,
+        &mut rx,
+    )
+    .await
+    {
+        Ok(Ok(signature)) => signature,
+        Ok(Err(error)) => {
+            let (outcome, body) = hub_outcome_from_error(&error);
+            return HubHttpResult { outcome, body };
+        }
+        Err(error) => return fail(HubHttpOutcome::Gate(error)),
+    };
+    if !pop::is_valid_signature_format(&signature) {
+        return fail(HubHttpOutcome::ServerError);
+    }
+    let pop_headers = PopHeaders::new(
+        &session.access_token,
+        &session.device_id,
+        purpose,
+        &timestamp,
+        &nonce,
+        &signature,
+    );
+    let client = match build_external_client(running_version, HUB_REQUEST_TIMEOUT) {
+        Ok(client) => client,
+        Err(()) => return fail(HubHttpOutcome::ServerError),
+    };
+    let mut request = match reqwest::Url::parse(&url_string) {
+        Ok(url) => client.request(method.clone(), url),
+        Err(_) => return fail(HubHttpOutcome::ServerError),
+    };
+    request = request.header(reqwest::header::ACCEPT, "application/json");
+    if method == Method::POST {
+        request = request
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_vec());
+    }
+    for (name, value) in pop_headers.pairs() {
+        let header_name = match HeaderName::from_bytes(name.to_ascii_lowercase().as_bytes()) {
+            Ok(name) => name,
+            Err(_) => return fail(HubHttpOutcome::ServerError),
+        };
+        let header_value = match HeaderValue::from_str(value) {
+            Ok(value) => value,
+            Err(_) => return fail(HubHttpOutcome::ServerError),
+        };
+        request = request.header(header_name, header_value);
+    }
+    let response = match await_with_gate(request.send(), cancel, &mut rx).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(error)) => {
+            let code = classify_reqwest_error(&error);
+            return fail(if code == UpdaterErrorCode::Offline {
+                HubHttpOutcome::Offline
+            } else {
+                HubHttpOutcome::ServerError
+            });
+        }
+        Err(error) => return fail(HubHttpOutcome::Gate(error)),
+    };
+    let status = response.status().as_u16();
+    let body = match read_capped_body(response, cancel, &mut rx, MAX_METADATA_BODY_BYTES).await {
+        Ok(body) => body,
+        Err(BodyReadError::Gate(GateError::Cancelled)) => return fail(HubHttpOutcome::Gate(GateError::Cancelled)),
+        Err(BodyReadError::Gate(GateError::Blocked)) => return fail(HubHttpOutcome::Gate(GateError::Blocked)),
+        Err(BodyReadError::Network(code)) => {
+            return fail(if code == UpdaterErrorCode::Offline {
+                HubHttpOutcome::Offline
+            } else {
+                HubHttpOutcome::ServerError
+            });
+        }
+    };
+    HubHttpResult {
+        outcome: HubHttpOutcome::Response { status },
+        body,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PublicFetchOutcome {
+    Body,
+    HttpStatus(u16),
+    Network(UpdaterErrorCode),
+    Gate(GateError),
+}
+
+struct PublicFetchResult {
+    outcome: PublicFetchOutcome,
+    body: Vec<u8>,
+}
+
+async fn fetch_public_manifest(
+    running_version: &str,
+    initial_url: &str,
+    cancel: &Arc<AtomicBool>,
+) -> PublicFetchResult {
+    let fail = |outcome: PublicFetchOutcome| PublicFetchResult {
+        outcome,
+        body: Vec::new(),
+    };
+    let client = match build_external_client(running_version, MANIFEST_REQUEST_TIMEOUT) {
+        Ok(client) => client,
+        Err(()) => return fail(PublicFetchOutcome::Network(UpdaterErrorCode::ServerError)),
+    };
+    let mut current_url = match reqwest::Url::parse(initial_url) {
+        Ok(url) if is_allowed_download_url(url.as_str()) => url,
+        _ => return fail(PublicFetchOutcome::Network(UpdaterErrorCode::ServerError)),
+    };
+    let mut redirects = 0usize;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return fail(PublicFetchOutcome::Gate(GateError::Cancelled));
+        }
+        if !is_allowed_download_url(current_url.as_str()) {
+            return fail(PublicFetchOutcome::Network(UpdaterErrorCode::ServerError));
+        }
+        let mut rx = match admit_gate(cancel).await {
+            Ok(rx) => rx,
+            Err(error) => return fail(PublicFetchOutcome::Gate(error)),
+        };
+        let request = client
+            .get(current_url.clone())
+            .header(reqwest::header::ACCEPT, "application/json");
+        let response = match await_with_gate(request.send(), cancel, &mut rx).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => {
+                return fail(PublicFetchOutcome::Network(classify_reqwest_error(&error)));
+            }
+            Err(error) => return fail(PublicFetchOutcome::Gate(error)),
+        };
+        let status = response.status().as_u16();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let Some(location) = response
+                .headers()
+                .get(LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .map(|value| value.to_string())
+            else {
+                return fail(PublicFetchOutcome::Network(UpdaterErrorCode::ServerError));
+            };
+            drop(response);
+            redirects += 1;
+            if redirects > MAX_DOWNLOAD_REDIRECTS {
+                return fail(PublicFetchOutcome::Network(UpdaterErrorCode::ServerError));
+            }
+            let Ok(next_url) = current_url.join(&location) else {
+                return fail(PublicFetchOutcome::Network(UpdaterErrorCode::ServerError));
+            };
+            current_url = next_url;
+            continue;
+        }
+        if status != 200 {
+            return fail(PublicFetchOutcome::HttpStatus(status));
+        }
+        match read_capped_body(response, cancel, &mut rx, MAX_METADATA_BODY_BYTES).await {
+            Ok(body) => {
+                return PublicFetchResult {
+                    outcome: PublicFetchOutcome::Body,
+                    body,
+                };
+            }
+            Err(BodyReadError::Gate(error)) => return fail(PublicFetchOutcome::Gate(error)),
+            Err(BodyReadError::Network(code)) => {
+                return fail(PublicFetchOutcome::Network(code));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// State transition helpers bound to a current ticket
+// ---------------------------------------------------------------------------
+
+fn apply_error_current(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    code: UpdaterErrorCode,
+) -> Option<UpdaterSnapshot> {
+    let mut state = lock_runtime();
+    if !state.core.is_current(ticket) {
+        return None;
+    }
+    let _ = state.core.apply_error(ticket, code);
+    clear_active_cancel_if_same(&mut state, cancel);
+    let snapshot = state.core.snapshot();
+    drop(state);
+    emit_snapshot(app, &snapshot);
+    Some(snapshot)
+}
+
+fn apply_integrity_current(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+) -> Option<UpdaterSnapshot> {
+    let mut state = lock_runtime();
+    if !state.core.is_current(ticket) {
+        return None;
+    }
+    let _ = state.core.apply_integrity_error(ticket);
+    clear_active_cancel_if_same(&mut state, cancel);
+    let snapshot = state.core.snapshot();
+    drop(state);
+    emit_snapshot(app, &snapshot);
+    Some(snapshot)
+}
+
+fn apply_egress_current(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+) -> Option<UpdaterSnapshot> {
+    let mut state = lock_runtime();
+    if !state.core.is_current(ticket) {
+        return None;
+    }
+    let _ = state.core.apply_egress_blocked(ticket);
+    clear_active_cancel_if_same(&mut state, cancel);
+    let snapshot = state.core.snapshot();
+    drop(state);
+    emit_snapshot(app, &snapshot);
+    Some(snapshot)
+}
+
+fn apply_no_update_current(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    head_version: Option<String>,
+) -> Option<UpdaterSnapshot> {
+    let mut state = lock_runtime();
+    if !state.core.is_current(ticket) {
+        return None;
+    }
+    let _ = state.core.apply_no_update(ticket, head_version);
+    clear_active_cancel_if_same(&mut state, cancel);
+    let snapshot = state.core.snapshot();
+    drop(state);
+    emit_snapshot(app, &snapshot);
+    Some(snapshot)
+}
+
+// ---------------------------------------------------------------------------
+// Download streaming and atomic commit
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StreamOutcome {
+    Completed,
+    HttpStatus(u16),
+    Network(UpdaterErrorCode),
+    Integrity,
+    Gate(GateError),
+    Cancelled,
+    Stale,
+}
+
+struct DownloadSpec<'a> {
+    url: &'a str,
+    expected_size: Option<u64>,
+    scope: &'a str,
+    target: &'a str,
+    ticket: &'a OperationTicket,
+    cancel: &'a Arc<AtomicBool>,
+    legacy_stable: bool,
+}
+
+async fn stream_download(
+    app: &AppHandle,
+    stage: &mut StagedDownload,
+    spec: &DownloadSpec<'_>,
+) -> StreamOutcome {
+    let running = {
+        let state = lock_runtime();
+        state.running_version.clone()
+    };
+    let client = match build_external_client(&running, DOWNLOAD_REQUEST_TIMEOUT) {
+        Ok(client) => client,
+        Err(()) => return StreamOutcome::Network(UpdaterErrorCode::ServerError),
+    };
+    let mut current_url = match reqwest::Url::parse(spec.url) {
+        Ok(url) if is_allowed_download_url(url.as_str()) => url,
+        _ => return StreamOutcome::Integrity,
+    };
+    let mut redirects = 0usize;
+    loop {
+        if spec.cancel.load(Ordering::SeqCst) {
+            return StreamOutcome::Cancelled;
+        }
+        if !is_allowed_download_url(current_url.as_str()) {
+            return StreamOutcome::Integrity;
+        }
+        let mut rx = match admit_gate(spec.cancel).await {
+            Ok(rx) => rx,
+            Err(GateError::Cancelled) => return StreamOutcome::Cancelled,
+            Err(error) => return StreamOutcome::Gate(error),
+        };
+        // External object download: never attach Hub Authorization or PoP headers.
+        let request = client
+            .get(current_url.clone())
+            .header(reqwest::header::ACCEPT, "application/octet-stream");
+        let response = match await_with_gate(request.send(), spec.cancel, &mut rx).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => return StreamOutcome::Network(classify_reqwest_error(&error)),
+            Err(GateError::Cancelled) => return StreamOutcome::Cancelled,
+            Err(error) => return StreamOutcome::Gate(error),
+        };
+        let status = response.status().as_u16();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let Some(location) = response
+                .headers()
+                .get(LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .map(|value| value.to_string())
+            else {
+                return StreamOutcome::Network(UpdaterErrorCode::ServerError);
+            };
+            drop(response);
+            redirects += 1;
+            if redirects > MAX_DOWNLOAD_REDIRECTS {
+                return StreamOutcome::Network(UpdaterErrorCode::ServerError);
+            }
+            let Ok(next_url) = current_url.join(&location) else {
+                return StreamOutcome::Network(UpdaterErrorCode::ServerError);
+            };
+            current_url = next_url;
+            continue;
+        }
+        if status != 200 {
+            return StreamOutcome::HttpStatus(status);
+        }
+        let content_length = response
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        if let (Some(expected), Some(header_length)) = (spec.expected_size, content_length) {
+            if expected != header_length {
+                return StreamOutcome::Integrity;
+            }
+        }
+        let total = spec
+            .expected_size
+            .or(content_length)
+            .or_else(|| stage.expected_size());
+        let mut stream = Box::pin(response.bytes_stream());
+        let mut last_emit_bytes = 0u64;
+        let mut last_emit_at = Instant::now();
+        let mut last_percent: Option<u32> = None;
+        loop {
+            let next = tokio::select! {
+                biased;
+                _ = wait_for_cancel(spec.cancel) => return StreamOutcome::Cancelled,
+                changed = rx.changed() => {
+                    if changed.is_err() {
+                        return StreamOutcome::Gate(GateError::Blocked);
+                    }
+                    if !rx.borrow().is_allowed() {
+                        return StreamOutcome::Gate(GateError::Blocked);
+                    }
+                    continue;
+                }
+                next = stream.next() => next,
+            };
+            match next {
+                Some(Ok(chunk)) => {
+                    if spec.cancel.load(Ordering::SeqCst) {
+                        return StreamOutcome::Cancelled;
+                    }
+                    if !egress_restriction::is_allowed() {
+                        return StreamOutcome::Gate(GateError::Blocked);
+                    }
+                    let written = match stage.write_chunk(&chunk) {
+                        Ok(written) => written,
+                        Err(_) => return StreamOutcome::Integrity,
+                    };
+                    let now = Instant::now();
+                    let at_end = total.is_some_and(|total| written >= total);
+                    if at_end
+                        || written.saturating_sub(last_emit_bytes) >= 256 * 1024
+                        || now.duration_since(last_emit_at) >= Duration::from_millis(120)
+                    {
+                        last_emit_bytes = written;
+                        last_emit_at = now;
+                        let mut state = lock_runtime();
+                        if !state.core.is_current(spec.ticket) {
+                            return StreamOutcome::Stale;
+                        }
+                        let changed = state.core.apply_progress(spec.ticket, written, total);
+                        let snapshot = changed.then(|| state.core.snapshot());
+                        drop(state);
+                        if let Some(snapshot) = snapshot {
+                            emit_snapshot(app, &snapshot);
+                        }
+                        if spec.legacy_stable {
+                            let percent = total.and_then(|total| {
+                                if total == 0 {
+                                    None
+                                } else {
+                                    Some((written.min(total).saturating_mul(100) / total) as u32)
+                                }
+                            });
+                            if percent != last_percent || at_end {
+                                last_percent = percent;
+                                emit_legacy_progress(app, written, total);
+                            }
+                        }
+                    }
+                }
+                Some(Err(error)) => {
+                    return StreamOutcome::Network(classify_reqwest_error(&error));
+                }
+                None => break,
+            }
+        }
+        if spec.cancel.load(Ordering::SeqCst) {
+            return StreamOutcome::Cancelled;
+        }
+        if !egress_restriction::is_allowed() {
+            return StreamOutcome::Gate(GateError::Blocked);
+        }
+        if let Some(expected) = spec.expected_size {
+            if stage.bytes_written() != expected {
+                return StreamOutcome::Integrity;
+            }
+        }
+        let written = stage.bytes_written();
+        {
+            let mut state = lock_runtime();
+            if !state.core.is_current(spec.ticket) {
+                return StreamOutcome::Stale;
+            }
+            let changed = state.core.apply_progress(spec.ticket, written, total);
+            let snapshot = changed.then(|| state.core.snapshot());
+            drop(state);
+            if let Some(snapshot) = snapshot {
+                emit_snapshot(app, &snapshot);
+            }
+            if spec.legacy_stable {
+                emit_legacy_progress(app, written, total);
+            }
+        }
+        return StreamOutcome::Completed;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommitKind {
+    Ready { stable: bool },
+    Integrity { stable: bool },
+    Egress { stable: bool },
+    Stale,
+    BindingMismatch,
+}
+
+struct CommitOutcome {
+    snapshot: Option<UpdaterSnapshot>,
+    kind: CommitKind,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish_and_commit(
+    app: &AppHandle,
+    stage: StagedDownload,
+    ticket: OperationTicket,
+    cancel: Arc<AtomicBool>,
+    pubkey: String,
+    legacy_stable: bool,
+    legacy_version: String,
+    expected_binding: Option<BetaBinding>,
+    expected_scope: String,
+    expected_target: String,
+) -> UpdaterSnapshot {
+    let cancel_for_task = cancel.clone();
+    let scope_for_task = expected_scope.clone();
+    let target_for_task = expected_target.clone();
+    let ticket_for_task = ticket.clone();
+    let join_result = tauri::async_runtime::spawn_blocking(move || {
+        finish_and_commit_blocking(
+            stage,
+            &ticket_for_task,
+            &cancel_for_task,
+            &pubkey,
+            legacy_stable,
+            expected_binding,
+            &scope_for_task,
+            &target_for_task,
+        )
+    })
+    .await;
+    let outcome = match join_result {
+        Ok(outcome) => outcome,
+        Err(_) => {
+            let mut state = lock_runtime();
+            let snapshot = if state.core.is_current(&ticket) {
+                let _ = state.core.apply_integrity_error(&ticket);
+                clear_active_cancel_if_same(&mut state, &cancel);
+                Some(state.core.snapshot())
+            } else {
+                None
+            };
+            drop(state);
+            CommitOutcome {
+                snapshot,
+                kind: CommitKind::Integrity {
+                    stable: legacy_stable,
+                },
+            }
+        }
+    };
+    if let Some(snapshot) = outcome.snapshot.as_ref() {
+        emit_snapshot(app, snapshot);
+    }
+    match outcome.kind {
+        CommitKind::Ready { stable: true } => emit_legacy_ready(app, &legacy_version),
+        CommitKind::Integrity { stable: true } | CommitKind::Egress { stable: true } => {
+            emit_legacy_failed(app, &legacy_version);
+        }
+        CommitKind::Ready { stable: false }
+        | CommitKind::Integrity { stable: false }
+        | CommitKind::Egress { stable: false }
+        | CommitKind::Stale
+        | CommitKind::BindingMismatch => {}
+    }
+    outcome.snapshot.unwrap_or_else(current_snapshot)
+}
+
+fn finish_and_commit_blocking(
+    stage: StagedDownload,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    pubkey: &str,
+    legacy_stable: bool,
+    expected_binding: Option<BetaBinding>,
+    expected_scope: &str,
+    expected_target: &str,
+) -> CommitOutcome {
+    let mut state = lock_runtime();
+    if !state.core.is_current(ticket) {
+        drop(stage);
+        return CommitOutcome {
+            snapshot: Some(state.core.snapshot()),
+            kind: CommitKind::Stale,
+        };
+    }
+    if !egress_restriction::is_allowed() {
+        let _ = state.core.apply_egress_blocked(ticket);
+        clear_active_cancel_if_same(&mut state, cancel);
+        let snapshot = state.core.snapshot();
+        drop(stage);
+        return CommitOutcome {
+            snapshot: Some(snapshot),
+            kind: CommitKind::Egress {
+                stable: legacy_stable,
+            },
+        };
+    }
+    if let Some(binding) = expected_binding.as_ref() {
+        if state.beta_binding.as_ref() != Some(binding) {
+            drop(stage);
+            return CommitOutcome {
+                snapshot: Some(state.core.snapshot()),
+                kind: CommitKind::BindingMismatch,
+            };
+        }
+    }
+    match stage.finish(pubkey) {
+        Ok(meta) => {
+            if !egress_restriction::is_allowed() {
+                if let Some(root) = state.updates_root.clone() {
+                    let _ = cache::clear_active(&root, expected_scope, expected_target);
+                    let _ = cache::delete_release_dir(
+                        &root,
+                        expected_scope,
+                        expected_target,
+                        &meta.release_id,
+                    );
+                    cache::cleanup_temp_dirs(&root, expected_scope, expected_target);
+                }
+                let _ = state.core.apply_egress_blocked(ticket);
+                clear_active_cancel_if_same(&mut state, cancel);
+                let snapshot = state.core.snapshot();
+                return CommitOutcome {
+                    snapshot: Some(snapshot),
+                    kind: CommitKind::Egress {
+                        stable: legacy_stable,
+                    },
+                };
+            }
+            let applied = state.core.apply_ready(ticket, meta);
+            if !applied {
+                if let Some(root) = state.updates_root.clone() {
+                    let _ = cache::clear_active(&root, expected_scope, expected_target);
+                }
+            }
+            clear_active_cancel_if_same(&mut state, cancel);
+            let snapshot = state.core.snapshot();
+            CommitOutcome {
+                snapshot: Some(snapshot),
+                kind: CommitKind::Ready {
+                    stable: legacy_stable,
+                },
+            }
+        }
+        Err(_) => {
+            if let Some(root) = state.updates_root.clone() {
+                cache::cleanup_temp_dirs(&root, expected_scope, expected_target);
+            }
+            let _ = state.core.apply_integrity_error(ticket);
+            clear_active_cancel_if_same(&mut state, cancel);
+            let snapshot = state.core.snapshot();
+            CommitOutcome {
+                snapshot: Some(snapshot),
+                kind: CommitKind::Integrity {
+                    stable: legacy_stable,
+                },
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Eligibility query
+// ---------------------------------------------------------------------------
+
+struct EligibilitySuccess {
+    eligible: bool,
+    org_slug: String,
+    default_channel: String,
+    session: Option<UpdaterHubSession>,
+}
+
+enum EligibilityFetchOutcome {
+    Success(EligibilitySuccess),
+    SignedOut,
+    Offline,
+    ServerError,
+    Gate(GateError),
+}
+
+async fn fetch_eligibility_with_session(
+    running_version: &str,
+    cancel: &Arc<AtomicBool>,
+) -> EligibilityFetchOutcome {
+    let session = match fetch_hub_session(cancel).await {
+        SessionResult::Session(session) => session,
+        SessionResult::Error(SessionOutcome::SignedOut) => return EligibilityFetchOutcome::SignedOut,
+        SessionResult::Error(SessionOutcome::Offline) => return EligibilityFetchOutcome::Offline,
+        SessionResult::Error(SessionOutcome::ServerError) => {
+            return EligibilityFetchOutcome::ServerError;
+        }
+        SessionResult::Error(SessionOutcome::Gate(error)) => {
+            return EligibilityFetchOutcome::Gate(error);
+        }
+    };
+    let result = hub_signed_request(
+        &session,
+        Method::GET,
+        ELIGIBILITY_PATH,
+        b"",
+        PopPurpose::Eligibility,
+        running_version,
+        cancel,
+    )
+    .await;
+    let HubHttpOutcome::Response { status } = result.outcome else {
+        return match result.outcome {
+            HubHttpOutcome::SignedOut => EligibilityFetchOutcome::SignedOut,
+            HubHttpOutcome::Offline => EligibilityFetchOutcome::Offline,
+            HubHttpOutcome::ServerError => EligibilityFetchOutcome::ServerError,
+            HubHttpOutcome::Gate(error) => EligibilityFetchOutcome::Gate(error),
+            HubHttpOutcome::Response { .. } => EligibilityFetchOutcome::ServerError,
+        };
+    };
+    match status {
+        200 => {
+            let Ok(wire) = serde_json::from_slice::<EligibilityWire>(&result.body) else {
+                return EligibilityFetchOutcome::ServerError;
+            };
+            let default_valid = wire.default_channel == "stable" || wire.default_channel == "beta";
+            let org_valid = version::is_valid_org_slug(&wire.org_slug);
+            let scope_valid = version::beta_scope(&wire.org_slug, &session.user_id).is_some();
+            let target = super::get_update_target();
+            if wire.eligible && org_valid && default_valid && scope_valid && version::is_valid_target(target) {
+                EligibilityFetchOutcome::Success(EligibilitySuccess {
+                    eligible: true,
+                    org_slug: wire.org_slug,
+                    default_channel: wire.default_channel,
+                    session: Some(session),
+                })
+            } else {
+                let tail = EligibilityFetchOutcome::Success(EligibilitySuccess {
+                    eligible: false,
+                    org_slug: if org_valid { wire.org_slug } else { String::new() },
+                    default_channel: if default_valid {
+                        wire.default_channel
+                    } else {
+                        "stable".to_string()
+                    },
+                    session: None,
+                });
+                tail
+            }
+        }
+        401 => EligibilityFetchOutcome::SignedOut,
+        403 => EligibilityFetchOutcome::Success(EligibilitySuccess {
+            eligible: false,
+            org_slug: String::new(),
+            default_channel: "stable".to_string(),
+            session: None,
+        }),
+        _ => EligibilityFetchOutcome::ServerError,
+    }
+}
+
+fn eligibility_response_from_core(core: &CoordinatorCore) -> EligibilityResponse {
+    let view = core.eligible_view();
+    EligibilityResponse {
+        eligible: view.eligible,
+        org_slug: view.org_slug,
+        default_channel: view.default_channel,
+    }
+}
+
+fn eligibility_response_from_state() -> EligibilityResponse {
+    let state = lock_runtime();
+    eligibility_response_from_core(&state.core)
+}
+
+pub(crate) async fn check_eligibility(app: &AppHandle) -> EligibilityResponse {
+    ensure_initialized(app);
+    if super::current_update_disabled_reason().is_some() {
+        return EligibilityResponse::denied_default();
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (epochs, running_version) = {
+        let state = lock_runtime();
+        (state.core.epochs(), state.running_version.clone())
+    };
+    let outcome = fetch_eligibility_with_session(&running_version, &cancel).await;
+    match outcome {
+        EligibilityFetchOutcome::Gate(GateError::Blocked) => {
+            let changed_snapshot = {
+                let mut state = lock_runtime();
+                if state.core.apply_gate_lock() {
+                    Some(state.core.snapshot())
+                } else {
+                    None
+                }
+            };
+            if let Some(snapshot) = changed_snapshot {
+                emit_snapshot(app, &snapshot);
+            }
+            eligibility_response_from_state()
+        }
+        EligibilityFetchOutcome::Gate(GateError::Cancelled) => eligibility_response_from_state(),
+        EligibilityFetchOutcome::Success(success) => {
+            commit_eligibility_success(app, epochs, success)
+        }
+        EligibilityFetchOutcome::SignedOut => commit_eligibility_signed_out(app, epochs),
+        EligibilityFetchOutcome::Offline | EligibilityFetchOutcome::ServerError => {
+            commit_eligibility_transient_unavailable(app, epochs)
+        }
+    }
+}
+
+fn commit_eligibility_success(
+    app: &AppHandle,
+    expected_epochs: (u64, u64, u64),
+    success: EligibilitySuccess,
+) -> EligibilityResponse {
+    let mut emit_snapshot_value: Option<UpdaterSnapshot> = None;
+    let mut schedule_cleanup = false;
+    let response;
+    {
+        let mut state = lock_runtime();
+        if state.core.epochs() != expected_epochs {
+            drop(state);
+            return eligibility_response_from_state();
+        }
+        let target = super::get_update_target().to_string();
+        let valid_binding = if success.eligible && version::is_valid_target(&target) {
+            success.session.as_ref().and_then(|session| {
+                let scope = version::beta_scope(&success.org_slug, &session.user_id)?;
+                Some(BetaBinding {
+                    base_url: session.base_url.trim_end_matches('/').to_string(),
+                    user_id: session.user_id.clone(),
+                    device_id: session.device_id.clone(),
+                    org_slug: success.org_slug.clone(),
+                    scope,
+                    target,
+                })
+            })
+        } else {
+            None
+        };
+        if let Some(binding) = valid_binding {
+            state.beta_binding = Some(binding);
+            let before = state.core.snapshot().sequence;
+            let _ = state.core.set_eligibility_result(
+                true,
+                Some(success.org_slug.clone()),
+                Some(success.default_channel.clone()),
+            );
+            let snapshot = state.core.snapshot();
+            if snapshot.sequence != before {
+                emit_snapshot_value = Some(snapshot);
+            }
+            if state.core.selected_channel() == UpdaterChannel::Beta {
+                let preference = state
+                    .beta_binding
+                    .as_ref()
+                    .map(|binding| {
+                        channel_preference_from_binding(binding, CacheChannel::Beta)
+                    });
+                if let Some(preference) = preference {
+                    persist_channel_preference_locked(&mut state, preference);
+                }
+            }
+            response = EligibilityResponse {
+                eligible: true,
+                org_slug: success.org_slug,
+                default_channel: success.default_channel,
+            };
+        } else {
+            let org_slug = if success.eligible && !success.org_slug.is_empty() {
+                Some(success.org_slug.clone())
+            } else if success.org_slug.is_empty() {
+                None
+            } else {
+                Some(success.org_slug.clone())
+            };
+            let default_channel = if success.default_channel == "stable"
+                || success.default_channel == "beta"
+            {
+                Some(success.default_channel.clone())
+            } else {
+                None
+            };
+            schedule_cleanup = commit_eligibility_false_locked(
+                &mut state,
+                org_slug,
+                default_channel,
+                &mut emit_snapshot_value,
+            );
+            response = eligibility_response_from_core(&state.core);
+        }
+    }
+    if let Some(snapshot) = emit_snapshot_value {
+        emit_snapshot(app, &snapshot);
+    }
+    if schedule_cleanup {
+        spawn_cleanup_flush();
+    }
+    response
+}
+
+fn commit_eligibility_false_locked(
+    state: &mut RuntimeState,
+    org_slug: Option<String>,
+    default_channel: Option<String>,
+    emit_snapshot_value: &mut Option<UpdaterSnapshot>,
+) -> bool {
+    let previous = state.core.eligible();
+    let mut cleanup = false;
+    if previous == Some(true) {
+        cancel_active_locked(state);
+        cleanup = cleanup_beta_binding_and_ready_locked(state);
+        state.beta_binding = None;
+    }
+    clear_beta_preference_locked(state);
+    let before = state.core.snapshot().sequence;
+    let changed = state.core.set_eligibility_result(false, org_slug, default_channel);
+    let snapshot = state.core.snapshot();
+    if changed || snapshot.sequence != before {
+        *emit_snapshot_value = Some(snapshot);
+    }
+    cleanup
+}
+
+fn commit_eligibility_signed_out_locked(
+    state: &mut RuntimeState,
+    emit_snapshot_value: &mut Option<UpdaterSnapshot>,
+) -> bool {
+    let previous = state.core.eligible();
+    let mut cleanup = false;
+    if previous == Some(true)
+        || state.beta_binding.is_some()
+        || state
+            .core
+            .ready_meta()
+            .is_some_and(|meta| meta.channel == CacheChannel::Beta)
+    {
+        cancel_active_locked(state);
+        cleanup = cleanup_beta_binding_and_ready_locked(state);
+        state.beta_binding = None;
+    }
+    clear_beta_preference_locked(state);
+    let before = state.core.snapshot().sequence;
+    let changed = state.core.set_eligibility_result(false, None, None);
+    let snapshot = state.core.snapshot();
+    if changed || snapshot.sequence != before {
+        *emit_snapshot_value = Some(snapshot);
+    }
+    cleanup
+}
+
+/// Explicit signed-out / 401 / 403 loss: clean beta artifacts and fall back to
+/// stable with `eligible = false`.
+fn commit_eligibility_signed_out(app: &AppHandle, expected_epochs: (u64, u64, u64)) -> EligibilityResponse {
+    let mut emit_snapshot_value: Option<UpdaterSnapshot> = None;
+    let cleanup = {
+        let mut state = lock_runtime();
+        if state.core.epochs() != expected_epochs {
+            drop(state);
+            return eligibility_response_from_state();
+        }
+        commit_eligibility_signed_out_locked(&mut state, &mut emit_snapshot_value)
+    };
+    if let Some(snapshot) = emit_snapshot_value {
+        emit_snapshot(app, &snapshot);
+    }
+    if cleanup {
+        spawn_cleanup_flush();
+    }
+    EligibilityResponse::denied_default()
+}
+
+fn commit_eligibility_transient_locked(
+    state: &mut RuntimeState,
+    emit_snapshot_value: &mut Option<UpdaterSnapshot>,
+) {
+    // Transient Offline/5xx must preserve an existing `Some(true)` subscription,
+    // binding, verified cache and persisted beta preference. Only a never-queried
+    // `None` flips to `false` (without touching disk).
+    if state.core.eligible().is_none() {
+        let before = state.core.snapshot().sequence;
+        let changed = state.core.set_eligibility_result(false, None, None);
+        let snapshot = state.core.snapshot();
+        if changed || snapshot.sequence != before {
+            *emit_snapshot_value = Some(snapshot);
+        }
+    }
+}
+
+/// Offline / Hub 5xx: never unsubscribe beta or wipe verified caches.
+fn commit_eligibility_transient_unavailable(
+    app: &AppHandle,
+    expected_epochs: (u64, u64, u64),
+) -> EligibilityResponse {
+    let mut emit_snapshot_value: Option<UpdaterSnapshot> = None;
+    let response;
+    {
+        let mut state = lock_runtime();
+        if state.core.epochs() != expected_epochs {
+            drop(state);
+            return eligibility_response_from_state();
+        }
+        commit_eligibility_transient_locked(&mut state, &mut emit_snapshot_value);
+        response = eligibility_response_from_core(&state.core);
+    }
+    if let Some(snapshot) = emit_snapshot_value {
+        emit_snapshot(app, &snapshot);
+    }
+    response
+}
+
+// ---------------------------------------------------------------------------
+// Stable channel check + download
+// ---------------------------------------------------------------------------
+
+fn resolve_stable_endpoint(app: &AppHandle, target: &str, running_version: &str) -> Result<String, ()> {
+    let endpoints = super::updater_setting(app, "endpoints").map_err(|_| ())?;
+    let raw = endpoints
+        .as_array()
+        .and_then(|array| array.first())
+        .and_then(|value| value.as_str())
+        .ok_or(())?;
+    let resolved = super::resolve_diagnostic_endpoint_url(raw, target, running_version);
+    let url = reqwest::Url::parse(&resolved).map_err(|_| ())?;
+    if !is_allowed_download_url(url.as_str()) {
+        return Err(());
+    }
+    Ok(url.to_string())
+}
+
+async fn run_stable_check(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+) -> UpdaterSnapshot {
+    let (running_version, target) = {
+        let state = lock_runtime();
+        (
+            state.running_version.clone(),
+            super::get_update_target().to_string(),
+        )
+    };
+    let Ok(endpoint_url) = resolve_stable_endpoint(app, &target, &running_version) else {
+        if let Some(snapshot) = apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError) {
+            return snapshot;
+        }
+        return current_snapshot();
+    };
+    let fetch = fetch_public_manifest(&running_version, &endpoint_url, cancel).await;
+    match fetch.outcome {
+        PublicFetchOutcome::Gate(GateError::Blocked) => {
+            if let Some(snapshot) = apply_egress_current(app, ticket, cancel) {
+                emit_legacy_failed(app, "");
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+        PublicFetchOutcome::Gate(GateError::Cancelled) => return current_snapshot(),
+        PublicFetchOutcome::Network(code) => {
+            if let Some(snapshot) = apply_error_current(app, ticket, cancel, code) {
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+        PublicFetchOutcome::HttpStatus(_) => {
+            if let Some(snapshot) = apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError) {
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+        PublicFetchOutcome::Body => {}
+    }
+    let raw: serde_json::Value = match serde_json::from_slice(&fetch.body) {
+        Ok(value) => value,
+        Err(_) => {
+            if let Some(snapshot) = apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError) {
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+    };
+    let manifest = match evaluate_stable_manifest_value(&raw, &target, &running_version) {
+        Ok(ManifestDecision::Candidate(manifest)) => manifest,
+        Ok(ManifestDecision::NoUpdate { head_version }) => {
+            if let Some(snapshot) = apply_no_update_current(app, ticket, cancel, head_version) {
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+        Err(_) => {
+            if let Some(snapshot) = apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError) {
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+    };
+
+    let root = {
+        let mut state = lock_runtime();
+        if !state.core.is_current(ticket) {
+            return state.core.snapshot();
+        }
+        let Some(root) = state.updates_root.clone() else {
+            let _ = state.core.apply_error(ticket, UpdaterErrorCode::ServerError);
+            clear_active_cancel_if_same(&mut state, cancel);
+            let snapshot = state.core.snapshot();
+            drop(state);
+            emit_snapshot(app, &snapshot);
+            emit_legacy_failed(app, &manifest.version);
+            return snapshot;
+        };
+        root
+    };
+    if !egress_restriction::is_allowed() {
+        if let Some(snapshot) = apply_egress_current(app, ticket, cancel) {
+            emit_legacy_failed(app, &manifest.version);
+            return snapshot;
+        }
+        return current_snapshot();
+    }
+    let template = stable_template_meta(&manifest, &target, now_rfc3339());
+    let stage = match StagedDownload::begin_dynamic(&root, "stable", &target, template) {
+        Ok(stage) => stage,
+        Err(_) => {
+            if let Some(snapshot) = apply_integrity_current(app, ticket, cancel) {
+                emit_legacy_failed(app, &manifest.version);
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+    };
+    let began = {
+        let mut state = lock_runtime();
+        if !state.core.is_current(ticket) {
+            return state.core.snapshot();
+        }
+        let began = state.core.begin_download_without_release(ticket, &manifest.version, None);
+        let snapshot = began.then(|| state.core.snapshot());
+        drop(state);
+        if let Some(snapshot) = snapshot {
+            emit_snapshot(app, &snapshot);
+        }
+        began
+    };
+    if !began {
+        drop(stage);
+        return current_snapshot();
+    }
+    emit_legacy_started(app, &manifest.version);
+    let mut stage = stage;
+    let spec = DownloadSpec {
+        url: &manifest.url,
+        expected_size: None,
+        scope: "stable",
+        target: &target,
+        ticket,
+        cancel,
+        legacy_stable: true,
+    };
+    let stream_outcome = stream_download(app, &mut stage, &spec).await;
+    match stream_outcome {
+        StreamOutcome::Completed => {
+            let Some(pubkey) = updater_pubkey(app) else {
+                drop(stage);
+                if let Some(snapshot) = apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError) {
+                    emit_legacy_failed(app, &manifest.version);
+                    return snapshot;
+                }
+                return current_snapshot();
+            };
+            return finish_and_commit(
+                app,
+                stage,
+                ticket.clone(),
+                cancel.clone(),
+                pubkey,
+                true,
+                manifest.version.clone(),
+                None,
+                "stable".to_string(),
+                target.clone(),
+            )
+            .await;
+        }
+        StreamOutcome::HttpStatus(_) => {
+            drop(stage);
+            if let Some(snapshot) = apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError) {
+                emit_legacy_failed(app, &manifest.version);
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+        StreamOutcome::Network(code) => {
+            drop(stage);
+            if let Some(snapshot) = apply_error_current(app, ticket, cancel, code) {
+                emit_legacy_failed(app, &manifest.version);
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+        StreamOutcome::Integrity => {
+            drop(stage);
+            if let Some(snapshot) = apply_integrity_current(app, ticket, cancel) {
+                emit_legacy_failed(app, &manifest.version);
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+        StreamOutcome::Gate(GateError::Blocked) => {
+            drop(stage);
+            if let Some(snapshot) = apply_egress_current(app, ticket, cancel) {
+                emit_legacy_failed(app, &manifest.version);
+                return snapshot;
+            }
+            return current_snapshot();
+        }
+        StreamOutcome::Gate(GateError::Cancelled) | StreamOutcome::Cancelled | StreamOutcome::Stale => {
+            drop(stage);
+            current_snapshot()
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Beta channel protocol
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BetaLatestOutcome {
+    Candidate { manifest: BetaManifest, raw: serde_json::Value },
+    NoUpdate { head_version: Option<String> },
+    ExplicitLoss(UpdaterErrorCode),
+    Network(UpdaterErrorCode),
+    Gate(GateError),
+}
+
+async fn perform_beta_latest(
+    session: &UpdaterHubSession,
+    target: &str,
+    running_version: &str,
+    cancel: &Arc<AtomicBool>,
+) -> BetaLatestOutcome {
+    if !version::is_valid_target(target) || !version::is_strict_version(running_version) {
+        return BetaLatestOutcome::Network(UpdaterErrorCode::ServerError);
+    }
+    let path = format!(
+        "/v1/desktop-updates/beta/latest/{target}?current_version={running_version}"
+    );
+    let result = hub_signed_request(
+        session,
+        Method::GET,
+        &path,
+        b"",
+        PopPurpose::BetaCheck,
+        running_version,
+        cancel,
+    )
+    .await;
+    match result.outcome {
+        HubHttpOutcome::SignedOut => BetaLatestOutcome::ExplicitLoss(UpdaterErrorCode::Unauthorized),
+        HubHttpOutcome::Offline => BetaLatestOutcome::Network(UpdaterErrorCode::Offline),
+        HubHttpOutcome::ServerError => BetaLatestOutcome::Network(UpdaterErrorCode::ServerError),
+        HubHttpOutcome::Gate(error) => BetaLatestOutcome::Gate(error),
+        HubHttpOutcome::Response { status } => match status {
+            200 => {
+                let Ok(raw) = serde_json::from_slice::<serde_json::Value>(&result.body) else {
+                    return BetaLatestOutcome::Network(UpdaterErrorCode::ServerError);
+                };
+                match evaluate_beta_manifest_value(&raw, target, running_version) {
+                    Ok(ManifestDecision::Candidate(manifest)) => {
+                        BetaLatestOutcome::Candidate { manifest, raw }
+                    }
+                    Ok(ManifestDecision::NoUpdate { head_version }) => {
+                        BetaLatestOutcome::NoUpdate { head_version }
+                    }
+                    Err(_) => BetaLatestOutcome::Network(UpdaterErrorCode::ServerError),
+                }
+            }
+            204 => BetaLatestOutcome::NoUpdate { head_version: None },
+            400 => {
+                let code = extract_hub_error_code(&result.body);
+                if code.as_deref() == Some("INVALID_VERSION") {
+                    BetaLatestOutcome::Network(UpdaterErrorCode::VersionMismatch)
+                } else {
+                    BetaLatestOutcome::Network(UpdaterErrorCode::ServerError)
+                }
+            }
+            401 => BetaLatestOutcome::ExplicitLoss(UpdaterErrorCode::Unauthorized),
+            403 => BetaLatestOutcome::ExplicitLoss(UpdaterErrorCode::BetaNotEligible),
+            _ => BetaLatestOutcome::Network(UpdaterErrorCode::ServerError),
+        },
+    }
+}
+
+fn commit_explicit_loss(
+    app: &AppHandle,
+    ticket: Option<&OperationTicket>,
+    cancel: Option<&Arc<AtomicBool>>,
+    code: UpdaterErrorCode,
+) -> UpdaterSnapshot {
+    let mut state = lock_runtime();
+    if let Some(ticket) = ticket {
+        if !state.core.is_current(ticket) {
+            return state.core.snapshot();
+        }
+    }
+    if let Some(cancel) = cancel {
+        cancel.store(true, Ordering::SeqCst);
+        clear_active_cancel_if_same(&mut state, cancel);
+    } else {
+        cancel_active_locked(&mut state);
+    }
+    let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
+    state.beta_binding = None;
+    clear_beta_preference_locked(&mut state);
+    let _ = state.core.apply_explicit_loss(code);
+    let snapshot = state.core.snapshot();
+    let app_handle = state.app.clone().unwrap_or_else(|| app.clone());
+    drop(state);
+    emit_snapshot(&app_handle, &snapshot);
+    if cleanup {
+        spawn_cleanup_flush();
+    }
+    ulog_warn!("[updater] beta explicit loss code={}", code.as_str());
+    snapshot
+}
+
+fn session_error_to_snapshot(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    outcome: SessionOutcome,
+    default_error: UpdaterErrorCode,
+) -> UpdaterSnapshot {
+    match outcome {
+        SessionOutcome::SignedOut => {
+            commit_explicit_loss(app, Some(ticket), Some(cancel), UpdaterErrorCode::Unauthorized)
+        }
+        SessionOutcome::Offline => apply_error_current(app, ticket, cancel, UpdaterErrorCode::Offline)
+            .unwrap_or_else(current_snapshot),
+        SessionOutcome::ServerError => {
+            apply_error_current(app, ticket, cancel, default_error)
+                .unwrap_or_else(current_snapshot)
+        }
+        SessionOutcome::Gate(GateError::Blocked) => {
+            apply_egress_current(app, ticket, cancel).unwrap_or_else(current_snapshot)
+        }
+        SessionOutcome::Gate(GateError::Cancelled) => current_snapshot(),
+    }
+}
+
+fn same_beta_candidate(first: &BetaManifest, second: &BetaManifest) -> bool {
+    first.release_id == second.release_id
+        && first.version == second.version
+        && first.sha256 == second.sha256
+        && first.size_bytes == second.size_bytes
+        && first.signature == second.signature
+}
+
+enum BetaDownloadFlowResult {
+    Candidate(BetaManifest),
+    Done(UpdaterSnapshot),
+}
+
+async fn refresh_beta_candidate(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    target: &str,
+    running_version: &str,
+    binding: &BetaBinding,
+) -> BetaDownloadFlowResult {
+    let session = match fetch_hub_session(cancel).await {
+        SessionResult::Session(session) => {
+            if !session_matches_binding(&session, binding) {
+                return BetaDownloadFlowResult::Done(commit_explicit_loss(
+                    app,
+                    Some(ticket),
+                    Some(cancel),
+                    UpdaterErrorCode::Unauthorized,
+                ));
+            }
+            session
+        }
+        SessionResult::Error(outcome) => {
+            return BetaDownloadFlowResult::Done(session_error_to_snapshot(
+                app,
+                ticket,
+                cancel,
+                outcome,
+                UpdaterErrorCode::ServerError,
+            ));
+        }
+    };
+    match perform_beta_latest(&session, target, running_version, cancel).await {
+        BetaLatestOutcome::Candidate { manifest, .. } => BetaDownloadFlowResult::Candidate(manifest),
+        BetaLatestOutcome::NoUpdate { head_version } => BetaDownloadFlowResult::Done(
+            apply_no_update_current(app, ticket, cancel, head_version)
+                .unwrap_or_else(current_snapshot),
+        ),
+        BetaLatestOutcome::ExplicitLoss(code) => {
+            BetaDownloadFlowResult::Done(commit_explicit_loss(app, Some(ticket), Some(cancel), code))
+        }
+        BetaLatestOutcome::Network(code) => BetaDownloadFlowResult::Done(
+            apply_error_current(app, ticket, cancel, code).unwrap_or_else(current_snapshot),
+        ),
+        BetaLatestOutcome::Gate(GateError::Blocked) => BetaDownloadFlowResult::Done(
+            apply_egress_current(app, ticket, cancel).unwrap_or_else(current_snapshot),
+        ),
+        BetaLatestOutcome::Gate(GateError::Cancelled) => {
+            BetaDownloadFlowResult::Done(current_snapshot())
+        }
+    }
+}
+
+async fn run_beta_check(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+) -> UpdaterSnapshot {
+    let (running_version, target, binding) = {
+        let state = lock_runtime();
+        let Some(binding) = state.beta_binding.clone() else {
+            drop(state);
+            return commit_explicit_loss(
+                app,
+                Some(ticket),
+                Some(cancel),
+                UpdaterErrorCode::BetaNotEligible,
+            );
+        };
+        (
+            state.running_version.clone(),
+            super::get_update_target().to_string(),
+            binding,
+        )
+    };
+    if !binding_valid(&binding) || binding.target != target {
+        return commit_explicit_loss(
+            app,
+            Some(ticket),
+            Some(cancel),
+            UpdaterErrorCode::BetaNotEligible,
+        );
+    }
+
+    let session = match fetch_hub_session(cancel).await {
+        SessionResult::Session(session) => {
+            if !session_matches_binding(&session, &binding) {
+                return commit_explicit_loss(
+                    app,
+                    Some(ticket),
+                    Some(cancel),
+                    UpdaterErrorCode::Unauthorized,
+                );
+            }
+            session
+        }
+        SessionResult::Error(outcome) => {
+            return session_error_to_snapshot(
+                app,
+                ticket,
+                cancel,
+                outcome,
+                UpdaterErrorCode::ServerError,
+            );
+        }
+    };
+    let mut manifest = match perform_beta_latest(&session, &target, &running_version, cancel).await {
+        BetaLatestOutcome::Candidate { manifest, .. } => manifest,
+        BetaLatestOutcome::NoUpdate { head_version } => {
+            return apply_no_update_current(app, ticket, cancel, head_version)
+                .unwrap_or_else(current_snapshot);
+        }
+        BetaLatestOutcome::ExplicitLoss(code) => {
+            return commit_explicit_loss(app, Some(ticket), Some(cancel), code);
+        }
+        BetaLatestOutcome::Network(code) => {
+            return apply_error_current(app, ticket, cancel, code)
+                .unwrap_or_else(current_snapshot);
+        }
+        BetaLatestOutcome::Gate(GateError::Blocked) => {
+            return apply_egress_current(app, ticket, cancel).unwrap_or_else(current_snapshot);
+        }
+        BetaLatestOutcome::Gate(GateError::Cancelled) => return current_snapshot(),
+    };
+
+    let Some(pubkey) = updater_pubkey(app) else {
+        return apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError)
+            .unwrap_or_else(current_snapshot);
+    };
+
+    let mut refreshed = false;
+    loop {
+        let root = {
+            let mut state = lock_runtime();
+            if !state.core.is_current(ticket) {
+                return state.core.snapshot();
+            }
+            if state.beta_binding.as_ref() != Some(&binding) {
+                return state.core.snapshot();
+            }
+            if !egress_restriction::is_allowed() {
+                drop(state);
+                return apply_egress_current(app, ticket, cancel)
+                    .unwrap_or_else(current_snapshot);
+            }
+            let Some(root) = state.updates_root.clone() else {
+                let _ = state.core.apply_error(ticket, UpdaterErrorCode::ServerError);
+                clear_active_cancel_if_same(&mut state, cancel);
+                let snapshot = state.core.snapshot();
+                drop(state);
+                emit_snapshot(app, &snapshot);
+                return snapshot;
+            };
+            root
+        };
+        let meta = CacheMeta {
+            schema_version: cache::CACHE_SCHEMA_VERSION,
+            channel: CacheChannel::Beta,
+            target: target.clone(),
+            scope: binding.scope.clone(),
+            release_id: manifest.release_id.clone(),
+            version: manifest.version.clone(),
+            sha256: manifest.sha256.clone(),
+            size_bytes: manifest.size_bytes,
+            signature: manifest.signature.clone(),
+            generation: manifest.generation,
+            downloaded_at: now_rfc3339(),
+        };
+        let mut stage = {
+            let mut state = lock_runtime();
+            if !state.core.is_current(ticket) {
+                return state.core.snapshot();
+            }
+            if state.beta_binding.as_ref() != Some(&binding) {
+                return state.core.snapshot();
+            }
+            if !egress_restriction::is_allowed() {
+                drop(state);
+                return apply_egress_current(app, ticket, cancel)
+                    .unwrap_or_else(current_snapshot);
+            }
+            match StagedDownload::begin(&root, &binding.scope, &target, meta) {
+                Ok(stage) => {
+                    let began = state.core.begin_download(
+                        ticket,
+                        &manifest.version,
+                        &manifest.release_id,
+                        manifest.generation,
+                        Some(manifest.size_bytes),
+                    );
+                    if !began {
+                        drop(stage);
+                        return state.core.snapshot();
+                    }
+                    let snapshot = state.core.snapshot();
+                    drop(state);
+                    emit_snapshot(app, &snapshot);
+                    stage
+                }
+                Err(_) => {
+                    let _ = state.core.apply_integrity_error(ticket);
+                    clear_active_cancel_if_same(&mut state, cancel);
+                    let snapshot = state.core.snapshot();
+                    drop(state);
+                    emit_snapshot(app, &snapshot);
+                    return snapshot;
+                }
+            }
+        };
+        let spec = DownloadSpec {
+            url: &manifest.url,
+            expected_size: Some(manifest.size_bytes),
+            scope: &binding.scope,
+            target: &target,
+            ticket,
+            cancel,
+            legacy_stable: false,
+        };
+        let stream_outcome = stream_download(app, &mut stage, &spec).await;
+        match stream_outcome {
+            StreamOutcome::Completed => {
+                return finish_and_commit(
+                    app,
+                    stage,
+                    ticket.clone(),
+                    cancel.clone(),
+                    pubkey.clone(),
+                    false,
+                    manifest.version.clone(),
+                    Some(binding.clone()),
+                    binding.scope.clone(),
+                    target.clone(),
+                )
+                .await;
+            }
+            StreamOutcome::HttpStatus(code) if matches!(code, 400 | 403) && !refreshed => {
+                drop(stage);
+                refreshed = true;
+                match refresh_beta_candidate(
+                    app,
+                    ticket,
+                    cancel,
+                    &target,
+                    &running_version,
+                    &binding,
+                )
+                .await
+                {
+                    BetaDownloadFlowResult::Candidate(next_manifest) => {
+                        if !same_beta_candidate(&manifest, &next_manifest)
+                            || next_manifest.generation < manifest.generation
+                        {
+                            return apply_integrity_current(app, ticket, cancel)
+                                .unwrap_or_else(current_snapshot);
+                        }
+                        manifest = next_manifest;
+                        continue;
+                    }
+                    BetaDownloadFlowResult::Done(snapshot) => return snapshot,
+                }
+            }
+            StreamOutcome::HttpStatus(_) => {
+                drop(stage);
+                return apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError)
+                    .unwrap_or_else(current_snapshot);
+            }
+            StreamOutcome::Network(code) => {
+                drop(stage);
+                return apply_error_current(app, ticket, cancel, code)
+                    .unwrap_or_else(current_snapshot);
+            }
+            StreamOutcome::Integrity => {
+                drop(stage);
+                return apply_integrity_current(app, ticket, cancel)
+                    .unwrap_or_else(current_snapshot);
+            }
+            StreamOutcome::Gate(GateError::Blocked) => {
+                drop(stage);
+                return apply_egress_current(app, ticket, cancel).unwrap_or_else(current_snapshot);
+            }
+            StreamOutcome::Gate(GateError::Cancelled)
+            | StreamOutcome::Cancelled
+            | StreamOutcome::Stale => {
+                drop(stage);
+                return current_snapshot();
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Channel operations
+// ---------------------------------------------------------------------------
+
+pub(crate) async fn check_for_update(app: AppHandle) -> UpdaterSnapshot {
+    ensure_initialized(&app);
+    if super::current_update_disabled_reason().is_some() {
+        return current_snapshot();
+    }
+    let setup = {
+        let mut state = lock_runtime();
+        if state.core.is_busy() {
+            return state.core.snapshot();
+        }
+        let mut cleanup_scheduled = false;
+        let selected_beta = state.core.selected_channel() == UpdaterChannel::Beta;
+        let beta_valid = selected_beta
+            && state.core.effective_channel() == UpdaterChannel::Beta
+            && state.core.eligible() == Some(true)
+            && state
+                .beta_binding
+                .as_ref()
+                .is_some_and(binding_valid);
+        if selected_beta && !beta_valid {
+            cancel_active_locked(&mut state);
+            cleanup_scheduled = cleanup_beta_binding_and_ready_locked(&mut state);
+            state.beta_binding = None;
+            clear_beta_preference_locked(&mut state);
+            state.core.switch_to_beta_denied();
+        }
+        flush_pending_cleanup_locked(&mut state);
+        let ticket = state.core.begin_check();
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.active_cancel = Some(cancel.clone());
+        let snapshot = state.core.snapshot();
+        let beta_flow = state.core.effective_channel() == UpdaterChannel::Beta
+            && state.core.eligible() == Some(true)
+            && state
+                .beta_binding
+                .as_ref()
+                .is_some_and(binding_valid);
+        (snapshot, ticket, cancel, beta_flow, cleanup_scheduled)
+    };
+    let (snapshot, ticket, cancel, beta_flow, cleanup_scheduled) = setup;
+    emit_snapshot(&app, &snapshot);
+    if cleanup_scheduled {
+        spawn_cleanup_flush();
+    }
+    if beta_flow {
+        run_beta_check(&app, &ticket, &cancel).await;
+    } else {
+        run_stable_check(&app, &ticket, &cancel).await;
+    }
+    let mut state = lock_runtime();
+    clear_active_cancel_if_same(&mut state, &cancel);
+    state.core.snapshot()
+}
+
+pub(crate) async fn set_channel(app: &AppHandle, channel: &str) -> Result<UpdaterSnapshot, String> {
+    ensure_initialized(app);
+    match channel {
+        "stable" => switch_to_stable(app),
+        "beta" => switch_to_beta(app).await,
+        _ => Err("INVALID_CHANNEL".to_string()),
+    }
+}
+
+fn switch_to_stable(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
+    let mut cleanup = false;
+    let snapshot = {
+        let mut state = lock_runtime();
+        let beta_involved = state.core.selected_channel() != UpdaterChannel::Stable
+            || state.core.effective_channel() != UpdaterChannel::Stable
+            || state.beta_binding.is_some()
+            || state
+                .core
+                .ready_meta()
+                .is_some_and(|meta| meta.channel == CacheChannel::Beta);
+        persist_stable_preference_locked(&mut state);
+        if beta_involved {
+            cancel_active_locked(&mut state);
+            cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
+            state.beta_binding = None;
+            state.core.switch_to_stable();
+        }
+        let snapshot = state.core.snapshot();
+        drop(state);
+        emit_snapshot(app, &snapshot);
+        snapshot
+    };
+    if cleanup {
+        spawn_cleanup_flush();
+    }
+    let handle = app.clone();
+    let _ = tauri::async_runtime::spawn(async move {
+        let _ = check_for_update(handle).await;
+    });
+    Ok(snapshot)
+}
+
+async fn switch_to_beta(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
+    if super::current_update_disabled_reason().is_some() {
+        let snapshot = {
+            let mut state = lock_runtime();
+            cancel_active_locked(&mut state);
+            let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
+            state.beta_binding = None;
+            clear_beta_preference_locked(&mut state);
+            state.core.switch_to_beta_denied();
+            let snapshot = state.core.snapshot();
+            drop(state);
+            emit_snapshot(app, &snapshot);
+            (snapshot, cleanup)
+        };
+        if snapshot.1 {
+            spawn_cleanup_flush();
+        }
+        return Ok(snapshot.0);
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (epochs_before, running_version) = {
+        let state = lock_runtime();
+        (state.core.epochs(), state.running_version.clone())
+    };
+    let outcome = fetch_eligibility_with_session(&running_version, &cancel).await;
+    let mut cleanup = false;
+    let mut gate_blocked = false;
+    let snapshot = {
+        let mut state = lock_runtime();
+        if state.core.epochs() != epochs_before {
+            return Ok(state.core.snapshot());
+        }
+        let success = match outcome {
+            EligibilityFetchOutcome::Success(success) if success.eligible => success,
+            EligibilityFetchOutcome::Gate(GateError::Blocked) => {
+                gate_blocked = true;
+                EligibilitySuccess {
+                    eligible: false,
+                    org_slug: String::new(),
+                    default_channel: "stable".to_string(),
+                    session: None,
+                }
+            }
+            _ => EligibilitySuccess {
+                eligible: false,
+                org_slug: String::new(),
+                default_channel: "stable".to_string(),
+                session: None,
+            },
+        };
+        let allowed_binding = if success.eligible {
+            let target = super::get_update_target().to_string();
+            success.session.as_ref().and_then(|session| {
+                if !version::is_valid_target(&target) {
+                    return None;
+                }
+                let scope = version::beta_scope(&success.org_slug, &session.user_id)?;
+                let binding = BetaBinding {
+                    base_url: session.base_url.trim_end_matches('/').to_string(),
+                    user_id: session.user_id.clone(),
+                    device_id: session.device_id.clone(),
+                    org_slug: success.org_slug.clone(),
+                    scope,
+                    target,
+                };
+                binding_valid(&binding).then_some(binding)
+            })
+        } else {
+            None
+        };
+        if let Some(binding) = allowed_binding {
+            cancel_active_locked(&mut state);
+            if let Some(old_binding) = state.beta_binding.take() {
+                if old_binding != binding {
+                    schedule_scope_cleanup_locked(&mut state, &old_binding.scope, &old_binding.target);
+                    cleanup = true;
+                }
+            }
+            let preference = channel_preference_from_binding(&binding, CacheChannel::Beta);
+            state.beta_binding = Some(binding);
+            let _ = state.core.set_eligibility_result(
+                true,
+                Some(success.org_slug.clone()),
+                Some(success.default_channel.clone()),
+            );
+            state.core.switch_to_beta_allowed();
+            persist_channel_preference_locked(&mut state, preference);
+        } else {
+            if gate_blocked {
+                let _ = state.core.apply_gate_lock();
+            }
+            cancel_active_locked(&mut state);
+            cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
+            state.beta_binding = None;
+            clear_beta_preference_locked(&mut state);
+            state.core.switch_to_beta_denied();
+        }
+        let snapshot = state.core.snapshot();
+        drop(state);
+        emit_snapshot(app, &snapshot);
+        snapshot
+    };
+    if cleanup {
+        spawn_cleanup_flush();
+    }
+    if snapshot.channel == UpdaterChannel::Beta && snapshot.error_code.is_none() {
+        let handle = app.clone();
+        let _ = tauri::async_runtime::spawn(async move {
+            let _ = check_for_update(handle).await;
+        });
+    }
+    Ok(snapshot)
+}
+
+// ---------------------------------------------------------------------------
+// Install preparation + platform install handoff
+// ---------------------------------------------------------------------------
+
+pub(super) enum InstallPrepOutcome {
+    Started(PreparedInstall),
+    Failed { snapshot: UpdaterSnapshot, message: String },
+}
+
+pub(super) struct PreparedInstall {
+    pub(super) update: Update,
+    pub(super) bytes: Vec<u8>,
+    pub(super) version: String,
+    ticket: OperationTicket,
+    cancel: Arc<AtomicBool>,
+    completed: bool,
+}
+
+impl PreparedInstall {
+    fn new(update: Update, bytes: Vec<u8>, version: String, ticket: OperationTicket, cancel: Arc<AtomicBool>) -> Self {
+        Self {
+            update,
+            bytes,
+            version,
+            ticket,
+            cancel,
+            completed: false,
+        }
+    }
+
+    pub(super) fn mark_completed(&mut self) {
+        if self.completed {
+            return;
+        }
+        self.completed = true;
+        let mut state = lock_runtime();
+        clear_active_cancel_if_same(&mut state, &self.cancel);
+    }
+
+    pub(super) fn fail_with(&mut self, code: UpdaterErrorCode) {
+        if self.completed {
+            return;
+        }
+        self.completed = true;
+        let mut state = lock_runtime();
+        let mut snapshot = None;
+        if state.core.is_current(&self.ticket) {
+            let _ = state.core.apply_install_local_error(&self.ticket, code);
+            clear_active_cancel_if_same(&mut state, &self.cancel);
+            snapshot = Some(state.core.snapshot());
+        }
+        let app = state.app.clone();
+        drop(state);
+        if let (Some(app), Some(snapshot)) = (app, snapshot) {
+            emit_snapshot(&app, &snapshot);
+        }
+        ulog_warn!("[updater] install aborted code={}", code.as_str());
+    }
+
+    fn mark_aborted(&mut self) {
+        if self.completed {
+            return;
+        }
+        self.completed = true;
+        let mut state = lock_runtime();
+        clear_active_cancel_if_same(&mut state, &self.cancel);
+    }
+
+    pub(super) fn ensure_still_installable(&mut self) -> Result<(), String> {
+        if self.completed {
+            return Err("UPDATE_CANCELLED".to_string());
+        }
+        if self.cancel.load(Ordering::SeqCst) {
+            self.mark_aborted();
+            return Err("UPDATE_CANCELLED".to_string());
+        }
+        let mut state = lock_runtime();
+        if !state.core.is_current(&self.ticket) {
+            self.completed = true;
+            clear_active_cancel_if_same(&mut state, &self.cancel);
+            return Err("UPDATE_CANCELLED".to_string());
+        }
+        if !egress_restriction::is_allowed() {
+            let _ = state.core.apply_egress_blocked(&self.ticket);
+            clear_active_cancel_if_same(&mut state, &self.cancel);
+            let snapshot = state.core.snapshot();
+            let app = state.app.clone();
+            drop(state);
+            if let Some(app) = app {
+                emit_snapshot(&app, &snapshot);
+            }
+            self.completed = true;
+            return Err("EGRESS_BLOCKED".to_string());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for PreparedInstall {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.fail_with(UpdaterErrorCode::ServerError);
+        }
+    }
+}
+
+async fn load_verified_active_async(
+    updates_root: PathBuf,
+    scope: String,
+    target: String,
+    pubkey: String,
+) -> Result<Option<(CacheMeta, Vec<u8>)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let verifier = |bytes: &[u8], signature: &str| {
+            super::verify::verify_with_key(
+                bytes,
+                signature,
+                &pubkey,
+                "Desktop update",
+            )
+        };
+        cache::load_verified_active(&updates_root, &scope, &target, &verifier)
+    })
+    .await
+    .map_err(|_| "cache read task failed".to_string())?
+}
+
+fn finish_install_network_error(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    code: UpdaterErrorCode,
+) -> UpdaterSnapshot {
+    let normalized = if matches!(
+        code,
+        UpdaterErrorCode::Offline | UpdaterErrorCode::ServerError
+    ) {
+        code
+    } else {
+        UpdaterErrorCode::ServerError
+    };
+    let mut state = lock_runtime();
+    if !state.core.is_current(ticket) {
+        return state.core.snapshot();
+    }
+    let _ = state.core.apply_install_network_error(ticket, normalized);
+    clear_active_cancel_if_same(&mut state, cancel);
+    let snapshot = state.core.snapshot();
+    drop(state);
+    emit_snapshot(app, &snapshot);
+    snapshot
+}
+
+fn finish_install_cache_failure(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    release_id: &str,
+    code: UpdaterErrorCode,
+    bump_generation: bool,
+) -> UpdaterSnapshot {
+    let mut state = lock_runtime();
+    if !state.core.is_current(ticket) {
+        return state.core.snapshot();
+    }
+    let _ = state
+        .core
+        .apply_install_cache_failure(release_id, code, bump_generation);
+    clear_active_cancel_if_same(&mut state, cancel);
+    let snapshot = state.core.snapshot();
+    drop(state);
+    emit_snapshot(app, &snapshot);
+    snapshot
+}
+
+fn cleanup_beta_release_cache(root: &Path, scope: &str, target: &str, release_id: &str) {
+    match cache::read_active(root, scope, target) {
+        Ok(Some(active)) => {
+            if active.release_id == release_id {
+                let _ = cache::clear_active(root, scope, target);
+            }
+            let _ = cache::delete_release_dir(root, scope, target, release_id);
+        }
+        Ok(None) => {
+            let _ = cache::delete_release_dir(root, scope, target, release_id);
+        }
+        Err(_) => {
+            let _ = cache::clear_active(root, scope, target);
+            let _ = cache::delete_release_dir(root, scope, target, release_id);
+        }
+    }
+    cache::cleanup_temp_dirs(root, scope, target);
+}
+
+enum StableResolveOutcome {
+    Update(Box<Update>),
+    VersionMismatch,
+    Network(UpdaterErrorCode),
+    Gate(GateError),
+    Cancelled,
+}
+
+async fn resolve_stable_update_for_install(
+    app: &AppHandle,
+    target: &str,
+    meta: &CacheMeta,
+    cancel: &Arc<AtomicBool>,
+) -> StableResolveOutcome {
+    let running_version = app.package_info().version.to_string();
+    let endpoint = match resolve_stable_endpoint(app, target, &running_version) {
+        Ok(endpoint) => endpoint,
+        Err(_) => return StableResolveOutcome::Network(UpdaterErrorCode::ServerError),
+    };
+    let mut last_code = UpdaterErrorCode::ServerError;
+    for attempt in 1..=3u32 {
+        if cancel.load(Ordering::SeqCst) {
+            return StableResolveOutcome::Cancelled;
+        }
+        let fetch = fetch_public_manifest(&running_version, &endpoint, cancel).await;
+        let resolved: Result<StableResolveOutcome, UpdaterErrorCode> = match fetch.outcome {
+            PublicFetchOutcome::Gate(GateError::Cancelled) => {
+                return StableResolveOutcome::Cancelled;
+            }
+            PublicFetchOutcome::Gate(error) => return StableResolveOutcome::Gate(error),
+            PublicFetchOutcome::Network(code) => Err(code),
+            PublicFetchOutcome::HttpStatus(_) => Err(UpdaterErrorCode::ServerError),
+            PublicFetchOutcome::Body => {
+                let parsed = serde_json::from_slice::<serde_json::Value>(&fetch.body)
+                    .ok()
+                    .and_then(|raw| {
+                        let decision =
+                            evaluate_stable_manifest_value(&raw, target, &running_version)
+                                .ok()?;
+                        Some((raw, decision))
+                    });
+                match parsed {
+                    None => Err(UpdaterErrorCode::ServerError),
+                    Some((_, ManifestDecision::NoUpdate { .. })) => {
+                        Ok(StableResolveOutcome::VersionMismatch)
+                    }
+                    Some((raw, ManifestDecision::Candidate(manifest))) => {
+                        if manifest.version != meta.version || manifest.signature != meta.signature
+                        {
+                            Ok(StableResolveOutcome::VersionMismatch)
+                        } else {
+                            match build_plugin_update_from_manifest(
+                                app,
+                                target,
+                                &raw,
+                                STABLE_INSTALL_CHECK_TIMEOUT,
+                            )
+                            .await
+                            {
+                                Err(_) => Err(UpdaterErrorCode::ServerError),
+                                Ok(mut update) => {
+                                    if update.version != meta.version
+                                        || update.signature != meta.signature
+                                    {
+                                        Ok(StableResolveOutcome::VersionMismatch)
+                                    } else {
+                                        update.headers.clear();
+                                        Ok(StableResolveOutcome::Update(Box::new(update)))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        let code = match resolved {
+            Ok(outcome) => return outcome,
+            Err(code) => code,
+        };
+        last_code = code;
+        ulog_warn!(
+            "[updater] stable install check attempt={}/3 code={}",
+            attempt,
+            last_code.as_str()
+        );
+        if attempt < 3 {
+            let sleep = tokio::time::sleep(Duration::from_secs(1));
+            tokio::select! {
+                biased;
+                _ = wait_for_cancel(cancel) => return StableResolveOutcome::Cancelled,
+                _ = sleep => {}
+            }
+        }
+    }
+    StableResolveOutcome::Network(last_code)
+}
+
+pub(super) async fn prepare_install(app: &AppHandle) -> InstallPrepOutcome {
+    ensure_initialized(app);
+    if let Some(reason) = super::current_update_disabled_reason() {
+        return InstallPrepOutcome::Failed {
+            snapshot: current_snapshot(),
+            message: reason.to_string(),
+        };
+    }
+    let branch = {
+        let mut state = lock_runtime();
+        if state.core.is_busy() {
+            return InstallPrepOutcome::Failed {
+                snapshot: state.core.snapshot(),
+                message: "UPDATE_IN_PROGRESS".to_string(),
+            };
+        }
+        if !state.core.is_renderable_ready() {
+            return InstallPrepOutcome::Failed {
+                snapshot: state.core.snapshot(),
+                message: "NO_READY_UPDATE".to_string(),
+            };
+        }
+        flush_pending_cleanup_locked(&mut state);
+        if !egress_restriction::is_allowed() {
+            let snapshot = state.core.snapshot();
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "EGRESS_BLOCKED".to_string(),
+            };
+        }
+        let target = super::get_update_target().to_string();
+        let channel = state.core.effective_channel();
+        if channel == UpdaterChannel::Stable {
+            let Some(meta) = state.core.ready_meta().cloned() else {
+                return InstallPrepOutcome::Failed {
+                    snapshot: state.core.snapshot(),
+                    message: "NO_READY_UPDATE".to_string(),
+                };
+            };
+            if meta.channel != CacheChannel::Stable || meta.scope != "stable" || meta.target != target {
+                if let Some(root) = state.updates_root.clone() {
+                    let _ = cache::clear_scope_artifacts(&root, "stable", &target);
+                }
+                let _ = state.core.apply_install_cache_failure(
+                    &meta.release_id,
+                    UpdaterErrorCode::IntegrityError,
+                    false,
+                );
+                let snapshot = state.core.snapshot();
+                drop(state);
+                emit_snapshot(app, &snapshot);
+                return InstallPrepOutcome::Failed {
+                    snapshot,
+                    message: "INTEGRITY_ERROR".to_string(),
+                };
+            }
+            let Some(ticket) = state.core.begin_stable_install() else {
+                return InstallPrepOutcome::Failed {
+                    snapshot: state.core.snapshot(),
+                    message: "NO_READY_UPDATE".to_string(),
+                };
+            };
+            let cancel = Arc::new(AtomicBool::new(false));
+            state.active_cancel = Some(cancel.clone());
+            let snapshot = state.core.snapshot();
+            let root = state.updates_root.clone();
+            drop(state);
+            emit_snapshot(app, &snapshot);
+            InstallBranch::Stable {
+                ticket,
+                cancel,
+                meta,
+                root,
+                target,
+            }
+        } else {
+            let eligible_ok = state.core.selected_channel() == UpdaterChannel::Beta
+                && state.core.eligible() == Some(true);
+            let binding = state.beta_binding.clone().filter(binding_valid);
+            let meta = state.core.ready_meta().cloned();
+            let valid_candidate = eligible_ok
+                && binding.is_some()
+                && meta.as_ref().is_some_and(|meta| {
+                    meta.channel == CacheChannel::Beta
+                        && meta.target == target
+                        && binding
+                            .as_ref()
+                            .is_some_and(|binding| meta.scope == binding.scope && meta.generation >= 1)
+                });
+            let (Some(binding), Some(meta)) = (binding, meta) else {
+                cancel_active_locked(&mut state);
+                let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
+                state.beta_binding = None;
+                let _ = state.core.apply_explicit_loss(UpdaterErrorCode::BetaNotEligible);
+                let snapshot = state.core.snapshot();
+                drop(state);
+                emit_snapshot(app, &snapshot);
+                if cleanup {
+                    spawn_cleanup_flush();
+                }
+                return InstallPrepOutcome::Failed {
+                    snapshot,
+                    message: "BETA_NOT_ELIGIBLE".to_string(),
+                };
+            };
+            if !valid_candidate {
+                cancel_active_locked(&mut state);
+                let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
+                state.beta_binding = None;
+                let _ = state.core.apply_explicit_loss(UpdaterErrorCode::BetaNotEligible);
+                let snapshot = state.core.snapshot();
+                drop(state);
+                emit_snapshot(app, &snapshot);
+                if cleanup {
+                    spawn_cleanup_flush();
+                }
+                return InstallPrepOutcome::Failed {
+                    snapshot,
+                    message: "BETA_NOT_ELIGIBLE".to_string(),
+                };
+            }
+            let ticket = state.core.start_authorize_operation();
+            if !state.core.begin_authorize(&ticket) {
+                return InstallPrepOutcome::Failed {
+                    snapshot: state.core.snapshot(),
+                    message: "NO_READY_UPDATE".to_string(),
+                };
+            }
+            let cancel = Arc::new(AtomicBool::new(false));
+            state.active_cancel = Some(cancel.clone());
+            let snapshot = state.core.snapshot();
+            let root = state.updates_root.clone();
+            drop(state);
+            emit_snapshot(app, &snapshot);
+            InstallBranch::Beta {
+                ticket,
+                cancel,
+                meta,
+                binding,
+                root,
+                target,
+            }
+        }
+    };
+
+    match branch {
+        InstallBranch::Stable {
+            ticket,
+            cancel,
+            meta,
+            root,
+            target,
+        } => {
+            prepare_stable_install(app, ticket, cancel, meta, root, target).await
+        }
+        InstallBranch::Beta {
+            ticket,
+            cancel,
+            meta,
+            binding,
+            root,
+            target,
+        } => {
+            prepare_beta_install(app, ticket, cancel, meta, binding, root, target).await
+        }
+    }
+}
+
+enum InstallBranch {
+    Stable {
+        ticket: OperationTicket,
+        cancel: Arc<AtomicBool>,
+        meta: CacheMeta,
+        root: Option<PathBuf>,
+        target: String,
+    },
+    Beta {
+        ticket: OperationTicket,
+        cancel: Arc<AtomicBool>,
+        meta: CacheMeta,
+        binding: BetaBinding,
+        root: Option<PathBuf>,
+        target: String,
+    },
+}
+
+async fn prepare_stable_install(
+    app: &AppHandle,
+    ticket: OperationTicket,
+    cancel: Arc<AtomicBool>,
+    meta: CacheMeta,
+    root: Option<PathBuf>,
+    target: String,
+) -> InstallPrepOutcome {
+    let Some(pubkey) = updater_pubkey(app) else {
+        let snapshot = finish_install_network_error(app, &ticket, &cancel, UpdaterErrorCode::ServerError);
+        return InstallPrepOutcome::Failed {
+            snapshot,
+            message: "SERVER_ERROR".to_string(),
+        };
+    };
+    let Some(root) = root else {
+        let snapshot = finish_install_network_error(app, &ticket, &cancel, UpdaterErrorCode::ServerError);
+        return InstallPrepOutcome::Failed {
+            snapshot,
+            message: "SERVER_ERROR".to_string(),
+        };
+    };
+    let loaded = load_verified_active_async(
+        root.clone(),
+        "stable".to_string(),
+        target.clone(),
+        pubkey,
+    )
+    .await;
+    let bytes = match loaded {
+        Ok(Some((disk_meta, bytes))) if disk_meta == meta => bytes,
+        _ => {
+            let _ = cache::clear_scope_artifacts(&root, "stable", &target);
+            let snapshot = finish_install_cache_failure(
+                app,
+                &ticket,
+                &cancel,
+                &meta.release_id,
+                UpdaterErrorCode::IntegrityError,
+                false,
+            );
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "INTEGRITY_ERROR".to_string(),
+            };
+        }
+    };
+    match resolve_stable_update_for_install(app, &target, &meta, &cancel).await {
+        StableResolveOutcome::Update(update) => {
+            let mut update = *update;
+            update.headers.clear();
+            InstallPrepOutcome::Started(
+                PreparedInstall::new(update, bytes, meta.version, ticket, cancel),
+            )
+        }
+        StableResolveOutcome::VersionMismatch => {
+            let _ = cache::clear_scope_artifacts(&root, "stable", &target);
+            let snapshot = finish_install_cache_failure(
+                app,
+                &ticket,
+                &cancel,
+                &meta.release_id,
+                UpdaterErrorCode::VersionMismatch,
+                false,
+            );
+            InstallPrepOutcome::Failed {
+                snapshot,
+                message: "VERSION_MISMATCH".to_string(),
+            }
+        }
+        StableResolveOutcome::Network(code) => {
+            let snapshot = finish_install_network_error(app, &ticket, &cancel, code);
+            InstallPrepOutcome::Failed {
+                snapshot,
+                message: code.as_str().to_string(),
+            }
+        }
+        StableResolveOutcome::Gate(GateError::Blocked) => {
+            let snapshot = apply_egress_current(app, &ticket, &cancel)
+                .unwrap_or_else(current_snapshot);
+            InstallPrepOutcome::Failed {
+                snapshot,
+                message: "EGRESS_BLOCKED".to_string(),
+            }
+        }
+        StableResolveOutcome::Gate(GateError::Cancelled) | StableResolveOutcome::Cancelled => {
+            InstallPrepOutcome::Failed {
+                snapshot: current_snapshot(),
+                message: "UPDATE_CANCELLED".to_string(),
+            }
+        }
+    }
+}
+
+async fn prepare_beta_install(
+    app: &AppHandle,
+    ticket: OperationTicket,
+    cancel: Arc<AtomicBool>,
+    mut meta: CacheMeta,
+    binding: BetaBinding,
+    root: Option<PathBuf>,
+    target: String,
+) -> InstallPrepOutcome {
+    let Some(pubkey) = updater_pubkey(app) else {
+        let snapshot = finish_install_network_error(app, &ticket, &cancel, UpdaterErrorCode::ServerError);
+        return InstallPrepOutcome::Failed {
+            snapshot,
+            message: "SERVER_ERROR".to_string(),
+        };
+    };
+    let Some(root) = root else {
+        let snapshot = finish_install_cache_failure(
+            app,
+            &ticket,
+            &cancel,
+            &meta.release_id,
+            UpdaterErrorCode::IntegrityError,
+            false,
+        );
+        return InstallPrepOutcome::Failed {
+            snapshot,
+            message: "INTEGRITY_ERROR".to_string(),
+        };
+    };
+    let loaded = load_verified_active_async(
+        root.clone(),
+        binding.scope.clone(),
+        target.clone(),
+        pubkey.clone(),
+    )
+    .await;
+    // Pre-authorize sanity check: never call the Hub for corrupt cache bytes.
+    match loaded {
+        Ok(Some((disk_meta, _bytes))) if disk_meta == meta => {}
+        _ => {
+            cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+            let snapshot = finish_install_cache_failure(
+                app,
+                &ticket,
+                &cancel,
+                &meta.release_id,
+                UpdaterErrorCode::IntegrityError,
+                false,
+            );
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "INTEGRITY_ERROR".to_string(),
+            };
+        }
+    }
+
+    let running_version = {
+        let state = lock_runtime();
+        state.running_version.clone()
+    };
+
+    let session = match fetch_hub_session(&cancel).await {
+        SessionResult::Session(session) => {
+            if !session_matches_binding(&session, &binding) {
+                let snapshot = commit_explicit_loss(
+                    app,
+                    Some(&ticket),
+                    Some(&cancel),
+                    UpdaterErrorCode::Unauthorized,
+                );
+                return InstallPrepOutcome::Failed {
+                    snapshot,
+                    message: "UNAUTHORIZED".to_string(),
+                };
+            }
+            session
+        }
+        SessionResult::Error(outcome) => {
+            match outcome {
+                SessionOutcome::SignedOut => {
+                    let snapshot = commit_explicit_loss(
+                        app,
+                        Some(&ticket),
+                        Some(&cancel),
+                        UpdaterErrorCode::Unauthorized,
+                    );
+                    return InstallPrepOutcome::Failed {
+                        snapshot,
+                        message: "UNAUTHORIZED".to_string(),
+                    };
+                }
+                SessionOutcome::Offline => {
+                    let snapshot = finish_install_network_error(
+                        app,
+                        &ticket,
+                        &cancel,
+                        UpdaterErrorCode::Offline,
+                    );
+                    return InstallPrepOutcome::Failed {
+                        snapshot,
+                        message: "OFFLINE".to_string(),
+                    };
+                }
+                SessionOutcome::ServerError => {
+                    let snapshot = finish_install_network_error(
+                        app,
+                        &ticket,
+                        &cancel,
+                        UpdaterErrorCode::ServerError,
+                    );
+                    return InstallPrepOutcome::Failed {
+                        snapshot,
+                        message: "SERVER_ERROR".to_string(),
+                    };
+                }
+                SessionOutcome::Gate(GateError::Blocked) => {
+                    let snapshot = apply_egress_current(app, &ticket, &cancel)
+                        .unwrap_or_else(current_snapshot);
+                    return InstallPrepOutcome::Failed {
+                        snapshot,
+                        message: "EGRESS_BLOCKED".to_string(),
+                    };
+                }
+                SessionOutcome::Gate(GateError::Cancelled) => {
+                    return InstallPrepOutcome::Failed {
+                        snapshot: current_snapshot(),
+                        message: "UPDATE_CANCELLED".to_string(),
+                    };
+                }
+            }
+        }
+    };
+
+    let body = match build_authorize_install_body(
+        &meta.release_id,
+        &target,
+        &meta.version,
+        &meta.sha256,
+    ) {
+        Ok(body) => body,
+        Err(_) => {
+            cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+            let snapshot = finish_install_cache_failure(
+                app,
+                &ticket,
+                &cancel,
+                &meta.release_id,
+                UpdaterErrorCode::IntegrityError,
+                false,
+            );
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "INTEGRITY_ERROR".to_string(),
+            };
+        }
+    };
+    let authorize = hub_signed_request(
+        &session,
+        Method::POST,
+        AUTHORIZE_INSTALL_PATH,
+        body.as_bytes(),
+        PopPurpose::AuthorizeInstall,
+        &running_version,
+        &cancel,
+    )
+    .await;
+    match authorize.outcome {
+        HubHttpOutcome::Gate(GateError::Blocked) => {
+            let snapshot = apply_egress_current(app, &ticket, &cancel)
+                .unwrap_or_else(current_snapshot);
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "EGRESS_BLOCKED".to_string(),
+            };
+        }
+        HubHttpOutcome::Gate(GateError::Cancelled) => {
+            return InstallPrepOutcome::Failed {
+                snapshot: current_snapshot(),
+                message: "UPDATE_CANCELLED".to_string(),
+            };
+        }
+        HubHttpOutcome::SignedOut => {
+            let snapshot = commit_explicit_loss(
+                app,
+                Some(&ticket),
+                Some(&cancel),
+                UpdaterErrorCode::Unauthorized,
+            );
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "UNAUTHORIZED".to_string(),
+            };
+        }
+        HubHttpOutcome::Offline => {
+            let snapshot = finish_install_network_error(
+                app,
+                &ticket,
+                &cancel,
+                UpdaterErrorCode::Offline,
+            );
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "OFFLINE".to_string(),
+            };
+        }
+        HubHttpOutcome::ServerError => {
+            let snapshot = finish_install_network_error(
+                app,
+                &ticket,
+                &cancel,
+                UpdaterErrorCode::ServerError,
+            );
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "SERVER_ERROR".to_string(),
+            };
+        }
+        HubHttpOutcome::Response { status } => match status {
+            200 => {
+                let Ok(parsed) = serde_json::from_slice::<AuthorizeInstallResponse>(&authorize.body) else {
+                    cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+                    let snapshot = finish_install_cache_failure(
+                        app,
+                        &ticket,
+                        &cancel,
+                        &meta.release_id,
+                        UpdaterErrorCode::IntegrityError,
+                        false,
+                    );
+                    return InstallPrepOutcome::Failed {
+                        snapshot,
+                        message: "INTEGRITY_ERROR".to_string(),
+                    };
+                };
+                let valid = parsed.authorized
+                    && parsed.release_id == meta.release_id
+                    && parsed.version == meta.version
+                    && parsed.generation >= meta.generation;
+                if !valid {
+                    cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+                    let snapshot = finish_install_cache_failure(
+                        app,
+                        &ticket,
+                        &cancel,
+                        &meta.release_id,
+                        UpdaterErrorCode::IntegrityError,
+                        false,
+                    );
+                    return InstallPrepOutcome::Failed {
+                        snapshot,
+                        message: "INTEGRITY_ERROR".to_string(),
+                    };
+                }
+                let persist_result = {
+                    let mut state = lock_runtime();
+                    if !state.core.is_current(&ticket) {
+                        drop(state);
+                        return InstallPrepOutcome::Failed {
+                            snapshot: current_snapshot(),
+                            message: "UPDATE_CANCELLED".to_string(),
+                        };
+                    }
+                    if !egress_restriction::is_allowed() {
+                        drop(state);
+                        let snapshot = apply_egress_current(app, &ticket, &cancel)
+                            .unwrap_or_else(current_snapshot);
+                        return InstallPrepOutcome::Failed {
+                            snapshot,
+                            message: "EGRESS_BLOCKED".to_string(),
+                        };
+                    }
+                    match cache::update_active_generation(
+                        &root,
+                        &binding.scope,
+                        &target,
+                        &meta.release_id,
+                        parsed.generation,
+                    ) {
+                        Ok(updated_meta) => {
+                            match state
+                                .core
+                                .apply_authorized_generation(&ticket, &meta.release_id, parsed.generation)
+                            {
+                                Ok(true) => {
+                                    let snapshot = state.core.snapshot();
+                                    drop(state);
+                                    emit_snapshot(app, &snapshot);
+                                    Ok(updated_meta)
+                                }
+                                Ok(false) => Err("stale".to_string()),
+                                Err(_) => Err("invalid".to_string()),
+                            }
+                        }
+                        Err(_) => Err("invalid".to_string()),
+                    }
+                };
+                match persist_result {
+                    Ok(updated_meta) => {
+                        meta = updated_meta;
+                    }
+                    Err(reason) => {
+                        if reason != "stale" {
+                            cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+                            let snapshot = finish_install_cache_failure(
+                                app,
+                                &ticket,
+                                &cancel,
+                                &meta.release_id,
+                                UpdaterErrorCode::IntegrityError,
+                                false,
+                            );
+                            return InstallPrepOutcome::Failed {
+                                snapshot,
+                                message: "INTEGRITY_ERROR".to_string(),
+                            };
+                        }
+                        return InstallPrepOutcome::Failed {
+                            snapshot: current_snapshot(),
+                            message: "UPDATE_CANCELLED".to_string(),
+                        };
+                    }
+                }
+            }
+            410 => {
+                cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+                let snapshot = finish_install_cache_failure(
+                    app,
+                    &ticket,
+                    &cancel,
+                    &meta.release_id,
+                    UpdaterErrorCode::Revoked,
+                    true,
+                );
+                return InstallPrepOutcome::Failed {
+                    snapshot,
+                    message: "REVOKED".to_string(),
+                };
+            }
+            409 => {
+                cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+                let snapshot = finish_install_cache_failure(
+                    app,
+                    &ticket,
+                    &cancel,
+                    &meta.release_id,
+                    UpdaterErrorCode::IntegrityError,
+                    false,
+                );
+                return InstallPrepOutcome::Failed {
+                    snapshot,
+                    message: "INTEGRITY_ERROR".to_string(),
+                };
+            }
+            404 => {
+                cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+                let snapshot = finish_install_cache_failure(
+                    app,
+                    &ticket,
+                    &cancel,
+                    &meta.release_id,
+                    UpdaterErrorCode::ServerError,
+                    false,
+                );
+                return InstallPrepOutcome::Failed {
+                    snapshot,
+                    message: "SERVER_ERROR".to_string(),
+                };
+            }
+            401 => {
+                let snapshot = commit_explicit_loss(
+                    app,
+                    Some(&ticket),
+                    Some(&cancel),
+                    UpdaterErrorCode::Unauthorized,
+                );
+                return InstallPrepOutcome::Failed {
+                    snapshot,
+                    message: "UNAUTHORIZED".to_string(),
+                };
+            }
+            403 => {
+                let snapshot = commit_explicit_loss(
+                    app,
+                    Some(&ticket),
+                    Some(&cancel),
+                    UpdaterErrorCode::BetaNotEligible,
+                );
+                return InstallPrepOutcome::Failed {
+                    snapshot,
+                    message: "BETA_NOT_ELIGIBLE".to_string(),
+                };
+            }
+            _ => {
+                let snapshot = finish_install_network_error(
+                    app,
+                    &ticket,
+                    &cancel,
+                    UpdaterErrorCode::ServerError,
+                );
+                return InstallPrepOutcome::Failed {
+                    snapshot,
+                    message: "SERVER_ERROR".to_string(),
+                };
+            }
+        },
+    }
+
+    // `authorize-install` returned 200 and the authorized generation is
+    // persisted. Re-verify the active cache bytes/SHA-256/Minisign, then build
+    // the plugin Update from a loopback manifest synthesized from the verified
+    // metadata (normalized Base64 signature). No second `beta/latest` request:
+    // a PROMOTED (204) candidate or an advanced beta head must not break an
+    // already authorized install.
+    let reloaded = load_verified_active_async(
+        root.clone(),
+        binding.scope.clone(),
+        target.clone(),
+        pubkey,
+    )
+    .await;
+    let bytes = match reloaded {
+        Ok(Some((disk_meta, bytes))) if disk_meta == meta => bytes,
+        _ => {
+            cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+            let snapshot = finish_install_cache_failure(
+                app,
+                &ticket,
+                &cancel,
+                &meta.release_id,
+                UpdaterErrorCode::IntegrityError,
+                false,
+            );
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "INTEGRITY_ERROR".to_string(),
+            };
+        }
+    };
+    let raw = match build_beta_install_manifest(&meta, &target) {
+        Ok(raw) => raw,
+        Err(_) => {
+            cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+            let snapshot = finish_install_cache_failure(
+                app,
+                &ticket,
+                &cancel,
+                &meta.release_id,
+                UpdaterErrorCode::IntegrityError,
+                false,
+            );
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "INTEGRITY_ERROR".to_string(),
+            };
+        }
+    };
+    let restored = match build_plugin_update_from_manifest(
+        app,
+        &target,
+        &raw,
+        STABLE_INSTALL_CHECK_TIMEOUT,
+    )
+    .await
+    {
+        Ok(update) => update,
+        Err(_) => {
+            let snapshot = finish_install_network_error(
+                app,
+                &ticket,
+                &cancel,
+                UpdaterErrorCode::ServerError,
+            );
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "SERVER_ERROR".to_string(),
+            };
+        }
+    };
+    if restored.version != meta.version || restored.signature != meta.signature {
+        cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+        let snapshot = finish_install_cache_failure(
+            app,
+            &ticket,
+            &cancel,
+            &meta.release_id,
+            UpdaterErrorCode::IntegrityError,
+            false,
+        );
+        return InstallPrepOutcome::Failed {
+            snapshot,
+            message: "INTEGRITY_ERROR".to_string(),
+        };
+    }
+    let mut update = restored;
+    update.headers.clear();
+    let final_snapshot = {
+        let mut state = lock_runtime();
+        if !state.core.is_current(&ticket) {
+            return InstallPrepOutcome::Failed {
+                snapshot: state.core.snapshot(),
+                message: "UPDATE_CANCELLED".to_string(),
+            };
+        }
+        if state.beta_binding.as_ref() != Some(&binding) {
+            return InstallPrepOutcome::Failed {
+                snapshot: state.core.snapshot(),
+                message: "UPDATE_CANCELLED".to_string(),
+            };
+        }
+        if !egress_restriction::is_allowed() {
+            drop(state);
+            let snapshot = apply_egress_current(app, &ticket, &cancel)
+                .unwrap_or_else(current_snapshot);
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "EGRESS_BLOCKED".to_string(),
+            };
+        }
+        if !state.core.begin_installing(&ticket) {
+            return InstallPrepOutcome::Failed {
+                snapshot: state.core.snapshot(),
+                message: "UPDATE_CANCELLED".to_string(),
+            };
+        }
+        let snapshot = state.core.snapshot();
+        drop(state);
+        emit_snapshot(app, &snapshot);
+        snapshot
+    };
+    let _ = final_snapshot;
+    InstallPrepOutcome::Started(
+        PreparedInstall::new(update, bytes, meta.version, ticket, cancel),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Connectivity diagnostic (sanitized)
+// ---------------------------------------------------------------------------
+
+pub(crate) async fn diagnose_connectivity(app: &AppHandle) -> Result<String, String> {
+    ensure_initialized(app);
+    if let Some(reason) = super::current_update_disabled_reason() {
+        return Err(reason.to_string());
+    }
+    let (running_version, target, channel, binding) = {
+        let state = lock_runtime();
+        (
+            state.running_version.clone(),
+            super::get_update_target().to_string(),
+            state.core.effective_channel(),
+            state.beta_binding.clone().filter(binding_valid),
+        )
+    };
+    if !version::is_valid_target(&target) {
+        return Err("UNSUPPORTED_TARGET".to_string());
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    if channel == UpdaterChannel::Beta {
+        let binding = binding.ok_or_else(|| "BETA_NOT_ELIGIBLE".to_string())?;
+        let session = match fetch_hub_session(&cancel).await {
+            SessionResult::Session(session) => session,
+            SessionResult::Error(SessionOutcome::SignedOut) => {
+                return Err("UNAUTHORIZED".to_string());
+            }
+            SessionResult::Error(SessionOutcome::Offline) => return Err("OFFLINE".to_string()),
+            SessionResult::Error(SessionOutcome::ServerError) => {
+                return Err("SERVER_ERROR".to_string());
+            }
+            SessionResult::Error(SessionOutcome::Gate(_)) => {
+                return Err("EGRESS_BLOCKED".to_string());
+            }
+        };
+        if !session_matches_binding(&session, &binding) {
+            return Err("UNAUTHORIZED".to_string());
+        }
+        let path = format!(
+            "/v1/desktop-updates/beta/latest/{target}?current_version={running_version}"
+        );
+        let raw_url = format!("{}{}", session.base_url, path);
+        let sanitized = sanitize_url_for_diag(&raw_url);
+        let result = hub_signed_request(
+            &session,
+            Method::GET,
+            &path,
+            b"",
+            PopPurpose::BetaCheck,
+            &running_version,
+            &cancel,
+        )
+        .await;
+        let outcome = match result.outcome {
+            HubHttpOutcome::Response { status } => status,
+            HubHttpOutcome::Gate(_) => return Err("EGRESS_BLOCKED".to_string()),
+            HubHttpOutcome::SignedOut => return Err("UNAUTHORIZED".to_string()),
+            HubHttpOutcome::Offline => return Err("OFFLINE".to_string()),
+            HubHttpOutcome::ServerError => return Err("SERVER_ERROR".to_string()),
+        };
+        let validation = if outcome == 200 {
+            match serde_json::from_slice::<serde_json::Value>(&result.body) {
+                Ok(raw) => match evaluate_beta_manifest_value(&raw, &target, &running_version) {
+                    Ok(ManifestDecision::Candidate(_)) => "manifest valid".to_string(),
+                    Ok(ManifestDecision::NoUpdate { .. }) => "no update".to_string(),
+                    Err(_) => "invalid beta manifest".to_string(),
+                },
+                Err(_) => "invalid JSON".to_string(),
+            }
+        } else if outcome == 204 {
+            "no update".to_string()
+        } else {
+            let code = extract_hub_error_code(&result.body)
+                .map(|value| sanitize_error_code(&value))
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "-".to_string());
+            format!("error={code}")
+        };
+        let report = format!(
+            "=== Update Connectivity Test ===\nURL: {}\nTarget: {}\nChannel: beta\nStatus: {}\nValidation: {}",
+            sanitized, target, outcome, validation
+        );
+        ulog_info!("[updater] connectivity {} status={}", sanitized, outcome);
+        return Ok(report);
+    }
+
+    let endpoint = resolve_stable_endpoint(app, &target, &running_version)
+        .map_err(|_| "INVALID_ENDPOINT".to_string())?;
+    let sanitized = sanitize_url_for_diag(&endpoint);
+    let fetch = fetch_public_manifest(&running_version, &endpoint, &cancel).await;
+    let (status, validation) = match fetch.outcome {
+        PublicFetchOutcome::Body => {
+            let validation = match serde_json::from_slice::<serde_json::Value>(&fetch.body) {
+                Ok(raw) => match evaluate_stable_manifest_value(&raw, &target, &running_version) {
+                    Ok(ManifestDecision::Candidate(_)) => "manifest valid".to_string(),
+                    Ok(ManifestDecision::NoUpdate { .. }) => "no update".to_string(),
+                    Err(_) => "invalid stable manifest".to_string(),
+                },
+                Err(_) => "invalid JSON".to_string(),
+            };
+            (200u16, validation)
+        }
+        PublicFetchOutcome::HttpStatus(status) => (status, "non-200 response".to_string()),
+        PublicFetchOutcome::Network(code) => {
+            return Err(if code == UpdaterErrorCode::Offline {
+                "OFFLINE".to_string()
+            } else {
+                "SERVER_ERROR".to_string()
+            });
+        }
+        PublicFetchOutcome::Gate(GateError::Blocked) => {
+            return Err("EGRESS_BLOCKED".to_string());
+        }
+        PublicFetchOutcome::Gate(GateError::Cancelled) => {
+            return Err("CANCELLED".to_string());
+        }
+    };
+    let report = format!(
+        "=== Update Connectivity Test ===\nURL: {}\nTarget: {}\nChannel: stable\nStatus: {}\nValidation: {}",
+        sanitized, target, status, validation
+    );
+    ulog_info!("[updater] connectivity {} status={}", sanitized, status);
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::state::UpdaterPhase;
+
+    const VALID_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const VALID_SIG_HEX: &str =
+        "1111111111111111111111111111111111111111111111111111111111111111";
+
+    fn presign_url(date: &str, expires: &str, expires_at: &str) -> String {
+        let _ = expires_at;
+        format!(
+            "https://abc123.r2.cloudflarestorage.com/private-bucket/updates/beta/pkg.exe?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA123%2F{}%2Fauto%2Fs3%2Faws4_request&X-Amz-Date={}&X-Amz-Expires={}&X-Amz-SignedHeaders=host&X-Amz-Signature={}",
+            &date[..8],
+            date,
+            expires,
+            VALID_SIG_HEX
+        )
+    }
+
+    fn manifest_json() -> serde_json::Value {
+        let date = "20261214T120000Z";
+        let signing = NaiveDateTime::parse_from_str(date, "%Y%m%dT%H%M%SZ")
+            .unwrap()
+            .and_utc();
+        let expires_at = (signing + chrono::Duration::seconds(300))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let url = presign_url(date, "300", &expires_at);
+        serde_json::json!({
+            "version": "0.8.16",
+            "notes": "beta notes",
+            "pub_date": "2026-12-14T12:00:00Z",
+            "platforms": {
+                "windows-x86_64": {
+                    "url": url,
+                    "signature": base64::engine::general_purpose::STANDARD.encode(
+                        "untrusted comment: test\nRWTEST\ntrusted comment: file\nRWTEST2\n"
+                    )
+                }
+            },
+            "release_id": "rel_01j9z3k4m5n6p7q8r9s0t1u2v3",
+            "channel": "beta",
+            "sha256": VALID_SHA,
+            "size_bytes": 1024,
+            "generation": 2,
+            "expires_at": expires_at,
+        })
+    }
+
+    #[test]
+    fn presigned_r2_url_validation_accepts_contract_shape_and_rejects_tampering() {
+        let date = "20261214T120000Z";
+        let signing = NaiveDateTime::parse_from_str(date, "%Y%m%dT%H%M%SZ")
+            .unwrap()
+            .and_utc();
+        let expires_at = (signing + chrono::Duration::seconds(300))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let valid = presign_url(date, "300", &expires_at);
+        assert!(validate_presigned_r2_url(&valid, &expires_at).is_ok());
+
+        // X-Amz-Expires must remain strictly 300 even when expires_at matches.
+        let long_at = (signing + chrono::Duration::seconds(600))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let wrong_window = presign_url(date, "600", &long_at);
+        assert!(validate_presigned_r2_url(&wrong_window, &long_at).is_err());
+        // expires_at allows up to 2s cross-second skew around signing + 300s.
+        for skew in [-2i64, 2] {
+            let ok_at = (signing + chrono::Duration::seconds(300 + skew))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            assert!(
+                validate_presigned_r2_url(&valid, &ok_at).is_ok(),
+                "skew {skew} must be accepted"
+            );
+        }
+        for skew in [-3i64, 3] {
+            let bad_at = (signing + chrono::Duration::seconds(300 + skew))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            assert!(
+                validate_presigned_r2_url(&valid, &bad_at).is_err(),
+                "skew {skew} must be rejected"
+            );
+        }
+        // Credential segment order is <date>/auto/s3/aws4_request.
+        let swapped = valid.replace("20261214%2Fauto%2Fs3", "20261214%2Fs3%2Fauto");
+        assert!(validate_presigned_r2_url(&swapped, &expires_at).is_err());
+        // Missing required query parameter.
+        let missing = valid
+            .replace("&X-Amz-SignedHeaders=host", "")
+            .replace("&X-Amz-Signature=", "&X-Amz-Other=");
+        assert!(validate_presigned_r2_url(&missing, &expires_at).is_err());
+        // Extra query parameter.
+        let extra = format!("{valid}&X-Amz-Extra=1");
+        assert!(validate_presigned_r2_url(&extra, &expires_at).is_err());
+        // Duplicate query parameter.
+        let duplicate = format!("{valid}&X-Amz-Expires=300");
+        assert!(validate_presigned_r2_url(&duplicate, &expires_at).is_err());
+        // Non-R2 host.
+        let wrong_host = valid.replace("abc123.r2.cloudflarestorage.com", "evil.example.com");
+        assert!(validate_presigned_r2_url(&wrong_host, &expires_at).is_err());
+        // Wrong path (single segment / traversal).
+        let bad_path = valid.replace("/private-bucket/updates/beta/pkg.exe", "/private-bucket/../x");
+        assert!(validate_presigned_r2_url(&bad_path, &expires_at).is_err());
+        // Uppercase signature is not 64 lowercase hex.
+        let upper_sig = valid.replace(VALID_SIG_HEX, &"A".repeat(64));
+        assert!(validate_presigned_r2_url(&upper_sig, &expires_at).is_err());
+        // Userinfo / fragment rejected.
+        let fragment = format!("{valid}#frag");
+        assert!(validate_presigned_r2_url(&fragment, &expires_at).is_err());
+        // Credential date must match X-Amz-Date.
+        let wrong_cred_date = valid.replace("20261214%2Fauto", "20261213%2Fauto");
+        assert!(validate_presigned_r2_url(&wrong_cred_date, &expires_at).is_err());
+    }
+
+    #[test]
+    fn beta_manifest_evaluation_enforces_all_contract_fields() {
+        let raw = manifest_json();
+        let candidate = evaluate_beta_manifest_value(&raw, "windows-x86_64", "0.8.14").unwrap();
+        match candidate {
+            ManifestDecision::Candidate(manifest) => {
+                assert_eq!(manifest.version, "0.8.16");
+                assert_eq!(manifest.generation, 2);
+                assert_eq!(manifest.size_bytes, 1024);
+            }
+            _ => panic!("expected candidate"),
+        }
+        // Same or older version is a validated no-update with head version recorded.
+        let same = evaluate_beta_manifest_value(&raw, "windows-x86_64", "0.8.16").unwrap();
+        assert_eq!(
+            same,
+            ManifestDecision::NoUpdate {
+                head_version: Some("0.8.16".to_string())
+            }
+        );
+        let older = evaluate_beta_manifest_value(&raw, "windows-x86_64", "0.9.0").unwrap();
+        assert_eq!(
+            older,
+            ManifestDecision::NoUpdate {
+                head_version: Some("0.8.16".to_string())
+            }
+        );
+
+        for mutate in [
+            |value: &mut serde_json::Value| {
+                value["channel"] = serde_json::json!("stable");
+            },
+            |value: &mut serde_json::Value| {
+                value["version"] = serde_json::json!("v0.8.16");
+            },
+            |value: &mut serde_json::Value| {
+                value["release_id"] = serde_json::json!("rel_bad");
+            },
+            |value: &mut serde_json::Value| {
+                value["sha256"] = serde_json::json!("ABC");
+            },
+            |value: &mut serde_json::Value| {
+                value["size_bytes"] = serde_json::json!(0);
+            },
+            |value: &mut serde_json::Value| {
+                value["generation"] = serde_json::json!(0);
+            },
+            |value: &mut serde_json::Value| {
+                value["pub_date"] = serde_json::json!("not-a-date");
+            },
+            |value: &mut serde_json::Value| {
+                value["platforms"]["darwin-aarch64"] = value["platforms"]["windows-x86_64"].clone();
+            },
+            |value: &mut serde_json::Value| {
+                value["platforms"]["windows-x86_64"]["signature"] = serde_json::json!("other");
+            },
+            |value: &mut serde_json::Value| {
+                value.as_object_mut().unwrap().remove("notes");
+            },
+        ] {
+            let mut tampered = raw.clone();
+            mutate(&mut tampered);
+            assert!(
+                evaluate_beta_manifest_value(&tampered, "windows-x86_64", "0.8.14").is_err()
+            );
+        }
+        // Wrong target requested.
+        assert!(evaluate_beta_manifest_value(&raw, "darwin-aarch64", "0.8.14").is_err());
+        // Presigned URL with extended expiry is rejected inside evaluation too.
+        let mut tampered = raw.clone();
+        let url = tampered["platforms"]["windows-x86_64"]["url"]
+            .as_str()
+            .unwrap()
+            .replace("X-Amz-Expires=300", "X-Amz-Expires=600");
+        tampered["platforms"]["windows-x86_64"]["url"] = serde_json::json!(url);
+        assert!(evaluate_beta_manifest_value(&tampered, "windows-x86_64", "0.8.14").is_err());
+    }
+
+    #[test]
+    fn beta_manifest_normalizes_raw_minisign_signature_for_plugin_restore() {
+        let raw_sig = "untrusted comment: test\nRWTEST\ntrusted comment: file\nRWTEST2\n";
+        let base64_sig = base64::engine::general_purpose::STANDARD.encode(raw_sig);
+        assert_eq!(normalize_beta_signature(raw_sig).as_deref(), Some(base64_sig.as_str()));
+        assert_eq!(
+            normalize_beta_signature(&base64_sig).as_deref(),
+            Some(base64_sig.as_str())
+        );
+        // Both wire forms evaluate to the same plugin-compatible base64 signature.
+        let mut raw = manifest_json();
+        raw["platforms"]["windows-x86_64"]["signature"] = serde_json::json!(raw_sig);
+        let ManifestDecision::Candidate(from_raw) =
+            evaluate_beta_manifest_value(&raw, "windows-x86_64", "0.8.14").unwrap()
+        else {
+            panic!("expected candidate");
+        };
+        let ManifestDecision::Candidate(from_base64) =
+            evaluate_beta_manifest_value(&manifest_json(), "windows-x86_64", "0.8.14").unwrap()
+        else {
+            panic!("expected candidate");
+        };
+        assert_eq!(from_raw.signature, from_base64.signature);
+        assert_eq!(from_raw.signature, base64_sig);
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(&from_raw.signature)
+            .unwrap();
+        assert_eq!(String::from_utf8(decoded).unwrap(), raw_sig);
+        // Malformed base64 or non-minisign text is still rejected.
+        assert!(normalize_beta_signature("not-base64-with space").is_none());
+        assert!(normalize_beta_signature("").is_none());
+        assert!(normalize_beta_signature(&base64::engine::general_purpose::STANDARD.encode("hello")).is_none());
+    }
+
+    #[test]
+    fn stable_manifest_evaluation_never_downgrades() {
+        let raw = serde_json::json!({
+            "version": "0.8.16",
+            "platforms": {
+                "windows-x86_64": {
+                    "url": "https://download.agenteamhub.com/releases/AgenTeam_0.8.16.exe",
+                    "signature": "sig"
+                }
+            }
+        });
+        match evaluate_stable_manifest_value(&raw, "windows-x86_64", "0.8.14").unwrap() {
+            ManifestDecision::Candidate(manifest) => assert_eq!(manifest.version, "0.8.16"),
+            _ => panic!("expected candidate"),
+        }
+        assert_eq!(
+            evaluate_stable_manifest_value(&raw, "windows-x86_64", "0.8.16").unwrap(),
+            ManifestDecision::NoUpdate {
+                head_version: Some("0.8.16".to_string())
+            }
+        );
+        assert_eq!(
+            evaluate_stable_manifest_value(&raw, "windows-x86_64", "0.8.17").unwrap(),
+            ManifestDecision::NoUpdate {
+                head_version: Some("0.8.16".to_string())
+            }
+        );
+        assert!(evaluate_stable_manifest_value(&raw, "darwin-aarch64", "0.8.14").is_err());
+        let mut bad_url = raw.clone();
+        bad_url["platforms"]["windows-x86_64"]["url"] = serde_json::json!("http://example.com/x");
+        assert!(evaluate_stable_manifest_value(&bad_url, "windows-x86_64", "0.8.14").is_err());
+    }
+
+    #[test]
+    fn authorize_install_body_matches_contract_v2_exactly() {
+        let body = build_authorize_install_body(
+            "rel_01j9z3k4m5n6p7q8r9s0t1u2v3",
+            "windows-x86_64",
+            "0.8.16",
+            VALID_SHA,
+        )
+        .unwrap();
+        assert_eq!(
+            body,
+            r#"{"release_id":"rel_01j9z3k4m5n6p7q8r9s0t1u2v3","target":"windows-x86_64","version":"0.8.16","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#
+        );
+        assert_eq!(body.len(), 168);
+        assert_eq!(
+            pop::body_sha256_hex(body.as_bytes()),
+            "ff01053e2353fcf491adf9e6f3a51fca2d5977c7893530d74dc636f7c6815080"
+        );
+        assert!(build_authorize_install_body("rel_bad", "windows-x86_64", "0.8.16", VALID_SHA).is_err());
+        assert!(build_authorize_install_body(
+            "rel_01j9z3k4m5n6p7q8r9s0t1u2v3",
+            "windows-x86_64",
+            "0.8.16",
+            "ABC"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn error_body_and_diagnostic_url_helpers_are_sanitized() {
+        let code = extract_hub_error_code(br#"{"error":"RELEASE_REVOKED","message":"x"}"#);
+        assert_eq!(code.as_deref(), Some("RELEASE_REVOKED"));
+        assert_eq!(extract_hub_error_code(b"not-json"), None);
+        let sanitized = sanitize_url_for_diag(
+            "https://user:secret@api.agenteamhub.com/v1/desktop-updates/beta/latest/windows-x86_64?current_version=0.8.14&X-Amz-Signature=abc",
+        );
+        assert_eq!(
+            sanitized,
+            "https://api.agenteamhub.com/v1/desktop-updates/beta/latest/windows-x86_64"
+        );
+        assert!(!sanitized.contains("secret"));
+        assert!(!sanitized.contains('?'));
+        assert_eq!(sanitize_url_for_diag("not a url"), "<invalid-url>");
+        assert_eq!(sanitize_error_code("RELEASE_REVOKED!bad"), "RELEASE_REVOKEDbad");
+    }
+
+    #[test]
+    fn loopback_manifest_server_serves_exact_json_body_once() {
+        use std::io::{Read, Write};
+        let body = br#"{"version":"0.8.16","platforms":{"windows-x86_64":{"url":"https://example.invalid/a.zip","signature":"sig"}}}"#;
+        let server = start_loopback_manifest_server(body.to_vec()).unwrap();
+        let addr = server
+            .url
+            .strip_prefix("http://")
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap()
+            .to_string();
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        stream
+            .write_all(b"GET /manifest.json HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let text = String::from_utf8(response).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
+        let (_, served) = text.split_once("\r\n\r\n").unwrap();
+        assert_eq!(served.as_bytes(), body);
+        drop(server);
+    }
+
+    #[test]
+    fn eligibility_response_serializes_camel_case_and_install_ready_started() {
+        let response = EligibilityResponse {
+            eligible: true,
+            org_slug: "agenteam-dev".to_string(),
+            default_channel: "beta".to_string(),
+        };
+        let value = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "eligible": true,
+                "orgSlug": "agenteam-dev",
+                "defaultChannel": "beta"
+            })
+        );
+        let ready = serde_json::to_value(InstallReadyResponse { started: true }).unwrap();
+        assert_eq!(ready, serde_json::json!({ "started": true }));
+    }
+
+    #[test]
+    fn stable_template_meta_roundtrips_cache_validation() {
+        let manifest = StableManifest {
+            version: "0.8.16".to_string(),
+            url: "https://download.agenteamhub.com/releases/AgenTeam.exe".to_string(),
+            signature: "sig".to_string(),
+        };
+        let meta = stable_template_meta(&manifest, "windows-x86_64", "2026-12-14T12:00:00Z".to_string());
+        assert!(meta.validate().is_ok());
+        assert_eq!(meta.generation, 0);
+        assert_eq!(meta.scope, "stable");
+        assert!(meta.release_id.starts_with("rel_stable"));
+        assert!(!meta.release_id.starts_with("rel_stable_"));
+    }
+
+    fn valid_beta_scope() -> String {
+        version::beta_scope("agenteam-dev", "user_123").unwrap()
+    }
+
+    fn beta_preference(channel: CacheChannel) -> ChannelPreference {
+        ChannelPreference {
+            official_origin: hub_account::OFFICIAL_HUB_URL.to_string(),
+            user_id: "user_123".to_string(),
+            device_id: "device-abc-123".to_string(),
+            org_slug: "agenteam-dev".to_string(),
+            scope: valid_beta_scope(),
+            selected_channel: channel,
+        }
+    }
+
+    fn signed_in_identity() -> AccountKey {
+        AccountKey {
+            signed_in: true,
+            base_url: Some(hub_account::OFFICIAL_HUB_URL.to_string()),
+            user_id: Some("user_123".to_string()),
+            device_id: Some("device-abc-123".to_string()),
+        }
+    }
+
+    fn beta_binding_for(target: &str) -> BetaBinding {
+        BetaBinding {
+            base_url: hub_account::OFFICIAL_HUB_URL.to_string(),
+            user_id: "user_123".to_string(),
+            device_id: "device-abc-123".to_string(),
+            org_slug: "agenteam-dev".to_string(),
+            scope: valid_beta_scope(),
+            target: target.to_string(),
+        }
+    }
+
+    fn beta_cache_meta(binding: &BetaBinding) -> CacheMeta {
+        let base64_sig = base64::engine::general_purpose::STANDARD.encode(
+            "untrusted comment: test\nRWTEST\ntrusted comment: file\nRWTEST2\n",
+        );
+        CacheMeta {
+            schema_version: cache::CACHE_SCHEMA_VERSION,
+            channel: CacheChannel::Beta,
+            target: binding.target.clone(),
+            scope: binding.scope.clone(),
+            release_id: "rel_01j9z3k4m5n6p7q8r9s0t1u2v3".to_string(),
+            version: "0.8.16".to_string(),
+            sha256: VALID_SHA.to_string(),
+            size_bytes: 1024,
+            signature: base64_sig,
+            generation: 2,
+            downloaded_at: "2026-12-14T12:00:00Z".to_string(),
+        }
+    }
+
+    fn write_fake_beta_release(root: &Path, scope: &str, target: &str) -> PathBuf {
+        let dir = cache::v2_root(root)
+            .join(scope)
+            .join(target)
+            .join("rel_01j9z3k4m5n6p7q8r9s0t1u2v3");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("package.bin");
+        std::fs::write(&file, b"verified-bytes").unwrap();
+        file
+    }
+
+    fn runtime_with_beta_ready(root: &Path) -> (RuntimeState, CacheMeta, BetaBinding, PathBuf) {
+        let target = "windows-x86_64".to_string();
+        let binding = beta_binding_for(&target);
+        let meta = beta_cache_meta(&binding);
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(root.to_path_buf());
+        state.running_version = "0.8.14".to_string();
+        state.core = CoordinatorCore::new("0.8.14");
+        state.core.restore_beta_preference("agenteam-dev".to_string());
+        state.beta_binding = Some(binding.clone());
+        assert!(state.core.restore_ready_from_cache(meta.clone()));
+        cache::write_active_atomic(root, &binding.scope, &target, &meta).unwrap();
+        let preference = beta_preference(CacheChannel::Beta);
+        cache::write_channel_preference_atomic(root, &preference).unwrap();
+        state.channel_preference = Some(preference);
+        let release_file = write_fake_beta_release(root, &binding.scope, &target);
+        (state, meta, binding, release_file)
+    }
+
+    #[test]
+    fn beta_install_manifest_uses_verified_normalized_base64_signature_and_platform_extension() {
+        let raw_sig = "untrusted comment: test\nRWTEST\ntrusted comment: file\nRWTEST2\n";
+        let base64_sig = base64::engine::general_purpose::STANDARD.encode(raw_sig);
+        let target = "windows-x86_64";
+        let binding = beta_binding_for(target);
+        let meta = beta_cache_meta(&binding);
+        assert_eq!(meta.signature, base64_sig);
+        let raw = build_beta_install_manifest(&meta, target).unwrap();
+        assert_eq!(raw["version"], serde_json::json!("0.8.16"));
+        assert_eq!(raw["notes"], serde_json::json!(""));
+        assert_eq!(raw["pub_date"], serde_json::json!("2026-12-14T12:00:00Z"));
+        assert_eq!(raw.as_object().unwrap().len(), 4);
+        let platforms = raw["platforms"].as_object().unwrap();
+        assert_eq!(platforms.len(), 1);
+        let artifact = &platforms[target];
+        assert_eq!(artifact["signature"], serde_json::json!(base64_sig));
+        assert_ne!(artifact["signature"], serde_json::json!(raw_sig));
+        let url = artifact["url"].as_str().unwrap();
+        assert!(url.starts_with("https://updates.invalid/"));
+        assert!(url.ends_with(".exe"));
+        assert!(reqwest::Url::parse(url).is_ok());
+
+        let darwin_binding = beta_binding_for("darwin-aarch64");
+        let darwin_meta = beta_cache_meta(&darwin_binding);
+        let raw_darwin = build_beta_install_manifest(&darwin_meta, "darwin-aarch64").unwrap();
+        let darwin_url = raw_darwin["platforms"]["darwin-aarch64"]["url"]
+            .as_str()
+            .unwrap();
+        assert!(darwin_url.ends_with(".app.tar.gz"));
+
+        // A raw non-normalized signature must be rejected rather than failing the
+        // later restored.signature != meta.signature check.
+        let mut raw_meta = meta.clone();
+        raw_meta.signature = raw_sig.to_string();
+        assert!(build_beta_install_manifest(&raw_meta, target).is_err());
+        let mut stable_meta = meta.clone();
+        stable_meta.channel = CacheChannel::Stable;
+        assert!(build_beta_install_manifest(&stable_meta, target).is_err());
+        assert!(build_beta_install_manifest(&meta, "darwin-aarch64").is_err());
+    }
+
+    #[test]
+    fn prepare_beta_install_has_no_second_beta_latest_request() {
+        let source = include_str!("coordinator.rs");
+        let start = source.find("async fn prepare_beta_install(").unwrap();
+        let tail = &source[start..];
+        let end = tail
+            .find("\n// Connectivity diagnostic")
+            .unwrap_or(tail.len());
+        let body = &tail[..end];
+        assert!(body.contains("build_beta_install_manifest"));
+        assert!(body.contains("load_verified_active_async"));
+        assert!(!body.contains("perform_beta_latest("));
+        assert_eq!(body.matches("fetch_hub_session(").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn egress_locked_rejection_returns_blocked_without_hanging() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let rx = egress_restriction::subscribe_access();
+        let started = Instant::now();
+        let result = race_admission(
+            &cancel,
+            async { Err("egress_restriction_locked".to_string()) },
+            rx,
+        )
+        .await;
+        let err = match result {
+            Err(error) => error,
+            Ok(_) => panic!("locked admission must be rejected"),
+        };
+        assert_eq!(err, GateError::Blocked);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn egress_admission_race_honors_cancel_while_pending() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_setter = cancel.clone();
+        let rx = egress_restriction::subscribe_access();
+        let started = Instant::now();
+        let result = tokio::select! {
+            result = race_admission(
+                &cancel,
+                std::future::pending::<Result<Option<std::net::IpAddr>, String>>(),
+                rx,
+            ) => result,
+            _ = async move {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                cancel_setter.store(true, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+            } => unreachable!("cancel trigger must never complete"),
+        };
+        let err = match result {
+            Err(error) => error,
+            Ok(_) => panic!("cancelled admission must not succeed"),
+        };
+        assert_eq!(err, GateError::Cancelled);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn admit_gate_pre_cancelled_returns_cancelled() {
+        let cancel = Arc::new(AtomicBool::new(true));
+        let result = admit_gate(&cancel).await;
+        let err = match result {
+            Err(error) => error,
+            Ok(_) => panic!("pre-cancelled gate must not succeed"),
+        };
+        assert_eq!(err, GateError::Cancelled);
+    }
+
+    #[test]
+    fn eligibility_transient_error_preserves_beta_subscription_binding_and_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut state, meta, binding, release_file) = runtime_with_beta_ready(temp.path());
+        let mut emit = None;
+        commit_eligibility_transient_locked(&mut state, &mut emit);
+        assert!(emit.is_none());
+        assert_eq!(state.core.default_channel(), "stable");
+        assert_eq!(state.core.eligible(), Some(true));
+        assert_eq!(state.core.selected_channel(), UpdaterChannel::Beta);
+        assert_eq!(state.core.effective_channel(), UpdaterChannel::Beta);
+        let response = eligibility_response_from_core(&state.core);
+        assert!(response.eligible);
+        assert_eq!(response.default_channel, "stable");
+        assert_eq!(state.beta_binding.as_ref(), Some(&binding));
+        assert_eq!(state.core.ready_meta(), Some(&meta));
+        assert_eq!(
+            state.channel_preference,
+            Some(beta_preference(CacheChannel::Beta))
+        );
+        assert!(state.pending_cleanup.is_empty());
+        assert!(release_file.exists());
+        assert!(cache::channel_preference_path(temp.path()).exists());
+        assert!(cache::active_path(temp.path(), &binding.scope, &binding.target)
+            .unwrap()
+            .exists());
+    }
+
+    #[test]
+    fn eligibility_transient_error_on_unqueried_none_sets_false_without_disk_wipe() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = "windows-x86_64".to_string();
+        let binding = beta_binding_for(&target);
+        let release_file = write_fake_beta_release(temp.path(), &binding.scope, &target);
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(temp.path().to_path_buf());
+        state.running_version = "0.8.14".to_string();
+        state.core = CoordinatorCore::new("0.8.14");
+        let mut emit = None;
+        commit_eligibility_transient_locked(&mut state, &mut emit);
+        assert!(emit.is_some());
+        assert_eq!(state.core.eligible(), Some(false));
+        assert_eq!(state.core.selected_channel(), UpdaterChannel::Stable);
+        assert!(state.beta_binding.is_none());
+        assert!(state.pending_cleanup.is_empty());
+        assert!(release_file.exists());
+    }
+
+    #[test]
+    fn eligibility_signed_out_cleans_beta_and_falls_back_to_stable() {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut state, _meta, _binding, release_file) = runtime_with_beta_ready(temp.path());
+        let mut emit = None;
+        let cleanup = commit_eligibility_signed_out_locked(&mut state, &mut emit);
+        assert!(cleanup);
+        assert!(emit.is_some());
+        assert_eq!(state.core.eligible(), Some(false));
+        assert_eq!(state.core.selected_channel(), UpdaterChannel::Stable);
+        assert_eq!(state.core.effective_channel(), UpdaterChannel::Stable);
+        assert!(state.beta_binding.is_none());
+        assert!(state.core.ready_meta().is_none());
+        assert!(state.channel_preference.is_none());
+        assert_eq!(cache::read_channel_preference(temp.path()).unwrap(), None);
+        flush_pending_cleanup_locked(&mut state);
+        assert!(!release_file.exists());
+    }
+
+    #[test]
+    fn channel_preference_uses_atomic_strict_six_field_schema() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        assert_eq!(cache::read_channel_preference(root).unwrap(), None);
+        let beta = beta_preference(CacheChannel::Beta);
+        cache::write_channel_preference_atomic(root, &beta).unwrap();
+        assert_eq!(cache::read_channel_preference(root).unwrap(), Some(beta.clone()));
+        let raw = std::fs::read_to_string(cache::channel_preference_path(root)).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let keys: std::collections::BTreeSet<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let expected: std::collections::BTreeSet<&str> = [
+            "official_origin",
+            "user_id",
+            "device_id",
+            "org_slug",
+            "scope",
+            "selected_channel",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(keys, expected);
+        let mut extra = value.clone();
+        extra
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_string(), serde_json::json!(1));
+        assert!(
+            cache::parse_channel_preference_bytes(&serde_json::to_vec(&extra).unwrap()).is_err()
+        );
+        let mut missing = value.clone();
+        missing.as_object_mut().unwrap().remove("scope");
+        assert!(
+            cache::parse_channel_preference_bytes(&serde_json::to_vec(&missing).unwrap()).is_err()
+        );
+        let mut wrong_origin = beta.clone();
+        wrong_origin.official_origin = "https://evil.example".to_string();
+        assert!(cache::write_channel_preference_atomic(root, &wrong_origin).is_err());
+        assert_eq!(cache::read_channel_preference(root).unwrap(), Some(beta));
+        let stable = beta_preference(CacheChannel::Stable);
+        cache::write_channel_preference_atomic(root, &stable).unwrap();
+        assert_eq!(cache::read_channel_preference(root).unwrap(), Some(stable));
+        assert!(cache::clear_channel_preference(root).unwrap());
+        assert_eq!(cache::read_channel_preference(root).unwrap(), None);
+        let leftovers: Vec<String> = std::fs::read_dir(cache::v2_root(root))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().to_string())
+                    .filter(|name| name.contains(".tmp-"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn startup_preference_requires_matching_signed_in_official_identity() {
+        let target = "windows-x86_64";
+        let identity = signed_in_identity();
+        let beta = beta_preference(CacheChannel::Beta);
+        match resolve_startup_channel(Some(beta.clone()), Some(&identity), target) {
+            StartupChannelPlan::Beta {
+                preference,
+                binding,
+            } => {
+                assert_eq!(preference, beta);
+                assert_eq!(binding.scope, beta.scope);
+                assert_eq!(binding.target, target);
+                assert_eq!(binding.user_id, "user_123");
+                assert_eq!(binding.org_slug, "agenteam-dev");
+            }
+            other => panic!("expected beta plan, got {other:?}"),
+        }
+        let mismatches = [
+            None,
+            Some(AccountKey {
+                signed_in: false,
+                ..identity.clone()
+            }),
+            Some(AccountKey {
+                user_id: Some("other_user".to_string()),
+                ..identity.clone()
+            }),
+            Some(AccountKey {
+                device_id: Some("other-device".to_string()),
+                ..identity.clone()
+            }),
+            Some(AccountKey {
+                base_url: Some("https://evil.example".to_string()),
+                ..identity.clone()
+            }),
+        ];
+        for case in mismatches {
+            match resolve_startup_channel(Some(beta.clone()), case.as_ref(), target) {
+                StartupChannelPlan::Stable {
+                    preference,
+                    clear_preference,
+                } => {
+                    assert!(preference.is_none());
+                    assert!(clear_preference);
+                }
+                other => panic!("expected forced stable plan, got {other:?}"),
+            }
+        }
+        let stable = beta_preference(CacheChannel::Stable);
+        match resolve_startup_channel(Some(stable.clone()), Some(&identity), target) {
+            StartupChannelPlan::Stable {
+                preference: Some(kept),
+                clear_preference: false,
+            } => assert_eq!(kept, stable),
+            other => panic!("expected stable preference to remain, got {other:?}"),
+        }
+        match resolve_startup_channel(Some(beta.clone()), Some(&identity), "linux-x86_64") {
+            StartupChannelPlan::Stable {
+                preference,
+                clear_preference: true,
+            } => assert!(preference.is_none()),
+            other => panic!("expected invalid target to force stable, got {other:?}"),
+        }
+        assert_eq!(
+            resolve_startup_channel(None, Some(&identity), target),
+            StartupChannelPlan::Stable {
+                preference: None,
+                clear_preference: false,
+            }
+        );
+    }
+
+    #[test]
+    fn startup_cleanup_only_removes_mismatched_beta_scopes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let target = "windows-x86_64";
+        let keep = valid_beta_scope();
+        let other = "beta-other-team-user_456";
+        let keep_file = write_fake_beta_release(root, &keep, target);
+        let other_file = write_fake_beta_release(root, other, target);
+        cleanup_beta_scopes_except(root, target, Some(&keep));
+        assert!(keep_file.exists());
+        assert!(!other_file.exists());
+
+        let other_file_again = write_fake_beta_release(root, other, target);
+        cleanup_beta_scopes(root, target);
+        assert!(!keep_file.exists());
+        assert!(!other_file_again.exists());
+
+        let preference = beta_preference(CacheChannel::Beta);
+        cache::write_channel_preference_atomic(root, &preference).unwrap();
+        cleanup_beta_scopes(root, target);
+        assert!(cache::channel_preference_path(root).exists());
+    }
+
+    #[test]
+    fn startup_matching_beta_preference_restores_subscription_and_ready_metadata() {
+        let target = "windows-x86_64";
+        let preference = beta_preference(CacheChannel::Beta);
+        let identity = signed_in_identity();
+        let StartupChannelPlan::Beta {
+            preference: planned_preference,
+            binding,
+        } = resolve_startup_channel(Some(preference.clone()), Some(&identity), target)
+        else {
+            panic!("expected beta startup plan");
+        };
+        let mut core = CoordinatorCore::new("0.8.14");
+        core.restore_beta_preference(binding.org_slug.clone());
+        assert_eq!(core.default_channel(), "stable");
+        let meta = beta_cache_meta(&binding);
+        assert!(core.restore_ready_from_cache(meta.clone()));
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.selected_channel, UpdaterChannel::Beta);
+        assert_eq!(snapshot.channel, UpdaterChannel::Beta);
+        assert_eq!(snapshot.eligible, Some(true));
+        assert_eq!(snapshot.phase, UpdaterPhase::Ready);
+        assert_eq!(snapshot.version.as_deref(), Some("0.8.16"));
+        assert_eq!(snapshot.generation, Some(meta.generation));
+        assert_eq!(planned_preference, preference);
+    }
+
+    #[test]
+    fn switching_to_stable_persists_stable_preference_bound_to_account() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = "windows-x86_64".to_string();
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(temp.path().to_path_buf());
+        state.beta_binding = Some(beta_binding_for(&target));
+        state.core.restore_beta_preference("agenteam-dev".to_string());
+        persist_channel_preference_locked(&mut state, beta_preference(CacheChannel::Beta));
+        assert!(cache::channel_preference_path(temp.path()).exists());
+        persist_stable_preference_locked(&mut state);
+        let persisted = cache::read_channel_preference(temp.path())
+            .unwrap()
+            .expect("stable preference persisted");
+        assert_eq!(persisted.selected_channel, CacheChannel::Stable);
+        assert_eq!(persisted.official_origin, hub_account::OFFICIAL_HUB_URL);
+        assert_eq!(persisted.user_id, "user_123");
+        assert_eq!(persisted.device_id, "device-abc-123");
+        assert_eq!(persisted.org_slug, "agenteam-dev");
+        assert_eq!(persisted.scope, valid_beta_scope());
+        assert_eq!(state.channel_preference, Some(persisted));
+    }
+
+    #[test]
+    fn capabilities_default_grants_no_updater_permissions() {
+        let raw = include_str!("../../capabilities/default.json");
+        let json: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let permissions = json["permissions"].as_array().unwrap();
+        let mut updater_permissions = Vec::new();
+        for permission in permissions {
+            let identifier = match permission {
+                serde_json::Value::String(value) => Some(value.as_str()),
+                serde_json::Value::Object(map) => map.get("identifier").and_then(|v| v.as_str()),
+                _ => None,
+            };
+            if let Some(identifier) = identifier {
+                if identifier.starts_with("updater:") {
+                    updater_permissions.push(identifier.to_string());
+                }
+            }
+        }
+        assert!(
+            updater_permissions.is_empty(),
+            "WebView ACL must not include updater permissions: {updater_permissions:?}"
+        );
+    }
+}

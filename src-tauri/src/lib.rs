@@ -695,7 +695,12 @@ pub fn run() {
             browser_resource::cmd_browser_resource_status,
             browser_resource::cmd_browser_resource_install,
             browser_resource::cmd_browser_resource_maintain,
-            // Updater commands
+            // Updater commands (ISS-023 coordinator + legacy compatibility)
+            updater::updater_get_state,
+            updater::updater_check_eligibility,
+            updater::updater_set_channel,
+            updater::updater_check_for_update,
+            updater::updater_install_ready,
             updater::check_available_update_version,
             updater::check_and_download_update,
             updater::restart_app,
@@ -1150,6 +1155,7 @@ pub fn run() {
             // calls (extremely early startup) fall back to a synchronous
             // append protected by a mutex.
             logger::init_buffered_writer();
+            updater::initialize_runtime(app.handle());
             let qa_sandbox_mode = qa_sandbox::is_qa_sandbox();
             if !qa_sandbox_mode {
                 // Team Skills from AgenTeam Hub: periodic check while signed in (lazy,
@@ -1157,6 +1163,11 @@ pub fn run() {
                 hub_account::start_background_skill_sync();
                 // Organization model catalogue → local `org:<slug>` provider projection.
                 hub_account::start_background_llm_catalog_sync();
+                // Reconcile the updater's startup beta preference against the
+                // authoritative keychain-backed Hub account state.
+                tauri::async_runtime::spawn(
+                    hub_account::reconcile_updater_account_on_startup(),
+                );
             }
             let analytics_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {

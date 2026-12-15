@@ -125,6 +125,26 @@ struct Inner {
     generation: u64,
 }
 
+/// Signed-in Hub session authority handed to the updater coordinator.
+#[derive(Clone)]
+pub struct UpdaterHubSession {
+    pub base_url: String,
+    pub access_token: String,
+    pub user_id: String,
+    pub device_id: String,
+}
+
+impl std::fmt::Debug for UpdaterHubSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdaterHubSession")
+            .field("base_url", &self.base_url)
+            .field("access_token", &"<redacted>")
+            .field("user_id", &self.user_id)
+            .field("device_id", &self.device_id)
+            .finish()
+    }
+}
+
 pub struct HubAccountManager {
     inner: Mutex<Inner>,
     vault: Arc<dyn TokenVault>,
@@ -701,6 +721,21 @@ impl HubAccountManager {
             self.invalidate(inner).await;
             return Err(Self::needs_relogin_error());
         }
+        // ISS-023: token refresh is part of the updater full-chain egress gate.
+        // The guard stays alive for the duration of the refresh request and
+        // fails closed (never falls back to a direct connection).
+        let _egress_access = crate::egress_restriction::subscribe_access();
+        if crate::egress_restriction::admit_async(
+            crate::egress_restriction::ADMISSION_HOLD_TIMEOUT,
+        )
+        .await
+        .is_err()
+        {
+            return Err(HubAccountError::new(
+                codes::NETWORK,
+                "网络出口受限，请稍后重试",
+            ));
+        }
         match self
             .call::<WireTokenPair>(
                 &base,
@@ -789,6 +824,41 @@ impl HubAccountManager {
         rejected: &str,
     ) -> Result<(String, String), HubAccountError> {
         self.access_token_after_rejection(rejected).await
+    }
+
+    /// Active signed-in Hub session for the updater protocol. Tokens stay in
+    /// Rust and are only used to build the HTTP request in the coordinator.
+    pub async fn updater_session(&self) -> Result<UpdaterHubSession, HubAccountError> {
+        let (base_url, access_token) = self.access_token().await?;
+        let inner = self.inner.lock().await;
+        if inner.file.state != AccountState::SignedIn {
+            return Err(HubAccountError::new(codes::SIGNED_OUT, "尚未登录 Hub"));
+        }
+        if inner.file.base_url.as_deref() != Some(base_url.as_str()) {
+            return Err(HubAccountError::new(codes::SIGNED_OUT, "Hub 账号已切换"));
+        }
+        let user_id = inner
+            .file
+            .user_id
+            .clone()
+            .ok_or_else(|| HubAccountError::new(codes::SIGNED_OUT, "尚未登录 Hub"))?;
+        let device_id = inner
+            .file
+            .device_id
+            .clone()
+            .ok_or_else(|| HubAccountError::new(codes::SIGNED_OUT, "缺少设备身份"))?;
+        Ok(UpdaterHubSession {
+            base_url,
+            access_token,
+            user_id,
+            device_id,
+        })
+    }
+
+    /// `AT-UPD-POP-1` Ed25519 signature with the existing Hub device identity
+    /// key (`AgenTeam.Hub.DeviceKey.v1`). Uses no second keypair.
+    pub async fn updater_pop_signature(&self, canonical: &str) -> Result<String, HubAccountError> {
+        self.sign_device_pop(canonical).await
     }
 
     /// Sign a canonical string with this installation's Ed25519 device key
