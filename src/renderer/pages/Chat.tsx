@@ -201,6 +201,8 @@ import {
 } from '@/api/tauriClient';
 import {
   persistInputOptionChange,
+  resolveDefaultsWriteModeForSession,
+  resolveOriginEmployeeIdForSession,
   type BuiltinModelSelection,
   type BuiltinProviderEnvPolicy,
 } from '@/api/persistInputOption';
@@ -1788,6 +1790,7 @@ export default function Chat({
         })();
   const quotedMessageRef = useRef<QuotedMessageReference | null>(quotedMessage);
   const activeEmployeeNameRef = useRef<string | undefined>(undefined);
+  const activeEmployeeIdRef = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     quotedMessageRef.current = quotedMessage;
   }, [quotedMessage]);
@@ -3635,17 +3638,16 @@ export default function Chat({
           toastRef.current.warning(t('shell.toasts.extensionsUnsupported'));
         }
       };
+      const originEmployeeId = resolveOriginEmployeeIdForSession({
+        sessionId,
+        sessionMeta: sessionMetaRef.current,
+        activeEmployeeId: activeEmployeeIdRef.current,
+      });
       const result = await persistInputOptionChange({
         workspaceId: currentProject.id,
         agentId: currentProject.agentId ?? null,
-        // Team Agents are shared, so this write also lands on the Agent
-        // defaults other employees' IM bindings watch. Name the initiating
-        // conversation so Rust notifies only the Channel bound to it.
         originSessionId: sessionId || undefined,
-        originEmployeeId:
-          sessionMetaRef.current?.id === sessionId
-            ? sessionMetaRef.current?.employeeId
-            : undefined,
+        originEmployeeId,
         isExternalRuntime,
         fields: {
           builtinSelection: patch.builtinSelection,
@@ -3669,7 +3671,7 @@ export default function Chat({
         // still wired with a policy hook so future non-Tab surfaces cannot drift.
         patchSnapshot: skipSnapshotWrite ? undefined : patchSnapshot,
         snapshotWriteMode: skipSnapshotWrite ? 'disabled' : 'required',
-        defaultsWriteMode: 'enabled',
+        defaultsWriteMode: resolveDefaultsWriteModeForSession(originEmployeeId),
         // Cross-review: Chat's MCP toggle previously did its own
         // `apiPost('/api/mcp/set')` AFTER the helper, leaving the helper's
         // `pushMcpToSidecar` plumbing dead-code. Wire it through so the
@@ -4238,19 +4240,21 @@ export default function Chat({
     if (modelIds.includes(selectedModel)) return;
     const fallback = currentProvider.primaryModel;
     if (fallback) {
+      const originEmployeeId = resolveOriginEmployeeIdForSession({
+        sessionId,
+        sessionMeta: sessionMetaRef.current,
+        activeEmployeeId: activeEmployeeIdRef.current,
+      });
       setSelectedModel(fallback);
       void persistInputOptionChange({
         workspaceId: currentProject.id,
         agentId: currentProject.agentId ?? null,
         originSessionId: sessionId || undefined,
-        originEmployeeId:
-          sessionMetaRef.current?.id === sessionId
-            ? sessionMetaRef.current?.employeeId
-            : undefined,
+        originEmployeeId,
         isExternalRuntime: false,
         fields: { builtinModel: fallback },
         snapshotWriteMode: 'disabled',
-        defaultsWriteMode: 'enabled',
+        defaultsWriteMode: resolveDefaultsWriteModeForSession(originEmployeeId),
         patchProject,
         patchAgentConfig,
         patchAgentProjectConfig,
@@ -5888,16 +5892,18 @@ export default function Chat({
       if (targetEffort !== reasoningEffort)
         toastRef.current.info(t('input.reasoningModelReset'));
       if (currentProject) {
+        const originEmployeeId = resolveOriginEmployeeIdForSession({
+          sessionId,
+          sessionMeta: sessionMetaRef.current,
+          activeEmployeeId: activeEmployeeIdRef.current,
+        });
         const defaultWriteResult = await persistInputOptionChange({
           workspaceId: currentProject.id,
           agentId: currentProject.agentId,
           // The switch moves the conversation to the freshly opened Session;
           // that is where a Channel binding will land.
           originSessionId: openedSessionId,
-          originEmployeeId:
-            sessionMetaRef.current?.id === sessionId
-              ? sessionMetaRef.current?.employeeId
-              : undefined,
+          originEmployeeId,
           isExternalRuntime: false,
           fields: {
             executionRuntime: { runtime: 'builtin' },
@@ -5915,6 +5921,7 @@ export default function Chat({
             permissionMode: builtinMappedPermissionMode,
           },
           snapshotWriteMode: 'disabled',
+          defaultsWriteMode: resolveDefaultsWriteModeForSession(originEmployeeId),
           patchProject,
           patchAgentConfig,
           patchAgentProjectConfig,
@@ -6992,7 +6999,8 @@ export default function Chat({
   }, [employees, sessionId]);
   useLayoutEffect(() => {
     activeEmployeeNameRef.current = activeEmployee?.name;
-  }, [activeEmployee?.name]);
+    activeEmployeeIdRef.current = activeEmployee?.id;
+  }, [activeEmployee?.id, activeEmployee?.name]);
 
   useEffect(() => {
     if (!sessionId || isPendingSessionId(sessionId)) {

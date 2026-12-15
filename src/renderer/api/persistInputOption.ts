@@ -100,6 +100,42 @@ export interface AgentConfigWriteOrigin {
   originEmployeeId?: string;
 }
 
+export type DefaultsWriteMode = 'enabled' | 'disabled';
+
+/**
+ * Resolve the owning team member (Employee) ID for the active conversation.
+ * UI-created member sessions (`GlobalSidebar` / `TeamEmployeesTab` / templates)
+ * may not carry `sessionMeta.employeeId`, so fall back to `activeEmployeeId`
+ * matched via `employee.activeSessionId === sessionId`.
+ */
+export function resolveOriginEmployeeIdForSession(params: {
+  sessionId?: string | null;
+  sessionMeta?: { id?: string | null; employeeId?: string | null } | null;
+  activeEmployeeId?: string | null;
+}): string | undefined {
+  const fromMeta =
+    params.sessionId && params.sessionMeta?.id === params.sessionId
+      ? params.sessionMeta.employeeId
+      : undefined;
+  const candidate = fromMeta ?? params.activeEmployeeId;
+  return typeof candidate === 'string' && candidate.trim().length > 0
+    ? candidate.trim()
+    : undefined;
+}
+
+/**
+ * Team member (Employee) conversations own their own Session snapshot / Employee
+ * defaultTarget and MUST NOT mutate the shared Team AgentConfig defaults.
+ * Non-employee (workspace-level) sessions continue syncing workspace/agent defaults.
+ */
+export function resolveDefaultsWriteModeForSession(
+  originEmployeeId?: string | null,
+): DefaultsWriteMode {
+  return typeof originEmployeeId === 'string' && originEmployeeId.trim().length > 0
+    ? 'disabled'
+    : 'enabled';
+}
+
 export interface PersistInputOptionParams {
   /** Workspace (Project) id. Required — both Chat and Launcher always have one. */
   workspaceId: string;
