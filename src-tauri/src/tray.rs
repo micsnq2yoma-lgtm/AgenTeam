@@ -420,7 +420,7 @@ pub fn show_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
             before_visible,
             before_focused
         );
-        let show_result = window.show();
+        let show_result = crate::webview_policy::show_raw_window_respecting_qa_no_focus(&window);
         let (unminimize_result, focus_result) = if crate::qa_sandbox::no_focus() {
             (Ok(()), Ok(()))
         } else {

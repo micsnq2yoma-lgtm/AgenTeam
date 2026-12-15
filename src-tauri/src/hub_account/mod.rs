@@ -96,7 +96,7 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
         }
         // A fresh login installs required team Skills right away and pulls the
         // organization model catalogue (throttled: profile refreshes reuse it).
-        if signed_in {
+        if signed_in && !crate::qa_sandbox::is_qa_sandbox() {
             tauri::async_runtime::spawn(sync_required_skills());
             llm::spawn_sync();
         }
@@ -262,10 +262,12 @@ pub async fn cmd_hub_avatar() -> Result<Option<String>, HubAccountError> {
 #[tauri::command]
 pub async fn cmd_hub_join_team(code: String) -> Result<HubAccountStatus, HubAccountError> {
     let status = ready().await?.join_team(&code).await?;
-    tauri::async_runtime::spawn(sync_required_skills());
-    // Joining may unlock an organization model catalogue; refresh immediately.
-    if let Err(error) = llm::sync(true).await {
-        crate::ulog_info!("[hub-llm] join sync failed code={}", error.code);
+    if !crate::qa_sandbox::is_qa_sandbox() {
+        tauri::async_runtime::spawn(sync_required_skills());
+        // Joining may unlock an organization model catalogue; refresh immediately.
+        if let Err(error) = llm::sync(true).await {
+            crate::ulog_info!("[hub-llm] join sync failed code={}", error.code);
+        }
     }
     Ok(status)
 }
@@ -274,10 +276,12 @@ pub async fn cmd_hub_join_team(code: String) -> Result<HubAccountStatus, HubAcco
 #[tauri::command]
 pub async fn cmd_hub_leave_team(team_id: String) -> Result<HubAccountStatus, HubAccountError> {
     let status = ready().await?.leave_team(&team_id).await?;
-    tauri::async_runtime::spawn(sync_required_skills());
-    // Leaving revokes the organization's models; drop the projection now.
-    if let Err(error) = llm::sync(true).await {
-        crate::ulog_info!("[hub-llm] leave sync failed code={}", error.code);
+    if !crate::qa_sandbox::is_qa_sandbox() {
+        tauri::async_runtime::spawn(sync_required_skills());
+        // Leaving revokes the organization's models; drop the projection now.
+        if let Err(error) = llm::sync(true).await {
+            crate::ulog_info!("[hub-llm] leave sync failed code={}", error.code);
+        }
     }
     Ok(status)
 }
@@ -338,6 +342,9 @@ async fn skills_ready() -> Result<Arc<HubSkills>, HubAccountError> {
 
 /// Install / update required team Skills if signed in; silent otherwise.
 async fn sync_required_skills() {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return;
+    }
     let Ok(account) = ready().await else { return };
     if account.status().await.state != AccountState::SignedIn {
         return;

@@ -1498,10 +1498,12 @@ pub fn run() {
             {
                 ulog_warn!("[main-window] Failed to set Theme startup surface: {}", error);
             }
-            main_window.show().map_err(|error| {
-                ulog_error!("[main-window] Failed to reveal startup window: {}", error);
-                error
-            })?;
+            crate::webview_policy::show_window_respecting_qa_no_focus(&main_window).map_err(
+                |error| {
+                    ulog_error!("[main-window] Failed to reveal startup window: {}", error);
+                    error
+                },
+            )?;
             if !qa_sandbox::no_focus() {
                 if let Err(error) = main_window.set_focus() {
                     ulog_warn!("[main-window] Failed to focus startup window: {}", error);

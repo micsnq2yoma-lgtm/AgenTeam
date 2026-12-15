@@ -81,6 +81,79 @@ pub(crate) fn apply_qa_sandbox_webview_builder<R: tauri::Runtime>(
     builder
 }
 
+/// Pure strategy selector for `show_window_respecting_qa_no_focus` so tests
+/// can assert platform no-focus behavior without a live OS window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WindowShowStrategy {
+    StandardShow,
+    Win32ShowNoActivate,
+    SkipShowNoFocus,
+}
+
+pub(crate) fn select_window_show_strategy(qa_no_focus: bool, is_windows: bool) -> WindowShowStrategy {
+    if !qa_no_focus {
+        WindowShowStrategy::StandardShow
+    } else if is_windows {
+        WindowShowStrategy::Win32ShowNoActivate
+    } else {
+        WindowShowStrategy::SkipShowNoFocus
+    }
+}
+
+/// ISS-022: Show a `WebviewWindow` without stealing desktop focus when
+/// `--qa-no-focus` is active.
+/// - Production / normal QA: delegates to `window.show()`.
+/// - Windows `--qa-no-focus`: calls Win32 `ShowWindow(hwnd, SW_SHOWNOACTIVATE)`
+///   directly so repeated shows never fall back to activating `SW_SHOW`.
+/// - macOS / Linux `--qa-no-focus`: skips `window.show()` (avoids macOS
+///   `makeKeyAndOrderFront:` focus stealing while keeping the WebView usable).
+pub(crate) fn show_window_respecting_qa_no_focus<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+) -> tauri::Result<()> {
+    match select_window_show_strategy(crate::qa_sandbox::no_focus(), cfg!(windows)) {
+        WindowShowStrategy::StandardShow => window.show(),
+        WindowShowStrategy::Win32ShowNoActivate => {
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+                let hwnd = window.hwnd()?;
+                // SAFETY: `hwnd` is owned by the live Tauri window; `ShowWindow`
+                // with `SW_SHOWNOACTIVATE` displays it without activating or
+                // stealing foreground focus.
+                unsafe {
+                    ShowWindow(hwnd.0 as windows_sys::Win32::Foundation::HWND, SW_SHOWNOACTIVATE);
+                }
+            }
+            Ok(())
+        }
+        WindowShowStrategy::SkipShowNoFocus => Ok(()),
+    }
+}
+
+/// Same as [`show_window_respecting_qa_no_focus`] for a raw `tauri::Window`.
+pub(crate) fn show_raw_window_respecting_qa_no_focus<R: tauri::Runtime>(
+    window: &tauri::Window<R>,
+) -> tauri::Result<()> {
+    match select_window_show_strategy(crate::qa_sandbox::no_focus(), cfg!(windows)) {
+        WindowShowStrategy::StandardShow => window.show(),
+        WindowShowStrategy::Win32ShowNoActivate => {
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+                let hwnd = window.hwnd()?;
+                // SAFETY: `hwnd` is owned by the live Tauri window; `ShowWindow`
+                // with `SW_SHOWNOACTIVATE` displays it without activating or
+                // stealing foreground focus.
+                unsafe {
+                    ShowWindow(hwnd.0 as windows_sys::Win32::Foundation::HWND, SW_SHOWNOACTIVATE);
+                }
+            }
+            Ok(())
+        }
+        WindowShowStrategy::SkipShowNoFocus => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +170,26 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     fn non_windows_keeps_the_platform_default_scrollbars() {
         assert!(matches!(scroll_bar_style(), ScrollBarStyle::Default));
+    }
+
+    #[test]
+    fn qa_no_focus_show_strategy_avoids_activation_across_platforms() {
+        assert_eq!(
+            select_window_show_strategy(false, true),
+            WindowShowStrategy::StandardShow
+        );
+        assert_eq!(
+            select_window_show_strategy(false, false),
+            WindowShowStrategy::StandardShow
+        );
+        assert_eq!(
+            select_window_show_strategy(true, true),
+            WindowShowStrategy::Win32ShowNoActivate
+        );
+        assert_eq!(
+            select_window_show_strategy(true, false),
+            WindowShowStrategy::SkipShowNoFocus
+        );
     }
 
     #[test]
