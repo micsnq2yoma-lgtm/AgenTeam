@@ -5,6 +5,7 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -62,7 +63,13 @@ const helperPath = join(
   'scripts',
   'document-processing-resource-cache.mjs',
 );
+const buildToolsHelperPath = join(
+  projectRoot,
+  'scripts',
+  'document-processing-build-tools.mjs',
+);
 const preparePath = fileURLToPath(import.meta.url);
+export const ORT_BASE_MANIFEST_FILENAME = 'ort-base-manifest.json';
 const requiredLegalFiles = [
   'DOCUMENT_PROCESSING_NOTICES.md',
   'ANYDOC-LICENSE',
@@ -117,10 +124,368 @@ function assertSourceBuildPrerequisites() {
   );
 }
 
-mkdirSync(cacheRoot, { recursive: true });
-
 function digestFile(path, algorithm = 'sha256', encoding = 'hex') {
   return createHash(algorithm).update(readFileSync(path)).digest(encoding);
+}
+
+function globPatternToRegex(pattern) {
+  const normalized = pattern.replaceAll('\\', '/');
+  return new RegExp(
+    `^${normalized
+      .split('*')
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('.*')}$`,
+  );
+}
+
+function isSafeRelativeBasePath(relPath) {
+  if (typeof relPath !== 'string' || relPath.length === 0) return false;
+  if (relPath.startsWith('/') || relPath.includes('\\') || relPath.includes('\0')) {
+    return false;
+  }
+  const parts = relPath.split('/');
+  return parts.every(
+    (part) => part.length > 0 && part !== '.' && part !== '..',
+  );
+}
+
+function collectPhysicalRelativeFiles(rootDir, prefix = '') {
+  if (!existsSync(rootDir)) return [];
+  const rootStat = lstatSync(rootDir);
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return null;
+  const results = [];
+  for (const name of readdirSync(rootDir).sort()) {
+    const abs = join(rootDir, name);
+    const rel = prefix ? `${prefix}/${name}` : name;
+    const st = lstatSync(abs);
+    if (st.isSymbolicLink()) return null;
+    if (st.isDirectory()) {
+      const nested = collectPhysicalRelativeFiles(abs, rel);
+      if (nested === null) return null;
+      results.push(...nested);
+    } else if (st.isFile()) {
+      results.push(rel);
+    } else {
+      return null;
+    }
+  }
+  return results;
+}
+
+export function probeMacOrtToolchain(probe = probeCommand) {
+  return {
+    xcodeVersion: probe('xcodebuild', ['-version']) || '',
+    macosSdkVersion: probe('xcrun', ['--show-sdk-version']) || '',
+    cmakeVersion: probe('cmake', ['--version']) || '',
+    clangVersion: probe('clang', ['--version']) || '',
+  };
+}
+
+/**
+ * Computes a deterministic fingerprint for the unsigned macOS ONNX Runtime
+ * base artifact layer (`ort-base/<fingerprint>/`).
+ *
+ * Deliberately excludes `appVersion` and `signingIdentity` so version bumps
+ * reuse the verified unsigned `.dylib` and licenses across releases while
+ * per-version bundle assembly still re-runs `codesign` and binds `appVersion`
+ * + `signingIdentity` into the final prepared bundle fingerprint.
+ */
+export function computeMacOrtBaseFingerprint({
+  projectRoot: root = projectRoot,
+  target: targetTriple,
+  ortEntry,
+  toolchain,
+  inputs = [preparePath, buildToolsHelperPath],
+}) {
+  if (!targetTriple) {
+    throw new Error('target is required for macOS ORT base fingerprint');
+  }
+  if (!ortEntry?.sourceBuild?.commit) {
+    throw new Error('ortEntry.sourceBuild.commit is required for macOS ORT base fingerprint');
+  }
+  return computeBuildFingerprint({
+    projectRoot: root,
+    metadata: {
+      ortBaseSchemaVersion: 1,
+      target: targetTriple,
+      onnxRuntime: {
+        version: ortEntry.version ?? '',
+        license: ortEntry.license ?? '',
+        upstreamRevision: ortEntry.upstreamRevision ?? '',
+        libraryPattern: ortEntry.libraryPattern ?? '',
+        sourceBuild: {
+          repository: ortEntry.sourceBuild.repository ?? '',
+          fetchRepository: ortEntry.sourceBuild.fetchRepository ?? '',
+          commit: ortEntry.sourceBuild.commit,
+          deploymentTarget: ortEntry.sourceBuild.deploymentTarget ?? '',
+        },
+      },
+      toolchain: {
+        xcodeVersion: toolchain?.xcodeVersion ?? '',
+        macosSdkVersion: toolchain?.macosSdkVersion ?? '',
+        cmakeVersion: toolchain?.cmakeVersion ?? '',
+        clangVersion: toolchain?.clangVersion ?? '',
+      },
+    },
+    inputs,
+  });
+}
+
+export function validateMacOrtBaseCache(baseDir, expected) {
+  if (!baseDir || !existsSync(baseDir)) return null;
+  let rootStat;
+  try {
+    rootStat = lstatSync(baseDir);
+  } catch {
+    return null;
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return null;
+
+  const manifestPath = join(baseDir, ORT_BASE_MANIFEST_FILENAME);
+  if (!existsSync(manifestPath)) return null;
+  let manifestStat;
+  try {
+    manifestStat = lstatSync(manifestPath);
+  } catch {
+    return null;
+  }
+  if (!manifestStat.isFile() || manifestStat.isSymbolicLink()) return null;
+
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch {
+    return null;
+  }
+
+  if (
+    !manifest ||
+    manifest.schemaVersion !== 1 ||
+    manifest.signed !== false ||
+    manifest.target !== expected.target ||
+    manifest.ortBaseFingerprint !== expected.ortBaseFingerprint ||
+    manifest.commit !== expected.commit ||
+    manifest.deploymentTarget !== expected.deploymentTarget ||
+    typeof manifest.libraryFilename !== 'string' ||
+    manifest.libraryFilename.length === 0 ||
+    !Array.isArray(manifest.files) ||
+    manifest.files.length < 2
+  ) {
+    return null;
+  }
+
+  if (expected.libraryPattern) {
+    const pattern = globPatternToRegex(expected.libraryPattern);
+    if (!pattern.test(manifest.libraryFilename)) return null;
+  }
+
+  const expectedLibraryRel = `native/${manifest.libraryFilename}`;
+  const listedPaths = new Set();
+  for (const entry of manifest.files) {
+    if (
+      !entry ||
+      !isSafeRelativeBasePath(entry.path) ||
+      typeof entry.size !== 'number' ||
+      !Number.isSafeInteger(entry.size) ||
+      entry.size < 0 ||
+      typeof entry.sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(entry.sha256)
+    ) {
+      return null;
+    }
+    if (listedPaths.has(entry.path)) return null;
+    listedPaths.add(entry.path);
+
+    const absPath = join(baseDir, entry.path);
+    let fileStat;
+    try {
+      fileStat = lstatSync(absPath);
+    } catch {
+      return null;
+    }
+    if (!fileStat.isFile() || fileStat.isSymbolicLink()) return null;
+    if (fileStat.size !== entry.size) return null;
+    if (digestFile(absPath) !== entry.sha256) return null;
+  }
+
+  if (!listedPaths.has(expectedLibraryRel) || !listedPaths.has('legal/LICENSE')) {
+    return null;
+  }
+
+  const actualFiles = collectPhysicalRelativeFiles(baseDir);
+  if (actualFiles === null) return null;
+  const expectedFiles = [ORT_BASE_MANIFEST_FILENAME, ...listedPaths].sort();
+  if (
+    actualFiles.length !== expectedFiles.length ||
+    actualFiles.some((file, index) => file !== expectedFiles[index])
+  ) {
+    return null;
+  }
+
+  return manifest;
+}
+
+export function writeMacOrtBaseCache({
+  baseDir,
+  target: targetTriple,
+  ortBaseFingerprint,
+  ortEntry,
+  librarySourcePath,
+  licensePath,
+  thirdPartyNoticesPath = null,
+}) {
+  const parentDir = dirname(baseDir);
+  mkdirSync(parentDir, { recursive: true });
+  const stageDir = mkdtempSync(join(parentDir, '.ort-base-staging-'));
+  try {
+    const nativeDir = join(stageDir, 'native');
+    const legalDir = join(stageDir, 'legal');
+    mkdirSync(nativeDir, { recursive: true });
+    mkdirSync(legalDir, { recursive: true });
+
+    const libraryFilename = basename(librarySourcePath);
+    const stagedLib = join(nativeDir, libraryFilename);
+    copyFileSync(librarySourcePath, stagedLib);
+
+    const stagedLicense = join(legalDir, 'LICENSE');
+    copyFileSync(licensePath, stagedLicense);
+
+    const fileEntries = [
+      {
+        path: `native/${libraryFilename}`,
+        size: statSync(stagedLib).size,
+        sha256: digestFile(stagedLib),
+      },
+      {
+        path: 'legal/LICENSE',
+        size: statSync(stagedLicense).size,
+        sha256: digestFile(stagedLicense),
+      },
+    ];
+
+    if (thirdPartyNoticesPath && existsSync(thirdPartyNoticesPath)) {
+      const stagedThirdParty = join(legalDir, 'ThirdPartyNotices.txt');
+      copyFileSync(thirdPartyNoticesPath, stagedThirdParty);
+      fileEntries.push({
+        path: 'legal/ThirdPartyNotices.txt',
+        size: statSync(stagedThirdParty).size,
+        sha256: digestFile(stagedThirdParty),
+      });
+    }
+
+    const manifest = {
+      schemaVersion: 1,
+      target: targetTriple,
+      ortBaseFingerprint,
+      commit: ortEntry.sourceBuild.commit,
+      deploymentTarget: ortEntry.sourceBuild.deploymentTarget ?? '',
+      signed: false,
+      libraryFilename,
+      files: fileEntries,
+    };
+    writeFileSync(
+      join(stageDir, ORT_BASE_MANIFEST_FILENAME),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+      { mode: 0o600 },
+    );
+
+    const expected = {
+      target: targetTriple,
+      ortBaseFingerprint,
+      commit: ortEntry.sourceBuild.commit,
+      deploymentTarget: ortEntry.sourceBuild.deploymentTarget ?? '',
+      libraryPattern: ortEntry.libraryPattern,
+    };
+    if (!validateMacOrtBaseCache(stageDir, expected)) {
+      throw new Error(
+        `Newly written macOS ORT base cache failed verification: ${stageDir}`,
+      );
+    }
+
+    if (existsSync(baseDir)) {
+      rmSync(baseDir, { recursive: true, force: true });
+    }
+    renameSync(stageDir, baseDir);
+    return manifest;
+  } catch (error) {
+    rmSync(stageDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function resolveMacOrtSourceArtifacts({
+  cacheRoot: rootCacheDir = cacheRoot,
+  target: targetTriple,
+  ortEntry,
+  ortBaseFingerprint,
+  force: forceRebuild = false,
+  buildFromSource,
+  findLibrary = findLockedLibrary,
+  findLegalFiles = (legalRoot) => ({
+    licensePath: filesUnder(legalRoot).find(
+      (path) => basename(path).toLowerCase() === 'license',
+    ),
+    thirdPartyNoticesPath:
+      filesUnder(legalRoot).find(
+        (path) => basename(path).toLowerCase() === 'thirdpartynotices.txt',
+      ) ?? null,
+  }),
+}) {
+  const baseDir = join(rootCacheDir, 'ort-base', ortBaseFingerprint);
+  const expected = {
+    target: targetTriple,
+    ortBaseFingerprint,
+    commit: ortEntry.sourceBuild.commit,
+    deploymentTarget: ortEntry.sourceBuild.deploymentTarget ?? '',
+    libraryPattern: ortEntry.libraryPattern,
+  };
+
+  if (!forceRebuild && existsSync(baseDir)) {
+    const valid = validateMacOrtBaseCache(baseDir, expected);
+    if (valid) {
+      console.log(
+        `  [ort-base ${targetTriple}] HIT: verified unsigned ORT base layer (${ortBaseFingerprint.slice(0, 12)}, ${valid.files.length} files SHA-256 matched)`,
+      );
+      return {
+        artifactRoot: join(baseDir, 'native'),
+        legalRoot: join(baseDir, 'legal'),
+        fromBaseCache: true,
+        baseDir,
+      };
+    }
+    console.warn(
+      `  [ort-base ${targetTriple}] INVALID/TAMPERED: base cache failed SHA-256 manifest verification (${ortBaseFingerprint.slice(0, 12)}); discarding and rebuilding from locked source`,
+    );
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+
+  const built = buildFromSource();
+  const librarySourcePath = findLibrary(
+    built.artifactRoot,
+    ortEntry.libraryPattern,
+  );
+  const { licensePath, thirdPartyNoticesPath } = findLegalFiles(built.legalRoot);
+  if (!licensePath) {
+    throw new Error('ONNXRUNTIME source build omitted LICENSE');
+  }
+  writeMacOrtBaseCache({
+    baseDir,
+    target: targetTriple,
+    ortBaseFingerprint,
+    ortEntry,
+    librarySourcePath,
+    licensePath,
+    thirdPartyNoticesPath,
+  });
+  console.log(
+    `  [ort-base ${targetTriple}] STORED: saved verified unsigned ORT base layer (${ortBaseFingerprint.slice(0, 12)})`,
+  );
+  return {
+    artifactRoot: join(baseDir, 'native'),
+    legalRoot: join(baseDir, 'legal'),
+    fromBaseCache: false,
+    baseDir,
+  };
 }
 
 async function download(entry, cacheName) {
@@ -155,13 +520,7 @@ function directoriesUnder(root) {
 }
 
 function findLockedLibrary(root, pattern) {
-  const normalized = pattern.replaceAll('\\', '/');
-  const regex = new RegExp(
-    `^${normalized
-      .split('*')
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('.*')}$`,
-  );
+  const regex = globPatternToRegex(pattern);
   const matches = filesUnder(root).filter((path) => {
     const rel = relative(root, path).replaceAll('\\', '/');
     return (
@@ -352,13 +711,66 @@ function prepareMacOrtSourceBuild(entry) {
 const appleSigningIdentity = process.env.APPLE_SIGNING_IDENTITY?.trim();
 const windowsSignTool = process.env.WINDOWS_SIGNTOOL_PATH?.trim();
 const windowsCertificateSha1 = process.env.WINDOWS_CERTIFICATE_SHA1?.trim();
-const rustcIdentity = execFileSync('rustc', ['-Vv'], {
-  encoding: 'utf8',
-}).trim();
+let cachedRustcIdentity = null;
+function getRustcIdentity() {
+  if (cachedRustcIdentity === null) {
+    cachedRustcIdentity = execFileSync('rustc', ['-Vv'], {
+      encoding: 'utf8',
+    }).trim();
+  }
+  return cachedRustcIdentity;
+}
 let signingIdentity;
 let buildFingerprint;
 let expectedBundle;
 let preparedRoot;
+let macOrtBaseFingerprint = null;
+
+export function computePreparedBundleFingerprint({
+  projectRoot: root = projectRoot,
+  appVersion: version = appVersion,
+  target: targetTriple,
+  pipelineVersion = lock.pipelineVersion,
+  targetLock: targetLockValue,
+  sharedLock = lock.shared,
+  rustcIdentity: rustcId,
+  signingIdentity: signingId,
+  windowsSignTool: winSignTool = windowsSignTool || '',
+  windowsTimestampUrl = process.env.WINDOWS_TIMESTAMP_URL?.trim() || '',
+  inputs = [
+    preparePath,
+    helperPath,
+    downloadHelperPath,
+    join(root, 'rust-toolchain.toml'),
+    join(workerRoot, 'Cargo.toml'),
+    join(workerRoot, 'Cargo.lock'),
+    join(workerRoot, 'DOCUMENT_PROCESSING_NOTICES.md'),
+    join(workerRoot, 'src'),
+    join(root, 'src-tauri', 'vendor', 'anydoc', 'Cargo.toml'),
+    join(root, 'src-tauri', 'vendor', 'anydoc', 'LICENSE'),
+    join(root, 'src-tauri', 'vendor', 'anydoc', 'src'),
+    join(root, 'src-tauri', 'vendor', 'office-crypto', 'Cargo.toml'),
+    join(root, 'src-tauri', 'vendor', 'office-crypto', 'LICENSE'),
+    join(root, 'src-tauri', 'vendor', 'office-crypto', 'src'),
+  ],
+}) {
+  return computeBuildFingerprint({
+    projectRoot: root,
+    metadata: {
+      prepareSchemaVersion: 3,
+      appVersion: version,
+      target: targetTriple,
+      pipelineVersion,
+      targetLock: targetLockValue,
+      sharedLock,
+      rustcIdentity: rustcId,
+      signingIdentity: signingId,
+      windowsSignTool: winSignTool,
+      windowsTimestampUrl,
+    },
+    inputs,
+  });
+}
 
 function configurePreparation(options) {
   target = options.target;
@@ -383,37 +795,20 @@ function configurePreparation(options) {
       : targetLock.platform === 'windows'
         ? windowsCertificateSha1?.toLowerCase() || 'development-build'
         : 'AgenTeam-resource-manifest-v1';
-  buildFingerprint = computeBuildFingerprint({
-    projectRoot,
-    metadata: {
-      prepareSchemaVersion: 3,
-      appVersion,
-      target,
-      pipelineVersion: lock.pipelineVersion,
-      targetLock,
-      sharedLock: lock.shared,
-      rustcIdentity,
-      signingIdentity,
-      windowsSignTool: windowsSignTool || '',
-      windowsTimestampUrl: process.env.WINDOWS_TIMESTAMP_URL?.trim() || '',
-    },
-    inputs: [
-      preparePath,
-      helperPath,
-      downloadHelperPath,
-      join(projectRoot, 'rust-toolchain.toml'),
-      join(workerRoot, 'Cargo.toml'),
-      join(workerRoot, 'Cargo.lock'),
-      join(workerRoot, 'DOCUMENT_PROCESSING_NOTICES.md'),
-      join(workerRoot, 'src'),
-      join(projectRoot, 'src-tauri', 'vendor', 'anydoc', 'Cargo.toml'),
-      join(projectRoot, 'src-tauri', 'vendor', 'anydoc', 'LICENSE'),
-      join(projectRoot, 'src-tauri', 'vendor', 'anydoc', 'src'),
-      join(projectRoot, 'src-tauri', 'vendor', 'office-crypto', 'Cargo.toml'),
-      join(projectRoot, 'src-tauri', 'vendor', 'office-crypto', 'LICENSE'),
-      join(projectRoot, 'src-tauri', 'vendor', 'office-crypto', 'src'),
-    ],
+  buildFingerprint = computePreparedBundleFingerprint({
+    target,
+    targetLock,
+    rustcIdentity: getRustcIdentity(),
+    signingIdentity,
   });
+  macOrtBaseFingerprint = targetLock.onnxRuntime.sourceBuild
+    ? computeMacOrtBaseFingerprint({
+        projectRoot,
+        target,
+        ortEntry: targetLock.onnxRuntime,
+        toolchain: probeMacOrtToolchain(),
+      })
+    : null;
   expectedBundle = {
     target,
     pipelineVersion: lock.pipelineVersion,
@@ -512,7 +907,25 @@ function publishPreparedBundle(source) {
 }
 
 export async function prepareDocumentProcessing(options) {
+  mkdirSync(cacheRoot, { recursive: true });
   configurePreparation(options);
+  const hasValidMacOrtBase = () =>
+    Boolean(
+      !force &&
+        macOrtBaseFingerprint &&
+        targetLock.onnxRuntime.sourceBuild &&
+        validateMacOrtBaseCache(
+          join(cacheRoot, 'ort-base', macOrtBaseFingerprint),
+          {
+            target,
+            ortBaseFingerprint: macOrtBaseFingerprint,
+            commit: targetLock.onnxRuntime.sourceBuild.commit,
+            deploymentTarget:
+              targetLock.onnxRuntime.sourceBuild.deploymentTarget ?? '',
+            libraryPattern: targetLock.onnxRuntime.libraryPattern,
+          },
+        ),
+    );
   if (checkPrerequisites) {
     const cached = readyResult();
     if (cached) {
@@ -520,6 +933,12 @@ export async function prepareDocumentProcessing(options) {
         `Document-processing build prerequisites not needed for ${target} (prepared cache hit)`,
       );
       return cached;
+    }
+    if (hasValidMacOrtBase()) {
+      console.log(
+        `Document-processing source build prerequisites not needed for ${target} (verified unsigned ORT base layer hit)`,
+      );
+      return Object.freeze({ target, needsBuild: true, runtime: null });
     }
     assertSourceBuildPrerequisites();
     return Object.freeze({ target, needsBuild: true, runtime: null });
@@ -541,10 +960,13 @@ export async function prepareDocumentProcessing(options) {
 
   console.log(`[resource:document ${target}] MISS: target/version/source/signing fingerprint unavailable or invalid; preparing resources`);
 
-  // This is deliberately after prepared-cache validation but before any
-  // download/source mutation: a warm cache remains fully reusable without
-  // local source-build tools, while a cold build fails before large fetches.
-  assertSourceBuildPrerequisites();
+  // This is deliberately after prepared-cache and ORT-base-cache validation
+  // but before any download/source mutation: a warm cache remains fully
+  // reusable without local source-build tools, while a cold build fails
+  // before large fetches.
+  if (!hasValidMacOrtBase()) {
+    assertSourceBuildPrerequisites();
+  }
 
   if (existsSync(preparedRoot))
     rmSync(preparedRoot, { recursive: true, force: true });
@@ -562,7 +984,14 @@ export async function prepareDocumentProcessing(options) {
     let ortExtract;
     let ortLegalRoot;
     if (targetLock.onnxRuntime.sourceBuild) {
-      const prepared = prepareMacOrtSourceBuild(targetLock.onnxRuntime);
+      const prepared = resolveMacOrtSourceArtifacts({
+        cacheRoot,
+        target,
+        ortEntry: targetLock.onnxRuntime,
+        ortBaseFingerprint: macOrtBaseFingerprint,
+        force,
+        buildFromSource: () => prepareMacOrtSourceBuild(targetLock.onnxRuntime),
+      });
       ortExtract = prepared.artifactRoot;
       ortLegalRoot = prepared.legalRoot;
     } else {

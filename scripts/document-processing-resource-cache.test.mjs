@@ -8,7 +8,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -23,6 +24,13 @@ import {
   validatePreparedBundle,
   withResourcePrepareLock,
 } from "./document-processing-resource-cache.mjs";
+import {
+  ORT_BASE_MANIFEST_FILENAME,
+  computeMacOrtBaseFingerprint,
+  computePreparedBundleFingerprint,
+  resolveMacOrtSourceArtifacts,
+  validateMacOrtBaseCache,
+} from "./prepare-document-processing.mjs";
 
 function scratch() {
   const root = mkdtempSync(join(tmpdir(), "agenteam-document-cache-test-"));
@@ -375,4 +383,377 @@ test('Node plus curl share five attempts and curl has enough time for its remain
     assert.equal(calls, 1);
     assert.equal(nodeCalls, 1);
   } finally { stub.mock.restore(); syncBuiltinESMExports(); }
+});
+
+function createOrtFixtureSources(root, dylibPayload = "unsigned-ort-macho-v1") {
+  const artifactRoot = join(root, "ort-build-out");
+  const legalRoot = join(root, "ort-source-tree");
+  mkdirSync(artifactRoot, { recursive: true });
+  mkdirSync(legalRoot, { recursive: true });
+  writeFileSync(join(artifactRoot, "libonnxruntime.1.28.0.dylib"), dylibPayload);
+  writeFileSync(join(legalRoot, "LICENSE"), "MIT License - ONNX Runtime\n");
+  writeFileSync(join(legalRoot, "ThirdPartyNotices.txt"), "Third Party Notices\n");
+  return { artifactRoot, legalRoot };
+}
+
+test("macOS ORT base layer reuses verified unsigned dylib across appVersion bumps while final bundle fingerprint tracks appVersion and signingIdentity", () => {
+  const root = scratch();
+  const recipeFile = join(root, "recipe.mjs");
+  writeFileSync(recipeFile, "export const recipe = 1;\n");
+  const cacheRoot = join(root, "cache");
+  const ortEntry = {
+    version: "1.28.0",
+    license: "MIT",
+    upstreamRevision: "v1.28.0",
+    libraryPattern: "libonnxruntime*.dylib",
+    sourceBuild: {
+      repository: "https://github.com/microsoft/onnxruntime.git",
+      commit: "1111111111111111111111111111111111111111",
+      deploymentTarget: "13.0",
+    },
+  };
+  const toolchain = {
+    xcodeVersion: "Xcode 26.0\nBuild version 26A100",
+    macosSdkVersion: "26.0",
+    cmakeVersion: "cmake version 3.31.6",
+    clangVersion: "Apple clang version 17.0.0",
+  };
+
+  const baseFp1 = computeMacOrtBaseFingerprint({
+    projectRoot: root,
+    target: "aarch64-apple-darwin",
+    ortEntry,
+    toolchain,
+    inputs: [recipeFile],
+  });
+  const baseFp2 = computeMacOrtBaseFingerprint({
+    projectRoot: root,
+    target: "aarch64-apple-darwin",
+    ortEntry,
+    toolchain,
+    inputs: [recipeFile],
+  });
+  assert.equal(baseFp1, baseFp2);
+
+  // Final prepared bundle fingerprint MUST still change on appVersion or signingIdentity change
+  const bundleBaseArgs = {
+    projectRoot: root,
+    target: "aarch64-apple-darwin",
+    pipelineVersion: 1,
+    targetLock: { platform: "macos", architecture: "arm64", onnxRuntime: ortEntry },
+    sharedLock: {},
+    rustcIdentity: "rustc 1.92.0",
+    inputs: [recipeFile],
+  };
+  const bundleV1Unsigned = computePreparedBundleFingerprint({
+    ...bundleBaseArgs,
+    appVersion: "0.8.16",
+    signingIdentity: "development-build",
+  });
+  const bundleV2Unsigned = computePreparedBundleFingerprint({
+    ...bundleBaseArgs,
+    appVersion: "0.8.17",
+    signingIdentity: "development-build",
+  });
+  const bundleV2Signed = computePreparedBundleFingerprint({
+    ...bundleBaseArgs,
+    appVersion: "0.8.17",
+    signingIdentity: "Developer ID Application: AgenTeam (TEAM123456)",
+  });
+  assert.notEqual(bundleV1Unsigned, bundleV2Unsigned);
+  assert.notEqual(bundleV2Unsigned, bundleV2Signed);
+
+  let buildCount = 0;
+  const first = resolveMacOrtSourceArtifacts({
+    cacheRoot,
+    target: "aarch64-apple-darwin",
+    ortEntry,
+    ortBaseFingerprint: baseFp1,
+    force: false,
+    buildFromSource: () => {
+      buildCount += 1;
+      return createOrtFixtureSources(join(root, `build-${buildCount}`));
+    },
+  });
+  assert.equal(buildCount, 1);
+  assert.equal(first.fromBaseCache, false);
+
+  const manifest = JSON.parse(
+    readFileSync(join(first.baseDir, ORT_BASE_MANIFEST_FILENAME), "utf8"),
+  );
+  assert.equal(manifest.signed, false);
+  assert.equal(manifest.libraryFilename, "libonnxruntime.1.28.0.dylib");
+  assert.equal(manifest.files.length, 3);
+
+  // Simulated next release (appVersion bump): same ortBaseFingerprint hits cache without rebuilding
+  const second = resolveMacOrtSourceArtifacts({
+    cacheRoot,
+    target: "aarch64-apple-darwin",
+    ortEntry,
+    ortBaseFingerprint: baseFp2,
+    force: false,
+    buildFromSource: () => {
+      buildCount += 1;
+      throw new Error("should not rebuild on verified ORT base cache hit");
+    },
+  });
+  assert.equal(buildCount, 1);
+  assert.equal(second.fromBaseCache, true);
+  assert.equal(second.artifactRoot, first.artifactRoot);
+  assert.equal(second.legalRoot, first.legalRoot);
+});
+
+test("macOS ORT base layer invalidates on commit, deploymentTarget, toolchain, or recipe change", () => {
+  const root = scratch();
+  const recipeFile = join(root, "recipe.mjs");
+  writeFileSync(recipeFile, "export const recipe = 1;\n");
+  const ortEntry = {
+    version: "1.28.0",
+    license: "MIT",
+    upstreamRevision: "v1.28.0",
+    libraryPattern: "libonnxruntime*.dylib",
+    sourceBuild: {
+      repository: "https://github.com/microsoft/onnxruntime.git",
+      commit: "1111111111111111111111111111111111111111",
+      deploymentTarget: "13.0",
+    },
+  };
+  const toolchain = {
+    xcodeVersion: "Xcode 26.0",
+    macosSdkVersion: "26.0",
+    cmakeVersion: "3.31.6",
+    clangVersion: "17.0.0",
+  };
+  const base = computeMacOrtBaseFingerprint({
+    projectRoot: root,
+    target: "aarch64-apple-darwin",
+    ortEntry,
+    toolchain,
+    inputs: [recipeFile],
+  });
+
+  const diffCommit = computeMacOrtBaseFingerprint({
+    projectRoot: root,
+    target: "aarch64-apple-darwin",
+    ortEntry: {
+      ...ortEntry,
+      sourceBuild: { ...ortEntry.sourceBuild, commit: "2222222222222222222222222222222222222222" },
+    },
+    toolchain,
+    inputs: [recipeFile],
+  });
+  const diffDeploy = computeMacOrtBaseFingerprint({
+    projectRoot: root,
+    target: "aarch64-apple-darwin",
+    ortEntry: {
+      ...ortEntry,
+      sourceBuild: { ...ortEntry.sourceBuild, deploymentTarget: "14.0" },
+    },
+    toolchain,
+    inputs: [recipeFile],
+  });
+  const diffSdk = computeMacOrtBaseFingerprint({
+    projectRoot: root,
+    target: "aarch64-apple-darwin",
+    ortEntry,
+    toolchain: { ...toolchain, macosSdkVersion: "26.1" },
+    inputs: [recipeFile],
+  });
+  const diffArch = computeMacOrtBaseFingerprint({
+    projectRoot: root,
+    target: "x86_64-apple-darwin",
+    ortEntry,
+    toolchain,
+    inputs: [recipeFile],
+  });
+  assert.notEqual(diffCommit, base);
+  assert.notEqual(diffDeploy, base);
+  assert.notEqual(diffSdk, base);
+  assert.notEqual(diffArch, base);
+
+  writeFileSync(recipeFile, "export const recipe = 2;\n");
+  const diffRecipe = computeMacOrtBaseFingerprint({
+    projectRoot: root,
+    target: "aarch64-apple-darwin",
+    ortEntry,
+    toolchain,
+    inputs: [recipeFile],
+  });
+  assert.notEqual(diffRecipe, base);
+});
+
+test("macOS ORT base layer rejects 1-byte dylib tamper, missing license, or extra file and falls back to clean rebuild", () => {
+  const root = scratch();
+  const recipeFile = join(root, "recipe.mjs");
+  writeFileSync(recipeFile, "export const recipe = 1;\n");
+  const cacheRoot = join(root, "cache");
+  const ortEntry = {
+    version: "1.28.0",
+    license: "MIT",
+    upstreamRevision: "v1.28.0",
+    libraryPattern: "libonnxruntime*.dylib",
+    sourceBuild: {
+      repository: "https://github.com/microsoft/onnxruntime.git",
+      commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      deploymentTarget: "13.0",
+    },
+  };
+  const toolchain = {
+    xcodeVersion: "Xcode 26.0",
+    macosSdkVersion: "26.0",
+    cmakeVersion: "3.31.6",
+    clangVersion: "17.0.0",
+  };
+  const fp = computeMacOrtBaseFingerprint({
+    projectRoot: root,
+    target: "aarch64-apple-darwin",
+    ortEntry,
+    toolchain,
+    inputs: [recipeFile],
+  });
+  const expected = {
+    target: "aarch64-apple-darwin",
+    ortBaseFingerprint: fp,
+    commit: ortEntry.sourceBuild.commit,
+    deploymentTarget: ortEntry.sourceBuild.deploymentTarget,
+    libraryPattern: ortEntry.libraryPattern,
+  };
+
+  let buildCount = 0;
+  const first = resolveMacOrtSourceArtifacts({
+    cacheRoot,
+    target: "aarch64-apple-darwin",
+    ortEntry,
+    ortBaseFingerprint: fp,
+    force: false,
+    buildFromSource: () => {
+      buildCount += 1;
+      return createOrtFixtureSources(join(root, `build-${buildCount}`), "ABCDEFGH12345678");
+    },
+  });
+  assert.equal(buildCount, 1);
+
+  // Flip exactly 1 byte while keeping exact file size identical
+  const cachedDylib = join(first.baseDir, "native", "libonnxruntime.1.28.0.dylib");
+  const tampered = Buffer.from(readFileSync(cachedDylib));
+  tampered[0] ^= 0x01;
+  writeFileSync(cachedDylib, tampered);
+  assert.equal(validateMacOrtBaseCache(first.baseDir, expected), null);
+
+  // Resolver must reject tampered cache and cleanly rebuild
+  const rebuilt = resolveMacOrtSourceArtifacts({
+    cacheRoot,
+    target: "aarch64-apple-darwin",
+    ortEntry,
+    ortBaseFingerprint: fp,
+    force: false,
+    buildFromSource: () => {
+      buildCount += 1;
+      return createOrtFixtureSources(join(root, `build-${buildCount}`), "ABCDEFGH12345678");
+    },
+  });
+  assert.equal(buildCount, 2);
+  assert.equal(rebuilt.fromBaseCache, false);
+  assert.ok(validateMacOrtBaseCache(rebuilt.baseDir, expected));
+
+  // Unexpected extra file must fail validation
+  writeFileSync(join(rebuilt.baseDir, "native", "injected.dylib"), "evil");
+  assert.equal(validateMacOrtBaseCache(rebuilt.baseDir, expected), null);
+  rmSync(join(rebuilt.baseDir, "native", "injected.dylib"));
+  assert.ok(validateMacOrtBaseCache(rebuilt.baseDir, expected));
+
+  // Missing LICENSE must fail validation
+  rmSync(join(rebuilt.baseDir, "legal", "LICENSE"));
+  assert.equal(validateMacOrtBaseCache(rebuilt.baseDir, expected), null);
+});
+
+test("build_windows.ps1 SkipNpmCi guard verifies lockfile consistency and preserves default npm ci", () => {
+  const repoRoot = resolve(import.meta.dirname, "..");
+  const script = readFileSync(join(repoRoot, "build_windows.ps1"), "utf8");
+  assert.match(script, /\[switch\]\$SkipNpmCi/);
+  assert.match(script, /\$env:AGENTEAM_SKIP_NPM_CI -eq '1'/);
+  assert.match(script, /& npm ci --no-audit --no-fund/);
+
+  const match = script.match(/\$lockVerifyScript = @'\r?\n([\s\S]*?)\r?\n'@/);
+  assert.ok(match, "build_windows.ps1 must embed lockfile verification script for SkipNpmCi");
+  const verifyScript = match[1];
+
+  const dir = scratch();
+  const rootLock = join(dir, "package-lock.json");
+  const installedLock = join(dir, ".package-lock.json");
+
+  const validRoot = {
+    name: "agenteam",
+    version: "0.8.16",
+    lockfileVersion: 3,
+    packages: {
+      "": { name: "agenteam", version: "0.8.16" },
+      "node_modules/esbuild": { version: "0.27.7", integrity: "sha512-aaa" },
+      "node_modules/@esbuild/darwin-arm64": { version: "0.27.7", optional: true, integrity: "sha512-mac" },
+    },
+  };
+  const validInstalled = {
+    name: "agenteam",
+    version: "0.8.16",
+    lockfileVersion: 3,
+    packages: {
+      "node_modules/esbuild": { version: "0.27.7", integrity: "sha512-aaa" },
+    },
+  };
+  writeFileSync(rootLock, JSON.stringify(validRoot));
+  writeFileSync(installedLock, JSON.stringify(validInstalled));
+  execFileSync(process.execPath, ["-e", verifyScript, rootLock, installedLock], { stdio: "pipe" });
+
+  // Version mismatch must fail
+  writeFileSync(
+    installedLock,
+    JSON.stringify({
+      ...validInstalled,
+      packages: { "node_modules/esbuild": { version: "0.25.0", integrity: "sha512-aaa" } },
+    }),
+  );
+  assert.throws(() =>
+    execFileSync(process.execPath, ["-e", verifyScript, rootLock, installedLock], { stdio: "pipe" }),
+  );
+
+  // Missing required package must fail
+  writeFileSync(installedLock, JSON.stringify({ ...validInstalled, packages: {} }));
+  assert.throws(() =>
+    execFileSync(process.execPath, ["-e", verifyScript, rootLock, installedLock], { stdio: "pipe" }),
+  );
+
+  // Unexpected extra package must fail
+  writeFileSync(
+    installedLock,
+    JSON.stringify({
+      ...validInstalled,
+      packages: {
+        ...validInstalled.packages,
+        "node_modules/rogue": { version: "1.0.0", integrity: "sha512-bad" },
+      },
+    }),
+  );
+  assert.throws(() =>
+    execFileSync(process.execPath, ["-e", verifyScript, rootLock, installedLock], { stdio: "pipe" }),
+  );
+});
+
+test("build_macos.sh runs prepare-cuse-bundle.mjs --locked before prepare-native-inference.mjs and tauri build", () => {
+  const repoRoot = resolve(import.meta.dirname, "..");
+  const script = readFileSync(join(repoRoot, "build_macos.sh"), "utf8");
+  const buildSectionStart = script.indexOf('[7/7]');
+  assert.notEqual(buildSectionStart, -1);
+  const targetLoopStart = script.indexOf('for TARGET in "${BUILD_TARGETS[@]}"; do', buildSectionStart);
+  assert.notEqual(targetLoopStart, -1);
+  const loopBody = script.slice(targetLoopStart);
+  const cuseIndex = loopBody.indexOf('prepare-cuse-bundle.mjs" "$TARGET" --locked');
+  const nativeInfIndex = loopBody.indexOf('prepare-native-inference.mjs" "$TARGET"');
+  const tauriBuildIndex = loopBody.indexOf('tauri:build:prepared');
+  assert.ok(cuseIndex !== -1, "build_macos.sh must invoke prepare-cuse-bundle.mjs --locked");
+  assert.ok(nativeInfIndex !== -1, "build_macos.sh must invoke prepare-native-inference.mjs");
+  assert.ok(tauriBuildIndex !== -1, "build_macos.sh must invoke tauri:build:prepared");
+  assert.ok(
+    cuseIndex < nativeInfIndex && nativeInfIndex < tauriBuildIndex,
+    `expected Cuse check (${cuseIndex}) before native inference (${nativeInfIndex}) and tauri build (${tauriBuildIndex})`,
+  );
 });

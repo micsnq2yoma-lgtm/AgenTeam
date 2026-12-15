@@ -6,7 +6,8 @@
 param(
     [switch]$SkipTypeCheck,
     [switch]$SkipPortable,
-    [switch]$Candidate
+    [switch]$Candidate,
+    [switch]$SkipNpmCi
 )
 
 $ErrorActionPreference = "Stop"
@@ -220,18 +221,90 @@ try {
     # package.json/package-lock.json are the dependency authority; node_modules
     # is derived state and may be stale after switching branches. Keep the
     # release build self-contained by letting npm reconcile it before any Node
-    # consumer runs. A current tree is a fast no-op.
-    Write-Host "  对齐 Node.js 项目依赖..." -ForegroundColor Cyan
-    if ($Candidate) {
-        & npm ci --no-audit --no-fund
+    # consumer runs unless the caller explicitly already ran a locked `npm ci`
+    # and opts in via `-SkipNpmCi` or `AGENTEAM_SKIP_NPM_CI=1`.
+    $effectiveSkipNpmCi = $SkipNpmCi -or ($env:AGENTEAM_SKIP_NPM_CI -eq '1')
+    if ($effectiveSkipNpmCi) {
+        Write-Host "  跳过重复 npm ci（校验已安装的锁定依赖一致性）..." -ForegroundColor Cyan
+        $nodeModulesDir = Join-Path $ProjectDir "node_modules"
+        $rootLockPath = Join-Path $ProjectDir "package-lock.json"
+        $installedLockPath = Join-Path $nodeModulesDir ".package-lock.json"
+        if (-not (Test-Path $nodeModulesDir -PathType Container)) {
+            throw "SkipNpmCi 请求被拒绝: node_modules 目录不存在，请先执行 npm ci"
+        }
+        if (-not (Test-Path $rootLockPath -PathType Leaf)) {
+            throw "SkipNpmCi 请求被拒绝: package-lock.json 不存在"
+        }
+        if (-not (Test-Path $installedLockPath -PathType Leaf)) {
+            throw "SkipNpmCi 请求被拒绝: node_modules/.package-lock.json 不存在，无法确认依赖已与锁文件同步"
+        }
+        $lockVerifyScript = @'
+const fs = require('node:fs');
+const [rootPath, installedPath] = process.argv.slice(1);
+const root = JSON.parse(fs.readFileSync(rootPath, 'utf8'));
+const installed = JSON.parse(fs.readFileSync(installedPath, 'utf8'));
+if (root.lockfileVersion !== installed.lockfileVersion) {
+  console.error(`lockfileVersion mismatch: package-lock=${root.lockfileVersion}, node_modules=${installed.lockfileVersion}`);
+  process.exit(1);
+}
+if (root.name !== installed.name || root.version !== installed.version) {
+  console.error(`package identity mismatch: package-lock=${root.name}@${root.version}, node_modules=${installed.name}@${installed.version}`);
+  process.exit(1);
+}
+const rootPkgs = root.packages || {};
+const installedPkgs = installed.packages || {};
+for (const [pkgPath, entry] of Object.entries(rootPkgs)) {
+  if (pkgPath === '' || entry.optional) continue;
+  const installedEntry = installedPkgs[pkgPath];
+  if (!installedEntry) {
+    console.error(`missing required package in node_modules/.package-lock.json: ${pkgPath}`);
+    process.exit(1);
+  }
+  if (installedEntry.version !== entry.version) {
+    console.error(`version mismatch for ${pkgPath}: expected ${entry.version}, found ${installedEntry.version}`);
+    process.exit(1);
+  }
+  if (entry.integrity && installedEntry.integrity && installedEntry.integrity !== entry.integrity) {
+    console.error(`integrity mismatch for ${pkgPath}`);
+    process.exit(1);
+  }
+}
+for (const [pkgPath, installedEntry] of Object.entries(installedPkgs)) {
+  if (pkgPath === '') continue;
+  const rootEntry = rootPkgs[pkgPath];
+  if (!rootEntry) {
+    console.error(`unexpected extra package in node_modules/.package-lock.json: ${pkgPath}`);
+    process.exit(1);
+  }
+  if (installedEntry.version !== rootEntry.version) {
+    console.error(`version mismatch for ${pkgPath}: expected ${rootEntry.version}, found ${installedEntry.version}`);
+    process.exit(1);
+  }
+  if (rootEntry.integrity && installedEntry.integrity && installedEntry.integrity !== rootEntry.integrity) {
+    console.error(`integrity mismatch for ${pkgPath}`);
+    process.exit(1);
+  }
+}
+'@
+        & node -e $lockVerifyScript $rootLockPath $installedLockPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "SkipNpmCi 请求被拒绝: node_modules/.package-lock.json 与 package-lock.json 不一致，请先重新执行 npm ci"
+        }
+        Write-Host "  OK - 已验证现有 node_modules 与 package-lock.json 一致（跳过重复 npm ci）" -ForegroundColor Green
+        Write-Host ""
     } else {
-        & npm install --no-audit --no-fund
+        Write-Host "  对齐 Node.js 项目依赖..." -ForegroundColor Cyan
+        if ($Candidate) {
+            & npm ci --no-audit --no-fund
+        } else {
+            & npm install --no-audit --no-fund
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Node.js 项目依赖安装失败"
+        }
+        Write-Host "  OK - Node.js 项目依赖已就绪" -ForegroundColor Green
+        Write-Host ""
     }
-    if ($LASTEXITCODE -ne 0) {
-        throw "Node.js 项目依赖安装失败"
-    }
-    Write-Host "  OK - Node.js 项目依赖已就绪" -ForegroundColor Green
-    Write-Host ""
 
     # ========================================
     # 验证 CSP 配置（不再覆盖）
