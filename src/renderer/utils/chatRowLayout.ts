@@ -1,3 +1,4 @@
+import { silentReplyDisplay } from './chatTimelineRows';
 import type { ContentBlock, Message as MessageType, ToolUseSimple } from '@/types/chat';
 
 export type RowGrowthClass = 'fixed-ish' | 'can-grow';
@@ -182,6 +183,19 @@ function computeMessageRowHeight(message: MessageType, viewportHeight: number): 
     };
   }
 
+  if (silentReplyDisplay(message) === 'retained') {
+    const artifacts = typeof message.content === 'string' ? 0 : message.content.reduce(
+      (height, block) => height + estimateToolAttachmentHeight(block.tool, 'artifact'), 0);
+    return {
+      messageId: message.id,
+      estimatedHeight: Math.min(MAX_ROW_HEIGHT, 48 + attachmentHeight + artifacts),
+      growthClass: 'can-grow',
+      containsHeavyMarkdown: false,
+      containsLongCodeBlock: false,
+      fingerprint: buildMessageLayoutFingerprint(message, safeViewportHeight),
+    };
+  }
+
   if (typeof message.content === 'string') {
     const markdown = estimateMarkdownHeight(message.content);
     return {
@@ -240,7 +254,7 @@ function blockFingerprint(block: ContentBlock): string {
 
 function computeMessageLayoutFingerprint(message: MessageType, viewportHeight: number): string {
   const viewportBucket = bucket(userCollapseThreshold(viewportHeight), 80);
-  const attachmentPart = `${message.attachments?.length ?? 0}:${message.attachments?.filter(a => a.isImage || a.mimeType.startsWith('image/')).length ?? 0}`;
+  const attachmentPart = `${silentReplyDisplay(message) ? 'silent:' : ''}${message.attachments?.length ?? 0}:${message.attachments?.filter(a => a.isImage || a.mimeType.startsWith('image/')).length ?? 0}`;
   if (typeof message.content === 'string') {
     return `${message.id}|${message.role}|${viewportBucket}|${attachmentPart}|${textFingerprint(message.content)}|${message.streamingTextActive ? 1 : 0}`;
   }

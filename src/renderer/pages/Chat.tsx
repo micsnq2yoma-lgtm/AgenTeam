@@ -4544,6 +4544,7 @@ export default function Chat({
     historyMessages,
     streamingMessage: streamingStore ? null : streamingMessage,
     streamingMessageId: effectiveStreamingMessageId,
+    streamingStore,
     firstItemIndex,
     sessionId,
   });

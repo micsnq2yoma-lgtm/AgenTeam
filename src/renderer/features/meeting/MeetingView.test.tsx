@@ -736,18 +736,18 @@ describe('MeetingView', () => {
       />,
     );
 
-    // User footer: full YYYY-MM-DD HH:mm:ss timestamp + quote + copy.
+    // User footer: compact HH:mm timestamp (full YYYY-MM-DD HH:mm:ss in title) + quote + copy.
     const userFooter = screen.getByTestId('meeting-user-footer');
-    expect(within(userFooter).getByTestId('meeting-user-timestamp').textContent).toMatch(
-      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
-    );
+    const userTs = within(userFooter).getByTestId('meeting-user-timestamp');
+    expect(userTs.textContent).toMatch(/^\d{2}:\d{2}$/);
+    expect(userTs.getAttribute('title')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     expect(within(userFooter).getByTestId('meeting-quote-button')).toBeTruthy();
     const userCopyBtn = within(userFooter).getByTestId('meeting-copy-button');
 
-    // Reply header has full timestamp; reply footer has quote + copy without repeating timestamp.
-    expect(screen.getByTestId('meeting-reply-timestamp').textContent).toMatch(
-      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
-    );
+    // Reply header has compact HH:mm timestamp (full in title); reply footer has quote + copy without repeating timestamp.
+    const replyTs = screen.getByTestId('meeting-reply-timestamp');
+    expect(replyTs.textContent).toMatch(/^\d{2}:\d{2}$/);
+    expect(replyTs.getAttribute('title')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     const replyFooter = screen.getByTestId('meeting-reply-footer');
     expect(within(replyFooter).queryByTestId('meeting-reply-timestamp')).toBeNull();
 

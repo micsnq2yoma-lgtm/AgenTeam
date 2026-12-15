@@ -14,6 +14,7 @@ export interface AttachMeetingTabSidecarDeps {
 }
 
 export interface OpenAgentMeetingDeps extends AttachMeetingTabSidecarDeps {
+  signal?: AbortSignal;
   ensureMeeting: () => Promise<MeetingEnsureResponse>;
   openTab: (intent: MeetingOpenIntent) => OpenTabResult<MeetingTab>;
   /** Used when the meeting Session has no persisted title yet. */
@@ -53,6 +54,8 @@ export async function openAgentMeeting(
 ): Promise<OpenAgentMeetingOutcome> {
   try {
     const ensured = await deps.ensureMeeting();
+    // Returning to chat can supersede the asynchronous first open.
+    deps.signal?.throwIfAborted();
     const opened = deps.openTab({
       sessionId: ensured.sessionId,
       agentDir: ensured.workspacePath,

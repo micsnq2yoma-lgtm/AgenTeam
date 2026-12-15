@@ -37,50 +37,35 @@ export function projectOptimisticUserMessages(
   return [...rows, ...pending.filter(message => !adopted.has(message.metadata?.clientRequestId ?? ''))];
 }
 
-/**
- * True when an assistant message carries no user-facing substance (no tools,
- * no async questions, no attachments) and its combined visible text is solely
- * the explicit `<NO_REPLY>` / `NO_REPLY` silence sentinel (or, during active
- * streaming, a strict prefix of that sentinel).
- */
-export function isSilentAssistantSentinelMessage(
-  message: Message,
-  options?: { allowStreamingPrefix?: boolean },
-): boolean {
-  if (message.role !== 'assistant') return false;
-  if (message.attachments && message.attachments.length > 0) return false;
-
-  const matcher = options?.allowStreamingPrefix
-    ? isSilentAssistantReplyPrefix
-    : isSilentAssistantReplyText;
-
+/** Classify the whole reply before grouping blocks inserts markdown separators. */
+export function silentReplyDisplay(message: Message, streaming = false): 'hidden' | 'retained' | null {
+  if (message.role !== 'assistant') return null;
+  const match = streaming ? isSilentAssistantReplyPrefix : isSilentAssistantReplyText;
+  let retain = Boolean(message.attachments?.length);
+  let text = '';
   if (typeof message.content === 'string') {
-    return matcher(message.content);
-  }
-
-  let combinedText = '';
-  for (const block of message.content) {
-    if (
-      block.type === 'tool_use' ||
-      block.type === 'server_tool_use' ||
-      block.asyncQuestions
-    ) {
-      return false;
-    }
-    if (block.type === 'text' && block.text) {
-      combinedText += block.text;
+    text = message.content;
+  } else {
+    for (const block of message.content) {
+      if (block.type === 'text' && block.text) {
+        text += block.text;
+        // Later blocks cannot turn ordinary prose back into a sentinel.
+        if (text.trim() && !isSilentAssistantReplyPrefix(text)) return null;
+      }
+      if (block.type === 'tool_use' || block.type === 'server_tool_use' || block.asyncQuestions) retain = true;
     }
   }
-  return matcher(combinedText);
+  if (!match(text)) return null;
+  return retain ? 'retained' : 'hidden';
 }
 
 /**
  * Persisted background-task notifications and pure `<NO_REPLY>` assistant
  * sentinels are transport/session control, not visual chat rows.
  */
-export function isVisibleChatTimelineRow(message: Message): boolean {
+export function isVisibleChatTimelineRow(message: Message, streaming = false): boolean {
   if (parseBackgroundTaskNotificationMessage(message) !== null) return false;
-  if (isSilentAssistantSentinelMessage(message)) return false;
+  if (silentReplyDisplay(message, streaming) === 'hidden') return false;
   return true;
 }
 
@@ -91,7 +76,7 @@ export function projectVisibleChatTimelineRows(
   const messages = streamingMessage
     ? [...historyMessages, streamingMessage]
     : historyMessages;
-  return messages.filter(isVisibleChatTimelineRow);
+  return messages.filter(message => isVisibleChatTimelineRow(message, message === streamingMessage));
 }
 
 export function countVisibleChatTimelineRows(messages: readonly Message[]): number {

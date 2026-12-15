@@ -10,6 +10,8 @@ import {
   SuccessIcon,
   WarningIcon,
 } from '@/components/icons';
+import type { AttachmentPreviewItem } from '@/components/AttachmentPreviewList';
+import { MeetingImages } from './MeetingImages';
 import Markdown from '@/components/Markdown';
 import { copyPlainText } from '@/utils/clipboard';
 
@@ -21,9 +23,9 @@ import type {
   MeetingDispatchRecord,
   MeetingMessageMeta,
 } from '../../../shared/types/meeting';
-
-import type { AttachmentPreviewItem } from '@/components/AttachmentPreviewList';
-import { MeetingImages } from './MeetingImages';
+import emperorAvatar from './assets/emperor-1.png';
+import eunuchAvatar from './assets/eunuch-1.png';
+import ministerAvatar from './assets/minister-1.png';
 
 export interface MeetingTimelineMessage {
   attachments?: AttachmentPreviewItem[];
@@ -49,6 +51,14 @@ export interface MeetingThinkingSpeaker {
   teamName?: string;
 }
 
+export interface MeetingMentionSpeakerInfo {
+  speakerName: string;
+  teamName?: string;
+  employeeId?: string;
+  sourceSessionId?: string;
+  isEunuch?: boolean;
+}
+
 export interface MeetingMessageListProps {
   messages: readonly MeetingTimelineMessage[];
   /** Session IDs currently reporting `running` activity from Rust SessionActivityRegistry. */
@@ -59,13 +69,105 @@ export interface MeetingMessageListProps {
   thinkingSpeakers?: readonly MeetingThinkingSpeaker[];
   onOpenSession?: (sessionId: string) => void;
   onQuoteMessage?: (quote: MeetingQuoteTarget) => void;
+  onMentionSpeaker?: (speaker: MeetingMentionSpeakerInfo) => void;
+  /** Optional reference clock for deterministic time-divider formatting in tests. */
+  now?: Date;
+}
+
+const TIME_DIVIDER_GAP_MS = 5 * 60 * 1000;
+const SAME_SPEAKER_GROUP_GAP_MS = 2 * 60 * 1000;
+const SPEAKER_AVATAR_TONE_COUNT = 6;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function parseValidDate(iso?: string): Date | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date;
+}
+
+function isSameCalendarDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear()
+    && a.getMonth() === b.getMonth()
+    && a.getDate() === b.getDate()
+  );
 }
 
 export function formatMeetingTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  const date = parseValidDate(iso);
+  if (!date) return '';
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+export function formatMeetingInlineTime(iso?: string): string {
+  const date = parseValidDate(iso);
+  if (!date) return '';
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+export function formatMeetingTimeDivider(iso?: string, referenceDate?: Date): string {
+  const date = parseValidDate(iso);
+  if (!date) return '';
+  const hhmm = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  const ref = referenceDate ?? date;
+  if (isSameCalendarDay(date, ref)) {
+    return hhmm;
+  }
+  const yesterday = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() - 1);
+  if (isSameCalendarDay(date, yesterday)) {
+    return `昨天 ${hhmm}`;
+  }
+  if (date.getFullYear() === ref.getFullYear()) {
+    return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${hhmm}`;
+  }
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${hhmm}`;
+}
+
+export function shouldShowTimeDivider(prevIso?: string, currIso?: string): boolean {
+  const curr = parseValidDate(currIso);
+  if (!curr) return false;
+  const prev = parseValidDate(prevIso);
+  if (!prev) return true;
+  if (!isSameCalendarDay(prev, curr)) return true;
+  return Math.abs(curr.getTime() - prev.getTime()) >= TIME_DIVIDER_GAP_MS;
+}
+
+function getMessageSpeakerIdentity(msg: MeetingTimelineMessage): string {
+  if (msg.role === 'user') return 'user:emperor';
+  if (msg.meetingMeta?.kind === 'agent-reply') {
+    const idPart = msg.meetingMeta.sourceSessionId || msg.meetingMeta.employeeId || msg.meetingMeta.speakerName;
+    const teamPart = msg.meetingMeta.teamName || '';
+    return `agent:${idPart}:${teamPart}`;
+  }
+  return 'assistant:eunuch';
+}
+
+export function shouldGroupWithPrevious(
+  prev: MeetingTimelineMessage | undefined,
+  curr: MeetingTimelineMessage,
+  hasTimeDivider: boolean,
+): boolean {
+  if (!prev || hasTimeDivider) return false;
+  if (prev.role !== curr.role) return false;
+  if (getMessageSpeakerIdentity(prev) !== getMessageSpeakerIdentity(curr)) return false;
+  const prevDate = parseValidDate(prev.timestamp);
+  const currDate = parseValidDate(curr.timestamp);
+  if (!prevDate || !currDate) return false;
+  const diffMs = currDate.getTime() - prevDate.getTime();
+  return diffMs >= 0 && diffMs <= SAME_SPEAKER_GROUP_GAP_MS;
+}
+
+export function pickSpeakerAvatarTone(key: string): string {
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
+  }
+  const index = Math.abs(hash) % SPEAKER_AVATAR_TONE_COUNT;
+  return `meeting-avatar--tone-${index}`;
 }
 
 export function buildMeetingQuotePreview(raw: string, maxChars = 120): string {
@@ -210,8 +312,12 @@ export const MeetingMessageList = memo(function MeetingMessageList({
   thinkingSpeakers = [],
   onOpenSession,
   onQuoteMessage,
+  onMentionSpeaker,
+  now,
 }: MeetingMessageListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [mountNow] = useState<Date>(() => new Date());
+  const effectiveNow = now ?? mountNow;
 
   const visibleMessages = messages.filter((msg) => {
     if (msg.role === 'user') {
@@ -239,9 +345,8 @@ export const MeetingMessageList = memo(function MeetingMessageList({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
   }, [visibleMessages.length, activeThinkingList.length, lastMessageLength]);
 
   if (visibleMessages.length === 0 && activeThinkingList.length === 0) {
@@ -261,178 +366,370 @@ export const MeetingMessageList = memo(function MeetingMessageList({
   return (
     <div
       ref={scrollRef}
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-4 pt-5"
+      className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
       data-testid="meeting-message-list"
     >
       <div
-        className="mx-auto flex w-full max-w-3xl flex-col gap-3.5"
+        className="mx-auto flex w-full max-w-3xl flex-col"
         data-testid="meeting-message-list-inner"
       >
-      {visibleMessages.map((msg) => {
-        if (msg.role === 'user') {
-          const parsed = parseLeadingSystemReminder(msg.content);
-          const displayText = parsed.hasReminder ? parsed.visibleText : msg.content;
-          const dispatches =
-            msg.meetingMeta?.kind === 'user-message' ? msg.meetingMeta.dispatches : [];
-          const formattedTime = formatMeetingTimestamp(msg.timestamp);
-          const isFailed = msg.optimisticStatus === 'failed';
+
+        {visibleMessages.map((msg, index) => {
+          const prevMsg = index > 0 ? visibleMessages[index - 1] : undefined;
+          const showDivider = shouldShowTimeDivider(prevMsg?.timestamp, msg.timestamp);
+          const dividerLabel = showDivider ? formatMeetingTimeDivider(msg.timestamp, effectiveNow) : '';
+          const isGrouped = shouldGroupWithPrevious(prevMsg, msg, showDivider);
+          const fullTimestamp = formatMeetingTimestamp(msg.timestamp);
+          const inlineTime = formatMeetingInlineTime(msg.timestamp);
+          const rowSpacingClass = index === 0 || showDivider ? '' : isGrouped ? 'mt-1.5' : 'mt-4';
+          const dividerSpacingClass = index === 0 ? 'mb-3 flex justify-center' : 'my-3 flex justify-center';
+
+          if (msg.role === 'user') {
+            const parsed = parseLeadingSystemReminder(msg.content);
+            const displayText = parsed.hasReminder ? parsed.visibleText : msg.content;
+            const dispatches = msg.meetingMeta?.kind === 'user-message' ? msg.meetingMeta.dispatches : [];
+            const optimisticStatus = msg.optimisticStatus ?? 'confirmed';
+
+            return (
+              <div key={msg.clientRequestId ?? (msg.meetingMeta?.kind === 'user-message' ? msg.meetingMeta.clientRequestId : msg.id)} className={rowSpacingClass}>
+                {showDivider && dividerLabel && (
+                  <div className={dividerSpacingClass} data-testid="meeting-time-divider">
+                    <span className="meeting-time-pill">{dividerLabel}</span>
+                  </div>
+                )}
+                <div
+                  className="group flex flex-col items-end"
+                  data-testid="meeting-user-message"
+                  data-optimistic-status={optimisticStatus}
+                  data-grouped={isGrouped ? 'true' : 'false'}
+                >
+                  <div className="flex w-full max-w-[85%] items-start justify-end gap-2.5">
+                    <div className="flex min-w-0 flex-col items-end">
+                      <div
+                        className={`user-message-bubble meeting-bubble-right ${isGrouped ? '' : 'has-tail'} px-4 py-2.5 text-sm leading-relaxed ${
+                          optimisticStatus === 'failed' ? 'ring-1 ring-red-500/40' : ''
+                        }`}
+                      >
+                        {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
+                        <div className="whitespace-pre-wrap break-words">{displayText}</div>
+                      </div>
+
+                      <div
+                        className="mt-1 flex flex-wrap items-center justify-end gap-1.5 text-xs text-[var(--ink-subtle)]"
+                        data-testid="meeting-user-footer"
+                      >
+                        {inlineTime && (
+                          <span
+                            className="tabular-nums"
+                            title={fullTimestamp}
+                            data-testid="meeting-user-timestamp"
+                          >
+                            {inlineTime}
+                          </span>
+                        )}
+                        {optimisticStatus === 'sending' && (
+                          <span
+                            className="inline-flex items-center gap-1 text-[var(--ink-muted)]"
+                            data-testid="meeting-user-sending"
+                          >
+                            <LoaderIcon className="h-3 w-3 animate-spin" />
+                            <span>发送中…</span>
+                          </span>
+                        )}
+                        {optimisticStatus === 'failed' && (
+                          <span
+                            className="inline-flex items-center gap-1 text-red-600 dark:text-red-400"
+                            data-testid="meeting-user-send-failed"
+                          >
+                            <AlertIcon className="h-3 w-3" />
+                            <span>发送失败</span>
+                          </span>
+                        )}
+                        <div className="inline-flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                          <MeetingMessageActionButtons
+                            messageId={msg.id}
+                            senderName="我"
+                            content={displayText || '[图片]'}
+                            onQuoteMessage={onQuoteMessage}
+                          />
+                        </div>
+                      </div>
+
+                      {dispatches.length > 0 && (
+                        <div
+                          className="mt-1.5 flex flex-wrap justify-end gap-1.5"
+                          data-testid="meeting-dispatch-badges"
+                        >
+                          {dispatches.map((dispatch) => {
+                            const badge = resolveDispatchBadge(dispatch, runningSessionIds);
+                            const clickable = Boolean(dispatch.targetSessionId && onOpenSession);
+                            return (
+                              <button
+                                key={dispatch.requestEventId}
+                                type="button"
+                                disabled={!clickable}
+                                title={dispatch.errorMessage || dispatch.displayName}
+                                onClick={() => {
+                                  if (dispatch.targetSessionId && onOpenSession) {
+                                    onOpenSession(dispatch.targetSessionId);
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-opacity ${badge.toneClass} ${clickable ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
+                              >
+                                <StatusIcon kind={badge.icon} />
+                                <span className="font-medium">{dispatch.displayName}</span>
+                                <span>· {badge.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {isGrouped ? (
+                      <div className="w-[38px] shrink-0" aria-hidden="true" data-testid="meeting-avatar-spacer" />
+                    ) : (
+                      <div
+                        className="meeting-avatar meeting-avatar--emperor"
+                        title="皇上（你）"
+                        data-testid="meeting-user-avatar"
+                      >
+                        <img src={emperorAvatar} alt="皇上" />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          }
+
+          const cleanContent = stripThinkingTags(msg.content);
+
+          if (msg.meetingMeta?.kind === 'agent-reply') {
+            const meta = msg.meetingMeta;
+            const isError = meta.status === 'error';
+            const avatarTone = pickSpeakerAvatarTone(meta.teamName || meta.speakerName);
+
+            return (
+              <div key={msg.id} className={rowSpacingClass}>
+                {showDivider && dividerLabel && (
+                  <div className={dividerSpacingClass} data-testid="meeting-time-divider">
+                    <span className="meeting-time-pill">{dividerLabel}</span>
+                  </div>
+                )}
+                <div
+                  className="group flex items-start gap-2.5"
+                  data-testid="meeting-agent-reply"
+                  data-grouped={isGrouped ? 'true' : 'false'}
+                >
+                  {isGrouped ? (
+                    <div className="w-[38px] shrink-0" aria-hidden="true" data-testid="meeting-avatar-spacer" />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onMentionSpeaker?.({
+                          speakerName: meta.speakerName,
+                          teamName: meta.teamName,
+                          employeeId: meta.employeeId,
+                          sourceSessionId: meta.sourceSessionId,
+                          isEunuch: false,
+                        })
+                      }
+                      className={`meeting-avatar ${avatarTone}`}
+                      title={`点击 @ ${meta.speakerName}`}
+                      aria-label={`点击 @ ${meta.speakerName}`}
+                      data-testid="meeting-speaker-avatar"
+                    >
+                      <img src={ministerAvatar} alt={meta.speakerName} />
+                    </button>
+                  )}
+
+                  <div className="flex min-w-0 max-w-[85%] flex-1 flex-col items-start">
+                    {!isGrouped && (
+                      <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-semibold text-[var(--ink)]">{meta.speakerName}</span>
+                        {meta.teamName && (
+                          <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink-muted)]">
+                            {meta.teamName}
+                          </span>
+                        )}
+                        {isError && (
+                          <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-xs text-red-600 dark:text-red-400">
+                            状态异常
+                          </span>
+                        )}
+                        {inlineTime && (
+                          <span
+                            className="tabular-nums text-[var(--ink-subtle)]"
+                            title={fullTimestamp}
+                            data-testid="meeting-reply-timestamp"
+                          >
+                            {inlineTime}
+                          </span>
+                        )}
+                        {meta.sourceSessionId && onOpenSession && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenSession(meta.sourceSessionId!)}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                            data-testid="meeting-jump-session"
+                          >
+                            <span>查看会话</span>
+                            <ExternalIcon className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <div
+                      className={`meeting-bubble-left ${isGrouped ? '' : 'has-tail'} ${
+                        isError
+                          ? 'meeting-bubble-left--error'
+                          : 'border-[var(--line)] bg-[var(--paper-elevated)]'
+                      } max-w-full border px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)]`}
+                    >
+                      <div className="min-w-0">
+                        {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
+                        {cleanContent && <Markdown compact>{cleanContent}</Markdown>}
+                      </div>
+                    </div>
+
+                    <div
+                      className="mt-1 flex items-center gap-0.5 text-xs text-[var(--ink-subtle)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+                      data-testid="meeting-reply-footer"
+                    >
+                      <MeetingMessageActionButtons
+                        messageId={msg.id}
+                        senderName={meta.speakerName}
+                        content={cleanContent || '[图片]'}
+                        onQuoteMessage={onQuoteMessage}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          }
+
+          // Default assistant reply: 公公（会议助理）
+          return (
+            <div key={msg.id} className={rowSpacingClass}>
+              {showDivider && dividerLabel && (
+                <div className={dividerSpacingClass} data-testid="meeting-time-divider">
+                  <span className="meeting-time-pill">{dividerLabel}</span>
+                </div>
+              )}
+              <div
+                className="group flex items-start gap-2.5"
+                data-testid="meeting-assistant-reply"
+                data-grouped={isGrouped ? 'true' : 'false'}
+              >
+                {isGrouped ? (
+                  <div className="w-[38px] shrink-0" aria-hidden="true" data-testid="meeting-avatar-spacer" />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onMentionSpeaker?.({
+                        speakerName: '公公（会议助理）',
+                        isEunuch: true,
+                      })
+                    }
+                    className="meeting-avatar meeting-avatar--eunuch"
+                    title="点击 @ 公公（会议助理）"
+                    aria-label="点击 @ 公公（会议助理）"
+                    data-testid="meeting-speaker-avatar"
+                  >
+                    <img src={eunuchAvatar} alt="公公（会议助理）" />
+                  </button>
+                )}
+
+                <div className="flex min-w-0 max-w-[85%] flex-1 flex-col items-start">
+                  {!isGrouped && (
+                    <div className="mb-1 flex items-center gap-2 text-xs">
+                      <span className="font-semibold text-[var(--accent)]">公公（会议助理）</span>
+                      <span className="rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs text-[var(--accent)]">
+                        会议助理
+                      </span>
+                      {inlineTime && (
+                        <span
+                          className="tabular-nums text-[var(--ink-subtle)]"
+                          title={fullTimestamp}
+                          data-testid="meeting-reply-timestamp"
+                        >
+                          {inlineTime}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <div
+                    className={`meeting-bubble-left ${isGrouped ? '' : 'has-tail'} max-w-full border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)]`}
+                  >
+                    <div className="min-w-0">
+                      {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
+                      {cleanContent && <Markdown compact>{cleanContent}</Markdown>}
+                    </div>
+                  </div>
+
+                  <div
+                    className="mt-1 flex items-center gap-0.5 text-xs text-[var(--ink-subtle)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+                    data-testid="meeting-reply-footer"
+                  >
+                    <MeetingMessageActionButtons
+                      messageId={msg.id}
+                      senderName="公公（会议助理）"
+                      content={cleanContent || '[图片]'}
+                      onQuoteMessage={onQuoteMessage}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        {activeThinkingList.map((speaker, idx) => {
+          const isEunuch = speaker.id === 'eunuch';
+          const avatarSrc = isEunuch ? eunuchAvatar : ministerAvatar;
+          const avatarTone = isEunuch
+            ? 'meeting-avatar--eunuch'
+            : pickSpeakerAvatarTone(speaker.teamName || speaker.name);
 
           return (
             <div
-              key={msg.clientRequestId ?? (msg.meetingMeta?.kind === 'user-message' ? msg.meetingMeta.clientRequestId : msg.id)}
-              className="flex flex-col items-end gap-1"
-              data-testid="meeting-user-message"
-              data-optimistic-status={msg.optimisticStatus ?? 'confirmed'}
+              key={speaker.id}
+              className={`flex items-start gap-2.5 ${visibleMessages.length > 0 || idx > 0 ? 'mt-4' : ''}`}
+              data-testid="meeting-thinking-bubble"
+              data-thinking-speaker={speaker.id}
             >
-              <div
-                className={`user-message-bubble max-w-[78%] whitespace-pre-wrap rounded-2xl rounded-tr-sm px-3.5 py-2.5 text-sm leading-relaxed ${
-                  isFailed ? 'ring-1 ring-red-500/60' : ''
-                }`}
-              >
-                {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
-                {displayText}
+              <div className={`meeting-avatar ${avatarTone}`} data-testid="meeting-thinking-avatar">
+                <img src={avatarSrc} alt={speaker.name} />
               </div>
-              <div
-                className="flex items-center justify-end gap-1.5 text-xs text-[var(--ink-muted)]"
-                data-testid="meeting-user-footer"
-              >
-                {isFailed && (
-                  <span
-                    className="inline-flex items-center gap-1 text-red-600 dark:text-red-400"
-                    data-testid="meeting-user-send-failed"
-                  >
-                    <AlertIcon className="h-3 w-3" />
-                    <span>发送失败</span>
+              <div className="flex flex-col items-start">
+                <div className="mb-1 flex items-center gap-2 text-xs">
+                  <span className={`font-semibold ${isEunuch ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>
+                    {speaker.name}
                   </span>
-                )}
-                {formattedTime && (
-                  <span className="tabular-nums" data-testid="meeting-user-timestamp">
-                    {formattedTime}
+                  {speaker.teamName && (
+                    <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink-muted)]">
+                      {speaker.teamName}
+                    </span>
+                  )}
+                  <span className="rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs text-[var(--accent)]">
+                    思考中
                   </span>
-                )}
-                <MeetingMessageActionButtons
-                  messageId={msg.id}
-                  senderName="我"
-                  content={displayText || '[图片]'}
-                  onQuoteMessage={onQuoteMessage}
-                />
-              </div>
-              {dispatches.length > 0 && (
-                <div className="flex max-w-[82%] flex-wrap justify-end gap-1.5" data-testid="meeting-dispatch-badges">
-                  {dispatches.map((dispatch) => {
-                    const badge = resolveDispatchBadge(dispatch, runningSessionIds);
-                    const clickable = Boolean(dispatch.targetSessionId && onOpenSession);
-                    return (
-                      <button
-                        key={dispatch.requestEventId}
-                        type="button"
-                        disabled={!clickable}
-                        title={dispatch.errorMessage || dispatch.displayName}
-                        onClick={() => {
-                          if (dispatch.targetSessionId && onOpenSession) {
-                            onOpenSession(dispatch.targetSessionId);
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-opacity ${badge.toneClass} ${clickable ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
-                      >
-                        <StatusIcon kind={badge.icon} />
-                        <span className="font-medium">{dispatch.displayName}</span>
-                        <span>· {badge.label}</span>
-                      </button>
-                    );
-                  })}
                 </div>
-              )}
+                <div className="meeting-thinking-bubble" aria-label={`${speaker.name} 正在思考`}>
+                  <span className="meeting-thinking-dot" />
+                  <span className="meeting-thinking-dot" />
+                  <span className="meeting-thinking-dot" />
+                </div>
+              </div>
             </div>
           );
-        }
-
-        const agentMeta = msg.meetingMeta?.kind === 'agent-reply' ? msg.meetingMeta : null;
-        const isAgentReply = agentMeta !== null;
-        const speakerName = agentMeta ? agentMeta.speakerName : '公公（会议助理）';
-        const teamName = agentMeta?.teamName;
-        const sourceSessionId = agentMeta?.sourceSessionId;
-        const isError = agentMeta?.status === 'error';
-        const cleanContent = stripThinkingTags(msg.content);
-
-        return (
-          <div
-            key={msg.id}
-            className="flex max-w-[82%] flex-col items-start gap-1.5"
-            data-testid={isAgentReply ? 'meeting-agent-reply' : 'meeting-assistant-reply'}
-          >
-            <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
-              <span className="font-semibold text-[var(--accent)]">{speakerName}</span>
-              {teamName && (
-                <span className="rounded-full border border-[var(--line)] bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink-secondary)]">
-                  {teamName}
-                </span>
-              )}
-              <span className="tabular-nums" data-testid="meeting-reply-timestamp">
-                {formatMeetingTimestamp(msg.timestamp)}
-              </span>
-              {sourceSessionId && onOpenSession && (
-                <button
-                  type="button"
-                  onClick={() => onOpenSession(sourceSessionId)}
-                  className="inline-flex items-center gap-0.5 text-[var(--accent)] hover:underline"
-                  data-testid="meeting-jump-session"
-                >
-                  <span>查看会话</span>
-                  <ExternalIcon className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-            <div
-              className={`rounded-xl border px-3.5 py-2.5 text-sm leading-relaxed ${
-                isError
-                  ? 'border-red-500/30 bg-red-500/5 text-red-600 dark:text-red-400'
-                  : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink)]'
-              }`}
-            >
-              {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
-              {cleanContent && <Markdown compact>{cleanContent}</Markdown>}
-            </div>
-            <div
-              className="flex items-center gap-1 text-xs text-[var(--ink-muted)]"
-              data-testid="meeting-reply-footer"
-            >
-              <MeetingMessageActionButtons
-                messageId={msg.id}
-                senderName={speakerName}
-                content={cleanContent || '[图片]'}
-                onQuoteMessage={onQuoteMessage}
-              />
-            </div>
-          </div>
-        );
-      })}
-
-      {activeThinkingList.map((speaker) => (
-        <div
-          key={`thinking-${speaker.id}`}
-          className="flex max-w-[82%] flex-col items-start gap-1.5"
-          data-testid="meeting-thinking-bubble"
-          data-thinking-speaker={speaker.id}
-        >
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-semibold text-[var(--accent)]">{speaker.name}</span>
-            {speaker.teamName && (
-              <span className="rounded-full border border-[var(--line)] bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink-secondary)]">
-                {speaker.teamName}
-              </span>
-            )}
-            <span className="rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--accent)]">
-              思考中
-            </span>
-          </div>
-          <div className="meeting-thinking-bubble" aria-label="思考中">
-            <span className="meeting-thinking-dot" />
-            <span className="meeting-thinking-dot" />
-            <span className="meeting-thinking-dot" />
-          </div>
-        </div>
-      ))}
+        })}
       </div>
     </div>
   );

@@ -3538,6 +3538,14 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: false });
   });
 
+  it('inherits the light meeting face foreground on the front badge and keeps the back accent', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
+    const front = css.match(/\.global-sidebar-mode-btn-badge-front\s*\{([^}]*)\}/)?.[1];
+    const back = css.match(/\.global-sidebar-mode-btn-badge-back\s*\{([^}]*)\}/)?.[1];
+    expect(front).toMatch(/^\s*color:\s*inherit;/m);
+    expect(back).toMatch(/^\s*color:\s*var\(--accent\);/m);
+  });
+
   it('preserves active nav-card styling on hover/focus and removes dead reduced-motion selectors in index.css', () => {
     const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8').replace(/\r\n/g, '\n');
     const activeHoverSelector =

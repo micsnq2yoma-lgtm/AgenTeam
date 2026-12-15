@@ -4848,7 +4848,9 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [ensureMeetingSidecar],
   );
 
+  const pendingMeetingOpen = useRef<AbortController | null>(null);
   const handleOpenMeeting = useCallback(async () => {
+    pendingMeetingOpen.current?.abort();
     const existing = tabWorkspaceController
       .getSnapshot()
       .tabs.find((tab) => tab.view === 'meeting');
@@ -4866,13 +4868,18 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       });
       return;
     }
+    const controller = new AbortController();
+    pendingMeetingOpen.current = controller;
     const outcome = await openAgentMeeting({
+      signal: controller.signal,
       ensureMeeting: ensureMeetingSession,
       openTab: (intent) => tabWorkspaceController.open('meeting', intent),
       ensureSidecar: ensureMeetingSidecar,
       reconcileTab: reconcileSessionTabActivation,
       fallbackTitle: t('tabs.meeting'),
     });
+    if (controller.signal.aborted) return;
+    pendingMeetingOpen.current = null;
     if (!outcome.ok) {
       console.error('[App] Failed to open Agent Meeting:', outcome.error);
       toastRef.current.error(t('appChrome.meetingOpenFailed'));
@@ -4880,6 +4887,8 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   }, [attachMeetingTab, ensureMeetingSidecar, t, tabWorkspaceController]);
 
   const handleSwitchToChatMode = useCallback(() => {
+    pendingMeetingOpen.current?.abort();
+    pendingMeetingOpen.current = null;
     const snapshot = tabWorkspaceController.getSnapshot();
     const action = resolveChatModeReturnTarget(snapshot.tabs, snapshot.activeTabId);
     if (action.kind === 'focus') {
