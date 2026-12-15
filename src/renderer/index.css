@@ -2523,7 +2523,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   left: 32px;
 }
 
-@container sidebar-footer-island (max-width: 244px) {
+@container sidebar-footer-island (max-width: 320px) {
   .sidebar-dynamic-island:has(.sidebar-island-account:hover) .sidebar-island-plugins,
   .sidebar-dynamic-island:has(.sidebar-island-account:focus-visible) .sidebar-island-plugins,
   .sidebar-dynamic-island:has(.sidebar-island-account[data-island-open='true']) .sidebar-island-plugins {
@@ -2547,7 +2547,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   }
 }
 
-@container sidebar-footer-island (max-width: 220px) {
+@container sidebar-footer-island (max-width: 232px) {
   .sidebar-dynamic-island:has(.sidebar-island-account:hover) .sidebar-island-plugins,
   .sidebar-dynamic-island:has(.sidebar-island-account:focus-visible) .sidebar-island-plugins,
   .sidebar-dynamic-island:has(.sidebar-island-account[data-island-open='true']) .sidebar-island-plugins {
