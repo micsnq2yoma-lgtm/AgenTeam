@@ -1,5 +1,6 @@
 import { startAgentNetworkStore } from '@/features/agent-network/store';
 import { useProjectManagementReminders } from '@/features/project-management/useProjectManagementReminders';
+import { resolveChatModeReturnTarget } from '@/utils/globalSidebarPreference';
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -4851,17 +4852,12 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
 
   const handleSwitchToChatMode = useCallback(() => {
     const snapshot = tabWorkspaceController.getSnapshot();
-    const current = snapshot.tabs.find((tab) => tab.id === snapshot.activeTabId);
-    if (current?.view !== 'meeting') return;
-    const target =
-      snapshot.tabs.find((tab) => tab.view === 'chat')
-      ?? snapshot.tabs.find((tab) => tab.view === 'launcher')
-      ?? snapshot.tabs.find((tab) => tab.view !== 'meeting');
-    if (target) {
-      tabWorkspaceController.focus(target.id);
-      return;
+    const action = resolveChatModeReturnTarget(snapshot.tabs, snapshot.activeTabId);
+    if (action.kind === 'focus') {
+      tabWorkspaceController.focus(action.tabId);
+    } else if (action.kind === 'open-launcher') {
+      tabWorkspaceController.open('launcher', {});
     }
-    tabWorkspaceController.open('launcher', {});
   }, [tabWorkspaceController]);
 
   const handleOpenMeetingTargetSession = useCallback(

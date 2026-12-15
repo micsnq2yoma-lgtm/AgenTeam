@@ -3334,51 +3334,44 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
 }
 
-/* Lower sidebar list 3D flip stage (Option A) */
+/* Lower sidebar list true double-sided 180deg 3D flipper (Option A) */
 .global-sidebar-mode-stage {
+  position: relative;
   perspective: 1100px;
+  overflow: hidden;
 }
 
-.global-sidebar-mode-flip-card {
+.global-sidebar-mode-flipper {
+  position: relative;
+  width: 100%;
+  height: 100%;
   transform-style: preserve-3d;
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.global-sidebar-mode-flipper[data-workspace-mode='meeting'] {
+  transform: rotateY(180deg);
+}
+
+.global-sidebar-mode-face {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
 
-.global-sidebar-mode-flip-card.is-flipping-meeting {
-  animation: global-sidebar-deck-in-meeting 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.global-sidebar-mode-face[aria-hidden='true'] {
+  pointer-events: none;
 }
 
-.global-sidebar-mode-flip-card.is-flipping-chat {
-  animation: global-sidebar-deck-in-chat 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.global-sidebar-mode-face-meeting {
+  transform: rotateY(180deg);
 }
 
-@keyframes global-sidebar-deck-in-meeting {
-  0% {
-    opacity: 0;
-    transform: rotateY(-58deg) scale(0.96);
-  }
-  100% {
-    opacity: 1;
-    transform: rotateY(0deg) scale(1);
-  }
-}
-
-@keyframes global-sidebar-deck-in-chat {
-  0% {
-    opacity: 0;
-    transform: rotateY(58deg) scale(0.96);
-  }
-  100% {
-    opacity: 1;
-    transform: rotateY(0deg) scale(1);
-  }
-}
-
-.global-sidebar-mode-flip-card.is-flipping-meeting .global-sidebar-mode-stagger-item,
-.global-sidebar-mode-flip-card.is-flipping-chat .global-sidebar-mode-stagger-item {
-  animation: global-sidebar-stagger-float 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: calc(var(--stagger-index, 0) * 28ms + 90ms);
+.global-sidebar-mode-face.is-entering .global-sidebar-mode-stagger-item {
+  animation: global-sidebar-stagger-float 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger-index, 0) * 28ms + 140ms);
 }
 
 @keyframes global-sidebar-stagger-float {
@@ -3394,15 +3387,13 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 
 @media (prefers-reduced-motion: reduce) {
   .global-sidebar-mode-btn,
-  .global-sidebar-mode-btn-face {
+  .global-sidebar-mode-btn-face,
+  .global-sidebar-mode-flipper {
     transition: none;
   }
 
   .global-sidebar-mode-btn.is-flipping .global-sidebar-mode-btn-face::after,
-  .global-sidebar-mode-flip-card.is-flipping-meeting,
-  .global-sidebar-mode-flip-card.is-flipping-chat,
-  .global-sidebar-mode-flip-card.is-flipping-meeting .global-sidebar-mode-stagger-item,
-  .global-sidebar-mode-flip-card.is-flipping-chat .global-sidebar-mode-stagger-item {
+  .global-sidebar-mode-face.is-entering .global-sidebar-mode-stagger-item {
     animation: none;
   }
 }

@@ -668,7 +668,6 @@ export default memo(function GlobalSidebar({
   const [statsSession, setStatsSession] = useState<SessionMetadata | null>(null);
   const [createMemberProject, setCreateMemberProject] = useState<Project | null>(null);
   const [workspaceMode, setWorkspaceMode] = useState<SidebarWorkspaceMode>(() => loadSidebarWorkspaceMode());
-  const [modeFlipNonce, setModeFlipNonce] = useState(0);
   const [isModeFlipping, setIsModeFlipping] = useState(false);
   const modeFlipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -726,25 +725,21 @@ export default memo(function GlobalSidebar({
     () => activeProjects.map((project) => project.path),
     [activeProjects],
   );
-  const persistedExpandedWorkspaceKeys = useMemo(
-    () => (
-      workspaceMode === 'chat'
-        ? resolveExpandedWorkspaceKeys(preference, activeWorkspacePaths)
-        : resolveExpandedTeamCardKeys(preference, activeWorkspacePaths)
-    ),
-    [activeWorkspacePaths, preference, workspaceMode],
-  );
-  const expandedWorkspaceKeys = useMemo(() => {
-    if (!searchExpandedWorkspaceKey) return persistedExpandedWorkspaceKeys;
-    if (persistedExpandedWorkspaceKeys.includes(searchExpandedWorkspaceKey)) {
-      return persistedExpandedWorkspaceKeys;
-    }
+  const withSearchExpandedKey = useCallback((baseKeys: string[]) => {
+    if (!searchExpandedWorkspaceKey) return baseKeys;
+    if (baseKeys.includes(searchExpandedWorkspaceKey)) return baseKeys;
     const validKeySet = new Set(activeWorkspacePaths.map(normalizeWorkspacePathIdentity));
-    if (!validKeySet.has(searchExpandedWorkspaceKey)) {
-      return persistedExpandedWorkspaceKeys;
-    }
-    return [...persistedExpandedWorkspaceKeys, searchExpandedWorkspaceKey];
-  }, [activeWorkspacePaths, persistedExpandedWorkspaceKeys, searchExpandedWorkspaceKey]);
+    if (!validKeySet.has(searchExpandedWorkspaceKey)) return baseKeys;
+    return [...baseKeys, searchExpandedWorkspaceKey];
+  }, [activeWorkspacePaths, searchExpandedWorkspaceKey]);
+  const chatExpandedWorkspaceKeys = useMemo(
+    () => withSearchExpandedKey(resolveExpandedWorkspaceKeys(preference, activeWorkspacePaths)),
+    [activeWorkspacePaths, preference, withSearchExpandedKey],
+  );
+  const meetingExpandedWorkspaceKeys = useMemo(
+    () => withSearchExpandedKey(resolveExpandedTeamCardKeys(preference, activeWorkspacePaths)),
+    [activeWorkspacePaths, preference, withSearchExpandedKey],
+  );
   const taskCenterData = useGlobalSidebarTaskCenterData(activeWorkspacePaths, searchOpen);
   const activity = useSessionActivity();
   const needsActivityWorkspaceMetadata = useMemo(() => {
@@ -967,7 +962,6 @@ export default memo(function GlobalSidebar({
     const nextMode: SidebarWorkspaceMode = workspaceMode === 'chat' ? 'meeting' : 'chat';
     setWorkspaceMode(nextMode);
     saveSidebarWorkspaceMode(nextMode);
-    setModeFlipNonce((current) => current + 1);
     setIsModeFlipping(true);
     if (modeFlipTimerRef.current !== null) clearTimeout(modeFlipTimerRef.current);
     modeFlipTimerRef.current = setTimeout(() => {
@@ -1488,7 +1482,7 @@ export default memo(function GlobalSidebar({
   const tree = (
     <WorkspaceTree
       workspaceMode={workspaceMode}
-      modeFlipNonce={modeFlipNonce}
+      isModeFlipping={isModeFlipping}
       fadeBottom={expanded}
       showSearchTrigger={expanded}
       searchAvailable={searchAvailable}
@@ -1505,7 +1499,8 @@ export default memo(function GlobalSidebar({
       activity={activity}
       activeTab={activeTab}
       activeWorkspacePath={activeWorkspacePath}
-      expandedWorkspaceKeys={expandedWorkspaceKeys}
+      chatExpandedWorkspaceKeys={chatExpandedWorkspaceKeys}
+      meetingExpandedWorkspaceKeys={meetingExpandedWorkspaceKeys}
       sessionLimits={sessionLimits}
       earlierSessionLimits={earlierSessionLimits}
       expandedEarlierWorkspaces={expandedEarlierWorkspaces}
@@ -1685,6 +1680,7 @@ export default memo(function GlobalSidebar({
                 >
                   <span
                     className="global-sidebar-mode-btn-face global-sidebar-mode-btn-face-front"
+                    data-global-sidebar-mode-face="front"
                     aria-hidden={workspaceMode === 'meeting'}
                   >
                     <span
@@ -1697,6 +1693,7 @@ export default memo(function GlobalSidebar({
                   </span>
                   <span
                     className="global-sidebar-mode-btn-face global-sidebar-mode-btn-face-back"
+                    data-global-sidebar-mode-face="back"
                     aria-hidden={workspaceMode === 'chat'}
                   >
                     <span
@@ -2114,7 +2111,7 @@ export default memo(function GlobalSidebar({
 
 interface WorkspaceTreeProps {
   workspaceMode: SidebarWorkspaceMode;
-  modeFlipNonce: number;
+  isModeFlipping: boolean;
   fadeBottom: boolean;
   projects: Project[];
   archivedProjects: Project[];
@@ -2125,7 +2122,8 @@ interface WorkspaceTreeProps {
   tabs: readonly Tab[];
   activeTab: Tab | undefined;
   activeWorkspacePath: string | null;
-  expandedWorkspaceKeys: string[];
+  chatExpandedWorkspaceKeys: string[];
+  meetingExpandedWorkspaceKeys: string[];
   sessionLimits: Record<string, number>;
   earlierSessionLimits: Record<string, number>;
   expandedEarlierWorkspaces: Record<string, boolean>;
@@ -2279,7 +2277,7 @@ function WorkspaceSessionBranch({
 
 function WorkspaceTree({
   workspaceMode,
-  modeFlipNonce,
+  isModeFlipping,
   fadeBottom,
   showSearchTrigger = false,
   searchAvailable = false,
@@ -2295,7 +2293,8 @@ function WorkspaceTree({
   tabs,
   activeTab,
   activeWorkspacePath,
-  expandedWorkspaceKeys,
+  chatExpandedWorkspaceKeys,
+  meetingExpandedWorkspaceKeys,
   sessionLimits,
   earlierSessionLimits,
   expandedEarlierWorkspaces,
@@ -2335,7 +2334,8 @@ function WorkspaceTree({
 }: WorkspaceTreeProps) {
   const { t } = useTranslation('app');
   const { t: tLauncher } = useTranslation('launcher');
-  const expandedSet = useMemo(() => new Set(expandedWorkspaceKeys), [expandedWorkspaceKeys]);
+  const chatExpandedSet = useMemo(() => new Set(chatExpandedWorkspaceKeys), [chatExpandedWorkspaceKeys]);
+  const meetingExpandedSet = useMemo(() => new Set(meetingExpandedWorkspaceKeys), [meetingExpandedWorkspaceKeys]);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const viewMenuRef = useRef<HTMLButtonElement | null>(null);
   const workspaceRefs = useRef(new Map<string, HTMLDivElement>());
@@ -2428,6 +2428,309 @@ function WorkspaceTree({
   }, [onNestedInteractionChange]);
   useNestedInteractionCleanup((open) => onNestedInteractionChange('view-options', open));
 
+  const renderWorkspaceFaceContent = (
+    faceMode: SidebarWorkspaceMode,
+    faceExpandedSet: ReadonlySet<string>,
+    isActiveFace: boolean,
+  ) => (
+    <>
+      {projects.map((project, index) => {
+        const key = normalizeWorkspacePathIdentity(project.path);
+        const sessions = sessionsByWorkspace.get(key) ?? [];
+        const { recent, earlier } = partitionWorkspaceSessions(sessions, nowMs, {
+          activeSessionId,
+          activity,
+          sessionNotificationBadgeCounts,
+          attentionSessionIds,
+        });
+        const limit = sessionLimits[key] ?? SESSION_PAGE_SIZE;
+        const earlierLimit = earlierSessionLimits[key] ?? SESSION_PAGE_SIZE;
+        const earlierExpanded = Boolean(expandedEarlierWorkspaces[key]);
+        const workspaceSessionState = taskCenterData.workspaceSessionStates.get(key);
+        const isActiveWorkspaceContext = activeWorkspaceKey === key;
+        const isLoadingEmpty = Boolean(workspaceSessionState?.isLoading && sessions.length === 0);
+        const isLeaderSession = (session: SessionMetadata) =>
+          isLeaderEmployee(employeesByActiveSessionId.get(session.id));
+        const leaderSessions = isLoadingEmpty
+          ? []
+          : [...recent, ...earlier].filter(isLeaderSession);
+        const memberRecent = leaderSessions.length > 0
+          ? recent.filter((session) => !isLeaderSession(session))
+          : recent;
+        const memberEarlier = leaderSessions.length > 0
+          ? earlier.filter((session) => !isLeaderSession(session))
+          : earlier;
+        const hasTreeContent = leaderSessions.length === 0
+          || Boolean(workspaceSessionState?.error)
+          || memberRecent.length > 0
+          || memberEarlier.length > 0;
+        const teamAgentId = project.agentId ?? project.id;
+        const renderSessionRow = (session: SessionMetadata, isLeader = false) => {
+          const boundEmployee = employeesByActiveSessionId.get(session.id);
+          const canToggleTeamLeader = Boolean(teamAgentId)
+            && !isAutomationHistoryOrigin(session.origin, {
+              cronTaskId: session.cronTaskId,
+              source: session.source,
+            });
+          return (
+            <SessionRow
+              key={session.id}
+              session={session}
+              employee={boundEmployee}
+              isLeader={isLeader}
+              project={project}
+              activity={activity.get(session.id)}
+              active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
+              tags={taskCenterData.sessionTagsMap.get(session.id) ?? EMPTY_TAGS}
+              unreadNotificationCount={sessionNotificationBadgeCounts?.get(session.id) ?? 0}
+              deleteProtected={taskCenterData.deleteProtectedSessionIds.has(session.id)}
+              onOpen={() => onOpenSession(session, project)}
+              onToggleFavorite={() => onToggleFavorite(session)}
+              onTogglePin={() => onToggleSessionPin(session)}
+              onToggleTeamLeader={
+                canToggleTeamLeader
+                  ? () => onToggleTeamLeader(session, project, boundEmployee)
+                  : undefined
+              }
+              onRenameSession={onRenameSession}
+              onCopySessionId={() => onCopySessionId(session)}
+              onShowStats={(origin) => onShowStats(session, origin)}
+              onDelete={(origin) => onDeleteSession(session, origin)}
+              onSessionMutationStart={taskCenterData.actions.beginSessionMetadataMutation}
+              onSessionUpdated={taskCenterData.actions.applySessionMetadata}
+              onGlobalTagChange={taskCenterData.actions.refreshSessions}
+              onMenuOpenChange={(open) => onNestedInteractionChange(`session:${session.id}`, open)}
+            />
+          );
+        };
+        const teamActivity = activityByWorkspace.get(key);
+        const primarySession = leaderSessions[0] ?? recent[0] ?? earlier[0];
+        const runningSession = sessions.find((session) => activity.get(session.id) === 'running');
+        const runningMemberName = runningSession
+          ? (employeesByActiveSessionId.get(runningSession.id)?.name
+            || getSessionDisplayText(runningSession)
+            || t('globalSidebar.untitledSession'))
+          : null;
+        const summaryLead = runningMemberName ? `${runningMemberName} 运行中…` : null;
+        const summaryText = (runningSession?.lastMessagePreview
+          ?? primarySession?.lastMessagePreview
+          ?? '').trim() || (runningMemberName ? '' : '点击开始与项目负责人对话');
+        const latestActiveAt = sessions.reduce<string | null>((latest, session) => {
+          if (!session.lastActiveAt) return latest;
+          if (!latest) return session.lastActiveAt;
+          return Date.parse(session.lastActiveAt) > Date.parse(latest) ? session.lastActiveAt : latest;
+        }, null);
+        const handleOpenTeamCard = () => {
+          if (primarySession) {
+            onOpenSession(primarySession, project);
+          } else {
+            onOpenWorkspace(project);
+          }
+        };
+        return (
+          <div
+            key={project.id}
+            className={faceMode === 'meeting' ? 'mb-1 global-sidebar-mode-stagger-item' : 'global-sidebar-mode-stagger-item'}
+            style={
+              isActiveFace && isModeFlipping
+                ? ({ '--stagger-index': Math.min(index, 8) } as React.CSSProperties)
+                : undefined
+            }
+            ref={isActiveFace ? (node) => {
+              if (node) workspaceRefs.current.set(key, node);
+              else workspaceRefs.current.delete(key);
+            } : undefined}
+          >
+            {faceMode === 'chat' ? (
+              <ClassicWorkspaceRow
+                project={project}
+                expanded={faceExpandedSet.has(key)}
+                active={isActiveWorkspaceContext && !activeSessionId}
+                isGenerating={teamActivity?.running ?? false}
+                waitingCount={teamActivity?.waiting ?? 0}
+                recentlyCreated={recentlyCreatedWorkspaceKey === key}
+                actionTipPosition={index === 0 ? 'bottom' : 'top'}
+                onToggle={() => onToggleWorkspace(project)}
+                onOpenWorkspace={() => onOpenWorkspace(project)}
+                onTogglePin={() => onTogglePin(project)}
+                onAgentSettings={(origin) => onAgentSettings(project, origin)}
+                onArchive={() => onArchive(project)}
+                onOpenFolder={() => onOpenFolder(project)}
+                onRemove={(origin) => onRemove(project, origin)}
+                onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
+              />
+            ) : (
+              <WorkspaceRow
+                project={project}
+                expanded={faceExpandedSet.has(key)}
+                active={isActiveWorkspaceContext}
+                isGenerating={teamActivity?.running ?? false}
+                waitingCount={teamActivity?.waiting ?? 0}
+                hasCompleted={teamActivity?.completed ?? false}
+                memberCount={sessions.length}
+                summaryLead={summaryLead}
+                summaryText={summaryText}
+                latestActiveAt={latestActiveAt}
+                recentlyCreated={recentlyCreatedWorkspaceKey === key}
+                actionTipPosition={index === 0 ? 'bottom' : 'top'}
+                onOpenCard={handleOpenTeamCard}
+                onToggle={() => onToggleWorkspace(project)}
+                onCreateMember={(origin) => onCreateMember(project, origin)}
+                onTogglePin={() => onTogglePin(project)}
+                onAgentSettings={(origin) => onAgentSettings(project, origin)}
+                onArchive={() => onArchive(project)}
+                onOpenFolder={() => onOpenFolder(project)}
+                onRemove={(origin) => onRemove(project, origin)}
+                onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
+              />
+            )}
+            <WorkspaceSessionBranch
+              expanded={faceExpandedSet.has(key)}
+              classicLayout={faceMode === 'chat'}
+              leaderContent={
+                leaderSessions.length > 0
+                  ? leaderSessions.map((session) => renderSessionRow(session, true))
+                  : undefined
+              }
+              hasTreeContent={hasTreeContent}
+            >
+              {isLoadingEmpty ? (
+                <div className="space-y-1 py-1" data-global-sidebar-session-placeholder>
+                  {[0, 1, 2].map((item) => (
+                    <div key={item} className="h-8" aria-hidden="true" />
+                  ))}
+                </div>
+              ) : (
+                <>
+                  {workspaceSessionState?.error && (
+                    <div className="my-1 rounded-lg border border-dashed border-[var(--line)] px-3 py-2">
+                      <div className="flex items-center gap-2 text-xs text-[var(--warning)]">
+                        <AlertIcon className="h-3.5 w-3.5" />
+                        <span className="min-w-0 flex-1 truncate">{workspaceSessionState.error}</span>
+                        <button
+                          type="button"
+                          onClick={() => ensureWorkspaceSessions([project.path], true)}
+                          className="rounded-md p-1 hover:bg-[var(--paper-inset)]"
+                          aria-label={tLauncher('rightRail.retry')}
+                        >
+                          <RefreshIcon className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {sessions.length === 0 && !workspaceSessionState?.error ? (
+                    <p className="px-3 py-2 text-xs text-[var(--ink-muted)]/70">
+                      {sessionView === 'favorites'
+                        ? tLauncher('rightRail.emptyFavorites')
+                        : t('globalSidebar.emptyWorkspaceSessions')}
+                    </p>
+                  ) : (
+                    <>
+                      {memberRecent.slice(0, limit).map((session) => renderSessionRow(session))}
+                      {limit < memberRecent.length && (
+                        <button
+                          type="button"
+                          onClick={() => onLoadMore(project, memberRecent.length)}
+                          className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                          data-global-sidebar-load-more
+                        >
+                          <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
+                          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
+                            <span>{t('globalSidebar.earlierCount', { count: memberRecent.length - limit })}</span>
+                            <ChevronDownIcon className="h-3 w-3 shrink-0" />
+                          </span>
+                        </button>
+                      )}
+                      {memberEarlier.length > 0 && (
+                        <div className={memberRecent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
+                          <button
+                            type="button"
+                            onClick={() => onToggleEarlier(project)}
+                            aria-expanded={earlierExpanded}
+                            className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                            data-global-sidebar-earlier-toggle
+                          >
+                            <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.earlier')}</span>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
+                              <span>
+                                {earlierExpanded
+                                  ? t('globalSidebar.earlierCollapse')
+                                  : t('globalSidebar.earlierCount', { count: memberEarlier.length })}
+                              </span>
+                              <ChevronDownIcon
+                                className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
+                                  earlierExpanded ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </span>
+                          </button>
+                          {earlierExpanded && (
+                            <div data-global-sidebar-earlier-list>
+                              {memberEarlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
+                              {earlierLimit < memberEarlier.length && (
+                                <button
+                                  type="button"
+                                  onClick={() => onLoadMoreEarlier(project, memberEarlier.length)}
+                                  className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                                  data-global-sidebar-earlier-load-more
+                                >
+                                  <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
+                                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
+                                    <span>{t('globalSidebar.earlierCount', { count: memberEarlier.length - earlierLimit })}</span>
+                                    <ChevronDownIcon className="h-3 w-3 shrink-0" />
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </WorkspaceSessionBranch>
+          </div>
+        );
+      })}
+
+      {archivedProjects.length > 0 && (
+        <div className="pt-2">
+          <button
+            type="button"
+            onClick={onToggleArchived}
+            aria-expanded={archivedExpanded}
+            className="group/disclosure flex h-8 w-full items-center gap-3 rounded-lg pl-4 pr-3 text-sm text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+            data-global-sidebar-archived-toggle
+          >
+            <SidebarDisclosureSlot expanded={archivedExpanded} group="archived">
+              <ArchiveIcon className="h-4 w-4" />
+            </SidebarDisclosureSlot>
+            <span className="global-sidebar-label min-w-0 flex-1 truncate text-left">{t('globalSidebar.archived')}</span>
+            <span className="text-xs tabular-nums text-[var(--ink-subtle)]">{archivedProjects.length}</span>
+          </button>
+          {archivedExpanded && (
+            <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
+              {archivedProjects.map((project) => (
+                <ArchivedWorkspaceRow
+                  key={project.id}
+                  project={project}
+                  onUnarchive={() => onUnarchive(project)}
+                  onAgentSettings={(origin) => onAgentSettings(project, origin)}
+                  onOpenFolder={() => onOpenFolder(project)}
+                  onRemove={(origin) => onRemove(project, origin)}
+                  onMenuOpenChange={(open) => onNestedInteractionChange(`archived:${project.id}`, open)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  const showPlaceholderState = projectsLoading || Boolean(projectsError) || (projects.length === 0 && archivedProjects.length === 0);
+
   return (
     <section className="relative flex h-full min-h-0 flex-col" aria-label={t('globalSidebar.workspaces')}>
       <div className="flex h-8 shrink-0 items-center gap-0.5 pl-6 pr-2" data-global-sidebar-workspace-header>
@@ -2516,350 +2819,79 @@ function WorkspaceTree({
         data-global-sidebar-workspace-fade-top
       />
 
-      <div
-        className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 ${fadeBottom ? 'pb-6' : 'pb-3'}`}
-        role="tree"
-        style={{ scrollbarGutter: 'stable' }}
-      >
-        {projectsLoading ? (
-          <div className="space-y-2 px-1 py-2" aria-label={t('common.loading')}>
-            {[0, 1, 2].map((item) => (
-              <div key={item} className="h-8 animate-pulse rounded-lg bg-[var(--paper-inset)]/70 motion-reduce:animate-none" />
-            ))}
-          </div>
-        ) : projectsError ? (
-          <div className="mx-1 my-2 rounded-lg border border-dashed border-[var(--line)] px-3 py-3">
-            <div className="flex items-center gap-2 text-xs text-[var(--warning)]">
-              <AlertIcon className="h-3.5 w-3.5 shrink-0" />
-              <span className="min-w-0 flex-1">{projectsError}</span>
+      {showPlaceholderState ? (
+        <div
+          className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 ${fadeBottom ? 'pb-6' : 'pb-3'}`}
+          role="tree"
+          style={{ scrollbarGutter: 'stable' }}
+        >
+          {projectsLoading ? (
+            <div className="space-y-2 px-1 py-2" aria-label={t('common.loading')}>
+              {[0, 1, 2].map((item) => (
+                <div key={item} className="h-8 animate-pulse rounded-lg bg-[var(--paper-inset)]/70 motion-reduce:animate-none" />
+              ))}
+            </div>
+          ) : projectsError ? (
+            <div className="mx-1 my-2 rounded-lg border border-dashed border-[var(--line)] px-3 py-3">
+              <div className="flex items-center gap-2 text-xs text-[var(--warning)]">
+                <AlertIcon className="h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 flex-1">{projectsError}</span>
+                <button
+                  type="button"
+                  onClick={onRetryProjects}
+                  className="rounded-md p-1 hover:bg-[var(--paper-inset)]"
+                  aria-label={tLauncher('rightRail.retry')}
+                >
+                  <RefreshIcon className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="px-2 py-2" data-global-sidebar-empty-projects>
               <button
                 type="button"
-                onClick={onRetryProjects}
-                className="rounded-md p-1 hover:bg-[var(--paper-inset)]"
-                aria-label={tLauncher('rightRail.retry')}
+                onClick={(event) => onCreateAgent(event.currentTarget)}
+                data-global-sidebar-empty-team-cta
+                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-[#cfc6b8] bg-white/30 px-3 text-sm font-medium text-[var(--ink)] transition-colors hover:border-solid hover:border-[var(--accent-warm)] hover:bg-[#efe6de] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] dark:border-[var(--line-strong)] dark:bg-[var(--paper-inset)]/40 dark:hover:border-solid dark:hover:border-[var(--accent-warm)] dark:hover:bg-[var(--paper-elevated)]"
               >
-                <RefreshIcon className="h-3.5 w-3.5" />
+                <PlusIcon className="h-4 w-4 text-[var(--accent-warm)]" />
+                <span className="global-sidebar-label">{t('globalSidebar.emptyCreateTeam')}</span>
               </button>
             </div>
-          </div>
-        ) : projects.length === 0 && archivedProjects.length === 0 ? (
-          <div className="px-2 py-2" data-global-sidebar-empty-projects>
-            <button
-              type="button"
-              onClick={(event) => onCreateAgent(event.currentTarget)}
-              data-global-sidebar-empty-team-cta
-              className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-[#cfc6b8] bg-white/30 px-3 text-sm font-medium text-[var(--ink)] transition-colors hover:border-solid hover:border-[var(--accent-warm)] hover:bg-[#efe6de] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] dark:border-[var(--line-strong)] dark:bg-[var(--paper-inset)]/40 dark:hover:border-solid dark:hover:border-[var(--accent-warm)] dark:hover:bg-[var(--paper-elevated)]"
-            >
-              <PlusIcon className="h-4 w-4 text-[var(--accent-warm)]" />
-              <span className="global-sidebar-label">{t('globalSidebar.emptyCreateTeam')}</span>
-            </button>
-          </div>
-        ) : (
+          )}
+        </div>
+      ) : (
+        <div
+          className="global-sidebar-mode-stage min-h-0 flex-1"
+          data-global-sidebar-mode-stage={workspaceMode}
+        >
           <div
-            className="global-sidebar-mode-stage"
-            data-global-sidebar-mode-stage={workspaceMode}
+            className="global-sidebar-mode-flipper"
+            data-sidebar-mode-flipper
+            data-workspace-mode={workspaceMode}
           >
-            <div
-              key={modeFlipNonce > 0 ? `${workspaceMode}-${modeFlipNonce}` : 'initial'}
-              className={
-                modeFlipNonce > 0
-                  ? `global-sidebar-mode-flip-card is-flipping-${workspaceMode}`
-                  : 'global-sidebar-mode-flip-card'
-              }
-              data-global-sidebar-workspace-list
-            >
-              {projects.map((project, index) => {
-              const key = normalizeWorkspacePathIdentity(project.path);
-              const sessions = sessionsByWorkspace.get(key) ?? [];
-              const { recent, earlier } = partitionWorkspaceSessions(sessions, nowMs, {
-                activeSessionId,
-                activity,
-                sessionNotificationBadgeCounts,
-                attentionSessionIds,
-              });
-              const limit = sessionLimits[key] ?? SESSION_PAGE_SIZE;
-              const earlierLimit = earlierSessionLimits[key] ?? SESSION_PAGE_SIZE;
-              const earlierExpanded = Boolean(expandedEarlierWorkspaces[key]);
-              const workspaceSessionState = taskCenterData.workspaceSessionStates.get(key);
-              const isActiveWorkspaceContext = activeWorkspaceKey === key;
-              const isLoadingEmpty = Boolean(workspaceSessionState?.isLoading && sessions.length === 0);
-              const isLeaderSession = (session: SessionMetadata) =>
-                isLeaderEmployee(employeesByActiveSessionId.get(session.id));
-              const leaderSessions = isLoadingEmpty
-                ? []
-                : [...recent, ...earlier].filter(isLeaderSession);
-              const memberRecent = leaderSessions.length > 0
-                ? recent.filter((session) => !isLeaderSession(session))
-                : recent;
-              const memberEarlier = leaderSessions.length > 0
-                ? earlier.filter((session) => !isLeaderSession(session))
-                : earlier;
-              const hasTreeContent = leaderSessions.length === 0
-                || Boolean(workspaceSessionState?.error)
-                || memberRecent.length > 0
-                || memberEarlier.length > 0;
-              const teamAgentId = project.agentId ?? project.id;
-              const renderSessionRow = (session: SessionMetadata, isLeader = false) => {
-                const boundEmployee = employeesByActiveSessionId.get(session.id);
-                const canToggleTeamLeader = Boolean(teamAgentId)
-                  && !isAutomationHistoryOrigin(session.origin, {
-                    cronTaskId: session.cronTaskId,
-                    source: session.source,
-                  });
-                return (
-                  <SessionRow
-                    key={session.id}
-                    session={session}
-                    employee={boundEmployee}
-                    isLeader={isLeader}
-                    project={project}
-                    activity={activity.get(session.id)}
-                    active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
-                    tags={taskCenterData.sessionTagsMap.get(session.id) ?? EMPTY_TAGS}
-                    unreadNotificationCount={sessionNotificationBadgeCounts?.get(session.id) ?? 0}
-                    deleteProtected={taskCenterData.deleteProtectedSessionIds.has(session.id)}
-                    onOpen={() => onOpenSession(session, project)}
-                    onToggleFavorite={() => onToggleFavorite(session)}
-                    onTogglePin={() => onToggleSessionPin(session)}
-                    onToggleTeamLeader={
-                      canToggleTeamLeader
-                        ? () => onToggleTeamLeader(session, project, boundEmployee)
-                        : undefined
-                    }
-                    onRenameSession={onRenameSession}
-                    onCopySessionId={() => onCopySessionId(session)}
-                    onShowStats={(origin) => onShowStats(session, origin)}
-                    onDelete={(origin) => onDeleteSession(session, origin)}
-                    onSessionMutationStart={taskCenterData.actions.beginSessionMetadataMutation}
-                    onSessionUpdated={taskCenterData.actions.applySessionMetadata}
-                    onGlobalTagChange={taskCenterData.actions.refreshSessions}
-                    onMenuOpenChange={(open) => onNestedInteractionChange(`session:${session.id}`, open)}
-                  />
-                );
-              };
-              const teamActivity = activityByWorkspace.get(key);
-              const primarySession = leaderSessions[0] ?? recent[0] ?? earlier[0];
-              const runningSession = sessions.find((session) => activity.get(session.id) === 'running');
-              const runningMemberName = runningSession
-                ? (employeesByActiveSessionId.get(runningSession.id)?.name
-                  || getSessionDisplayText(runningSession)
-                  || t('globalSidebar.untitledSession'))
-                : null;
-              const summaryLead = runningMemberName ? `${runningMemberName} 运行中…` : null;
-              const summaryText = (runningSession?.lastMessagePreview
-                ?? primarySession?.lastMessagePreview
-                ?? '').trim() || (runningMemberName ? '' : '点击开始与项目负责人对话');
-              const latestActiveAt = sessions.reduce<string | null>((latest, session) => {
-                if (!session.lastActiveAt) return latest;
-                if (!latest) return session.lastActiveAt;
-                return Date.parse(session.lastActiveAt) > Date.parse(latest) ? session.lastActiveAt : latest;
-              }, null);
-              const handleOpenTeamCard = () => {
-                if (primarySession) {
-                  onOpenSession(primarySession, project);
-                } else {
-                  onOpenWorkspace(project);
-                }
-              };
+            {(['chat', 'meeting'] as const).map((faceMode) => {
+              const isActiveFace = workspaceMode === faceMode;
+              const shouldMountContent = isActiveFace || isModeFlipping;
+              const faceExpandedSet = faceMode === 'chat' ? chatExpandedSet : meetingExpandedSet;
               return (
                 <div
-                  key={project.id}
-                  className={workspaceMode === 'meeting' ? 'mb-1 global-sidebar-mode-stagger-item' : 'global-sidebar-mode-stagger-item'}
-                  style={modeFlipNonce > 0 ? ({ '--stagger-index': Math.min(index, 8) } as React.CSSProperties) : undefined}
-                  ref={(node) => {
-                    if (node) workspaceRefs.current.set(key, node);
-                    else workspaceRefs.current.delete(key);
-                  }}
+                  key={faceMode}
+                  data-sidebar-face={faceMode}
+                  data-global-sidebar-workspace-list={isActiveFace ? '' : undefined}
+                  aria-hidden={!isActiveFace}
+                  inert={!isActiveFace}
+                  role={isActiveFace ? 'tree' : undefined}
+                  className={`global-sidebar-mode-face global-sidebar-mode-face-${faceMode} overscroll-contain px-2 pt-2 ${fadeBottom ? 'pb-6' : 'pb-3'} ${isActiveFace && isModeFlipping ? 'is-entering' : ''}`}
+                  style={{ scrollbarGutter: 'stable' }}
                 >
-                  {workspaceMode === 'chat' ? (
-                    <ClassicWorkspaceRow
-                      project={project}
-                      expanded={expandedSet.has(key)}
-                      active={isActiveWorkspaceContext && !activeSessionId}
-                      isGenerating={teamActivity?.running ?? false}
-                      waitingCount={teamActivity?.waiting ?? 0}
-                      recentlyCreated={recentlyCreatedWorkspaceKey === key}
-                      actionTipPosition={index === 0 ? 'bottom' : 'top'}
-                      onToggle={() => onToggleWorkspace(project)}
-                      onOpenWorkspace={() => onOpenWorkspace(project)}
-                      onTogglePin={() => onTogglePin(project)}
-                      onAgentSettings={(origin) => onAgentSettings(project, origin)}
-                      onArchive={() => onArchive(project)}
-                      onOpenFolder={() => onOpenFolder(project)}
-                      onRemove={(origin) => onRemove(project, origin)}
-                      onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
-                    />
-                  ) : (
-                    <WorkspaceRow
-                      project={project}
-                      expanded={expandedSet.has(key)}
-                      active={isActiveWorkspaceContext}
-                      isGenerating={teamActivity?.running ?? false}
-                      waitingCount={teamActivity?.waiting ?? 0}
-                      hasCompleted={teamActivity?.completed ?? false}
-                      memberCount={sessions.length}
-                      summaryLead={summaryLead}
-                      summaryText={summaryText}
-                      latestActiveAt={latestActiveAt}
-                      recentlyCreated={recentlyCreatedWorkspaceKey === key}
-                      actionTipPosition={index === 0 ? 'bottom' : 'top'}
-                      onOpenCard={handleOpenTeamCard}
-                      onToggle={() => onToggleWorkspace(project)}
-                      onCreateMember={(origin) => onCreateMember(project, origin)}
-                      onTogglePin={() => onTogglePin(project)}
-                      onAgentSettings={(origin) => onAgentSettings(project, origin)}
-                      onArchive={() => onArchive(project)}
-                      onOpenFolder={() => onOpenFolder(project)}
-                      onRemove={(origin) => onRemove(project, origin)}
-                      onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
-                    />
-                  )}
-                  <WorkspaceSessionBranch
-                    expanded={expandedSet.has(key)}
-                    classicLayout={workspaceMode === 'chat'}
-                    leaderContent={
-                      leaderSessions.length > 0
-                        ? leaderSessions.map((session) => renderSessionRow(session, true))
-                        : undefined
-                    }
-                    hasTreeContent={hasTreeContent}
-                  >
-                    {isLoadingEmpty ? (
-                      <div className="space-y-1 py-1" data-global-sidebar-session-placeholder>
-                        {[0, 1, 2].map((item) => (
-                          <div key={item} className="h-8" aria-hidden="true" />
-                        ))}
-                      </div>
-                    ) : (
-                      <>
-                        {workspaceSessionState?.error && (
-                          <div className="my-1 rounded-lg border border-dashed border-[var(--line)] px-3 py-2">
-                            <div className="flex items-center gap-2 text-xs text-[var(--warning)]">
-                              <AlertIcon className="h-3.5 w-3.5" />
-                              <span className="min-w-0 flex-1 truncate">{workspaceSessionState.error}</span>
-                              <button
-                                type="button"
-                                onClick={() => ensureWorkspaceSessions([project.path], true)}
-                                className="rounded-md p-1 hover:bg-[var(--paper-inset)]"
-                                aria-label={tLauncher('rightRail.retry')}
-                              >
-                                <RefreshIcon className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                        {sessions.length === 0 && !workspaceSessionState?.error ? (
-                          <p className="px-3 py-2 text-xs text-[var(--ink-muted)]/70">
-                            {sessionView === 'favorites'
-                              ? tLauncher('rightRail.emptyFavorites')
-                              : t('globalSidebar.emptyWorkspaceSessions')}
-                          </p>
-                        ) : (
-                          <>
-                            {memberRecent.slice(0, limit).map((session) => renderSessionRow(session))}
-                            {limit < memberRecent.length && (
-                              <button
-                                type="button"
-                                onClick={() => onLoadMore(project, memberRecent.length)}
-                                className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
-                                data-global-sidebar-load-more
-                              >
-                                <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
-                                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                                  <span>{t('globalSidebar.earlierCount', { count: memberRecent.length - limit })}</span>
-                                  <ChevronDownIcon className="h-3 w-3 shrink-0" />
-                                </span>
-                              </button>
-                            )}
-                            {memberEarlier.length > 0 && (
-                              <div className={memberRecent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
-                                <button
-                                  type="button"
-                                  onClick={() => onToggleEarlier(project)}
-                                  aria-expanded={earlierExpanded}
-                                  className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
-                                  data-global-sidebar-earlier-toggle
-                                >
-                                  <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.earlier')}</span>
-                                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                                    <span>
-                                      {earlierExpanded
-                                        ? t('globalSidebar.earlierCollapse')
-                                        : t('globalSidebar.earlierCount', { count: memberEarlier.length })}
-                                    </span>
-                                    <ChevronDownIcon
-                                      className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
-                                        earlierExpanded ? 'rotate-180' : ''
-                                      }`}
-                                    />
-                                  </span>
-                                </button>
-                                {earlierExpanded && (
-                                  <div data-global-sidebar-earlier-list>
-                                    {memberEarlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
-                                    {earlierLimit < memberEarlier.length && (
-                                      <button
-                                        type="button"
-                                        onClick={() => onLoadMoreEarlier(project, memberEarlier.length)}
-                                        className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
-                                        data-global-sidebar-earlier-load-more
-                                      >
-                                        <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
-                                        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                                          <span>{t('globalSidebar.earlierCount', { count: memberEarlier.length - earlierLimit })}</span>
-                                          <ChevronDownIcon className="h-3 w-3 shrink-0" />
-                                        </span>
-                                      </button>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </>
-                    )}
-                  </WorkspaceSessionBranch>
+                  {shouldMountContent && renderWorkspaceFaceContent(faceMode, faceExpandedSet, isActiveFace)}
                 </div>
               );
             })}
-
-            {archivedProjects.length > 0 && (
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={onToggleArchived}
-                  aria-expanded={archivedExpanded}
-                  className="group/disclosure flex h-8 w-full items-center gap-3 rounded-lg pl-4 pr-3 text-sm text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
-                  data-global-sidebar-archived-toggle
-                >
-                  <SidebarDisclosureSlot expanded={archivedExpanded} group="archived">
-                    <ArchiveIcon className="h-4 w-4" />
-                  </SidebarDisclosureSlot>
-                  <span className="global-sidebar-label min-w-0 flex-1 truncate text-left">{t('globalSidebar.archived')}</span>
-                  <span className="text-xs tabular-nums text-[var(--ink-subtle)]">{archivedProjects.length}</span>
-                </button>
-                {archivedExpanded && (
-                  <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
-                    {archivedProjects.map((project) => (
-                      <ArchivedWorkspaceRow
-                        key={project.id}
-                        project={project}
-                        onUnarchive={() => onUnarchive(project)}
-                        onAgentSettings={(origin) => onAgentSettings(project, origin)}
-                        onOpenFolder={() => onOpenFolder(project)}
-                        onRemove={(origin) => onRemove(project, origin)}
-                        onMenuOpenChange={(open) => onNestedInteractionChange(`archived:${project.id}`, open)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

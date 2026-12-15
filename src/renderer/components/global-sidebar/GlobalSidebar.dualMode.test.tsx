@@ -1,10 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __resetEmployeeStoreForTest } from '@/config/services/employeeService';
-import { __resetShowAutomationSessionsForTest } from '@/utils/globalSidebarPreference';
+import {
+  __resetShowAutomationSessionsForTest,
+  resolveChatModeReturnTarget,
+} from '@/utils/globalSidebarPreference';
 import { i18n } from '@/i18n';
 import GlobalSidebar from './GlobalSidebar';
 
@@ -136,70 +137,102 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     window.localStorage.clear();
   });
 
-  it('defaults to 智能体会话 mode with original conversation sidebar, top button showing 智能体会议, and 3 fixed nav entries', async () => {
+  it('defaults to 智能体会话 mode with double-sided button, double-sided flipper, original sidebar, and 3 fixed nav entries', async () => {
     renderSidebar();
 
     await waitFor(() => {
       expect(screen.getByText('Alpha 团队')).toBeInTheDocument();
     });
 
-    const switchBtn = document.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-switch]');
+    const switchBtn = document.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-switch]')!;
     expect(switchBtn).toBeInTheDocument();
     expect(switchBtn).toHaveAttribute('data-workspace-mode', 'chat');
     expect(switchBtn).toHaveAttribute('aria-label', '智能体会议');
+    expect(switchBtn.style.willChange).toBe('');
+
+    const frontFace = switchBtn.querySelector<HTMLElement>('[data-global-sidebar-mode-face="front"]')!;
+    const backFace = switchBtn.querySelector<HTMLElement>('[data-global-sidebar-mode-face="back"]')!;
+    expect(frontFace).toHaveAttribute('aria-hidden', 'false');
+    expect(frontFace).toHaveTextContent('智能体会议');
+    expect(backFace).toHaveAttribute('aria-hidden', 'true');
+    expect(backFace).toHaveTextContent('智能体会话');
 
     // Three fixed nav entries stay resident
     expect(document.querySelector('[data-global-sidebar-nav-card="tasks"]')).toBeInTheDocument();
     expect(document.querySelector('[data-global-sidebar-nav-card="knowledge"]')).toBeInTheDocument();
     expect(document.querySelector('[data-global-sidebar-nav-card="project-management"]')).toBeInTheDocument();
 
-    // Original conversation sidebar: classic row (not team card v3) and expanded by default
-    const stage = document.querySelector('[data-global-sidebar-mode-stage]');
-    expect(stage).toHaveAttribute('data-global-sidebar-mode-stage', 'chat');
-    const row = screen.getByText('Alpha 团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    // Double-sided 180deg flipper structure & face isolation
+    const flipper = document.querySelector<HTMLElement>('[data-sidebar-mode-flipper]')!;
+    expect(flipper).toHaveAttribute('data-workspace-mode', 'chat');
+    expect(flipper.style.willChange).toBe('');
+
+    const chatFace = document.querySelector<HTMLElement>('[data-sidebar-face="chat"]')!;
+    const meetingFace = document.querySelector<HTMLElement>('[data-sidebar-face="meeting"]')!;
+    expect(chatFace).toHaveAttribute('aria-hidden', 'false');
+    expect(chatFace).toHaveAttribute('role', 'tree');
+    expect(meetingFace).toHaveAttribute('aria-hidden', 'true');
+    expect(meetingFace.hasAttribute('inert')).toBe(true);
+    expect(meetingFace.children.length).toBe(0);
+
+    const row = within(chatFace).getByText('Alpha 团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     expect(row.classList.contains('global-sidebar-team-card')).toBe(false);
     expect(row).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('需求讨论')).toBeInTheDocument();
+    expect(within(chatFace).getByText('需求讨论')).toBeInTheDocument();
   });
 
-  it('switches to 智能体会议 mode on click (team cards + button flips to 智能体会话 + opens meeting) and switches back cleanly', async () => {
+  it('flips 180deg to 智能体会议 mode on click, isolates inactive face, settles cleanly, and flips back to 智能体会话', async () => {
+    vi.useFakeTimers();
     const onOpenMeeting = vi.fn();
     const onSwitchToChatMode = vi.fn();
-    renderSidebar({ onOpenMeeting, onSwitchToChatMode } as never);
-
-    await waitFor(() => {
-      expect(screen.getByText('Alpha 团队')).toBeInTheDocument();
-    });
+    renderSidebar({ onOpenMeeting, onSwitchToChatMode });
 
     const switchBtn = document.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-switch]')!;
+    const flipper = document.querySelector<HTMLElement>('[data-sidebar-mode-flipper]')!;
+    const chatFace = document.querySelector<HTMLElement>('[data-sidebar-face="chat"]')!;
+    const meetingFace = document.querySelector<HTMLElement>('[data-sidebar-face="meeting"]')!;
+
     fireEvent.click(switchBtn);
 
     expect(switchBtn).toHaveAttribute('data-workspace-mode', 'meeting');
     expect(switchBtn).toHaveAttribute('aria-label', '智能体会话');
+    expect(switchBtn.classList.contains('is-flipping')).toBe(true);
+    expect(flipper).toHaveAttribute('data-workspace-mode', 'meeting');
     expect(onOpenMeeting).toHaveBeenCalledTimes(1);
 
-    // Three fixed nav entries remain resident in meeting mode
+    // During flip: meeting face is active, chat face is isolated (aria-hidden + inert)
+    expect(meetingFace).toHaveAttribute('aria-hidden', 'false');
+    expect(meetingFace).toHaveAttribute('role', 'tree');
+    expect(meetingFace.classList.contains('is-entering')).toBe(true);
+    expect(chatFace).toHaveAttribute('aria-hidden', 'true');
+    expect(chatFace.hasAttribute('inert')).toBe(true);
+
+    // Three fixed nav entries remain resident
     expect(document.querySelector('[data-global-sidebar-nav-card="tasks"]')).toBeInTheDocument();
     expect(document.querySelector('[data-global-sidebar-nav-card="knowledge"]')).toBeInTheDocument();
     expect(document.querySelector('[data-global-sidebar-nav-card="project-management"]')).toBeInTheDocument();
 
-    // Team cards v3 sidebar rendered in meeting mode
-    const stage = document.querySelector('[data-global-sidebar-mode-stage]');
-    expect(stage).toHaveAttribute('data-global-sidebar-mode-stage', 'meeting');
-    const teamCard = screen.getByText('Alpha 团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    // After flip settles, inactive face unmounts its inner tree cleanly
+    act(() => {
+      vi.advanceTimersByTime(650);
+    });
+    expect(switchBtn.classList.contains('is-flipping')).toBe(false);
+    expect(chatFace.children.length).toBe(0);
+
+    const teamCard = within(meetingFace).getByText('Alpha 团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     expect(teamCard.classList.contains('global-sidebar-team-card')).toBe(true);
     expect(teamCard.querySelector('[data-global-sidebar-team-add-member]')).toBeInTheDocument();
-
-    // Persisted in localStorage under new key
     expect(window.localStorage.getItem('agenteam:sidebar-workspace-mode:v1')).toBe('meeting');
 
-    // Click again to switch back to 智能体会话 mode
+    // Click again to flip back to 智能体会话 mode
     fireEvent.click(switchBtn);
     expect(switchBtn).toHaveAttribute('data-workspace-mode', 'chat');
     expect(switchBtn).toHaveAttribute('aria-label', '智能体会议');
+    expect(flipper).toHaveAttribute('data-workspace-mode', 'chat');
     expect(onSwitchToChatMode).toHaveBeenCalledTimes(1);
     expect(window.localStorage.getItem('agenteam:sidebar-workspace-mode:v1')).toBe('chat');
   });
@@ -213,21 +246,69 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     });
 
     const switchBtn = document.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-switch]')!;
+    const flipper = document.querySelector<HTMLElement>('[data-sidebar-mode-flipper]')!;
     expect(switchBtn).toHaveAttribute('data-workspace-mode', 'meeting');
     expect(switchBtn).toHaveAttribute('aria-label', '智能体会话');
+    expect(flipper).toHaveAttribute('data-workspace-mode', 'meeting');
     const teamCard = screen.getByText('Alpha 团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     expect(teamCard.classList.contains('global-sidebar-team-card')).toBe(true);
   });
+});
 
-  it('defines Option A 3D flip + reduced-motion fallback in index.css with zero permanent will-change', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
-    expect(css).toContain('.global-sidebar-mode-btn');
-    expect(css).toContain('rotateX(180deg)');
-    expect(css).toContain('backface-visibility: hidden');
-    expect(css).toContain('.global-sidebar-mode-stage');
-    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.global-sidebar-mode-btn/);
-    // Ensure no permanent will-change on the mode button or stage rules
-    const modeBlockMatch = css.match(/\.global-sidebar-mode-btn\s*\{[^}]*\}/);
-    expect(modeBlockMatch?.[0] ?? '').not.toContain('will-change');
+describe('resolveChatModeReturnTarget (never trapped on meeting page)', () => {
+  it('returns noop when active tab is not meeting', () => {
+    expect(
+      resolveChatModeReturnTarget(
+        [
+          { id: 't1', view: 'chat' },
+          { id: 't2', view: 'meeting' },
+        ],
+        't1',
+      ),
+    ).toEqual({ kind: 'noop' });
+  });
+
+  it('focuses an existing chat tab when leaving meeting view', () => {
+    expect(
+      resolveChatModeReturnTarget(
+        [
+          { id: 't-launch', view: 'launcher' },
+          { id: 't-chat', view: 'chat' },
+          { id: 't-meet', view: 'meeting' },
+        ],
+        't-meet',
+      ),
+    ).toEqual({ kind: 'focus', tabId: 't-chat' });
+  });
+
+  it('focuses launcher tab when no chat tab exists', () => {
+    expect(
+      resolveChatModeReturnTarget(
+        [
+          { id: 't-tc', view: 'taskcenter' },
+          { id: 't-launch', view: 'launcher' },
+          { id: 't-meet', view: 'meeting' },
+        ],
+        't-meet',
+      ),
+    ).toEqual({ kind: 'focus', tabId: 't-launch' });
+  });
+
+  it('focuses another non-meeting tab when neither chat nor launcher exists', () => {
+    expect(
+      resolveChatModeReturnTarget(
+        [
+          { id: 't-pm', view: 'projectmanagement' },
+          { id: 't-meet', view: 'meeting' },
+        ],
+        't-meet',
+      ),
+    ).toEqual({ kind: 'focus', tabId: 't-pm' });
+  });
+
+  it('opens a new launcher tab when every open tab is a meeting tab', () => {
+    expect(
+      resolveChatModeReturnTarget([{ id: 't-meet', view: 'meeting' }], 't-meet'),
+    ).toEqual({ kind: 'open-launcher' });
   });
 });
