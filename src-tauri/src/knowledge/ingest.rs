@@ -3,7 +3,7 @@ pub mod embedding_stage;
 #[cfg(test)]
 mod tests;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -63,6 +63,7 @@ struct Queue {
     closed: bool,
     pending: VecDeque<String>,
     active: Option<(String, Arc<AtomicBool>)>,
+    pending_auto_curate_kbs: HashSet<String>,
 }
 
 pub struct KnowledgeIngestManager {
@@ -270,22 +271,40 @@ impl KnowledgeIngestManager {
         queue.active = Some((id.clone(), Arc::clone(&cancelled)));
         let manager = Arc::clone(self);
         tauri::async_runtime::spawn_blocking(move || {
-            manager.run_one(&id, &cancelled);
-            if let Ok(mut queue) = manager.queue() {
+            let ready_kb = manager.run_one(&id, &cancelled);
+            let drained_kbs: Vec<String> = if let Ok(mut queue) = manager.queue() {
+                if let Some(kb_id) = ready_kb {
+                    queue.pending_auto_curate_kbs.insert(kb_id);
+                }
                 queue.active = None;
                 manager.start_next(&mut queue);
+                let drained =
+                    if !queue.closed && queue.active.is_none() && queue.pending.is_empty() {
+                        queue.pending_auto_curate_kbs.drain().collect()
+                    } else {
+                        Vec::new()
+                    };
                 manager.settled.notify_all();
+                drained
+            } else {
+                Vec::new()
+            };
+            for kb_id in drained_kbs {
+                super::curator_task::schedule_auto_curation_on_ready(
+                    Arc::clone(&manager.store),
+                    kb_id,
+                );
             }
         });
     }
 
-    fn run_one(&self, id: &str, cancelled: &AtomicBool) {
+    fn run_one(&self, id: &str, cancelled: &AtomicBool) -> Option<String> {
         // Each settlement checks the attempt ID and current phase under the
         // Store lock. A late worker cannot override a cancellation or retry.
         let conversion = match self.store.ingest_job(id) {
             Ok(job) if job.status == SourceStatus::Chunking => Ok(()),
             Ok(job) if job.status == SourceStatus::Queued => self.convert_one(id, cancelled),
-            Ok(_) => return,
+            Ok(_) => return None,
             Err(code) => Err(ConversionError::store(code)),
         };
         match conversion {
@@ -297,10 +316,7 @@ impl KnowledgeIngestManager {
                                 if let Some(stage) = &self.embedding {
                                     stage.spawn_source(job.kb_id.clone(), job.source_id);
                                 }
-                                super::curator_task::schedule_auto_curation_on_ready(
-                                    Arc::clone(&self.store),
-                                    job.kb_id,
-                                );
+                                return Some(job.kb_id);
                             }
                         }
                     }
@@ -329,6 +345,7 @@ impl KnowledgeIngestManager {
                 let _ = self.store.interrupt_ingest(id);
             }
         }
+        None
     }
 
     fn convert_one(&self, id: &str, cancelled: &AtomicBool) -> Result<(), ConversionError> {

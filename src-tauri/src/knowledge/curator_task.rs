@@ -249,6 +249,8 @@ pub(super) async fn create(
     })
     .await?;
     if let Err(code) = reconcile(tasks, &kb, false).await {
+        // Clean up any curator task created before reconcile failed, then remove the newly created KB.
+        let _ = remove_curator(tasks, &kb.id).await;
         let rollback_store = Arc::clone(&store);
         let rollback_id = kb.id.clone();
         let _ = blocking(move || rollback_store.delete(&rollback_id)).await;
@@ -276,12 +278,7 @@ pub(super) async fn update(
         storage.update(&kb_id, patch)
     })
     .await?;
-    if let Err(code) = reconcile(tasks, &kb, false).await {
-        let rollback_store = Arc::clone(&store);
-        let rollback_id = kb.id.clone();
-        let _ = blocking(move || rollback_store.delete(&rollback_id)).await;
-        return Err(code);
-    }
+    reconcile(tasks, &kb, false).await?;
     Ok(kb)
 }
 
@@ -322,6 +319,15 @@ pub(super) async fn run_now(store: Arc<KnowledgeStore>, kb_id: String) -> StoreR
 }
 
 const AUTO_CURATE_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(5);
+const AUTO_CURATE_BUSY_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(15);
+const AUTO_CURATE_MAX_BUSY_RETRIES: u8 = 24;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutoCurateOutcome {
+    Triggered,
+    Busy,
+    Skipped,
+}
 
 fn auto_curate_generations() -> &'static Mutex<HashMap<String, u64>> {
     static GENERATIONS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
@@ -349,24 +355,49 @@ fn claim_auto_curate_generation(kb_id: &str, expected: u64) -> bool {
     }
 }
 
+fn should_retry_busy(retries: u8) -> bool {
+    retries < AUTO_CURATE_MAX_BUSY_RETRIES
+}
+
 /// Schedule a debounced auto-curation run after one or more sources become Ready.
 ///
 /// Rapid multi-file imports coalesce into a single curation trigger after `AUTO_CURATE_DEBOUNCE`.
-/// Only libraries in `CurationMode::Auto` with a bound curator agent and pending sources will run.
+/// If the library's curator task is already running, re-arms a bounded retry so newly imported
+/// files are curated once the in-flight run finishes instead of being silently dropped.
 pub(crate) fn schedule_auto_curation_on_ready(store: Arc<KnowledgeStore>, kb_id: String) {
     if task::get_task_store().is_none() {
         return;
     }
+    schedule_auto_curation_with_delay(store, kb_id, AUTO_CURATE_DEBOUNCE, 0);
+}
+
+fn schedule_auto_curation_with_delay(
+    store: Arc<KnowledgeStore>,
+    kb_id: String,
+    delay: std::time::Duration,
+    busy_retries: u8,
+) {
     let generation = bump_auto_curate_generation(&kb_id);
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(AUTO_CURATE_DEBOUNCE).await;
+        tokio::time::sleep(delay).await;
         if !claim_auto_curate_generation(&kb_id, generation) {
             return;
         }
-        if let Err(code) = trigger_auto_curation_if_eligible(store, kb_id.clone()).await {
-            crate::ulog_warn!(
-                "[knowledge] auto-curation on ready skipped/failed kb={kb_id} code={code:?}"
-            );
+        match trigger_auto_curation_if_eligible(Arc::clone(&store), kb_id.clone()).await {
+            Ok(AutoCurateOutcome::Busy) if should_retry_busy(busy_retries) => {
+                schedule_auto_curation_with_delay(
+                    store,
+                    kb_id,
+                    AUTO_CURATE_BUSY_RETRY_DELAY,
+                    busy_retries + 1,
+                );
+            }
+            Ok(_) => {}
+            Err(code) => {
+                crate::ulog_warn!(
+                    "[knowledge] auto-curation on ready skipped/failed kb={kb_id} code={code:?}"
+                );
+            }
         }
     });
 }
@@ -374,10 +405,18 @@ pub(crate) fn schedule_auto_curation_on_ready(store: Arc<KnowledgeStore>, kb_id:
 async fn trigger_auto_curation_if_eligible(
     store: Arc<KnowledgeStore>,
     kb_id: String,
-) -> StoreResult<bool> {
+) -> StoreResult<AutoCurateOutcome> {
     let Some(tasks) = task::get_task_store() else {
-        return Ok(false);
+        return Ok(AutoCurateOutcome::Skipped);
     };
+    trigger_auto_curation_with_tasks(store, tasks, kb_id).await
+}
+
+async fn trigger_auto_curation_with_tasks(
+    store: Arc<KnowledgeStore>,
+    tasks: &TaskStore,
+    kb_id: String,
+) -> StoreResult<AutoCurateOutcome> {
     let _control = store.curator_control.lock().await;
     let storage = Arc::clone(&store);
     let lookup_id = kb_id.clone();
@@ -392,24 +431,24 @@ async fn trigger_auto_curation_if_eligible(
         || kb.curator_agent_id.is_none()
         || pending_count == 0
     {
-        return Ok(false);
+        return Ok(AutoCurateOutcome::Skipped);
     }
 
     let Some(task_id) = reconcile(tasks, &kb, false).await? else {
-        return Ok(false);
+        return Ok(AutoCurateOutcome::Skipped);
     };
     if get_task_scheduler()
         .execution_projection(&task_id)
         .await
         .is_some()
     {
-        return Ok(false);
+        return Ok(AutoCurateOutcome::Busy);
     }
     get_task_scheduler()
         .trigger_now(&task_id)
         .await
         .map_err(|_| KbStoreUnavailable)?;
-    Ok(true)
+    Ok(AutoCurateOutcome::Triggered)
 }
 
 pub(crate) async fn recover(store: &Arc<KnowledgeStore>, tasks: &TaskStore) {
@@ -550,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_curation_debounce_coalesces_generations() {
+    fn auto_curation_debounce_coalesces_generations_and_bounds_busy_retries() {
         let kb_id = "kb_debounce_test";
         let g1 = bump_auto_curate_generation(kb_id);
         let g2 = bump_auto_curate_generation(kb_id);
@@ -558,6 +597,9 @@ mod tests {
         assert!(!claim_auto_curate_generation(kb_id, g1));
         assert!(claim_auto_curate_generation(kb_id, g2));
         assert!(!claim_auto_curate_generation(kb_id, g2));
+        assert!(should_retry_busy(0));
+        assert!(should_retry_busy(AUTO_CURATE_MAX_BUSY_RETRIES - 1));
+        assert!(!should_retry_busy(AUTO_CURATE_MAX_BUSY_RETRIES));
     }
 
     #[tokio::test]
@@ -565,8 +607,7 @@ mod tests {
         task::ensure_test_docs_root();
         let data = tempdir().unwrap();
         let store = Arc::new(KnowledgeStore::new(data.path().join("app")));
-        let tasks = Arc::new(TaskStore::new(data.path().join("tasks")));
-        task::set_task_store(Arc::clone(&tasks));
+        let tasks = TaskStore::new(data.path().join("tasks"));
 
         let manual_kb = store
             .create(KnowledgeBasePatch {
@@ -577,10 +618,10 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            trigger_auto_curation_if_eligible(Arc::clone(&store), manual_kb.id.clone())
+            trigger_auto_curation_with_tasks(Arc::clone(&store), &tasks, manual_kb.id.clone())
                 .await
                 .unwrap(),
-            false
+            AutoCurateOutcome::Skipped
         );
 
         let off_kb = store
@@ -592,10 +633,10 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            trigger_auto_curation_if_eligible(Arc::clone(&store), off_kb.id.clone())
+            trigger_auto_curation_with_tasks(Arc::clone(&store), &tasks, off_kb.id.clone())
                 .await
                 .unwrap(),
-            false
+            AutoCurateOutcome::Skipped
         );
 
         let auto_empty_kb = store
@@ -608,10 +649,40 @@ mod tests {
         assert_eq!(auto_empty_kb.curation_mode, CurationMode::Auto);
         assert_eq!(auto_empty_kb.curation_interval_minutes, 4320);
         assert_eq!(
-            trigger_auto_curation_if_eligible(Arc::clone(&store), auto_empty_kb.id.clone())
+            trigger_auto_curation_with_tasks(Arc::clone(&store), &tasks, auto_empty_kb.id.clone())
                 .await
                 .unwrap(),
-            false
+            AutoCurateOutcome::Skipped
         );
+    }
+
+    #[tokio::test]
+    async fn reconcile_failure_during_update_never_deletes_existing_library() {
+        task::ensure_test_docs_root();
+        let data = tempdir().unwrap();
+        let store = Arc::new(KnowledgeStore::new(data.path().join("app")));
+        let tasks = TaskStore::new(data.path().join("tasks"));
+
+        let kb = store
+            .create(KnowledgeBasePatch {
+                name: Some("Existing KB".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let updated = store
+            .update(
+                &kb.id,
+                KnowledgeBasePatch {
+                    curator_agent_id: Some(Some("nonexistent-agent-id".into())),
+                    curation_mode: Some(CurationMode::Auto),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        // Reconcile fails with KbInvalidInput for unknown agent, but the library remains intact.
+        assert_eq!(reconcile(&tasks, &updated, false).await, Err(KbInvalidInput));
+        let surviving = store.get(&kb.id).expect("library must never be deleted on update");
+        assert_eq!(surviving.id, kb.id);
     }
 }
