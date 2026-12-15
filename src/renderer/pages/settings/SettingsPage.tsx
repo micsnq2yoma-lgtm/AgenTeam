@@ -32,6 +32,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { brandSlogans } from '@/assets/brand/brand';
@@ -39,13 +40,21 @@ import { ProductWordmark } from '@/components/brand/ProductWordmark';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { emit } from '@tauri-apps/api/event';
-import { listenWithCleanup } from '@/utils/tauriListen';
 import { expandAgenteamUserPath } from '@/utils/appDataDir';
 
 import { track } from '@/analytics';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useEscapeCloseLayer } from '@/hooks/useEscapeCloseLayer';
-import type { UpdateChannel, UpdateIssueCode } from '@/hooks/useUpdater';
+import {
+  updaterErrorCopyKey,
+  type UpdaterChannel,
+  type UpdaterEligibilityResult,
+  type UpdaterErrorCode,
+} from '@/hooks/useUpdater';
+import {
+  getAccountSnapshot,
+  subscribeAccount,
+} from '@/features/account/accountStore';
 import { Z_CLASS, Z_LAYER } from '@/utils/zLayers';
 import { useTtsPreview, type TtsPreviewSettings } from './hooks/useTtsPreview';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
@@ -363,25 +372,13 @@ function isSubscriptionLoginActiveStatus(
 }
 
 export interface SettingsBetaChannelProps {
-  updateChannel?: UpdateChannel;
+  updateChannel?: UpdaterChannel;
+  updateSelectedChannel?: UpdaterChannel;
   updateBetaAllowed?: boolean;
-  updateIssue?: UpdateIssueCode | null;
-  onUpdateChannelChange?: (channel: UpdateChannel) => void;
-}
-
-function getUpdateIssueCopyKey(
-  issue: UpdateIssueCode | null | undefined,
-): string | null {
-  switch (issue) {
-    case 'revoked':
-      return 'about.errorRevoked';
-    case 'integrity':
-      return 'about.errorIntegrity';
-    case 'transient':
-      return 'about.errorRetry';
-    default:
-      return null;
-  }
+  updateErrorCode?: UpdaterErrorCode | null;
+  updateProgress?: number | null;
+  onUpdateChannelChange?: (channel: UpdaterChannel) => void | Promise<void>;
+  onCheckUpdaterEligibility?: () => Promise<UpdaterEligibilityResult | null>;
 }
 
 export function UpdateChannelSegmentedControl({
@@ -389,19 +386,19 @@ export function UpdateChannelSegmentedControl({
   onChange,
   disabled = false,
 }: {
-  value: UpdateChannel;
-  onChange: (channel: UpdateChannel) => void;
+  value: UpdaterChannel;
+  onChange: (channel: UpdaterChannel) => void;
   disabled?: boolean;
 }) {
   const { t: tSettings } = useTranslation('settings');
-  const options: ReadonlyArray<{ value: UpdateChannel; label: string }> = [
+  const options: ReadonlyArray<{ value: UpdaterChannel; label: string }> = [
     { value: 'stable', label: tSettings('about.channelStable') },
     { value: 'beta', label: tSettings('about.channelBeta') },
   ];
 
   const handleKeyDown = (
     event: React.KeyboardEvent<HTMLInputElement>,
-    current: UpdateChannel,
+    current: UpdaterChannel,
   ) => {
     if (disabled) return;
     const currentIndex = options.findIndex((option) => option.value === current);
@@ -474,9 +471,12 @@ export default function Settings({
   updateReady: propUpdateReady,
   updateVersion: propUpdateVersion,
   updateChannel = 'stable',
+  updateSelectedChannel,
   updateBetaAllowed = false,
-  updateIssue = null,
+  updateErrorCode = null,
+  updateProgress = null,
   onUpdateChannelChange,
+  onCheckUpdaterEligibility,
   updateChecking,
   updateDownloading,
   updateInstalling,
@@ -485,7 +485,19 @@ export default function Settings({
   onRestartAndUpdate,
 }: SettingsProps & SettingsBetaChannelProps) {
   const linuxDesktop = isLinuxDesktop();
-  const settingsUpdateIssueKey = getUpdateIssueCopyKey(updateIssue);
+  const settingsUpdateIssueKey = updaterErrorCopyKey(updateErrorCode);
+  const selectedUpdateChannel = updateSelectedChannel ?? updateChannel;
+  const accountSnapshot = useSyncExternalStore(
+    subscribeAccount,
+    getAccountSnapshot,
+    getAccountSnapshot,
+  );
+  const accountStatus = accountSnapshot.status;
+  const accountSignedIn = accountStatus?.state === 'signedIn';
+  const accountGeneration = accountSignedIn ? accountStatus.generation : null;
+  const eligibilityQueryKeyRef = useRef<string | null>(null);
+  const onCheckUpdaterEligibilityRef = useRef(onCheckUpdaterEligibility);
+  onCheckUpdaterEligibilityRef.current = onCheckUpdaterEligibility;
   const restrictEgress = useEgressRestrictionEnabled();
   const cliProxy = useCliProxyStatus();
   const {
@@ -589,6 +601,23 @@ export default function Settings({
     navigationNonce,
     onSectionChange,
   });
+  // §5.1: eligibility is queried on demand only when a signed-in user opens
+  // About (or manually checks). Normal/signed-out views stay zero-DOM and make
+  // zero beta requests.
+  useEffect(() => {
+    const aboutActive =
+      mode === 'settings' && activeSection === 'about' && isActive !== false;
+    if (!aboutActive || !accountSignedIn || accountGeneration === null) {
+      eligibilityQueryKeyRef.current = null;
+      return;
+    }
+    const key = String(accountGeneration);
+    if (eligibilityQueryKeyRef.current === key) return;
+    const check = onCheckUpdaterEligibilityRef.current;
+    if (!check) return;
+    eligibilityQueryKeyRef.current = key;
+    void Promise.resolve(check()).catch(() => null);
+  }, [mode, activeSection, isActive, accountSignedIn, accountGeneration]);
   useEffect(() => {
     if (mode !== 'capabilities') return;
     if (
@@ -660,26 +689,8 @@ export default function Settings({
     [summonEnabled, summonAccelerator],
   );
 
-  // Download progress — listen directly for Tauri events to avoid re-render blast radius
-  // through the MemoizedTabContent tree (only Settings needs this value)
-  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
-  useEffect(() => {
-    if (mode !== 'settings') return;
-    if (!isTauriEnvironment()) return;
-    const ac = new AbortController();
-    void listenWithCleanup<{ percent: number | null }>(
-      'updater:download-progress',
-      (event) => {
-        setDownloadProgress(event.payload.percent);
-      },
-      ac.signal,
-    );
-    return () => ac.abort();
-  }, [mode]);
-  // Reset progress when download completes (updateReady becomes true)
-  useEffect(() => {
-    if (propUpdateReady) setDownloadProgress(null);
-  }, [propUpdateReady]);
+  // Download progress comes from the authoritative updater snapshot prop.
+  const downloadProgress = updateProgress;
 
   // #230: The proxy host/port fields previously called updateConfig() on every
   // keystroke. Each call writes config.json AND — via ConfigProvider's
@@ -5748,12 +5759,17 @@ export default function Settings({
                     <p className="text-sm font-medium text-[var(--ink-muted)]">
                       Version {appVersion || '...'}
                     </p>
-                    {!linuxDesktop && updateBetaAllowed && (
-                      <UpdateChannelSegmentedControl
-                        value={updateChannel}
-                        onChange={(next) => onUpdateChannelChange?.(next)}
-                      />
-                    )}
+                    {!linuxDesktop &&
+                      updateBetaAllowed &&
+                      updateErrorCode !== 'BETA_NOT_ELIGIBLE' &&
+                      updateErrorCode !== 'UNAUTHORIZED' && (
+                        <UpdateChannelSegmentedControl
+                          value={selectedUpdateChannel}
+                          onChange={(next) => {
+                            void onUpdateChannelChange?.(next);
+                          }}
+                        />
+                      )}
                     {!linuxDesktop && !propUpdateReady && !updateDownloading && (
                       <button
                         type="button"
@@ -5762,11 +5778,20 @@ export default function Settings({
                             toast.error(tSettings('about.desktopOnly'));
                             return;
                           }
+                          if (accountSignedIn && onCheckUpdaterEligibility) {
+                            await onCheckUpdaterEligibility().catch(() => null);
+                          }
                           const result = await onCheckForUpdate();
                           if (result === 'up-to-date') {
                             toast.info(tSettings('about.upToDate'));
                           } else if (result === 'downloading') {
                             toast.info(tSettings('about.foundDownloading'));
+                          } else if (result === 'revoked') {
+                            toast.error(tSettings('about.errorRevoked'));
+                          } else if (result === 'integrity') {
+                            toast.error(tSettings('about.errorIntegrity'));
+                          } else if (result === 'transient') {
+                            toast.error(tSettings('about.errorRetry'));
                           } else if (result === 'error') {
                             toast.error(tSettings('about.checkFailed'));
                           }

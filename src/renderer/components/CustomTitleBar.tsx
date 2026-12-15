@@ -253,7 +253,16 @@ export default function CustomTitleBar({
                             data-no-drag
                         >
                             <RefreshIcon className={`h-3.5 w-3.5 ${updateInstalling ? 'animate-spin' : ''}`} />
-                            <span>{updateInstalling ? t('titlebar.installing') : t('titlebar.restartUpdate')}</span>
+                            {!updateInstalling && updateChannel === 'beta' && updateVersion && (
+                                <span>{t('titlebar.updateToBetaVersion', { version: updateVersion })}</span>
+                            )}
+                            <span>
+                                {updateInstalling
+                                    ? t('titlebar.installing')
+                                    : updateChannel === 'beta'
+                                        ? t('titlebar.restartInstall')
+                                        : t('titlebar.restartUpdate')}
+                            </span>
                         </button>
                         <TitlebarDragSpacer className="w-1" />
                     </>

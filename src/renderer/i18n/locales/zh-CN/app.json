@@ -86,14 +86,13 @@
     "restartAndUpdate": "重启并更新",
     "installing": "安装中…",
     "restartUpdate": "重启更新",
+    "restartInstall": "重启安装",
     "minimize": "最小化",
     "maximize": "最大化",
     "restoreWindow": "还原",
     "close": "关闭"
   },
   "appChrome": {
-    "updateVerifyFailed": "无法验证更新（网络异常），请稍后重试",
-    "updateExpiredRedownloading": "已下载的更新已过期，正在重新下载新版本...",
     "updateInstallBlocked": "后台服务仍在退出，更新包已保留，请稍后重试或重启电脑后安装",
     "updateInstallFailed": "安装更新失败，请重试或前往设置页手动重新检查",
     "updateRevoked": "此版本已撤回",

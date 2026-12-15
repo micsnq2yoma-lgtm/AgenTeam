@@ -183,12 +183,14 @@ describe('Ubuntu settings availability', () => {
     settingsMocks.linux = true;
     const onCheckForUpdate = vi.fn();
     const { container } = render(<ToastProvider><Settings mode="settings" initialSection="desktop-pet" isActive
+      updateBetaAllowed updateSelectedChannel="beta" updateErrorCode={null}
       onCheckForUpdate={onCheckForUpdate} /></ToastProvider>);
     // Team skins work everywhere; only the native desktop pet is unsupported on Linux.
     await waitFor(() => expect(container.querySelector('[data-team-appearance]')).toBeInTheDocument());
     expect(container.querySelector('[data-team-appearance-pet]')).not.toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: String(i18n.t('sidebar.nav.about', { ns: 'settings' })) }));
     await waitFor(() => expect(screen.getByText(String(i18n.t('about.manualLinuxUpdate', { ns: 'settings' })))).toBeInTheDocument());
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: String(i18n.t('about.checkUpdates', { ns: 'settings' })) })).not.toBeInTheDocument();
     expect(screen.queryByText(String(i18n.t('about.developer.codexProviderTitle', { ns: 'settings' })))).not.toBeInTheDocument();
     expect(onCheckForUpdate).not.toHaveBeenCalled();

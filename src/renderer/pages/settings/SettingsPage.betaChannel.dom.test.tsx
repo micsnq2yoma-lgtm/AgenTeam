@@ -1,9 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 import { ToastProvider } from '@/components/Toast';
 import { ThemeRuntimeProvider } from '@/theme/ThemeRuntime';
 import { DEFAULT_CONFIG, type AppConfig, type Project, type Provider } from '@/config/types';
+import { accountActions, __resetAccountStoreForTest } from '@/features/account/accountStore';
+import type { UpdaterEligibilityResult } from '@/hooks/useUpdater';
 import Settings from './SettingsPage';
 
 const settingsMocks = vi.hoisted(() => ({
@@ -77,9 +79,24 @@ vi.mock('@/api/apiFetch', () => ({
 
 type ExtraSettingsProps = {
   updateChannel?: 'stable' | 'beta';
+  updateSelectedChannel?: 'stable' | 'beta';
   updateBetaAllowed?: boolean;
-  updateIssue?: 'revoked' | 'integrity' | 'transient' | 'no-update' | null;
+  updateErrorCode?:
+    | 'REVOKED'
+    | 'INTEGRITY_ERROR'
+    | 'OFFLINE'
+    | 'SERVER_ERROR'
+    | 'BETA_NOT_ELIGIBLE'
+    | 'UNAUTHORIZED'
+    | 'EGRESS_BLOCKED'
+    | 'VERSION_MISMATCH'
+    | null;
+  updateProgress?: number | null;
   onUpdateChannelChange?: (channel: 'stable' | 'beta') => void;
+  onCheckUpdaterEligibility?: () => Promise<UpdaterEligibilityResult | null>;
+  onCheckForUpdate?: () => Promise<
+    'up-to-date' | 'downloading' | 'error' | 'revoked' | 'integrity' | 'transient' | 'silent' | 'ahead'
+  >;
 };
 
 type RenderSettingsProps = React.ComponentProps<typeof Settings> & ExtraSettingsProps;
@@ -94,9 +111,25 @@ function renderSettings(props: RenderSettingsProps = {}) {
   );
 }
 
+function signIn(generation = 1) {
+  act(() => {
+    accountActions.apply({
+      baseUrl: 'https://api.agenteamhub.com',
+      state: 'signedIn',
+      userId: 'user-1',
+      deviceId: 'device-1',
+      identities: [],
+      displayName: 'Dev',
+      avatarSha256: null,
+      generation,
+    });
+  });
+}
+
 describe('SettingsPage About beta channel controls', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    __resetAccountStoreForTest();
     await i18n.changeLanguage('zh-CN');
     settingsMocks.config = {
       ...DEFAULT_CONFIG,
@@ -106,13 +139,18 @@ describe('SettingsPage About beta channel controls', () => {
     settingsMocks.updateConfig.mockResolvedValue(undefined);
     settingsMocks.invoke.mockResolvedValue(undefined);
   });
+  afterEach(() => {
+    __resetAccountStoreForTest();
+  });
 
-  it('exposes zero beta-channel DOM to normal users', async () => {
-    const { container } = renderSettings();
+  it('exposes zero beta-channel DOM and makes zero beta requests for normal users and signed-out About', async () => {
+    const onCheckUpdaterEligibility = vi.fn();
+    const { container } = renderSettings({ onCheckUpdaterEligibility });
 
     await waitFor(() => {
       expect(screen.getByText(/Version\s+dev/i)).toBeInTheDocument();
     });
+    expect(onCheckUpdaterEligibility).not.toHaveBeenCalled();
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.queryByText('稳定版')).not.toBeInTheDocument();
@@ -121,11 +159,84 @@ describe('SettingsPage About beta channel controls', () => {
     expect(container.querySelector('[data-update-channel-control]')).toBeNull();
   });
 
+  it('queries eligibility on demand when a signed-in user opens About and renders capsule only after eligible', async () => {
+    const onCheckUpdaterEligibility = vi.fn(async () => ({
+      eligible: true,
+      orgSlug: 'agenteam-dev',
+      defaultChannel: 'stable' as const,
+    }));
+    const props = {
+      updateBetaAllowed: false,
+      onCheckUpdaterEligibility,
+    };
+    const view = renderSettings(props);
+    await waitFor(() => expect(screen.getByText(/Version\s+dev/i)).toBeInTheDocument());
+    expect(onCheckUpdaterEligibility).not.toHaveBeenCalled();
+
+    signIn();
+    await waitFor(() => expect(onCheckUpdaterEligibility).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+
+    view.rerender(
+      <ThemeRuntimeProvider selection={null}>
+        <ToastProvider>
+          <Settings initialSection="about" {...props} updateBetaAllowed />
+        </ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
+    expect(screen.getByRole('radiogroup', { name: '更新通道' })).toBeInTheDocument();
+    expect(onCheckUpdaterEligibility).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays empty for signed-in ineligible users with zero beta DOM and silent eligibility error codes', async () => {
+    const onCheckUpdaterEligibility = vi.fn(async () => ({
+      eligible: false,
+      orgSlug: 'agenteam-dev',
+      defaultChannel: 'stable' as const,
+    }));
+    const view = renderSettings({ onCheckUpdaterEligibility });
+    signIn();
+    await waitFor(() => expect(onCheckUpdaterEligibility).toHaveBeenCalled());
+    expect(onCheckUpdaterEligibility).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <ThemeRuntimeProvider selection={null}>
+        <ToastProvider>
+          <Settings
+            initialSection="about"
+            updateBetaAllowed
+            updateErrorCode="BETA_NOT_ELIGIBLE"
+            onCheckUpdaterEligibility={onCheckUpdaterEligibility}
+          />
+        </ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText('此版本已撤回')).not.toBeInTheDocument();
+
+    view.rerender(
+      <ThemeRuntimeProvider selection={null}>
+        <ToastProvider>
+          <Settings
+            initialSection="about"
+            updateBetaAllowed
+            updateErrorCode="UNAUTHORIZED"
+            onCheckUpdaterEligibility={onCheckUpdaterEligibility}
+          />
+        </ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('lets eligible developers switch channels by click and keyboard without a confirmation modal', async () => {
     const onChange = vi.fn();
     const { container } = renderSettings({
       updateBetaAllowed: true,
       updateChannel: 'stable',
+      updateSelectedChannel: 'stable',
       onUpdateChannelChange: onChange,
     });
 
@@ -153,6 +264,7 @@ describe('SettingsPage About beta channel controls', () => {
     renderSettings({
       updateBetaAllowed: true,
       updateChannel: 'beta',
+      updateSelectedChannel: 'beta',
       updateReady: true,
       updateVersion: '0.8.16',
       onUpdateChannelChange: onChange,
@@ -171,21 +283,64 @@ describe('SettingsPage About beta channel controls', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('shows progress from the snapshot while downloading and still allows channel switch', async () => {
+    renderSettings({
+      updateBetaAllowed: true,
+      updateChannel: 'beta',
+      updateSelectedChannel: 'beta',
+      updateDownloading: true,
+      updateVersion: '0.8.16',
+      updateProgress: 42,
+      onUpdateChannelChange: vi.fn(),
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/42%/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/内测版 v0\.8\.16/)).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: '更新通道' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '检查更新' })).not.toBeInTheDocument();
+  });
+
   it.each([
-    ['revoked', '此版本已撤回'],
-    ['integrity', '更新文件无效'],
-    ['transient', '稍后重试'],
-  ] as const)('renders single-line short copy for %s', async (updateIssue, copy) => {
+    ['REVOKED', '此版本已撤回'],
+    ['INTEGRITY_ERROR', '更新文件无效'],
+    ['OFFLINE', '稍后重试'],
+    ['SERVER_ERROR', '稍后重试'],
+    ['EGRESS_BLOCKED', '稍后重试'],
+    ['VERSION_MISMATCH', '稍后重试'],
+  ] as const)('renders single-line short copy for %s', async (updateErrorCode, copy) => {
     renderSettings({
       updateBetaAllowed: true,
       updateChannel: 'stable',
-      updateIssue,
+      updateErrorCode,
     });
 
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent(copy);
     });
     expect(screen.getByText(copy)).toBeInTheDocument();
+  });
+
+  it('queries eligibility before a manual check for signed-in users and uses short toast copy only', async () => {
+    const order: string[] = [];
+    const onCheckUpdaterEligibility = vi.fn(async () => {
+      order.push('eligibility');
+      return { eligible: true, orgSlug: 'agenteam-dev', defaultChannel: 'stable' as const };
+    });
+    const onCheckForUpdate = vi.fn(async () => {
+      order.push('check');
+      return 'revoked' as const;
+    });
+    renderSettings({ onCheckUpdaterEligibility, onCheckForUpdate });
+    signIn();
+    await waitFor(() => expect(onCheckUpdaterEligibility).toHaveBeenCalled());
+    order.length = 0;
+    onCheckUpdaterEligibility.mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: '检查更新' }));
+    await waitFor(() => expect(onCheckForUpdate).toHaveBeenCalled());
+    expect(order).toEqual(['eligibility', 'check']);
+    expect(screen.queryByText(/REVOKED/)).not.toBeInTheDocument();
   });
 
   it('keeps the installed version row truthful after switching back to stable', async () => {
@@ -196,7 +351,8 @@ describe('SettingsPage About beta channel controls', () => {
             initialSection="about"
             updateBetaAllowed
             updateChannel="beta"
-            updateIssue={null}
+            updateSelectedChannel="beta"
+            updateErrorCode={null}
           />
         </ToastProvider>
       </ThemeRuntimeProvider>,
@@ -212,7 +368,8 @@ describe('SettingsPage About beta channel controls', () => {
             initialSection="about"
             updateBetaAllowed
             updateChannel="stable"
-            updateIssue={null}
+            updateSelectedChannel="stable"
+            updateErrorCode={null}
           />
         </ToastProvider>
       </ThemeRuntimeProvider>,
