@@ -25,6 +25,30 @@ use crate::{ulog_info, ulog_warn};
 const STORE_VERSION: u32 = 1;
 const EMPLOYEES_FILENAME: &str = "employees.json";
 const DEFAULT_EMPLOYEE_NAME: &str = "未命名智能体";
+const FRESH_SETUP_SESSION_GRACE_SECS: i64 = 5;
+
+fn is_fresh_setup_session(session: &Value, now: DateTime<Utc>) -> bool {
+    let is_agent_setup = session
+        .get("origin")
+        .and_then(|v| v.get("surface"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        == Some("agent_setup");
+    if !is_agent_setup {
+        return false;
+    }
+    let Some(created_at) = session
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw.trim()).ok())
+    else {
+        return false;
+    };
+    let age_secs = now
+        .signed_duration_since(created_at.with_timezone(&Utc))
+        .num_seconds();
+    age_secs < FRESH_SETUP_SESSION_GRACE_SECS
+}
 
 /// Normalize an employee display name for per-team uniqueness comparison:
 /// trim outer whitespace, collapse internal whitespace runs to a single space,
@@ -922,6 +946,13 @@ fn rebind_continuation_employees(
 /// deduplicate any existing same-team name collisions without losing data.
 /// Never overwrites existing employee records or re-promotes archived turns.
 pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
+    ensure_migrated_in_dir_excluding(data_dir, None)
+}
+
+fn ensure_migrated_in_dir_excluding(
+    data_dir: &Path,
+    skip_session_ids: Option<&HashSet<&str>>,
+) -> Result<usize, String> {
     let _guard = store_lock()
         .write()
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
@@ -1038,7 +1069,8 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
                 .insert(normalize_employee_name_key(&emp.name));
         }
 
-        let fallback_now = now_rfc3339();
+        let now_utc = Utc::now();
+        let fallback_now = now_utc.to_rfc3339();
 
         for session in &sessions {
             let Some(session_id) = session
@@ -1050,7 +1082,15 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
                 continue;
             };
 
+            if skip_session_ids.is_some_and(|skip| skip.contains(session_id)) {
+                continue;
+            }
+
             if is_hidden_or_unmigratable_session(session) {
+                continue;
+            }
+
+            if is_fresh_setup_session(session, now_utc) {
                 continue;
             }
 
@@ -1237,21 +1277,78 @@ pub fn create_employee_in_dir(
     if name.is_empty() {
         return Err("智能体名称不能为空".to_string());
     }
-    let active_session_id = {
-        let trimmed = input.active_session_id.trim();
-        if trimmed.is_empty() {
-            uuid::Uuid::new_v4().to_string()
-        } else {
-            trimmed.to_string()
-        }
+    let explicit_active_session_id = input.active_session_id.trim();
+    let active_session_id = if explicit_active_session_id.is_empty() {
+        uuid::Uuid::new_v4().to_string()
+    } else {
+        explicit_active_session_id.to_string()
     };
-    let id = normalize_opt_string(input.id).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let explicit_id = normalize_opt_string(input.id);
+    let id = explicit_id
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
-    ensure_migrated_in_dir(data_dir)?;
+    let mut skip_sessions: HashSet<&str> = HashSet::new();
+    if !explicit_active_session_id.is_empty() {
+        skip_sessions.insert(active_session_id.as_str());
+    }
+    ensure_migrated_in_dir_excluding(
+        data_dir,
+        if skip_sessions.is_empty() {
+            None
+        } else {
+            Some(&skip_sessions)
+        },
+    )?;
     let _guard = store_lock()
         .write()
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let mut store = read_store_file_unlocked(data_dir);
+
+    // Concurrency fallback: if another caller (e.g. sidebar `list_employees`)
+    // already auto-promoted this freshly created session into a ghost
+    // `EmployeeRecord` (`emp.id == active_session_id`), upgrade that record in
+    // place with all explicit fields while still rejecting duplicates against
+    // any other real employee in the same team.
+    if !explicit_active_session_id.is_empty() {
+        if let Some(existing_idx) = store.employees.iter().position(|emp| {
+            emp.id == active_session_id
+                && emp.active_session_id == active_session_id
+                && emp.team_agent_id == team_agent_id
+        }) {
+            let existing_id = store.employees[existing_idx].id.clone();
+            let resolved_id = match explicit_id {
+                Some(req_id) => {
+                    if req_id != existing_id && store.employees.iter().any(|emp| emp.id == req_id) {
+                        return Err(format!("智能体 ID '{req_id}' 已存在"));
+                    }
+                    req_id
+                }
+                None => existing_id.clone(),
+            };
+            if has_duplicate_name_in_team(
+                &store.employees,
+                &team_agent_id,
+                &name,
+                Some(&existing_id),
+            ) {
+                return Err(duplicate_name_error(&name));
+            }
+            let now = now_rfc3339();
+            let emp = &mut store.employees[existing_idx];
+            emp.id = resolved_id;
+            emp.name = name;
+            emp.role_title = normalize_opt_string(input.role_title);
+            emp.default_target = normalize_target(input.default_target);
+            emp.permission_mode = normalize_opt_string(input.permission_mode);
+            emp.workdir_id = normalize_opt_string(input.workdir_id);
+            emp.updated_at = now;
+            let upgraded = emp.clone();
+            write_store_file_unlocked(data_dir, &store)?;
+            return Ok(upgraded);
+        }
+    }
+
     if store.employees.iter().any(|emp| emp.id == id) {
         return Err(format!("智能体 ID '{id}' 已存在"));
     }
@@ -2996,5 +3093,282 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "emp-valid");
         assert_eq!(listed[0].role_title.as_deref(), Some("核心研发"));
+    }
+
+    #[test]
+    fn create_employee_does_not_self_collide_with_freshly_persisted_session() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "proj-tpl-1",
+                    "agentId": "agent-tpl-1",
+                    "name": "项目执行团队",
+                    "path": "/work/template-team"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-lead-new",
+                    "agentDir": "/work/template-team",
+                    "title": "项目负责人",
+                    "titleSource": "user",
+                    "createdAt": "2026-12-01T10:00:00Z",
+                    "lastActiveAt": "2026-12-01T10:00:00Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let created = create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: None,
+                team_agent_id: "agent-tpl-1".to_string(),
+                name: "项目负责人".to_string(),
+                role_title: Some("负责人".to_string()),
+                default_target: Some(EmployeeDefaultTarget {
+                    runtime: Some("antigravity".to_string()),
+                    executor: None,
+                    provider_id: Some("antigravity-cli".to_string()),
+                    model: Some("gemini-4-neon".to_string()),
+                    model_id: None,
+                    reasoning_effort: Some("high".to_string()),
+                }),
+                permission_mode: Some("fullAgency".to_string()),
+                workdir_id: Some("wd-1".to_string()),
+                active_session_id: "sess-lead-new".to_string(),
+            },
+        )
+        .expect("create_employee_in_dir must not self-collide with the session it is binding");
+
+        assert_eq!(created.name, "项目负责人");
+        assert_eq!(created.active_session_id, "sess-lead-new");
+        assert_eq!(created.role_title.as_deref(), Some("负责人"));
+        assert_eq!(created.permission_mode.as_deref(), Some("fullAgency"));
+        assert_eq!(created.workdir_id.as_deref(), Some("wd-1"));
+        assert_eq!(
+            created.default_target.as_ref().and_then(|t| t.model.as_deref()),
+            Some("gemini-4-neon")
+        );
+
+        let listed = list_employees_in_dir(dir.path(), Some("agent-tpl-1")).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, created.id);
+        assert_eq!(listed[0].active_session_id, "sess-lead-new");
+    }
+
+    #[test]
+    fn create_employee_upgrades_concurrently_auto_promoted_record_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "proj-race",
+                    "agentId": "agent-race",
+                    "name": "竞态测试团队",
+                    "path": "/work/race-team"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-race-1",
+                    "agentDir": "/work/race-team",
+                    "title": "项目负责人",
+                    "titleSource": "user",
+                    "createdAt": "2026-12-01T10:00:00Z",
+                    "lastActiveAt": "2026-12-01T10:00:00Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Simulate a concurrent sidebar `list_employees` racing ahead and auto-promoting
+        // the freshly written session into a bare ghost EmployeeRecord (`id == session.id`).
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 1);
+
+        let upgraded = create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: None,
+                team_agent_id: "agent-race".to_string(),
+                name: "项目负责人".to_string(),
+                role_title: Some("总控负责人".to_string()),
+                default_target: Some(EmployeeDefaultTarget {
+                    runtime: Some("builtin".to_string()),
+                    executor: None,
+                    provider_id: Some("deepseek".to_string()),
+                    model: Some("deepseek-flash".to_string()),
+                    model_id: None,
+                    reasoning_effort: Some("medium".to_string()),
+                }),
+                permission_mode: Some("auto".to_string()),
+                workdir_id: Some("wd-race".to_string()),
+                active_session_id: "sess-race-1".to_string(),
+            },
+        )
+        .expect("create_employee_in_dir must upgrade the concurrently promoted ghost record in place");
+
+        assert_eq!(upgraded.id, "sess-race-1");
+        assert_eq!(upgraded.active_session_id, "sess-race-1");
+        assert_eq!(upgraded.name, "项目负责人");
+        assert_eq!(upgraded.role_title.as_deref(), Some("总控负责人"));
+        assert_eq!(upgraded.permission_mode.as_deref(), Some("auto"));
+        assert_eq!(upgraded.workdir_id.as_deref(), Some("wd-race"));
+        assert_eq!(
+            upgraded.default_target.as_ref().and_then(|t| t.model.as_deref()),
+            Some("deepseek-flash")
+        );
+
+        let listed = list_employees_in_dir(dir.path(), Some("agent-race")).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "sess-race-1");
+        assert_eq!(listed[0].role_title.as_deref(), Some("总控负责人"));
+    }
+
+    #[test]
+    fn create_employee_still_rejects_duplicate_name_against_other_employee() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "proj-dup",
+                    "agentId": "agent-dup",
+                    "name": "重名校验团队",
+                    "path": "/work/dup-team"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-existing-lead".to_string()),
+                team_agent_id: "agent-dup".to_string(),
+                name: "项目负责人".to_string(),
+                role_title: Some("负责人".to_string()),
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-existing-lead".to_string(),
+            },
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-other-candidate",
+                    "agentDir": "/work/dup-team",
+                    "title": "项目负责人",
+                    "titleSource": "user",
+                    "createdAt": "2026-12-01T10:00:00Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Direct creation with a different session must still fail duplicate check.
+        let direct_err = create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: None,
+                team_agent_id: "agent-dup".to_string(),
+                name: "项目负责人".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-other-candidate".to_string(),
+            },
+        )
+        .expect_err("duplicate employee name against another real employee must be rejected");
+        assert!(direct_err.contains("当前团队已存在同名智能体「项目负责人」"));
+
+        // Even if concurrent migration promoted `sess-other-candidate`, upgrading it to the
+        // existing employee's name must still be rejected.
+        let _ = ensure_migrated_in_dir(dir.path()).unwrap();
+        let upgrade_err = create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: None,
+                team_agent_id: "agent-dup".to_string(),
+                name: "项目负责人".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-other-candidate".to_string(),
+            },
+        )
+        .expect_err("upgrading a promoted ghost record must still reject collision with another employee");
+        assert!(upgrade_err.contains("当前团队已存在同名智能体「项目负责人」"));
+    }
+
+    #[test]
+    fn ensure_migrated_skips_fresh_agent_setup_session_but_promotes_legacy_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "proj-grace",
+                    "agentId": "agent-grace",
+                    "name": "宽限期团队",
+                    "path": "/work/grace-team"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let fresh_ts = now_rfc3339();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-fresh-setup",
+                    "agentDir": "/work/grace-team",
+                    "title": "项目负责人",
+                    "origin": { "kind": "desktop", "surface": "agent_setup" },
+                    "createdAt": fresh_ts,
+                    "lastActiveAt": fresh_ts
+                },
+                {
+                    "id": "sess-legacy",
+                    "agentDir": "/work/grace-team",
+                    "title": "历史智能体",
+                    "createdAt": "2026-11-01T10:00:00Z",
+                    "lastActiveAt": "2026-11-01T10:00:00Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 1);
+        let listed = list_employees_in_dir(dir.path(), Some("agent-grace")).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].active_session_id, "sess-legacy");
     }
 }

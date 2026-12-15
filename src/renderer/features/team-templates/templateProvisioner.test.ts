@@ -8,7 +8,10 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   createSession: vi.fn(),
   updateSession: vi.fn(),
+  deleteSession: vi.fn(),
   createEmployee: vi.fn(),
+  deleteEmployee: vi.fn(),
+  removeOrHideProject: vi.fn(),
   atomicModifyConfig: vi.fn(),
   refreshSessions: vi.fn(),
   config: { agents: [] } as unknown as AppConfig,
@@ -24,9 +27,14 @@ vi.mock('@/utils/browserMock', () => ({
 vi.mock('@/api/sessionClient', () => ({
   createSession: (...args: unknown[]) => mocks.createSession(...args),
   updateSession: (...args: unknown[]) => mocks.updateSession(...args),
+  deleteSession: (...args: unknown[]) => mocks.deleteSession(...args),
 }));
 vi.mock('@/config/services/employeeService', () => ({
   createEmployee: (...args: unknown[]) => mocks.createEmployee(...args),
+  deleteEmployee: (...args: unknown[]) => mocks.deleteEmployee(...args),
+}));
+vi.mock('@/config/services/projectService', () => ({
+  removeOrHideProject: (...args: unknown[]) => mocks.removeOrHideProject(...args),
 }));
 vi.mock('@/config/services/appConfigService', () => ({
   atomicModifyConfig: (modifier: (cfg: AppConfig) => AppConfig) => mocks.atomicModifyConfig(modifier),
@@ -50,6 +58,9 @@ describe('templateProvisioner', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.invoke.mockResolvedValue(undefined);
+    mocks.deleteSession.mockResolvedValue(true);
+    mocks.deleteEmployee.mockResolvedValue(true);
+    mocks.removeOrHideProject.mockResolvedValue({ action: 'removed' });
     mocks.config = { agents: [] } as unknown as AppConfig;
 
     let sessionSeq = 0;
@@ -351,5 +362,169 @@ describe('templateProvisioner', () => {
         reasoningEffort: 'default',
       },
     });
+  });
+
+  it('rolls back employees, sessions, project, agent config, and folder in reverse order when createEmployee fails', async () => {
+    const template = BUILTIN_TEAM_TEMPLATES.find((item) => item.id === 'project-execution')!;
+    const destPath = '/Users/me/.agenteam/projects/项目执行团队';
+    const order: string[] = [];
+
+    mocks.config = {
+      agents: [
+        { id: 'agent-existing', name: '保留团队', workspacePath: '/work/existing', channels: [] },
+        { id: 'agent-team-rollback', name: '项目执行团队', workspacePath: destPath, channels: [] },
+      ],
+    } as unknown as AppConfig;
+
+    mocks.deleteEmployee.mockImplementation(async (id: string) => {
+      order.push(`deleteEmployee:${id}`);
+      return true;
+    });
+    mocks.deleteSession.mockImplementation(async (id: string) => {
+      order.push(`deleteSession:${id}`);
+      return true;
+    });
+    const removeProject = vi.fn(async (id: string) => {
+      order.push(`removeProject:${id}`);
+    });
+    const refreshConfig = vi.fn(async () => {
+      order.push('refreshConfig');
+    });
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_remove_bot_workspace') {
+        order.push('removeFolder');
+      }
+      return undefined;
+    });
+
+    // First member succeeds; second member fails during createEmployee.
+    let callCount = 0;
+    mocks.createEmployee.mockImplementation(async (input: Record<string, unknown>) => {
+      callCount += 1;
+      if (callCount === 2) {
+        throw new Error('当前团队已存在同名智能体「智能体一号」');
+      }
+      return {
+        id: `emp-${callCount}`,
+        teamAgentId: input.teamAgentId,
+        name: input.name,
+        activeSessionId: String(input.activeSessionId),
+        archivedSessionIds: [],
+        createdAt: '2026-12-08T03:00:00.000Z',
+        updatedAt: '2026-12-08T03:00:00.000Z',
+      };
+    });
+
+    const addProject = vi.fn(async (): Promise<Project> => ({
+      id: 'proj-rollback',
+      agentId: 'agent-team-rollback',
+      name: '项目执行团队',
+      displayName: '项目执行团队',
+      path: destPath,
+      lastOpened: '',
+      providerId: null,
+      permissionMode: null,
+    }));
+
+    const members: TemplateMemberDraft[] = [
+      {
+        localId: 'lead',
+        roleKind: 'lead',
+        name: '项目负责人',
+        roleTitle: '负责人',
+        avatarBadge: '负',
+        imDefaultReceiver: true,
+        removable: false,
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        model: 'deepseek-chat',
+        reasoningEffort: 'medium',
+        permissionMode: 'full_access',
+        identityPrompt: '# 项目负责人',
+      },
+      {
+        localId: 'exec-1',
+        roleKind: 'member',
+        name: '智能体一号',
+        roleTitle: '执行智能体',
+        avatarBadge: '执',
+        imDefaultReceiver: false,
+        removable: true,
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        model: 'deepseek-chat',
+        reasoningEffort: 'medium',
+        permissionMode: 'auto',
+        identityPrompt: '# 智能体一号',
+      },
+    ];
+
+    await expect(
+      provisionTeamFromTemplate({
+        template,
+        destPath,
+        displayName: '项目执行团队',
+        teamMd: '# TEAM.md',
+        soulMd: '# SOUL.md',
+        memoryMd: '# MEMORY.md',
+        members,
+        language: 'zh-CN',
+        addProject,
+        removeProject,
+        refreshConfig,
+      }),
+    ).rejects.toThrow('当前团队已存在同名智能体「智能体一号」');
+
+    expect(order).toEqual([
+      'deleteEmployee:emp-1',
+      'deleteSession:real-sess-2',
+      'deleteSession:real-sess-1',
+      'removeProject:proj-rollback',
+      'removeFolder',
+      'refreshConfig',
+    ]);
+    expect(mocks.config.agents?.map((a) => a.id)).toEqual(['agent-existing']);
+    expect(mocks.refreshSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues best-effort rollback without masking original error when soul file write fails and a cleanup step throws', async () => {
+    const template = BUILTIN_TEAM_TEMPLATES.find((item) => item.id === 'project-execution')!;
+    const destPath = '/Users/me/.agenteam/projects/魂文件失败团队';
+
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_workspace_write_claude_md') {
+        throw new Error('disk full while writing CLAUDE.md');
+      }
+      return undefined;
+    });
+    mocks.removeOrHideProject.mockRejectedValueOnce(new Error('transient lock during rollback'));
+
+    const addProject = vi.fn(async (): Promise<Project> => ({
+      id: 'proj-soul-fail',
+      agentId: 'agent-soul-fail',
+      name: '魂文件失败团队',
+      displayName: '魂文件失败团队',
+      path: destPath,
+      lastOpened: '',
+      providerId: null,
+      permissionMode: null,
+    }));
+
+    await expect(
+      provisionTeamFromTemplate({
+        template,
+        destPath,
+        displayName: '魂文件失败团队',
+        teamMd: '# TEAM.md',
+        soulMd: '# SOUL.md',
+        memoryMd: '# MEMORY.md',
+        members: [],
+        language: 'zh-CN',
+        addProject,
+      }),
+    ).rejects.toThrow('disk full while writing CLAUDE.md');
+
+    expect(mocks.removeOrHideProject).toHaveBeenCalledWith('proj-soul-fail');
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', { workspacePath: destPath });
   });
 });

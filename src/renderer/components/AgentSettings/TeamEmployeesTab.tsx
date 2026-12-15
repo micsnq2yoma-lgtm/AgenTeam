@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
+import { deleteSession, getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import CustomSelect, { type SelectOption } from '@/components/CustomSelect';
 import {
@@ -607,14 +607,24 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           reasoningEffort: form.reasoningEffort,
           permissionMode: mapFormPermissionToTemplateMode(form.permissionMode),
         });
-        const created = await createEmployee({
-          teamAgentId,
-          name: trimmedName,
-          ...(form.roleTitle.trim() ? { roleTitle: form.roleTitle.trim() } : {}),
-          ...(defaultTarget ? { defaultTarget } : {}),
-          ...(form.permissionMode ? { permissionMode: form.permissionMode } : {}),
-          activeSessionId: session.id,
-        });
+        let created: EmployeeRecord;
+        try {
+          created = await createEmployee({
+            teamAgentId,
+            name: trimmedName,
+            ...(form.roleTitle.trim() ? { roleTitle: form.roleTitle.trim() } : {}),
+            ...(defaultTarget ? { defaultTarget } : {}),
+            ...(form.permissionMode ? { permissionMode: form.permissionMode } : {}),
+            activeSessionId: session.id,
+          });
+        } catch (createErr) {
+          try {
+            await deleteSession(session.id);
+          } catch {
+            // Best-effort orphan session cleanup; preserve the original error.
+          }
+          throw createErr;
+        }
         const isLeaderNow = isLeaderEmployee(created);
         const { demotedEmployees } = await syncTeamLeaderAfterEmployeeSave({
           teamAgentId,
