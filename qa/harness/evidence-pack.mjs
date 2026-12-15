@@ -12,11 +12,12 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export const VALID_VERDICTS = Object.freeze(['PASS', 'FAIL', 'BLOCKED', 'FLAKY']);
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const HASH_CHUNK_BYTES = 1024 * 1024;
 
 function sha256Buffer(buf) {
   return createHash('sha256').update(buf).digest('hex');
@@ -26,7 +27,38 @@ function sha256File(filePath) {
   return sha256Buffer(readFileSync(filePath));
 }
 
-function renderReportMarkdown({ runId, verdict, candidateSha256, candidatePath, summary, checks, createdAt }) {
+/**
+ * Independently hash a file in streaming chunks without trusting caller-provided
+ * digests or loading the entire candidate binary into memory.
+ */
+export function hashFileStreaming(filePath) {
+  const hash = createHash('sha256');
+  const buffer = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+  let sizeBytes = 0;
+  const fd = openSync(filePath, 'r');
+  try {
+    for (;;) {
+      const bytesRead = readSync(fd, buffer, 0, buffer.length, null);
+      if (bytesRead <= 0) break;
+      hash.update(buffer.subarray(0, bytesRead));
+      sizeBytes += bytesRead;
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return { sha256: hash.digest('hex'), sizeBytes };
+}
+
+function renderReportMarkdown({
+  runId,
+  verdict,
+  candidateSha256,
+  candidateSizeBytes,
+  candidatePath,
+  summary,
+  checks,
+  createdAt,
+}) {
   const checkRows = checks.length > 0
     ? checks.map((c) => `| ${c.name} | ${c.status} | ${c.detail ?? '-'} |`).join('\n')
     : '| (none) | - | - |';
@@ -37,6 +69,7 @@ function renderReportMarkdown({ runId, verdict, candidateSha256, candidatePath, 
     `- **Run ID**: \`${runId}\``,
     `- **Verdict**: **${verdict}**`,
     `- **Candidate SHA-256**: \`${candidateSha256}\``,
+    candidateSizeBytes != null ? `- **Candidate Size (bytes)**: \`${candidateSizeBytes}\`` : null,
     candidatePath ? `- **Candidate Path**: \`${candidatePath}\`` : null,
     `- **Generated At**: \`${createdAt}\``,
     '',
@@ -83,11 +116,25 @@ export function writeEvidencePack(options) {
   }
 
   let candidateSha256 = options.candidateSha256;
-  if (!candidateSha256 && candidatePath) {
+  let candidateSizeBytes = null;
+  if (candidatePath) {
     if (!existsSync(candidatePath)) {
       throw new Error(`Candidate file not found for hashing: ${candidatePath}`);
     }
-    candidateSha256 = sha256File(candidatePath);
+    const computed = hashFileStreaming(candidatePath);
+    candidateSizeBytes = computed.sizeBytes;
+    if (candidateSha256 !== undefined && candidateSha256 !== null && candidateSha256 !== '') {
+      if (typeof candidateSha256 !== 'string' || !SHA256_HEX_RE.test(candidateSha256)) {
+        throw new Error('A valid 64-hex-char candidateSha256 (or existing candidatePath) is required.');
+      }
+      if (candidateSha256.toLowerCase() !== computed.sha256) {
+        throw new Error(
+          `Candidate SHA-256 mismatch for ${candidatePath}: provided ${candidateSha256.toLowerCase()} does not match independently computed ${computed.sha256}`,
+        );
+      }
+    }
+    // Always bind the evidence pack to the digest recomputed from disk, never a caller-only value.
+    candidateSha256 = computed.sha256;
   }
   if (typeof candidateSha256 !== 'string' || !SHA256_HEX_RE.test(candidateSha256)) {
     throw new Error('A valid 64-hex-char candidateSha256 (or existing candidatePath) is required.');
@@ -105,6 +152,7 @@ export function writeEvidencePack(options) {
     runId,
     verdict,
     candidateSha256,
+    candidateSizeBytes,
     createdAt,
     summary,
     checkCounts: {
@@ -121,6 +169,7 @@ export function writeEvidencePack(options) {
     runId,
     verdict,
     candidateSha256,
+    candidateSizeBytes,
     candidatePath: candidatePath ?? null,
     createdAt,
     platform: process.platform,
@@ -133,6 +182,7 @@ export function writeEvidencePack(options) {
     runId,
     verdict,
     candidateSha256,
+    candidateSizeBytes,
     candidatePath,
     summary,
     checks,
@@ -161,6 +211,7 @@ export function writeEvidencePack(options) {
     runId,
     verdict,
     candidateSha256,
+    candidateSizeBytes,
     files: {
       verdictPath,
       runPath,
@@ -236,6 +287,20 @@ export function verifyEvidencePack(packDir) {
   }
   if (verdictJson.candidateSha256 !== runJson.candidateSha256) {
     errors.push('candidateSha256 mismatch between verdict.json and run.json');
+  }
+  if (verdictJson.candidateSizeBytes !== undefined || runJson.candidateSizeBytes !== undefined) {
+    if (verdictJson.candidateSizeBytes !== runJson.candidateSizeBytes) {
+      errors.push('candidateSizeBytes mismatch between verdict.json and run.json');
+    }
+    if (runJson.candidatePath && typeof runJson.candidatePath === 'string' && existsSync(runJson.candidatePath)) {
+      const recomputed = hashFileStreaming(runJson.candidatePath);
+      if (recomputed.sha256 !== verdictJson.candidateSha256) {
+        errors.push(`Candidate file SHA-256 does not match evidence pack: ${runJson.candidatePath}`);
+      }
+      if (recomputed.sizeBytes !== verdictJson.candidateSizeBytes) {
+        errors.push(`Candidate file size does not match evidence pack: ${runJson.candidatePath}`);
+      }
+    }
   }
 
   const lines = readFileSync(hashesPath, 'utf8')
