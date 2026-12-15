@@ -257,9 +257,13 @@ export const MeetingMessageList = memo(function MeetingMessageList({
   return (
     <div
       ref={scrollRef}
-      className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-6 pb-4 pt-5"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-4 pt-5"
       data-testid="meeting-message-list"
     >
+      <div
+        className="mx-auto flex w-full max-w-3xl flex-col gap-3.5"
+        data-testid="meeting-message-list-inner"
+      >
       {visibleMessages.map((msg) => {
         if (msg.role === 'user') {
           const parsed = parseLeadingSystemReminder(msg.content);
@@ -423,6 +427,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
           </div>
         </div>
       ))}
+      </div>
     </div>
   );
 });

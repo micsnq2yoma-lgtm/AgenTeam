@@ -504,8 +504,12 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     return (
       <div
         ref={wrapperRef}
-        className="relative shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-5 pb-3.5 pt-2.5"
+        className="shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-6 pb-3.5 pt-2.5"
       >
+        <div
+          className="relative mx-auto w-full max-w-3xl"
+          data-testid="meeting-composer-inner"
+        >
         {/* Two-column Model-Selector-Style @ Member Popover */}
         {pickerOpen && (
           <div
@@ -856,6 +860,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
               </button>
             </div>
           </div>
+        </div>
         </div>
 
         {pendingConfirm && (

@@ -639,4 +639,33 @@ describe('MeetingView', () => {
     );
     expect(screen.queryByTestId('meeting-quote-bar')).toBeNull();
   });
+
+  it('centers message list and composer inner containers to max-w-3xl while keeping outer scroll container full-width (Plan 1)', () => {
+    render(
+      <MeetingView
+        title="智能体会议"
+        messages={[
+          {
+            id: 'msg-center-1',
+            role: 'user',
+            content: '测试居中宽度',
+            timestamp: '2026-12-15T05:00:00.000Z',
+          },
+        ]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+
+    const scrollOuter = screen.getByTestId('meeting-message-list');
+    expect(scrollOuter).toHaveClass('overflow-y-auto');
+    expect(scrollOuter).not.toHaveClass('max-w-3xl');
+
+    const msgInner = screen.getByTestId('meeting-message-list-inner');
+    expect(msgInner).toHaveClass('mx-auto', 'w-full', 'max-w-3xl');
+
+    const composerInner = screen.getByTestId('meeting-composer-inner');
+    expect(composerInner).toHaveClass('mx-auto', 'w-full', 'max-w-3xl');
+  });
 });
