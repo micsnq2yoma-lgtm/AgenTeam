@@ -791,6 +791,55 @@ describe('ProjectManagementPage', () => {
     expect(edgeExternal.style.right).not.toBe('');
     expect(edgeExternal.style.left).toBe('');
   });
+
+  it('places an external title on the left when the right gap exceeds 64px but cannot fit the measured title', async () => {
+    const style = document.createElement('style');
+    style.textContent = `
+      .text-xs { font-size: 12px; }
+      .font-semibold { font-weight: 600; }
+      .font-medium { font-weight: 500; }
+      .px-2 { padding-left: 8px; padding-right: 8px; }
+      .border { border-left-width: 1px; border-right-width: 1px; border-style: solid; }
+    `;
+    document.head.appendChild(style);
+    try {
+      const today = formatLocalDateIso();
+      // Single-day bar at today+118: timeline caps maxOffset at 120, leaving
+      // 77px right of the bar (> 64px legacy threshold) but only 71px of label
+      // space, while a 10-CJK-char title measures 120px at 12px font size.
+      const nearRight = addCalendarDays(today, 118);
+      const title = '右侧不足应放左侧标题';
+      mocks.items = [
+        makeItem({
+          id: 'pm-right-gap',
+          title,
+          status: 'in_progress',
+          blockerNote: undefined,
+          startDate: nearRight,
+          dueDate: nearRight,
+          progressPercent: 55,
+        }),
+      ];
+
+      const { container } = render(
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-project-gantt-bar="pm-right-gap"]')?.textContent).toContain('55%');
+      });
+      const external = container.querySelector(
+        '[data-project-gantt-external-label="pm-right-gap"]',
+      ) as HTMLElement;
+      expect(external).not.toBeNull();
+      expect(external.textContent).toBe(title);
+      expect(external.style.right).not.toBe('');
+      expect(external.style.left).toBe('');
+      expect(Number.parseFloat(external.style.maxWidth)).toBeGreaterThanOrEqual(120);
+    } finally {
+      style.remove();
+    }
+  });
 });
 
 describe('dispatchProjectManagementReminders', () => {

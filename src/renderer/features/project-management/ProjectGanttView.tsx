@@ -49,6 +49,7 @@ interface BarFontMetrics {
 interface BarTextLayout {
   titleFits: boolean;
   shortLabelFits: boolean;
+  externalLabelWidth: number;
 }
 
 function parsePx(value: string | undefined, fallbackPx: number): number {
@@ -57,29 +58,34 @@ function parsePx(value: string | undefined, fallbackPx: number): number {
   return Number.isFinite(parsed) ? parsed : fallbackPx;
 }
 
-function readBarFontMetrics(probe: HTMLElement | null): BarFontMetrics {
+function readTextFontMetrics(
+  probe: HTMLElement | null,
+  fallbackWeight: string,
+  includeHorizontalChrome: boolean,
+): BarFontMetrics {
   if (!probe || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
     return {
-      font: '600 12px sans-serif',
+      font: `${fallbackWeight} 12px sans-serif`,
       fontSizePx: 12,
       letterSpacingPx: 0,
-      horizontalChromePx: 18,
+      horizontalChromePx: includeHorizontalChrome ? 18 : 0,
     };
   }
   const style = window.getComputedStyle(probe);
   const fontSizePx = parsePx(style.fontSize, 12);
-  const fontWeight = style.fontWeight?.trim() || '600';
+  const fontWeight = style.fontWeight?.trim() || fallbackWeight;
   const fontFamily = style.fontFamily?.trim() || 'sans-serif';
   const fontStyle = style.fontStyle && style.fontStyle !== 'normal' ? `${style.fontStyle} ` : '';
   const letterSpacingPx =
     style.letterSpacing && style.letterSpacing !== 'normal'
       ? parsePx(style.letterSpacing, 0)
       : 0;
-  const horizontalChromePx =
-    parsePx(style.paddingLeft, 8)
-    + parsePx(style.paddingRight, 8)
-    + parsePx(style.borderLeftWidth, 1)
-    + parsePx(style.borderRightWidth, 1);
+  const horizontalChromePx = includeHorizontalChrome
+    ? parsePx(style.paddingLeft, 8)
+      + parsePx(style.paddingRight, 8)
+      + parsePx(style.borderLeftWidth, 1)
+      + parsePx(style.borderRightWidth, 1)
+    : 0;
   return {
     font: `${fontStyle}${fontWeight} ${fontSizePx}px ${fontFamily}`,
     fontSizePx,
@@ -122,6 +128,7 @@ function computeBarTextLayout(
   shortLabel: string,
   availableWidthPx: number,
   metrics: BarFontMetrics,
+  externalMetrics: BarFontMetrics,
   context: CanvasRenderingContext2D | null,
 ): BarTextLayout {
   // Keep a sub-pixel safety margin so text that is exactly at the edge is
@@ -130,7 +137,8 @@ function computeBarTextLayout(
   const titleFits = measureBarTextWidthPx(title, metrics, context) <= fitWidthPx;
   const shortLabelFits =
     !titleFits && measureBarTextWidthPx(shortLabel, metrics, context) <= fitWidthPx;
-  return { titleFits, shortLabelFits };
+  const externalLabelWidth = measureBarTextWidthPx(title, externalMetrics, context);
+  return { titleFits, shortLabelFits, externalLabelWidth };
 }
 
 function createCanvasMeasureContext(): CanvasRenderingContext2D | null {
@@ -185,6 +193,9 @@ function areBarTextLayoutsEqual(
     const a = prev[key];
     const b = next[key];
     if (!a || !b || a.titleFits !== b.titleFits || a.shortLabelFits !== b.shortLabelFits) {
+      return false;
+    }
+    if (Math.abs(a.externalLabelWidth - b.externalLabelWidth) > 0.01) {
       return false;
     }
   }
@@ -347,6 +358,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
 }: ProjectGanttViewProps) {
   const [collapsedTeams, setCollapsedTeams] = useState<Set<string>>(() => new Set());
   const probeRef = useRef<HTMLSpanElement | null>(null);
+  const externalProbeRef = useRef<HTMLSpanElement | null>(null);
   const [fontRevision, setFontRevision] = useState(0);
   const [barTextLayout, setBarTextLayout] = useState<Record<string, BarTextLayout>>({});
   const todayIso = useMemo(() => formatLocalDateIso(), []);
@@ -394,7 +406,8 @@ export const ProjectGanttView = memo(function ProjectGanttView({
       : null;
 
   const measureBarTextLayouts = useCallback(() => {
-    const metrics = readBarFontMetrics(probeRef.current);
+    const metrics = readTextFontMetrics(probeRef.current, '600', true);
+    const externalMetrics = readTextFontMetrics(externalProbeRef.current, '500', false);
     const context = createCanvasMeasureContext();
     const nextLayout: Record<string, BarTextLayout> = {};
     for (const item of items) {
@@ -415,6 +428,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
         shortLabel,
         availableWidthPx,
         metrics,
+        externalMetrics,
         context,
       );
     }
@@ -491,29 +505,35 @@ export const ProjectGanttView = memo(function ProjectGanttView({
       item.progressPercent > 0 && item.progressPercent < 100
         ? `${item.progressPercent}%`
         : meta.label;
-    const { titleFits, shortLabelFits } = barTextLayout[item.id] ?? {
+    const {
+      titleFits,
+      shortLabelFits,
+      externalLabelWidth,
+    } = barTextLayout[item.id] ?? {
       titleFits: false,
       shortLabelFits: false,
+      externalLabelWidth: Number.POSITIVE_INFINITY,
     };
-    const spaceRight = totalTimelineWidth - barRightPx - 4;
-    const spaceLeft = barLeftPx - 4;
-    const externalSide =
-      spaceRight >= 64
-        ? 'right'
-        : spaceLeft >= 64
-          ? 'left'
-          : spaceRight >= spaceLeft
-            ? 'right'
-            : 'left';
+    const rightLabelSpace = Math.max(0, totalTimelineWidth - barRightPx - 10);
+    const leftLabelSpace = Math.max(0, barLeftPx - 10);
+    const rightFits = externalLabelWidth <= Math.max(0, rightLabelSpace - 0.5);
+    const leftFits = externalLabelWidth <= Math.max(0, leftLabelSpace - 0.5);
+    const externalSide = rightFits
+      ? 'right'
+      : leftFits
+        ? 'left'
+        : rightLabelSpace >= leftLabelSpace
+          ? 'right'
+          : 'left';
     const externalStyle =
       externalSide === 'right'
         ? {
             left: `${barRightPx + 6}px`,
-            maxWidth: `${Math.max(24, spaceRight - 6)}px`,
+            maxWidth: `${Math.max(24, rightLabelSpace)}px`,
           }
         : {
             right: `${totalTimelineWidth - barLeftPx + 6}px`,
-            maxWidth: `${Math.max(24, spaceLeft - 6)}px`,
+            maxWidth: `${Math.max(24, leftLabelSpace)}px`,
             textAlign: 'right' as const,
           };
 
@@ -666,6 +686,11 @@ export const ProjectGanttView = memo(function ProjectGanttView({
         ref={probeRef}
         aria-hidden="true"
         className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap border px-2 text-xs font-semibold"
+      />
+      <span
+        ref={externalProbeRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap text-xs font-medium"
       />
       <div className="flex min-w-full flex-col">
         {/* Sticky header row */}
