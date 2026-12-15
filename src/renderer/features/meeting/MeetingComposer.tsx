@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { ALLOWED_IMAGE_MIME_TYPES } from '../../../shared/fileTypes';
 import type { MeetingImage } from '../../../shared/types/meeting';
+import { meetingDrafts as draftCache } from './meetingDrafts';
 import { MeetingImages, imagePreview, useMeetingImages } from './MeetingImages';
 import { ImagePlusIcon, CheckIcon, ChevronDownIcon, CloseIcon, SendIcon } from '@/components/icons';
 
@@ -66,9 +67,6 @@ export interface MeetingComposerProps {
 const DEFAULT_MODEL_OPTIONS: readonly MeetingModelOption[] = [
   { id: 'global', label: '跟随全局', sub: '跟随全局默认模型', isGlobal: true },
 ];
-
-// Lightweight in-memory draft cache so switching tabs never loses typed decree text.
-const draftCache = new Map<string, { text: string; mentions: MeetingMentionTarget[]; images: MeetingImage[] }>();
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

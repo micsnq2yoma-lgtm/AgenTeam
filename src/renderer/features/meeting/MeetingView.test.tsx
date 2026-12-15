@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { buildMeetingAssistantContextReminder } from '../../../shared/systemReminder';
+import { createMeetingTabLifecycle } from './tabLifecycle';
 import { MeetingView } from './MeetingView';
 import type { MeetingModelOption } from './meetingHelpers';
 
@@ -123,6 +124,36 @@ describe('MeetingView', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(input.style.height).toBe('24px'));
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: 'first\nsecond' }));
+  });
+
+  it('rejects a file over 10 MiB and keeps the first eight images on overflow', async () => {
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={vi.fn()} />);
+    const paste = (files: File[]) => fireEvent.paste(screen.getByTestId('meeting-input'), { clipboardData: { files } });
+    paste([new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'huge.png', { type: 'image/png' })]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('10 MB');
+    expect(screen.getByTestId('meeting-send-button')).toBeDisabled();
+    const file = new File(['abc'], 'small.png', { type: 'image/png' });
+    paste(Array(8).fill(file));
+    await waitFor(() => expect(screen.getAllByAltText('small.png')).toHaveLength(8));
+    paste([file]);
+    expect(screen.getByRole('alert')).toHaveTextContent('8');
+    expect(screen.getAllByAltText('small.png')).toHaveLength(8);
+  });
+
+  it('drops cached attachments when the meeting is closed, not on a normal remount', async () => {
+    const props = { messages: [], teams: TEAMS, employees: EMPLOYEES, draftKey: 'closed', onSendRequest: vi.fn() };
+    const view = render(<MeetingView {...props} />);
+    fireEvent.paste(screen.getByTestId('meeting-input'), {
+      clipboardData: { files: [new File(['abc'], 'closed.png', { type: 'image/png' })] },
+    });
+    await screen.findByAltText('closed.png');
+    view.unmount();
+    await createMeetingTabLifecycle({
+      startBackgroundCompletion: vi.fn(async () => ({ started: false })),
+      stopSseProxy: vi.fn(), releaseTabSession: vi.fn(), stopLegacyTabSidecar: vi.fn(), log: vi.fn(),
+    }).afterDetach?.({ id: 'tab', sessionId: 'closed', view: 'meeting', title: '', agentDir: '/tmp' }, 'user');
+    render(<MeetingView {...props} />);
+    expect(screen.queryByAltText('closed.png')).toBeNull();
   });
 
   it('ignores composing Enter', () => {

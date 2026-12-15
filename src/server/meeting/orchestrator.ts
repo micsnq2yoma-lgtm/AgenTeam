@@ -519,8 +519,8 @@ export async function handleMeetingSend(
       dispatches,
     };
 
-    const attachments = messageAttachmentsFromImagePayloads(meetingSessionId, images)
-      .map(({ id, name, mimeType, relativePath }) => ({ id, name, mimeType, path: relativePath }));
+    const savedImages = messageAttachmentsFromImagePayloads(meetingSessionId, images);
+    const attachments = savedImages.map(({ id, name, mimeType, relativePath }) => ({ id, name, mimeType, path: relativePath }));
     const userMessage: TranscriptMessage = {
       ...(attachments.length ? { attachments } : {}),
       id: userMessageId,
@@ -659,7 +659,12 @@ export async function handleMeetingSend(
       const engine = deps.getEngine();
       const admission = await engine.sendDesktopMessage({
         text: reminderPrompt,
-        ...(images.length ? { images } : {}),
+        // Both runtime adapters persist inline input. Reuse the visible message's files.
+        ...(savedImages.length ? {
+          images: savedImages.map(({ id, name, mimeType, relativePath, size }) => ({
+            kind: 'attachment_ref' as const, id, name, mimeType, relativePath, sizeBytes: size,
+          })),
+        } : {}),
         sessionId: meetingSessionId,
         workspacePath: meetingMeta.agentDir,
         scenario: { type: 'desktop' },

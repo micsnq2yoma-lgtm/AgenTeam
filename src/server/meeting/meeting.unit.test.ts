@@ -1,7 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as dataRoot from '../utils/data-root';
+import { messageAttachmentsFromImagePayloads, resolveImagePayloads } from '../runtimes/image-payload';
+import type { ImagePayload } from '../runtimes/types';
 import * as store from '../SessionStore';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -105,7 +107,9 @@ describe('Agent Meeting orchestrator & inbox receiver (A1-A6)', () => {
 
   it('rejects invalid image payloads before admitting a meeting message', async () => {
     const image = { id: 'x', name: 'x.png', mimeType: 'image/png', data: 'iVBORw0KGgo=' };
-    for (const images of [[{ ...image, data: 'YWJj' }], Array(9).fill(image), [{ ...image, kind: 'attachment_ref' }]]) {
+    const oversized = Buffer.alloc(10 * 1024 * 1024 + 1);
+    Buffer.from(image.data, 'base64').copy(oversized);
+    for (const images of [[{ ...image, data: oversized.toString('base64') }], [{ ...image, data: 'YWJj' }], Array(9).fill(image), [{ ...image, kind: 'attachment_ref' }]]) {
       const result = await handleMeetingSend('meeting-1', { clientRequestId: 'invalid', text: '', mentions: [], images }, {});
       expect(result.status).toBe(400);
     }
@@ -147,11 +151,19 @@ describe('Agent Meeting orchestrator & inbox receiver (A1-A6)', () => {
       sendInbox,
     };
 
-    const sendDesktopMessage = vi.fn(async () => ({ success: true }));
+    let resolvedData: string[] | undefined;
+    const sendDesktopMessage = vi.fn(async (request: { images?: ImagePayload[] }) => {
+      // Execute the same attachment persistence and resolution as both runtime adapters.
+      messageAttachmentsFromImagePayloads('meeting-1', request.images);
+      const resolved = resolveImagePayloads('meeting-1', request.images);
+      resolvedData = resolved?.map(img => img.data);
+      return { success: true };
+    });
     const root = mkdtempSync(join(tmpdir(), 'meeting-images-'));
     const dataDir = vi.spyOn(dataRoot, 'resolveAgenteamDataDir').mockReturnValue(root);
-    const save = vi.spyOn(store, 'saveAttachment');
-    const images = [{ id: 'i1', name: 'clip.png', mimeType: 'image/png', data: 'iVBORw0KGgo=' }];
+    const images = Array.from({ length: 8 }, (_, i) => ({
+      id: String(i), name: 'clip.png', mimeType: 'image/png', data: 'iVBORw0KGgo=',
+    }));
     try {
       const request = {
         clientRequestId: 'image-only', text: '', images,
@@ -161,16 +173,21 @@ describe('Agent Meeting orchestrator & inbox receiver (A1-A6)', () => {
       const result = await handleMeetingSend('meeting-1', request, options);
       expect(result.status).toBe(200);
       await handleMeetingSend('meeting-1', request, options);
-      expect(save).toHaveBeenCalledTimes(1);
+      expect(readdirSync(store.getAttachmentPath('meeting-1'))).toHaveLength(images.length);
+      expect(result.response.assistantError).toBeUndefined();
+      expect(resolvedData).toEqual(images.map(img => img.data));
+      expect(sendDesktopMessage).toHaveBeenCalledTimes(1);
       const path = transcript.writer.projection.messages.get(result.response.messageId!)?.attachments?.[0]?.path;
       expect(path).toMatch(/^meeting-1\//);
       const absolute = store.getAttachmentPath(path!);
       expect(absolute.startsWith(root)).toBe(true);
       expect(readFileSync(absolute).toString('base64')).toBe(images[0]!.data);
-      expect(sendDesktopMessage).toHaveBeenCalledWith(expect.objectContaining({ images }));
+      const refs = sendDesktopMessage.mock.calls[0]![0].images;
+      expect(refs?.map(img => img.kind === 'attachment_ref' && img.relativePath)).toEqual(
+        transcript.writer.projection.messages.get(result.response.messageId!)?.attachments?.map(att => att.path),
+      );
       expect(sendInbox.mock.calls[0]?.[1].prompt).toContain(absolute);
     } finally {
-      save.mockRestore();
       dataDir.mockRestore();
       rmSync(root, { recursive: true, force: true });
     }
