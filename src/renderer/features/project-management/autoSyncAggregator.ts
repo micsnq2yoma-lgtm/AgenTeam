@@ -93,7 +93,13 @@ function applyAutoOverride(
 ): ProjectItem {
   if (!override) return item;
   const next: ProjectItem = { ...item };
-  if (override.status !== undefined) next.status = override.status;
+  // A historical "done" override must never mask live work: if the source
+  // session/task is currently running, waiting, errored, or paused, keep the
+  // real-time status, progress, and blocker derived by the aggregator.
+  const liveSupersedesDoneOverride = override.status === 'done' && item.status !== 'done';
+  if (override.status !== undefined && !liveSupersedesDoneOverride) {
+    next.status = override.status;
+  }
   if (typeof override.reminderEnabled === 'boolean') {
     next.reminderEnabled = override.reminderEnabled;
   }
@@ -106,10 +112,10 @@ function applyAutoOverride(
   if (override.lastNotifiedAt !== undefined) {
     next.lastNotifiedAt = override.lastNotifiedAt;
   }
-  if (override.progressPercent !== undefined) {
+  if (override.progressPercent !== undefined && !liveSupersedesDoneOverride) {
     next.progressPercent = override.progressPercent;
   }
-  if (override.blockerNote !== undefined) {
+  if (override.blockerNote !== undefined && !liveSupersedesDoneOverride) {
     if (override.blockerNote === null) delete next.blockerNote;
     else next.blockerNote = override.blockerNote;
   }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { SessionMetadata } from '@/api/sessionClient';
@@ -132,6 +132,37 @@ function makeItem(overrides: Partial<ProjectItem> = {}): ProjectItem {
 }
 
 describe('ProjectManagementPage', () => {
+  const originalGetContext = HTMLCanvasElement.prototype.getContext;
+
+  beforeAll(() => {
+    // jsdom has no canvas: provide a deterministic 2D text measurer that honors
+    // the real computed font size set on ctx.font so text-fit logic is exercised
+    // through the same canvas measureText path as the browser.
+    HTMLCanvasElement.prototype.getContext = function mockGetContext(contextId: string) {
+      if (contextId !== '2d') return null;
+      return {
+        font: '600 12px sans-serif',
+        measureText(this: { font: string }, text: string) {
+          const sizeMatch = /(\d+(?:\.\d+)?)px/.exec(this.font);
+          const fontSize = sizeMatch ? Number(sizeMatch[1]) : 12;
+          let width = 0;
+          for (const ch of text) {
+            const code = ch.codePointAt(0) ?? 0;
+            if (code >= 0x2e80) width += fontSize;
+            else if (code >= 0x41 && code <= 0x5a) width += fontSize * 0.78;
+            else if (ch === ' ') width += fontSize * 0.3;
+            else width += fontSize * 0.58;
+          }
+          return { width } as TextMetrics;
+        },
+      } as unknown as CanvasRenderingContext2D;
+    } as typeof HTMLCanvasElement.prototype.getContext;
+  });
+
+  afterAll(() => {
+    HTMLCanvasElement.prototype.getContext = originalGetContext;
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.autoOverrides = {};
@@ -577,6 +608,142 @@ describe('ProjectManagementPage', () => {
     });
   });
 
+  it('keeps re-activated, waiting, and errored auto-sessions visible despite historical done overrides', async () => {
+    mocks.items = [];
+    const nowIso = new Date().toISOString();
+    mocks.sessions = [
+      {
+        id: 'sess-hist-run',
+        agentDir: '/work/atm',
+        title: '历史完成后重新运行的会话',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+      },
+      {
+        id: 'sess-hist-wait',
+        agentDir: '/work/atm',
+        title: '历史完成后重新等待的会话',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+      },
+      {
+        id: 'sess-hist-error',
+        agentDir: '/work/atm',
+        title: '历史完成后重新报错的会话',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+      },
+    ];
+    mocks.sessionActivity = new Map<string, SessionActivity>([
+      ['sess-hist-run', 'running'],
+      ['sess-hist-wait', 'waiting_for_user'],
+      ['sess-hist-error', 'error'],
+    ]);
+    mocks.autoOverrides = {
+      'session:sess-hist-run': {
+        status: 'done',
+        progressPercent: 100,
+        blockerNote: null,
+        snoozedUntil: null,
+      },
+      'session:sess-hist-wait': {
+        status: 'done',
+        progressPercent: 100,
+        blockerNote: null,
+        snoozedUntil: null,
+      },
+      'session:sess-hist-error': {
+        status: 'done',
+        progressPercent: 100,
+        blockerNote: null,
+        snoozedUntil: null,
+      },
+    };
+
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-bar="session:sess-hist-run"]')).not.toBeNull();
+      expect(container.querySelector('[data-project-gantt-bar="session:sess-hist-wait"]')).not.toBeNull();
+      expect(container.querySelector('[data-project-gantt-bar="session:sess-hist-error"]')).not.toBeNull();
+    });
+    // Default denoise must not swallow live work hidden behind a persisted done override.
+    expect(container.querySelector('[data-pm-core-only-toggle]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('[data-pm-kpi="done"]')?.textContent?.startsWith('0')).toBe(true);
+    expect(container.querySelector('[data-pm-kpi="attention"]')?.textContent?.startsWith('2')).toBe(true);
+    expect(container.querySelector('[data-pm-kpi="in_progress"]')?.textContent?.startsWith('1')).toBe(true);
+
+    // The waiting session still surfaces its live blocker note in the detail drawer.
+    fireEvent.click(container.querySelector('[data-project-gantt-bar="session:sess-hist-wait"]')!);
+    expect(screen.getByText('该会话正在等待你确认或输入')).not.toBeNull();
+  });
+
+  it('uses measured text width for mixed CJK/Latin titles and switches to external labels in large font mode', async () => {
+    const style = document.createElement('style');
+    style.textContent = `
+      .text-xs { font-size: 12px; }
+      .font-semibold { font-weight: 600; }
+      .px-2 { padding-left: 8px; padding-right: 8px; }
+      .border { border-left-width: 1px; border-right-width: 1px; border-style: solid; }
+      html[data-font-size='xl'] .text-xs { font-size: 14px; }
+    `;
+    document.head.appendChild(style);
+    document.documentElement.removeAttribute('data-font-size');
+    try {
+      const today = formatLocalDateIso();
+      mocks.items = [
+        makeItem({
+          id: 'pm-mixed',
+          title: '活动W',
+          status: 'in_progress',
+          blockerNote: undefined,
+          startDate: today,
+          dueDate: today,
+          progressPercent: 55,
+        }),
+        makeItem({
+          id: 'pm-latin',
+          title: 'WWW',
+          status: 'in_progress',
+          blockerNote: undefined,
+          startDate: today,
+          dueDate: today,
+          progressPercent: 55,
+        }),
+      ];
+
+      const { container } = render(
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+      );
+
+      // 12px: "活动W" is wider than the 30px inner width (48 - 8*2 - 1*2)
+      // even though a fixed 6.5px/12px character estimate would call it fitting.
+      await waitFor(() => {
+        expect(container.querySelector('[data-project-gantt-bar="pm-mixed"]')).not.toBeNull();
+        expect(container.querySelector('[data-project-gantt-bar="pm-latin"]')?.textContent).toContain('WWW');
+      });
+      expect(container.querySelector('[data-project-gantt-external-label="pm-mixed"]')?.textContent).toBe('活动W');
+      const mixedBar = container.querySelector('[data-project-gantt-bar="pm-mixed"]')!;
+      expect(mixedBar.textContent).not.toContain('活动W');
+      expect(mixedBar.textContent).toContain('55%');
+      expect(container.querySelector('[data-project-gantt-external-label="pm-latin"]')).toBeNull();
+
+      // 14px large font: the same "WWW" title overflows the inner width and must externalize.
+      document.documentElement.dataset.fontSize = 'xl';
+      await waitFor(() => {
+        expect(container.querySelector('[data-project-gantt-external-label="pm-latin"]')?.textContent).toBe('WWW');
+      });
+      const latinBar = container.querySelector('[data-project-gantt-bar="pm-latin"]')!;
+      expect(latinBar.textContent).not.toContain('WWW');
+      expect(latinBar.textContent).toContain('55%');
+    } finally {
+      document.documentElement.removeAttribute('data-font-size');
+      style.remove();
+    }
+  });
+
   it('renders external titles for narrow Gantt bars and falls back to the left near the right boundary', async () => {
     const today = formatLocalDateIso();
     const farFuture = addCalendarDays(today, 200);
@@ -608,7 +775,7 @@ describe('ProjectManagementPage', () => {
     );
 
     await waitFor(() => {
-      expect(container.querySelector('[data-project-gantt-bar="pm-short"]')).not.toBeNull();
+      expect(container.querySelector('[data-project-gantt-bar="pm-short"]')?.textContent).toContain('55%');
     });
     const shortBar = container.querySelector('[data-project-gantt-bar="pm-short"]')!;
     const shortExternal = container.querySelector('[data-project-gantt-external-label="pm-short"]') as HTMLElement;

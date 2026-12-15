@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   addCalendarDays,
   diffCalendarDays,
@@ -39,12 +39,156 @@ function getTeamDotColor(teamName: string): string {
   return TEAM_DOT_TOKENS[hash % TEAM_DOT_TOKENS.length];
 }
 
-function estimateTextWidthPx(text: string): number {
+interface BarFontMetrics {
+  font: string;
+  fontSizePx: number;
+  letterSpacingPx: number;
+  horizontalChromePx: number;
+}
+
+interface BarTextLayout {
+  titleFits: boolean;
+  shortLabelFits: boolean;
+}
+
+function parsePx(value: string | undefined, fallbackPx: number): number {
+  if (!value) return fallbackPx;
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : fallbackPx;
+}
+
+function readBarFontMetrics(probe: HTMLElement | null): BarFontMetrics {
+  if (!probe || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return {
+      font: '600 12px sans-serif',
+      fontSizePx: 12,
+      letterSpacingPx: 0,
+      horizontalChromePx: 18,
+    };
+  }
+  const style = window.getComputedStyle(probe);
+  const fontSizePx = parsePx(style.fontSize, 12);
+  const fontWeight = style.fontWeight?.trim() || '600';
+  const fontFamily = style.fontFamily?.trim() || 'sans-serif';
+  const fontStyle = style.fontStyle && style.fontStyle !== 'normal' ? `${style.fontStyle} ` : '';
+  const letterSpacingPx =
+    style.letterSpacing && style.letterSpacing !== 'normal'
+      ? parsePx(style.letterSpacing, 0)
+      : 0;
+  const horizontalChromePx =
+    parsePx(style.paddingLeft, 8)
+    + parsePx(style.paddingRight, 8)
+    + parsePx(style.borderLeftWidth, 1)
+    + parsePx(style.borderRightWidth, 1);
+  return {
+    font: `${fontStyle}${fontWeight} ${fontSizePx}px ${fontFamily}`,
+    fontSizePx,
+    letterSpacingPx,
+    horizontalChromePx,
+  };
+}
+
+function estimateFallbackTextWidthPx(text: string, fontSizePx: number): number {
   let width = 0;
   for (const ch of text) {
-    width += ch.charCodeAt(0) <= 0xff ? 6.5 : 12;
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0x2e80) width += fontSizePx;
+    else if (code >= 0x41 && code <= 0x5a) width += fontSizePx * 0.78;
+    else if (ch === ' ') width += fontSizePx * 0.3;
+    else width += fontSizePx * 0.58;
   }
   return width;
+}
+
+function measureBarTextWidthPx(
+  text: string,
+  metrics: BarFontMetrics,
+  context: CanvasRenderingContext2D | null,
+): number {
+  const fallbackWidth = estimateFallbackTextWidthPx(text, metrics.fontSizePx);
+  if (!context) return fallbackWidth;
+  try {
+    context.font = metrics.font;
+    const measured = context.measureText(text).width;
+    if (!Number.isFinite(measured)) return fallbackWidth;
+    return measured + Array.from(text).length * metrics.letterSpacingPx;
+  } catch {
+    return fallbackWidth;
+  }
+}
+
+function computeBarTextLayout(
+  title: string,
+  shortLabel: string,
+  availableWidthPx: number,
+  metrics: BarFontMetrics,
+  context: CanvasRenderingContext2D | null,
+): BarTextLayout {
+  // Keep a sub-pixel safety margin so text that is exactly at the edge is
+  // shown externally instead of being clipped by browser sub-pixel rounding.
+  const fitWidthPx = Math.max(0, availableWidthPx - 0.5);
+  const titleFits = measureBarTextWidthPx(title, metrics, context) <= fitWidthPx;
+  const shortLabelFits =
+    !titleFits && measureBarTextWidthPx(shortLabel, metrics, context) <= fitWidthPx;
+  return { titleFits, shortLabelFits };
+}
+
+function createCanvasMeasureContext(): CanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const canvas = document.createElement('canvas');
+    return canvas.getContext('2d');
+  } catch {
+    return null;
+  }
+}
+
+interface GanttTimeline {
+  rangeStart: string;
+  totalDays: number;
+  colWidthPx: number;
+}
+
+interface BarGeometry {
+  barLeftPx: number;
+  barWidthPx: number;
+  barRightPx: number;
+}
+
+function computeBarGeometry(
+  item: ProjectItem,
+  timeline: GanttTimeline,
+  pxPerDay: number,
+  totalTimelineWidth: number,
+): BarGeometry {
+  const startOff = diffCalendarDays(item.startDate, timeline.rangeStart);
+  const rawSpan = Math.max(1, diffCalendarDays(item.dueDate, item.startDate) + 1);
+  const clampedStart = Math.min(
+    Math.max(0, timeline.totalDays - 1),
+    Math.max(0, startOff),
+  );
+  const barLeftPx = clampedStart * pxPerDay + 3;
+  const desiredBarWidth = Math.max(48, rawSpan * pxPerDay - 6);
+  const maxBarWidth = Math.max(24, totalTimelineWidth - barLeftPx - 3);
+  const barWidthPx = Math.min(desiredBarWidth, maxBarWidth);
+  return { barLeftPx, barWidthPx, barRightPx: barLeftPx + barWidthPx };
+}
+
+function areBarTextLayoutsEqual(
+  prev: Record<string, BarTextLayout>,
+  next: Record<string, BarTextLayout>,
+): boolean {
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) return false;
+  for (const key of nextKeys) {
+    const a = prev[key];
+    const b = next[key];
+    if (!a || !b || a.titleFits !== b.titleFits || a.shortLabelFits !== b.shortLabelFits) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function getStatusMeta(status: ProjectItemStatus, overdue: boolean): {
@@ -202,6 +346,9 @@ export const ProjectGanttView = memo(function ProjectGanttView({
   onSelectItem,
 }: ProjectGanttViewProps) {
   const [collapsedTeams, setCollapsedTeams] = useState<Set<string>>(() => new Set());
+  const probeRef = useRef<HTMLSpanElement | null>(null);
+  const [fontRevision, setFontRevision] = useState(0);
+  const [barTextLayout, setBarTextLayout] = useState<Record<string, BarTextLayout>>({});
   const todayIso = useMemo(() => formatLocalDateIso(), []);
   const todayDate = useMemo(() => {
     const [year, month, day] = todayIso.split('-').map(Number);
@@ -246,6 +393,65 @@ export const ProjectGanttView = memo(function ProjectGanttView({
       ? (todayOffsetDays + 0.5) * pxPerDay
       : null;
 
+  const measureBarTextLayouts = useCallback(() => {
+    const metrics = readBarFontMetrics(probeRef.current);
+    const context = createCanvasMeasureContext();
+    const nextLayout: Record<string, BarTextLayout> = {};
+    for (const item of items) {
+      const { barWidthPx } = computeBarGeometry(
+        item,
+        timeline,
+        pxPerDay,
+        totalTimelineWidth,
+      );
+      const meta = getStatusMeta(item.status, isProjectItemOverdue(item, todayDate));
+      const shortLabel =
+        item.progressPercent > 0 && item.progressPercent < 100
+          ? `${item.progressPercent}%`
+          : meta.label;
+      const availableWidthPx = Math.max(0, barWidthPx - metrics.horizontalChromePx);
+      nextLayout[item.id] = computeBarTextLayout(
+        item.title,
+        shortLabel,
+        availableWidthPx,
+        metrics,
+        context,
+      );
+    }
+    setBarTextLayout((prev) =>
+      areBarTextLayoutsEqual(prev, nextLayout) ? prev : nextLayout,
+    );
+  }, [items, pxPerDay, timeline, todayDate, totalTimelineWidth]);
+
+  useEffect(() => {
+    const bump = () => setFontRevision((prev) => prev + 1);
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (fonts?.ready) {
+      fonts.ready.then(bump).catch(() => {});
+    }
+    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+    const observer = new MutationObserver(bump);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-font-size', 'data-theme', 'class', 'style'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    // Measure after commit (and whenever font settings change) via a microtask
+    // so layout updates land before paint without synchronous setState in an effect.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) measureBarTextLayouts();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fontRevision, measureBarTextLayouts]);
+
   const toggleTeam = (teamName: string) => {
     setCollapsedTeams((prev) => {
       const next = new Set(prev);
@@ -275,25 +481,20 @@ export const ProjectGanttView = memo(function ProjectGanttView({
     const meta = getStatusMeta(item.status, overdue);
     const isFocus = rowKind === 'focus';
     const isSelected = selectedItemId === item.id;
-    const startOff = diffCalendarDays(item.startDate, timeline.rangeStart);
-    const rawSpan = Math.max(1, diffCalendarDays(item.dueDate, item.startDate) + 1);
-    const clampedStart = Math.min(
-      Math.max(0, timeline.totalDays - 1),
-      Math.max(0, startOff),
+    const { barLeftPx, barWidthPx, barRightPx } = computeBarGeometry(
+      item,
+      timeline,
+      pxPerDay,
+      totalTimelineWidth,
     );
-    const barLeftPx = clampedStart * pxPerDay + 3;
-    const desiredBarWidth = Math.max(48, rawSpan * pxPerDay - 6);
-    const maxBarWidth = Math.max(24, totalTimelineWidth - barLeftPx - 3);
-    const barWidthPx = Math.min(desiredBarWidth, maxBarWidth);
-
-    const barPaddingPx = 16;
-    const titleFits = estimateTextWidthPx(item.title) <= barWidthPx - barPaddingPx;
     const shortLabel =
       item.progressPercent > 0 && item.progressPercent < 100
         ? `${item.progressPercent}%`
         : meta.label;
-    const shortLabelFits = !titleFits && estimateTextWidthPx(shortLabel) <= barWidthPx - barPaddingPx;
-    const barRightPx = barLeftPx + barWidthPx;
+    const { titleFits, shortLabelFits } = barTextLayout[item.id] ?? {
+      titleFits: false,
+      shortLabelFits: false,
+    };
     const spaceRight = totalTimelineWidth - barRightPx - 4;
     const spaceLeft = barLeftPx - 4;
     const externalSide =
@@ -458,9 +659,14 @@ export const ProjectGanttView = memo(function ProjectGanttView({
 
   return (
     <div
-      className="flex min-h-0 flex-1 overflow-auto"
+      className="relative flex min-h-0 flex-1 overflow-auto"
       data-project-gantt-view
     >
+      <span
+        ref={probeRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap border px-2 text-xs font-semibold"
+      />
       <div className="flex min-w-full flex-col">
         {/* Sticky header row */}
         <div className="sticky top-0 z-10 flex border-b border-[var(--line)] bg-[var(--paper-elevated)]">
