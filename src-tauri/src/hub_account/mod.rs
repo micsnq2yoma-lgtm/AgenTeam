@@ -21,7 +21,7 @@ pub(crate) mod tests;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-pub use manager::{speech, HubAccountManager};
+pub use manager::{speech, HubAccountManager, UpdaterHubSession};
 use skills::{HubSkills, HubSkillsState};
 use types::{
     codes, AccountState, CodeSentView, HubAccountError, HubAccountStatus, LoginKind,
@@ -90,6 +90,10 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
     .map_err(|_| HubAccountError::new(codes::INTERNAL, "无法创建网络客户端"))?;
     let on_change: Arc<dyn Fn(HubAccountStatus) + Send + Sync> = Arc::new(|status| {
         let signed_in = status.state == AccountState::SignedIn;
+        // Synchronous, lock-order-safe coordinator hook: bumps account_epoch
+        // and drops cross-account beta cache references before renderers see
+        // the new account state. Must never re-enter the Hub account manager.
+        crate::updater::on_hub_account_changed(&status);
         if let Some(app) = crate::logger::get_app_handle() {
             use tauri::Emitter;
             let _ = app.emit(CHANGED_EVENT, status);
