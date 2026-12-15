@@ -1,0 +1,47 @@
+name: Flip R2 Latest Manifest
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_version:
+        type: string
+        required: true
+        description: 'Target 3-part SemVer to point releases/latest.json to (e.g. 0.8.13)'
+      reason:
+        type: string
+        required: true
+        description: 'Audit reason for flipping releases/latest.json'
+
+permissions:
+  contents: read
+
+jobs:
+  flip_r2_latest:
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
+    runs-on: ubuntu-latest
+    environment: agenteam-signing
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Flip releases/latest.json on Cloudflare R2
+        env:
+          TARGET_VERSION: ${{ inputs.target_version }}
+          FLIP_REASON: ${{ inputs.reason }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
+        run: |
+          set -euo pipefail
+          test -n "$TARGET_VERSION"
+          test -n "$FLIP_REASON"
+          test -n "$R2_ACCOUNT_ID"
+          test -n "$R2_ACCESS_KEY_ID"
+          test -n "$R2_SECRET_ACCESS_KEY"
+
+          node scripts/flip-r2-latest.mjs
