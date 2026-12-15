@@ -249,7 +249,7 @@ export function SidebarBrandElectric({
           }}
         />
       </span>
-      <span className="global-sidebar-brand-electric-group" aria-hidden="true">EAM</span>
+      <span className="global-sidebar-brand-electric-group" aria-hidden="true">EA<span className="agenteam-wordmark-tail">M</span></span>
     </span>
   ) : (
     <ProductWordmark showMark={false} />
