@@ -725,7 +725,7 @@ impl CoordinatorCore {
         self.channel = UpdaterChannel::Beta;
         self.eligible = Some(true);
         self.org_slug = Some(org_slug);
-        self.default_channel = "beta".to_string();
+        self.default_channel = "stable".to_string();
         self.operation_id = None;
         self.phase = UpdaterPhase::Idle;
         self.error_code = None;

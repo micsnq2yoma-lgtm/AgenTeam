@@ -5302,9 +5302,13 @@ mod tests {
         let mut emit = None;
         commit_eligibility_transient_locked(&mut state, &mut emit);
         assert!(emit.is_none());
+        assert_eq!(state.core.default_channel(), "stable");
         assert_eq!(state.core.eligible(), Some(true));
         assert_eq!(state.core.selected_channel(), UpdaterChannel::Beta);
         assert_eq!(state.core.effective_channel(), UpdaterChannel::Beta);
+        let response = eligibility_response_from_core(&state.core);
+        assert!(response.eligible);
+        assert_eq!(response.default_channel, "stable");
         assert_eq!(state.beta_binding.as_ref(), Some(&binding));
         assert_eq!(state.core.ready_meta(), Some(&meta));
         assert_eq!(
@@ -5530,6 +5534,7 @@ mod tests {
         };
         let mut core = CoordinatorCore::new("0.8.14");
         core.restore_beta_preference(binding.org_slug.clone());
+        assert_eq!(core.default_channel(), "stable");
         let meta = beta_cache_meta(&binding);
         assert!(core.restore_ready_from_cache(meta.clone()));
         let snapshot = core.snapshot();
