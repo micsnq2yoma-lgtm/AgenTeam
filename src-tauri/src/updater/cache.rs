@@ -11,8 +11,8 @@
 //! Contract: specs/tech_docs/iss023-desktop-beta-channel.md §4.1-4.3.
 
 use super::version::{
-    is_strict_version, is_valid_release_id, is_valid_scope, is_valid_sha256, is_valid_target,
-    stable_release_id,
+    beta_scope, is_strict_version, is_valid_org_slug, is_valid_release_id, is_valid_scope,
+    is_valid_sha256, is_valid_target, is_valid_user_id, stable_release_id,
 };
 use crate::durable_fs;
 use crate::ulog_warn;
@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const CACHE_SCHEMA_VERSION: u32 = 2;
+pub const CHANNEL_PREFERENCE_FILE_NAME: &str = "channel-preference.json";
 pub const ACTIVE_FILE_NAME: &str = "active.json";
 pub const META_FILE_NAME: &str = "meta.json";
 pub const PACKAGE_FILE_NAME: &str = "package.bin";
@@ -118,6 +119,98 @@ impl CacheMeta {
             }
         }
         Ok(())
+    }
+}
+
+/// Persisted local channel preference bound to the signed-in official Hub
+/// identity. Stored atomically under `updates/v2/channel-preference.json`.
+/// Exact six-field schema (`additionalProperties: false`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChannelPreference {
+    pub official_origin: String,
+    pub user_id: String,
+    pub device_id: String,
+    pub org_slug: String,
+    pub scope: String,
+    pub selected_channel: CacheChannel,
+}
+
+impl ChannelPreference {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.official_origin != crate::hub_account::OFFICIAL_HUB_URL {
+            return Err("channel preference must bind the official Hub origin".into());
+        }
+        if !is_valid_user_id(&self.user_id) {
+            return Err("invalid channel preference user id".into());
+        }
+        if self.device_id.is_empty()
+            || self.device_id.len() > 128
+            || !self.device_id.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            return Err("invalid channel preference device id".into());
+        }
+        if !is_valid_org_slug(&self.org_slug) {
+            return Err("invalid channel preference org slug".into());
+        }
+        if beta_scope(&self.org_slug, &self.user_id).as_deref() != Some(self.scope.as_str())
+            || !is_valid_scope(&self.scope)
+        {
+            return Err("invalid channel preference scope".into());
+        }
+        Ok(())
+    }
+}
+
+pub fn channel_preference_path(updates_root: &Path) -> PathBuf {
+    v2_root(updates_root).join(CHANNEL_PREFERENCE_FILE_NAME)
+}
+
+/// Strict parser: missing, extra or malformed fields are rejected without
+/// filling defaults.
+pub fn parse_channel_preference_bytes(bytes: &[u8]) -> Result<ChannelPreference, String> {
+    let preference: ChannelPreference = serde_json::from_slice(bytes)
+        .map_err(|_| "invalid channel preference json".to_string())?;
+    preference.validate()?;
+    Ok(preference)
+}
+
+pub fn read_channel_preference(updates_root: &Path) -> Result<Option<ChannelPreference>, String> {
+    let path = channel_preference_path(updates_root);
+    match fs::read(&path) {
+        Ok(bytes) => parse_channel_preference_bytes(&bytes).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("failed to read channel preference".into()),
+    }
+}
+
+pub fn write_channel_preference_atomic(
+    updates_root: &Path,
+    preference: &ChannelPreference,
+) -> Result<(), String> {
+    preference.validate()?;
+    let bytes = serde_json::to_vec(preference)
+        .map_err(|_| "failed to serialize channel preference".to_string())?;
+    let path = channel_preference_path(updates_root);
+    let parent = path
+        .parent()
+        .ok_or_else(|| "invalid channel preference path".to_string())?;
+    fs::create_dir_all(parent)
+        .map_err(|_| "failed to create channel preference directory".to_string())?;
+    write_file_atomic(&path, &bytes, CHANNEL_PREFERENCE_FILE_NAME)
+}
+
+pub fn clear_channel_preference(updates_root: &Path) -> Result<bool, String> {
+    let path = channel_preference_path(updates_root);
+    match fs::remove_file(&path) {
+        Ok(()) => {
+            if let Some(parent) = path.parent() {
+                let _ = durable_fs::sync_directory(parent);
+            }
+            Ok(true)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err("failed to remove channel preference".into()),
     }
 }
 

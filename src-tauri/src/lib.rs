@@ -1163,6 +1163,11 @@ pub fn run() {
                 hub_account::start_background_skill_sync();
                 // Organization model catalogue → local `org:<slug>` provider projection.
                 hub_account::start_background_llm_catalog_sync();
+                // Reconcile the updater's startup beta preference against the
+                // authoritative keychain-backed Hub account state.
+                tauri::async_runtime::spawn(
+                    hub_account::reconcile_updater_account_on_startup(),
+                );
             }
             let analytics_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {

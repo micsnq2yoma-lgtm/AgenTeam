@@ -716,6 +716,28 @@ impl CoordinatorCore {
         self.touch();
     }
 
+    /// Startup restore of a persisted beta preference that still matches the
+    /// signed-in official Hub identity. Keeps the local subscription active
+    /// without auto-triggering a beta check; install still requires live
+    /// `authorize-install` revalidation.
+    pub fn restore_beta_preference(&mut self, org_slug: String) {
+        self.selected_channel = UpdaterChannel::Beta;
+        self.channel = UpdaterChannel::Beta;
+        self.eligible = Some(true);
+        self.org_slug = Some(org_slug);
+        self.default_channel = "beta".to_string();
+        self.operation_id = None;
+        self.phase = UpdaterPhase::Idle;
+        self.error_code = None;
+        self.progress = None;
+        self.version = None;
+        self.release_id = None;
+        self.generation = None;
+        self.channel_head_version = None;
+        self.ready_meta = None;
+        self.touch();
+    }
+
     /// Beta switch rejected (signed out / not eligible / query failed closed):
     /// fall back stable and set errorCode.
     pub fn switch_to_beta_denied(&mut self) {

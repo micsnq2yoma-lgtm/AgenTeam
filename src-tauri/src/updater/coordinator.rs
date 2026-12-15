@@ -11,7 +11,7 @@
 //! - Logs and diagnostic output never contain presigned URL query strings,
 //!   `Authorization`/`Bearer`, PoP signatures, admin tokens or R2 secrets.
 
-use super::cache::{self, CacheChannel, CacheMeta, StagedDownload};
+use super::cache::{self, CacheChannel, CacheMeta, ChannelPreference, StagedDownload};
 use super::pop::{self, PopHeaders, PopPurpose};
 use super::state::{
     CoordinatorCore, OperationTicket, UpdaterChannel, UpdaterErrorCode, UpdaterSnapshot,
@@ -121,7 +121,7 @@ fn is_valid_amz_credential(value: &str, expected_date: &str, signing_date: &str)
     if parts.len() != 5 {
         return false;
     }
-    let [access_key, date, service, region, terminator] = [parts[0], parts[1], parts[2], parts[3], parts[4]];
+    let [access_key, date, region, service, terminator] = [parts[0], parts[1], parts[2], parts[3], parts[4]];
     if access_key.is_empty()
         || access_key.len() > 128
         || !access_key
@@ -132,8 +132,8 @@ fn is_valid_amz_credential(value: &str, expected_date: &str, signing_date: &str)
     }
     date == expected_date
         && signing_date.starts_with(date)
-        && service == "auto"
-        && region == "s3"
+        && region == "auto"
+        && service == "s3"
         && terminator == "aws4_request"
 }
 
@@ -239,7 +239,10 @@ fn validate_presigned_r2_url(raw_url: &str, expires_at: &str) -> Result<(), Stri
     let signing = signing_naive.and_utc();
     let expires_dt = parse_utc_rfc3339(expires_at)
         .ok_or_else(|| "invalid expires_at".to_string())?;
-    if expires_dt.timestamp() != signing.timestamp() + 300 {
+    // Allow up to 2s cross-second skew between the Hub clock used to format
+    // `expires_at` and the signed `X-Amz-Date`, while X-Amz-Expires itself
+    // remains strictly 300.
+    if (expires_dt.timestamp() - (signing.timestamp() + 300)).abs() > 2 {
         return Err("expires_at must equal presign time + 300s".into());
     }
     Ok(())
@@ -463,6 +466,54 @@ fn normalize_beta_signature(value: &str) -> Option<String> {
         .map(|_| value.to_string())
 }
 
+/// Synthetic local-only placeholder artifact URL for the beta install manifest.
+/// Never fetched: the already verified bytes are handed to the plugin's
+/// `Update::install` directly. The extension mirrors the platform package.
+fn beta_install_placeholder_url(target: &str, version: &str) -> String {
+    let file_name = match target {
+        "windows-x86_64" => format!("AgenTeam_{version}_x64-setup.exe"),
+        "darwin-aarch64" => format!("AgenTeam_{version}_aarch64.app.tar.gz"),
+        _ => format!("AgenTeam_{version}_update.bin"),
+    };
+    format!("https://updates.invalid/{file_name}")
+}
+
+/// Build the loopback Tauri-updater manifest for beta install directly from the
+/// verified active cache metadata. Deliberately avoids a second `beta/latest`
+/// request after `authorize-install`: the release may already have been
+/// PROMOTED (204) or the beta head may have advanced, while the authorized and
+/// verified bytes remain installable.
+fn build_beta_install_manifest(
+    meta: &CacheMeta,
+    target: &str,
+) -> Result<serde_json::Value, String> {
+    if meta.channel != CacheChannel::Beta
+        || !version::is_valid_target(target)
+        || meta.target != target
+    {
+        return Err("beta install metadata mismatch".into());
+    }
+    let normalized = normalize_beta_signature(&meta.signature)
+        .ok_or_else(|| "beta install signature invalid".to_string())?;
+    if normalized != meta.signature {
+        return Err("beta install signature is not normalized".into());
+    }
+    if !is_valid_rfc3339(&meta.downloaded_at) {
+        return Err("beta install downloaded_at invalid".into());
+    }
+    Ok(serde_json::json!({
+        "version": meta.version,
+        "notes": "",
+        "pub_date": meta.downloaded_at,
+        "platforms": {
+            target: {
+                "url": beta_install_placeholder_url(target, &meta.version),
+                "signature": meta.signature,
+            }
+        }
+    }))
+}
+
 #[derive(Debug, Deserialize)]
 struct HubErrorWire {
     error: String,
@@ -565,6 +616,18 @@ impl AccountKey {
             device_id: status.device_id.clone(),
         }
     }
+
+    fn from_persisted(identity: crate::hub_account::PersistedHubIdentity) -> Self {
+        Self {
+            signed_in: identity.signed_in,
+            base_url: identity
+                .base_url
+                .as_deref()
+                .map(|value| value.trim_end_matches('/').to_string()),
+            user_id: identity.user_id,
+            device_id: identity.device_id,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -593,6 +656,7 @@ struct RuntimeState {
     active_cancel: Option<Arc<AtomicBool>>,
     account_key: Option<AccountKey>,
     beta_binding: Option<BetaBinding>,
+    channel_preference: Option<ChannelPreference>,
     pending_cleanup: Vec<CleanupTarget>,
 }
 
@@ -607,6 +671,7 @@ impl RuntimeState {
             active_cancel: None,
             account_key: None,
             beta_binding: None,
+            channel_preference: None,
             pending_cleanup: Vec::new(),
         }
     }
@@ -751,7 +816,7 @@ fn spawn_cleanup_flush() {
     });
 }
 
-fn cleanup_beta_scopes(root: &Path, current_target: &str) {
+fn cleanup_beta_scopes_except(root: &Path, current_target: &str, keep_scope: Option<&str>) {
     let v2 = cache::v2_root(root);
     let Ok(entries) = std::fs::read_dir(&v2) else {
         return;
@@ -759,6 +824,9 @@ fn cleanup_beta_scopes(root: &Path, current_target: &str) {
     for entry in entries.flatten() {
         let scope_name = entry.file_name().to_string_lossy().to_string();
         if !scope_name.starts_with("beta-") || !version::is_valid_scope(&scope_name) {
+            continue;
+        }
+        if keep_scope == Some(scope_name.as_str()) {
             continue;
         }
         let Ok(targets) = std::fs::read_dir(entry.path()) else {
@@ -777,19 +845,178 @@ fn cleanup_beta_scopes(root: &Path, current_target: &str) {
     }
 }
 
-fn binding_valid(binding: &BetaBinding) -> bool {
-    let target = super::get_update_target();
-    binding.base_url == hub_account::OFFICIAL_HUB_URL
+fn cleanup_beta_scopes(root: &Path, current_target: &str) {
+    cleanup_beta_scopes_except(root, current_target, None);
+}
+
+fn binding_is_valid_for_target(binding: &BetaBinding, target: &str) -> bool {
+    version::is_valid_target(target)
+        && binding.base_url == hub_account::OFFICIAL_HUB_URL
         && version::is_valid_user_id(&binding.user_id)
         && !binding.device_id.is_empty()
         && binding.device_id.len() <= 128
         && binding.device_id.bytes().all(|b| b.is_ascii_graphic())
         && version::is_valid_org_slug(&binding.org_slug)
         && binding.target == target
-        && version::is_valid_target(&binding.target)
         && version::beta_scope(&binding.org_slug, &binding.user_id).as_deref()
             == Some(binding.scope.as_str())
         && version::is_valid_scope(&binding.scope)
+}
+
+fn binding_valid(binding: &BetaBinding) -> bool {
+    let target = super::get_update_target();
+    binding_is_valid_for_target(binding, &target)
+}
+
+fn account_key_matches_preference(key: &AccountKey, preference: &ChannelPreference) -> bool {
+    key.signed_in
+        && key.base_url.as_deref() == Some(preference.official_origin.as_str())
+        && key.user_id.as_deref() == Some(preference.user_id.as_str())
+        && key.device_id.as_deref() == Some(preference.device_id.as_str())
+}
+
+fn preference_to_binding(
+    preference: &ChannelPreference,
+    target: &str,
+) -> Option<BetaBinding> {
+    preference.validate().ok()?;
+    let binding = BetaBinding {
+        base_url: preference.official_origin.clone(),
+        user_id: preference.user_id.clone(),
+        device_id: preference.device_id.clone(),
+        org_slug: preference.org_slug.clone(),
+        scope: preference.scope.clone(),
+        target: target.to_string(),
+    };
+    binding_is_valid_for_target(&binding, target).then_some(binding)
+}
+
+fn channel_preference_from_binding(
+    binding: &BetaBinding,
+    selected_channel: CacheChannel,
+) -> ChannelPreference {
+    ChannelPreference {
+        official_origin: binding.base_url.clone(),
+        user_id: binding.user_id.clone(),
+        device_id: binding.device_id.clone(),
+        org_slug: binding.org_slug.clone(),
+        scope: binding.scope.clone(),
+        selected_channel,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StartupChannelPlan {
+    Stable {
+        preference: Option<ChannelPreference>,
+        clear_preference: bool,
+    },
+    Beta {
+        preference: ChannelPreference,
+        binding: BetaBinding,
+    },
+}
+
+/// Pure startup channel decision: a persisted beta preference survives only
+/// when it is valid and bound to the currently signed-in official Hub account.
+/// Logged-out, stable or mismatched preferences force stable and zero beta
+/// requests; mismatched beta scopes are cleaned from disk.
+fn resolve_startup_channel(
+    preference: Option<ChannelPreference>,
+    identity: Option<&AccountKey>,
+    target: &str,
+) -> StartupChannelPlan {
+    let Some(preference) = preference else {
+        return StartupChannelPlan::Stable {
+            preference: None,
+            clear_preference: false,
+        };
+    };
+    let identity_matches = identity
+        .is_some_and(|key| account_key_matches_preference(key, &preference));
+    if preference.validate().is_err()
+        || !version::is_valid_target(target)
+        || !identity_matches
+    {
+        return StartupChannelPlan::Stable {
+            preference: None,
+            clear_preference: true,
+        };
+    }
+    match preference.selected_channel {
+        CacheChannel::Stable => StartupChannelPlan::Stable {
+            preference: Some(preference),
+            clear_preference: false,
+        },
+        CacheChannel::Beta => match preference_to_binding(&preference, target) {
+            Some(binding) => StartupChannelPlan::Beta {
+                preference,
+                binding,
+            },
+            None => StartupChannelPlan::Stable {
+                preference: None,
+                clear_preference: true,
+            },
+        },
+    }
+}
+
+fn persist_channel_preference_locked(
+    state: &mut RuntimeState,
+    preference: ChannelPreference,
+) {
+    if preference.validate().is_err() {
+        clear_channel_preference_locked(state);
+        return;
+    }
+    state.channel_preference = Some(preference.clone());
+    if let Some(root) = state.updates_root.as_ref() {
+        if cache::write_channel_preference_atomic(root, &preference).is_err() {
+            ulog_warn!("[updater] channel preference write failed");
+        }
+    }
+}
+
+fn clear_channel_preference_locked(state: &mut RuntimeState) {
+    state.channel_preference = None;
+    if let Some(root) = state.updates_root.as_ref() {
+        if cache::clear_channel_preference(root).is_err() {
+            ulog_warn!("[updater] channel preference remove failed");
+        }
+    }
+}
+
+/// Explicit beta loss / denial removes only a beta preference; a valid stable
+/// preference for the same account is harmless and kept.
+fn clear_beta_preference_locked(state: &mut RuntimeState) {
+    if state
+        .channel_preference
+        .as_ref()
+        .is_some_and(|preference| preference.selected_channel == CacheChannel::Beta)
+    {
+        clear_channel_preference_locked(state);
+    }
+}
+
+/// Persist the user's explicit stable switch, preserving the bound account
+/// identity when available.
+fn persist_stable_preference_locked(state: &mut RuntimeState) {
+    let existing_binding = state.beta_binding.clone();
+    let existing_preference = state.channel_preference.clone();
+    let next = existing_binding
+        .as_ref()
+        .map(|binding| channel_preference_from_binding(binding, CacheChannel::Stable))
+        .filter(|preference| preference.validate().is_ok())
+        .or_else(|| {
+            existing_preference.and_then(|mut preference| {
+                preference.selected_channel = CacheChannel::Stable;
+                preference.validate().ok().map(|_| preference)
+            })
+        });
+    match next {
+        Some(preference) => persist_channel_preference_locked(state, preference),
+        None => clear_channel_preference_locked(state),
+    }
 }
 
 fn session_matches_binding(session: &UpdaterHubSession, binding: &BetaBinding) -> bool {
@@ -803,6 +1030,98 @@ fn updater_pubkey(app: &AppHandle) -> Option<String> {
         .ok()
         .and_then(|value| value.as_str())
         .map(|value| value.to_string())
+}
+
+fn restore_stable_startup_cache(
+    state: &mut RuntimeState,
+    root: &Path,
+    target: &str,
+    pubkey: Option<&str>,
+) {
+    if !version::is_valid_target(target) {
+        return;
+    }
+    let running = state.running_version.clone();
+    if let Some(pubkey_value) = pubkey {
+        let verified = {
+            let verifier = |bytes: &[u8], signature: &str| {
+                super::verify::verify_with_key(
+                    bytes,
+                    signature,
+                    pubkey_value,
+                    "Desktop update",
+                )
+            };
+            cache::load_verified_active(root, "stable", target, &verifier)
+        };
+        match verified {
+            Ok(Some((meta, _bytes))) => {
+                let valid_stable = meta.channel == CacheChannel::Stable
+                    && meta.scope == "stable"
+                    && meta.target == target
+                    && meta.generation == 0
+                    && version::stable_release_id(&meta.sha256).as_deref()
+                        == Some(meta.release_id.as_str())
+                    && version::is_strict_newer(&meta.version, &running);
+                if valid_stable {
+                    state.core.restore_ready_from_cache(meta);
+                } else {
+                    let _ = cache::clear_scope_artifacts(root, "stable", target);
+                }
+            }
+            Ok(None) => {}
+            Err(_) => {
+                let _ = cache::clear_scope_artifacts(root, "stable", target);
+            }
+        }
+    } else {
+        let _ = cache::clear_scope_artifacts(root, "stable", target);
+    }
+}
+
+fn restore_beta_startup_cache(
+    state: &mut RuntimeState,
+    root: &Path,
+    target: &str,
+    binding: &BetaBinding,
+    pubkey: Option<&str>,
+) {
+    if !version::is_valid_target(target) {
+        return;
+    }
+    let running = state.running_version.clone();
+    let Some(pubkey_value) = pubkey else {
+        let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
+        return;
+    };
+    let verified = {
+        let verifier = |bytes: &[u8], signature: &str| {
+            super::verify::verify_with_key(bytes, signature, pubkey_value, "Desktop update")
+        };
+        cache::load_verified_active(root, &binding.scope, target, &verifier)
+    };
+    match verified {
+        Ok(Some((meta, _bytes))) => {
+            let valid_beta = meta.channel == CacheChannel::Beta
+                && meta.scope == binding.scope
+                && meta.target == target
+                && meta.generation >= 1
+                && version::is_valid_release_id(&meta.release_id)
+                && meta.validate().is_ok()
+                && version::is_strict_newer(&meta.version, &running);
+            if valid_beta {
+                if !state.core.restore_ready_from_cache(meta) {
+                    let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
+                }
+            } else {
+                let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
+            }
+        }
+        Ok(None) => {}
+        Err(_) => {
+            let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
+        }
+    }
 }
 
 pub(crate) fn initialize_runtime(app: &AppHandle) {
@@ -822,9 +1141,16 @@ pub(crate) fn initialize_runtime(app: &AppHandle) {
     state.core = CoordinatorCore::new(running.clone());
     state.active_cancel = None;
     state.beta_binding = None;
+    state.channel_preference = None;
     state.pending_cleanup.clear();
 
-    if let Some(root) = updates_root.as_ref() {
+    let existing_account_key = state.account_key.clone();
+    let identity = existing_account_key.or_else(|| {
+        hub_account::persisted_hub_identity().map(AccountKey::from_persisted)
+    });
+    state.account_key = identity.clone();
+
+    let loaded_preference = if let Some(root) = updates_root.as_ref() {
         // Legacy v1 quarantine runs once at startup, inside the updater mutex,
         // before any check/download/install can begin. Old JSON is never read.
         let report = cache::quarantine_legacy_cache(root);
@@ -839,42 +1165,59 @@ pub(crate) fn initialize_runtime(app: &AppHandle) {
                 report.removed_files
             );
         }
-        cleanup_beta_scopes(root, &target);
-        if version::is_valid_target(&target) {
-            if let Some(pubkey_value) = pubkey.as_deref() {
-                let verified = {
-                    let verifier = |bytes: &[u8], signature: &str| {
-                        super::verify::verify_with_key(
-                            bytes,
-                            signature,
-                            pubkey_value,
-                            "Desktop update",
-                        )
-                    };
-                    cache::load_verified_active(root, "stable", &target, &verifier)
-                };
-                match verified {
-                    Ok(Some((meta, _bytes))) => {
-                        let valid_stable = meta.channel == CacheChannel::Stable
-                            && meta.scope == "stable"
-                            && meta.target == target
-                            && meta.generation == 0
-                            && version::stable_release_id(&meta.sha256).as_deref()
-                                == Some(meta.release_id.as_str())
-                            && version::is_strict_newer(&meta.version, &running);
-                        if valid_stable {
-                            state.core.restore_ready_from_cache(meta);
-                        } else {
-                            let _ = cache::clear_scope_artifacts(root, "stable", &target);
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        let _ = cache::clear_scope_artifacts(root, "stable", &target);
+        match cache::read_channel_preference(root) {
+            Ok(preference) => preference,
+            Err(_) => {
+                ulog_warn!("[updater] ignoring invalid channel preference");
+                if cache::clear_channel_preference(root).is_err() {
+                    ulog_warn!("[updater] channel preference remove failed");
+                }
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let plan = resolve_startup_channel(loaded_preference, identity.as_ref(), &target);
+    match plan {
+        StartupChannelPlan::Stable {
+            preference,
+            clear_preference,
+        } => {
+            if clear_preference {
+                if let Some(root) = updates_root.as_ref() {
+                    if cache::clear_channel_preference(root).is_err() {
+                        ulog_warn!("[updater] channel preference remove failed");
                     }
                 }
-            } else {
-                let _ = cache::clear_scope_artifacts(root, "stable", &target);
+            }
+            state.channel_preference = preference;
+            if let Some(root) = updates_root.as_ref() {
+                cleanup_beta_scopes(root, &target);
+                restore_stable_startup_cache(&mut state, root, &target, pubkey.as_deref());
+            }
+        }
+        StartupChannelPlan::Beta {
+            preference,
+            binding,
+        } => {
+            state.channel_preference = Some(preference);
+            state.beta_binding = Some(binding.clone());
+            state.core.restore_beta_preference(binding.org_slug.clone());
+            if let Some(root) = updates_root.as_ref() {
+                cleanup_beta_scopes_except(root, &target, Some(&binding.scope));
+                if version::is_valid_target(&target) {
+                    // Effective channel is beta; a leftover stable active.json
+                    // no longer matches the channel and must not be restorable.
+                    let _ = cache::clear_scope_artifacts(root, "stable", &target);
+                }
+                restore_beta_startup_cache(
+                    &mut state,
+                    root,
+                    &target,
+                    &binding,
+                    pubkey.as_deref(),
+                );
             }
         }
     }
@@ -905,6 +1248,7 @@ pub(crate) fn on_hub_account_changed(status: &HubAccountStatus) {
     let app = state.app.clone();
     cancel_active_locked(&mut state);
     let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
+    clear_channel_preference_locked(&mut state);
     state.core.on_account_session_changed(key.signed_in);
     let snapshot = state.core.snapshot();
     drop(state);
@@ -957,51 +1301,35 @@ async fn wait_for_cancel(cancel: &Arc<AtomicBool>) {
     }
 }
 
-async fn admit_gate(cancel: &Arc<AtomicBool>) -> Result<watch::Receiver<EgressRestrictionStatus>, GateError> {
-    let mut rx = egress_restriction::subscribe_access();
-    loop {
-        if cancel.load(Ordering::SeqCst) {
-            return Err(GateError::Cancelled);
-        }
-        if !egress_restriction::is_allowed() {
-            tokio::select! {
-                biased;
-                _ = wait_for_cancel(cancel) => return Err(GateError::Cancelled),
-                changed = rx.changed() => {
-                    if changed.is_err() {
-                        return Err(GateError::Blocked);
-                    }
-                    let allowed = rx.borrow().is_allowed();
-                    if !allowed {
-                        return Err(GateError::Blocked);
-                    }
-                }
-            }
-            continue;
-        }
-        let admit = egress_restriction::admit_async(egress_restriction::ADMISSION_HOLD_TIMEOUT);
-        tokio::pin!(admit);
-        tokio::select! {
-            biased;
-            _ = wait_for_cancel(cancel) => return Err(GateError::Cancelled),
-            changed = rx.changed() => {
-                if changed.is_err() {
-                    return Err(GateError::Blocked);
-                }
-                let allowed = rx.borrow().is_allowed();
-                if !allowed {
-                    return Err(GateError::Blocked);
-                }
-                continue;
-            }
-            result = &mut admit => {
-                match result {
-                    Ok(_) if egress_restriction::is_allowed() => return Ok(rx),
-                    _ => return Err(GateError::Blocked),
-                }
-            }
+async fn race_admission<F>(
+    cancel: &Arc<AtomicBool>,
+    admit: F,
+    rx: watch::Receiver<EgressRestrictionStatus>,
+) -> Result<watch::Receiver<EgressRestrictionStatus>, GateError>
+where
+    F: Future<Output = Result<Option<std::net::IpAddr>, String>>,
+{
+    if cancel.load(Ordering::SeqCst) {
+        return Err(GateError::Cancelled);
+    }
+    tokio::pin!(admit);
+    tokio::select! {
+        biased;
+        _ = wait_for_cancel(cancel) => Err(GateError::Cancelled),
+        result = &mut admit => match result {
+            Ok(_) if egress_restriction::is_allowed() => Ok(rx),
+            _ => Err(GateError::Blocked),
         }
     }
+}
+
+async fn admit_gate(cancel: &Arc<AtomicBool>) -> Result<watch::Receiver<EgressRestrictionStatus>, GateError> {
+    // `admit_async` already implements the finite Suspect hold and immediately
+    // returns Err for hard-locked Mismatch/Unavailable states. Never wait on
+    // `rx.changed()` without a deadline here: a locked gate would hang forever.
+    let rx = egress_restriction::subscribe_access();
+    let admit = egress_restriction::admit_async(egress_restriction::ADMISSION_HOLD_TIMEOUT);
+    race_admission(cancel, admit, rx).await
 }
 
 async fn await_with_gate<F>(
@@ -2107,10 +2435,9 @@ pub(crate) async fn check_eligibility(app: &AppHandle) -> EligibilityResponse {
         EligibilityFetchOutcome::Success(success) => {
             commit_eligibility_success(app, epochs, success)
         }
-        EligibilityFetchOutcome::SignedOut
-        | EligibilityFetchOutcome::Offline
-        | EligibilityFetchOutcome::ServerError => {
-            commit_eligibility_unavailable(app, epochs)
+        EligibilityFetchOutcome::SignedOut => commit_eligibility_signed_out(app, epochs),
+        EligibilityFetchOutcome::Offline | EligibilityFetchOutcome::ServerError => {
+            commit_eligibility_transient_unavailable(app, epochs)
         }
     }
 }
@@ -2156,6 +2483,17 @@ fn commit_eligibility_success(
             let snapshot = state.core.snapshot();
             if snapshot.sequence != before {
                 emit_snapshot_value = Some(snapshot);
+            }
+            if state.core.selected_channel() == UpdaterChannel::Beta {
+                let preference = state
+                    .beta_binding
+                    .as_ref()
+                    .map(|binding| {
+                        channel_preference_from_binding(binding, CacheChannel::Beta)
+                    });
+                if let Some(preference) = preference {
+                    persist_channel_preference_locked(&mut state, preference);
+                }
             }
             response = EligibilityResponse {
                 eligible: true,
@@ -2208,6 +2546,7 @@ fn commit_eligibility_false_locked(
         cleanup = cleanup_beta_binding_and_ready_locked(state);
         state.beta_binding = None;
     }
+    clear_beta_preference_locked(state);
     let before = state.core.snapshot().sequence;
     let changed = state.core.set_eligibility_result(false, org_slug, default_channel);
     let snapshot = state.core.snapshot();
@@ -2217,30 +2556,45 @@ fn commit_eligibility_false_locked(
     cleanup
 }
 
-fn commit_eligibility_unavailable(app: &AppHandle, expected_epochs: (u64, u64, u64)) -> EligibilityResponse {
-    let mut emit_snapshot_value: Option<UpdaterSnapshot> = None;
+fn commit_eligibility_signed_out_locked(
+    state: &mut RuntimeState,
+    emit_snapshot_value: &mut Option<UpdaterSnapshot>,
+) -> bool {
+    let previous = state.core.eligible();
     let mut cleanup = false;
+    if previous == Some(true)
+        || state.beta_binding.is_some()
+        || state
+            .core
+            .ready_meta()
+            .is_some_and(|meta| meta.channel == CacheChannel::Beta)
     {
+        cancel_active_locked(state);
+        cleanup = cleanup_beta_binding_and_ready_locked(state);
+        state.beta_binding = None;
+    }
+    clear_beta_preference_locked(state);
+    let before = state.core.snapshot().sequence;
+    let changed = state.core.set_eligibility_result(false, None, None);
+    let snapshot = state.core.snapshot();
+    if changed || snapshot.sequence != before {
+        *emit_snapshot_value = Some(snapshot);
+    }
+    cleanup
+}
+
+/// Explicit signed-out / 401 / 403 loss: clean beta artifacts and fall back to
+/// stable with `eligible = false`.
+fn commit_eligibility_signed_out(app: &AppHandle, expected_epochs: (u64, u64, u64)) -> EligibilityResponse {
+    let mut emit_snapshot_value: Option<UpdaterSnapshot> = None;
+    let cleanup = {
         let mut state = lock_runtime();
         if state.core.epochs() != expected_epochs {
             drop(state);
             return eligibility_response_from_state();
         }
-        let before_eligible = state.core.eligible();
-        if before_eligible == Some(true) {
-            cancel_active_locked(&mut state);
-            cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
-            state.beta_binding = None;
-        }
-        let previous = state.core.eligible();
-        if previous == Some(true) {
-            let _ = state.core.set_eligibility_result(false, None, None);
-            emit_snapshot_value = Some(state.core.snapshot());
-        } else if previous.is_none() {
-            let _ = state.core.set_eligibility_result(false, None, None);
-            emit_snapshot_value = Some(state.core.snapshot());
-        }
-    }
+        commit_eligibility_signed_out_locked(&mut state, &mut emit_snapshot_value)
+    };
     if let Some(snapshot) = emit_snapshot_value {
         emit_snapshot(app, &snapshot);
     }
@@ -2248,6 +2602,45 @@ fn commit_eligibility_unavailable(app: &AppHandle, expected_epochs: (u64, u64, u
         spawn_cleanup_flush();
     }
     EligibilityResponse::denied_default()
+}
+
+fn commit_eligibility_transient_locked(
+    state: &mut RuntimeState,
+    emit_snapshot_value: &mut Option<UpdaterSnapshot>,
+) {
+    // Transient Offline/5xx must preserve an existing `Some(true)` subscription,
+    // binding, verified cache and persisted beta preference. Only a never-queried
+    // `None` flips to `false` (without touching disk).
+    if state.core.eligible().is_none() {
+        let before = state.core.snapshot().sequence;
+        let changed = state.core.set_eligibility_result(false, None, None);
+        let snapshot = state.core.snapshot();
+        if changed || snapshot.sequence != before {
+            *emit_snapshot_value = Some(snapshot);
+        }
+    }
+}
+
+/// Offline / Hub 5xx: never unsubscribe beta or wipe verified caches.
+fn commit_eligibility_transient_unavailable(
+    app: &AppHandle,
+    expected_epochs: (u64, u64, u64),
+) -> EligibilityResponse {
+    let mut emit_snapshot_value: Option<UpdaterSnapshot> = None;
+    let response;
+    {
+        let mut state = lock_runtime();
+        if state.core.epochs() != expected_epochs {
+            drop(state);
+            return eligibility_response_from_state();
+        }
+        commit_eligibility_transient_locked(&mut state, &mut emit_snapshot_value);
+        response = eligibility_response_from_core(&state.core);
+    }
+    if let Some(snapshot) = emit_snapshot_value {
+        emit_snapshot(app, &snapshot);
+    }
+    response
 }
 
 // ---------------------------------------------------------------------------
@@ -2553,6 +2946,7 @@ fn commit_explicit_loss(
     }
     let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
     state.beta_binding = None;
+    clear_beta_preference_locked(&mut state);
     let _ = state.core.apply_explicit_loss(code);
     let snapshot = state.core.snapshot();
     let app_handle = state.app.clone().unwrap_or_else(|| app.clone());
@@ -2917,6 +3311,7 @@ pub(crate) async fn check_for_update(app: AppHandle) -> UpdaterSnapshot {
             cancel_active_locked(&mut state);
             cleanup_scheduled = cleanup_beta_binding_and_ready_locked(&mut state);
             state.beta_binding = None;
+            clear_beta_preference_locked(&mut state);
             state.core.switch_to_beta_denied();
         }
         flush_pending_cleanup_locked(&mut state);
@@ -2967,6 +3362,7 @@ fn switch_to_stable(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
                 .core
                 .ready_meta()
                 .is_some_and(|meta| meta.channel == CacheChannel::Beta);
+        persist_stable_preference_locked(&mut state);
         if beta_involved {
             cancel_active_locked(&mut state);
             cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
@@ -2995,6 +3391,7 @@ async fn switch_to_beta(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
             cancel_active_locked(&mut state);
             let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
             state.beta_binding = None;
+            clear_beta_preference_locked(&mut state);
             state.core.switch_to_beta_denied();
             let snapshot = state.core.snapshot();
             drop(state);
@@ -3065,6 +3462,7 @@ async fn switch_to_beta(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
                     cleanup = true;
                 }
             }
+            let preference = channel_preference_from_binding(&binding, CacheChannel::Beta);
             state.beta_binding = Some(binding);
             let _ = state.core.set_eligibility_result(
                 true,
@@ -3072,6 +3470,7 @@ async fn switch_to_beta(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
                 Some(success.default_channel.clone()),
             );
             state.core.switch_to_beta_allowed();
+            persist_channel_preference_locked(&mut state, preference);
         } else {
             if gate_blocked {
                 let _ = state.core.apply_gate_lock();
@@ -3079,6 +3478,7 @@ async fn switch_to_beta(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
             cancel_active_locked(&mut state);
             cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
             state.beta_binding = None;
+            clear_beta_preference_locked(&mut state);
             state.core.switch_to_beta_denied();
         }
         let snapshot = state.core.snapshot();
@@ -3704,11 +4104,12 @@ async fn prepare_beta_install(
         root.clone(),
         binding.scope.clone(),
         target.clone(),
-        pubkey,
+        pubkey.clone(),
     )
     .await;
-    let bytes = match loaded {
-        Ok(Some((disk_meta, bytes))) if disk_meta == meta => bytes,
+    // Pre-authorize sanity check: never call the Hub for corrupt cache bytes.
+    match loaded {
+        Ok(Some((disk_meta, _bytes))) if disk_meta == meta => {}
         _ => {
             cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
             let snapshot = finish_install_cache_failure(
@@ -3724,7 +4125,7 @@ async fn prepare_beta_install(
                 message: "INTEGRITY_ERROR".to_string(),
             };
         }
-    };
+    }
 
     let running_version = {
         let state = lock_runtime();
@@ -4077,146 +4478,55 @@ async fn prepare_beta_install(
         },
     }
 
-    // Fetch one fresh latest manifest + Update object with a new operation nonce.
-    let fresh_session = match fetch_hub_session(&cancel).await {
-        SessionResult::Session(session) => {
-            if !session_matches_binding(&session, &binding) {
-                let snapshot = commit_explicit_loss(
-                    app,
-                    Some(&ticket),
-                    Some(&cancel),
-                    UpdaterErrorCode::Unauthorized,
-                );
-                return InstallPrepOutcome::Failed {
-                    snapshot,
-                    message: "UNAUTHORIZED".to_string(),
-                };
-            }
-            session
-        }
-        SessionResult::Error(outcome) => {
-            match outcome {
-                SessionOutcome::SignedOut => {
-                    let snapshot = commit_explicit_loss(
-                        app,
-                        Some(&ticket),
-                        Some(&cancel),
-                        UpdaterErrorCode::Unauthorized,
-                    );
-                    return InstallPrepOutcome::Failed {
-                        snapshot,
-                        message: "UNAUTHORIZED".to_string(),
-                    };
-                }
-                SessionOutcome::Offline => {
-                    let snapshot = finish_install_network_error(
-                        app,
-                        &ticket,
-                        &cancel,
-                        UpdaterErrorCode::Offline,
-                    );
-                    return InstallPrepOutcome::Failed {
-                        snapshot,
-                        message: "OFFLINE".to_string(),
-                    };
-                }
-                SessionOutcome::ServerError => {
-                    let snapshot = finish_install_network_error(
-                        app,
-                        &ticket,
-                        &cancel,
-                        UpdaterErrorCode::ServerError,
-                    );
-                    return InstallPrepOutcome::Failed {
-                        snapshot,
-                        message: "SERVER_ERROR".to_string(),
-                    };
-                }
-                SessionOutcome::Gate(GateError::Blocked) => {
-                    let snapshot = apply_egress_current(app, &ticket, &cancel)
-                        .unwrap_or_else(current_snapshot);
-                    return InstallPrepOutcome::Failed {
-                        snapshot,
-                        message: "EGRESS_BLOCKED".to_string(),
-                    };
-                }
-                SessionOutcome::Gate(GateError::Cancelled) => {
-                    return InstallPrepOutcome::Failed {
-                        snapshot: current_snapshot(),
-                        message: "UPDATE_CANCELLED".to_string(),
-                    };
-                }
-            }
-        }
-    };
-    let latest = perform_beta_latest(&fresh_session, &target, &running_version, &cancel).await;
-    let (manifest, raw) = match latest {
-        BetaLatestOutcome::Candidate { manifest, raw } => (manifest, raw),
-        BetaLatestOutcome::NoUpdate { .. } => {
+    // `authorize-install` returned 200 and the authorized generation is
+    // persisted. Re-verify the active cache bytes/SHA-256/Minisign, then build
+    // the plugin Update from a loopback manifest synthesized from the verified
+    // metadata (normalized Base64 signature). No second `beta/latest` request:
+    // a PROMOTED (204) candidate or an advanced beta head must not break an
+    // already authorized install.
+    let reloaded = load_verified_active_async(
+        root.clone(),
+        binding.scope.clone(),
+        target.clone(),
+        pubkey,
+    )
+    .await;
+    let bytes = match reloaded {
+        Ok(Some((disk_meta, bytes))) if disk_meta == meta => bytes,
+        _ => {
             cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
             let snapshot = finish_install_cache_failure(
                 app,
                 &ticket,
                 &cancel,
                 &meta.release_id,
-                UpdaterErrorCode::VersionMismatch,
+                UpdaterErrorCode::IntegrityError,
                 false,
             );
             return InstallPrepOutcome::Failed {
                 snapshot,
-                message: "VERSION_MISMATCH".to_string(),
-            };
-        }
-        BetaLatestOutcome::ExplicitLoss(code) => {
-            let snapshot = commit_explicit_loss(app, Some(&ticket), Some(&cancel), code);
-            return InstallPrepOutcome::Failed {
-                snapshot,
-                message: code.as_str().to_string(),
-            };
-        }
-        BetaLatestOutcome::Network(code) => {
-            let snapshot = finish_install_network_error(app, &ticket, &cancel, code);
-            return InstallPrepOutcome::Failed {
-                snapshot,
-                message: code.as_str().to_string(),
-            };
-        }
-        BetaLatestOutcome::Gate(GateError::Blocked) => {
-            let snapshot = apply_egress_current(app, &ticket, &cancel)
-                .unwrap_or_else(current_snapshot);
-            return InstallPrepOutcome::Failed {
-                snapshot,
-                message: "EGRESS_BLOCKED".to_string(),
-            };
-        }
-        BetaLatestOutcome::Gate(GateError::Cancelled) => {
-            return InstallPrepOutcome::Failed {
-                snapshot: current_snapshot(),
-                message: "UPDATE_CANCELLED".to_string(),
+                message: "INTEGRITY_ERROR".to_string(),
             };
         }
     };
-    let matches_authorized = manifest.release_id == meta.release_id
-        && manifest.version == meta.version
-        && manifest.sha256 == meta.sha256
-        && manifest.size_bytes == meta.size_bytes
-        && manifest.signature == meta.signature
-        && manifest.generation >= meta.generation;
-    if !matches_authorized {
-        cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
-        let snapshot = finish_install_cache_failure(
-            app,
-            &ticket,
-            &cancel,
-            &meta.release_id,
-            UpdaterErrorCode::IntegrityError,
-            false,
-        );
-        return InstallPrepOutcome::Failed {
-            snapshot,
-            message: "INTEGRITY_ERROR".to_string(),
-        };
-    }
+    let raw = match build_beta_install_manifest(&meta, &target) {
+        Ok(raw) => raw,
+        Err(_) => {
+            cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
+            let snapshot = finish_install_cache_failure(
+                app,
+                &ticket,
+                &cancel,
+                &meta.release_id,
+                UpdaterErrorCode::IntegrityError,
+                false,
+            );
+            return InstallPrepOutcome::Failed {
+                snapshot,
+                message: "INTEGRITY_ERROR".to_string(),
+            };
+        }
+    };
     let restored = match build_plugin_update_from_manifest(
         app,
         &target,
@@ -4426,6 +4736,7 @@ pub(crate) async fn diagnose_connectivity(app: &AppHandle) -> Result<String, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::state::UpdaterPhase;
 
     const VALID_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const VALID_SIG_HEX: &str =
@@ -4482,12 +4793,31 @@ mod tests {
         let valid = presign_url(date, "300", &expires_at);
         assert!(validate_presigned_r2_url(&valid, &expires_at).is_ok());
 
-        // Wrong expiry window.
-        let wrong_window = presign_url(date, "600", &expires_at);
-        assert!(validate_presigned_r2_url(&wrong_window, &expires_at).is_err());
-        // expires_at drifting from signing time + 300s.
-        let wrong_expiry_meta = "2026-12-14T12:06:00Z";
-        assert!(validate_presigned_r2_url(&valid, wrong_expiry_meta).is_err());
+        // X-Amz-Expires must remain strictly 300 even when expires_at matches.
+        let long_at = (signing + chrono::Duration::seconds(600))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let wrong_window = presign_url(date, "600", &long_at);
+        assert!(validate_presigned_r2_url(&wrong_window, &long_at).is_err());
+        // expires_at allows up to 2s cross-second skew around signing + 300s.
+        for skew in [-2i64, 2] {
+            let ok_at = (signing + chrono::Duration::seconds(300 + skew))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            assert!(
+                validate_presigned_r2_url(&valid, &ok_at).is_ok(),
+                "skew {skew} must be accepted"
+            );
+        }
+        for skew in [-3i64, 3] {
+            let bad_at = (signing + chrono::Duration::seconds(300 + skew))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            assert!(
+                validate_presigned_r2_url(&valid, &bad_at).is_err(),
+                "skew {skew} must be rejected"
+            );
+        }
+        // Credential segment order is <date>/auto/s3/aws4_request.
+        let swapped = valid.replace("20261214%2Fauto%2Fs3", "20261214%2Fs3%2Fauto");
+        assert!(validate_presigned_r2_url(&swapped, &expires_at).is_err());
         // Missing required query parameter.
         let missing = valid
             .replace("&X-Amz-SignedHeaders=host", "")
@@ -4766,5 +5096,497 @@ mod tests {
         assert_eq!(meta.scope, "stable");
         assert!(meta.release_id.starts_with("rel_stable"));
         assert!(!meta.release_id.starts_with("rel_stable_"));
+    }
+
+    fn valid_beta_scope() -> String {
+        version::beta_scope("agenteam-dev", "user_123").unwrap()
+    }
+
+    fn beta_preference(channel: CacheChannel) -> ChannelPreference {
+        ChannelPreference {
+            official_origin: hub_account::OFFICIAL_HUB_URL.to_string(),
+            user_id: "user_123".to_string(),
+            device_id: "device-abc-123".to_string(),
+            org_slug: "agenteam-dev".to_string(),
+            scope: valid_beta_scope(),
+            selected_channel: channel,
+        }
+    }
+
+    fn signed_in_identity() -> AccountKey {
+        AccountKey {
+            signed_in: true,
+            base_url: Some(hub_account::OFFICIAL_HUB_URL.to_string()),
+            user_id: Some("user_123".to_string()),
+            device_id: Some("device-abc-123".to_string()),
+        }
+    }
+
+    fn beta_binding_for(target: &str) -> BetaBinding {
+        BetaBinding {
+            base_url: hub_account::OFFICIAL_HUB_URL.to_string(),
+            user_id: "user_123".to_string(),
+            device_id: "device-abc-123".to_string(),
+            org_slug: "agenteam-dev".to_string(),
+            scope: valid_beta_scope(),
+            target: target.to_string(),
+        }
+    }
+
+    fn beta_cache_meta(binding: &BetaBinding) -> CacheMeta {
+        let base64_sig = base64::engine::general_purpose::STANDARD.encode(
+            "untrusted comment: test\nRWTEST\ntrusted comment: file\nRWTEST2\n",
+        );
+        CacheMeta {
+            schema_version: cache::CACHE_SCHEMA_VERSION,
+            channel: CacheChannel::Beta,
+            target: binding.target.clone(),
+            scope: binding.scope.clone(),
+            release_id: "rel_01j9z3k4m5n6p7q8r9s0t1u2v3".to_string(),
+            version: "0.8.16".to_string(),
+            sha256: VALID_SHA.to_string(),
+            size_bytes: 1024,
+            signature: base64_sig,
+            generation: 2,
+            downloaded_at: "2026-12-14T12:00:00Z".to_string(),
+        }
+    }
+
+    fn write_fake_beta_release(root: &Path, scope: &str, target: &str) -> PathBuf {
+        let dir = cache::v2_root(root)
+            .join(scope)
+            .join(target)
+            .join("rel_01j9z3k4m5n6p7q8r9s0t1u2v3");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("package.bin");
+        std::fs::write(&file, b"verified-bytes").unwrap();
+        file
+    }
+
+    fn runtime_with_beta_ready(root: &Path) -> (RuntimeState, CacheMeta, BetaBinding, PathBuf) {
+        let target = crate::updater::get_update_target().to_string();
+        let binding = beta_binding_for(&target);
+        let meta = beta_cache_meta(&binding);
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(root.to_path_buf());
+        state.running_version = "0.8.14".to_string();
+        state.core = CoordinatorCore::new("0.8.14");
+        state.core.restore_beta_preference("agenteam-dev".to_string());
+        state.beta_binding = Some(binding.clone());
+        assert!(state.core.restore_ready_from_cache(meta.clone()));
+        cache::write_active_atomic(root, &binding.scope, &target, &meta).unwrap();
+        let preference = beta_preference(CacheChannel::Beta);
+        cache::write_channel_preference_atomic(root, &preference).unwrap();
+        state.channel_preference = Some(preference);
+        let release_file = write_fake_beta_release(root, &binding.scope, &target);
+        (state, meta, binding, release_file)
+    }
+
+    #[test]
+    fn beta_install_manifest_uses_verified_normalized_base64_signature_and_platform_extension() {
+        let raw_sig = "untrusted comment: test\nRWTEST\ntrusted comment: file\nRWTEST2\n";
+        let base64_sig = base64::engine::general_purpose::STANDARD.encode(raw_sig);
+        let target = "windows-x86_64";
+        let binding = beta_binding_for(target);
+        let meta = beta_cache_meta(&binding);
+        assert_eq!(meta.signature, base64_sig);
+        let raw = build_beta_install_manifest(&meta, target).unwrap();
+        assert_eq!(raw["version"], serde_json::json!("0.8.16"));
+        assert_eq!(raw["notes"], serde_json::json!(""));
+        assert_eq!(raw["pub_date"], serde_json::json!("2026-12-14T12:00:00Z"));
+        assert_eq!(raw.as_object().unwrap().len(), 4);
+        let platforms = raw["platforms"].as_object().unwrap();
+        assert_eq!(platforms.len(), 1);
+        let artifact = &platforms[target];
+        assert_eq!(artifact["signature"], serde_json::json!(base64_sig));
+        assert_ne!(artifact["signature"], serde_json::json!(raw_sig));
+        let url = artifact["url"].as_str().unwrap();
+        assert!(url.starts_with("https://updates.invalid/"));
+        assert!(url.ends_with(".exe"));
+        assert!(reqwest::Url::parse(url).is_ok());
+
+        let darwin_binding = beta_binding_for("darwin-aarch64");
+        let darwin_meta = beta_cache_meta(&darwin_binding);
+        let raw_darwin = build_beta_install_manifest(&darwin_meta, "darwin-aarch64").unwrap();
+        let darwin_url = raw_darwin["platforms"]["darwin-aarch64"]["url"]
+            .as_str()
+            .unwrap();
+        assert!(darwin_url.ends_with(".app.tar.gz"));
+
+        // A raw non-normalized signature must be rejected rather than failing the
+        // later restored.signature != meta.signature check.
+        let mut raw_meta = meta.clone();
+        raw_meta.signature = raw_sig.to_string();
+        assert!(build_beta_install_manifest(&raw_meta, target).is_err());
+        let mut stable_meta = meta.clone();
+        stable_meta.channel = CacheChannel::Stable;
+        assert!(build_beta_install_manifest(&stable_meta, target).is_err());
+        assert!(build_beta_install_manifest(&meta, "darwin-aarch64").is_err());
+    }
+
+    #[test]
+    fn prepare_beta_install_has_no_second_beta_latest_request() {
+        let source = include_str!("coordinator.rs");
+        let start = source.find("async fn prepare_beta_install(").unwrap();
+        let tail = &source[start..];
+        let end = tail
+            .find("\n// Connectivity diagnostic")
+            .unwrap_or(tail.len());
+        let body = &tail[..end];
+        assert!(body.contains("build_beta_install_manifest"));
+        assert!(body.contains("load_verified_active_async"));
+        assert!(!body.contains("perform_beta_latest("));
+        assert_eq!(body.matches("fetch_hub_session(").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn egress_locked_rejection_returns_blocked_without_hanging() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let rx = egress_restriction::subscribe_access();
+        let started = Instant::now();
+        let result = race_admission(
+            &cancel,
+            async { Err("egress_restriction_locked".to_string()) },
+            rx,
+        )
+        .await;
+        let err = match result {
+            Err(error) => error,
+            Ok(_) => panic!("locked admission must be rejected"),
+        };
+        assert_eq!(err, GateError::Blocked);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn egress_admission_race_honors_cancel_while_pending() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_setter = cancel.clone();
+        let rx = egress_restriction::subscribe_access();
+        let started = Instant::now();
+        let result = tokio::select! {
+            result = race_admission(
+                &cancel,
+                std::future::pending::<Result<Option<std::net::IpAddr>, String>>(),
+                rx,
+            ) => result,
+            _ = async move {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                cancel_setter.store(true, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+            } => unreachable!("cancel trigger must never complete"),
+        };
+        let err = match result {
+            Err(error) => error,
+            Ok(_) => panic!("cancelled admission must not succeed"),
+        };
+        assert_eq!(err, GateError::Cancelled);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn admit_gate_pre_cancelled_returns_cancelled() {
+        let cancel = Arc::new(AtomicBool::new(true));
+        let result = admit_gate(&cancel).await;
+        let err = match result {
+            Err(error) => error,
+            Ok(_) => panic!("pre-cancelled gate must not succeed"),
+        };
+        assert_eq!(err, GateError::Cancelled);
+    }
+
+    #[test]
+    fn eligibility_transient_error_preserves_beta_subscription_binding_and_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut state, meta, binding, release_file) = runtime_with_beta_ready(temp.path());
+        let mut emit = None;
+        commit_eligibility_transient_locked(&mut state, &mut emit);
+        assert!(emit.is_none());
+        assert_eq!(state.core.eligible(), Some(true));
+        assert_eq!(state.core.selected_channel(), UpdaterChannel::Beta);
+        assert_eq!(state.core.effective_channel(), UpdaterChannel::Beta);
+        assert_eq!(state.beta_binding.as_ref(), Some(&binding));
+        assert_eq!(state.core.ready_meta(), Some(&meta));
+        assert_eq!(
+            state.channel_preference,
+            Some(beta_preference(CacheChannel::Beta))
+        );
+        assert!(state.pending_cleanup.is_empty());
+        assert!(release_file.exists());
+        let target = crate::updater::get_update_target().to_string();
+        assert!(cache::channel_preference_path(temp.path()).exists());
+        assert!(cache::active_path(temp.path(), &binding.scope, &target)
+            .unwrap()
+            .exists());
+    }
+
+    #[test]
+    fn eligibility_transient_error_on_unqueried_none_sets_false_without_disk_wipe() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = crate::updater::get_update_target().to_string();
+        let binding = beta_binding_for(&target);
+        let release_file = write_fake_beta_release(temp.path(), &binding.scope, &target);
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(temp.path().to_path_buf());
+        state.running_version = "0.8.14".to_string();
+        state.core = CoordinatorCore::new("0.8.14");
+        let mut emit = None;
+        commit_eligibility_transient_locked(&mut state, &mut emit);
+        assert!(emit.is_some());
+        assert_eq!(state.core.eligible(), Some(false));
+        assert_eq!(state.core.selected_channel(), UpdaterChannel::Stable);
+        assert!(state.beta_binding.is_none());
+        assert!(state.pending_cleanup.is_empty());
+        assert!(release_file.exists());
+    }
+
+    #[test]
+    fn eligibility_signed_out_cleans_beta_and_falls_back_to_stable() {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut state, _meta, _binding, release_file) = runtime_with_beta_ready(temp.path());
+        let mut emit = None;
+        let cleanup = commit_eligibility_signed_out_locked(&mut state, &mut emit);
+        assert!(cleanup);
+        assert!(emit.is_some());
+        assert_eq!(state.core.eligible(), Some(false));
+        assert_eq!(state.core.selected_channel(), UpdaterChannel::Stable);
+        assert_eq!(state.core.effective_channel(), UpdaterChannel::Stable);
+        assert!(state.beta_binding.is_none());
+        assert!(state.core.ready_meta().is_none());
+        assert!(state.channel_preference.is_none());
+        assert_eq!(cache::read_channel_preference(temp.path()).unwrap(), None);
+        flush_pending_cleanup_locked(&mut state);
+        assert!(!release_file.exists());
+    }
+
+    #[test]
+    fn channel_preference_uses_atomic_strict_six_field_schema() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        assert_eq!(cache::read_channel_preference(root).unwrap(), None);
+        let beta = beta_preference(CacheChannel::Beta);
+        cache::write_channel_preference_atomic(root, &beta).unwrap();
+        assert_eq!(cache::read_channel_preference(root).unwrap(), Some(beta.clone()));
+        let raw = std::fs::read_to_string(cache::channel_preference_path(root)).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let keys: std::collections::BTreeSet<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let expected: std::collections::BTreeSet<&str> = [
+            "official_origin",
+            "user_id",
+            "device_id",
+            "org_slug",
+            "scope",
+            "selected_channel",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(keys, expected);
+        let mut extra = value.clone();
+        extra
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_string(), serde_json::json!(1));
+        assert!(
+            cache::parse_channel_preference_bytes(&serde_json::to_vec(&extra).unwrap()).is_err()
+        );
+        let mut missing = value.clone();
+        missing.as_object_mut().unwrap().remove("scope");
+        assert!(
+            cache::parse_channel_preference_bytes(&serde_json::to_vec(&missing).unwrap()).is_err()
+        );
+        let mut wrong_origin = beta.clone();
+        wrong_origin.official_origin = "https://evil.example".to_string();
+        assert!(cache::write_channel_preference_atomic(root, &wrong_origin).is_err());
+        assert_eq!(cache::read_channel_preference(root).unwrap(), Some(beta));
+        let stable = beta_preference(CacheChannel::Stable);
+        cache::write_channel_preference_atomic(root, &stable).unwrap();
+        assert_eq!(cache::read_channel_preference(root).unwrap(), Some(stable));
+        assert!(cache::clear_channel_preference(root).unwrap());
+        assert_eq!(cache::read_channel_preference(root).unwrap(), None);
+        let leftovers: Vec<String> = std::fs::read_dir(cache::v2_root(root))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().to_string())
+                    .filter(|name| name.contains(".tmp-"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn startup_preference_requires_matching_signed_in_official_identity() {
+        let target = "windows-x86_64";
+        let identity = signed_in_identity();
+        let beta = beta_preference(CacheChannel::Beta);
+        match resolve_startup_channel(Some(beta.clone()), Some(&identity), target) {
+            StartupChannelPlan::Beta {
+                preference,
+                binding,
+            } => {
+                assert_eq!(preference, beta);
+                assert_eq!(binding.scope, beta.scope);
+                assert_eq!(binding.target, target);
+                assert_eq!(binding.user_id, "user_123");
+                assert_eq!(binding.org_slug, "agenteam-dev");
+            }
+            other => panic!("expected beta plan, got {other:?}"),
+        }
+        let mismatches = [
+            None,
+            Some(AccountKey {
+                signed_in: false,
+                ..identity.clone()
+            }),
+            Some(AccountKey {
+                user_id: Some("other_user".to_string()),
+                ..identity.clone()
+            }),
+            Some(AccountKey {
+                device_id: Some("other-device".to_string()),
+                ..identity.clone()
+            }),
+            Some(AccountKey {
+                base_url: Some("https://evil.example".to_string()),
+                ..identity.clone()
+            }),
+        ];
+        for case in mismatches {
+            match resolve_startup_channel(Some(beta.clone()), case.as_ref(), target) {
+                StartupChannelPlan::Stable {
+                    preference,
+                    clear_preference,
+                } => {
+                    assert!(preference.is_none());
+                    assert!(clear_preference);
+                }
+                other => panic!("expected forced stable plan, got {other:?}"),
+            }
+        }
+        let stable = beta_preference(CacheChannel::Stable);
+        match resolve_startup_channel(Some(stable.clone()), Some(&identity), target) {
+            StartupChannelPlan::Stable {
+                preference: Some(kept),
+                clear_preference: false,
+            } => assert_eq!(kept, stable),
+            other => panic!("expected stable preference to remain, got {other:?}"),
+        }
+        match resolve_startup_channel(Some(beta.clone()), Some(&identity), "linux-x86_64") {
+            StartupChannelPlan::Stable {
+                preference,
+                clear_preference: true,
+            } => assert!(preference.is_none()),
+            other => panic!("expected invalid target to force stable, got {other:?}"),
+        }
+        assert_eq!(
+            resolve_startup_channel(None, Some(&identity), target),
+            StartupChannelPlan::Stable {
+                preference: None,
+                clear_preference: false,
+            }
+        );
+    }
+
+    #[test]
+    fn startup_cleanup_only_removes_mismatched_beta_scopes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let target = "windows-x86_64";
+        let keep = valid_beta_scope();
+        let other = "beta-other-team-user_456";
+        let keep_file = write_fake_beta_release(root, &keep, target);
+        let other_file = write_fake_beta_release(root, other, target);
+        cleanup_beta_scopes_except(root, target, Some(&keep));
+        assert!(keep_file.exists());
+        assert!(!other_file.exists());
+
+        let other_file_again = write_fake_beta_release(root, other, target);
+        cleanup_beta_scopes(root, target);
+        assert!(!keep_file.exists());
+        assert!(!other_file_again.exists());
+
+        let preference = beta_preference(CacheChannel::Beta);
+        cache::write_channel_preference_atomic(root, &preference).unwrap();
+        cleanup_beta_scopes(root, target);
+        assert!(cache::channel_preference_path(root).exists());
+    }
+
+    #[test]
+    fn startup_matching_beta_preference_restores_subscription_and_ready_metadata() {
+        let target = "windows-x86_64";
+        let preference = beta_preference(CacheChannel::Beta);
+        let identity = signed_in_identity();
+        let StartupChannelPlan::Beta {
+            preference: planned_preference,
+            binding,
+        } = resolve_startup_channel(Some(preference.clone()), Some(&identity), target)
+        else {
+            panic!("expected beta startup plan");
+        };
+        let mut core = CoordinatorCore::new("0.8.14");
+        core.restore_beta_preference(binding.org_slug.clone());
+        let meta = beta_cache_meta(&binding);
+        assert!(core.restore_ready_from_cache(meta.clone()));
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.selected_channel, UpdaterChannel::Beta);
+        assert_eq!(snapshot.channel, UpdaterChannel::Beta);
+        assert_eq!(snapshot.eligible, Some(true));
+        assert_eq!(snapshot.phase, UpdaterPhase::Ready);
+        assert_eq!(snapshot.version.as_deref(), Some("0.8.16"));
+        assert_eq!(snapshot.generation, Some(meta.generation));
+        assert_eq!(planned_preference, preference);
+    }
+
+    #[test]
+    fn switching_to_stable_persists_stable_preference_bound_to_account() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = crate::updater::get_update_target().to_string();
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(temp.path().to_path_buf());
+        state.beta_binding = Some(beta_binding_for(&target));
+        state.core.restore_beta_preference("agenteam-dev".to_string());
+        persist_channel_preference_locked(&mut state, beta_preference(CacheChannel::Beta));
+        assert!(cache::channel_preference_path(temp.path()).exists());
+        persist_stable_preference_locked(&mut state);
+        let persisted = cache::read_channel_preference(temp.path())
+            .unwrap()
+            .expect("stable preference persisted");
+        assert_eq!(persisted.selected_channel, CacheChannel::Stable);
+        assert_eq!(persisted.official_origin, hub_account::OFFICIAL_HUB_URL);
+        assert_eq!(persisted.user_id, "user_123");
+        assert_eq!(persisted.device_id, "device-abc-123");
+        assert_eq!(persisted.org_slug, "agenteam-dev");
+        assert_eq!(persisted.scope, valid_beta_scope());
+        assert_eq!(state.channel_preference, Some(persisted));
+    }
+
+    #[test]
+    fn capabilities_default_grants_no_updater_permissions() {
+        let raw = include_str!("../../capabilities/default.json");
+        let json: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let permissions = json["permissions"].as_array().unwrap();
+        let mut updater_permissions = Vec::new();
+        for permission in permissions {
+            let identifier = match permission {
+                serde_json::Value::String(value) => Some(value.as_str()),
+                serde_json::Value::Object(map) => map.get("identifier").and_then(|v| v.as_str()),
+                _ => None,
+            };
+            if let Some(identifier) = identifier {
+                if identifier.starts_with("updater:") {
+                    updater_permissions.push(identifier.to_string());
+                }
+            }
+        }
+        assert!(
+            updater_permissions.is_empty(),
+            "WebView ACL must not include updater permissions: {updater_permissions:?}"
+        );
     }
 }
