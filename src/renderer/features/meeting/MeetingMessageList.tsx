@@ -338,13 +338,27 @@ export const MeetingMessageList = memo(function MeetingMessageList({
     }
   }
 
+  const lastMessageLength = visibleMessages.at(-1)?.content.length ?? 0;
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [visibleMessages.length, activeThinkingList.length]);
+  }, [visibleMessages.length, activeThinkingList.length, lastMessageLength]);
 
-  const isEmpty = visibleMessages.length === 0 && activeThinkingList.length === 0;
+  if (visibleMessages.length === 0 && activeThinkingList.length === 0) {
+    return (
+      <div
+        className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center text-sm text-[var(--ink-muted)]"
+        data-testid="meeting-empty-state"
+      >
+        <span className="font-medium text-[var(--ink-secondary)]">智能体会议</span>
+        <span className="text-xs text-[var(--ink-muted)]">
+          点击大殿大臣或右侧成员即可 @，或使用下方快捷按钮发起议事
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -356,14 +370,6 @@ export const MeetingMessageList = memo(function MeetingMessageList({
         className="mx-auto flex w-full max-w-3xl flex-col"
         data-testid="meeting-message-list-inner"
       >
-        {isEmpty && (
-          <div className="mx-auto my-auto flex max-w-md flex-col items-center py-12 text-center">
-            <div className="text-sm font-medium text-[var(--ink)]">智能体会议已就绪</div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-              点上方大臣牌匾或下方快捷按钮快速 @ 发言，未指定对象时自动由公公（会议助理）汇总汇报。
-            </p>
-          </div>
-        )}
 
         {visibleMessages.map((msg, index) => {
           const prevMsg = index > 0 ? visibleMessages[index - 1] : undefined;
@@ -373,6 +379,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
           const fullTimestamp = formatMeetingTimestamp(msg.timestamp);
           const inlineTime = formatMeetingInlineTime(msg.timestamp);
           const rowSpacingClass = index === 0 || showDivider ? '' : isGrouped ? 'mt-1.5' : 'mt-4';
+          const dividerSpacingClass = index === 0 ? 'mb-3 flex justify-center' : 'my-3 flex justify-center';
 
           if (msg.role === 'user') {
             const parsed = parseLeadingSystemReminder(msg.content);
@@ -383,7 +390,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
             return (
               <div key={msg.id} className={rowSpacingClass}>
                 {showDivider && dividerLabel && (
-                  <div className="my-3 flex justify-center first:mt-0" data-testid="meeting-time-divider">
+                  <div className={dividerSpacingClass} data-testid="meeting-time-divider">
                     <span className="meeting-time-pill">{dividerLabel}</span>
                   </div>
                 )}
@@ -396,7 +403,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                   <div className="flex w-full max-w-[85%] items-start justify-end gap-2.5">
                     <div className="flex min-w-0 flex-col items-end">
                       <div
-                        className={`user-message-bubble meeting-bubble-right ${isGrouped ? '' : 'has-tail'} px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)] ${
+                        className={`user-message-bubble meeting-bubble-right ${isGrouped ? '' : 'has-tail'} px-4 py-2.5 text-sm leading-relaxed ${
                           optimisticStatus === 'failed' ? 'ring-1 ring-red-500/40' : ''
                         }`}
                       >
@@ -451,16 +458,24 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                         >
                           {dispatches.map((dispatch) => {
                             const badge = resolveDispatchBadge(dispatch, runningSessionIds);
+                            const clickable = Boolean(dispatch.targetSessionId && onOpenSession);
                             return (
-                              <span
+                              <button
                                 key={dispatch.requestEventId}
-                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${badge.toneClass}`}
-                                title={dispatch.errorMessage || `${dispatch.displayName}：${badge.label}`}
+                                type="button"
+                                disabled={!clickable}
+                                title={dispatch.errorMessage || dispatch.displayName}
+                                onClick={() => {
+                                  if (dispatch.targetSessionId && onOpenSession) {
+                                    onOpenSession(dispatch.targetSessionId);
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-opacity ${badge.toneClass} ${clickable ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
                               >
                                 <StatusIcon kind={badge.icon} />
-                                <span className="font-medium">@{dispatch.displayName}</span>
+                                <span className="font-medium">{dispatch.displayName}</span>
                                 <span>· {badge.label}</span>
-                              </span>
+                              </button>
                             );
                           })}
                         </div>
@@ -494,7 +509,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
             return (
               <div key={msg.id} className={rowSpacingClass}>
                 {showDivider && dividerLabel && (
-                  <div className="my-3 flex justify-center first:mt-0" data-testid="meeting-time-divider">
+                  <div className={dividerSpacingClass} data-testid="meeting-time-divider">
                     <span className="meeting-time-pill">{dividerLabel}</span>
                   </div>
                 )}
@@ -571,7 +586,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                       } max-w-full border px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)]`}
                     >
                       <div className="min-w-0">
-                        <Markdown>{cleanContent}</Markdown>
+                        <Markdown compact>{cleanContent}</Markdown>
                       </div>
                     </div>
 
@@ -596,7 +611,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
           return (
             <div key={msg.id} className={rowSpacingClass}>
               {showDivider && dividerLabel && (
-                <div className="my-3 flex justify-center first:mt-0" data-testid="meeting-time-divider">
+                <div className={dividerSpacingClass} data-testid="meeting-time-divider">
                   <span className="meeting-time-pill">{dividerLabel}</span>
                 </div>
               )}
@@ -681,7 +696,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
               key={speaker.id}
               className={`flex items-start gap-2.5 ${visibleMessages.length > 0 || idx > 0 ? 'mt-4' : ''}`}
               data-testid="meeting-thinking-bubble"
-              data-speaker={speaker.id}
+              data-thinking-speaker={speaker.id}
             >
               <div className={`meeting-avatar ${avatarTone}`} data-testid="meeting-thinking-avatar">
                 <img src={avatarSrc} alt={speaker.name} />

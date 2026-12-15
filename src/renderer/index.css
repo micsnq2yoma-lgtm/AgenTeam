@@ -2941,6 +2941,12 @@ button.meeting-avatar:focus-visible {
   pointer-events: none;
 }
 
+:is(.dark, html[data-color-scheme='dark']) .meeting-bubble-right.has-tail::after {
+  right: -5px;
+  border-top: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+
 .meeting-thinking-dot {
   width: 7px;
   height: 7px;

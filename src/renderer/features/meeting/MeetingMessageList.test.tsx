@@ -117,8 +117,12 @@ describe('MeetingMessageList group-chat bubbles & avatars', () => {
     const dividers = screen.getAllByTestId('meeting-time-divider');
     expect(dividers).toHaveLength(3);
     expect(dividers[0]).toHaveTextContent('昨天 18:20');
+    expect(dividers[0]).toHaveClass('mb-3');
+    expect(dividers[0]).not.toHaveClass('my-3');
     expect(dividers[1]).toHaveTextContent('09:00');
+    expect(dividers[1]).toHaveClass('my-3');
     expect(dividers[2]).toHaveTextContent('09:09');
+    expect(dividers[2]).toHaveClass('my-3');
   });
 
   it('groups consecutive same-speaker messages within 2 minutes and splits when gap exceeds 2 minutes', () => {
@@ -194,6 +198,8 @@ describe('MeetingMessageList group-chat bubbles & avatars', () => {
 
     const thinkingBubbles = screen.getAllByTestId('meeting-thinking-bubble');
     expect(thinkingBubbles).toHaveLength(2);
+    expect(thinkingBubbles[0]).toHaveAttribute('data-thinking-speaker', 'eunuch');
+    expect(thinkingBubbles[1]).toHaveAttribute('data-thinking-speaker', 's1');
 
     const eunuchAvatar = within(thinkingBubbles[0]!).getByTestId('meeting-thinking-avatar');
     expect(eunuchAvatar).toHaveClass('meeting-avatar', 'meeting-avatar--eunuch');
@@ -205,6 +211,162 @@ describe('MeetingMessageList group-chat bubbles & avatars', () => {
     expect(thinkingBubbles[1]).toHaveTextContent('研发负责人');
     expect(thinkingBubbles[1]).toHaveTextContent('核心研发');
     expect(thinkingBubbles[1]).toHaveTextContent('思考中');
+  });
+
+  it('preserves meeting-empty-state and clickable dispatch badge buttons wired to onOpenSession', () => {
+    const onOpenSession = vi.fn();
+    const { rerender } = render(<MeetingMessageList messages={[]} onOpenSession={onOpenSession} />);
+    expect(screen.getByTestId('meeting-empty-state')).toBeTruthy();
+
+    rerender(
+      <MeetingMessageList
+        onOpenSession={onOpenSession}
+        messages={[
+          {
+            id: 'u-dispatch',
+            role: 'user',
+            content: '@研发负责人 查日志',
+            timestamp: new Date(2026, 11, 15, 10, 0, 0).toISOString(),
+            meetingMeta: {
+              kind: 'user-message',
+              clientRequestId: 'req-1',
+              dispatches: [
+                {
+                  requestEventId: 'ev-1',
+                  targetType: 'employee',
+                  employeeId: 'e1',
+                  displayName: '研发负责人',
+                  targetSessionId: 'sess-1',
+                  status: 'replied',
+                  updatedAt: new Date(2026, 11, 15, 10, 0, 1).toISOString(),
+                },
+              ],
+            },
+          },
+        ]}
+      />,
+    );
+
+    const badges = screen.getByTestId('meeting-dispatch-badges');
+    const badgeBtn = within(badges).getByRole('button', { name: /研发负责人/ });
+    expect(badgeBtn).not.toBeDisabled();
+    fireEvent.click(badgeBtn);
+    expect(onOpenSession).toHaveBeenCalledWith('sess-1');
+  });
+
+  it('does not group different speakers within 2 minutes or same speaker across midnight boundary', () => {
+    const now = new Date(2026, 11, 16, 1, 0, 0);
+    render(
+      <MeetingMessageList
+        now={now}
+        messages={[
+          {
+            id: 'day1-eunuch',
+            role: 'assistant',
+            content: '跨日前一条',
+            timestamp: new Date(2026, 11, 15, 23, 59, 30).toISOString(),
+          },
+          {
+            id: 'day2-eunuch',
+            role: 'assistant',
+            content: '跨日后仅隔 40 秒但不应合并',
+            timestamp: new Date(2026, 11, 16, 0, 0, 10).toISOString(),
+          },
+          {
+            id: 'day2-minister',
+            role: 'assistant',
+            content: '不同发言人 10 秒后也不应合并',
+            timestamp: new Date(2026, 11, 16, 0, 0, 20).toISOString(),
+            meetingMeta: {
+              kind: 'agent-reply',
+              speakerType: 'employee',
+              employeeId: 'e1',
+              teamName: '核心研发',
+              speakerName: '研发负责人',
+              sourceSessionId: 's1',
+              eventId: 'ev-diff',
+              status: 'ok',
+            },
+          },
+        ]}
+      />,
+    );
+
+    const eunuchReplies = screen.getAllByTestId('meeting-assistant-reply');
+    expect(eunuchReplies).toHaveLength(2);
+    expect(eunuchReplies[0]).toHaveAttribute('data-grouped', 'false');
+    expect(eunuchReplies[1]).toHaveAttribute('data-grouped', 'false');
+
+    const agentReply = screen.getByTestId('meeting-agent-reply');
+    expect(agentReply).toHaveAttribute('data-grouped', 'false');
+    expect(screen.getAllByTestId('meeting-time-divider')).toHaveLength(2);
+  });
+
+  it('wires eunuch & minister avatar clicks in MeetingView and refuses ambiguous duplicate-name fallback without teamName', () => {
+    render(
+      <MeetingView
+        messages={[
+          {
+            id: 'a-eunuch',
+            role: 'assistant',
+            content: '奴才在。',
+            timestamp: '2026-12-15T06:00:00.000Z',
+          },
+          {
+            id: 'a-ambiguous',
+            role: 'assistant',
+            content: '无 teamName 同名回复',
+            timestamp: '2026-12-15T06:00:10.000Z',
+            meetingMeta: {
+              kind: 'agent-reply',
+              speakerType: 'employee',
+              speakerName: '项目负责人',
+              eventId: 'ev-amb',
+              status: 'ok',
+            },
+          },
+          {
+            id: 'a-exact-team',
+            role: 'assistant',
+            content: '带精确 teamName 的同名回复',
+            timestamp: '2026-12-15T06:00:20.000Z',
+            meetingMeta: {
+              kind: 'agent-reply',
+              speakerType: 'employee',
+              teamName: '产品设计',
+              speakerName: '项目负责人',
+              eventId: 'ev-exact',
+              status: 'ok',
+            },
+          },
+        ]}
+        employees={[
+          { id: 'dup-1', teamAgentId: 'team-1', name: '项目负责人', roleTitle: '负责人', activeSessionId: 's1' },
+          { id: 'dup-2', teamAgentId: 'team-2', name: '项目负责人', roleTitle: '负责人', activeSessionId: 's2' },
+        ]}
+        teams={[
+          { agentId: 'team-1', name: '核心研发' },
+          { agentId: 'team-2', name: '产品设计' },
+        ]}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    const avatars = screen.getAllByTestId('meeting-speaker-avatar');
+    expect(avatars).toHaveLength(3);
+
+    // 1. Clicking ambiguous duplicate-name speaker without teamName must NOT blindly pick first employee
+    fireEvent.click(avatars[1]!);
+    expect(input.value).toBe('');
+
+    // 2. Clicking eunuch avatar inserts @公公（会议助理）
+    fireEvent.click(avatars[0]!);
+    expect(input.value).toBe('@公公（会议助理） ');
+
+    // 3. Clicking duplicate-name speaker with exact teamName resolves precisely
+    fireEvent.click(avatars[2]!);
+    expect(input.value).toBe('@公公（会议助理） @产品设计·项目负责人 ');
   });
 
   it('wires left avatar click in MeetingView directly into composer @ mention', () => {

@@ -219,19 +219,25 @@ export function MeetingView({
         composerRef.current?.focus();
         return;
       }
-      const matched = visibleEmployees.find(
+      let matched = visibleEmployees.find(
         (emp) =>
           (speaker.employeeId && emp.id === speaker.employeeId)
-          || (speaker.sourceSessionId && emp.activeSessionId === speaker.sourceSessionId)
-          || (
-            speaker.speakerName
-            && emp.name === speaker.speakerName
-            && (
-              !speaker.teamName
-              || visibleTeams.find((t) => t.agentId === emp.teamAgentId)?.name === speaker.teamName
-            )
-          ),
+          || (speaker.sourceSessionId && emp.activeSessionId === speaker.sourceSessionId),
       );
+      if (!matched && speaker.speakerName) {
+        const teamNameById = new Map(visibleTeams.map((team) => [team.agentId, team.name]));
+        const nameMatches = visibleEmployees.filter((emp) => emp.name === speaker.speakerName);
+        if (speaker.teamName) {
+          const teamMatches = nameMatches.filter(
+            (emp) => teamNameById.get(emp.teamAgentId) === speaker.teamName,
+          );
+          if (teamMatches.length === 1) {
+            matched = teamMatches[0];
+          }
+        } else if (nameMatches.length === 1) {
+          matched = nameMatches[0];
+        }
+      }
       if (!matched) return;
       const teamName = visibleTeams.find((t) => t.agentId === matched.teamAgentId)?.name ?? speaker.teamName;
       setErrorMessage(null);
