@@ -417,7 +417,7 @@ test('workflow Summary sanitizers fold ASCII controls and yank reason escapes Ma
       const sanitize = new Function(`${definition}\nreturn sanitize;`)();
       const dirty = 'a\u0000b\u0001c\u001fd\u007fe\rf\ng\th  i';
       assert.equal(sanitize(dirty), 'a b c d e f g h i');
-      assert.doesNotMatch(sanitize(dirty), /[\u0000-\u001f\u007f]/);
+      assert.ok(!Array.from(sanitize(dirty)).some(ch => ch.charCodeAt(0) <= 0x1f || ch.charCodeAt(0) === 0x7f));
       assert.ok(sanitize('x'.repeat(500)).length <= 240);
       assert.equal(sanitize(undefined), '');
     }
