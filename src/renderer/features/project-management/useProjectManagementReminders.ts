@@ -150,7 +150,7 @@ export function useProjectManagementReminders({
     () => projects.filter((p) => !p.hidden && !p.internal).map((p) => p.path),
     [projects],
   );
-  const { sessions } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
+  const { sessions, cronTasks } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
   const sessionActivity = useSessionActivity();
 
   const [manualItems, setManualItems] = useState<ProjectItem[]>([]);
@@ -234,11 +234,12 @@ export function useProjectManagementReminders({
         sessions,
         sessionActivity,
         tasks: liveTasks,
+        cronTasks,
         manualItems,
         autoOverrides,
         hiddenAutoKeys,
       }),
-    [autoOverrides, employees, hiddenAutoKeys, liveTasks, manualItems, projects, sessionActivity, sessions],
+    [autoOverrides, cronTasks, employees, hiddenAutoKeys, liveTasks, manualItems, projects, sessionActivity, sessions],
   );
 
   useEffect(() => {

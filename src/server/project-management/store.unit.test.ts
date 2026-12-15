@@ -244,4 +244,64 @@ describe('project-management store', () => {
     expect(persisted.autoOverrides?.['session:sess-live-1']?.status).toBe('in_progress');
     expect(persisted.hiddenAutoKeys).toEqual(['task:task-old-1']);
   });
+
+  it('strictly validates autoKey format, override patch fields, and enforces 500-entry caps', async () => {
+    // Reject empty suffix, whitespace suffix, illegal characters, and overlong keys.
+    for (const badKey of ['session:', 'task:   ', 'cron:', 'session:bad/slash', 'session:has space', `session:${'a'.repeat(160)}`]) {
+      await expect(
+        setAutoProjectItemHidden(badKey, true, storePath),
+      ).rejects.toThrow(/Invalid autoKey/);
+      await expect(
+        setAutoProjectItemOverride(badKey, { reminderEnabled: true }, storePath),
+      ).rejects.toThrow(/Invalid autoKey/);
+    }
+
+    // Reject empty patch, array patch, unknown field, and invalid status (no silent fallback).
+    await expect(
+      setAutoProjectItemOverride('session:ok-1', {}, storePath),
+    ).rejects.toThrow(/must not be empty/);
+    await expect(
+      setAutoProjectItemOverride('session:ok-1', [] as unknown as Record<string, unknown>, storePath),
+    ).rejects.toThrow(/Invalid auto override patch/);
+    await expect(
+      setAutoProjectItemOverride('session:ok-1', { unknownField: 1 } as unknown as Record<string, unknown>, storePath),
+    ).rejects.toThrow(/Unknown auto override field/);
+    await expect(
+      setAutoProjectItemOverride('session:ok-1', { status: 'not_a_status' as unknown as 'done' }, storePath),
+    ).rejects.toThrow(/Invalid status/);
+
+    // Cap hiddenAutoKeys and autoOverrides at 500 entries with deduplication.
+    const bulkHidden = Array.from({ length: 505 }, (_, i) => `session:hid-${i}`);
+    bulkHidden.push('session:hid-0', 'session:'); // duplicate + invalid
+    const bulkOverrides: Record<string, { reminderEnabled: boolean }> = {};
+    for (let i = 0; i < 505; i += 1) {
+      bulkOverrides[`task:ovr-${i}`] = { reminderEnabled: true };
+    }
+    bulkOverrides['task:'] = { reminderEnabled: true }; // invalid
+
+    writeFileSync(
+      storePath,
+      JSON.stringify({
+        version: 2,
+        updatedAt: '2026-12-15T00:00:00.000Z',
+        items: [],
+        hiddenAutoKeys: bulkHidden,
+        autoOverrides: bulkOverrides,
+      }),
+      'utf8',
+    );
+
+    const loaded = await listProjectItems(storePath);
+    expect(loaded.hiddenAutoKeys).toHaveLength(500);
+    expect(new Set(loaded.hiddenAutoKeys).size).toBe(500);
+    expect(loaded.hiddenAutoKeys).not.toContain('session:');
+    expect(Object.keys(loaded.autoOverrides ?? {})).toHaveLength(500);
+    expect(loaded.autoOverrides?.['task:']).toBeUndefined();
+
+    // Adding one more override evicts the oldest so total stays capped at 500.
+    await setAutoProjectItemOverride('cron:new-501', { status: 'done', progressPercent: 100 }, storePath);
+    const afterAdd = await listProjectItems(storePath);
+    expect(Object.keys(afterAdd.autoOverrides ?? {})).toHaveLength(500);
+    expect(afterAdd.autoOverrides?.['cron:new-501']?.status).toBe('done');
+  });
 });

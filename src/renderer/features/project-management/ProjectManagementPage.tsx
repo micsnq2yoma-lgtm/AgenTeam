@@ -51,7 +51,7 @@ export default function ProjectManagementPage({
     () => projects.filter((p) => !p.hidden && !p.internal).map((p) => p.path),
     [projects],
   );
-  const { sessions } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
+  const { sessions, cronTasks } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
   const sessionActivity = useSessionActivity();
 
   const [manualItems, setManualItems] = useState<ProjectItem[]>([]);
@@ -116,11 +116,12 @@ export default function ProjectManagementPage({
         sessions,
         sessionActivity,
         tasks: liveTasks,
+        cronTasks,
         manualItems,
         autoOverrides,
         hiddenAutoKeys,
       }),
-    [autoOverrides, employees, hiddenAutoKeys, liveTasks, manualItems, projects, sessionActivity, sessions],
+    [autoOverrides, cronTasks, employees, hiddenAutoKeys, liveTasks, manualItems, projects, sessionActivity, sessions],
   );
 
   useEffect(() => {
@@ -254,7 +255,7 @@ export default function ProjectManagementPage({
             snoozedUntil: null,
           },
         }));
-      } else {
+      } else if ('id' in updated) {
         setManualItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
       }
     } catch (err) {
@@ -274,7 +275,7 @@ export default function ProjectManagementPage({
       if (!mountedRef.current) return;
       if (item.autoKey) {
         const snoozedUntil =
-          (updated as unknown as ProjectAutoOverride)?.snoozedUntil
+          updated.snoozedUntil
           ?? new Date(Date.now() + minutes * 60_000).toISOString();
         setAutoOverrides((prev) => ({
           ...prev,
@@ -283,7 +284,7 @@ export default function ProjectManagementPage({
             snoozedUntil,
           },
         }));
-      } else {
+      } else if ('id' in updated) {
         setManualItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
       }
     } catch (err) {
@@ -301,7 +302,16 @@ export default function ProjectManagementPage({
       setActionError(null);
       try {
         if (item.autoKey) {
-          const override = await overrideAutoProjectManagementItem(item.autoKey, { status: nextStatus });
+          const patch: ProjectAutoOverride =
+            nextStatus === 'done'
+              ? {
+                  status: nextStatus,
+                  progressPercent: 100,
+                  blockerNote: null,
+                  snoozedUntil: null,
+                }
+              : { status: nextStatus };
+          const override = await overrideAutoProjectManagementItem(item.autoKey, patch);
           if (!mountedRef.current) return;
           setAutoOverrides((prev) => ({ ...prev, [item.autoKey!]: override }));
         } else {

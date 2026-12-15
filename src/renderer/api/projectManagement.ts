@@ -89,8 +89,8 @@ export async function deleteProjectManagementItem(
 export async function acknowledgeProjectManagementItem(
   id: string,
   nextStatus: 'in_progress' | 'done' = 'in_progress',
-): Promise<ProjectItem> {
-  const item = await postProjectManagement<ProjectItem>(
+): Promise<ProjectItem | ProjectAutoOverride> {
+  const item = await postProjectManagement<ProjectItem | ProjectAutoOverride>(
     '/api/admin/project-management/acknowledge',
     { id, nextStatus },
   );
@@ -101,8 +101,8 @@ export async function acknowledgeProjectManagementItem(
 export async function snoozeProjectManagementItem(
   id: string,
   minutes = 30,
-): Promise<ProjectItem> {
-  const item = await postProjectManagement<ProjectItem>(
+): Promise<ProjectItem | ProjectAutoOverride> {
+  const item = await postProjectManagement<ProjectItem | ProjectAutoOverride>(
     '/api/admin/project-management/snooze',
     { id, minutes },
   );
@@ -113,8 +113,8 @@ export async function snoozeProjectManagementItem(
 export async function markProjectManagementItemNotified(
   id: string,
   notifiedAt?: string,
-): Promise<ProjectItem> {
-  const item = await postProjectManagement<ProjectItem>(
+): Promise<ProjectItem | ProjectAutoOverride> {
+  const item = await postProjectManagement<ProjectItem | ProjectAutoOverride>(
     '/api/admin/project-management/mark-notified',
     { id, ...(notifiedAt ? { notifiedAt } : {}) },
   );

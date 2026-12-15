@@ -8,6 +8,12 @@ import type { SessionMetadata } from '@/api/sessionClient';
 import type { EmployeeRecord } from '@/config/services/employeeService';
 import type { Project } from '@/config/types';
 import type { SessionActivity } from '@/hooks/useSessionActivity';
+import type { CronTask } from '@/types/cronTask';
+import {
+  collectArchivedEmployeeSessionIds,
+  isSessionVisible,
+} from '@/utils/sessionVisibility';
+import { isManagedScheduledJob } from '../../../shared/managedScheduledJob';
 import {
   addCalendarDays,
   diffCalendarDays,
@@ -27,6 +33,7 @@ export interface AutoSyncAggregateInput {
   sessions: readonly SessionMetadata[];
   sessionActivity: ReadonlyMap<string, SessionActivity>;
   tasks: readonly Task[];
+  cronTasks?: readonly CronTask[];
   manualItems: readonly ProjectItem[];
   autoOverrides?: Readonly<Record<string, ProjectAutoOverride>>;
   hiddenAutoKeys?: readonly string[];
@@ -131,6 +138,7 @@ export function aggregateProjectManagementItems({
   sessions,
   sessionActivity,
   tasks,
+  cronTasks = [],
   manualItems,
   autoOverrides = {},
   hiddenAutoKeys = [],
@@ -270,12 +278,100 @@ export function aggregateProjectManagementItems({
     autoItems.push(applyAutoOverride(derived, autoOverrides[autoKey]));
   }
 
+  // 1b. Legacy CronTasks -> auto-cron
+  for (const cron of cronTasks) {
+    if (cron.managedKind || isManagedScheduledJob(cron)) continue;
+
+    const autoKey = `cron:${cron.id}`;
+    const targetSessionId = cron.internalSessionId || cron.sessionId || undefined;
+    if (targetSessionId) {
+      claimedSessionIds.add(targetSessionId);
+    }
+
+    if (hiddenSet.has(autoKey)) continue;
+
+    const matchedProject = findProjectByPath(cron.workspacePath);
+    const rawProject = projects.find(
+      (p) => cron.workspacePath && workspacePathsEqual(p.path, cron.workspacePath),
+    );
+    if (rawProject?.internal) continue;
+
+    let status: ProjectItemStatus;
+    let progressPercent: number;
+    let blockerNote: string | undefined;
+
+    if (cron.status === 'running') {
+      status = 'in_progress';
+      progressPercent = 55;
+    } else {
+      const doneAt = cron.updatedAt ?? cron.lastExecutedAt ?? cron.createdAt;
+      if (!isWithinRecentWindow(doneAt, nowMs, recentCompletedWindowDays)) {
+        continue;
+      }
+      status = 'done';
+      progressPercent = 100;
+    }
+
+    const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
+    if (liveSessionAct === 'waiting_for_user' && status !== 'done') {
+      status = 'waiting_user';
+      blockerNote = blockerNote ?? '定时任务会话正在等待你确认';
+    } else if (liveSessionAct === 'error' && status !== 'done') {
+      status = 'waiting_user';
+      blockerNote = cron.lastError?.trim() || '定时任务最近一次执行出错';
+    }
+
+    const rawStart = toLocalDateOrFallback(cron.lastExecutedAt ?? cron.createdAt, todayIso);
+    const startDate = status === 'done' ? rawStart : clampActiveStartDate(rawStart, todayIso);
+    const rawDue =
+      cron.endConditions?.deadline
+      ?? cron.nextExecutionAt
+      ?? (status === 'done' ? toLocalDateOrFallback(cron.updatedAt ?? cron.lastExecutedAt, todayIso) : todayIso);
+    const dueDate = ensureDueAfterStart(startDate, toLocalDateOrFallback(rawDue, todayIso));
+
+    const derived: ProjectItem = {
+      id: autoKey,
+      autoKey,
+      source: 'auto-cron',
+      title: cron.name?.trim() || cron.prompt?.trim().slice(0, 60) || '未命名定时任务',
+      ...(matchedProject?.agentId ? { teamAgentId: matchedProject.agentId } : {}),
+      teamName: matchedProject?.name || '定时任务',
+      ...(matchedProject?.path
+        ? { workspacePath: matchedProject.path }
+        : cron.workspacePath
+          ? { workspacePath: cron.workspacePath }
+          : {}),
+      ...(targetSessionId ? { targetSessionId } : {}),
+      status,
+      ...(blockerNote ? { blockerNote } : {}),
+      startDate,
+      dueDate,
+      reminderEnabled: false,
+      remindAfterHours: 2,
+      snoozedUntil: null,
+      lastNotifiedAt: null,
+      progressPercent,
+      updates: [],
+      createdAt: toIsoTimestamp(cron.createdAt, nowDate.toISOString()),
+      updatedAt: toIsoTimestamp(
+        cron.updatedAt ?? cron.lastExecutedAt ?? cron.createdAt,
+        nowDate.toISOString(),
+      ),
+    };
+
+    autoItems.push(applyAutoOverride(derived, autoOverrides[autoKey]));
+  }
+
   // 2. Active / Recent Team Sessions -> auto-session
+  const sessionVisibilityPolicy = {
+    showAutomationSessions: false,
+    archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(employees),
+  };
+
   for (const session of sessions) {
     if (claimedSessionIds.has(session.id)) continue;
-    if (session.systemMaintenanceKind) continue;
-    if (session.sessionKind === 'meeting') continue;
-    if (session.cronTaskId) continue;
+    if (session.materializationState === 'prepared') continue;
+    if (!isSessionVisible(session, sessionVisibilityPolicy)) continue;
 
     const matchedProject = findProjectByPath(session.agentDir);
     if (!matchedProject) continue;

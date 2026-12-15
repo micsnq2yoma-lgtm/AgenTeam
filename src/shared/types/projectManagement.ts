@@ -129,15 +129,13 @@ export const PROJECT_ITEM_LIMITS = {
   maxSnoozeMinutes: 1440,
 } as const;
 
+export const AUTO_KEY_PATTERN = /^(session|task|cron):[A-Za-z0-9._:-]{1,152}$/;
+
 export function isValidAutoKey(key?: unknown): key is string {
   if (typeof key !== 'string') return false;
   const trimmed = key.trim();
   if (!trimmed || trimmed.length > PROJECT_ITEM_LIMITS.maxAutoKeyLen) return false;
-  return (
-    trimmed.startsWith('session:')
-    || trimmed.startsWith('task:')
-    || trimmed.startsWith('cron:')
-  );
+  return AUTO_KEY_PATTERN.test(trimmed);
 }
 
 /** Validate that a value is a real calendar date string in YYYY-MM-DD format. */

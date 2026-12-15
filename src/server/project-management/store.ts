@@ -571,6 +571,18 @@ export async function deleteProjectItem(id: string, overridePath?: string): Prom
   });
 }
 
+const ALLOWED_AUTO_OVERRIDE_KEYS = new Set<string>([
+  'status',
+  'reminderEnabled',
+  'remindAfterHours',
+  'snoozedUntil',
+  'lastNotifiedAt',
+  'progressPercent',
+  'blockerNote',
+  'dueDate',
+  'title',
+]);
+
 export async function setAutoProjectItemOverride(
   autoKey: string,
   patch: ProjectAutoOverride,
@@ -579,8 +591,18 @@ export async function setAutoProjectItemOverride(
   if (!isValidAutoKey(autoKey)) {
     throw new Error(`Invalid autoKey: ${String(autoKey)}`);
   }
-  if (!patch || typeof patch !== 'object') {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     throw new Error('Invalid auto override patch');
+  }
+  const patchRecord = patch as Record<string, unknown>;
+  const patchKeys = Object.keys(patchRecord);
+  if (patchKeys.length === 0) {
+    throw new Error('Auto override patch must not be empty');
+  }
+  for (const field of patchKeys) {
+    if (!ALLOWED_AUTO_OVERRIDE_KEYS.has(field)) {
+      throw new Error(`Unknown auto override field: ${field}`);
+    }
   }
   const key = autoKey.trim();
   const filePath = resolveProjectManagementFilePath(overridePath);
@@ -591,12 +613,21 @@ export async function setAutoProjectItemOverride(
     const next: ProjectAutoOverride = { ...prev };
 
     if (patch.status !== undefined) {
-      next.status = normalizeStatus(patch.status, prev.status ?? 'in_progress');
+      if (typeof patch.status !== 'string' || !VALID_STATUS_SET.has(patch.status)) {
+        throw new Error(`Invalid status: ${String(patch.status)}`);
+      }
+      next.status = patch.status as ProjectItemStatus;
     }
-    if (typeof patch.reminderEnabled === 'boolean') {
+    if (patch.reminderEnabled !== undefined) {
+      if (typeof patch.reminderEnabled !== 'boolean') {
+        throw new Error('Invalid reminderEnabled value');
+      }
       next.reminderEnabled = patch.reminderEnabled;
     }
     if (patch.remindAfterHours !== undefined) {
+      if (typeof patch.remindAfterHours !== 'number' || !Number.isFinite(patch.remindAfterHours)) {
+        throw new Error('Invalid remindAfterHours value');
+      }
       next.remindAfterHours = clampRemindAfterHours(
         patch.remindAfterHours,
         prev.remindAfterHours ?? 2,
@@ -623,9 +654,15 @@ export async function setAutoProjectItemOverride(
       }
     }
     if (patch.progressPercent !== undefined) {
+      if (typeof patch.progressPercent !== 'number' || !Number.isFinite(patch.progressPercent)) {
+        throw new Error('Invalid progressPercent value');
+      }
       next.progressPercent = clampProgress(patch.progressPercent, prev.progressPercent ?? 0);
     }
     if (patch.blockerNote !== undefined) {
+      if (patch.blockerNote !== null && typeof patch.blockerNote !== 'string') {
+        throw new Error('Invalid blockerNote value');
+      }
       next.blockerNote =
         patch.blockerNote === null
           ? null
@@ -638,8 +675,14 @@ export async function setAutoProjectItemOverride(
       next.dueDate = patch.dueDate.trim();
     }
     if (patch.title !== undefined) {
+      if (typeof patch.title !== 'string') {
+        throw new Error('Invalid title value');
+      }
       const bounded = trimBounded(patch.title, PROJECT_ITEM_LIMITS.maxTitleLen);
-      if (bounded) next.title = bounded;
+      if (!bounded) {
+        throw new Error('Invalid title value');
+      }
+      next.title = bounded;
     }
 
     if (!(key in overrides) && Object.keys(overrides).length >= PROJECT_ITEM_LIMITS.maxAutoOverrides) {
@@ -820,9 +863,7 @@ export async function routeProjectManagementAdmin(
     if (route === 'project-management/override-auto') {
       const autoKey = typeof payload.autoKey === 'string' ? payload.autoKey : '';
       if (!autoKey) return { success: false, error: 'Missing autoKey' };
-      const patch = (payload.patch && typeof payload.patch === 'object'
-        ? payload.patch
-        : payload) as ProjectAutoOverride;
+      const patch = payload.patch as ProjectAutoOverride;
       const override = await setAutoProjectItemOverride(autoKey, patch);
       return { success: true, data: override };
     }

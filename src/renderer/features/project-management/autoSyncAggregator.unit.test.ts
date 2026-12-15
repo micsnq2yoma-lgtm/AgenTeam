@@ -4,6 +4,7 @@ import type { SessionMetadata } from '@/api/sessionClient';
 import type { EmployeeRecord } from '@/config/services/employeeService';
 import type { Project } from '@/config/types';
 import type { SessionActivity } from '@/hooks/useSessionActivity';
+import type { CronTask } from '@/types/cronTask';
 import type { ProjectItem } from '../../../shared/types/projectManagement';
 import type { Task } from '../../../shared/types/task';
 import { aggregateProjectManagementItems } from './autoSyncAggregator';
@@ -154,5 +155,179 @@ describe('aggregateProjectManagementItems', () => {
     expect(items[0].status).toBe('in_progress');
     expect(items[0].reminderEnabled).toBe(true);
     expect(items[0].dueDate).toBe('2026-12-22');
+  });
+
+  it('uses canonical session visibility (keeps desktop session with cronTaskId, filters assistant/prepared/archived/automation)', () => {
+    const employeesWithArchived: EmployeeRecord[] = [
+      {
+        ...EMPLOYEES[0],
+        archivedSessionIds: ['sess-archived'],
+      },
+    ];
+    const activity = new Map<string, SessionActivity>([
+      ['sess-desktop-with-cron', 'running'],
+      ['sess-pure-automation', 'running'],
+      ['sess-assistant', 'running'],
+      ['sess-prepared', 'running'],
+      ['sess-archived', 'running'],
+    ]);
+
+    const items = aggregateProjectManagementItems({
+      projects: PROJECTS,
+      employees: employeesWithArchived,
+      sessions: [
+        makeSession({
+          id: 'sess-desktop-with-cron',
+          title: '负责人普通对话（曾挂过定时任务）',
+          origin: { kind: 'desktop', surface: 'new_chat_button' },
+          cronTaskId: 'cron-legacy-x',
+        }),
+        makeSession({
+          id: 'sess-pure-automation',
+          title: '纯自动化运行历史',
+          origin: { kind: 'automation', surface: 'cron' },
+          cronTaskId: 'cron-legacy-y',
+        }),
+        makeSession({
+          id: 'sess-assistant',
+          title: '内置助理会话',
+          sessionKind: 'assistant' as unknown as SessionMetadata['sessionKind'],
+        }),
+        makeSession({
+          id: 'sess-prepared',
+          title: '尚未物化会话',
+          materializationState: 'prepared',
+        }),
+        makeSession({
+          id: 'sess-archived',
+          title: '已归档员工旧轮次',
+        }),
+      ],
+      sessionActivity: activity,
+      tasks: [],
+      manualItems: [],
+      nowMs: NOW_MS,
+    });
+
+    expect(items.map((i) => i.autoKey)).toEqual(['session:sess-desktop-with-cron']);
+    expect(items[0].status).toBe('in_progress');
+  });
+
+  it('syncs legacy cronTasks (running/recent stopped/managed filter/dedup) and handles ISO task deadlines safely', () => {
+    const activity = new Map<string, SessionActivity>([
+      ['sess-cron-internal', 'running'],
+    ]);
+
+    const cronTasks: CronTask[] = [
+      {
+        id: 'cron-run-1',
+        name: '旧版定时巡检',
+        workspacePath: '/work/atm',
+        sessionId: 'sidecar-sess-1',
+        internalSessionId: 'sess-cron-internal',
+        prompt: '检查服务状态',
+        intervalMinutes: 30,
+        endConditions: { aiCanExit: false, deadline: '2026-12-20T00:00:00.000Z' },
+        runMode: 'single_session',
+        status: 'running',
+        executionCount: 3,
+        createdAt: '2026-12-14T08:00:00.000Z',
+        lastExecutedAt: '2026-12-15T11:00:00.000Z',
+        updatedAt: '2026-12-15T11:00:00.000Z',
+        notifyEnabled: true,
+      },
+      {
+        id: 'cron-recent-stop',
+        name: '刚完成的旧版定时任务',
+        workspacePath: '/work/atm',
+        sessionId: 'sess-cron-stop',
+        prompt: '一次性汇总',
+        intervalMinutes: 60,
+        endConditions: { aiCanExit: true },
+        runMode: 'single_session',
+        status: 'stopped',
+        executionCount: 1,
+        createdAt: '2026-12-14T08:00:00.000Z',
+        updatedAt: '2026-12-15T09:00:00.000Z',
+        notifyEnabled: false,
+      },
+      {
+        id: 'cron-old-stop',
+        name: '15天前已停止',
+        workspacePath: '/work/atm',
+        sessionId: 'sess-cron-old',
+        prompt: '过期任务',
+        intervalMinutes: 60,
+        endConditions: { aiCanExit: true },
+        runMode: 'single_session',
+        status: 'stopped',
+        executionCount: 1,
+        createdAt: '2026-11-20T08:00:00.000Z',
+        updatedAt: '2026-11-25T08:00:00.000Z',
+        notifyEnabled: false,
+      },
+      {
+        id: 'cron-managed',
+        name: '系统托管定时任务',
+        workspacePath: '/work/atm',
+        sessionId: 'sess-cron-managed',
+        prompt: 'memory gardener',
+        intervalMinutes: 60,
+        endConditions: { aiCanExit: true },
+        runMode: 'single_session',
+        status: 'running',
+        executionCount: 1,
+        createdAt: '2026-12-15T08:00:00.000Z',
+        managedKind: 'memory_gardener',
+        notifyEnabled: false,
+      },
+    ];
+
+    const tasks: Task[] = [
+      makeTask({
+        id: 'task-iso-deadline',
+        name: '带 ISO 截止日期的任务',
+        status: 'running',
+        sessionIds: [],
+        endConditions: { aiCanExit: false, deadline: '2026-12-24T12:00:00.000Z' as unknown as number },
+      }),
+    ];
+
+    const items = aggregateProjectManagementItems({
+      projects: PROJECTS,
+      employees: EMPLOYEES,
+      sessions: [
+        // Should be deduplicated because cron-run-1 claimed internalSessionId
+        makeSession({
+          id: 'sess-cron-internal',
+          title: '应被 cron 去重',
+          origin: { kind: 'desktop', surface: 'new_chat_button' },
+        }),
+      ],
+      sessionActivity: activity,
+      tasks,
+      cronTasks,
+      manualItems: [],
+      nowMs: NOW_MS,
+    });
+
+    expect(items.map((i) => i.autoKey)).toEqual([
+      'task:task-iso-deadline',
+      'cron:cron-run-1',
+      'cron:cron-recent-stop',
+    ]);
+    const cronRunning = items.find((i) => i.autoKey === 'cron:cron-run-1')!;
+    expect(cronRunning.source).toBe('auto-cron');
+    expect(cronRunning.status).toBe('in_progress');
+    expect(cronRunning.targetSessionId).toBe('sess-cron-internal');
+    expect(cronRunning.reminderEnabled).toBe(false);
+    expect(cronRunning.dueDate).toBe('2026-12-20');
+
+    const cronDone = items.find((i) => i.autoKey === 'cron:cron-recent-stop')!;
+    expect(cronDone.status).toBe('done');
+    expect(cronDone.progressPercent).toBe(100);
+
+    const isoTask = items.find((i) => i.autoKey === 'task:task-iso-deadline')!;
+    expect(isoTask.dueDate).toBe('2026-12-24');
   });
 });

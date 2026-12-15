@@ -323,6 +323,18 @@ describe('ProjectManagementPage', () => {
     fireEvent.click(within(drawer).getByRole('button', { name: /跳去对应对话/ }));
     expect(onOpenSession).toHaveBeenCalledWith('sess-live-wait');
 
+    // Marking an auto item done also sets progressPercent: 100 and clears blocker/snooze.
+    fireEvent.click(within(drawer).getByRole('button', { name: '待我处理' }));
+    fireEvent.click(screen.getByRole('button', { name: '已完成' }));
+    await waitFor(() => {
+      expect(mocks.overrideAutoProjectManagementItem).toHaveBeenCalledWith('session:sess-live-wait', {
+        status: 'done',
+        progressPercent: 100,
+        blockerNote: null,
+        snoozedUntil: null,
+      });
+    });
+
     fireEvent.click(within(drawer).getByRole('button', { name: '隐藏此自动项' }));
     await waitFor(() => {
       expect(mocks.hideAutoProjectManagementItem).toHaveBeenCalledWith('session:sess-live-wait', true);
