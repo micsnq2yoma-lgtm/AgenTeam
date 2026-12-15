@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { verifyInstaller } from './agenteam-release.mjs';
-import { publishMacosReleaseToR2 } from './publish-r2-release.mjs';
+import {
+  IMMUTABLE_CACHE_CONTROL,
+  LATEST_CACHE_CONTROL,
+  publishMacosReleaseToR2,
+} from './publish-r2-release.mjs';
 import { importProfile } from './import-agenteam-profile.mjs';
 
 async function scratch(t) {
@@ -218,16 +222,22 @@ test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/la
   const tarName = `AgenTeam_${version}_aarch64.app.tar.gz`;
   const sigName = `${tarName}.sig`;
   const dmgBytes = Buffer.from('fake-dmg-payload');
-  const tarBytes = Buffer.from('fake-tar-payload');
-  const signature = 'dW50cnVzdGVkIGNvbW1lbnQ6IGZha2Utc2lnCg==';
+  const tarBytes = Buffer.from('fake-tar-payload-signed-content');
   const baseUrl = 'https://download.agenteamhub.com/releases';
   const tarUrl = `${baseUrl}/v${version}/${tarName}`;
-  const dmgUrl = `${baseUrl}/v${version}/${dmgName}`;
+  const latestUrl = `${baseUrl}/latest-macos.json`;
 
+  const cli = resolve(import.meta.dirname, '../node_modules/@tauri-apps/cli/tauri.js');
+  const signer = (...args) => execFileSync(process.execPath, [cli, 'signer', ...args], { stdio: 'pipe' });
+  const key = join(dir, 'macos-signing.key');
+  signer('generate', '--ci', '--password', 'fixture', '--write-keys', key);
   await writeFile(join(dir, dmgName), dmgBytes);
   await writeFile(join(dir, tarName), tarBytes);
-  await writeFile(join(dir, sigName), signature + '\n');
-  await writeFile(join(dir, 'SHA256SUMS.macos'), 'deadbeef  fixture\n');
+  signer('sign', '--password', 'fixture', '--private-key-path', key, join(dir, tarName));
+  const signature = (await readFile(join(dir, sigName), 'utf8')).trim();
+  const publicKey = await readFile(`${key}.pub`, 'utf8');
+  const sumsRaw = `deadbeef  fixture\n`;
+  await writeFile(join(dir, 'SHA256SUMS.macos'), sumsRaw);
   const manifest = {
     version,
     platforms: {
@@ -237,24 +247,65 @@ test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/la
       },
     },
   };
-  await writeFile(join(dir, 'latest-macos.json'), JSON.stringify(manifest, null, 2) + '\n');
+  const manifestRaw = JSON.stringify(manifest, null, 2) + '\n';
+  await writeFile(join(dir, 'latest-macos.json'), manifestRaw);
 
   const uploadedKeys = [];
+  const uploadedOptions = new Map();
   const mockClient = {
-    async uploadFile(key) {
-      uploadedKeys.push(key);
-      return { key, ok: true };
+    async getObject() {
+      return null;
+    },
+    async putObjectBuffer(keyName, buffer, options = {}) {
+      uploadedKeys.push(keyName);
+      uploadedOptions.set(keyName, options);
+      return { key: keyName, bytes: buffer.length };
     },
   };
-  const mockFetch = async (url, init) => {
-    if (init?.method === 'HEAD') {
-      const len = String(url).startsWith(dmgUrl) ? dmgBytes.length : tarBytes.length;
-      return new Response(null, { status: 200, headers: { 'content-length': String(len) } });
+  const mockFetch = async (url) => {
+    const parsed = new URL(url);
+    const path = parsed.pathname;
+    if (path === `/releases/v${version}/${dmgName}`) {
+      return new Response(dmgBytes, {
+        status: 200,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'cache-control': IMMUTABLE_CACHE_CONTROL,
+          'content-length': String(dmgBytes.length),
+        },
+      });
     }
-    return new Response(JSON.stringify(manifest), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
+    if (path === `/releases/v${version}/${tarName}`) {
+      return new Response(tarBytes, {
+        status: 200,
+        headers: {
+          'content-type': 'application/gzip',
+          'cache-control': IMMUTABLE_CACHE_CONTROL,
+          'content-length': String(tarBytes.length),
+        },
+      });
+    }
+    if (path === `/releases/v${version}/${sigName}`) {
+      return new Response(`${signature}\n`, {
+        status: 200,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': IMMUTABLE_CACHE_CONTROL,
+          'content-length': String(Buffer.byteLength(`${signature}\n`)),
+        },
+      });
+    }
+    if (path === '/releases/latest-macos.json') {
+      return new Response(manifestRaw, {
+        status: 200,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': LATEST_CACHE_CONTROL,
+          'content-length': String(Buffer.byteLength(manifestRaw)),
+        },
+      });
+    }
+    throw new Error(`Unexpected public fetch: ${url}`);
   };
 
   const result = await publishMacosReleaseToR2(dir, {
@@ -262,13 +313,19 @@ test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/la
     fetchImpl: mockFetch,
     sleep: async () => {},
     verifyAttempts: 1,
+    pubkey: publicKey,
   });
 
   assert.equal(result.version, version);
-  assert.equal(result.latestUrl, `${baseUrl}/latest-macos.json`);
+  assert.equal(result.latestUrl, latestUrl);
+  assert.equal(result.verifiedVersion, version);
   assert.ok(uploadedKeys.includes('releases/latest-macos.json'));
   assert.ok(!uploadedKeys.includes('releases/latest.json'), 'must NEVER touch Windows releases/latest.json');
   assert.ok(uploadedKeys.includes(`releases/v${version}/${dmgName}`));
   assert.ok(uploadedKeys.includes(`releases/v${version}/${tarName}`));
   assert.ok(uploadedKeys.includes(`releases/v${version}/${sigName}`));
+  assert.equal(uploadedOptions.get(`releases/v${version}/${dmgName}`).ifNoneMatch, '*');
+  assert.equal(uploadedOptions.get('releases/latest-macos.json').ifNoneMatch, '*');
+  assert.equal(uploadedOptions.get('releases/latest.json'), undefined);
+  assert.equal(result.tarReadback.signatureVerified, true);
 });

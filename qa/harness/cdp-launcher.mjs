@@ -205,16 +205,26 @@ export async function launchQaCandidate(options) {
   );
 
   const cdpUrl = `http://127.0.0.1:${cdpPort}`;
+  const baseEnv = { ...process.env };
+  delete baseEnv.AGENTEAM_QA_SANDBOX;
+  delete baseEnv.AGENTEAM_DATA_DIR;
+  delete baseEnv.AGENTEAM_CONFIG_DIR;
+  delete baseEnv.AGENTEAM_HOME;
   const childEnv = {
-    ...process.env,
+    ...baseEnv,
     ...extraEnv,
-    AGENTEAM_QA_SANDBOX: safeSandbox,
+    // data-root.ts contract: AGENTEAM_QA_SANDBOX is a boolean flag ("1") and
+    // AGENTEAM_DATA_DIR carries the sandbox path (conflicting legacy dir vars scrubbed).
+    AGENTEAM_QA_SANDBOX: '1',
+    AGENTEAM_DATA_DIR: safeSandbox,
     AGENTEAM_QA_CDP_PORT: String(cdpPort),
     AGENTEAM_QA_NO_FOCUS: '1',
     AGENTEAM_QA_MOCK_HUB_URL: validateLoopbackUrl(mockHubUrl, 'mockHubUrl'),
     WEBVIEW2_USER_DATA_FOLDER: webviewDataDir,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
   };
+  delete childEnv.AGENTEAM_CONFIG_DIR;
+  delete childEnv.AGENTEAM_HOME;
 
   const child = spawnImpl(binaryPath, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
