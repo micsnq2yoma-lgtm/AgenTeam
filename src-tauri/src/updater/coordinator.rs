@@ -5164,7 +5164,7 @@ mod tests {
     }
 
     fn runtime_with_beta_ready(root: &Path) -> (RuntimeState, CacheMeta, BetaBinding, PathBuf) {
-        let target = crate::updater::get_update_target().to_string();
+        let target = "windows-x86_64".to_string();
         let binding = beta_binding_for(&target);
         let meta = beta_cache_meta(&binding);
         let mut state = RuntimeState::new();
@@ -5313,9 +5313,8 @@ mod tests {
         );
         assert!(state.pending_cleanup.is_empty());
         assert!(release_file.exists());
-        let target = crate::updater::get_update_target().to_string();
         assert!(cache::channel_preference_path(temp.path()).exists());
-        assert!(cache::active_path(temp.path(), &binding.scope, &target)
+        assert!(cache::active_path(temp.path(), &binding.scope, &binding.target)
             .unwrap()
             .exists());
     }
@@ -5323,7 +5322,7 @@ mod tests {
     #[test]
     fn eligibility_transient_error_on_unqueried_none_sets_false_without_disk_wipe() {
         let temp = tempfile::tempdir().unwrap();
-        let target = crate::updater::get_update_target().to_string();
+        let target = "windows-x86_64".to_string();
         let binding = beta_binding_for(&target);
         let release_file = write_fake_beta_release(temp.path(), &binding.scope, &target);
         let mut state = RuntimeState::new();
@@ -5546,7 +5545,7 @@ mod tests {
     #[test]
     fn switching_to_stable_persists_stable_preference_bound_to_account() {
         let temp = tempfile::tempdir().unwrap();
-        let target = crate::updater::get_update_target().to_string();
+        let target = "windows-x86_64".to_string();
         let mut state = RuntimeState::new();
         state.updates_root = Some(temp.path().to_path_buf());
         state.beta_binding = Some(beta_binding_for(&target));
