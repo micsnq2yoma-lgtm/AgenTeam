@@ -224,6 +224,8 @@ describe('MeetingView', () => {
     expect(screen.queryByTestId('meeting-roster-panel')).toBeNull();
     fireEvent.click(screen.getByTestId('meeting-toggle-roster'));
     const roster = screen.getByTestId('meeting-roster-panel');
+    expect(screen.getByTestId('meeting-split').contains(roster)).toBe(false);
+    expect(screen.getByTestId('meeting-view').contains(roster)).toBe(true);
     expect(within(roster).getByTestId('meeting-roster-row-e1')).toHaveAttribute('data-roster-section', 'leader');
     expect(within(roster).getByTestId('meeting-roster-row-e2')).toHaveAttribute('data-roster-section', 'member');
     expect(within(roster).getByTestId('meeting-roster-team-chip-e2')).toHaveTextContent('核心研发');
@@ -663,7 +665,7 @@ describe('MeetingView', () => {
     );
 
     const view = screen.getByTestId('meeting-view');
-    expect(view).toHaveClass('bg-[var(--paper-elevated)]');
+    expect(view).toHaveClass('relative', 'bg-[var(--paper-elevated)]');
     expect(view.querySelector('header')).toHaveClass('bg-[var(--paper-elevated)]');
     expect(view.querySelector('header svg')).toHaveClass('app-icon-team', 'h-4', 'w-4', 'text-[var(--accent)]');
     expect(view.querySelector('header svg')).not.toHaveClass('app-icon-message-circle');
@@ -884,7 +886,7 @@ describe('MeetingView', () => {
 
     splitTop = 260;
     fireEvent(window, new Event('resize'));
-    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('120px');
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('60px');
 
     fireEvent.click(screen.getByTestId('meeting-mention-button'));
     splitTop = 120;
@@ -895,7 +897,11 @@ describe('MeetingView', () => {
 
     splitTop = 300;
     fireEvent(window, new Event('resize'));
-    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('120px');
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('80px');
+
+    splitTop = 400;
+    fireEvent(window, new Event('resize'));
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('0px');
   });
 
   it('keeps the last message pinned to the bottom as composer height grows only while stuck to bottom', () => {

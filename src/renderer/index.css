@@ -2706,7 +2706,8 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   align-items: center;
   justify-content: center;
   background-color: var(--paper);
-  z-index: 30;
+  /* Below the hoisted roster drawer (25) and floating composer overlay (30). */
+  z-index: 24;
 }
 
 .meeting-stage-divider::before {
@@ -2879,7 +2880,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 /* Right-side full roster panel (Plan B + Palette 3 + Native Sidebar Status Dots) */
 .meeting-roster-panel {
   position: absolute;
-  top: 0;
+  top: 48px;
   right: 0;
   bottom: 0;
   z-index: 25;

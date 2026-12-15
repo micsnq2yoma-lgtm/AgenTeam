@@ -302,7 +302,7 @@ export function MeetingView({
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--paper-elevated)]" data-testid="meeting-view">
+    <div className="relative flex h-full min-h-0 flex-col bg-[var(--paper-elevated)]" data-testid="meeting-view">
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--line)] bg-[var(--paper-elevated)] px-5">
         <div className="flex items-center gap-2.5">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
@@ -382,20 +382,20 @@ export function MeetingView({
             onSend={handleSend}
           />
         </div>
-
-        <MeetingRosterPanel
-          open={rosterOpen}
-          employees={visibleEmployees}
-          teams={visibleTeams}
-          teamFallbackMetaById={teamFallbackMetaById}
-          runningSessionIds={runningSessionIds}
-          sessionActivity={sessionActivity}
-          composerHeight={composerHeight}
-          onClose={() => setRosterOpen(false)}
-          onSelectMention={handleSelectMention}
-          onOpenSession={onOpenSession}
-        />
       </div>
+
+      <MeetingRosterPanel
+        open={rosterOpen}
+        employees={visibleEmployees}
+        teams={visibleTeams}
+        teamFallbackMetaById={teamFallbackMetaById}
+        runningSessionIds={runningSessionIds}
+        sessionActivity={sessionActivity}
+        composerHeight={composerHeight}
+        onClose={() => setRosterOpen(false)}
+        onSelectMention={handleSelectMention}
+        onOpenSession={onOpenSession}
+      />
     </div>
   );
 }

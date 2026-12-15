@@ -66,14 +66,13 @@ const DEFAULT_MODEL_OPTIONS: readonly MeetingModelOption[] = [
   { id: 'global', label: '跟随全局', sub: '跟随全局默认模型', isGlobal: true },
 ];
 
-export const MEETING_PICKER_MIN_AVAILABLE_HEIGHT_PX = 120;
 // Picker sits 16px above the composer anchor; keep 4px breathing room below the container top.
 const MEETING_PICKER_ANCHOR_GAP_PX = 20;
 
 export function resolveMeetingPickerMaxHeightPx(composerTop: number, containerTop: number): number {
   const available = Math.floor(composerTop - containerTop - MEETING_PICKER_ANCHOR_GAP_PX);
-  if (!Number.isFinite(available)) return MEETING_PICKER_MIN_AVAILABLE_HEIGHT_PX;
-  return Math.max(MEETING_PICKER_MIN_AVAILABLE_HEIGHT_PX, available);
+  if (!Number.isFinite(available)) return 0;
+  return Math.max(0, available);
 }
 
 // Lightweight in-memory draft cache so switching tabs never loses typed decree text.
