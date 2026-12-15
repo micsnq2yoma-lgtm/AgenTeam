@@ -281,6 +281,21 @@ describe('aggregateProjectManagementItems', () => {
         managedKind: 'memory_gardener',
         notifyEnabled: false,
       },
+      {
+        // Same ID as modern Task `task-iso-deadline`: must be deduplicated and never emit `cron:task-iso-deadline`.
+        id: 'task-iso-deadline',
+        name: '已被 Task 接管的定时任务（不应重复）',
+        workspacePath: '/work/atm',
+        sessionId: 'sess-dup-task',
+        prompt: 'dup',
+        intervalMinutes: 60,
+        endConditions: { aiCanExit: false },
+        runMode: 'single_session',
+        status: 'running',
+        executionCount: 1,
+        createdAt: '2026-12-15T08:00:00.000Z',
+        notifyEnabled: false,
+      },
     ];
 
     const tasks: Task[] = [

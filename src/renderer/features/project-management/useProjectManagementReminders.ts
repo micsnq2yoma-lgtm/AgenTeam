@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 
+import { getUnmigratedLegacyCronTasks } from '@/api/cronTaskClient';
 import {
   listProjectManagementItems,
   markProjectManagementItemNotified,
@@ -22,6 +23,7 @@ import { useConfig } from '@/hooks/useConfig';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
+import type { CronTask } from '@/types/cronTask';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import {
   countProjectManagementAlerts,
@@ -150,13 +152,14 @@ export function useProjectManagementReminders({
     () => projects.filter((p) => !p.hidden && !p.internal).map((p) => p.path),
     [projects],
   );
-  const { sessions, cronTasks } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
+  const { sessions } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
   const sessionActivity = useSessionActivity();
 
   const [manualItems, setManualItems] = useState<ProjectItem[]>([]);
   const [autoOverrides, setAutoOverrides] = useState<Record<string, ProjectAutoOverride>>({});
   const [hiddenAutoKeys, setHiddenAutoKeys] = useState<string[]>([]);
   const [liveTasks, setLiveTasks] = useState<Task[]>([]);
+  const [legacyCronTasks, setLegacyCronTasks] = useState<CronTask[]>([]);
 
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
@@ -182,9 +185,10 @@ export function useProjectManagementReminders({
     }
     inFlightRef.current = true;
     try {
-      const [docResult, tasksResult] = await Promise.allSettled([
+      const [docResult, tasksResult, legacyCronResult] = await Promise.allSettled([
         listProjectManagementItems(),
         taskCenterAvailable() ? taskList() : Promise.resolve([] as Task[]),
+        taskCenterAvailable() ? getUnmigratedLegacyCronTasks() : Promise.resolve([] as CronTask[]),
       ]);
       if (!mountedRef.current) return;
       if (docResult.status === 'fulfilled' && docResult.value) {
@@ -194,6 +198,9 @@ export function useProjectManagementReminders({
       }
       if (tasksResult.status === 'fulfilled' && Array.isArray(tasksResult.value)) {
         setLiveTasks(tasksResult.value);
+      }
+      if (legacyCronResult.status === 'fulfilled' && Array.isArray(legacyCronResult.value)) {
+        setLegacyCronTasks(legacyCronResult.value);
       }
     } catch {
       // Sidecar may not be ready yet during early app boot; ignore silently until next tick.
@@ -234,12 +241,12 @@ export function useProjectManagementReminders({
         sessions,
         sessionActivity,
         tasks: liveTasks,
-        cronTasks,
+        cronTasks: legacyCronTasks,
         manualItems,
         autoOverrides,
         hiddenAutoKeys,
       }),
-    [autoOverrides, cronTasks, employees, hiddenAutoKeys, liveTasks, manualItems, projects, sessionActivity, sessions],
+    [autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
   );
 
   useEffect(() => {

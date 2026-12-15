@@ -11,6 +11,7 @@ import {
   subscribeProjectManagementChanged,
   updateProjectManagementItem,
 } from '@/api/projectManagement';
+import { getUnmigratedLegacyCronTasks } from '@/api/cronTaskClient';
 import { taskCenterAvailable, taskList } from '@/api/taskCenter';
 import { isLeaderEmployee } from '@/components/global-sidebar/leaderEmployee';
 import type { Project } from '@/config/types';
@@ -18,6 +19,7 @@ import { useConfig } from '@/hooks/useConfig';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
+import type { CronTask } from '@/types/cronTask';
 import {
   countProjectManagementAlerts,
   isProjectItemAlertable,
@@ -51,13 +53,14 @@ export default function ProjectManagementPage({
     () => projects.filter((p) => !p.hidden && !p.internal).map((p) => p.path),
     [projects],
   );
-  const { sessions, cronTasks } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
+  const { sessions } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
   const sessionActivity = useSessionActivity();
 
   const [manualItems, setManualItems] = useState<ProjectItem[]>([]);
   const [autoOverrides, setAutoOverrides] = useState<Record<string, ProjectAutoOverride>>({});
   const [hiddenAutoKeys, setHiddenAutoKeys] = useState<string[]>([]);
   const [liveTasks, setLiveTasks] = useState<Task[]>([]);
+  const [legacyCronTasks, setLegacyCronTasks] = useState<CronTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -80,9 +83,10 @@ export default function ProjectManagementPage({
 
   const loadItems = useCallback(async () => {
     try {
-      const [docResult, tasksResult] = await Promise.allSettled([
+      const [docResult, tasksResult, legacyCronResult] = await Promise.allSettled([
         listProjectManagementItems(),
         taskCenterAvailable() ? taskList() : Promise.resolve([] as Task[]),
+        taskCenterAvailable() ? getUnmigratedLegacyCronTasks() : Promise.resolve([] as CronTask[]),
       ]);
       if (!mountedRef.current) return;
       if (docResult.status === 'fulfilled') {
@@ -97,6 +101,9 @@ export default function ProjectManagementPage({
       }
       if (tasksResult.status === 'fulfilled' && Array.isArray(tasksResult.value)) {
         setLiveTasks(tasksResult.value);
+      }
+      if (legacyCronResult.status === 'fulfilled' && Array.isArray(legacyCronResult.value)) {
+        setLegacyCronTasks(legacyCronResult.value);
       }
     } catch (err) {
       if (!mountedRef.current) return;
@@ -116,12 +123,12 @@ export default function ProjectManagementPage({
         sessions,
         sessionActivity,
         tasks: liveTasks,
-        cronTasks,
+        cronTasks: legacyCronTasks,
         manualItems,
         autoOverrides,
         hiddenAutoKeys,
       }),
-    [autoOverrides, cronTasks, employees, hiddenAutoKeys, liveTasks, manualItems, projects, sessionActivity, sessions],
+    [autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
   );
 
   useEffect(() => {

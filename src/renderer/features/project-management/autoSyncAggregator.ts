@@ -169,10 +169,12 @@ export function aggregateProjectManagementItems({
   }
 
   const claimedSessionIds = new Set<string>();
+  const taskIds = new Set<string>();
   const autoItems: ProjectItem[] = [];
 
   // 1. Task Center Tasks -> auto-task
   for (const task of tasks) {
+    taskIds.add(task.id);
     if (task.managedKind) continue;
     if (task.status === 'archived') continue;
 
@@ -278,8 +280,9 @@ export function aggregateProjectManagementItems({
     autoItems.push(applyAutoOverride(derived, autoOverrides[autoKey]));
   }
 
-  // 1b. Legacy CronTasks -> auto-cron
+  // 1b. Unmigrated Legacy CronTasks -> auto-cron
   for (const cron of cronTasks) {
+    if (taskIds.has(cron.id)) continue;
     if (cron.managedKind || isManagedScheduledJob(cron)) continue;
 
     const autoKey = `cron:${cron.id}`;

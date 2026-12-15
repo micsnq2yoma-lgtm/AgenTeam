@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 
 import type { SessionMetadata } from '@/api/sessionClient';
 import type { SessionActivity } from '@/hooks/useSessionActivity';
+import type { CronTask } from '@/types/cronTask';
 import type { Task } from '../../../shared/types/task';
 import {
   isProjectItemDueSoon,
@@ -21,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   sessions: [] as SessionMetadata[],
   sessionActivity: new Map<string, SessionActivity>(),
   liveTasks: [] as Task[],
+  legacyCronTasks: [] as CronTask[],
+  passiveCronTasks: [] as CronTask[],
   listProjectManagementItems: vi.fn(),
   createProjectManagementItem: vi.fn(),
   updateProjectManagementItem: vi.fn(),
@@ -32,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   subscribeProjectManagementChanged: vi.fn(() => () => {}),
   taskCenterAvailable: vi.fn(() => true),
   taskList: vi.fn(),
+  getUnmigratedLegacyCronTasks: vi.fn(),
 }));
 
 vi.mock('@/api/projectManagement', () => ({
@@ -51,10 +55,14 @@ vi.mock('@/api/taskCenter', () => ({
   taskList: mocks.taskList,
 }));
 
+vi.mock('@/api/cronTaskClient', () => ({
+  getUnmigratedLegacyCronTasks: mocks.getUnmigratedLegacyCronTasks,
+}));
+
 vi.mock('@/hooks/useTaskCenterData', () => ({
   usePassiveWorkspaceSessions: () => ({
     sessions: mocks.sessions,
-    cronTasks: [],
+    cronTasks: mocks.passiveCronTasks,
     loading: false,
   }),
 }));
@@ -129,7 +137,10 @@ describe('ProjectManagementPage', () => {
     mocks.sessions = [];
     mocks.sessionActivity = new Map();
     mocks.liveTasks = [];
+    mocks.legacyCronTasks = [];
+    mocks.passiveCronTasks = [];
     mocks.taskList.mockImplementation(async () => mocks.liveTasks);
+    mocks.getUnmigratedLegacyCronTasks.mockImplementation(async () => mocks.legacyCronTasks);
     mocks.items = [
       makeItem({
         id: 'pm-waiting',
@@ -302,6 +313,41 @@ describe('ProjectManagementPage', () => {
         updatedAt: Date.now(),
       } as unknown as Task,
     ];
+    // Simulate TaskStore-backed passive cronTasks duplicating task-live-run: must NOT be consumed.
+    mocks.passiveCronTasks = [
+      {
+        id: 'task-live-run',
+        name: '来自被动 store 的重复定时任务',
+        workspacePath: '/work/course',
+        sessionId: 'sess-task-live',
+        prompt: 'dup',
+        intervalMinutes: 30,
+        endConditions: { aiCanExit: false },
+        runMode: 'single_session',
+        status: 'running',
+        executionCount: 1,
+        createdAt: new Date().toISOString(),
+        notifyEnabled: false,
+      },
+    ];
+    // Real unmigrated legacy cron task from cmd_get_unmigrated_legacy_cron_tasks: MUST appear.
+    mocks.legacyCronTasks = [
+      {
+        id: 'cron-legacy-live',
+        name: '未迁移旧版定时巡检',
+        workspacePath: '/work/atm',
+        sessionId: 'sess-legacy-cron',
+        prompt: '巡检',
+        intervalMinutes: 60,
+        endConditions: { aiCanExit: false },
+        runMode: 'single_session',
+        status: 'running',
+        executionCount: 2,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        notifyEnabled: false,
+      },
+    ];
 
     const onOpenSession = vi.fn();
     const { container } = render(
@@ -311,7 +357,9 @@ describe('ProjectManagementPage', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-project-gantt-bar="session:sess-live-wait"]')).not.toBeNull();
       expect(container.querySelector('[data-project-gantt-bar="task:task-live-run"]')).not.toBeNull();
+      expect(container.querySelector('[data-project-gantt-bar="cron:cron-legacy-live"]')).not.toBeNull();
     });
+    expect(container.querySelector('[data-project-gantt-bar="cron:task-live-run"]')).toBeNull();
     expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
 
     // Open drawer for auto-synced session -> shows auto badge, jumps directly to live session, and can hide persistently.

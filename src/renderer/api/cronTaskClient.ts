@@ -80,6 +80,10 @@ export const getCronTask = (taskId: string): Promise<CronTask> =>
 export const getAllCronTasks = (): Promise<CronTask[]> =>
   invokeCommandWithFallback('cmd_get_cron_tasks', undefined, []);
 
+/** Get historical cron tasks that have no Task authority (unmigrated legacy rows) */
+export const getUnmigratedLegacyCronTasks = (): Promise<CronTask[]> =>
+  invokeCommandWithFallback('cmd_get_unmigrated_legacy_cron_tasks', undefined, []);
+
 /** Get cron tasks for a specific workspace */
 export const getWorkspaceCronTasks = (workspacePath: string): Promise<CronTask[]> =>
   invokeCommandWithFallback('cmd_get_workspace_cron_tasks', { workspacePath }, []);
