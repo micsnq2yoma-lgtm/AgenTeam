@@ -1,5 +1,5 @@
 import type { SlashCommand } from '../SlashCommandMenu';
-import { USER_IMAGE_ATTACHMENT_MAX_BYTES } from '../../../shared/fileTypes';
+import { USER_IMAGE_ATTACHMENT_MAX_COUNT, USER_IMAGE_ATTACHMENT_MAX_BYTES } from '../../../shared/fileTypes';
 
 export const BUILTIN_FALLBACK_SLASH_COMMANDS: SlashCommand[] = [
   { name: 'compact', description: 'Compress chat history to free context space', source: 'builtin' },
@@ -16,7 +16,7 @@ export const LINE_HEIGHT = 26;
 export const MAX_LINES = 9;
 export const CHAT_MIN_LINES = 3;
 export const LAUNCHER_MIN_LINES = 3;
-export const MAX_IMAGES = 8;
+export const MAX_IMAGES = USER_IMAGE_ATTACHMENT_MAX_COUNT;
 export const MAX_IMAGE_SIZE = USER_IMAGE_ATTACHMENT_MAX_BYTES;
 
 /**

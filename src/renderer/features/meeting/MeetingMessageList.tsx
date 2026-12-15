@@ -22,7 +22,11 @@ import type {
   MeetingMessageMeta,
 } from '../../../shared/types/meeting';
 
+import type { AttachmentPreviewItem } from '@/components/AttachmentPreviewList';
+import { MeetingImages } from './MeetingImages';
+
 export interface MeetingTimelineMessage {
+  attachments?: AttachmentPreviewItem[];
   id: string;
   role: 'user' | 'assistant';
   content: string;
@@ -218,7 +222,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
       return true;
     }
     // Hide assistant messages that only contained thinking/tool blocks with no final text yet
-    return stripThinkingTags(msg.content).length > 0;
+    return Boolean(msg.attachments?.length) || stripThinkingTags(msg.content).length > 0;
   });
 
   const activeThinkingList: MeetingThinkingSpeaker[] = [];
@@ -275,7 +279,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
 
           return (
             <div
-              key={msg.id}
+              key={msg.clientRequestId ?? (msg.meetingMeta?.kind === 'user-message' ? msg.meetingMeta.clientRequestId : msg.id)}
               className="flex flex-col items-end gap-1"
               data-testid="meeting-user-message"
               data-optimistic-status={msg.optimisticStatus ?? 'confirmed'}
@@ -285,6 +289,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                   isFailed ? 'ring-1 ring-red-500/60' : ''
                 }`}
               >
+                {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
                 {displayText}
               </div>
               <div
@@ -308,7 +313,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                 <MeetingMessageActionButtons
                   messageId={msg.id}
                   senderName="我"
-                  content={displayText}
+                  content={displayText || '[图片]'}
                   onQuoteMessage={onQuoteMessage}
                 />
               </div>
@@ -385,7 +390,8 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                   : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink)]'
               }`}
             >
-              <Markdown compact>{cleanContent}</Markdown>
+              {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
+              {cleanContent && <Markdown compact>{cleanContent}</Markdown>}
             </div>
             <div
               className="flex items-center gap-1 text-xs text-[var(--ink-muted)]"
@@ -394,7 +400,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
               <MeetingMessageActionButtons
                 messageId={msg.id}
                 senderName={speakerName}
-                content={cleanContent}
+                content={cleanContent || '[图片]'}
                 onQuoteMessage={onQuoteMessage}
               />
             </div>

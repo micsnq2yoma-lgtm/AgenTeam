@@ -5,6 +5,9 @@ import { buildMeetingAssistantContextReminder } from '../../../shared/systemRemi
 import { MeetingView } from './MeetingView';
 import type { MeetingModelOption } from './meetingHelpers';
 
+const openPreview = vi.hoisted(() => vi.fn());
+vi.mock('@/context/ImagePreviewContext', () => ({ useImagePreview: () => ({ openPreview }) }));
+
 const TEAMS = [
   { agentId: 'team-1', name: '核心研发' },
   { agentId: 'team-2', name: '产品设计' },
@@ -25,6 +28,112 @@ const MODEL_OPTIONS: MeetingModelOption[] = [
 ];
 
 describe('MeetingView', () => {
+  it('previews clipboard images and submits an image alone into the optimistic timeline', async () => {
+    const send = vi.fn().mockResolvedValue({ ok: true });
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={send} />);
+    const input = screen.getByTestId('meeting-input');
+    const file = new File([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10)], 'clip.png', { type: 'image/png' });
+    fireEvent.paste(input, { clipboardData: { items: [{ kind: 'file', type: file.type, getAsFile: () => file }], files: [file] } });
+    expect(await screen.findAllByAltText('clip.png')).toHaveLength(1);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: '', images: [expect.objectContaining({ data: 'iVBORw0KGgo=' })] }));
+    expect(within(screen.getByTestId('meeting-user-message')).getByAltText('clip.png')).toBeVisible();
+  });
+
+  it('restores files-only paste and mentions across remount, removes, selects and drops pictures', async () => {
+    const props = { messages: [], employees: EMPLOYEES, teams: TEAMS, onSendRequest: vi.fn(), draftKey: 'meeting-draft' };
+    const first = render(<MeetingView {...props} />);
+    const file = new File(['abc'], 'test.png', { type: 'image/png' });
+    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    fireEvent.paste(screen.getByTestId('meeting-input'), { clipboardData: { files: [file] } });
+    await screen.findByAltText('test.png');
+    first.unmount();
+    const { container } = render(<MeetingView {...props} />);
+    const input = screen.getByTestId('meeting-input');
+    expect(input).toHaveValue('@公公（会议助理） ');
+    expect(screen.getByTestId('meeting-selected-mentions')).toHaveTextContent('公公');
+    fireEvent.click(screen.getByAltText('test.png'));
+    expect(openPreview).toHaveBeenCalledWith('data:image/png;base64,YWJj', 'test.png');
+    fireEvent.click(screen.getByLabelText('Remove test.png'));
+    expect(screen.queryByAltText('test.png')).toBeNull();
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [file] } });
+    await screen.findByAltText('test.png');
+    fireEvent.drop(input, { dataTransfer: { types: ['Files'], files: [file] } });
+    await waitFor(() => expect(screen.getAllByAltText('test.png')).toHaveLength(2));
+  });
+
+  it('retains quoted image drafts after rejection and prevents concurrent submission', async () => {
+    const send = vi.fn().mockRejectedValue(new Error('offline'));
+    const attachments = [{ id: 'a', name: 'reply.png', size: 3, isImage: true, previewUrl: 'data:image/png;base64,YWJj' }];
+    render(<MeetingView messages={[{ id: 'a', role: 'assistant', content: '', timestamp: '', attachments }]}
+      employees={EMPLOYEES} teams={TEAMS} onSendRequest={send} />);
+    expect(screen.getByAltText('reply.png')).toBeVisible();
+    fireEvent.click(screen.getByTestId('meeting-quote-button'));
+    const input = screen.getByTestId('meeting-input');
+    fireEvent.change(input, { target: { value: 'check' } });
+    fireEvent.paste(input, { clipboardData: { files: [new File(['abc'], 'draft.png', { type: 'image/png' })] } });
+    await screen.findByAltText('draft.png');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByText('offline')).toBeVisible();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0]).toMatchObject({ text: expect.stringContaining('> 引用'), images: [expect.objectContaining({ name: 'draft.png' })] });
+    expect(input).toHaveValue('check');
+    expect(screen.getByTestId('meeting-quote-bar')).toHaveTextContent('[图片]');
+    expect(screen.getByLabelText('Remove draft.png')).toBeVisible();
+  });
+
+  it('keeps picker keys separate from IME, newline and model selection', () => {
+    const send = vi.fn();
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} modelOptions={MODEL_OPTIONS} onSelectModel={vi.fn()} onSendRequest={send} />);
+    const input = screen.getByTestId('meeting-input');
+    fireEvent.click(screen.getByTestId('eunuch-model-button'));
+    fireEvent.change(input, { target: { value: '@研发' } });
+    expect(screen.queryByTestId('eunuch-model-menu')).toBeNull();
+    const search = screen.getByTestId('meeting-picker-search');
+    fireEvent.keyDown(search, { key: 'Enter', keyCode: 229 });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })).toBe(true);
+    expect(search).toBeVisible();
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(input).toHaveValue('@研发负责人 ');
+    fireEvent.change(input, { target: { value: '@' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByTestId('meeting-mention-picker')).toBeNull();
+    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId('meeting-mention-picker')).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('caps multiline growth, rejects invalid attachments and resets height on success', async () => {
+    const send = vi.fn().mockResolvedValue({ ok: true });
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={send} />);
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    Object.defineProperty(input, 'scrollHeight', { get: () => input.value ? 220 : 20 });
+    fireEvent.change(input, { target: { value: 'first\nsecond' } });
+    expect(input.style.height).toBe('120px');
+    fireEvent.paste(input, { clipboardData: { files: [new File(['x'], 'bad.svg', { type: 'image/svg+xml' })] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('PNG');
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(input.style.height).toBe('24px'));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: 'first\nsecond' }));
+  });
+
+  it('ignores composing Enter', () => {
+    const send = vi.fn().mockResolvedValue({ ok: true });
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={send} />);
+    const input = screen.getByTestId('meeting-input');
+    fireEvent.change(input, { target: { value: 'pinyin' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('hides pure MEETING_CONTEXT triggers, hides thinking blocks, renders dispatch states and blinking thinking bubbles, and jumps to speaker session', () => {
     const onOpenSession = vi.fn();
     const hiddenReminder = buildMeetingAssistantContextReminder({
@@ -550,6 +659,7 @@ describe('MeetingView', () => {
       expect(screen.getByTestId('meeting-user-send-failed')).toHaveTextContent('发送失败');
     });
 
+    expect(screen.getByTestId('meeting-input')).toHaveValue(onSendRequest.mock.calls[0]![0].text);
     // Next send clears both the error banner and the prior failed optimistic bubble.
     fireEvent.change(input, { target: { value: '第二次发送' } });
     fireEvent.click(screen.getByTestId('meeting-send-button'));
@@ -625,6 +735,7 @@ describe('MeetingView', () => {
     fireEvent.click(screen.getByTestId('meeting-quote-clear'));
     expect(screen.queryByTestId('meeting-quote-bar')).toBeNull();
 
+    expect(screen.getByTestId('meeting-input')).toHaveFocus();
     // Quote again and submit -> quoted prefix is embedded in sent text and quote bar clears.
     fireEvent.click(within(replyFooter).getByTestId('meeting-quote-button'));
     const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
