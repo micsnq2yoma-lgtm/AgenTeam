@@ -94,9 +94,11 @@ function applyAutoOverride(
   if (!override) return item;
   const next: ProjectItem = { ...item };
   // A historical "done" override must never mask live work: if the source
-  // session/task is currently running, waiting, errored, or paused, keep the
+  // session/task is currently running, waiting, or errored, keep the
   // real-time status, progress, and blocker derived by the aggregator.
-  const liveSupersedesDoneOverride = override.status === 'done' && item.status !== 'done';
+  const liveSupersedesDoneOverride =
+    override.status === 'done'
+    && (item.status === 'in_progress' || item.status === 'waiting_user');
   if (override.status !== undefined && !liveSupersedesDoneOverride) {
     next.status = override.status;
   }
