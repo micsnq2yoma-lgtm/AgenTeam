@@ -470,6 +470,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     setIconPickerOpen(false);
     setChildPopoverOpen(false);
     setError(null);
+    setCreateSucceeded(false);
   }, []);
 
   const goBack = useCallback(() => {
@@ -741,10 +742,16 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
 
   // ---------- create ----------
 
+  const [createSucceeded, setCreateSucceeded] = useState(false);
   const activeName = teamDraft ? teamDraft.name : templateDraft ? templateDraft.teamName : '';
+  const suppressDuplicateNameCheck = busy === 'creating' || createSucceeded || Boolean(postCreateImWizardDir);
   const duplicateNameProject = useMemo(
-    () => (activeName ? findProjectWithDuplicateDisplayName(projects, activeName) : undefined),
-    [activeName, projects],
+    () => (
+      activeName && !suppressDuplicateNameCheck
+        ? findProjectWithDuplicateDisplayName(projects, activeName)
+        : undefined
+    ),
+    [activeName, projects, suppressDuplicateNameCheck],
   );
 
   const canCreateBlankTeam = !!teamDraft
@@ -773,6 +780,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
       return;
     }
     createInFlightRef.current = true;
+    setCreateSucceeded(false);
     setBusy('creating');
     setError(null);
     try {
@@ -812,7 +820,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         if (parent) window.localStorage.setItem('agenteam:lastProjectDir', parent.replace(/\/$/, ''));
       }
       if (!mountedRef.current) return;
-      setBusy(null);
+      setCreateSucceeded(true);
       onCreated(project);
       onClose();
     } catch (err) {
@@ -840,6 +848,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
       return;
     }
     createInFlightRef.current = true;
+    setCreateSucceeded(false);
     setBusy('creating');
     setError(null);
     try {
@@ -868,9 +877,10 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         imBound: Boolean(result.boundChannel),
       });
       if (!mountedRef.current) return;
-      setBusy(null);
+      setCreateSucceeded(true);
       onCreated(result.project, { leadSession: result.leadSession });
       if (page.draft.imBinding.kind === 'wizard') {
+        setBusy(null);
         setPostCreateImWizardDir(result.project.path);
       } else {
         onClose();
