@@ -29,19 +29,23 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: dtolnay/rust-toolchain@8cab4547655b62d0ed0d7dbbfdf65b310593c75c # 1.92.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
           cache: npm
-      # The scripts read rust-toolchain.toml; no second toolchain version here.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             src-tauri
             src-tauri/document-worker
+          cache-on-failure: false
+          cache-workspace-crates: false
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Set up through the developer entry point
         run: ./setup.sh
       - name: Check build contracts
@@ -65,7 +69,7 @@ jobs:
           # The debug smoke has finished; release needs the standard runner's disk.
           cargo clean --manifest-path src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu --profile dev
           ./build_linux.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agenteam-ubuntu-24.04-amd64
           path: src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
@@ -86,10 +90,10 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates python3 dbus-x11 xvfb xauth
           useradd --create-home --shell /bin/bash package-test
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: agenteam-ubuntu-24.04-amd64
           path: installer

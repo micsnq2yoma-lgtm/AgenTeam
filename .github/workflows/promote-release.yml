@@ -1,0 +1,395 @@
+name: Promote sealed desktop release
+# Protected-main manual workflow only (ISS-023).
+# Runs inside the approval-gated `production-release` GitHub Environment
+# (main-only branch policy, required reviewers, admin bypass disabled).
+# Zero rebuild / zero re-sign: reads the sealed private candidate, re-hashes and
+# verifies the Minisign signature, conditionally writes the public bucket and
+# latest manifest, performs public stream readback, then calls the Hub promote
+# callback with the independent DESKTOP_RELEASE_ADMIN_TOKEN (never a pt_ token).
+# The final, separately-permissioned job creates the protected v<version> tag on
+# source_sha and a metadata-only GitHub Release (no installer bytes).
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: 'Sealed candidate release_id (rel_<16-48 lowercase alphanumeric>)'
+        type: string
+        required: true
+      target:
+        description: 'Target to promote'
+        type: choice
+        required: true
+        options:
+          - 'windows-x86_64'
+          - 'darwin-aarch64'
+      version:
+        description: 'Strict X.Y.Z release version'
+        type: string
+        required: true
+      sha256:
+        description: 'Expected candidate SHA-256 (64 lowercase hex)'
+        type: string
+        required: true
+      artifact_filename:
+        description: 'Expected candidate artifact filename for target/version'
+        type: string
+        required: true
+      source_sha:
+        description: 'Full 40-char commit SHA on protected main used to build the candidate'
+        type: string
+        required: true
+      create_github_release:
+        description: 'Also create the protected v<version> tag and metadata-only GitHub Release'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-release-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production-release
+    timeout-minutes: 20
+    outputs:
+      release_id: ${{ steps.validate.outputs.release_id }}
+      target: ${{ steps.validate.outputs.target }}
+      version: ${{ steps.validate.outputs.version }}
+      sha256: ${{ steps.validate.outputs.sha256 }}
+      artifact_filename: ${{ steps.validate.outputs.artifact_filename }}
+      manifest_filename: ${{ steps.validate.outputs.manifest_filename }}
+      source_sha: ${{ steps.validate.outputs.source_sha }}
+      artifact_url: ${{ steps.promote.outputs.artifact_url }}
+      manifest_url: ${{ steps.promote.outputs.manifest_url }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Validate promote inputs
+        id: validate
+        shell: bash
+        env:
+          INPUT_RELEASE_ID: ${{ inputs.release_id }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SHA256: ${{ inputs.sha256 }}
+          INPUT_ARTIFACT_FILENAME: ${{ inputs.artifact_filename }}
+          INPUT_SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+
+          const releaseId = (process.env.INPUT_RELEASE_ID || '').trim();
+          if (!/^rel_[a-z0-9]{16,48}$/.test(releaseId)) {
+            throw new Error('Invalid release_id: must match rel_[a-z0-9]{16,48}');
+          }
+          const target = (process.env.INPUT_TARGET || '').trim();
+          if (!['windows-x86_64', 'darwin-aarch64'].includes(target)) {
+            throw new Error('Invalid target: must be windows-x86_64 or darwin-aarch64');
+          }
+          const version = (process.env.INPUT_VERSION || '').trim();
+          if (!/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(version)) {
+            throw new Error('Invalid version: must be strict X.Y.Z semver');
+          }
+          const sha256 = (process.env.INPUT_SHA256 || '').trim();
+          if (!/^[0-9a-f]{64}$/.test(sha256)) {
+            throw new Error('Invalid sha256: must be 64 lowercase hex characters');
+          }
+          const artifactFilename = (process.env.INPUT_ARTIFACT_FILENAME || '').trim();
+          const expectedFilename = target === 'windows-x86_64'
+            ? `AgenTeam_${version}_x64-setup.exe`
+            : `AgenTeam_${version}_aarch64.app.tar.gz`;
+          if (artifactFilename !== expectedFilename) {
+            throw new Error(`artifact_filename must be exactly ${expectedFilename} for ${target} ${version}`);
+          }
+          const sourceSha = (process.env.INPUT_SOURCE_SHA || '').trim();
+          if (!/^[0-9a-f]{40}$/.test(sourceSha)) {
+            throw new Error('Invalid source_sha: must be a full 40-char lowercase commit SHA');
+          }
+          const manifestFilename = target === 'windows-x86_64' ? 'latest.json' : 'latest-macos.json';
+          const outputs = {
+            release_id: releaseId,
+            target,
+            version,
+            sha256,
+            artifact_filename: artifactFilename,
+            manifest_filename: manifestFilename,
+            source_sha: sourceSha,
+          };
+          const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`);
+          appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
+          NODE
+      - name: Promote private candidate to public R2, verify readback, and callback Hub
+        id: promote
+        shell: bash
+        env:
+          RELEASE_ID: ${{ steps.validate.outputs.release_id }}
+          TARGET: ${{ steps.validate.outputs.target }}
+          VERSION: ${{ steps.validate.outputs.version }}
+          SHA256: ${{ steps.validate.outputs.sha256 }}
+          ARTIFACT_FILENAME: ${{ steps.validate.outputs.artifact_filename }}
+          MANIFEST_FILENAME: ${{ steps.validate.outputs.manifest_filename }}
+          SOURCE_SHA: ${{ steps.validate.outputs.source_sha }}
+          HUB_API_BASE_URL: ${{ vars.HUB_API_BASE_URL || secrets.HUB_API_BASE_URL || 'https://api.agenteamhub.com' }}
+          DESKTOP_RELEASE_ADMIN_TOKEN: ${{ secrets.DESKTOP_RELEASE_ADMIN_TOKEN }}
+          BETA_R2_ACCOUNT_ID: ${{ secrets.BETA_R2_ACCOUNT_ID }}
+          BETA_R2_BUCKET: ${{ secrets.BETA_R2_BUCKET || vars.BETA_R2_BUCKET || 'agenteam-releases-private' }}
+          BETA_R2_ACCESS_KEY_ID: ${{ secrets.BETA_R2_ACCESS_KEY_ID }}
+          BETA_R2_SECRET_ACCESS_KEY: ${{ secrets.BETA_R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PROMOTED_BY: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_ID"
+          test -n "$TARGET"
+          test -n "$VERSION"
+          test -n "$SHA256"
+          test -n "$ARTIFACT_FILENAME"
+          test -n "$MANIFEST_FILENAME"
+          test -n "$SOURCE_SHA"
+          test -n "$HUB_API_BASE_URL"
+          test -n "$DESKTOP_RELEASE_ADMIN_TOKEN"
+          case "$DESKTOP_RELEASE_ADMIN_TOKEN" in pt_*) echo "DESKTOP_RELEASE_ADMIN_TOKEN must not be a pt_ token" >&2; exit 1;; esac
+          test -n "$BETA_R2_ACCOUNT_ID"
+          test -n "$BETA_R2_BUCKET"
+          test -n "$BETA_R2_ACCESS_KEY_ID"
+          test -n "$BETA_R2_SECRET_ACCESS_KEY"
+          test -n "$R2_ACCOUNT_ID"
+          test -n "$R2_BUCKET"
+          test -n "$R2_ACCESS_KEY_ID"
+          test -n "$R2_SECRET_ACCESS_KEY"
+          node scripts/promote-release.mjs \
+            --release-id "$RELEASE_ID" \
+            --target "$TARGET" \
+            --version "$VERSION" \
+            --sha256 "$SHA256" \
+            --hub-url "${HUB_API_BASE_URL%/}" \
+            --promoted-by "$PROMOTED_BY" > promote-summary.json
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs';
+
+          const summary = JSON.parse(readFileSync('promote-summary.json', 'utf8'));
+          const expected = {
+            releaseId: process.env.RELEASE_ID,
+            target: process.env.TARGET,
+            version: process.env.VERSION,
+            sha256: process.env.SHA256,
+            artifactFilename: process.env.ARTIFACT_FILENAME,
+            manifestFilename: process.env.MANIFEST_FILENAME,
+          };
+          if (
+            summary.dryRun !== false
+            || summary.releaseId !== expected.releaseId
+            || summary.release_id !== expected.releaseId
+            || summary.target !== expected.target
+            || summary.version !== expected.version
+            || summary.verifiedVersion !== expected.version
+            || summary.sha256 !== expected.sha256
+          ) {
+            throw new Error('Promote summary does not match validated release identity');
+          }
+          if (summary.publicReadback?.signatureVerified !== true || summary.hubPromote?.status !== 'PROMOTED') {
+            throw new Error('Promote summary did not confirm public signature readback and Hub PROMOTED callback');
+          }
+          const artifactUrl = String(summary.artifactUrl || '');
+          const manifestUrl = String(summary.manifestUrl || '');
+          const expectedArtifactSuffix = `/v${expected.version}/${expected.artifactFilename}`;
+          const expectedManifestSuffix = `/${expected.manifestFilename}`;
+          if (!/^https?:\/\/[^\s]+$/.test(artifactUrl) || !artifactUrl.endsWith(expectedArtifactSuffix)) {
+            throw new Error('Promote summary returned an unexpected public artifact URL');
+          }
+          if (!/^https?:\/\/[^\s]+$/.test(manifestUrl) || !manifestUrl.endsWith(expectedManifestSuffix)) {
+            throw new Error('Promote summary returned an unexpected public manifest URL');
+          }
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+          const outputs = {
+            artifact_url: artifactUrl,
+            manifest_url: manifestUrl,
+          };
+          const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`);
+          appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### Candidate promoted',
+            '',
+            `- Release ID: \`${sanitize(summary.releaseId)}\``,
+            `- Target: \`${sanitize(summary.target)}\``,
+            `- Version: \`${sanitize(summary.version)}\``,
+            `- SHA-256: \`${sanitize(summary.sha256)}\``,
+            `- Artifact URL: \`${sanitize(artifactUrl)}\``,
+            `- Manifest URL: \`${sanitize(manifestUrl)}\``,
+            `- Public signature readback: \`verified\``,
+            `- Hub status: \`${sanitize(summary.hubPromote.status)}\``,
+            `- Promoted by: \`${sanitize(summary.hubPromote.promoted_by ?? process.env.PROMOTED_BY)}\``,
+            '',
+          ].join('\n'));
+          NODE
+
+  create_github_release:
+    needs: promote
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && inputs.create_github_release == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Fetch public metadata and build metadata-only release assets
+        shell: bash
+        env:
+          RELEASE_ID: ${{ needs.promote.outputs.release_id }}
+          TARGET: ${{ needs.promote.outputs.target }}
+          VERSION: ${{ needs.promote.outputs.version }}
+          SHA256: ${{ needs.promote.outputs.sha256 }}
+          ARTIFACT_FILENAME: ${{ needs.promote.outputs.artifact_filename }}
+          MANIFEST_FILENAME: ${{ needs.promote.outputs.manifest_filename }}
+          SOURCE_SHA: ${{ needs.promote.outputs.source_sha }}
+          ARTIFACT_URL: ${{ needs.promote.outputs.artifact_url }}
+          MANIFEST_URL: ${{ needs.promote.outputs.manifest_url }}
+          PROMOTED_BY: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { mkdirSync, writeFileSync } from 'node:fs';
+
+          const releaseId = (process.env.RELEASE_ID || '').trim();
+          const target = (process.env.TARGET || '').trim();
+          const version = (process.env.VERSION || '').trim();
+          const sha256 = (process.env.SHA256 || '').trim();
+          const artifactFilename = (process.env.ARTIFACT_FILENAME || '').trim();
+          const manifestFilename = (process.env.MANIFEST_FILENAME || '').trim();
+          const sourceSha = (process.env.SOURCE_SHA || '').trim();
+          const artifactUrl = (process.env.ARTIFACT_URL || '').trim();
+          const manifestUrl = (process.env.MANIFEST_URL || '').trim();
+          if (!/^rel_[a-z0-9]{16,48}$/.test(releaseId)) throw new Error('Invalid release_id');
+          if (!['windows-x86_64', 'darwin-aarch64'].includes(target)) throw new Error('Invalid target');
+          if (!/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(version)) throw new Error('Invalid version');
+          if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('Invalid sha256');
+          const expectedArtifactFilename = target === 'windows-x86_64'
+            ? `AgenTeam_${version}_x64-setup.exe`
+            : `AgenTeam_${version}_aarch64.app.tar.gz`;
+          const expectedManifestFilename = target === 'windows-x86_64' ? 'latest.json' : 'latest-macos.json';
+          if (artifactFilename !== expectedArtifactFilename || manifestFilename !== expectedManifestFilename) {
+            throw new Error('Unexpected promoted artifact or manifest filename');
+          }
+          if (!/^[0-9a-f]{40}$/.test(sourceSha)) throw new Error('Invalid source_sha');
+          if (!artifactUrl.endsWith(`/v${version}/${artifactFilename}`)) throw new Error('Artifact URL does not match version/filename');
+          if (!manifestUrl.endsWith(`/${manifestFilename}`)) throw new Error('Manifest URL does not match target manifest filename');
+
+          const manifestResponse = await fetch(manifestUrl, { headers: { 'cache-control': 'no-store' } });
+          if (manifestResponse.status !== 200) throw new Error(`Public manifest fetch failed with HTTP ${manifestResponse.status}`);
+          const manifestBuffer = Buffer.from(await manifestResponse.arrayBuffer());
+          let manifest;
+          try { manifest = JSON.parse(manifestBuffer.toString('utf8')); } catch { throw new Error('Public manifest is not valid JSON'); }
+          if (manifest?.version !== version) throw new Error('Public manifest version does not match promoted version');
+          const platformEntry = manifest?.platforms?.[target];
+          if (!platformEntry || platformEntry.url !== artifactUrl) {
+            throw new Error('Public manifest platform URL does not match promoted artifact URL');
+          }
+
+          const sigResponse = await fetch(`${artifactUrl}.sig`, { headers: { 'cache-control': 'no-store' } });
+          if (sigResponse.status !== 200) throw new Error(`Public signature fetch failed with HTTP ${sigResponse.status}`);
+          const sigBuffer = Buffer.from(await sigResponse.arrayBuffer());
+          const signature = sigBuffer.toString('utf8').trim();
+          if (!signature || platformEntry.signature !== signature) {
+            throw new Error('Public .sig does not match the signature published in latest manifest');
+          }
+
+          mkdirSync('release-meta', { recursive: true });
+          writeFileSync(`release-meta/${manifestFilename}`, manifestBuffer);
+          writeFileSync(`release-meta/${artifactFilename}.sig`, sigBuffer);
+          writeFileSync('release-meta/SHA256SUMS', `${sha256}  ${artifactFilename}\n`, 'utf8');
+          writeFileSync('release-meta/notes.md', [
+            `AgenTeam v${version}`,
+            '',
+            `- Release ID: ${releaseId}`,
+            `- Target: ${target}`,
+            `- Version: ${version}`,
+            `- Source SHA: ${sourceSha}`,
+            `- SHA-256: ${sha256}`,
+            `- Artifact: ${artifactFilename}`,
+            `- Artifact URL: ${artifactUrl}`,
+            `- Promoted by: ${(process.env.PROMOTED_BY || '').trim() || 'release workflow'}`,
+            '',
+            'This GitHub Release carries metadata only (latest manifest, updater signature, SHA256SUMS); the installer itself is served from the official download bucket.',
+            '',
+          ].join('\n'), 'utf8');
+          NODE
+      - name: Create protected v<version> tag on source_sha and metadata-only GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_ID: ${{ needs.promote.outputs.release_id }}
+          TARGET: ${{ needs.promote.outputs.target }}
+          VERSION: ${{ needs.promote.outputs.version }}
+          SHA256: ${{ needs.promote.outputs.sha256 }}
+          SOURCE_SHA: ${{ needs.promote.outputs.source_sha }}
+          ARTIFACT_FILENAME: ${{ needs.promote.outputs.artifact_filename }}
+          MANIFEST_FILENAME: ${{ needs.promote.outputs.manifest_filename }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "Invalid release tag" >&2; exit 1 ;;
+          esac
+          # Never overwrite an existing tag or release.
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists; refusing to overwrite" >&2
+            exit 1
+          fi
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "GitHub Release ${TAG} already exists; refusing to overwrite" >&2
+            exit 1
+          fi
+          # Verify source_sha is available and lies on protected main history.
+          compare_status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${SOURCE_SHA}...main" --jq '.status + " " + (.behind_by | tostring)')"
+          case "$compare_status" in
+            "identical 0"|"ahead 0") ;;
+            *)
+              echo "source_sha ${SOURCE_SHA} is not on protected main history (compare: ${compare_status})" >&2
+              exit 1
+              ;;
+          esac
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f "ref=refs/tags/${TAG}" \
+            -f "sha=${SOURCE_SHA}" >/dev/null
+          gh release create "${TAG}" \
+            "release-meta/${MANIFEST_FILENAME}" \
+            "release-meta/${ARTIFACT_FILENAME}.sig" \
+            "release-meta/SHA256SUMS" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag \
+            --title "AgenTeam ${TAG}" \
+            --notes-file release-meta/notes.md
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+
+          const sanitize = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### Metadata-only GitHub Release created',
+            '',
+            `- Tag: \`v${sanitize(process.env.VERSION)}\``,
+            `- Source SHA: \`${sanitize(process.env.SOURCE_SHA)}\``,
+            `- Release ID: \`${sanitize(process.env.RELEASE_ID)}\``,
+            `- Target: \`${sanitize(process.env.TARGET)}\``,
+            `- SHA-256: \`${sanitize(process.env.SHA256)}\``,
+            '- Assets: `latest*.json`, `.sig`, `SHA256SUMS` (metadata only; no installer bytes)',
+            '',
+          ].join('\n'));
+          NODE
