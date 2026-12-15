@@ -3,8 +3,11 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { resolveAgenteamDataDir } from '../utils/data-root';
@@ -622,8 +625,24 @@ export function upsertEmployee(
   options?: EmployeeStoreOptions,
 ): EmployeeRecord {
   const employees = readEmployeesStrict(options);
+  // Concurrency fallback (aligned with Rust `create_employee_in_dir`): if Rust
+  // migration raced ahead during `employee hire --prompt` and auto-promoted the
+  // freshly started session into a bare ghost record (`id === activeSessionId`,
+  // same team), upgrade/replace that ghost record in place instead of colliding
+  // with ourselves, while still rejecting duplicates against any other real
+  // employee in the same team.
+  const autoPromotedIdx = employees.findIndex(
+    (item) =>
+      item.id !== record.id
+      && item.teamAgentId === record.teamAgentId
+      && item.id === record.activeSessionId
+      && item.activeSessionId === record.activeSessionId,
+  );
+  const peersForDupCheck = autoPromotedIdx >= 0
+    ? employees.filter((_, index) => index !== autoPromotedIdx)
+    : employees;
   const duplicate = findDuplicateEmployeeInTeam(
-    employees,
+    peersForDupCheck,
     record.teamAgentId,
     record.name,
     record.id,
@@ -632,11 +651,15 @@ export function upsertEmployee(
     throw new DuplicateEmployeeNameError(record.name);
   }
   const idx = employees.findIndex((item) => item.id === record.id);
-  const next = [...employees];
+  let next: EmployeeRecord[];
   if (idx >= 0) {
-    next[idx] = record;
+    next = employees
+      .map((item, index) => (index === idx ? record : item))
+      .filter((_, index) => index !== autoPromotedIdx);
+  } else if (autoPromotedIdx >= 0) {
+    next = employees.map((item, index) => (index === autoPromotedIdx ? record : item));
   } else {
-    next.push(record);
+    next = [...employees, record];
   }
   writeEmployees(next, options);
   return record;
@@ -830,4 +853,36 @@ export function writeEmployeeIdentityFile(
   writeFileSync(tmpPath, content, 'utf8');
   renameSync(tmpPath, targetPath);
   return targetPath;
+}
+
+/**
+ * Best-effort cleanup of an employee's isolated `<workspace>/employees/<employeeId>/IDENTITY.md`
+ * written during a failed `employee hire` attempt, removing the per-employee directory if empty.
+ */
+export function removeEmployeeIdentityFile(
+  workspacePath: string,
+  employeeId: string,
+): boolean {
+  if (!workspacePath || !isSafeEmployeeIdentifier(employeeId)) {
+    return false;
+  }
+  try {
+    assertNotSymlinkChain(workspacePath, ['employees', employeeId, 'IDENTITY.md']);
+    const dir = join(workspacePath, 'employees', employeeId);
+    const targetPath = join(dir, 'IDENTITY.md');
+    let removed = false;
+    if (existsSync(targetPath) && !lstatSync(targetPath).isSymbolicLink()) {
+      unlinkSync(targetPath);
+      removed = true;
+    }
+    if (existsSync(dir) && !lstatSync(dir).isSymbolicLink()) {
+      const remaining = readdirSync(dir);
+      if (remaining.length === 0) {
+        rmdirSync(dir);
+      }
+    }
+    return removed;
+  } catch {
+    return false;
+  }
 }

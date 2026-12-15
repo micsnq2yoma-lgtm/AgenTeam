@@ -1149,4 +1149,328 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     expect(explicitEmp.permissionMode).toBe('plan');
     expect(savedMetas.find((m) => m.id === explicitEmp.activeSessionId)?.permissionMode).toBe('plan');
   });
+
+  it('reproduces and prevents self-collision when Rust migration promotes the newly started session during employee hire --prompt --persona', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-self-collide-home-'));
+    const workspacePath = await mkdtemp(join(tmpdir(), 'agenteam-emp-self-collide-ws-'));
+    tempDirs.push(homeDir, workspacePath);
+    const registry = makeRegistry(workspacePath, { runtime: 'antigravity', model: 'gemini-4-neon' });
+    const startedSessionId = 'sess-agy-hire-race-001';
+
+    const startSession = vi.fn(async (_caller, req) => {
+      // Simulate Rust `ensure_migrated_in_dir` racing during the multi-second CLI startup
+      // window and auto-promoting the freshly written session into a bare ghost record
+      // (`id == activeSessionId == startedSessionId`, same name, no roleTitle/defaultTarget/permissionMode).
+      upsertEmployee(
+        {
+          id: startedSessionId,
+          teamAgentId: 'team-alpha',
+          name: String(req.title ?? '验收助理'),
+          activeSessionId: startedSessionId,
+          archivedSessionIds: [],
+          createdAt: '2026-12-15T14:00:00.000Z',
+          updatedAt: '2026-12-15T14:00:00.000Z',
+        },
+        { homeDir },
+      );
+      return {
+        status: 202,
+        response: {
+          accepted: true,
+          asynchronous: true,
+          replyBack: false,
+          sessionId: startedSessionId,
+          messageId: 'msg-race-001',
+        },
+      };
+    });
+
+    const hired = await handleEmployeeHire(
+      {
+        teamId: 'team-alpha',
+        name: '验收助理',
+        roleTitle: '验收统筹与台账记录助理',
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'medium',
+        permissionMode: 'dangerously-skip-permissions',
+        persona: '# 验收助理\n负责四锁验收与台账维护。',
+        prompt: '请初始化验收台账。',
+      },
+      {
+        callerSessionId: 'leader-sess',
+        sourceKind: 'external-cli',
+        homeDir,
+        resolveRegistry: vi.fn(async () => registry),
+        startSession: startSession as unknown as Parameters<typeof handleEmployeeHire>[1]['startSession'],
+      },
+    );
+
+    expect(hired.success).toBe(true);
+    const emp = hired.employee as {
+      id: string;
+      name: string;
+      roleTitle?: string;
+      permissionMode?: string;
+      activeSessionId: string;
+      defaultTarget?: { executor?: string; modelId?: string; reasoningEffort?: string };
+    };
+    expect(emp.id).toMatch(/^emp-/);
+    expect(emp.activeSessionId).toBe(startedSessionId);
+    expect(emp.roleTitle).toBe('验收统筹与台账记录助理');
+    expect(emp.permissionMode).toBe('dangerously-skip-permissions');
+    expect(emp.defaultTarget?.executor).toBe('agy-acp');
+    expect(emp.defaultTarget?.modelId).toBe('gemini-4-neon');
+    expect(emp.defaultTarget?.reasoningEffort).toBe('medium');
+
+    // Only one employee exists in the team (bare ghost record upgraded/replaced in place).
+    const listed = readEmployees({ homeDir }).filter((item) => item.teamAgentId === 'team-alpha');
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.id).toBe(emp.id);
+    expect(listed[0]?.activeSessionId).toBe(startedSessionId);
+    expect((listed[0]?.defaultTarget as Record<string, unknown> | undefined)?.runtime).toBe('antigravity');
+    expect((listed[0]?.defaultTarget as Record<string, unknown> | undefined)?.model).toBe('gemini-4-neon');
+
+    // `employee show` reads back matching persona under the real employeeId.
+    const shown = await handleEmployeeShow(
+      { employeeId: emp.id },
+      { homeDir, resolveRegistry: vi.fn(async () => registry) },
+    );
+    expect(shown.success).toBe(true);
+    expect((shown.data as { persona?: { present?: boolean } })?.persona?.present).toBe(true);
+  });
+
+  it('covers all 4 runtimes x (with/without prompt x with/without persona) with consistent employee show readback', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-4rt-home-'));
+    const workspacePath = await mkdtemp(join(tmpdir(), 'agenteam-emp-4rt-ws-'));
+    tempDirs.push(homeDir, workspacePath);
+    const registry = makeRegistry(workspacePath, { runtime: 'builtin', providerId: 'deepseek', model: 'deepseek-flash' });
+
+    const matrix = [
+      { runtime: 'builtin', providerId: 'deepseek', model: 'deepseek-flash', permissionMode: 'fullAgency' },
+      { runtime: 'claude-code', model: 'claude-sonnet-4-5', permissionMode: 'bypassPermissions' },
+      { runtime: 'codex', model: 'gpt-5.4', permissionMode: 'no-restrictions' },
+      { runtime: 'antigravity', model: 'gemini-4-neon', permissionMode: 'dangerously-skip-permissions' },
+    ] as const;
+
+    let seq = 0;
+    for (const rt of matrix) {
+      for (const withPrompt of [false, true]) {
+        for (const withPersona of [false, true]) {
+          seq += 1;
+          const empName = `${rt}-p${withPrompt ? 1 : 0}-id${withPersona ? 1 : 0}-${seq}`;
+          const roleTitle = `Role-${rt}-${seq}`;
+          const sessionId = `sess-${rt}-${seq}`;
+          const savedMetas: Array<Record<string, unknown>> = [];
+
+          const startSession = vi.fn(async (_caller, req) => {
+            // Even if Rust migration promotes this session mid-flight, hire must succeed cleanly.
+            upsertEmployee(
+              {
+                id: sessionId,
+                teamAgentId: 'team-alpha',
+                name: String(req.title ?? empName),
+                activeSessionId: sessionId,
+                archivedSessionIds: [],
+                createdAt: '2026-12-15T14:00:00.000Z',
+                updatedAt: '2026-12-15T14:00:00.000Z',
+              },
+              { homeDir },
+            );
+            return {
+              status: 202,
+              response: {
+                accepted: true,
+                asynchronous: true,
+                replyBack: false,
+                sessionId,
+                messageId: `msg-${seq}`,
+              },
+            };
+          });
+
+          const res = await handleEmployeeHire(
+            {
+              teamId: 'team-alpha',
+              name: empName,
+              roleTitle,
+              runtime: rt.runtime,
+              ...('providerId' in rt ? { providerId: rt.providerId } : {}),
+              model: rt.model,
+              reasoningEffort: 'medium',
+              permissionMode: rt.permissionMode,
+              ...(withPersona ? { persona: `# ${empName}\nPersona body ${seq}` } : {}),
+              ...(withPrompt ? { prompt: `Start prompt ${seq}` } : {}),
+            },
+            {
+              callerSessionId: 'leader-sess',
+              sourceKind: 'external-cli',
+              homeDir,
+              resolveRegistry: vi.fn(async () => registry),
+              startSession: startSession as unknown as Parameters<typeof handleEmployeeHire>[1]['startSession'],
+              saveMetadata: vi.fn((meta: unknown) => {
+                savedMetas.push(meta as Record<string, unknown>);
+              }) as unknown as Parameters<typeof handleEmployeeHire>[1]['saveMetadata'],
+            },
+          );
+
+          expect(res.success).toBe(true);
+          const emp = res.employee as {
+            id: string;
+            name: string;
+            roleTitle?: string;
+            permissionMode?: string;
+            activeSessionId: string;
+            defaultTarget?: { executor?: string; modelId?: string; reasoningEffort?: string };
+          };
+          expect(emp.name).toBe(empName);
+          expect(emp.roleTitle).toBe(roleTitle);
+          expect(emp.permissionMode).toBe(rt.permissionMode);
+          expect(emp.defaultTarget?.modelId).toBe(rt.model);
+          expect(emp.defaultTarget?.reasoningEffort).toBe('medium');
+
+          const persisted = getEmployeeById(emp.id, { homeDir });
+          expect(persisted?.roleTitle).toBe(roleTitle);
+          expect(persisted?.permissionMode).toBe(rt.permissionMode);
+          expect((persisted?.defaultTarget as Record<string, unknown> | undefined)?.runtime).toBe(rt.runtime);
+          expect((persisted?.defaultTarget as Record<string, unknown> | undefined)?.model).toBe(rt.model);
+
+          if (!withPrompt) {
+            expect(savedMetas).toHaveLength(1);
+            expect(savedMetas[0]?.employeeId).toBe(emp.id);
+            expect(savedMetas[0]?.title).toBe(empName);
+          } else {
+            expect(emp.activeSessionId).toBe(sessionId);
+          }
+
+          const shown = await handleEmployeeShow(
+            { employeeId: emp.id },
+            { homeDir, resolveRegistry: vi.fn(async () => registry) },
+          );
+          expect(shown.success).toBe(true);
+          expect((shown.data as { persona?: { present?: boolean } })?.persona?.present).toBe(withPersona);
+        }
+      }
+    }
+
+    expect(readEmployees({ homeDir }).filter((e) => e.teamAgentId === 'team-alpha')).toHaveLength(16);
+  });
+
+  it('rejects real same-team duplicate names without harming existing employees and rolls back orphan IDENTITY.md on all failure paths', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-rollback-home-'));
+    const workspacePath = await mkdtemp(join(tmpdir(), 'agenteam-emp-rollback-ws-'));
+    tempDirs.push(homeDir, workspacePath);
+    const registry = makeRegistry(workspacePath, { runtime: 'antigravity', model: 'gemini-4-neon' });
+
+    // 1. Seed a real existing employee named "验收助理" on another session.
+    upsertEmployee(
+      {
+        id: 'emp-real-01',
+        teamAgentId: 'team-alpha',
+        name: '验收助理',
+        roleTitle: '原验收助理',
+        activeSessionId: 'sess-real-01',
+        archivedSessionIds: [],
+        createdAt: '2026-12-15T10:00:00.000Z',
+        updatedAt: '2026-12-15T10:00:00.000Z',
+      },
+      { homeDir },
+    );
+
+    // 2. Concurrent race where another real employee with the same name lands before upsertEmployee:
+    //    must still return EMPLOYEE_NAME_DUPLICATE, preserve original employee, and clean up IDENTITY.md.
+    const dupRaceRes = await handleEmployeeHire(
+      {
+        teamId: 'team-alpha',
+        employeeId: 'emp-dup-race',
+        name: '新同事',
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        persona: '# 不应残留的孤儿人设',
+        prompt: 'hello',
+      },
+      {
+        callerSessionId: 'leader-sess',
+        sourceKind: 'external-cli',
+        homeDir,
+        resolveRegistry: vi.fn(async () => registry),
+        startSession: vi.fn(async () => {
+          // Another real employee with the same name and a DIFFERENT session landed concurrently.
+          upsertEmployee(
+            {
+              id: 'emp-other-real',
+              teamAgentId: 'team-alpha',
+              name: '新同事',
+              activeSessionId: 'sess-other-real',
+              archivedSessionIds: [],
+              createdAt: '2026-12-15T14:01:00.000Z',
+              updatedAt: '2026-12-15T14:01:00.000Z',
+            },
+            { homeDir },
+          );
+          return {
+            status: 202,
+            response: { accepted: true, sessionId: 'sess-dup-candidate', messageId: 'm1', replyBack: false },
+          };
+        }) as unknown as Parameters<typeof handleEmployeeHire>[1]['startSession'],
+      },
+    );
+    expect(dupRaceRes.success).toBe(false);
+    expect(dupRaceRes.code).toBe('EMPLOYEE_NAME_DUPLICATE');
+    expect(existsSync(resolveEmployeeIdentityPath(workspacePath, 'emp-dup-race')!)).toBe(false);
+    expect(getEmployeeById('emp-other-real', { homeDir })?.activeSessionId).toBe('sess-other-real');
+
+    // 3. startSession returns HTTP 500 -> orphan IDENTITY.md must be rolled back.
+    const startFailRes = await handleEmployeeHire(
+      {
+        teamId: 'team-alpha',
+        employeeId: 'emp-start-fail',
+        name: '启动失败测试',
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        persona: '# 启动失败后应被清理',
+        prompt: 'hello',
+      },
+      {
+        callerSessionId: 'leader-sess',
+        sourceKind: 'external-cli',
+        homeDir,
+        resolveRegistry: vi.fn(async () => registry),
+        startSession: vi.fn(async () => ({
+          status: 500,
+          response: { accepted: false, error: { code: 'runtime_boot_failed', message: 'boom' } },
+        })) as unknown as Parameters<typeof handleEmployeeHire>[1]['startSession'],
+      },
+    );
+    expect(startFailRes.success).toBe(false);
+    expect(startFailRes.code).toBe('runtime_boot_failed');
+    expect(existsSync(resolveEmployeeIdentityPath(workspacePath, 'emp-start-fail')!)).toBe(false);
+    expect(getEmployeeById('emp-start-fail', { homeDir })).toBeUndefined();
+
+    // 4. saveMetadata throws in no-prompt path -> both employees.json and IDENTITY.md must be rolled back.
+    await expect(
+      handleEmployeeHire(
+        {
+          teamId: 'team-alpha',
+          employeeId: 'emp-save-fail',
+          name: '落盘失败测试',
+          runtime: 'antigravity',
+          model: 'gemini-4-neon',
+          persona: '# 落盘失败后应被清理',
+        },
+        {
+          callerSessionId: 'leader-sess',
+          sourceKind: 'external-cli',
+          homeDir,
+          resolveRegistry: vi.fn(async () => registry),
+          saveMetadata: vi.fn(() => {
+            throw new Error('disk full');
+          }) as unknown as Parameters<typeof handleEmployeeHire>[1]['saveMetadata'],
+        },
+      ),
+    ).rejects.toThrow('disk full');
+    expect(existsSync(resolveEmployeeIdentityPath(workspacePath, 'emp-save-fail')!)).toBe(false);
+    expect(getEmployeeById('emp-save-fail', { homeDir })).toBeUndefined();
+    expect(getEmployeeById('emp-real-01', { homeDir })?.roleTitle).toBe('原验收助理');
+  });
 });

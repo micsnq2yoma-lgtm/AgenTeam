@@ -26,6 +26,7 @@ const STORE_VERSION: u32 = 1;
 const EMPLOYEES_FILENAME: &str = "employees.json";
 const DEFAULT_EMPLOYEE_NAME: &str = "未命名智能体";
 const FRESH_SETUP_SESSION_GRACE_SECS: i64 = 5;
+const FRESH_EXPLICIT_EMPLOYEE_BINDING_GRACE_SECS: i64 = 60;
 
 fn is_fresh_setup_session(session: &Value, now: DateTime<Utc>) -> bool {
     let is_agent_setup = session
@@ -48,6 +49,28 @@ fn is_fresh_setup_session(session: &Value, now: DateTime<Utc>) -> bool {
         .signed_duration_since(created_at.with_timezone(&Utc))
         .num_seconds();
     age_secs < FRESH_SETUP_SESSION_GRACE_SECS
+}
+
+fn is_fresh_explicit_employee_session(
+    session: &Value,
+    session_id: &str,
+    bound_emp_id: &str,
+    now: DateTime<Utc>,
+) -> bool {
+    if bound_emp_id == session_id {
+        return false;
+    }
+    let Some(created_at) = session
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw.trim()).ok())
+    else {
+        return false;
+    };
+    let age_secs = now
+        .signed_duration_since(created_at.with_timezone(&Utc))
+        .num_seconds();
+    age_secs < FRESH_EXPLICIT_EMPLOYEE_BINDING_GRACE_SECS
 }
 
 /// Normalize an employee display name for per-team uniqueness comparison:
@@ -1102,15 +1125,19 @@ fn ensure_migrated_in_dir_excluding(
                 continue;
             }
 
-            // Never split a session that already belongs to an existing employee
-            // (e.g. created concurrently by `employee reset` or `employee hire`).
+            // Never split a session that already belongs to an existing (or tombstoned)
+            // employee, nor race ahead of an in-flight `employee hire --prompt` /
+            // `employee reset` whose explicit `emp-*` record has not yet landed in
+            // `employees.json` while the external runtime is still booting.
             if let Some(bound_emp_id) = session
                 .get("employeeId")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                if known_employee_ids.contains(bound_emp_id) {
+                if known_employee_ids.contains(bound_emp_id)
+                    || is_fresh_explicit_employee_session(session, session_id, bound_emp_id, now_utc)
+                {
                     continue;
                 }
             }
@@ -3370,5 +3397,75 @@ mod tests {
         let listed = list_employees_in_dir(dir.path(), Some("agent-grace")).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].active_session_id, "sess-legacy");
+    }
+
+    #[test]
+    fn ensure_migrated_skips_fresh_explicit_employee_hire_session_and_respects_deleted_tombstone_while_recovering_stale_orphans() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "proj-hire-race",
+                    "agentId": "agent-hire-race",
+                    "name": "入职防抢跑团队",
+                    "path": "/work/hire-race-team"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        // Pre-record a deleted tombstone for `emp-deleted-01` so even a stale session
+        // carrying that bound employeeId can never be resurrected.
+        fs::write(
+            dir.path().join(EMPLOYEES_FILENAME),
+            serde_json::to_string_pretty(&json!({
+                "version": 1,
+                "employees": [],
+                "deletedEmployeeIds": ["emp-deleted-01"]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let fresh_ts = now_rfc3339();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-inflight-hire",
+                    "agentDir": "/work/hire-race-team",
+                    "title": "验收助理",
+                    "employeeId": "emp-inflight-01",
+                    "createdAt": fresh_ts,
+                    "lastActiveAt": fresh_ts
+                },
+                {
+                    "id": "sess-deleted-emp",
+                    "agentDir": "/work/hire-race-team",
+                    "title": "已删员工",
+                    "employeeId": "emp-deleted-01",
+                    "createdAt": "2026-11-01T10:00:00Z",
+                    "lastActiveAt": "2026-11-01T10:00:00Z"
+                },
+                {
+                    "id": "sess-stale-orphan",
+                    "agentDir": "/work/hire-race-team",
+                    "title": "历史孤儿智能体",
+                    "employeeId": "emp-crashed-legacy",
+                    "createdAt": "2026-11-01T10:00:00Z",
+                    "lastActiveAt": "2026-11-01T10:00:00Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 1);
+        let listed = list_employees_in_dir(dir.path(), Some("agent-hire-race")).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].active_session_id, "sess-stale-orphan");
+        assert_eq!(listed[0].name, "历史孤儿智能体");
     }
 }

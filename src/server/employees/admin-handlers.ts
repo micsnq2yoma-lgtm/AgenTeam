@@ -46,6 +46,7 @@ import {
   listEmployees,
   removeEmployee,
   removeEmployeeById,
+  removeEmployeeIdentityFile,
   renameEmployee,
   resetEmployeeActiveSession,
   resolveAgenTeamHomeDir,
@@ -665,33 +666,46 @@ export async function handleEmployeeHire(
     updatedAt: nowIso,
   });
 
+  const cleanupWrittenPersona = () => {
+    if (personaPath) {
+      removeEmployeeIdentityFile(identity.workspacePath, employeeId);
+    }
+  };
+
   let activeSessionId: string;
   let employee: EmployeeRecord;
   let startReceipt: Record<string, unknown> | undefined;
 
   if (promptText) {
     const startFn = deps.startSession ?? handleAdminSessionStart;
-    const started = await startFn(
-      deps.callerSessionId,
-      {
-        agentId: teamId,
-        prompt: promptText,
-        replyBack: deps.sourceKind === 'external-cli' ? false : payload.replyBack !== false,
-        title: name,
-        runtime: effectiveRuntime,
-        ...(resolvedOverrides.resolved.providerId ? { providerId: resolvedOverrides.resolved.providerId } : {}),
-        ...(resolvedOverrides.resolved.model ? { model: resolvedOverrides.resolved.model } : {}),
-        ...(resolvedOverrides.resolved.reasoningEffort
-          ? { reasoningEffort: resolvedOverrides.resolved.reasoningEffort }
-          : {}),
-        ...(resolvedOverrides.resolved.permissionMode
-          ? { permissionMode: resolvedOverrides.resolved.permissionMode }
-          : {}),
-        employeeId,
-      },
-      deps.sourceKind,
-    );
+    let started: Awaited<ReturnType<typeof handleAdminSessionStart>>;
+    try {
+      started = await startFn(
+        deps.callerSessionId,
+        {
+          agentId: teamId,
+          prompt: promptText,
+          replyBack: deps.sourceKind === 'external-cli' ? false : payload.replyBack !== false,
+          title: name,
+          runtime: effectiveRuntime,
+          ...(resolvedOverrides.resolved.providerId ? { providerId: resolvedOverrides.resolved.providerId } : {}),
+          ...(resolvedOverrides.resolved.model ? { model: resolvedOverrides.resolved.model } : {}),
+          ...(resolvedOverrides.resolved.reasoningEffort
+            ? { reasoningEffort: resolvedOverrides.resolved.reasoningEffort }
+            : {}),
+          ...(resolvedOverrides.resolved.permissionMode
+            ? { permissionMode: resolvedOverrides.resolved.permissionMode }
+            : {}),
+          employeeId,
+        },
+        deps.sourceKind,
+      );
+    } catch (error) {
+      cleanupWrittenPersona();
+      throw error;
+    }
     if (started.status < 200 || started.status >= 300 || !started.response.sessionId) {
+      cleanupWrittenPersona();
       return {
         success: false,
         code: started.response.error?.code ?? 'employee_start_failed',
@@ -705,6 +719,7 @@ export async function handleEmployeeHire(
     try {
       upsertEmployee(employee, { homeDir: deps.homeDir });
     } catch (error) {
+      cleanupWrittenPersona();
       if (error instanceof DuplicateEmployeeNameError) {
         return {
           success: false,
@@ -758,6 +773,7 @@ export async function handleEmployeeHire(
     try {
       upsertEmployee(employee, { homeDir: deps.homeDir });
     } catch (error) {
+      cleanupWrittenPersona();
       if (error instanceof DuplicateEmployeeNameError) {
         return {
           success: false,
@@ -770,7 +786,12 @@ export async function handleEmployeeHire(
     try {
       await (deps.saveMetadata ?? saveSessionMetadata)(metadata);
     } catch (error) {
-      removeEmployeeById(employeeId, { homeDir: deps.homeDir });
+      try {
+        removeEmployeeById(employeeId, { homeDir: deps.homeDir });
+      } catch {
+        // Best-effort rollback; preserve original error.
+      }
+      cleanupWrittenPersona();
       throw error;
     }
   }
