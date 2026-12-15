@@ -2761,14 +2761,184 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 
 /* Blinking three-dot thinking bubble */
 .meeting-thinking-bubble {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   background-color: var(--paper-elevated);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: 6px 14px 14px 14px;
   padding: 10px 16px;
   width: fit-content;
+}
+
+.meeting-thinking-bubble::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 11px;
+  width: 9px;
+  height: 9px;
+  background-color: var(--paper-elevated);
+  border-left: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  transform: rotate(45deg);
+  border-bottom-left-radius: 2px;
+  pointer-events: none;
+}
+
+/* Group-chat message stream: Scheme B (38px court avatars) + Scheme A (tail-notched bubbles) */
+.meeting-time-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 2px 10px;
+  background-color: color-mix(in srgb, var(--paper-inset) 86%, var(--paper));
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.meeting-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1.5px solid var(--line-strong);
+  background-color: var(--paper-elevated);
+  box-shadow: var(--theme-shadow-xs);
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.meeting-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+button.meeting-avatar {
+  cursor: pointer;
+}
+
+button.meeting-avatar:hover {
+  transform: scale(1.04);
+  border-color: var(--accent);
+  box-shadow: var(--theme-shadow-sm);
+}
+
+button.meeting-avatar:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.meeting-avatar--emperor {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
+  background-color: color-mix(in srgb, var(--accent) 10%, var(--paper-elevated));
+}
+
+.meeting-avatar--eunuch {
+  border-color: color-mix(in srgb, var(--warning) 44%, var(--line));
+  background-color: color-mix(in srgb, var(--warning) 10%, var(--paper-elevated));
+}
+
+.meeting-avatar--tone-0 {
+  border-color: color-mix(in srgb, var(--info) 42%, var(--line));
+  background-color: color-mix(in srgb, var(--info) 9%, var(--paper-elevated));
+}
+
+.meeting-avatar--tone-1 {
+  border-color: color-mix(in srgb, var(--success) 42%, var(--line));
+  background-color: color-mix(in srgb, var(--success) 9%, var(--paper-elevated));
+}
+
+.meeting-avatar--tone-2 {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+  background-color: color-mix(in srgb, var(--accent) 8%, var(--paper-elevated));
+}
+
+.meeting-avatar--tone-3 {
+  border-color: color-mix(in srgb, var(--warning) 40%, var(--line));
+  background-color: color-mix(in srgb, var(--warning) 9%, var(--paper-elevated));
+}
+
+.meeting-avatar--tone-4 {
+  border-color: color-mix(in srgb, var(--ink-muted) 42%, var(--line));
+  background-color: color-mix(in srgb, var(--ink-muted) 9%, var(--paper-elevated));
+}
+
+.meeting-avatar--tone-5 {
+  border-color: color-mix(in srgb, var(--accent-warm-muted) 68%, var(--line));
+  background-color: color-mix(in srgb, var(--accent-warm-subtle) 65%, var(--paper-elevated));
+}
+
+.meeting-bubble-left {
+  position: relative;
+  border-radius: 14px;
+  overflow: visible;
+}
+
+.meeting-bubble-left.has-tail {
+  border-top-left-radius: 6px;
+}
+
+.meeting-bubble-left.has-tail::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 11px;
+  width: 9px;
+  height: 9px;
+  background-color: var(--paper-elevated);
+  border-left: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  transform: rotate(45deg);
+  border-bottom-left-radius: 2px;
+  pointer-events: none;
+}
+
+.meeting-bubble-left--error {
+  border-color: color-mix(in srgb, var(--error) 35%, var(--line));
+  background-color: color-mix(in srgb, var(--error) 7%, var(--paper-elevated));
+}
+
+.meeting-bubble-left--error.has-tail::before {
+  background-color: color-mix(in srgb, var(--error) 7%, var(--paper-elevated));
+  border-left-color: color-mix(in srgb, var(--error) 35%, var(--line));
+  border-bottom-color: color-mix(in srgb, var(--error) 35%, var(--line));
+}
+
+.meeting-bubble-right {
+  position: relative;
+  border-radius: 14px;
+  overflow: visible;
+}
+
+.meeting-bubble-right.has-tail {
+  border-top-right-radius: 6px;
+}
+
+.meeting-bubble-right.has-tail::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  top: 11px;
+  width: 9px;
+  height: 9px;
+  background-color: var(--user-bubble-bg);
+  transform: rotate(45deg);
+  border-top-right-radius: 2px;
+  pointer-events: none;
 }
 
 .meeting-thinking-dot {
@@ -2970,6 +3140,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   .meeting-stage-fold-chevron,
   .meeting-thinking-dot,
   .meeting-native-dot.is-running,
+  .meeting-avatar,
   .meeting-court-plaque.is-overflowing:hover .meeting-court-plaque-track {
     animation: none;
     transition: none;

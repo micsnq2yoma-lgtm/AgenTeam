@@ -13,6 +13,7 @@ import { CourtMeetingStage } from './CourtMeetingStage';
 import { MeetingComposer, type MeetingComposerHandle } from './MeetingComposer';
 import {
   MeetingMessageList,
+  type MeetingMentionSpeakerInfo,
   type MeetingQuoteTarget,
   type MeetingThinkingSpeaker,
   type MeetingTimelineMessage,
@@ -211,6 +212,41 @@ export function MeetingView({
     });
   }, []);
 
+  const handleMentionSpeaker = useCallback(
+    (speaker: MeetingMentionSpeakerInfo) => {
+      if (speaker.isEunuch) {
+        handleSelectEunuch();
+        composerRef.current?.focus();
+        return;
+      }
+      const matched = visibleEmployees.find(
+        (emp) =>
+          (speaker.employeeId && emp.id === speaker.employeeId)
+          || (speaker.sourceSessionId && emp.activeSessionId === speaker.sourceSessionId)
+          || (
+            speaker.speakerName
+            && emp.name === speaker.speakerName
+            && (
+              !speaker.teamName
+              || visibleTeams.find((t) => t.agentId === emp.teamAgentId)?.name === speaker.teamName
+            )
+          ),
+      );
+      if (!matched) return;
+      const teamName = visibleTeams.find((t) => t.agentId === matched.teamAgentId)?.name ?? speaker.teamName;
+      setErrorMessage(null);
+      composerRef.current?.addMention({
+        kind: 'employee',
+        employeeId: matched.id,
+        displayName: resolveEmployeeMentionDisplayName(matched, teamName, visibleEmployees),
+        teamAgentId: matched.teamAgentId,
+        teamName,
+      });
+      composerRef.current?.focus();
+    },
+    [handleSelectEunuch, visibleEmployees, visibleTeams],
+  );
+
   const handleModelSelect = useCallback(
     (option: MeetingModelOption) => {
       setErrorMessage(null);
@@ -357,6 +393,7 @@ export function MeetingView({
             thinkingSpeakers={thinkingSpeakers}
             onOpenSession={onOpenSession}
             onQuoteMessage={handleQuoteMessage}
+            onMentionSpeaker={handleMentionSpeaker}
           />
 
           <MeetingComposer
