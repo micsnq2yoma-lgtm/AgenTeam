@@ -1678,31 +1678,33 @@ export default memo(function GlobalSidebar({
                     isModeFlipping ? 'is-flipping' : ''
                   }`}
                 >
-                  <span
-                    className="global-sidebar-mode-btn-face global-sidebar-mode-btn-face-front"
-                    data-global-sidebar-mode-face="front"
-                    aria-hidden={workspaceMode === 'meeting'}
-                  >
+                  <span className="global-sidebar-mode-btn-inner">
                     <span
-                      className="global-sidebar-mode-btn-badge global-sidebar-mode-btn-badge-front flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
-                      aria-hidden="true"
+                      className="global-sidebar-mode-btn-face global-sidebar-mode-btn-face-front"
+                      data-global-sidebar-mode-face="front"
+                      aria-hidden={workspaceMode === 'meeting'}
                     >
-                      <TeamIcon className="h-3.5 w-3.5" />
+                      <span
+                        className="global-sidebar-mode-btn-badge global-sidebar-mode-btn-badge-front flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
+                        aria-hidden="true"
+                      >
+                        <TeamIcon className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="min-w-0 truncate">{t('globalSidebar.meeting')}</span>
                     </span>
-                    <span className="min-w-0 truncate">{t('globalSidebar.meeting')}</span>
-                  </span>
-                  <span
-                    className="global-sidebar-mode-btn-face global-sidebar-mode-btn-face-back"
-                    data-global-sidebar-mode-face="back"
-                    aria-hidden={workspaceMode === 'chat'}
-                  >
                     <span
-                      className="global-sidebar-mode-btn-badge global-sidebar-mode-btn-badge-back flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
-                      aria-hidden="true"
+                      className="global-sidebar-mode-btn-face global-sidebar-mode-btn-face-back"
+                      data-global-sidebar-mode-face="back"
+                      aria-hidden={workspaceMode === 'chat'}
                     >
-                      <MessageCircleIcon className="h-3.5 w-3.5" />
+                      <span
+                        className="global-sidebar-mode-btn-badge global-sidebar-mode-btn-badge-back flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
+                        aria-hidden="true"
+                      >
+                        <MessageCircleIcon className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="min-w-0 truncate">{t('globalSidebar.agentChat')}</span>
                     </span>
-                    <span className="min-w-0 truncate">{t('globalSidebar.agentChat')}</span>
                   </span>
                 </button>
               </div>

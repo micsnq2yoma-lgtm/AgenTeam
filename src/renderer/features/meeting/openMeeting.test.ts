@@ -69,6 +69,16 @@ describe('openAgentMeeting', () => {
     ]);
   });
 
+  it('does not steal focus when the user returns to chat during ensure', async () => {
+    const { deps } = createDeps();
+    const controller = new AbortController();
+    const opening = openAgentMeeting({ ...deps, signal: controller.signal });
+    controller.abort();
+    await opening;
+    expect(deps.openTab).not.toHaveBeenCalled();
+    expect(deps.ensureSidecar).not.toHaveBeenCalled();
+  });
+
   it('falls back to the localized title when the Session has none', async () => {
     const { deps } = createDeps();
     deps.ensureMeeting.mockResolvedValueOnce({ ...ensured, title: '' });

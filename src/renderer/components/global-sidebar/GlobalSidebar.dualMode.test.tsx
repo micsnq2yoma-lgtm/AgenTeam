@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -235,6 +237,31 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     expect(flipper).toHaveAttribute('data-workspace-mode', 'chat');
     expect(onSwitchToChatMode).toHaveBeenCalledTimes(1);
     expect(window.localStorage.getItem('agenteam:sidebar-workspace-mode:v1')).toBe('chat');
+  });
+
+  it('keeps both faces inside a decorative layer during rapid reversals', () => {
+    const onSwitchToChatMode = vi.fn();
+    renderSidebar({ onSwitchToChatMode });
+    const button = document.querySelector('[data-global-sidebar-mode-switch]')!;
+    expect(button.querySelectorAll(':scope > .global-sidebar-mode-btn-inner > [data-global-sidebar-mode-face]')).toHaveLength(2);
+    for (let i = 0; i < 20; i++) {
+      fireEvent.click(button);
+      expect(button).toHaveAttribute('data-workspace-mode', i % 2 ? 'chat' : 'meeting');
+    }
+    expect(onSwitchToChatMode).toHaveBeenCalledTimes(10);
+  });
+
+  it('rotates only the non-interactive layer and keeps press feedback flat', () => {
+    const sidebarCss = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8');
+    const rule = (selector: string) => sidebarCss.split(selector + ' {')[1]?.split('}')[0];
+    expect(rule('.global-sidebar-mode-btn')).not.toMatch(/transform|preserve-3d/);
+    const meeting = ".global-sidebar-mode-btn[data-workspace-mode='meeting']";
+    expect(rule(meeting)).toBeUndefined();
+    expect(rule(meeting + ' .global-sidebar-mode-btn-inner')).toContain('rotateX(180deg)');
+    for (const layer of ['inner', 'face']) {
+      expect(rule('.global-sidebar-mode-btn-' + layer)).toContain('pointer-events: none');
+    }
+    expect(rule('.global-sidebar-mode-btn:active:not(:disabled) .global-sidebar-mode-btn-face')).not.toContain('filter');
   });
 
   it('restores persisted meeting mode on remount', async () => {
