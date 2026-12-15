@@ -1,40 +1,166 @@
-name: AgenTeam Windows release
-# Required secrets in `agenteam-signing` environment for cloud signing + R2 publish
-# (invoked automatically on `v*` tag pushes, or manually via workflow_dispatch with `publish_r2: true`):
-#   - TAURI_SIGNING_PRIVATE_KEY (+ optional TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
-#   - R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
-#   - R2_BUCKET (optional variable/secret, defaults to `agenteam-downloads`)
-# See docs/release.md for full details.
+name: AgenTeam desktop beta candidate build
+# Protected-main manual workflow only (ISS-023).
+# - Builds, signs, and seals candidate bytes to the private R2 candidate bucket.
+# - Registers the candidate with Hub as STAGED.
+# - Runs automated dual-baseline upgrade + --qa-sandbox gates on disposable runners.
+# - Optionally activates the beta head after the gate is green.
+# Candidate installers are NEVER uploaded to GitHub Artifacts and this workflow
+# has no production R2 write credentials and no GitHub Release step.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
-      publish_r2:
-        description: 'Sign on runner and publish directly to Cloudflare R2 production bucket'
+      source_sha:
+        description: 'Full 40-char commit SHA on protected main to build'
+        type: string
+        required: true
+      release_id:
+        description: 'Optional rel_<16-48 lowercase alphanumeric> candidate id (blank auto-generates per target)'
+        type: string
+        required: false
+        default: ''
+      targets:
+        description: 'Targets to progress independently (missing Apple cert marks darwin TARGET_DISABLED)'
+        type: choice
+        required: false
+        default: 'windows-x86_64'
+        options:
+          - 'windows-x86_64'
+          - 'darwin-aarch64'
+          - 'all'
+      activate_beta:
+        description: 'Activate the sealed beta head after automated gates pass'
         type: boolean
         required: false
-        default: false
-      publish_macos_r2:
-        description: 'Publish signed & notarized macOS arm64 release to isolated R2 latest-macos.json (requires Apple signing secrets)'
-        type: boolean
-        required: false
-        default: false
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: agenteam-release-${{ github.ref }}
+  group: agenteam-beta-candidate-${{ github.ref }}-${{ inputs.source_sha }}
   cancel-in-progress: false
 
 jobs:
-  windows:
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
+  prepare:
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      source_sha: ${{ steps.validate.outputs.source_sha }}
+      version: ${{ steps.validate.outputs.version }}
+      build_windows: ${{ steps.validate.outputs.build_windows }}
+      build_macos: ${{ steps.validate.outputs.build_macos }}
+      windows_release_id: ${{ steps.validate.outputs.windows_release_id }}
+      macos_release_id: ${{ steps.validate.outputs.macos_release_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate source_sha, targets, version, and release ids
+        id: validate
+        shell: bash
+        env:
+          INPUT_SOURCE_SHA: ${{ inputs.source_sha }}
+          INPUT_RELEASE_ID: ${{ inputs.release_id }}
+          INPUT_TARGETS: ${{ inputs.targets }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          source_sha="${INPUT_SOURCE_SHA:-}"
+          if [ -z "$source_sha" ]; then source_sha="$EXPECTED_SHA"; fi
+          source_sha="$(printf '%s' "$source_sha" | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "source_sha must be a full 40-char commit SHA" >&2
+            exit 1
+          fi
+          head_sha="$(git rev-parse HEAD)"
+          if [ "$head_sha" != "$source_sha" ]; then
+            echo "Checked out HEAD ($head_sha) does not match source_sha ($source_sha)" >&2
+            exit 1
+          fi
+          git fetch --no-tags origin main >/dev/null 2>&1
+          if ! git merge-base --is-ancestor "$source_sha" FETCH_HEAD; then
+            echo "source_sha $source_sha is not on protected main history" >&2
+            exit 1
+          fi
+          version="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")"
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Invalid package.json version: $version" >&2
+            exit 1
+          fi
+          if [[ "$INPUT_TARGETS" != "windows-x86_64" && "$INPUT_TARGETS" != "darwin-aarch64" && "$INPUT_TARGETS" != "all" ]]; then
+            echo "Unsupported targets value: $INPUT_TARGETS" >&2
+            exit 1
+          fi
+          export INPUT_RELEASE_ID
+          export INPUT_TARGETS
+          export RELEASE_VERSION="$version"
+          export SOURCE_SHA="$source_sha"
+          node --input-type=module <<'NODE'
+          import { randomBytes } from 'node:crypto';
+          import { appendFileSync } from 'node:fs';
+
+          const targets = process.env.INPUT_TARGETS;
+          const buildWindows = targets === 'windows-x86_64' || targets === 'all';
+          const buildMacos = targets === 'darwin-aarch64' || targets === 'all';
+          const inputId = (process.env.INPUT_RELEASE_ID || '').trim();
+          const releaseIdRe = /^rel_[a-z0-9]{16,48}$/;
+          const generateId = () => `rel_${randomBytes(16).toString('hex')}`;
+          let windowsId = '';
+          let macosId = '';
+
+          if (inputId) {
+            if (!releaseIdRe.test(inputId)) {
+              throw new Error('Invalid release_id: must match rel_[a-z0-9]{16,48}');
+            }
+            // Hub beta_releases.release_id is a primary key, so each target needs
+            // its own immutable release_id. A single-target dispatch uses the
+            // supplied id verbatim; an `all` dispatch derives deterministic
+            // one-character target suffixes (w=Windows, m=macOS).
+            if (buildWindows && buildMacos) {
+              windowsId = `${inputId}w`;
+              macosId = `${inputId}m`;
+              if (!releaseIdRe.test(windowsId) || !releaseIdRe.test(macosId)) {
+                throw new Error(
+                  'release_id is too long to derive per-target IDs for targets=all; leave release_id blank or shorten it so the derived ids match rel_[a-z0-9]{16,48}',
+                );
+              }
+            } else if (buildWindows) {
+              windowsId = inputId;
+            } else {
+              macosId = inputId;
+            }
+          } else {
+            if (buildWindows) windowsId = generateId();
+            if (buildMacos) macosId = generateId();
+          }
+
+          const lines = [
+            `source_sha=${process.env.SOURCE_SHA}`,
+            `version=${process.env.RELEASE_VERSION}`,
+            `build_windows=${buildWindows}`,
+            `build_macos=${buildMacos}`,
+            `windows_release_id=${windowsId}`,
+            `macos_release_id=${macosId}`,
+          ];
+          appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
+          NODE
+
+  windows_candidate:
+    needs: prepare
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.build_windows == 'true'
     runs-on: windows-2022
+    environment: agenteam-beta-publish
+    timeout-minutes: 240
     outputs:
       sdk_sha256: ${{ steps.package.outputs.sdk_sha256 }}
-    timeout-minutes: 240
+      release_id: ${{ steps.seal.outputs.release_id }}
+      artifact_key: ${{ steps.seal.outputs.artifact_key }}
+      sig_key: ${{ steps.seal.outputs.sig_key }}
+      sha256: ${{ steps.seal.outputs.sha256 }}
+      size_bytes: ${{ steps.seal.outputs.size_bytes }}
     env:
       CARGO_INCREMENTAL: '0'
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
@@ -42,15 +168,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
       - name: Check release identity
-        id: identity
         shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
           if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Invalid release version' }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag must match package.json' }
-          "version=$version" >> $env:GITHUB_OUTPUT
+          if ($version -ne $env:EXPECTED_VERSION) { throw "package.json version $version does not match validated release version $($env:EXPECTED_VERSION)" }
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -78,7 +205,7 @@ jobs:
         id: package
         shell: pwsh
         env:
-          VERSION: ${{ steps.identity.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           $name = "AgenTeam_${env:VERSION}_x64-setup.exe"
           $installer = Get-Item -LiteralPath "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/$name"
@@ -134,64 +261,13 @@ jobs:
             }
             $LASTEXITCODE = 0
           }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AgenTeam-Windows-x64-${{ github.sha }}
-          path: candidate/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
-
-  upgrade:
-    needs: windows
-    runs-on: windows-2022
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/download-artifact@v4
-        with:
-          name: AgenTeam-Windows-x64-${{ github.sha }}
-          path: candidate
-      - name: Upgrade the latest public Windows release to the candidate
-        shell: pwsh
-        timeout-minutes: 10
-        env:
-          EXPECTED_SDK_SHA256: ${{ needs.windows.outputs.sdk_sha256 }}
-        run: ./qa/verify-windows-candidate-upgrade.ps1
-
-  publish_r2:
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_r2 == true)
-    needs: [windows, upgrade]
-    runs-on: ubuntu-latest
-    environment: agenteam-signing
-    permissions:
-      contents: write
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'npm'
-      - uses: actions/download-artifact@v4
-        with:
-          name: AgenTeam-Windows-x64-${{ github.sha }}
-          path: candidate
-      - name: Install the locked signing CLI
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Sign and independently verify installer (Primary + Global Ed25519)
+      - name: Sign candidate installer with Tauri updater key
+        shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          set -eu
+          set -euo pipefail
           test -n "$TAURI_SIGNING_PRIVATE_KEY"
           # Defensive hygiene: strip leading/trailing CR/LF that secret stores can
           # add. Never echo the value; this only normalizes the in-step env var.
@@ -201,56 +277,379 @@ jobs:
           export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           (cd candidate && sha256sum -c SHA256SUMS)
           node node_modules/@tauri-apps/cli/tauri.js signer sign candidate/*-setup.exe
-          node scripts/agenteam-release.mjs candidate
-      - name: Upload versioned release to Cloudflare R2 and flip latest.json
+      - name: Seal candidate to private R2 and register Hub STAGED candidate
+        id: seal
+        shell: bash
         env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
+          RELEASE_ID: ${{ needs.prepare.outputs.windows_release_id }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          TARGET: 'windows-x86_64'
+          HUB_API_BASE_URL: ${{ vars.HUB_API_BASE_URL || secrets.HUB_API_BASE_URL || 'https://api.agenteamhub.com' }}
+          DESKTOP_RELEASE_ADMIN_TOKEN: ${{ secrets.DESKTOP_RELEASE_ADMIN_TOKEN }}
+          BETA_R2_ACCOUNT_ID: ${{ secrets.BETA_R2_ACCOUNT_ID }}
+          BETA_R2_BUCKET: ${{ secrets.BETA_R2_BUCKET || vars.BETA_R2_BUCKET || 'agenteam-releases-private' }}
+          BETA_R2_ACCESS_KEY_ID: ${{ secrets.BETA_R2_ACCESS_KEY_ID }}
+          BETA_R2_SECRET_ACCESS_KEY: ${{ secrets.BETA_R2_SECRET_ACCESS_KEY }}
         run: |
-          set -eu
-          test -n "$R2_ACCOUNT_ID"
-          test -n "$R2_ACCESS_KEY_ID"
-          test -n "$R2_SECRET_ACCESS_KEY"
-          node scripts/publish-r2-release.mjs candidate --confirm-direct-production-publish
-      # Runs only after the R2 upload and latest.json flip succeed, so the GitHub
-      # Release never points users at a not-yet-live installer. Attaches the
-      # metadata only (latest.json, signature, checksums) — never the 422 MB exe.
-      - name: Create GitHub Release metadata bridge
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          files=(candidate/latest.json candidate/*-setup.exe.sig candidate/SHA256SUMS)
-          for file in "${files[@]}"; do
-            test -f "$file"
-          done
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --title "AgenTeam $GITHUB_REF_NAME" --generate-notes
-          fi
+          set -euo pipefail
+          test -n "$RELEASE_ID"
+          test -n "$VERSION"
+          test -n "$SOURCE_SHA"
+          test -n "$DESKTOP_RELEASE_ADMIN_TOKEN"
+          case "$DESKTOP_RELEASE_ADMIN_TOKEN" in pt_*) echo "DESKTOP_RELEASE_ADMIN_TOKEN must not be a pt_ Skills publisher token" >&2; exit 1;; esac
+          test -n "$BETA_R2_ACCOUNT_ID"
+          test -n "$BETA_R2_BUCKET"
+          test -n "$BETA_R2_ACCESS_KEY_ID"
+          test -n "$BETA_R2_SECRET_ACCESS_KEY"
+          node scripts/publish-r2-release.mjs candidate --private-candidate --release-id "$RELEASE_ID" --target "$TARGET" --version "$VERSION" --source-sha "$SOURCE_SHA" > candidate-seal.json
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs';
+
+          const summary = JSON.parse(readFileSync('candidate-seal.json', 'utf8'));
+          const expected = {
+            release_id: process.env.RELEASE_ID,
+            version: process.env.VERSION,
+            target: process.env.TARGET,
+            source_sha: process.env.SOURCE_SHA,
+          };
+          if (
+            summary.release_id !== expected.release_id
+            || summary.version !== expected.version
+            || summary.target !== expected.target
+            || summary.metadata?.source_sha !== expected.source_sha
+          ) {
+            throw new Error('Sealed candidate summary does not match validated workflow identity');
+          }
+          const metadata = summary.metadata;
+          if (
+            !metadata
+            || metadata.artifact_key !== summary.artifact_key
+            || metadata.sha256 !== summary.sha256
+            || metadata.size_bytes !== summary.size_bytes
+          ) {
+            throw new Error('Sealed candidate metadata is incomplete');
+          }
+          const hubUrl = (process.env.HUB_API_BASE_URL || '').trim().replace(/\/+$/, '');
+          if (!/^https?:\/\/[^\s]+$/.test(hubUrl)) throw new Error('Invalid HUB_API_BASE_URL');
+          const token = (process.env.DESKTOP_RELEASE_ADMIN_TOKEN || '').trim();
+          if (!token || token.startsWith('pt_')) throw new Error('Invalid DESKTOP_RELEASE_ADMIN_TOKEN');
+          const response = await fetch(`${hubUrl}/v1/desktop-updates/admin/candidates`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(metadata),
+          });
+          const text = await response.text();
+          let body = null;
+          try { body = JSON.parse(text); } catch { body = null; }
+          if (response.status !== 201) {
+            const code = body && typeof body === 'object' ? (body.error?.code ?? body.code ?? '') : '';
+            throw new Error(`Hub candidate STAGED registration failed: HTTP ${response.status}${code ? ` (${String(code)})` : ''}`);
+          }
+          if (!body || body.status !== 'STAGED' || body.release_id !== expected.release_id || body.target !== expected.target) {
+            throw new Error('Hub candidate registration did not confirm STAGED status for the expected candidate');
+          }
+          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 200);
+          const outputs = {
+            release_id: summary.release_id,
+            artifact_key: summary.artifact_key,
+            sig_key: summary.sig_key,
+            sha256: summary.sha256,
+            size_bytes: String(summary.size_bytes),
+          };
+          const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`);
+          appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### Candidate sealed and registered STAGED',
+            '',
+            `- Release ID: \`${sanitize(summary.release_id)}\``,
+            `- Target: \`${sanitize(summary.target)}\``,
+            `- Version: \`${sanitize(summary.version)}\``,
+            `- SHA-256: \`${sanitize(summary.sha256)}\``,
+            `- Size: \`${sanitize(summary.size_bytes)}\` bytes`,
+            '- Hub status: `STAGED`',
+            '',
+          ].join('\n'));
+          NODE
 
   # ---------------------------------------------------------------------------
-  # Isolated macOS Apple Silicon (aarch64) signed & notarized release channel
-  # (ISS-017 Phase 1). Completely decoupled from Windows `windows -> upgrade ->
-  # publish_r2` and `releases/latest.json`:
-  #   - When Apple Developer ID / Notary secrets are not configured, this job
-  #     gracefully skips build/notary steps and exits green so Windows releases
-  #     are never blocked.
-  #   - When Apple secrets are present, produces notarized & stapled .app,
-  #     staple-verified .app.tar.gz, and notarized & stapled .dmg, then hands
-  #     off to `publish_macos_r2` to flip `releases/latest-macos.json` only.
+  # Automated gate: two fresh disposable Windows runners run the upgrade smoke
+  # for Stable -> Candidate and ActiveBeta -> Candidate (first beta round uses
+  # the script's explicit ActiveBeta N/A baseline). Each freshly provisioned
+  # runner then launches the installed candidate with --qa-sandbox and writes +
+  # independently re-verifies the QA evidence pack digest against the sealed
+  # candidate SHA-256 before any beta head activation can run.
   # ---------------------------------------------------------------------------
+  windows_gate:
+    needs: [prepare, windows_candidate]
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.build_windows == 'true' && needs.windows_candidate.result == 'success'
+    runs-on: windows-2022
+    environment: agenteam-beta-publish
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - baseline: Stable
+            label: 'Stable -> Candidate'
+          - baseline: ActiveBeta
+            label: 'Active Beta -> Candidate (N/A baseline when no prior beta)'
+    name: Windows gate (${{ matrix.label }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download sealed candidate from private R2 and verify digest
+        shell: bash
+        env:
+          ARTIFACT_KEY: ${{ needs.windows_candidate.outputs.artifact_key }}
+          SIG_KEY: ${{ needs.windows_candidate.outputs.sig_key }}
+          EXPECTED_SHA256: ${{ needs.windows_candidate.outputs.sha256 }}
+          EXPECTED_SIZE_BYTES: ${{ needs.windows_candidate.outputs.size_bytes }}
+          BETA_R2_ACCOUNT_ID: ${{ secrets.BETA_R2_ACCOUNT_ID }}
+          BETA_R2_BUCKET: ${{ secrets.BETA_R2_BUCKET || vars.BETA_R2_BUCKET || 'agenteam-releases-private' }}
+          BETA_R2_ACCESS_KEY_ID: ${{ secrets.BETA_R2_ACCESS_KEY_ID }}
+          BETA_R2_SECRET_ACCESS_KEY: ${{ secrets.BETA_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$ARTIFACT_KEY"
+          test -n "$SIG_KEY"
+          test -n "$EXPECTED_SHA256"
+          test -n "$EXPECTED_SIZE_BYTES"
+          node --input-type=module <<'NODE'
+          import { mkdirSync, writeFileSync } from 'node:fs';
+          import { basename } from 'node:path';
+          import { R2S3Client, resolveBetaR2Config } from './scripts/publish-r2-release.mjs';
+
+          const config = resolveBetaR2Config(process.env);
+          const client = new R2S3Client({ ...config, credentialLabel: 'BETA_R2' });
+          const artifactKey = process.env.ARTIFACT_KEY;
+          const sigKey = process.env.SIG_KEY;
+          const expectedSha = process.env.EXPECTED_SHA256;
+          const expectedSize = Number(process.env.EXPECTED_SIZE_BYTES);
+          mkdirSync('candidate', { recursive: true });
+          const destination = `candidate/${basename(artifactKey)}`;
+          const downloaded = await client.downloadFile(artifactKey, destination);
+          if (downloaded.sha256 !== expectedSha || downloaded.size !== expectedSize) {
+            throw new Error(`Private candidate download digest/size mismatch: got ${downloaded.sha256}/${downloaded.size}, expected ${expectedSha}/${expectedSize}`);
+          }
+          const signature = await client.getObject(sigKey, { acceptNotFound: false });
+          if (!signature || !signature.body || signature.body.length === 0) {
+            throw new Error(`Private candidate signature not found: ${sigKey}`);
+          }
+          writeFileSync(`${destination}.sig`, signature.body);
+          console.log(`Downloaded and verified private candidate ${destination} (${downloaded.size} bytes, ${downloaded.sha256}).`);
+          NODE
+      - name: Run baseline to candidate upgrade verification
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          EXPECTED_SDK_SHA256: ${{ needs.windows_candidate.outputs.sdk_sha256 }}
+          BASELINE_MODE: ${{ matrix.baseline }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = Get-ChildItem -LiteralPath candidate -Filter '*-setup.exe' | Select-Object -First 1
+          if ($null -eq $candidate) { throw 'Candidate installer was not downloaded from private R2' }
+          $candidatePath = $candidate.FullName
+          $signaturePath = "$candidatePath.sig"
+          if (-not (Test-Path -LiteralPath $signaturePath)) { throw 'Candidate signature was not downloaded from private R2' }
+          if ($env:BASELINE_MODE -eq 'ActiveBeta') {
+            ./qa/verify-windows-candidate-upgrade.ps1 -BaselineMode ActiveBeta -ActiveBetaInstallerPath 'N/A' -CandidateInstallerPath $candidatePath -CandidateSignaturePath $signaturePath -ExpectedSdkSha256 $env:EXPECTED_SDK_SHA256
+          } else {
+            ./qa/verify-windows-candidate-upgrade.ps1 -BaselineMode Stable -CandidateInstallerPath $candidatePath -CandidateSignaturePath $signaturePath -ExpectedSdkSha256 $env:EXPECTED_SDK_SHA256
+          }
+          if (-not $?) { exit 1 }
+      - name: Run --qa-sandbox hard gate on the installed candidate
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          BASELINE_MODE: ${{ matrix.baseline }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'AgenTeam-Upgrade/AgenTeam.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw 'Upgraded candidate binary is missing for --qa-sandbox gate' }
+          $sandbox = Join-Path $env:RUNNER_TEMP ("AgenTeam-QA-Sandbox-{0}" -f $env:BASELINE_MODE)
+          $cdpPort = if ($env:BASELINE_MODE -eq 'ActiveBeta') { 9334 } else { 9333 }
+          $arguments = @('--qa-sandbox', "`"$sandbox`"", '--qa-cdp-port', "$cdpPort", '--qa-no-focus', '--qa-mock-hub-url', 'http://127.0.0.1:47821')
+          $app = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -WindowStyle Hidden
+          $lock = Join-Path $sandbox 'app.lock'
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 60 -and -not $app.HasExited; $i++) {
+              if (Test-Path -LiteralPath $lock) {
+                $owner = Get-Content -Raw -LiteralPath $lock -ErrorAction SilentlyContinue
+                if ($null -ne $owner -and $owner.Trim() -eq [string]$app.Id) { $ready = $true; break }
+              }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ready) { throw 'Candidate did not acquire app.lock inside --qa-sandbox' }
+            Start-Sleep -Seconds 3
+            $app.Refresh()
+            if ($app.HasExited) { throw "Candidate exited during --qa-sandbox stability check (code $($app.ExitCode))" }
+            $lockOwner = Get-Content -Raw -LiteralPath $lock -ErrorAction SilentlyContinue
+            if ($null -eq $lockOwner -or $lockOwner.Trim() -ne [string]$app.Id) { throw 'Candidate lost --qa-sandbox app.lock ownership' }
+            Write-Host "Candidate acquired app.lock inside --qa-sandbox at $sandbox."
+          } finally {
+            & taskkill.exe /PID $app.Id /T /F 2>$null | Out-Null
+            $app.Refresh()
+            if (-not $app.HasExited) {
+              Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+              $app.WaitForExit(5000) | Out-Null
+            }
+            $LASTEXITCODE = 0
+          }
+      - name: Generate and independently verify QA evidence pack
+        shell: bash
+        env:
+          CANDIDATE_PATH: candidate/AgenTeam_${{ needs.prepare.outputs.version }}_x64-setup.exe
+          CANDIDATE_SHA256: ${{ needs.windows_candidate.outputs.sha256 }}
+          CANDIDATE_SIZE_BYTES: ${{ needs.windows_candidate.outputs.size_bytes }}
+          BASELINE_MODE: ${{ matrix.baseline }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, existsSync } from 'node:fs';
+          import { resolve } from 'node:path';
+          import {
+            hashFileStreaming,
+            verifyEvidencePack,
+            writeEvidencePack,
+          } from './qa/harness/evidence-pack.mjs';
+
+          const candidatePath = resolve(process.env.CANDIDATE_PATH || '');
+          if (!process.env.CANDIDATE_PATH || !existsSync(candidatePath)) {
+            throw new Error(`Candidate file missing for evidence pack: ${candidatePath}`);
+          }
+          const expectedSha = (process.env.CANDIDATE_SHA256 || '').trim().toLowerCase();
+          const expectedSize = Number(process.env.CANDIDATE_SIZE_BYTES);
+          const baseline = (process.env.BASELINE_MODE || '').trim();
+          if (!/^[0-9a-f]{64}$/.test(expectedSha) || !Number.isFinite(expectedSize) || expectedSize <= 0) {
+            throw new Error('Missing or invalid sealed candidate digest/size for evidence pack verification');
+          }
+          const independent = hashFileStreaming(candidatePath);
+          if (independent.sha256 !== expectedSha || independent.sizeBytes !== expectedSize) {
+            throw new Error(`Candidate disk digest/size mismatch: ${independent.sha256}/${independent.sizeBytes} vs sealed ${expectedSha}/${expectedSize}`);
+          }
+          const outputDir = resolve(`qa-evidence/${baseline || 'baseline'}`);
+          const created = writeEvidencePack({
+            outputDir,
+            verdict: 'PASS',
+            candidatePath,
+            candidateSha256: expectedSha,
+            summary: `Windows ${baseline} baseline -> candidate upgrade verification and --qa-sandbox hard gate passed`,
+            checks: [
+              {
+                name: 'dual-baseline-upgrade',
+                status: 'PASS',
+                detail: baseline === 'ActiveBeta'
+                  ? 'Active Beta baseline N/A (no prior beta installer supplied); stable baseline upgrade path passed'
+                  : 'Stable baseline -> Candidate /UPDATE upgrade and launch smoke passed',
+              },
+              {
+                name: 'qa-sandbox-hard-gate',
+                status: 'PASS',
+                detail: 'Candidate launched with --qa-sandbox and acquired sandbox app.lock',
+              },
+            ],
+            metadata: {
+              baselineMode: baseline,
+              gate: 'windows-candidate-gate',
+              qaSandbox: true,
+            },
+          });
+          const verified = verifyEvidencePack(created.outputDir);
+          if (!verified.ok || verified.verdict !== 'PASS' || verified.candidateSha256 !== expectedSha) {
+            throw new Error(`Evidence pack independent verification failed: ${(verified.errors || []).join('; ')}`);
+          }
+          const recomputed = hashFileStreaming(candidatePath);
+          if (recomputed.sha256 !== expectedSha || recomputed.sizeBytes !== expectedSize) {
+            throw new Error('Candidate digest/size changed after evidence pack creation');
+          }
+          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 200);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            `### Windows QA gate PASS (${sanitize(baseline)})`,
+            '',
+            `- Candidate SHA-256: \`${sanitize(verified.candidateSha256)}\``,
+            `- Evidence run ID: \`${sanitize(verified.runId)}\``,
+            `- Verdict: \`${sanitize(verified.verdict)}\``,
+            `- Independent digest recheck: \`${sanitize(recomputed.sha256)}\``,
+            '',
+          ].join('\n'));
+          NODE
+
+  activate_beta_windows:
+    needs: [prepare, windows_candidate, windows_gate]
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.build_windows == 'true' && needs.windows_gate.result == 'success' && inputs.activate_beta == true
+    runs-on: ubuntu-latest
+    environment: agenteam-beta-publish
+    timeout-minutes: 10
+    steps:
+      - name: Activate windows-x86_64 beta head
+        shell: bash
+        env:
+          RELEASE_ID: ${{ needs.windows_candidate.outputs.release_id }}
+          TARGET: 'windows-x86_64'
+          HUB_API_BASE_URL: ${{ vars.HUB_API_BASE_URL || secrets.HUB_API_BASE_URL || 'https://api.agenteamhub.com' }}
+          DESKTOP_RELEASE_ADMIN_TOKEN: ${{ secrets.DESKTOP_RELEASE_ADMIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+
+          const releaseId = (process.env.RELEASE_ID || '').trim();
+          if (!/^rel_[a-z0-9]{16,48}$/.test(releaseId)) throw new Error('Missing or invalid candidate release_id for activation');
+          const target = (process.env.TARGET || '').trim();
+          if (!['windows-x86_64', 'darwin-aarch64'].includes(target)) throw new Error('Invalid target');
+          const hubUrl = (process.env.HUB_API_BASE_URL || '').trim().replace(/\/+$/, '');
+          if (!/^https?:\/\/[^\s]+$/.test(hubUrl)) throw new Error('Invalid HUB_API_BASE_URL');
+          const token = (process.env.DESKTOP_RELEASE_ADMIN_TOKEN || '').trim();
+          if (!token || token.startsWith('pt_')) throw new Error('Invalid DESKTOP_RELEASE_ADMIN_TOKEN');
+          const response = await fetch(`${hubUrl}/v1/desktop-updates/admin/candidates/${encodeURIComponent(releaseId)}/activate`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: `Bearer ${token}`,
+            },
+            body: '{}',
+          });
+          const text = await response.text();
+          let body = null;
+          try { body = JSON.parse(text); } catch { body = null; }
+          if (response.status !== 200) {
+            const code = body && typeof body === 'object' ? (body.error?.code ?? body.code ?? '') : '';
+            throw new Error(`Hub activate failed: HTTP ${response.status}${code ? ` (${String(code)})` : ''}`);
+          }
+          if (!body || body.status !== 'ACTIVE' || body.release_id !== releaseId || body.active_release_id !== releaseId || body.target !== target) {
+            throw new Error('Hub activate did not confirm ACTIVE beta head for the expected candidate');
+          }
+          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 200);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            `### Beta head activated (${sanitize(target)})`,
+            '',
+            `- Release ID: \`${sanitize(body.release_id)}\``,
+            `- Version: \`${sanitize(body.version)}\``,
+            `- Generation: \`${sanitize(body.generation)}\``,
+            `- Active head: \`${sanitize(body.active_release_id)}\``,
+            '',
+          ].join('\n'));
+          NODE
+
   macos_arm64:
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_macos_r2 == true))
+    needs: prepare
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.build_macos == 'true'
     runs-on: macos-26
-    environment: agenteam-signing
+    environment: agenteam-beta-publish
     outputs:
-      artifact_ready: ${{ steps.signing_gate.outputs.signing_ready }}
-      version: ${{ steps.identity.outputs.version }}
+      target_status: ${{ steps.signing_gate.outputs.target_status }}
+      release_id: ${{ steps.seal.outputs.release_id }}
+      sha256: ${{ steps.seal.outputs.sha256 }}
     timeout-minutes: 240
     env:
       CARGO_INCREMENTAL: '0'
@@ -279,19 +678,29 @@ jobs:
             && [ -n "${APPLE_API_KEY_BASE64:-}" ] \
             && [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
             echo "signing_ready=true" >> "$GITHUB_OUTPUT"
-            echo "Apple signing, notary, and Tauri updater secrets detected; running macOS arm64 release build."
+            echo "target_status=AVAILABLE" >> "$GITHUB_OUTPUT"
+            echo "Apple signing, notary, and Tauri updater secrets detected; running macOS arm64 beta candidate build."
           else
             echo "signing_ready=false" >> "$GITHUB_OUTPUT"
-            echo "Apple signing/notary or Tauri updater secrets not yet configured; skipping macOS arm64 release channel cleanly."
+            echo "target_status=TARGET_DISABLED" >> "$GITHUB_OUTPUT"
+            echo "::warning title=TARGET_DISABLED::darwin-aarch64 marked TARGET_DISABLED: Apple signing/notarization or Tauri updater secrets are not configured; Windows candidate progression is unaffected."
+            {
+              echo '### darwin-aarch64 target: `TARGET_DISABLED`'
+              echo '- Candidate build skipped explicitly; Windows target proceeds independently.'
+              echo '- Configure Apple Developer ID / Notary and Tauri updater secrets in `agenteam-beta-publish` to enable macOS.'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/checkout@v4
         if: steps.signing_gate.outputs.signing_ready == 'true'
         with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
       - name: Check macOS release identity
         id: identity
         if: steps.signing_gate.outputs.signing_ready == 'true'
         shell: bash
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           VERSION="$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")"
@@ -299,8 +708,8 @@ jobs:
             echo "Invalid release version: $VERSION" >&2
             exit 1
           fi
-          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ "${GITHUB_REF_NAME:-}" != "v${VERSION}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} must match package.json version v${VERSION}" >&2
+          if [ "$VERSION" != "$EXPECTED_VERSION" ]; then
+            echo "package.json version $VERSION does not match validated release version $EXPECTED_VERSION" >&2
             exit 1
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -438,6 +847,116 @@ jobs:
 
           (cd candidate-macos && shasum -a 256 "$DMG_NAME" "$TAR_NAME" > SHA256SUMS.macos)
           cat candidate-macos/SHA256SUMS.macos
+      - name: Sign macOS updater archive with Tauri updater key
+        if: steps.signing_gate.outputs.signing_ready == 'true'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD#"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%%[!$'\r\n']*}"}"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD##*[!$'\r\n']}"}"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          (cd candidate-macos && shasum -a 256 -c SHA256SUMS.macos)
+          node node_modules/@tauri-apps/cli/tauri.js signer sign candidate-macos/*_aarch64.app.tar.gz
+      - name: Seal macOS candidate to private R2 and register Hub STAGED candidate
+        id: seal
+        if: steps.signing_gate.outputs.signing_ready == 'true'
+        shell: bash
+        env:
+          RELEASE_ID: ${{ needs.prepare.outputs.macos_release_id }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          TARGET: 'darwin-aarch64'
+          HUB_API_BASE_URL: ${{ vars.HUB_API_BASE_URL || secrets.HUB_API_BASE_URL || 'https://api.agenteamhub.com' }}
+          DESKTOP_RELEASE_ADMIN_TOKEN: ${{ secrets.DESKTOP_RELEASE_ADMIN_TOKEN }}
+          BETA_R2_ACCOUNT_ID: ${{ secrets.BETA_R2_ACCOUNT_ID }}
+          BETA_R2_BUCKET: ${{ secrets.BETA_R2_BUCKET || vars.BETA_R2_BUCKET || 'agenteam-releases-private' }}
+          BETA_R2_ACCESS_KEY_ID: ${{ secrets.BETA_R2_ACCESS_KEY_ID }}
+          BETA_R2_SECRET_ACCESS_KEY: ${{ secrets.BETA_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_ID"
+          test -n "$VERSION"
+          test -n "$SOURCE_SHA"
+          test -n "$DESKTOP_RELEASE_ADMIN_TOKEN"
+          case "$DESKTOP_RELEASE_ADMIN_TOKEN" in pt_*) echo "DESKTOP_RELEASE_ADMIN_TOKEN must not be a pt_ Skills publisher token" >&2; exit 1;; esac
+          test -n "$BETA_R2_ACCOUNT_ID"
+          test -n "$BETA_R2_BUCKET"
+          test -n "$BETA_R2_ACCESS_KEY_ID"
+          test -n "$BETA_R2_SECRET_ACCESS_KEY"
+          node scripts/publish-r2-release.mjs candidate-macos --private-candidate --release-id "$RELEASE_ID" --target "$TARGET" --version "$VERSION" --source-sha "$SOURCE_SHA" > candidate-seal.json
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs';
+
+          const summary = JSON.parse(readFileSync('candidate-seal.json', 'utf8'));
+          const expected = {
+            release_id: process.env.RELEASE_ID,
+            version: process.env.VERSION,
+            target: process.env.TARGET,
+            source_sha: process.env.SOURCE_SHA,
+          };
+          if (
+            summary.release_id !== expected.release_id
+            || summary.version !== expected.version
+            || summary.target !== expected.target
+            || summary.metadata?.source_sha !== expected.source_sha
+          ) {
+            throw new Error('Sealed macOS candidate summary does not match validated workflow identity');
+          }
+          const metadata = summary.metadata;
+          if (
+            !metadata
+            || metadata.artifact_key !== summary.artifact_key
+            || metadata.sha256 !== summary.sha256
+            || metadata.size_bytes !== summary.size_bytes
+          ) {
+            throw new Error('Sealed macOS candidate metadata is incomplete');
+          }
+          const hubUrl = (process.env.HUB_API_BASE_URL || '').trim().replace(/\/+$/, '');
+          if (!/^https?:\/\/[^\s]+$/.test(hubUrl)) throw new Error('Invalid HUB_API_BASE_URL');
+          const token = (process.env.DESKTOP_RELEASE_ADMIN_TOKEN || '').trim();
+          if (!token || token.startsWith('pt_')) throw new Error('Invalid DESKTOP_RELEASE_ADMIN_TOKEN');
+          const response = await fetch(`${hubUrl}/v1/desktop-updates/admin/candidates`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(metadata),
+          });
+          const text = await response.text();
+          let body = null;
+          try { body = JSON.parse(text); } catch { body = null; }
+          if (response.status !== 201) {
+            const code = body && typeof body === 'object' ? (body.error?.code ?? body.code ?? '') : '';
+            throw new Error(`Hub candidate STAGED registration failed: HTTP ${response.status}${code ? ` (${String(code)})` : ''}`);
+          }
+          if (!body || body.status !== 'STAGED' || body.release_id !== expected.release_id || body.target !== expected.target) {
+            throw new Error('Hub candidate registration did not confirm STAGED status for the expected macOS candidate');
+          }
+          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 200);
+          const outputs = {
+            release_id: summary.release_id,
+            sha256: summary.sha256,
+          };
+          const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`);
+          appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '### macOS candidate sealed and registered STAGED',
+            '',
+            `- Release ID: \`${sanitize(summary.release_id)}\``,
+            `- Target: \`${sanitize(summary.target)}\``,
+            `- Version: \`${sanitize(summary.version)}\``,
+            `- SHA-256: \`${sanitize(summary.sha256)}\``,
+            `- Size: \`${sanitize(summary.size_bytes)}\` bytes`,
+            '- Hub status: `STAGED`',
+            '',
+          ].join('\n'));
+          NODE
       - name: Clean up ephemeral macOS signing keychain and API key
         if: always()
         shell: bash
@@ -446,58 +965,60 @@ jobs:
           if [ -f "${RUNNER_TEMP}/agenteam-release-signing.keychain-db" ]; then
             security delete-keychain "${RUNNER_TEMP}/agenteam-release-signing.keychain-db" || true
           fi
-      - uses: actions/upload-artifact@v4
-        if: steps.signing_gate.outputs.signing_ready == 'true'
-        with:
-          name: AgenTeam-macOS-arm64-${{ github.sha }}
-          path: candidate-macos/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
 
-  publish_macos_r2:
-    if: needs.macos_arm64.outputs.artifact_ready == 'true' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_macos_r2 == true))
-    needs: [macos_arm64]
+  activate_beta_macos:
+    needs: [prepare, macos_arm64]
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && github.ref == 'refs/heads/main' && needs.prepare.outputs.build_macos == 'true' && needs.macos_arm64.outputs.target_status == 'AVAILABLE' && needs.macos_arm64.result == 'success' && inputs.activate_beta == true
     runs-on: ubuntu-latest
-    environment: agenteam-signing
-    timeout-minutes: 20
+    environment: agenteam-beta-publish
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'npm'
-      - uses: actions/download-artifact@v4
-        with:
-          name: AgenTeam-macOS-arm64-${{ github.sha }}
-          path: candidate-macos
-      - name: Install the locked signing CLI
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Sign macOS updater archive and prepare isolated latest-macos.json
+      - name: Activate darwin-aarch64 beta head
+        shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RELEASE_ID: ${{ needs.macos_arm64.outputs.release_id }}
+          TARGET: 'darwin-aarch64'
+          HUB_API_BASE_URL: ${{ vars.HUB_API_BASE_URL || secrets.HUB_API_BASE_URL || 'https://api.agenteamhub.com' }}
+          DESKTOP_RELEASE_ADMIN_TOKEN: ${{ secrets.DESKTOP_RELEASE_ADMIN_TOKEN }}
         run: |
-          set -eu
-          test -n "$TAURI_SIGNING_PRIVATE_KEY"
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD#"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%%[!$'\r\n']*}"}"
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD##*[!$'\r\n']}"}"
-          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-          (cd candidate-macos && sha256sum -c SHA256SUMS.macos)
-          node node_modules/@tauri-apps/cli/tauri.js signer sign candidate-macos/*_aarch64.app.tar.gz
-          node scripts/agenteam-release.mjs candidate-macos --platform darwin-aarch64
-      - name: Upload versioned macOS release to Cloudflare R2 and flip latest-macos.json
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
-        run: |
-          set -eu
-          test -n "$R2_ACCOUNT_ID"
-          test -n "$R2_ACCESS_KEY_ID"
-          test -n "$R2_SECRET_ACCESS_KEY"
-          node scripts/publish-r2-release.mjs candidate-macos --platform darwin-aarch64 --confirm-direct-production-publish
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+
+          const releaseId = (process.env.RELEASE_ID || '').trim();
+          if (!/^rel_[a-z0-9]{16,48}$/.test(releaseId)) throw new Error('Missing or invalid candidate release_id for activation');
+          const target = (process.env.TARGET || '').trim();
+          if (!['windows-x86_64', 'darwin-aarch64'].includes(target)) throw new Error('Invalid target');
+          const hubUrl = (process.env.HUB_API_BASE_URL || '').trim().replace(/\/+$/, '');
+          if (!/^https?:\/\/[^\s]+$/.test(hubUrl)) throw new Error('Invalid HUB_API_BASE_URL');
+          const token = (process.env.DESKTOP_RELEASE_ADMIN_TOKEN || '').trim();
+          if (!token || token.startsWith('pt_')) throw new Error('Invalid DESKTOP_RELEASE_ADMIN_TOKEN');
+          const response = await fetch(`${hubUrl}/v1/desktop-updates/admin/candidates/${encodeURIComponent(releaseId)}/activate`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: `Bearer ${token}`,
+            },
+            body: '{}',
+          });
+          const text = await response.text();
+          let body = null;
+          try { body = JSON.parse(text); } catch { body = null; }
+          if (response.status !== 200) {
+            const code = body && typeof body === 'object' ? (body.error?.code ?? body.code ?? '') : '';
+            throw new Error(`Hub activate failed: HTTP ${response.status}${code ? ` (${String(code)})` : ''}`);
+          }
+          if (!body || body.status !== 'ACTIVE' || body.release_id !== releaseId || body.active_release_id !== releaseId || body.target !== target) {
+            throw new Error('Hub activate did not confirm ACTIVE beta head for the expected macOS candidate');
+          }
+          const sanitize = (value) => String(value ?? '').replace(/[\r\n|`<>]/g, ' ').trim().slice(0, 200);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            `### Beta head activated (${sanitize(target)})`,
+            '',
+            `- Release ID: \`${sanitize(body.release_id)}\``,
+            `- Version: \`${sanitize(body.version)}\``,
+            `- Generation: \`${sanitize(body.generation)}\``,
+            `- Active head: \`${sanitize(body.active_release_id)}\``,
+            '',
+          ].join('\n'));
+          NODE

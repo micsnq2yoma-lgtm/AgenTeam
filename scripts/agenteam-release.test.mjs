@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import yaml from 'js-yaml';
 import { verifyInstaller } from './agenteam-release.mjs';
 import {
   IMMUTABLE_CACHE_CONTROL,
@@ -17,6 +18,36 @@ async function scratch(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
+
+function parseWorkflow(text, label) {
+  const parsed = yaml.load(text);
+  assert.ok(parsed && typeof parsed === 'object' && !Array.isArray(parsed), `${label} must parse to a YAML mapping`);
+  assert.ok(parsed.jobs && typeof parsed.jobs === 'object', `${label} must define jobs`);
+  return parsed;
+}
+
+function assertNoDirectInputsInRuns(parsed, label) {
+  for (const [jobId, job] of Object.entries(parsed.jobs)) {
+    for (const step of job.steps ?? []) {
+      if (typeof step.run === 'string') {
+        assert.doesNotMatch(
+          step.run,
+          /\$\{\{\s*inputs\./,
+          `${label} job ${jobId} step "${step.name ?? step.uses ?? 'run'}" must pass inputs through env, never directly inside run`,
+        );
+      }
+    }
+  }
+}
+
+const extractWorkflowStep = (workflowText, stepName) => {
+  const marker = `      - name: ${stepName}`;
+  const start = workflowText.indexOf(marker);
+  assert.notEqual(start, -1, `missing workflow step: ${stepName}`);
+  const rest = workflowText.slice(start + marker.length);
+  const nextStep = rest.search(/\r?\n {6}- (?:name:|uses:)|\r?\n {2}[a-z0-9_-]+:/i);
+  return nextStep === -1 ? workflowText.slice(start) : workflowText.slice(start, start + marker.length + nextStep);
+};
 
 test('the release verifier accepts Tauri signatures and rejects altered files and foreign keys', async t => {
   const dir = await scratch(t);
@@ -105,24 +136,11 @@ test('self-hosted release mirror, updater endpoint, upgrade feed, and release CI
     /Swatinem\/rust-cache@v2[\s\S]*workspaces:\s*\|\s*\r?\n\s*src-tauri\s*\r?\n\s*src-tauri\/document-worker\s*\r?\n[\s\S]*cache-on-failure:\s*true/,
   );
   assert.match(releaseWorkflow, /actions\/setup-node@v4[\s\S]*cache:\s*'npm'/);
-  assert.match(releaseWorkflow, /publish_r2:[\s\S]*default:\s*false/);
   assert.doesNotMatch(releaseWorkflow, /branches:\s*\[codex\/agenteam-release\]/);
   assert.doesNotMatch(releaseWorkflow, /^ {2}draft:\r?$/m);
-  assert.match(
-    releaseWorkflow,
-    /publish_r2:\s*\r?\n\s*if:\s*github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_r2 == true\)/,
-  );
-  assert.match(releaseWorkflow, /needs:\s*\[windows,\s*upgrade\]/);
-  assert.match(
-    releaseWorkflow,
-    /node scripts\/publish-r2-release\.mjs candidate --confirm-direct-production-publish(?:\r?\n|$)/,
-  );
-  assert.match(
-    releaseWorkflow,
-    /files=\(candidate\/latest\.json candidate\/\*-setup\.exe\.sig candidate\/SHA256SUMS\)/,
-  );
-  assert.match(releaseWorkflow, /gh release create "\$GITHUB_REF_NAME" "\$\{files\[@\]\}"/);
-  assert.doesNotMatch(releaseWorkflow, /gh release create[^\n]*candidate\/\*/);
+  assert.doesNotMatch(releaseWorkflow, /publish_r2:/);
+  assert.doesNotMatch(releaseWorkflow, /publish_macos_r2:/);
+  assert.match(releaseWorkflow, /node scripts\/publish-r2-release\.mjs candidate --private-candidate/);
   assert.equal(tauriConf.bundle.windows.nsis.compression, 'zlib');
 
   const cargoToml = await readFile(join(repoRoot, 'src-tauri/Cargo.toml'), 'utf8');
@@ -142,7 +160,7 @@ test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphol
     'https://download.agenteamhub.com/releases/latest-macos.json',
   ]);
 
-  // macos-unsigned-dmg.yml: free macos-26 runner, never self-hosted, dual caches, Info.plist checks, 14-day artifact
+  // macos-unsigned-dmg.yml: free macos-26 runner, never self-hosted, dual caches, Info.plist checks, no public candidate artifact
   assert.match(unsignedWorkflow, /runs-on:\s*macos-26/);
   assert.doesNotMatch(unsignedWorkflow, /self-hosted/i);
   assert.match(unsignedWorkflow, /Swatinem\/rust-cache@v2[\s\S]*src-tauri[\s\S]*src-tauri\/document-worker/);
@@ -152,31 +170,26 @@ test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphol
   assert.match(unsignedWorkflow, /com\.agenteam\.desktop/);
   assert.match(unsignedWorkflow, /LSMinimumSystemVersion/);
   assert.match(unsignedWorkflow, /13\.5/);
-  assert.match(unsignedWorkflow, /retention-days:\s*14/);
+  assert.doesNotMatch(unsignedWorkflow, /upload-artifact/);
+  assert.doesNotMatch(unsignedWorkflow, /download-artifact/);
+  assert.doesNotMatch(unsignedWorkflow, /retention-days:\s*14/);
+  assert.match(unsignedWorkflow, /permissions:\s*\r?\n\s*contents:\s*read/);
+  assert.match(unsignedWorkflow, /github\.repository == 'micsnq2yoma-lgtm\/AgenTeam'/);
+  assert.match(unsignedWorkflow, /not retained|forbids publishing candidate installer artifacts/i);
 
-  // release.yml: isolated macos_arm64 -> publish_macos_r2 channel, never blocks Windows publish_r2
+  // release.yml: isolated macos_arm64 -> private beta candidate channel; never blocks Windows candidate
   const buildMacosScript = await readFile(join(repoRoot, 'build_macos.sh'), 'utf8');
-  const extractWorkflowStep = (workflowText, stepName) => {
-    const marker = `      - name: ${stepName}`;
-    const start = workflowText.indexOf(marker);
-    assert.notEqual(start, -1, `missing workflow step: ${stepName}`);
-    const rest = workflowText.slice(start + marker.length);
-    const nextStep = rest.search(/\r?\n {6}- (?:name:|uses:)|\r?\n {2}[a-z0-9_-]+:/i);
-    return nextStep === -1 ? workflowText.slice(start) : workflowText.slice(start, start + marker.length + nextStep);
-  };
-
   assert.doesNotMatch(releaseWorkflow, /self-hosted/i);
+  assert.doesNotMatch(releaseWorkflow, /publish_macos_r2:/);
+  assert.doesNotMatch(releaseWorkflow, /publish_macos_r2:\r?\n(?:\s+[^\r\n]+\r?\n){0,4}\s+type:\s*boolean/);
   assert.match(
     releaseWorkflow,
-    /publish_macos_r2:\r?\n(?:\s+[^\r\n]+\r?\n){0,4}\s+type:\s*boolean\r?\n(?:\s+[^\r\n]+\r?\n){0,3}\s+default:\s*false/,
-  );
-  assert.match(
-    releaseWorkflow,
-    /macos_arm64:\s*\r?\n\s*if:\s*github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && \(github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_macos_r2 == true\)\)\s*\r?\n\s*runs-on:\s*macos-26\s*\r?\n\s*environment:\s*agenteam-signing/,
+    /macos_arm64:\s*\r?\n\s*needs:\s*prepare\s*\r?\n\s*if:\s*github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && github\.ref == 'refs\/heads\/main' && needs\.prepare\.outputs\.build_macos == 'true'\s*\r?\n\s*runs-on:\s*macos-26\s*\r?\n\s*environment:\s*agenteam-beta-publish/,
   );
   const signingGateStep = extractWorkflowStep(releaseWorkflow, 'Check Apple Developer ID and Notary secrets');
   assert.match(signingGateStep, /id:\s*signing_gate/);
   assert.match(signingGateStep, /signing_ready=false/);
+  assert.match(signingGateStep, /target_status=TARGET_DISABLED/);
   assert.match(signingGateStep, /TAURI_SIGNING_PRIVATE_KEY:\s*\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY\s*\}\}/);
   assert.match(signingGateStep, /\[ -n "\$\{TAURI_SIGNING_PRIVATE_KEY:-\}" \]/);
 
@@ -212,13 +225,186 @@ test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphol
   assert.match(releaseWorkflow, /com\.apple\.security\.get-task-allow/);
   assert.match(
     releaseWorkflow,
-    /publish_macos_r2:\s*\r?\n\s*if:\s*needs\.macos_arm64\.outputs\.artifact_ready == 'true' && \(github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_macos_r2 == true\)\)\s*\r?\n\s*needs:\s*\[macos_arm64\]/,
+    /node scripts\/publish-r2-release\.mjs candidate-macos --private-candidate --release-id "\$RELEASE_ID" --target "\$TARGET" --version "\$VERSION" --source-sha "\$SOURCE_SHA"/,
   );
-  assert.match(releaseWorkflow, /node scripts\/agenteam-release\.mjs candidate-macos --platform darwin-aarch64/);
-  assert.match(
-    releaseWorkflow,
-    /node scripts\/publish-r2-release\.mjs candidate-macos --platform darwin-aarch64 --confirm-direct-production-publish(?:\r?\n|$)/,
+  assert.doesNotMatch(releaseWorkflow, /node scripts\/publish-r2-release\.mjs candidate-macos --platform darwin-aarch64/);
+  assert.doesNotMatch(releaseWorkflow, /node scripts\/agenteam-release\.mjs candidate-macos/);
+  assert.doesNotMatch(releaseWorkflow, /actions\/upload-artifact/);
+});
+
+test('ISS-023 candidate, promote, and yank workflows enforce private sealing, gates, approval, and no-overwrite contracts', async () => {
+  const repoRoot = resolve(import.meta.dirname, '..');
+  const releaseWorkflow = await readFile(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+  const unsignedWorkflow = await readFile(join(repoRoot, '.github/workflows/macos-unsigned-dmg.yml'), 'utf8');
+  const promoteWorkflow = await readFile(join(repoRoot, '.github/workflows/promote-release.yml'), 'utf8');
+  const yankWorkflow = await readFile(join(repoRoot, '.github/workflows/yank-beta.yml'), 'utf8');
+
+  const releaseDoc = parseWorkflow(releaseWorkflow, 'release.yml');
+  const unsignedDoc = parseWorkflow(unsignedWorkflow, 'macos-unsigned-dmg.yml');
+  const promoteDoc = parseWorkflow(promoteWorkflow, 'promote-release.yml');
+  const yankDoc = parseWorkflow(yankWorkflow, 'yank-beta.yml');
+
+  for (const [label, text, doc] of [
+    ['release.yml', releaseWorkflow, releaseDoc],
+    ['macos-unsigned-dmg.yml', unsignedWorkflow, unsignedDoc],
+    ['promote-release.yml', promoteWorkflow, promoteDoc],
+    ['yank-beta.yml', yankWorkflow, yankDoc],
+  ]) {
+    assert.deepEqual(Object.keys(doc.on ?? {}), ['workflow_dispatch'], `${label} must be workflow_dispatch only`);
+    assertNoDirectInputsInRuns(doc, label);
+    assert.doesNotMatch(text, /--clobber/, `${label} must never allow overwriting release assets`);
+    assert.doesNotMatch(text, /actions\/upload-artifact/, `${label} must not upload public candidate artifacts`);
+    assert.doesNotMatch(text, /actions\/download-artifact/, `${label} must not depend on public candidate artifacts`);
+  }
+
+  // ---- release.yml: protected-main manual beta candidate pipeline ----
+  const releaseInputs = releaseDoc.on.workflow_dispatch.inputs;
+  assert.equal(releaseInputs.source_sha.required, true);
+  assert.ok(releaseInputs.release_id, 'release.yml must accept an optional release_id');
+  assert.deepEqual(releaseInputs.targets.options, ['windows-x86_64', 'darwin-aarch64', 'all']);
+  assert.equal(releaseInputs.activate_beta.default, true);
+  assert.equal(releaseInputs.activate_beta.type, 'boolean');
+  assert.deepEqual(releaseDoc.permissions, { contents: 'read' });
+  assert.equal(releaseDoc.concurrency['cancel-in-progress'], false);
+  assert.doesNotMatch(releaseWorkflow, /contents:\s*write/);
+  assert.doesNotMatch(releaseWorkflow, /^ {2}push:/m);
+  assert.doesNotMatch(releaseWorkflow, /github\.ref_type == 'tag'/);
+  assert.doesNotMatch(releaseWorkflow, /gh release/);
+  assert.doesNotMatch(releaseWorkflow, /secrets\.R2_/);
+  assert.doesNotMatch(releaseWorkflow, /^\s*R2_(?:ACCOUNT_ID|ACCESS_KEY_ID|SECRET_ACCESS_KEY|BUCKET):/m);
+  assert.doesNotMatch(releaseWorkflow, /--confirm-direct-production-publish/);
+
+  for (const [jobId, job] of Object.entries(releaseDoc.jobs)) {
+    if (jobId === 'prepare') continue;
+    assert.match(String(job.if ?? ''), /github\.repository == 'micsnq2yoma-lgtm\/AgenTeam'/, `${jobId} needs repo guard`);
+    assert.match(String(job.if ?? ''), /github\.ref == 'refs\/heads\/main'/, `${jobId} needs main-only guard`);
+  }
+  assert.equal(releaseDoc.jobs.windows_candidate.environment, 'agenteam-beta-publish');
+  assert.equal(releaseDoc.jobs.macos_arm64.environment, 'agenteam-beta-publish');
+  assert.deepEqual(releaseDoc.jobs.windows_gate.needs, ['prepare', 'windows_candidate']);
+  assert.equal(releaseDoc.jobs.windows_gate.strategy['fail-fast'], false);
+  assert.deepEqual(
+    releaseDoc.jobs.windows_gate.strategy.matrix.include.map(entry => entry.baseline),
+    ['Stable', 'ActiveBeta'],
   );
+  assert.equal(releaseDoc.jobs.windows_gate.environment, 'agenteam-beta-publish');
+  assert.deepEqual(releaseDoc.jobs.activate_beta_windows.needs, ['prepare', 'windows_candidate', 'windows_gate']);
+  assert.match(String(releaseDoc.jobs.activate_beta_windows.if), /needs\.windows_gate\.result == 'success'/);
+  assert.match(String(releaseDoc.jobs.activate_beta_windows.if), /inputs\.activate_beta == true/);
+  assert.deepEqual(releaseDoc.jobs.activate_beta_macos.needs, ['prepare', 'macos_arm64']);
+  assert.match(String(releaseDoc.jobs.activate_beta_macos.if), /needs\.macos_arm64\.outputs\.target_status == 'AVAILABLE'/);
+  assert.match(String(releaseDoc.jobs.activate_beta_macos.if), /inputs\.activate_beta == true/);
+
+  assert.match(releaseWorkflow, /node scripts\/publish-r2-release\.mjs candidate --private-candidate --release-id "\$RELEASE_ID" --target "\$TARGET" --version "\$VERSION" --source-sha "\$SOURCE_SHA"/);
+  assert.match(releaseWorkflow, /BETA_R2_ACCOUNT_ID/);
+  assert.match(releaseWorkflow, /BETA_R2_BUCKET/);
+  assert.match(releaseWorkflow, /BETA_R2_ACCESS_KEY_ID/);
+  assert.match(releaseWorkflow, /BETA_R2_SECRET_ACCESS_KEY/);
+  assert.match(releaseWorkflow, /\/v1\/desktop-updates\/admin\/candidates/);
+  assert.match(releaseWorkflow, /body\.status !== 'STAGED'/);
+  assert.match(releaseWorkflow, /body\.status !== 'ACTIVE'/);
+  assert.match(releaseWorkflow, /active_release_id !== releaseId/);
+  assert.match(releaseWorkflow, /\/activate/);
+  assert.match(releaseWorkflow, /DESKTOP_RELEASE_ADMIN_TOKEN/);
+  assert.match(releaseWorkflow, /pt_/);
+  assert.match(releaseWorkflow, /TARGET_DISABLED/);
+  assert.match(releaseWorkflow, /qa\/verify-windows-candidate-upgrade\.ps1/);
+  assert.match(releaseWorkflow, /-BaselineMode ActiveBeta -ActiveBetaInstallerPath 'N\/A'/);
+  assert.match(releaseWorkflow, /-BaselineMode Stable/);
+  assert.match(releaseWorkflow, /--qa-sandbox/);
+  assert.match(releaseWorkflow, /qa\/harness\/evidence-pack\.mjs/);
+  assert.match(releaseWorkflow, /verifyEvidencePack/);
+  assert.match(releaseWorkflow, /hashFileStreaming/);
+  assert.match(releaseWorkflow, /--qa-mock-hub-url/);
+
+  // ---- macos-unsigned-dmg.yml: compile/verify only, never publishes installer bytes ----
+  assert.deepEqual(unsignedDoc.permissions, { contents: 'read' });
+  assert.equal(unsignedDoc.jobs.build_unsigned_dmg['runs-on'], 'macos-26');
+  assert.match(String(unsignedDoc.jobs.build_unsigned_dmg.if), /github\.repository == 'micsnq2yoma-lgtm\/AgenTeam'/);
+  for (const step of unsignedDoc.jobs.build_unsigned_dmg.steps ?? []) {
+    assert.doesNotMatch(String(step.uses ?? ''), /upload-artifact|download-artifact/);
+  }
+
+  // ---- promote-release.yml: approval-gated single-package promotion + metadata-only GitHub release ----
+  const promoteInputs = promoteDoc.on.workflow_dispatch.inputs;
+  for (const inputName of [
+    'release_id',
+    'target',
+    'version',
+    'sha256',
+    'artifact_filename',
+    'source_sha',
+    'create_github_release',
+  ]) {
+    assert.ok(promoteInputs[inputName], `promote-release.yml missing dispatch input ${inputName}`);
+  }
+  assert.deepEqual(promoteInputs.target.options, ['windows-x86_64', 'darwin-aarch64']);
+  assert.equal(promoteInputs.create_github_release.default, false);
+  assert.deepEqual(promoteDoc.permissions, { contents: 'read' });
+  assert.equal(promoteDoc.concurrency.group, 'promote-release-${{ inputs.target }}');
+  assert.equal(promoteDoc.concurrency['cancel-in-progress'], false);
+  assert.equal(promoteDoc.jobs.promote.environment, 'production-release');
+  assert.match(String(promoteDoc.jobs.promote.if), /github\.repository == 'micsnq2yoma-lgtm\/AgenTeam'/);
+  assert.match(String(promoteDoc.jobs.promote.if), /github\.ref == 'refs\/heads\/main'/);
+  assert.match(promoteWorkflow, /node scripts\/promote-release\.mjs/);
+  assert.match(promoteWorkflow, /--hub-url/);
+  assert.match(promoteWorkflow, /BETA_R2_ACCOUNT_ID/);
+  assert.match(promoteWorkflow, /R2_ACCOUNT_ID/);
+  assert.match(promoteWorkflow, /DESKTOP_RELEASE_ADMIN_TOKEN/);
+  assert.match(promoteWorkflow, /pt_/);
+  assert.match(promoteWorkflow, /publicReadback\?\.signatureVerified !== true/);
+  assert.match(promoteWorkflow, /hubPromote\?\.status !== 'PROMOTED'/);
+  assert.match(promoteWorkflow, /GITHUB_STEP_SUMMARY/);
+  assert.match(promoteWorkflow, /sanitize/);
+  assert.doesNotMatch(promoteWorkflow, /TAURI_SIGNING_PRIVATE_KEY/);
+  assert.doesNotMatch(promoteWorkflow, /APPLE_/);
+  assert.doesNotMatch(promoteWorkflow, /gh release upload/i);
+  assert.doesNotMatch(promoteWorkflow, /^ {2}push:/m);
+  assert.doesNotMatch(promoteWorkflow, /github\.ref_type == 'tag'/);
+
+  const finalJob = promoteDoc.jobs.create_github_release;
+  assert.ok(finalJob, 'promote-release.yml must define the metadata-only GitHub release job');
+  assert.deepEqual(finalJob.permissions, { contents: 'write' });
+  assert.deepEqual(
+    Array.isArray(finalJob.needs) ? finalJob.needs : [finalJob.needs],
+    ['promote'],
+  );
+  assert.match(String(finalJob.if), /inputs\.create_github_release == true/);
+  assert.equal((promoteWorkflow.match(/contents:\s*write/g) ?? []).length, 1, 'only the GitHub Release job may hold contents: write');
+  for (const [jobId, job] of Object.entries(promoteDoc.jobs)) {
+    if (jobId === 'create_github_release') continue;
+    assert.notEqual(job.permissions?.contents, 'write', `${jobId} must not have contents: write`);
+  }
+  assert.match(promoteWorkflow, /gh api "repos\/\$\{GITHUB_REPOSITORY\}\/compare\/\$\{SOURCE_SHA\}\.\.\.main"/);
+  assert.match(promoteWorkflow, /--method POST "repos\/\$\{GITHUB_REPOSITORY\}\/git\/refs"/);
+  assert.match(promoteWorkflow, /gh release create "\$\{TAG\}"/);
+  assert.match(promoteWorkflow, /--verify-tag/);
+  assert.match(promoteWorkflow, /--notes-file release-meta\/notes\.md/);
+  assert.match(promoteWorkflow, /latest\.json/);
+  assert.match(promoteWorkflow, /latest-macos\.json/);
+  assert.match(promoteWorkflow, /SHA256SUMS/);
+  assert.match(promoteWorkflow, /metadata only; no installer bytes/i);
+
+  // ---- yank-beta.yml: minimal-permission, main-only revoke with tombstone confirmation ----
+  const yankInputs = yankDoc.on.workflow_dispatch.inputs;
+  assert.ok(yankInputs.release_id);
+  assert.ok(yankInputs.reason);
+  assert.deepEqual(yankDoc.permissions, { contents: 'read' });
+  assert.notEqual(yankDoc.jobs.yank.permissions?.contents, 'write');
+  assert.match(String(yankDoc.jobs.yank.if), /github\.repository == 'micsnq2yoma-lgtm\/AgenTeam'/);
+  assert.match(String(yankDoc.jobs.yank.if), /github\.ref == 'refs\/heads\/main'/);
+  assert.match(String(yankDoc.jobs.yank.environment), /^(agenteam-beta-publish|beta-ops)$/);
+  assert.equal(yankDoc.concurrency['cancel-in-progress'], false);
+  assert.match(yankWorkflow, /\/v1\/desktop-updates\/admin\/candidates\/\$\{encodeURIComponent\(releaseId\)\}\/revoke/);
+  assert.match(yankWorkflow, /body\.status !== 'REVOKED'/);
+  assert.match(yankWorkflow, /active_release_id/);
+  assert.match(yankWorkflow, /activeReleaseId === releaseId/);
+  assert.match(yankWorkflow, /activeReleaseId === null/);
+  assert.match(yankWorkflow, /DESKTOP_RELEASE_ADMIN_TOKEN/);
+  assert.match(yankWorkflow, /pt_/);
+  assert.match(yankWorkflow, /GITHUB_STEP_SUMMARY/);
+  assert.match(yankWorkflow, /sanitize/);
+  assert.doesNotMatch(yankWorkflow, /contents:\s*write/);
 });
 
 test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/latest-macos.json', async t => {
