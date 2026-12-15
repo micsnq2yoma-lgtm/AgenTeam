@@ -3351,28 +3351,34 @@ pub(crate) async fn set_channel(app: &AppHandle, channel: &str) -> Result<Update
     }
 }
 
-fn switch_to_stable(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
+fn switch_to_stable_locked(state: &mut RuntimeState) -> (UpdaterSnapshot, bool) {
+    let beta_involved = state.core.selected_channel() != UpdaterChannel::Stable
+        || state.core.effective_channel() != UpdaterChannel::Stable
+        || state.beta_binding.is_some()
+        || state
+            .core
+            .ready_meta()
+            .is_some_and(|meta| meta.channel == CacheChannel::Beta);
+    persist_stable_preference_locked(state);
     let mut cleanup = false;
-    let snapshot = {
+    if beta_involved {
+        cancel_active_locked(state);
+        cleanup = cleanup_beta_binding_and_ready_locked(state);
+        state.beta_binding = None;
+        state.core.switch_to_stable();
+    } else {
+        let _ = state.core.clear_stale_beta_error_on_stable();
+    }
+    (state.core.snapshot(), cleanup)
+}
+
+fn switch_to_stable(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
+    let (snapshot, cleanup) = {
         let mut state = lock_runtime();
-        let beta_involved = state.core.selected_channel() != UpdaterChannel::Stable
-            || state.core.effective_channel() != UpdaterChannel::Stable
-            || state.beta_binding.is_some()
-            || state
-                .core
-                .ready_meta()
-                .is_some_and(|meta| meta.channel == CacheChannel::Beta);
-        persist_stable_preference_locked(&mut state);
-        if beta_involved {
-            cancel_active_locked(&mut state);
-            cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
-            state.beta_binding = None;
-            state.core.switch_to_stable();
-        }
-        let snapshot = state.core.snapshot();
+        let (snapshot, cleanup) = switch_to_stable_locked(&mut state);
         drop(state);
         emit_snapshot(app, &snapshot);
-        snapshot
+        (snapshot, cleanup)
     };
     if cleanup {
         spawn_cleanup_flush();
@@ -5568,6 +5574,136 @@ mod tests {
         assert_eq!(persisted.org_slug, "agenteam-dev");
         assert_eq!(persisted.scope, valid_beta_scope());
         assert_eq!(state.channel_preference, Some(persisted));
+    }
+
+    #[test]
+    fn switch_to_stable_locked_clears_stale_beta_not_eligible_and_is_idempotent() {
+        let mut state = RuntimeState::new();
+        state.running_version = "0.8.17".to_string();
+        state.core = CoordinatorCore::new("0.8.17");
+
+        // Reproduce DEF-006: updater_set_channel("beta") denied -> updater_set_channel("stable").
+        state.core.switch_to_beta_denied();
+        let after_denied = state.core.snapshot();
+        assert_eq!(after_denied.sequence, 1);
+        assert_eq!(after_denied.channel_epoch, 0);
+        assert_eq!(after_denied.selected_channel, UpdaterChannel::Stable);
+        assert_eq!(after_denied.channel, UpdaterChannel::Stable);
+        assert_eq!(after_denied.eligible, Some(false));
+        assert_eq!(after_denied.phase, UpdaterPhase::Idle);
+        assert_eq!(after_denied.error_code, Some(UpdaterErrorCode::BetaNotEligible));
+
+        let (after_stable, cleanup) = switch_to_stable_locked(&mut state);
+        assert!(!cleanup);
+        assert_eq!(after_stable.sequence, 2);
+        assert_eq!(after_stable.channel_epoch, 0);
+        assert_eq!(after_stable.selected_channel, UpdaterChannel::Stable);
+        assert_eq!(after_stable.channel, UpdaterChannel::Stable);
+        assert_eq!(after_stable.phase, UpdaterPhase::Idle);
+        assert_eq!(after_stable.error_code, None);
+
+        // Repeated switch_to_stable calls are idempotent and do not bump sequence/channel_epoch.
+        let (repeated, cleanup_again) = switch_to_stable_locked(&mut state);
+        assert!(!cleanup_again);
+        assert_eq!(repeated.sequence, 2);
+        assert_eq!(repeated.channel_epoch, 0);
+        assert_eq!(repeated.error_code, None);
+
+        // Explicit 401 Unauthorized loss also clears cleanly when switching to stable.
+        state
+            .core
+            .set_eligibility_result(true, Some("agenteam-dev".to_string()), Some("stable".to_string()));
+        state.core.switch_to_beta_allowed();
+        assert!(state.core.apply_explicit_loss(UpdaterErrorCode::Unauthorized));
+        let before_clear = state.core.snapshot();
+        assert_eq!(before_clear.error_code, Some(UpdaterErrorCode::Unauthorized));
+        let (cleared, cleanup_lost) = switch_to_stable_locked(&mut state);
+        assert!(!cleanup_lost);
+        assert_eq!(cleared.sequence, before_clear.sequence + 1);
+        assert_eq!(cleared.channel_epoch, before_clear.channel_epoch);
+        assert_eq!(cleared.error_code, None);
+        assert_eq!(cleared.phase, UpdaterPhase::Idle);
+    }
+
+    #[test]
+    fn switch_to_stable_locked_preserves_stable_errors_and_ready_while_cleaning_active_beta() {
+        // Genuine stable-channel error (Offline) is not swallowed and does not bump channel_epoch.
+        let mut offline = RuntimeState::new();
+        offline.running_version = "0.8.17".to_string();
+        offline.core = CoordinatorCore::new("0.8.17");
+        let ticket = offline.core.begin_check();
+        assert!(offline.core.apply_network_error(&ticket, UpdaterErrorCode::Offline));
+        let before_offline = offline.core.snapshot();
+        let (after_offline, cleanup) = switch_to_stable_locked(&mut offline);
+        assert!(!cleanup);
+        assert_eq!(after_offline.sequence, before_offline.sequence);
+        assert_eq!(after_offline.channel_epoch, before_offline.channel_epoch);
+        assert_eq!(after_offline.phase, UpdaterPhase::Error);
+        assert_eq!(after_offline.error_code, Some(UpdaterErrorCode::Offline));
+
+        // Genuine stable-channel EgressBlocked (phase=Idle) is preserved.
+        let mut egress = RuntimeState::new();
+        egress.running_version = "0.8.17".to_string();
+        egress.core = CoordinatorCore::new("0.8.17");
+        let ticket = egress.core.begin_check();
+        assert!(egress.core.apply_egress_blocked(&ticket));
+        let before_egress = egress.core.snapshot();
+        let (after_egress, cleanup) = switch_to_stable_locked(&mut egress);
+        assert!(!cleanup);
+        assert_eq!(after_egress.sequence, before_egress.sequence);
+        assert_eq!(after_egress.channel_epoch, before_egress.channel_epoch);
+        assert_eq!(after_egress.phase, UpdaterPhase::Idle);
+        assert_eq!(after_egress.error_code, Some(UpdaterErrorCode::EgressBlocked));
+
+        // Valid stable Ready candidate is preserved without bumping channel_epoch.
+        let mut stable_ready = RuntimeState::new();
+        stable_ready.running_version = "0.8.17".to_string();
+        stable_ready.core = CoordinatorCore::new("0.8.17");
+        let stable_meta = CacheMeta {
+            schema_version: cache::CACHE_SCHEMA_VERSION,
+            channel: CacheChannel::Stable,
+            target: "windows-x86_64".to_string(),
+            scope: "stable".to_string(),
+            release_id: version::stable_release_id(VALID_SHA).unwrap(),
+            version: "0.8.18".to_string(),
+            sha256: VALID_SHA.to_string(),
+            size_bytes: 1024,
+            signature: "sig".to_string(),
+            generation: 0,
+            downloaded_at: "2026-12-15T05:00:00Z".to_string(),
+        };
+        assert!(stable_ready.core.restore_ready_from_cache(stable_meta));
+        let before_ready = stable_ready.core.snapshot();
+        let (after_ready, cleanup) = switch_to_stable_locked(&mut stable_ready);
+        assert!(!cleanup);
+        assert_eq!(after_ready.sequence, before_ready.sequence);
+        assert_eq!(after_ready.channel_epoch, before_ready.channel_epoch);
+        assert_eq!(after_ready.phase, UpdaterPhase::Ready);
+        assert_eq!(after_ready.version.as_deref(), Some("0.8.18"));
+        assert!(stable_ready.core.ready_meta().is_some());
+
+        // Switching from active beta clears binding, ready cache, and error while bumping channel_epoch.
+        let temp = tempfile::tempdir().unwrap();
+        let (mut beta_state, _meta, _binding, _file) = runtime_with_beta_ready(temp.path());
+        let before_beta = beta_state.core.snapshot();
+        let (after_beta, cleanup) = switch_to_stable_locked(&mut beta_state);
+        assert!(cleanup);
+        assert_eq!(after_beta.channel_epoch, before_beta.channel_epoch + 1);
+        assert_eq!(after_beta.sequence, before_beta.sequence + 1);
+        assert_eq!(after_beta.selected_channel, UpdaterChannel::Stable);
+        assert_eq!(after_beta.channel, UpdaterChannel::Stable);
+        assert_eq!(after_beta.phase, UpdaterPhase::Idle);
+        assert_eq!(after_beta.error_code, None);
+        assert!(beta_state.beta_binding.is_none());
+        assert!(beta_state.core.ready_meta().is_none());
+
+        // Subsequent allowed beta switch starts clean with error_code = None.
+        beta_state.core.switch_to_beta_allowed();
+        let back_to_beta = beta_state.core.snapshot();
+        assert_eq!(back_to_beta.channel_epoch, after_beta.channel_epoch + 1);
+        assert_eq!(back_to_beta.selected_channel, UpdaterChannel::Beta);
+        assert_eq!(back_to_beta.channel, UpdaterChannel::Beta);
+        assert_eq!(back_to_beta.error_code, None);
     }
 
     #[test]

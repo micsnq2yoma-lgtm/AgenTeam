@@ -73,6 +73,16 @@ impl UpdaterErrorCode {
             Self::BetaNotEligible | Self::Unauthorized => None,
         }
     }
+
+    /// Errors that belong exclusively to beta-channel eligibility, Hub beta
+    /// authentication, or beta release revocation. Once the user explicitly
+    /// settles on the stable channel, these stale beta errors must not linger.
+    pub const fn is_beta_only(self) -> bool {
+        matches!(
+            self,
+            Self::BetaNotEligible | Self::Unauthorized | Self::Revoked
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -698,6 +708,29 @@ impl CoordinatorCore {
         self.touch();
     }
 
+    /// Clear a stale beta-only error code while already on the stable channel
+    /// (for example after `switch_to_beta_denied` or `apply_explicit_loss`
+    /// already fell back to `stable`). Does not bump `channel_epoch`, does not
+    /// touch valid stable candidates, and never swallows genuine stable-channel
+    /// errors (`Offline`, `ServerError`, `EgressBlocked`, `IntegrityError`,
+    /// `VersionMismatch`). Returns `true` when state changed.
+    pub fn clear_stale_beta_error_on_stable(&mut self) -> bool {
+        if self.selected_channel != UpdaterChannel::Stable
+            || self.channel != UpdaterChannel::Stable
+        {
+            return false;
+        }
+        if !self.error_code.is_some_and(UpdaterErrorCode::is_beta_only) {
+            return false;
+        }
+        self.error_code = None;
+        if self.phase == UpdaterPhase::Error {
+            self.phase = UpdaterPhase::Idle;
+        }
+        self.touch();
+        true
+    }
+
     /// User switches to beta after Rust confirmed login + valid eligibility.
     pub fn switch_to_beta_allowed(&mut self) {
         self.channel_epoch = self.channel_epoch.saturating_add(1);
@@ -802,8 +835,16 @@ impl CoordinatorCore {
             if self.phase != UpdaterPhase::Error {
                 self.phase = UpdaterPhase::Idle;
             }
-        } else if self.selected_channel == UpdaterChannel::Beta {
-            if self.channel != UpdaterChannel::Beta {
+        } else {
+            if matches!(
+                self.error_code,
+                Some(UpdaterErrorCode::BetaNotEligible | UpdaterErrorCode::Unauthorized)
+            ) {
+                self.error_code = None;
+            }
+            if self.selected_channel == UpdaterChannel::Beta
+                && self.channel != UpdaterChannel::Beta
+            {
                 self.channel_epoch = self.channel_epoch.saturating_add(1);
                 self.channel = UpdaterChannel::Beta;
             }
@@ -1287,5 +1328,153 @@ mod tests {
         assert!(core.set_eligibility_result(false, None, None));
         assert_eq!(core.snapshot().admission_epoch, 2);
         assert_eq!(core.snapshot().selected_channel, UpdaterChannel::Stable);
+    }
+
+    #[test]
+    fn beta_only_error_classification_covers_every_variant() {
+        let all = [
+            (UpdaterErrorCode::BetaNotEligible, true),
+            (UpdaterErrorCode::Unauthorized, true),
+            (UpdaterErrorCode::Revoked, true),
+            (UpdaterErrorCode::Offline, false),
+            (UpdaterErrorCode::ServerError, false),
+            (UpdaterErrorCode::EgressBlocked, false),
+            (UpdaterErrorCode::IntegrityError, false),
+            (UpdaterErrorCode::VersionMismatch, false),
+        ];
+        for (code, expected) in all {
+            assert_eq!(code.is_beta_only(), expected, "unexpected classification for {code:?}");
+        }
+    }
+
+    #[test]
+    fn clear_stale_beta_error_on_stable_clears_beta_only_errors_without_bumping_channel_epoch() {
+        let mut core = CoordinatorCore::new("0.8.17");
+        core.switch_to_beta_denied();
+        let denied = core.snapshot();
+        assert_eq!(denied.sequence, 1);
+        assert_eq!(denied.channel_epoch, 0);
+        assert_eq!(denied.error_code, Some(UpdaterErrorCode::BetaNotEligible));
+
+        assert!(core.clear_stale_beta_error_on_stable());
+        let cleared = core.snapshot();
+        assert_eq!(cleared.sequence, 2);
+        assert_eq!(cleared.channel_epoch, 0);
+        assert_eq!(cleared.selected_channel, UpdaterChannel::Stable);
+        assert_eq!(cleared.channel, UpdaterChannel::Stable);
+        assert_eq!(cleared.phase, UpdaterPhase::Idle);
+        assert_eq!(cleared.error_code, None);
+
+        // Idempotent when called repeatedly.
+        assert!(!core.clear_stale_beta_error_on_stable());
+        assert_eq!(core.snapshot().sequence, 2);
+        assert_eq!(core.snapshot().channel_epoch, 0);
+
+        for code in [UpdaterErrorCode::Unauthorized, UpdaterErrorCode::BetaNotEligible] {
+            let mut core = eligible_beta_core("0.8.17");
+            core.apply_explicit_loss(code);
+            let before = core.snapshot();
+            assert_eq!(before.error_code, Some(code));
+            assert!(core.clear_stale_beta_error_on_stable());
+            let after = core.snapshot();
+            assert_eq!(after.sequence, before.sequence + 1);
+            assert_eq!(after.channel_epoch, before.channel_epoch);
+            assert_eq!(after.error_code, None);
+            assert_eq!(after.phase, UpdaterPhase::Idle);
+        }
+
+        // Must never clear while still on the beta channel.
+        let mut beta = eligible_beta_core("0.8.17");
+        let ticket = beta.begin_check();
+        assert!(beta.begin_download(&ticket, "0.8.18", "rel_01j9z3k4m5n6p7q8r9s0t1u2v3", 2, Some(10)));
+        assert!(beta.apply_ready(&ticket, beta_meta("0.8.18", 2)));
+        assert!(beta.apply_install_cache_failure(
+            "rel_01j9z3k4m5n6p7q8r9s0t1u2v3",
+            UpdaterErrorCode::Revoked,
+            true,
+        ));
+        let before = beta.snapshot();
+        assert!(!beta.clear_stale_beta_error_on_stable());
+        assert_eq!(beta.snapshot().sequence, before.sequence);
+        assert_eq!(beta.snapshot().error_code, Some(UpdaterErrorCode::Revoked));
+    }
+
+    #[test]
+    fn clear_stale_beta_error_on_stable_preserves_genuine_stable_errors_and_ready_candidate() {
+        for code in [
+            UpdaterErrorCode::Offline,
+            UpdaterErrorCode::ServerError,
+            UpdaterErrorCode::IntegrityError,
+            UpdaterErrorCode::VersionMismatch,
+        ] {
+            let mut core = CoordinatorCore::new("0.8.17");
+            let ticket = core.begin_check();
+            assert!(core.apply_error(&ticket, code));
+            let before = core.snapshot();
+            assert_eq!(before.phase, UpdaterPhase::Error);
+            assert_eq!(before.error_code, Some(code));
+            assert!(!core.clear_stale_beta_error_on_stable());
+            let after = core.snapshot();
+            assert_eq!(after.sequence, before.sequence);
+            assert_eq!(after.channel_epoch, before.channel_epoch);
+            assert_eq!(after.phase, UpdaterPhase::Error);
+            assert_eq!(after.error_code, Some(code));
+        }
+
+        // Stable EgressBlocked returns phase=Idle with error_code=EgressBlocked; must not be swallowed.
+        let mut egress = CoordinatorCore::new("0.8.17");
+        let ticket = egress.begin_check();
+        assert!(egress.apply_egress_blocked(&ticket));
+        let before = egress.snapshot();
+        assert_eq!(before.phase, UpdaterPhase::Idle);
+        assert_eq!(before.error_code, Some(UpdaterErrorCode::EgressBlocked));
+        assert!(!egress.clear_stale_beta_error_on_stable());
+        assert_eq!(egress.snapshot().sequence, before.sequence);
+        assert_eq!(egress.snapshot().error_code, Some(UpdaterErrorCode::EgressBlocked));
+
+        // Stable Ready candidate with transient Offline error remains intact.
+        let mut ready = CoordinatorCore::new("0.8.17");
+        let ticket = ready.begin_check();
+        assert!(ready.begin_download_without_release(&ticket, "0.8.18", Some(10)));
+        assert!(ready.apply_ready(&ticket, stable_meta("0.8.18")));
+        let ticket = ready.begin_check();
+        assert!(ready.apply_network_error(&ticket, UpdaterErrorCode::Offline));
+        let before = ready.snapshot();
+        assert_eq!(before.phase, UpdaterPhase::Ready);
+        assert_eq!(before.error_code, Some(UpdaterErrorCode::Offline));
+        assert!(!ready.clear_stale_beta_error_on_stable());
+        let after = ready.snapshot();
+        assert_eq!(after.sequence, before.sequence);
+        assert_eq!(after.channel_epoch, before.channel_epoch);
+        assert_eq!(after.phase, UpdaterPhase::Ready);
+        assert_eq!(after.version.as_deref(), Some("0.8.18"));
+        assert_eq!(after.error_code, Some(UpdaterErrorCode::Offline));
+        assert!(ready.ready_meta().is_some());
+    }
+
+    #[test]
+    fn regaining_eligibility_clears_stale_beta_denied_error_without_hiding_genuine_errors() {
+        let mut core = CoordinatorCore::new("0.8.17");
+        core.switch_to_beta_denied();
+        assert_eq!(core.snapshot().error_code, Some(UpdaterErrorCode::BetaNotEligible));
+        assert!(core.set_eligibility_result(true, Some("agenteam-dev".into()), Some("stable".into())));
+        let snap = core.snapshot();
+        assert_eq!(snap.eligible, Some(true));
+        assert_eq!(snap.error_code, None);
+
+        let mut lost = eligible_beta_core("0.8.17");
+        lost.apply_explicit_loss(UpdaterErrorCode::Unauthorized);
+        assert_eq!(lost.snapshot().error_code, Some(UpdaterErrorCode::Unauthorized));
+        assert!(lost.set_eligibility_result(true, Some("agenteam-dev".into()), Some("stable".into())));
+        assert_eq!(lost.snapshot().eligible, Some(true));
+        assert_eq!(lost.snapshot().error_code, None);
+
+        // Genuine stable Offline error is preserved when eligibility flips None -> Some(true).
+        let mut stable_err = CoordinatorCore::new("0.8.17");
+        let ticket = stable_err.begin_check();
+        assert!(stable_err.apply_network_error(&ticket, UpdaterErrorCode::Offline));
+        assert!(stable_err.set_eligibility_result(true, Some("agenteam-dev".into()), Some("stable".into())));
+        assert_eq!(stable_err.snapshot().eligible, Some(true));
+        assert_eq!(stable_err.snapshot().error_code, Some(UpdaterErrorCode::Offline));
     }
 }
