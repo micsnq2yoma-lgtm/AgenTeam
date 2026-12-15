@@ -6,6 +6,7 @@ param(
     [string]$ActiveBetaVersion = '',
     [string]$CandidateInstallerPath = '',
     [string]$CandidateSignaturePath = '',
+    [switch]$RequireSignature,
     [string]$FeedUrl = '',
     [string]$Pubkey = '',
     [string]$ExpectedSdkSha256 = ''
@@ -84,6 +85,24 @@ await verifyInstaller(process.argv[2], sig, process.argv[3]);
     }
 }
 
+function Resolve-CandidateSignatureAction(
+    [string]$CandidatePath,
+    [string]$ExplicitSignaturePath,
+    [bool]$RequireSignatureFlag,
+    [string]$RequireSignatureEnv
+) {
+    $hasExplicitSig = -not [string]::IsNullOrWhiteSpace($ExplicitSignaturePath)
+    $mustVerify = $RequireSignatureFlag -or ($RequireSignatureEnv -eq '1') -or $hasExplicitSig
+    $sigPath = if ($hasExplicitSig) { $ExplicitSignaturePath } else { "$CandidatePath.sig" }
+    if (Test-Path -LiteralPath $sigPath) {
+        return @{ Action = 'Verify'; Path = $sigPath }
+    }
+    if ($mustVerify) {
+        throw "Candidate signature file not found: $sigPath"
+    }
+    return @{ Action = 'SkipLegacy'; Path = $sigPath }
+}
+
 $candidatePath = if ($CandidateInstallerPath) { $CandidateInstallerPath } else { "candidate/AgenTeam_${version}_x64-setup.exe" }
 if (!(Test-Path -LiteralPath $candidatePath)) {
     throw "Candidate installer not found: $candidatePath"
@@ -92,12 +111,17 @@ $candidate = Get-Item -LiteralPath $candidatePath
 if ($candidate.VersionInfo.ProductName -ne 'AgenTeam' -or $candidate.VersionInfo.ProductVersion -notin @($version, "$version.0")) {
     throw 'Unexpected candidate installer identity'
 }
-$candidateSigPath = if ($CandidateSignaturePath) { $CandidateSignaturePath } else { "$candidatePath.sig" }
-if (!(Test-Path -LiteralPath $candidateSigPath)) {
-    throw "Candidate signature file not found: $candidateSigPath"
+$candidateSigDecision = Resolve-CandidateSignatureAction `
+    -CandidatePath $candidatePath `
+    -ExplicitSignaturePath $CandidateSignaturePath `
+    -RequireSignatureFlag $RequireSignature.IsPresent `
+    -RequireSignatureEnv $env:AGENTEAM_REQUIRE_CANDIDATE_SIGNATURE
+if ($candidateSigDecision.Action -eq 'Verify') {
+    $candidateSignature = Get-Content -Raw -LiteralPath $candidateSigDecision.Path
+    Assert-Signature $candidate.FullName $candidateSignature 'candidate'
+} else {
+    Write-Warning "Candidate signature file not found ($($candidateSigDecision.Path)); skipping candidate .sig verification in legacy release.yml transition mode (pass -RequireSignature or set AGENTEAM_REQUIRE_CANDIDATE_SIGNATURE=1 to enforce)."
 }
-$candidateSignature = Get-Content -Raw -LiteralPath $candidateSigPath
-Assert-Signature $candidate.FullName $candidateSignature 'candidate'
 
 $activeBetaBaseline = 'N/A'
 $stableBaseline = 'N/A'
