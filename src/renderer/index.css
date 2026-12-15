@@ -3217,3 +3217,192 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   background: var(--accent-warm-subtle);
   color: var(--accent);
 }
+
+/* ==========================================================================
+   GlobalSidebar Dual-Mode Switch (智能体会话 ↔ 智能体会议)
+   Button palette: Option B (charcoal ↔ warm white terracotta border)
+   Flip motion: Option A (3D rotateX button card + sheen, rotateY sidebar flip + stagger)
+   Zero permanent will-change; full prefers-reduced-motion fallback.
+   ========================================================================== */
+.global-sidebar-mode-switch-wrap {
+  perspective: 900px;
+}
+
+.global-sidebar-mode-btn {
+  position: relative;
+  height: 2.375rem;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  transform-style: preserve-3d;
+  transition: transform 560ms cubic-bezier(0.34, 1.38, 0.64, 1);
+}
+
+.global-sidebar-mode-btn[data-workspace-mode='meeting'] {
+  transform: rotateX(180deg);
+}
+
+.global-sidebar-mode-btn-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0 0.75rem;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+  transition: box-shadow 200ms ease, filter 160ms ease, border-color 200ms ease;
+}
+
+.global-sidebar-mode-btn:hover:not(:disabled) .global-sidebar-mode-btn-face {
+  box-shadow: var(--theme-shadow-sm);
+}
+
+.global-sidebar-mode-btn:active:not(:disabled) .global-sidebar-mode-btn-face {
+  filter: brightness(0.96);
+}
+
+/* Specular light sweep during 3D flip (Option A) */
+.global-sidebar-mode-btn-face::after {
+  content: '';
+  position: absolute;
+  top: -40%;
+  left: -60%;
+  width: 45%;
+  height: 180%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 100%
+  );
+  transform: translateX(-120%) skewX(-18deg);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.global-sidebar-mode-btn.is-flipping .global-sidebar-mode-btn-face::after {
+  animation: global-sidebar-mode-sheen 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes global-sidebar-mode-sheen {
+  0% { transform: translateX(-120%) skewX(-18deg); opacity: 0; }
+  35% { opacity: 1; }
+  100% { transform: translateX(460%) skewX(-18deg); opacity: 0; }
+}
+
+/* Front face (Option B charcoal): shown in 智能体会话 mode -> displays 智能体会议 */
+.global-sidebar-mode-btn-face-front {
+  background-color: color-mix(in srgb, var(--ink) 92%, var(--paper));
+  color: var(--paper);
+  border: 1px solid color-mix(in srgb, var(--paper) 8%, transparent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+.global-sidebar-mode-btn-badge-front {
+  background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: color-mix(in srgb, var(--accent) 82%, var(--paper));
+}
+
+/* Back face (Option B warm white terracotta border): shown in 智能体会议 mode -> displays 智能体会话 */
+.global-sidebar-mode-btn-face-back {
+  transform: rotateX(180deg);
+  background-color: var(--paper-elevated);
+  color: var(--ink);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.global-sidebar-mode-btn-badge-back {
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-mode-btn-face-front {
+  background-color: color-mix(in srgb, var(--paper-elevated) 84%, var(--ink));
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-mode-btn-face-back {
+  background-color: color-mix(in srgb, var(--paper-elevated) 92%, var(--accent-warm-subtle));
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
+}
+
+/* Lower sidebar list 3D flip stage (Option A) */
+.global-sidebar-mode-stage {
+  perspective: 1100px;
+}
+
+.global-sidebar-mode-flip-card {
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.global-sidebar-mode-flip-card.is-flipping-meeting {
+  animation: global-sidebar-deck-in-meeting 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.global-sidebar-mode-flip-card.is-flipping-chat {
+  animation: global-sidebar-deck-in-chat 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes global-sidebar-deck-in-meeting {
+  0% {
+    opacity: 0;
+    transform: rotateY(-58deg) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: rotateY(0deg) scale(1);
+  }
+}
+
+@keyframes global-sidebar-deck-in-chat {
+  0% {
+    opacity: 0;
+    transform: rotateY(58deg) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: rotateY(0deg) scale(1);
+  }
+}
+
+.global-sidebar-mode-flip-card.is-flipping-meeting .global-sidebar-mode-stagger-item,
+.global-sidebar-mode-flip-card.is-flipping-chat .global-sidebar-mode-stagger-item {
+  animation: global-sidebar-stagger-float 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger-index, 0) * 28ms + 90ms);
+}
+
+@keyframes global-sidebar-stagger-float {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .global-sidebar-mode-btn,
+  .global-sidebar-mode-btn-face {
+    transition: none;
+  }
+
+  .global-sidebar-mode-btn.is-flipping .global-sidebar-mode-btn-face::after,
+  .global-sidebar-mode-flip-card.is-flipping-meeting,
+  .global-sidebar-mode-flip-card.is-flipping-chat,
+  .global-sidebar-mode-flip-card.is-flipping-meeting .global-sidebar-mode-stagger-item,
+  .global-sidebar-mode-flip-card.is-flipping-chat .global-sidebar-mode-stagger-item {
+    animation: none;
+  }
+}

@@ -16,6 +16,7 @@
     "switchTo": "Switch to {{title}}",
     "agentNetwork": "Device Network",
     "teamOffice": "Agent Overview",
+    "agentChat": "Agent Chat",
     "meeting": "Agent Meeting",
     "projectManagement": "Project Management",
     "bots": "Chat bots"
@@ -40,6 +41,7 @@
     "newChat": "Create Agent",
     "createTeam": "Create team",
     "teamOffice": "Agent Overview",
+    "agentChat": "Agent Chat",
     "meeting": "Agent Meeting",
     "search": "Search",
     "searchBarPlaceholder": "Search agents or chats",

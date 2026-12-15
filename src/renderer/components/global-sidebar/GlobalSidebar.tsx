@@ -88,6 +88,7 @@ import {
   SettingsIcon,
   SidebarIcon,
   TasksIcon,
+  TeamIcon,
   MessageCircleIcon,
   FolderIcon,
 } from '@/components/icons';
@@ -146,11 +147,15 @@ import {
   GLOBAL_SIDEBAR_DRAG_TRANSITION_MS,
   getShowAutomationSessions,
   loadGlobalSidebarPreference,
+  loadSidebarWorkspaceMode,
   pruneRemovedWorkspaceKeys,
   resolveGlobalSidebarMode,
   saveGlobalSidebarPreference,
+  saveSidebarWorkspaceMode,
   resolveExpandedTeamCardKeys,
+  resolveExpandedWorkspaceKeys,
   type GlobalSidebarPreferenceV1,
+  type SidebarWorkspaceMode,
 } from '@/utils/globalSidebarPreference';
 import { collectArchivedEmployeeSessionIds, isSessionVisible } from '@/utils/sessionVisibility';
 import { isTauriEnvironment } from '@/utils/browserMock';
@@ -290,6 +295,8 @@ interface GlobalSidebarProps {
   onOpenTeamOffice?: () => void;
   /** 智能体会议: resident multi-agent group chat. */
   onOpenMeeting?: () => void;
+  /** Switch back to 智能体会话 mode (leaves meeting view when currently on it). */
+  onSwitchToChatMode?: () => void;
   /** 知识库: Launcher knowledge manager surface. */
   onOpenKnowledge?: () => void;
   /** 项目管理: Gantt / Kanban board & reminder workspace. */
@@ -529,6 +536,7 @@ export default memo(function GlobalSidebar({
   sessionNotificationBadgeCounts,
   onOpenTaskCenter,
   onOpenMeeting,
+  onSwitchToChatMode,
   onOpenKnowledge,
   onOpenProjectManagement,
   projectManagementAlertCount = 0,
@@ -659,6 +667,13 @@ export default memo(function GlobalSidebar({
   const [pendingDeleteSession, setPendingDeleteSession] = useState<SessionMetadata | null>(null);
   const [statsSession, setStatsSession] = useState<SessionMetadata | null>(null);
   const [createMemberProject, setCreateMemberProject] = useState<Project | null>(null);
+  const [workspaceMode, setWorkspaceMode] = useState<SidebarWorkspaceMode>(() => loadSidebarWorkspaceMode());
+  const [modeFlipNonce, setModeFlipNonce] = useState(0);
+  const [isModeFlipping, setIsModeFlipping] = useState(false);
+  const modeFlipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (modeFlipTimerRef.current !== null) clearTimeout(modeFlipTimerRef.current);
+  }, []);
   const [searchExpandedWorkspaceKey, setSearchExpandedWorkspaceKey] = useState<string | null>(null);
   const pinInFlightRef = useRef(new Set<string>());
   const archiveInFlightRef = useRef(new Set<string>());
@@ -712,8 +727,12 @@ export default memo(function GlobalSidebar({
     [activeProjects],
   );
   const persistedExpandedWorkspaceKeys = useMemo(
-    () => resolveExpandedTeamCardKeys(preference, activeWorkspacePaths),
-    [activeWorkspacePaths, preference],
+    () => (
+      workspaceMode === 'chat'
+        ? resolveExpandedWorkspaceKeys(preference, activeWorkspacePaths)
+        : resolveExpandedTeamCardKeys(preference, activeWorkspacePaths)
+    ),
+    [activeWorkspacePaths, preference, workspaceMode],
   );
   const expandedWorkspaceKeys = useMemo(() => {
     if (!searchExpandedWorkspaceKey) return persistedExpandedWorkspaceKeys;
@@ -944,8 +963,38 @@ export default memo(function GlobalSidebar({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [forceRail, handleToggleMode]);
 
+  const handleToggleWorkspaceMode = useCallback(() => {
+    const nextMode: SidebarWorkspaceMode = workspaceMode === 'chat' ? 'meeting' : 'chat';
+    setWorkspaceMode(nextMode);
+    saveSidebarWorkspaceMode(nextMode);
+    setModeFlipNonce((current) => current + 1);
+    setIsModeFlipping(true);
+    if (modeFlipTimerRef.current !== null) clearTimeout(modeFlipTimerRef.current);
+    modeFlipTimerRef.current = setTimeout(() => {
+      setIsModeFlipping(false);
+      modeFlipTimerRef.current = null;
+    }, 620);
+    if (nextMode === 'meeting') {
+      onOpenMeeting?.();
+    } else {
+      onSwitchToChatMode?.();
+    }
+  }, [onOpenMeeting, onSwitchToChatMode, workspaceMode]);
+
   const handleToggleWorkspace = useCallback((project: Project) => {
     const key = normalizeWorkspacePathIdentity(project.path);
+    if (workspaceMode === 'chat') {
+      if (searchExpandedWorkspaceKey === key) {
+        setSearchExpandedWorkspaceKey(null);
+      }
+      updatePreference((current) => {
+        const collapsed = new Set(current.collapsedWorkspaceKeys);
+        if (collapsed.has(key)) collapsed.delete(key);
+        else collapsed.add(key);
+        return { ...current, collapsedWorkspaceKeys: [...collapsed] };
+      });
+      return;
+    }
     const wasSearchExpandedOnly =
       searchExpandedWorkspaceKey === key
       && !(preferenceRef.current.expandedTeamCardKeys ?? []).includes(key);
@@ -962,7 +1011,7 @@ export default memo(function GlobalSidebar({
       else keys.add(key);
       return { ...current, expandedTeamCardKeys: [...keys] };
     });
-  }, [searchExpandedWorkspaceKey, updatePreference]);
+  }, [searchExpandedWorkspaceKey, updatePreference, workspaceMode]);
 
   const rememberChildLayerOrigin = useCallback((origin?: HTMLElement | null) => {
     childLayerReturnFocusRef.current = origin ?? flyoutTriggerRef.current;
@@ -1438,6 +1487,8 @@ export default memo(function GlobalSidebar({
     && navigator.platform.toLowerCase().includes('win');
   const tree = (
     <WorkspaceTree
+      workspaceMode={workspaceMode}
+      modeFlipNonce={modeFlipNonce}
       fadeBottom={expanded}
       showSearchTrigger={expanded}
       searchAvailable={searchAvailable}
@@ -1618,26 +1669,46 @@ export default memo(function GlobalSidebar({
         >
           {expanded ? (
             <div className="global-sidebar-nav-tray flex flex-col gap-1.5" data-global-sidebar-nav-tray>
-              <button
-                type="button"
-                onClick={() => onOpenMeeting?.()}
-                disabled={!onOpenMeeting}
-                aria-current={activeView === 'meeting' ? 'page' : undefined}
-                aria-label={t('globalSidebar.meeting')}
-                data-global-sidebar-nav-button
-                data-global-sidebar-meeting-button
-                className={`global-sidebar-meeting-btn flex w-full items-center justify-center gap-2 px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                  !onOpenMeeting ? 'cursor-not-allowed opacity-45' : ''
-                }`}
-              >
-                <span
-                  className="global-sidebar-meeting-badge flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
-                  aria-hidden="true"
+              <div className="global-sidebar-mode-switch-wrap">
+                <button
+                  type="button"
+                  onClick={handleToggleWorkspaceMode}
+                  aria-current={workspaceMode === 'meeting' && activeView === 'meeting' ? 'page' : undefined}
+                  aria-label={workspaceMode === 'chat' ? t('globalSidebar.meeting') : t('globalSidebar.agentChat')}
+                  data-global-sidebar-nav-button
+                  data-global-sidebar-meeting-button
+                  data-global-sidebar-mode-switch
+                  data-workspace-mode={workspaceMode}
+                  className={`global-sidebar-mode-btn w-full text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    isModeFlipping ? 'is-flipping' : ''
+                  }`}
                 >
-                  <MessageCircleIcon className="h-3.5 w-3.5" />
-                </span>
-                <span className="min-w-0 truncate">{t('globalSidebar.meeting')}</span>
-              </button>
+                  <span
+                    className="global-sidebar-mode-btn-face global-sidebar-mode-btn-face-front"
+                    aria-hidden={workspaceMode === 'meeting'}
+                  >
+                    <span
+                      className="global-sidebar-mode-btn-badge global-sidebar-mode-btn-badge-front flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
+                      aria-hidden="true"
+                    >
+                      <TeamIcon className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="min-w-0 truncate">{t('globalSidebar.meeting')}</span>
+                  </span>
+                  <span
+                    className="global-sidebar-mode-btn-face global-sidebar-mode-btn-face-back"
+                    aria-hidden={workspaceMode === 'chat'}
+                  >
+                    <span
+                      className="global-sidebar-mode-btn-badge global-sidebar-mode-btn-badge-back flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
+                      aria-hidden="true"
+                    >
+                      <MessageCircleIcon className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="min-w-0 truncate">{t('globalSidebar.agentChat')}</span>
+                  </span>
+                </button>
+              </div>
 
               <div className="grid grid-cols-2 gap-1.5" data-global-sidebar-nav-cards>
                 <button
@@ -1700,11 +1771,10 @@ export default memo(function GlobalSidebar({
             <>
               <SidebarNavButton
                 expanded={false}
-                active={activeView === 'meeting'}
-                disabled={!onOpenMeeting}
-                icon={<MessageCircleIcon className="h-4 w-4" />}
-                label={t('globalSidebar.meeting')}
-                onClick={() => onOpenMeeting?.()}
+                active={workspaceMode === 'meeting' && activeView === 'meeting'}
+                icon={workspaceMode === 'chat' ? <TeamIcon className="h-4 w-4" /> : <MessageCircleIcon className="h-4 w-4" />}
+                label={workspaceMode === 'chat' ? t('globalSidebar.meeting') : t('globalSidebar.agentChat')}
+                onClick={handleToggleWorkspaceMode}
               />
               <SidebarNavButton
                 expanded={false}
@@ -2043,6 +2113,8 @@ export default memo(function GlobalSidebar({
 });
 
 interface WorkspaceTreeProps {
+  workspaceMode: SidebarWorkspaceMode;
+  modeFlipNonce: number;
   fadeBottom: boolean;
   projects: Project[];
   archivedProjects: Project[];
@@ -2099,11 +2171,13 @@ interface WorkspaceTreeProps {
 
 function WorkspaceSessionBranch({
   expanded,
+  classicLayout = false,
   leaderContent,
   hasTreeContent = true,
   children,
 }: {
   expanded: boolean;
+  classicLayout?: boolean;
   leaderContent?: ReactNode;
   hasTreeContent?: boolean;
   children: ReactNode;
@@ -2160,24 +2234,43 @@ function WorkspaceSessionBranch({
         }`}
       >
         {rendered && (
-          <div className="global-sidebar-team-sublist" data-global-sidebar-team-sublist>
-            {leaderContent ? (
+          classicLayout ? (
+            leaderContent ? (
               <>
-                <div className="space-y-0.5" data-global-sidebar-leader-section>
+                <div className="ml-2 space-y-1 pt-0.5" data-global-sidebar-leader-section>
                   {leaderContent}
                 </div>
                 {hasTreeContent && (
-                  <div className="mt-1 border-t border-[var(--line-subtle)] pt-1" data-global-sidebar-member-tree>
+                  <div className="ml-6 mt-[5px] border-l border-[var(--line-subtle)] pl-1.5" data-global-sidebar-member-tree>
                     {children}
                   </div>
                 )}
               </>
             ) : (
-              <div>
+              <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
                 {children}
               </div>
-            )}
-          </div>
+            )
+          ) : (
+            <div className="global-sidebar-team-sublist" data-global-sidebar-team-sublist>
+              {leaderContent ? (
+                <>
+                  <div className="space-y-0.5" data-global-sidebar-leader-section>
+                    {leaderContent}
+                  </div>
+                  {hasTreeContent && (
+                    <div className="mt-1 border-t border-[var(--line-subtle)] pt-1" data-global-sidebar-member-tree>
+                      {children}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div>
+                  {children}
+                </div>
+              )}
+            </div>
+          )
         )}
       </div>
     </div>
@@ -2185,6 +2278,8 @@ function WorkspaceSessionBranch({
 }
 
 function WorkspaceTree({
+  workspaceMode,
+  modeFlipNonce,
   fadeBottom,
   showSearchTrigger = false,
   searchAvailable = false,
@@ -2460,8 +2555,20 @@ function WorkspaceTree({
             </button>
           </div>
         ) : (
-          <div data-global-sidebar-workspace-list>
-            {projects.map((project, index) => {
+          <div
+            className="global-sidebar-mode-stage"
+            data-global-sidebar-mode-stage={workspaceMode}
+          >
+            <div
+              key={modeFlipNonce > 0 ? `${workspaceMode}-${modeFlipNonce}` : 'initial'}
+              className={
+                modeFlipNonce > 0
+                  ? `global-sidebar-mode-flip-card is-flipping-${workspaceMode}`
+                  : 'global-sidebar-mode-flip-card'
+              }
+              data-global-sidebar-workspace-list
+            >
+              {projects.map((project, index) => {
               const key = normalizeWorkspacePathIdentity(project.path);
               const sessions = sessionsByWorkspace.get(key) ?? [];
               const { recent, earlier } = partitionWorkspaceSessions(sessions, nowMs, {
@@ -2557,37 +2664,59 @@ function WorkspaceTree({
               return (
                 <div
                   key={project.id}
-                  className="mb-1"
+                  className={workspaceMode === 'meeting' ? 'mb-1 global-sidebar-mode-stagger-item' : 'global-sidebar-mode-stagger-item'}
+                  style={modeFlipNonce > 0 ? ({ '--stagger-index': Math.min(index, 8) } as React.CSSProperties) : undefined}
                   ref={(node) => {
                     if (node) workspaceRefs.current.set(key, node);
                     else workspaceRefs.current.delete(key);
                   }}
                 >
-                  <WorkspaceRow
-                    project={project}
-                    expanded={expandedSet.has(key)}
-                    active={isActiveWorkspaceContext}
-                    isGenerating={teamActivity?.running ?? false}
-                    waitingCount={teamActivity?.waiting ?? 0}
-                    hasCompleted={teamActivity?.completed ?? false}
-                    memberCount={sessions.length}
-                    summaryLead={summaryLead}
-                    summaryText={summaryText}
-                    latestActiveAt={latestActiveAt}
-                    recentlyCreated={recentlyCreatedWorkspaceKey === key}
-                    actionTipPosition={index === 0 ? 'bottom' : 'top'}
-                    onOpenCard={handleOpenTeamCard}
-                    onToggle={() => onToggleWorkspace(project)}
-                    onCreateMember={(origin) => onCreateMember(project, origin)}
-                    onTogglePin={() => onTogglePin(project)}
-                    onAgentSettings={(origin) => onAgentSettings(project, origin)}
-                    onArchive={() => onArchive(project)}
-                    onOpenFolder={() => onOpenFolder(project)}
-                    onRemove={(origin) => onRemove(project, origin)}
-                    onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
-                  />
+                  {workspaceMode === 'chat' ? (
+                    <ClassicWorkspaceRow
+                      project={project}
+                      expanded={expandedSet.has(key)}
+                      active={isActiveWorkspaceContext && !activeSessionId}
+                      isGenerating={teamActivity?.running ?? false}
+                      waitingCount={teamActivity?.waiting ?? 0}
+                      recentlyCreated={recentlyCreatedWorkspaceKey === key}
+                      actionTipPosition={index === 0 ? 'bottom' : 'top'}
+                      onToggle={() => onToggleWorkspace(project)}
+                      onOpenWorkspace={() => onOpenWorkspace(project)}
+                      onTogglePin={() => onTogglePin(project)}
+                      onAgentSettings={(origin) => onAgentSettings(project, origin)}
+                      onArchive={() => onArchive(project)}
+                      onOpenFolder={() => onOpenFolder(project)}
+                      onRemove={(origin) => onRemove(project, origin)}
+                      onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
+                    />
+                  ) : (
+                    <WorkspaceRow
+                      project={project}
+                      expanded={expandedSet.has(key)}
+                      active={isActiveWorkspaceContext}
+                      isGenerating={teamActivity?.running ?? false}
+                      waitingCount={teamActivity?.waiting ?? 0}
+                      hasCompleted={teamActivity?.completed ?? false}
+                      memberCount={sessions.length}
+                      summaryLead={summaryLead}
+                      summaryText={summaryText}
+                      latestActiveAt={latestActiveAt}
+                      recentlyCreated={recentlyCreatedWorkspaceKey === key}
+                      actionTipPosition={index === 0 ? 'bottom' : 'top'}
+                      onOpenCard={handleOpenTeamCard}
+                      onToggle={() => onToggleWorkspace(project)}
+                      onCreateMember={(origin) => onCreateMember(project, origin)}
+                      onTogglePin={() => onTogglePin(project)}
+                      onAgentSettings={(origin) => onAgentSettings(project, origin)}
+                      onArchive={() => onArchive(project)}
+                      onOpenFolder={() => onOpenFolder(project)}
+                      onRemove={(origin) => onRemove(project, origin)}
+                      onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
+                    />
+                  )}
                   <WorkspaceSessionBranch
                     expanded={expandedSet.has(key)}
+                    classicLayout={workspaceMode === 'chat'}
                     leaderContent={
                       leaderSessions.length > 0
                         ? leaderSessions.map((session) => renderSessionRow(session, true))
@@ -2727,10 +2856,159 @@ function WorkspaceTree({
                 )}
               </div>
             )}
+            </div>
           </div>
         )}
       </div>
     </section>
+  );
+}
+
+interface ClassicWorkspaceRowProps {
+  project: Project;
+  expanded: boolean;
+  active: boolean;
+  isGenerating: boolean;
+  waitingCount: number;
+  recentlyCreated: boolean;
+  actionTipPosition: 'top' | 'bottom';
+  onToggle: () => void;
+  onOpenWorkspace: () => void;
+  onTogglePin: () => void;
+  onAgentSettings: (origin?: HTMLElement | null) => void;
+  onArchive: () => void;
+  onOpenFolder: () => void;
+  onRemove: (origin?: HTMLElement | null) => void;
+  onMenuOpenChange: (open: boolean) => void;
+}
+
+function ClassicWorkspaceRow({
+  project,
+  expanded,
+  active,
+  isGenerating,
+  waitingCount,
+  recentlyCreated,
+  actionTipPosition,
+  onToggle,
+  onOpenWorkspace,
+  onTogglePin,
+  onAgentSettings,
+  onArchive,
+  onOpenFolder,
+  onRemove,
+  onMenuOpenChange,
+}: ClassicWorkspaceRowProps) {
+  const { t } = useTranslation('app');
+  const { t: tLauncher } = useTranslation('launcher');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLButtonElement | null>(null);
+  const displayName = resolveTeamDisplayName({ project });
+
+  const setMenu = useCallback((open: boolean) => {
+    setMenuOpen(open);
+    onMenuOpenChange(open);
+  }, [onMenuOpenChange]);
+  useNestedInteractionCleanup(onMenuOpenChange);
+
+  return (
+    <div
+      role="treeitem"
+      aria-expanded={expanded}
+      aria-current={active ? 'page' : undefined}
+      className="global-sidebar-row global-sidebar-resource-row group/workspace relative flex h-8 select-none items-center transition-colors"
+      data-menu-open={menuOpen || undefined}
+      data-recently-created={recentlyCreated || undefined}
+      data-global-sidebar-workspace-row
+      onMouseDown={(event) => {
+        if (event.button === 2) {
+          event.preventDefault();
+        }
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        menuRef.current?.focus();
+        setMenu(true);
+      }}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        className="group/disclosure flex h-full min-w-0 flex-1 items-center gap-3 pl-4 pr-2 text-left text-sm text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+      >
+        <SidebarDisclosureSlot expanded={expanded} group="workspace">
+          <WorkspaceIcon icon={project.icon} size={16} />
+        </SidebarDisclosureSlot>
+        <span
+          className="global-sidebar-label min-w-0 flex-1 truncate font-semibold"
+          data-global-sidebar-workspace-title
+        >
+          {displayName}
+        </span>
+        <span
+          className="flex h-full w-8 shrink-0 items-center justify-center"
+          data-global-sidebar-workspace-activity
+        >
+          {!expanded && (waitingCount > 0 ? (
+            <span
+              role="img"
+              aria-label={t('globalSidebar.activity.waitingWorkspace', { count: waitingCount })}
+              title={t('globalSidebar.activity.waitingWorkspace', { count: waitingCount })}
+              className="flex items-center gap-1 text-xs font-medium text-[var(--ink)]"
+            >
+              <WaitingActivityDot />
+              <span aria-hidden="true">{waitingCount}</span>
+            </span>
+          ) : <TabActivityIndicator isGenerating={isGenerating} />)}
+        </span>
+      </button>
+      <div
+        className={`global-sidebar-workspace-actions pointer-events-none absolute inset-y-0 right-0 flex items-center gap-1 pl-6 transition-opacity ${menuOpen ? 'opacity-100' : 'opacity-0 group-hover/workspace:opacity-100 group-focus-within/workspace:opacity-100'}`}
+        data-global-sidebar-workspace-actions
+      >
+        <Tip label={tLauncher('workspaceCard.more')} position={actionTipPosition} align="end" disabled={menuOpen}>
+          <button
+            ref={menuRef}
+            type="button"
+            onClick={() => setMenu(!menuOpen)}
+            className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${menuOpen ? 'pointer-events-auto' : 'pointer-events-none group-hover/workspace:pointer-events-auto group-focus-within/workspace:pointer-events-auto'}`}
+            aria-label={tLauncher('workspaceCard.more')}
+          >
+            <MoreIcon className="h-3.5 w-3.5" />
+          </button>
+        </Tip>
+        <Tip label={t('globalSidebar.newChatHere')} position={actionTipPosition} align="end">
+          <button
+            type="button"
+            onClick={onOpenWorkspace}
+            className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${menuOpen ? 'pointer-events-auto' : 'pointer-events-none group-hover/workspace:pointer-events-auto group-focus-within/workspace:pointer-events-auto'}`}
+            aria-label={t('globalSidebar.newChatHere')}
+          >
+            <PlusIcon className="h-3.5 w-3.5" />
+          </button>
+        </Tip>
+      </div>
+      <Popover
+        open={menuOpen}
+        onClose={() => {
+          setMenu(false);
+          menuRef.current?.focus();
+        }}
+        anchorRef={menuRef}
+        placement="bottom-end"
+        className="global-sidebar-nested-layer w-44 py-1"
+      >
+        <MenuItem icon={<SlidersIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.agentSettings')} onClick={() => { setMenu(false); onAgentSettings(menuRef.current); }} />
+        <MenuItem icon={<FolderOpenIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.openFolder')} onClick={() => { setMenu(false); onOpenFolder(); }} />
+        <MenuItem
+          icon={project.pinnedAt ? <PinOffIcon className="h-3.5 w-3.5" /> : <PinIcon className="h-3.5 w-3.5" />}
+          label={project.pinnedAt ? tLauncher('workspaceCard.unpin') : tLauncher('workspaceCard.pin')}
+          onClick={() => { setMenu(false); onTogglePin(); }}
+        />
+        <MenuItem icon={<ArchiveIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.archive')} onClick={() => { setMenu(false); onArchive(); }} />
+        <MenuItem icon={<TrashIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.remove')} tone="danger" onClick={() => { setMenu(false); onRemove(menuRef.current); }} />
+      </Popover>
+    </div>
   );
 }
 

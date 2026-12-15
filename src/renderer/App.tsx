@@ -4849,6 +4849,21 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     }
   }, [attachMeetingTab, ensureMeetingSidecar, t, tabWorkspaceController]);
 
+  const handleSwitchToChatMode = useCallback(() => {
+    const snapshot = tabWorkspaceController.getSnapshot();
+    const current = snapshot.tabs.find((tab) => tab.id === snapshot.activeTabId);
+    if (current?.view !== 'meeting') return;
+    const target =
+      snapshot.tabs.find((tab) => tab.view === 'chat')
+      ?? snapshot.tabs.find((tab) => tab.view === 'launcher')
+      ?? snapshot.tabs.find((tab) => tab.view !== 'meeting');
+    if (target) {
+      tabWorkspaceController.focus(target.id);
+      return;
+    }
+    tabWorkspaceController.open('launcher', {});
+  }, [tabWorkspaceController]);
+
   const handleOpenMeetingTargetSession = useCallback(
     (sessionId: string) => {
       void getSessions()
@@ -5328,6 +5343,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onOpenTaskCenter={handleOpenTaskCenter}
             onOpenTeamOffice={() => tabWorkspaceController.open('teamoffice', { title: t('tabs.teamOffice') })}
             onOpenMeeting={() => void handleOpenMeeting()}
+            onSwitchToChatMode={handleSwitchToChatMode}
             onOpenKnowledge={handleOpenKnowledgeManager}
             onOpenProjectManagement={handleOpenProjectManagement}
             projectManagementAlertCount={projectManagementAlertCount}

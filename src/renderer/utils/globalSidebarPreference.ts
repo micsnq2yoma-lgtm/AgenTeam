@@ -2,6 +2,34 @@ import { normalizeWorkspacePathIdentity } from '../../shared/workspacePath';
 import { LEGACY_STORAGE_KEY_RENAMES } from './legacyStorageMigration';
 
 export const GLOBAL_SIDEBAR_PREFERENCE_KEY = 'agenteam.globalSidebar.v1';
+export const SIDEBAR_WORKSPACE_MODE_KEY = 'agenteam:sidebar-workspace-mode:v1';
+export type SidebarWorkspaceMode = 'chat' | 'meeting';
+
+export function loadSidebarWorkspaceMode(
+  storage?: Pick<Storage, 'getItem'>,
+): SidebarWorkspaceMode {
+  try {
+    const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    return target?.getItem(SIDEBAR_WORKSPACE_MODE_KEY) === 'meeting' ? 'meeting' : 'chat';
+  } catch {
+    return 'chat';
+  }
+}
+
+export function saveSidebarWorkspaceMode(
+  mode: SidebarWorkspaceMode,
+  storage?: Pick<Storage, 'setItem'>,
+): boolean {
+  try {
+    const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    if (!target) return false;
+    target.setItem(SIDEBAR_WORKSPACE_MODE_KEY, mode);
+    return true;
+  } catch (error) {
+    console.warn('[GlobalSidebar] Failed to save sidebar workspace mode:', error);
+    return false;
+  }
+}
 export const LEGACY_AUTOMATION_HISTORY_KEY = 'myagents.launcher.showAutomationHistorySessions';
 export const LEGACY_CHAT_AUTOMATION_HISTORY_KEY = 'agenteam.chat.showAutomationHistorySessions';
 export const LEGACY_PRE_RENAME_CHAT_AUTOMATION_KEY = LEGACY_STORAGE_KEY_RENAMES.find(
