@@ -17,13 +17,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # JS/TS gate: typecheck + lint + deterministic test projects + bundle smoke.
-  #
-  # `integration` is the CI-safe stateful pool: serial, scratch filesystem and
-  # loopback-only network via setup-integration.ts. Real Provider / SDK smoke
-  # lives in `credentialed` and is intentionally excluded from public CI.
-  js:
-    name: typecheck · lint · tests · build smoke
+  # JS/TS gate split into 3 balanced free ubuntu-latest lanes (ISS-024 PR-2):
+  #   1. js-static-build: typecheck + lint + classification + build-scripts + smoke builds
+  #   2. js-unit-integration: deterministic unit + serial integration pool
+  #   3. js-dom: jsdom security-invariant & component tests
+  js-static-build:
+    name: typecheck · lint · build smoke
     runs-on: ubuntu-latest
     env:
       # Private-repo runners have 7 GB RAM where V8 defaults to a 2 GB heap,
@@ -40,18 +39,44 @@ jobs:
       - run: npm run lint
       - run: npm run test:classification
       - run: npm run test:build-scripts
-      - run: npm run test:unit
-      # `dom` project (jsdom, no secrets) holds security-invariant tests —
-      # externalResourceGuard (zero-egress) + WidgetRenderer (about:srcdoc
-      # transport). Must gate too, else those regressions wouldn't block a merge.
-      - run: npm run test:dom
-      - run: npm run test:integration
       # Typecheck does not exercise esbuild/Vite bundling, raw imports, or
       # runtime entrypoint packaging. These cheap smoke builds catch that class.
       - run: npm run build:server
       - run: npm run build:bridge
       - run: npm run build:cli
       - run: npm run build:web
+
+  js-unit-integration:
+    name: tests · unit & integration
+    runs-on: ubuntu-latest
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:unit
+      - run: npm run test:integration
+
+  js-dom:
+    name: tests · dom
+    runs-on: ubuntu-latest
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # `dom` project (jsdom, no secrets) holds security-invariant tests —
+      # externalResourceGuard (zero-egress) + WidgetRenderer (about:srcdoc
+      # transport). Must gate too, else those regressions wouldn't block a merge.
+      - run: npm run test:dom
 
   # Rust gate: cargo test plus project redline Clippy rules. We only deny
   # disallowed_methods/macros here; ordinary Clippy warnings stay non-fatal
@@ -404,38 +429,41 @@ jobs:
           path: src-tauri/target/debug/deps/app_lib-*.exe
           retention-days: 1
 
-  # Fast path filter so pure frontend/docs PRs skip the macOS gate while any
-  # Rust, vendor, macOS build/prepare script, or CI workflow change runs it in
-  # parallel with the existing Linux/Windows jobs on GitHub-hosted `macos-26`.
+  # Fail-closed path classifier with Verified Green Anchor on main pushes and
+  # strict positive allowlist + include_str!/build.rs negative locklist (ISS-024 D-04A).
   macos-path-filter:
     name: macOS path filter
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       run_macos: ${{ steps.filter.outputs.run_macos }}
+      skip_reason: ${{ steps.filter.outputs.skip_reason }}
+      anchor_sha: ${{ steps.filter.outputs.anchor_sha }}
+      tested_sha: ${{ steps.filter.outputs.tested_sha }}
+      policy_digest: ${{ steps.filter.outputs.policy_digest }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Detect macOS-relevant changes
         id: filter
         shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
-            echo "run_macos=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          changed=$(git diff --name-only "$base...$head")
-          if printf '%s\n' "$changed" | grep -Eq '^(src-tauri/|vendor/|scripts/build_macos|scripts/prepare-|scripts/macos-|\.github/workflows/(test|release)\.yml$|rust-toolchain\.toml$)'; then
-            echo "run_macos=true" >> "$GITHUB_OUTPUT"
-            echo "Matched macOS-relevant paths."
-          else
-            echo "run_macos=false" >> "$GITHUB_OUTPUT"
-            echo "No macOS-relevant paths changed; skipping macOS gate."
-          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: node scripts/ci/native-path-filter.mjs
 
   # Lightweight macOS PR gate on GitHub-hosted `macos-26` (Apple Silicon,
   # Xcode 26): verifies macOS compilation, project Clippy redlines, tao
@@ -473,11 +501,96 @@ jobs:
       - name: Check macOS Rust compilation & Clippy redlines
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D clippy::disallowed_methods -D clippy::disallowed_macros
       - name: Test native file-drop pasteboard compatibility
-        run: cargo test --manifest-path vendor/tao/Cargo.toml --locked --lib file_drop_tests --target-dir src-tauri/target
-      - name: Test macOS native suites (CLIProxy, credential stores, updater)
+        shell: bash
         run: |
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib 'cliproxy::' --config "target.$host.runner = ['env', 'DYLD_FALLBACK_LIBRARY_PATH=/usr/lib/swift']"
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib 'browser_identity_store::' --config "target.$host.runner = ['env', 'DYLD_FALLBACK_LIBRARY_PATH=/usr/lib/swift']"
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib 'grok_auth::' --config "target.$host.runner = ['env', 'DYLD_FALLBACK_LIBRARY_PATH=/usr/lib/swift']"
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib 'updater::' --config "target.$host.runner = ['env', 'DYLD_FALLBACK_LIBRARY_PATH=/usr/lib/swift']"
+          set -euo pipefail
+          out=$(cargo test --manifest-path vendor/tao/Cargo.toml --locked --lib file_drop_tests --target-dir src-tauri/target -- --color never)
+          printf '%s\n' "$out"
+          printf '%s\n' "$out" | grep -Eq 'test result: ok\. ([2-9]|[1-9][0-9]+) passed; 0 failed;'
+      - name: Test macOS native suites (single compile + 4 isolated subprocesses)
+        run: node scripts/ci/run-macos-native-tests.mjs
+
+  # Aggregate verdict gate (always runs) so skipped/cancelled macOS or classifier
+  # anomalies can never silently pass branch protection.
+  ci-verdict:
+    name: CI verdict
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - js-static-build
+      - js-unit-integration
+      - js-dom
+      - rust
+      - windows-rust
+      - macos-path-filter
+      - macos-cliproxy
+    steps:
+      - name: Verify all required lanes and macOS skip evidence
+        shell: bash
+        env:
+          RES_JS_STATIC: ${{ needs.js-static-build.result }}
+          RES_JS_UNIT: ${{ needs.js-unit-integration.result }}
+          RES_JS_DOM: ${{ needs.js-dom.result }}
+          RES_RUST: ${{ needs.rust.result }}
+          RES_WIN_RUST: ${{ needs.windows-rust.result }}
+          RES_FILTER: ${{ needs.macos-path-filter.result }}
+          RES_MACOS: ${{ needs.macos-cliproxy.result }}
+          RUN_MACOS: ${{ needs.macos-path-filter.outputs.run_macos }}
+          SKIP_REASON: ${{ needs.macos-path-filter.outputs.skip_reason }}
+          ANCHOR_SHA: ${{ needs.macos-path-filter.outputs.anchor_sha }}
+          TESTED_SHA: ${{ needs.macos-path-filter.outputs.tested_sha }}
+          POLICY_DIGEST: ${{ needs.macos-path-filter.outputs.policy_digest }}
+        run: |
+          set -euo pipefail
+          failed=0
+          check_success() {
+            local name="$1"
+            local val="$2"
+            if [[ "$val" != "success" ]]; then
+              echo "::error::Required job '$name' ended with '$val' (expected 'success')"
+              failed=1
+            fi
+          }
+          check_success "js-static-build" "$RES_JS_STATIC"
+          check_success "js-unit-integration" "$RES_JS_UNIT"
+          check_success "js-dom" "$RES_JS_DOM"
+          check_success "rust" "$RES_RUST"
+          check_success "windows-rust" "$RES_WIN_RUST"
+          check_success "macos-path-filter" "$RES_FILTER"
+
+          if [[ "$RUN_MACOS" == "true" ]]; then
+            check_success "macos-cliproxy" "$RES_MACOS"
+          elif [[ "$RUN_MACOS" == "false" ]]; then
+            if [[ "$RES_MACOS" != "skipped" ]]; then
+              echo "::error::macos-cliproxy ended with '$RES_MACOS' when run_macos=false (expected 'skipped')"
+              failed=1
+            fi
+            if [[ -z "$SKIP_REASON" || -z "$ANCHOR_SHA" || -z "$TESTED_SHA" || -z "$POLICY_DIGEST" ]]; then
+              echo "::error::Incomplete macOS skip evidence (skip_reason/anchor_sha/tested_sha/policy_digest must all be non-empty)"
+              failed=1
+            fi
+          else
+            echo "::error::Invalid run_macos output: '$RUN_MACOS'"
+            failed=1
+          fi
+
+          {
+            echo "## CI Verdict Summary"
+            echo ""
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            echo "| js-static-build | \`$RES_JS_STATIC\` |"
+            echo "| js-unit-integration | \`$RES_JS_UNIT\` |"
+            echo "| js-dom | \`$RES_JS_DOM\` |"
+            echo "| rust | \`$RES_RUST\` |"
+            echo "| windows-rust | \`$RES_WIN_RUST\` |"
+            echo "| macos-path-filter | \`$RES_FILTER\` |"
+            echo "| macos-cliproxy | \`$RES_MACOS\` (run_macos=\`$RUN_MACOS\`) |"
+            echo ""
+            echo "- **anchor_sha**: \`${ANCHOR_SHA:-none}\`"
+            echo "- **tested_sha**: \`${TESTED_SHA:-none}\`"
+            echo "- **policy_digest**: \`${POLICY_DIGEST:-none}\`"
+            echo "- **skip_reason**: \`${SKIP_REASON:-none}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          exit "$failed"
