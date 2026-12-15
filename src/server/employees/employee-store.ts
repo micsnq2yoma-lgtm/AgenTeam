@@ -678,6 +678,39 @@ export function removeEmployeeById(
   return true;
 }
 
+/**
+ * Narrow, tombstone-free cleanup for an auto-promoted bare ghost record
+ * (`id === sessionId && activeSessionId === sessionId`) under `teamAgentId`
+ * when a concurrent `employee hire --prompt` fails before committing its real
+ * `emp-*` record. Never touches real `emp-*` records or tombstones.
+ */
+export function removeAutoPromotedPlaceholderForSession(
+  teamAgentId: string,
+  sessionId: string,
+  options?: EmployeeStoreOptions,
+): boolean {
+  const tid = teamAgentId.trim();
+  const sid = sessionId.trim();
+  if (!tid || !sid) return false;
+  const store = readEmployeesStoreStrict(options);
+  const nextEmployees = store.employees.filter(
+    (item) => !(item.id === sid && item.activeSessionId === sid && item.teamAgentId === tid),
+  );
+  if (nextEmployees.length === store.employees.length) {
+    return false;
+  }
+  writeEmployeesStore(
+    {
+      version: store.version,
+      employees: nextEmployees,
+      deletedEmployeeIds: store.deletedEmployeeIds,
+      deletedSessionIds: store.deletedSessionIds,
+    },
+    options,
+  );
+  return true;
+}
+
 export function renameEmployee(
   employeeId: string,
   nextName: string,

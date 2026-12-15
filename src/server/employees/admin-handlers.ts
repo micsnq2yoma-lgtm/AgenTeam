@@ -44,6 +44,7 @@ import {
   isSafeEmployeeIdentifier,
   isSessionDeleted,
   listEmployees,
+  removeAutoPromotedPlaceholderForSession,
   removeEmployee,
   removeEmployeeById,
   removeEmployeeIdentityFile,
@@ -671,6 +672,14 @@ export async function handleEmployeeHire(
       removeEmployeeIdentityFile(identity.workspacePath, employeeId);
     }
   };
+  const cleanupAutoPromotedPlaceholder = (sessionId?: string) => {
+    if (!sessionId) return;
+    try {
+      removeAutoPromotedPlaceholderForSession(teamId, sessionId, { homeDir: deps.homeDir });
+    } catch {
+      // Best-effort rollback; preserve original error.
+    }
+  };
 
   let activeSessionId: string;
   let employee: EmployeeRecord;
@@ -705,6 +714,7 @@ export async function handleEmployeeHire(
       throw error;
     }
     if (started.status < 200 || started.status >= 300 || !started.response.sessionId) {
+      cleanupAutoPromotedPlaceholder(started.response.sessionId);
       cleanupWrittenPersona();
       return {
         success: false,
@@ -719,6 +729,7 @@ export async function handleEmployeeHire(
     try {
       upsertEmployee(employee, { homeDir: deps.homeDir });
     } catch (error) {
+      cleanupAutoPromotedPlaceholder(activeSessionId);
       cleanupWrittenPersona();
       if (error instanceof DuplicateEmployeeNameError) {
         return {

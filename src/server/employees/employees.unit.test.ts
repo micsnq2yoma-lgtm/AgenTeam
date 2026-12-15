@@ -1341,6 +1341,21 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
             expect(savedMetas[0]?.title).toBe(empName);
           } else {
             expect(emp.activeSessionId).toBe(sessionId);
+            expect(startSession).toHaveBeenCalledTimes(1);
+            expect(startSession).toHaveBeenCalledWith(
+              'leader-sess',
+              expect.objectContaining({
+                agentId: 'team-alpha',
+                title: empName,
+                employeeId: emp.id,
+                runtime: rt.runtime,
+                model: rt.model,
+                reasoningEffort: 'medium',
+                permissionMode: rt.permissionMode,
+                ...('providerId' in rt ? { providerId: rt.providerId } : {}),
+              }),
+              'external-cli',
+            );
           }
 
           const shown = await handleEmployeeShow(
@@ -1377,8 +1392,10 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       { homeDir },
     );
 
-    // 2. Concurrent race where another real employee with the same name lands before upsertEmployee:
-    //    must still return EMPLOYEE_NAME_DUPLICATE, preserve original employee, and clean up IDENTITY.md.
+    // 2. Concurrent race where BOTH an auto-promoted bare ghost record for this session
+    //    AND another real employee with the same name land before upsertEmployee:
+    //    must return EMPLOYEE_NAME_DUPLICATE, clean up IDENTITY.md AND remove the bare ghost
+    //    record without tombstoning or creating a `新同事 (2)` ghost employee.
     const dupRaceRes = await handleEmployeeHire(
       {
         teamId: 'team-alpha',
@@ -1395,16 +1412,33 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
         homeDir,
         resolveRegistry: vi.fn(async () => registry),
         startSession: vi.fn(async () => {
-          // Another real employee with the same name and a DIFFERENT session landed concurrently.
-          upsertEmployee(
+          // Simulate Rust migration promoting `sess-dup-candidate` into a bare ghost record
+          // AND another real employee `emp-other-real` with the same name landing concurrently.
+          const currentStore = readEmployeesStoreStrict({ homeDir });
+          writeEmployeesStore(
             {
-              id: 'emp-other-real',
-              teamAgentId: 'team-alpha',
-              name: '新同事',
-              activeSessionId: 'sess-other-real',
-              archivedSessionIds: [],
-              createdAt: '2026-12-15T14:01:00.000Z',
-              updatedAt: '2026-12-15T14:01:00.000Z',
+              ...currentStore,
+              employees: [
+                ...currentStore.employees,
+                {
+                  id: 'sess-dup-candidate',
+                  teamAgentId: 'team-alpha',
+                  name: '新同事',
+                  activeSessionId: 'sess-dup-candidate',
+                  archivedSessionIds: [],
+                  createdAt: '2026-12-15T14:00:59.000Z',
+                  updatedAt: '2026-12-15T14:00:59.000Z',
+                },
+                {
+                  id: 'emp-other-real',
+                  teamAgentId: 'team-alpha',
+                  name: '新同事',
+                  activeSessionId: 'sess-other-real',
+                  archivedSessionIds: [],
+                  createdAt: '2026-12-15T14:01:00.000Z',
+                  updatedAt: '2026-12-15T14:01:00.000Z',
+                },
+              ],
             },
             { homeDir },
           );
@@ -1419,8 +1453,19 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     expect(dupRaceRes.code).toBe('EMPLOYEE_NAME_DUPLICATE');
     expect(existsSync(resolveEmployeeIdentityPath(workspacePath, 'emp-dup-race')!)).toBe(false);
     expect(getEmployeeById('emp-other-real', { homeDir })?.activeSessionId).toBe('sess-other-real');
+    expect(getEmployeeById('sess-dup-candidate', { homeDir })).toBeUndefined();
+    const afterDupStore = readEmployeesStoreStrict({ homeDir });
+    expect(afterDupStore.employees.map((e) => e.id).sort()).toEqual(['emp-other-real', 'emp-real-01']);
+    expect(afterDupStore.deletedEmployeeIds).toEqual([]);
+    expect(afterDupStore.deletedSessionIds).toEqual([]);
+    const afterDupList = await handleEmployeeList({ teamId: 'team-alpha' }, { homeDir });
+    expect((afterDupList.employees as Array<{ name: string }>).map((e) => e.name).sort()).toEqual([
+      '新同事',
+      '验收助理',
+    ]);
 
-    // 3. startSession returns HTTP 500 -> orphan IDENTITY.md must be rolled back.
+    // 3. startSession returns HTTP 500 WITH a sessionId after a bare ghost record was promoted ->
+    //    both the bare ghost record and orphan IDENTITY.md must be rolled back.
     const startFailRes = await handleEmployeeHire(
       {
         teamId: 'team-alpha',
@@ -1436,16 +1481,35 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
         sourceKind: 'external-cli',
         homeDir,
         resolveRegistry: vi.fn(async () => registry),
-        startSession: vi.fn(async () => ({
-          status: 500,
-          response: { accepted: false, error: { code: 'runtime_boot_failed', message: 'boom' } },
-        })) as unknown as Parameters<typeof handleEmployeeHire>[1]['startSession'],
+        startSession: vi.fn(async () => {
+          upsertEmployee(
+            {
+              id: 'sess-start-fail-500',
+              teamAgentId: 'team-alpha',
+              name: '启动失败测试',
+              activeSessionId: 'sess-start-fail-500',
+              archivedSessionIds: [],
+              createdAt: '2026-12-15T14:02:00.000Z',
+              updatedAt: '2026-12-15T14:02:00.000Z',
+            },
+            { homeDir },
+          );
+          return {
+            status: 500,
+            response: {
+              accepted: false,
+              sessionId: 'sess-start-fail-500',
+              error: { code: 'runtime_boot_failed', message: 'boom' },
+            },
+          };
+        }) as unknown as Parameters<typeof handleEmployeeHire>[1]['startSession'],
       },
     );
     expect(startFailRes.success).toBe(false);
     expect(startFailRes.code).toBe('runtime_boot_failed');
     expect(existsSync(resolveEmployeeIdentityPath(workspacePath, 'emp-start-fail')!)).toBe(false);
     expect(getEmployeeById('emp-start-fail', { homeDir })).toBeUndefined();
+    expect(getEmployeeById('sess-start-fail-500', { homeDir })).toBeUndefined();
 
     // 4. saveMetadata throws in no-prompt path -> both employees.json and IDENTITY.md must be rolled back.
     await expect(

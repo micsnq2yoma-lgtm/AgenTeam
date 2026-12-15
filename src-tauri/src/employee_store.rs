@@ -70,7 +70,7 @@ fn is_fresh_explicit_employee_session(
     let age_secs = now
         .signed_duration_since(created_at.with_timezone(&Utc))
         .num_seconds();
-    age_secs < FRESH_EXPLICIT_EMPLOYEE_BINDING_GRACE_SECS
+    (0..FRESH_EXPLICIT_EMPLOYEE_BINDING_GRACE_SECS).contains(&age_secs)
 }
 
 /// Normalize an employee display name for per-team uniqueness comparison:
@@ -3429,6 +3429,7 @@ mod tests {
         .unwrap();
 
         let fresh_ts = now_rfc3339();
+        let future_ts = (Utc::now() + chrono::Duration::seconds(120)).to_rfc3339();
         fs::write(
             dir.path().join("sessions.json"),
             serde_json::to_string_pretty(&json!([
@@ -3439,6 +3440,14 @@ mod tests {
                     "employeeId": "emp-inflight-01",
                     "createdAt": fresh_ts,
                     "lastActiveAt": fresh_ts
+                },
+                {
+                    "id": "sess-future-skew",
+                    "agentDir": "/work/hire-race-team",
+                    "title": "时钟超前孤儿",
+                    "employeeId": "emp-future-skew",
+                    "createdAt": future_ts,
+                    "lastActiveAt": future_ts
                 },
                 {
                     "id": "sess-deleted-emp",
@@ -3462,10 +3471,16 @@ mod tests {
         .unwrap();
 
         let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
-        assert_eq!(promoted, 1);
+        assert_eq!(promoted, 2);
         let listed = list_employees_in_dir(dir.path(), Some("agent-hire-race")).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].active_session_id, "sess-stale-orphan");
-        assert_eq!(listed[0].name, "历史孤儿智能体");
+        assert_eq!(listed.len(), 2);
+        let promoted_sessions: HashSet<&str> = listed
+            .iter()
+            .map(|e| e.active_session_id.as_str())
+            .collect();
+        assert!(promoted_sessions.contains("sess-stale-orphan"));
+        assert!(promoted_sessions.contains("sess-future-skew"));
+        assert!(!promoted_sessions.contains("sess-inflight-hire"));
+        assert!(!promoted_sessions.contains("sess-deleted-emp"));
     }
 }
