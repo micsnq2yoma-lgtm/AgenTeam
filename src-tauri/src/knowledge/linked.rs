@@ -671,17 +671,28 @@ impl KnowledgeLinkedManager {
                 Ok(g) => g,
                 Err(_) => return,
             };
-            if let Err(code) =
-                reconcile_linked_folder(&self.store, self.documents.as_ref(), &kb_id, &root_path)
+            match reconcile_linked_folder(&self.store, self.documents.as_ref(), &kb_id, &root_path)
             {
-                if code != KnowledgeErrorCode::KbNotFound {
-                    ulog_warn!(
-                        "[knowledge] linked folder reconcile failed kb={} code={:?}",
-                        kb_id,
-                        code
-                    );
+                Ok(summary) => self.maybe_schedule_auto_curation(&kb_id, &summary),
+                Err(code) => {
+                    if code != KnowledgeErrorCode::KbNotFound {
+                        ulog_warn!(
+                            "[knowledge] linked folder reconcile failed kb={} code={:?}",
+                            kb_id,
+                            code
+                        );
+                    }
                 }
             }
+        }
+    }
+
+    fn maybe_schedule_auto_curation(&self, kb_id: &str, summary: &LinkedFolderScanSummary) {
+        if summary.added > 0 || summary.updated > 0 {
+            super::curator_task::schedule_auto_curation_on_ready(
+                Arc::clone(&self.store),
+                kb_id.to_owned(),
+            );
         }
     }
 
@@ -698,6 +709,7 @@ impl KnowledgeLinkedManager {
                 .map_err(|_| KnowledgeErrorCode::KbStoreUnavailable)?;
             reconcile_linked_folder(&self.store, self.documents.as_ref(), kb_id, &folder.path)?
         };
+        self.maybe_schedule_auto_curation(kb_id, &summary);
         let _ = self.sync_watches();
         Ok((folder, summary))
     }
@@ -734,6 +746,9 @@ impl KnowledgeLinkedManager {
             .reconcile_lock
             .lock()
             .map_err(|_| KnowledgeErrorCode::KbStoreUnavailable)?;
-        reconcile_linked_folder(&self.store, self.documents.as_ref(), kb_id, folder_path)
+        let summary =
+            reconcile_linked_folder(&self.store, self.documents.as_ref(), kb_id, folder_path)?;
+        self.maybe_schedule_auto_curation(kb_id, &summary);
+        Ok(summary)
     }
 }

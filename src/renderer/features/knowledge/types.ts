@@ -133,6 +133,9 @@ export interface KnowledgeBaseCreateInput {
   name: string;
   description?: string;
   locale?: string;
+  curatorAgentId?: string;
+  curationMode?: KnowledgeCurationMode;
+  curationIntervalMinutes?: number;
 }
 
 export interface KnowledgeBaseUpdateInput {

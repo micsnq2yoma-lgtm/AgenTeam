@@ -4,12 +4,28 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
 import { ToastProvider } from '@/components/Toast';
+import type { Project } from '@/config/types';
+import type { AgentConfig } from '../../../shared/types/agent';
 
 import KnowledgeHome from './KnowledgeHome';
 import type { KnowledgeBaseRecord } from './types';
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  projects: [] as Project[],
+  agents: [] as AgentConfig[],
+  defaultWorkspacePath: undefined as string | undefined,
+}));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
+vi.mock('@/hooks/useConfig', () => ({
+  useConfig: () => ({
+    config: {
+      agents: mocks.agents,
+      defaultWorkspacePath: mocks.defaultWorkspacePath,
+    },
+    projects: mocks.projects,
+  }),
+}));
 
 const base = (over: Partial<KnowledgeBaseRecord> = {}): KnowledgeBaseRecord => ({
   id: 'kb_one', name: '产品资料', description: '发布说明与设计文档', curationMode: 'manual',
@@ -34,8 +50,13 @@ function backend(state: { bases: KnowledgeBaseRecord[]; sources?: Record<string,
       }
       case 'cmd_kb_list_sources': return Array.from({ length: state.sources?.[args?.kbId as string] ?? 0 }, (_, i) => ({ id: `src_${i}` }));
       case 'cmd_kb_create': {
-        const settings = args?.settings as { name: string; description?: string };
-        const created = base({ id: 'kb_new', name: settings.name, description: settings.description ?? '' });
+        const settings = args?.settings as { name: string; description?: string; curatorAgentId?: string };
+        const created = base({
+          id: 'kb_new',
+          name: settings.name,
+          description: settings.description ?? '',
+          ...(settings.curatorAgentId ? { curatorAgentId: settings.curatorAgentId, curationMode: 'auto' } : {}),
+        });
         state.bases = [...state.bases, created];
         return created;
       }
@@ -50,6 +71,9 @@ const renderHome = () => render(<ToastProvider><KnowledgeHome /></ToastProvider>
 describe('KnowledgeHome', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    mocks.projects = [];
+    mocks.agents = [];
+    mocks.defaultWorkspacePath = undefined;
     await i18n.changeLanguage('zh-CN');
   });
 
@@ -80,7 +104,20 @@ describe('KnowledgeHome', () => {
     expect(await screen.findByTestId('knowledge-row')).toBeInTheDocument();
   });
 
-  it('creates a library through cmd_kb_create and refetches the list instead of patching it locally', async () => {
+  it('creates a library through cmd_kb_create with default curator ("小 T") when available and refetches the list', async () => {
+    mocks.agents = [{ id: 'agent-atmer', name: '小 T', enabled: true } as AgentConfig];
+    mocks.projects = [
+      {
+        id: 'proj-atmer',
+        name: '默认项目',
+        path: '/home/me/.agenteam/projects/atmer',
+        agentId: 'agent-atmer',
+        providerId: null,
+        permissionMode: null,
+        workspaceType: 'system-preset',
+        systemPresetId: 'atmer',
+      },
+    ];
     backend({ bases: [] });
     renderHome();
     await screen.findByTestId('knowledge-empty');
@@ -90,9 +127,61 @@ describe('KnowledgeHome', () => {
     fireEvent.change(screen.getByLabelText(tl('knowledge.nameLabel')), { target: { value: '  研究笔记 ' } });
     fireEvent.change(screen.getByLabelText(tl('knowledge.descriptionLabel')), { target: { value: '论文摘录' } });
     fireEvent.click(confirm);
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_create', { settings: { name: '研究笔记', description: '论文摘录', locale: 'zh-CN' } }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_create', {
+        settings: {
+          name: '研究笔记',
+          description: '论文摘录',
+          locale: 'zh-CN',
+          curatorAgentId: 'agent-atmer',
+        },
+      }),
+    );
     expect(await screen.findByText('研究笔记')).toBeInTheDocument();
     expect(mocks.invoke.mock.calls.filter(([command]) => command === 'cmd_kb_list').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('gracefully creates an unbound library when no default curator exists or default binding returns KB_INVALID_INPUT', async () => {
+    mocks.agents = [{ id: 'agent-stale', name: '小 T', enabled: true } as AgentConfig];
+    mocks.projects = [
+      {
+        id: 'proj-atmer',
+        name: '默认项目',
+        path: '/home/me/.agenteam/projects/atmer',
+        agentId: 'agent-stale',
+        providerId: null,
+        permissionMode: null,
+        workspaceType: 'system-preset',
+        systemPresetId: 'atmer',
+      },
+    ];
+    const state = { bases: [] as KnowledgeBaseRecord[] };
+    let createCalls = 0;
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'cmd_kb_list') return state.bases;
+      if (command === 'cmd_kb_stats') {
+        return { kbId: args?.kbId, sourceCount: 0, storageBytes: 0, searchMode: 'bm25', pendingCurationCount: 0 };
+      }
+      if (command === 'cmd_kb_create') {
+        createCalls += 1;
+        const settings = args?.settings as { name: string; curatorAgentId?: string };
+        if (settings.curatorAgentId) {
+          throw { code: 'KB_INVALID_INPUT', message: 'stale curator' };
+        }
+        const created = base({ id: 'kb_fallback', name: settings.name, curationMode: 'manual' });
+        state.bases = [...state.bases, created];
+        return created;
+      }
+      throw new Error(`unexpected ${command}`);
+    });
+
+    renderHome();
+    await screen.findByTestId('knowledge-empty');
+    fireEvent.click(screen.getByRole('button', { name: tl('knowledge.create') }));
+    fireEvent.change(screen.getByLabelText(tl('knowledge.nameLabel')), { target: { value: '兜底知识库' } });
+    fireEvent.click(screen.getByRole('button', { name: tl('knowledge.createConfirm') }));
+    expect(await screen.findByText('兜底知识库')).toBeInTheDocument();
+    expect(createCalls).toBe(2);
   });
 
   it('asks before deleting, deletes only on confirmation, and keeps the library when cancelled', async () => {

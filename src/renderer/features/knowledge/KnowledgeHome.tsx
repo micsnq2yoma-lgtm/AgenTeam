@@ -4,7 +4,9 @@ import { useTranslation } from 'react-i18next';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { BookIcon, PlusIcon, TrashIcon } from '@/components/icons';
 import { useToast } from '@/components/Toast';
+import { useConfig } from '@/hooks/useConfig';
 
+import { resolveDefaultCuratorAgentId } from './curatorAgentOptions';
 import KnowledgeDetail from './KnowledgeDetail';
 import { formatStorageBytes, knowledgeClient, knowledgeErrorCode } from './knowledgeClient';
 import type { KnowledgeBaseRecord, KnowledgeBaseStats } from './types';
@@ -27,6 +29,7 @@ interface KnowledgeHomeProps {
  */
 export default function KnowledgeHome({ isActive = true }: KnowledgeHomeProps) {
   const { t, i18n } = useTranslation('launcher');
+  const { config, projects } = useConfig();
   const toast = useToast();
   const toastRef = useRef(toast);
   useLayoutEffect(() => {
@@ -99,11 +102,30 @@ export default function KnowledgeHome({ isActive = true }: KnowledgeHomeProps) {
     if (!trimmed || busy) return;
     setBusy(true);
     try {
-      await knowledgeClient.create({
+      const defaultCuratorAgentId = resolveDefaultCuratorAgentId(
+        projects,
+        config.agents ?? [],
+        config.defaultWorkspacePath,
+      );
+      const baseInput = {
         name: trimmed,
         description: description.trim() || undefined,
         locale: i18n.language,
-      });
+      };
+      try {
+        await knowledgeClient.create(
+          defaultCuratorAgentId
+            ? { ...baseInput, curatorAgentId: defaultCuratorAgentId }
+            : baseInput,
+        );
+      } catch (error) {
+        // Default curator binding must never block library creation; fall back to unbound Manual.
+        if (defaultCuratorAgentId && knowledgeErrorCode(error) === 'KB_INVALID_INPUT') {
+          await knowledgeClient.create(baseInput);
+        } else {
+          throw error;
+        }
+      }
       if (!mounted.current) return;
       setCreating(false);
       setName('');

@@ -292,10 +292,15 @@ impl KnowledgeIngestManager {
             Ok(()) => {
                 match self.store.finish_chunking(id, cancelled) {
                     Ok(()) => {
-                        if let (Some(stage), Ok(job)) = (&self.embedding, self.store.ingest_job(id))
-                        {
+                        if let Ok(job) = self.store.ingest_job(id) {
                             if job.status == SourceStatus::Ready {
-                                stage.spawn_source(job.kb_id, job.source_id);
+                                if let Some(stage) = &self.embedding {
+                                    stage.spawn_source(job.kb_id.clone(), job.source_id);
+                                }
+                                super::curator_task::schedule_auto_curation_on_ready(
+                                    Arc::clone(&self.store),
+                                    job.kb_id,
+                                );
                             }
                         }
                     }

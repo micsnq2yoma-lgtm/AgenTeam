@@ -1,5 +1,6 @@
 //! Converges KB-owned settings into the existing TaskStore and scheduler.
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::{Duration, Utc};
 use tauri::async_runtime::spawn_blocking;
@@ -247,7 +248,12 @@ pub(super) async fn create(
         storage.create(patch)
     })
     .await?;
-    reconcile(tasks, &kb, false).await?;
+    if let Err(code) = reconcile(tasks, &kb, false).await {
+        let rollback_store = Arc::clone(&store);
+        let rollback_id = kb.id.clone();
+        let _ = blocking(move || rollback_store.delete(&rollback_id)).await;
+        return Err(code);
+    }
     Ok(kb)
 }
 
@@ -270,7 +276,12 @@ pub(super) async fn update(
         storage.update(&kb_id, patch)
     })
     .await?;
-    reconcile(tasks, &kb, false).await?;
+    if let Err(code) = reconcile(tasks, &kb, false).await {
+        let rollback_store = Arc::clone(&store);
+        let rollback_id = kb.id.clone();
+        let _ = blocking(move || rollback_store.delete(&rollback_id)).await;
+        return Err(code);
+    }
     Ok(kb)
 }
 
@@ -308,6 +319,97 @@ pub(super) async fn run_now(store: Arc<KnowledgeStore>, kb_id: String) -> StoreR
         .trigger_now(&task_id)
         .await
         .map_err(|_| KbStoreUnavailable)
+}
+
+const AUTO_CURATE_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn auto_curate_generations() -> &'static Mutex<HashMap<String, u64>> {
+    static GENERATIONS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn bump_auto_curate_generation(kb_id: &str) -> u64 {
+    let mut map = auto_curate_generations()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let next = map.get(kb_id).copied().unwrap_or(0).wrapping_add(1);
+    map.insert(kb_id.to_owned(), next);
+    next
+}
+
+fn claim_auto_curate_generation(kb_id: &str, expected: u64) -> bool {
+    let mut map = auto_curate_generations()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if map.get(kb_id).copied() == Some(expected) {
+        map.remove(kb_id);
+        true
+    } else {
+        false
+    }
+}
+
+/// Schedule a debounced auto-curation run after one or more sources become Ready.
+///
+/// Rapid multi-file imports coalesce into a single curation trigger after `AUTO_CURATE_DEBOUNCE`.
+/// Only libraries in `CurationMode::Auto` with a bound curator agent and pending sources will run.
+pub(crate) fn schedule_auto_curation_on_ready(store: Arc<KnowledgeStore>, kb_id: String) {
+    if task::get_task_store().is_none() {
+        return;
+    }
+    let generation = bump_auto_curate_generation(&kb_id);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(AUTO_CURATE_DEBOUNCE).await;
+        if !claim_auto_curate_generation(&kb_id, generation) {
+            return;
+        }
+        if let Err(code) = trigger_auto_curation_if_eligible(store, kb_id.clone()).await {
+            crate::ulog_warn!(
+                "[knowledge] auto-curation on ready skipped/failed kb={kb_id} code={code:?}"
+            );
+        }
+    });
+}
+
+async fn trigger_auto_curation_if_eligible(
+    store: Arc<KnowledgeStore>,
+    kb_id: String,
+) -> StoreResult<bool> {
+    let Some(tasks) = task::get_task_store() else {
+        return Ok(false);
+    };
+    let _control = store.curator_control.lock().await;
+    let storage = Arc::clone(&store);
+    let lookup_id = kb_id.clone();
+    let (kb, pending_count) = blocking(move || {
+        let kb = storage.get(&lookup_id)?;
+        let pending = storage.stats(&lookup_id)?.pending_curation_count;
+        Ok((kb, pending))
+    })
+    .await?;
+
+    if kb.curation_mode != CurationMode::Auto
+        || kb.curator_agent_id.is_none()
+        || pending_count == 0
+    {
+        return Ok(false);
+    }
+
+    let Some(task_id) = reconcile(tasks, &kb, false).await? else {
+        return Ok(false);
+    };
+    if get_task_scheduler()
+        .execution_projection(&task_id)
+        .await
+        .is_some()
+    {
+        return Ok(false);
+    }
+    get_task_scheduler()
+        .trigger_now(&task_id)
+        .await
+        .map_err(|_| KbStoreUnavailable)?;
+    Ok(true)
 }
 
 pub(crate) async fn recover(store: &Arc<KnowledgeStore>, tasks: &TaskStore) {
@@ -445,5 +547,71 @@ mod tests {
             .join(named)
             .join("SKILL.md");
         assert!(skill.is_file(), "{named} is not a bundled skill");
+    }
+
+    #[test]
+    fn auto_curation_debounce_coalesces_generations() {
+        let kb_id = "kb_debounce_test";
+        let g1 = bump_auto_curate_generation(kb_id);
+        let g2 = bump_auto_curate_generation(kb_id);
+        assert_ne!(g1, g2);
+        assert!(!claim_auto_curate_generation(kb_id, g1));
+        assert!(claim_auto_curate_generation(kb_id, g2));
+        assert!(!claim_auto_curate_generation(kb_id, g2));
+    }
+
+    #[tokio::test]
+    async fn auto_curation_eligibility_skips_manual_off_unbound_and_empty_libraries() {
+        task::ensure_test_docs_root();
+        let data = tempdir().unwrap();
+        let store = Arc::new(KnowledgeStore::new(data.path().join("app")));
+        let tasks = Arc::new(TaskStore::new(data.path().join("tasks")));
+        task::set_task_store(Arc::clone(&tasks));
+
+        let manual_kb = store
+            .create(KnowledgeBasePatch {
+                name: Some("Manual KB".into()),
+                curator_agent_id: Some(Some("agent-a".into())),
+                curation_mode: Some(CurationMode::Manual),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            trigger_auto_curation_if_eligible(Arc::clone(&store), manual_kb.id.clone())
+                .await
+                .unwrap(),
+            false
+        );
+
+        let off_kb = store
+            .create(KnowledgeBasePatch {
+                name: Some("Off KB".into()),
+                curator_agent_id: Some(Some("agent-a".into())),
+                curation_mode: Some(CurationMode::Off),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            trigger_auto_curation_if_eligible(Arc::clone(&store), off_kb.id.clone())
+                .await
+                .unwrap(),
+            false
+        );
+
+        let auto_empty_kb = store
+            .create(KnowledgeBasePatch {
+                name: Some("Auto Empty KB".into()),
+                curator_agent_id: Some(Some("agent-a".into())),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(auto_empty_kb.curation_mode, CurationMode::Auto);
+        assert_eq!(auto_empty_kb.curation_interval_minutes, 4320);
+        assert_eq!(
+            trigger_auto_curation_if_eligible(Arc::clone(&store), auto_empty_kb.id.clone())
+                .await
+                .unwrap(),
+            false
+        );
     }
 }
