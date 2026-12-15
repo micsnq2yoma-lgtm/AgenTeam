@@ -358,3 +358,382 @@ export function useUpdater(): UseUpdaterResult {
         dismissPendingUpdate,
     };
 }
+
+// ---------------------------------------------------------------------------
+// ISS-023 beta-channel coordinator skeleton.
+//
+// Contract-agnostic core: pure state transitions + an injectable port. The
+// Tauri command/event transport is intentionally not bound here until the
+// PR-0/PR-2 command, event, snapshot and error-code contract is frozen.
+//
+// Invariants enforced here:
+// - A single snapshot carries { operationId, epoch, channel, phase }.
+// - Switching channel is optimistic and immediately hides any stale ready
+//   state from the previous channel (topbar button, startup prompt, status).
+// - Events from another channel, an expired epoch or another operation are
+//   dropped; events arriving while a channel switch is pending are dropped.
+// - Errors are terminal short-lived states; nothing schedules an automatic
+//   retry that could loop on REVOKED / INTEGRITY_ERROR / VERSION_MISMATCH.
+// - Unauthenticated / non-beta accounts never expose channel UI state.
+// ---------------------------------------------------------------------------
+
+export type UpdateChannel = 'stable' | 'beta';
+
+export type UpdatePhase =
+    | 'idle'
+    | 'checking'
+    | 'downloading'
+    | 'ready'
+    | 'installing'
+    | 'preparing';
+
+export type UpdateIssueCode = 'revoked' | 'integrity' | 'transient' | 'no-update';
+
+export interface UpdateCoordinatorSnapshot {
+    operationId: string | null;
+    epoch: number;
+    channel: UpdateChannel;
+    phase: UpdatePhase;
+    version: string | null;
+    progress: number | null;
+    issue: UpdateIssueCode | null;
+    betaAllowed: boolean;
+    startupPrompt: boolean;
+}
+
+export interface UpdateCoordinatorEvent {
+    operationId: string | null;
+    epoch: number;
+    channel: UpdateChannel;
+    phase: UpdatePhase;
+    version?: string | null;
+    progress?: number | null;
+    issue?: UpdateIssueCode | null;
+    startupPrompt?: boolean;
+}
+
+export interface UpdateCoordinatorState {
+    snapshot: UpdateCoordinatorSnapshot;
+    pendingChannel: UpdateChannel | null;
+    channelSwitchBaseEpoch: number | null;
+    startupPromptDismissed: boolean;
+}
+
+export interface UpdaterCoordinatorPort {
+    readSnapshot: () => Promise<UpdateCoordinatorSnapshot>;
+    setChannel: (channel: UpdateChannel) => Promise<UpdateCoordinatorSnapshot>;
+    checkNow: () => Promise<UpdateCoordinatorSnapshot>;
+    installReady: () => Promise<UpdateCoordinatorSnapshot>;
+    subscribe?: (listener: (event: UpdateCoordinatorEvent) => void) => () => void;
+}
+
+export type UpdateCoordinatorAction =
+    | { type: 'snapshot'; snapshot: UpdateCoordinatorSnapshot }
+    | { type: 'event'; event: UpdateCoordinatorEvent }
+    | { type: 'channel-requested'; channel: UpdateChannel }
+    | { type: 'issue'; issue: UpdateIssueCode }
+    | { type: 'dismiss-startup' };
+
+export interface UpdateSurfaceView {
+    showChannelControl: boolean;
+    channel: UpdateChannel;
+    topbarUpdateVisible: boolean;
+    startupPromptVisible: boolean;
+    readyVersion: string | null;
+    readyChannel: UpdateChannel;
+    downloadingVersion: string | null;
+    progress: number | null;
+    updateReady: boolean;
+    updateInstalling: boolean;
+    updatePreparing: boolean;
+    updateChecking: boolean;
+    issue: UpdateIssueCode | null;
+    issueCopyKey: string | null;
+}
+
+export function createInitialUpdateSnapshot(
+    overrides: Partial<UpdateCoordinatorSnapshot> = {},
+): UpdateCoordinatorSnapshot {
+    return {
+        operationId: null,
+        epoch: 0,
+        channel: 'stable',
+        phase: 'idle',
+        version: null,
+        progress: null,
+        issue: null,
+        betaAllowed: false,
+        startupPrompt: false,
+        ...overrides,
+    };
+}
+
+export function createInitialUpdateCoordinatorState(): UpdateCoordinatorState {
+    return {
+        snapshot: createInitialUpdateSnapshot(),
+        pendingChannel: null,
+        channelSwitchBaseEpoch: null,
+        startupPromptDismissed: false,
+    };
+}
+
+function isReadyPhase(phase: UpdatePhase): boolean {
+    return phase === 'ready' || phase === 'installing';
+}
+
+function keepDismissedAfterSnapshot(
+    previous: UpdateCoordinatorSnapshot,
+    next: UpdateCoordinatorSnapshot,
+    dismissed: boolean,
+): boolean {
+    if (!dismissed) return false;
+    if (previous.operationId !== next.operationId) return false;
+    return isReadyPhase(next.phase);
+}
+
+function applySnapshot(
+    state: UpdateCoordinatorState,
+    snapshot: UpdateCoordinatorSnapshot,
+): UpdateCoordinatorState {
+    const current = state.snapshot;
+    if (state.pendingChannel) {
+        const baseEpoch = state.channelSwitchBaseEpoch ?? current.epoch;
+        if (snapshot.epoch < baseEpoch) return state;
+        if (snapshot.epoch === baseEpoch && snapshot.channel !== state.pendingChannel) {
+            return state;
+        }
+    } else {
+        if (snapshot.epoch < current.epoch) return state;
+        if (snapshot.epoch === current.epoch && snapshot.channel !== current.channel) {
+            return state;
+        }
+    }
+    return {
+        snapshot,
+        pendingChannel: null,
+        channelSwitchBaseEpoch: null,
+        startupPromptDismissed: keepDismissedAfterSnapshot(
+            current,
+            snapshot,
+            state.startupPromptDismissed,
+        ),
+    };
+}
+
+function applyEvent(
+    state: UpdateCoordinatorState,
+    event: UpdateCoordinatorEvent,
+): UpdateCoordinatorState {
+    if (state.pendingChannel) return state;
+    const current = state.snapshot;
+    if (event.channel !== current.channel) return state;
+    if (event.epoch !== current.epoch) return state;
+    if (current.operationId !== null && event.operationId !== current.operationId) {
+        return state;
+    }
+
+    const operationChanged = current.operationId !== event.operationId;
+    const next: UpdateCoordinatorSnapshot = {
+        ...current,
+        operationId: event.operationId,
+        phase: event.phase,
+        version: event.version !== undefined ? event.version : current.version,
+        progress: event.progress !== undefined ? event.progress : current.progress,
+        issue: event.issue !== undefined ? event.issue : current.issue,
+        startupPrompt: event.startupPrompt !== undefined
+            ? event.startupPrompt
+            : current.startupPrompt,
+    };
+    return {
+        ...state,
+        snapshot: next,
+        startupPromptDismissed: operationChanged ? false : state.startupPromptDismissed,
+    };
+}
+
+export function reduceUpdateCoordinator(
+    state: UpdateCoordinatorState,
+    action: UpdateCoordinatorAction,
+): UpdateCoordinatorState {
+    switch (action.type) {
+        case 'snapshot':
+            return applySnapshot(state, action.snapshot);
+        case 'event':
+            return applyEvent(state, action.event);
+        case 'issue':
+            return {
+                ...state,
+                snapshot: { ...state.snapshot, issue: action.issue },
+            };
+        case 'channel-requested': {
+            if (action.channel === state.snapshot.channel) return state;
+            if (action.channel === 'beta' && !state.snapshot.betaAllowed) return state;
+            return {
+                snapshot: {
+                    ...state.snapshot,
+                    channel: action.channel,
+                    operationId: null,
+                    phase: 'idle',
+                    version: null,
+                    progress: null,
+                    issue: null,
+                    startupPrompt: false,
+                },
+                pendingChannel: action.channel,
+                channelSwitchBaseEpoch: state.snapshot.epoch,
+                startupPromptDismissed: false,
+            };
+        }
+        case 'dismiss-startup':
+            return { ...state, startupPromptDismissed: true };
+    }
+}
+
+export function updateIssueCopyKey(issue: UpdateIssueCode | null): string | null {
+    switch (issue) {
+        case 'revoked':
+            return 'about.errorRevoked';
+        case 'integrity':
+            return 'about.errorIntegrity';
+        case 'transient':
+            return 'about.errorRetry';
+        default:
+            return null;
+    }
+}
+
+export function selectUpdaterSurface(state: UpdateCoordinatorState): UpdateSurfaceView {
+    const { snapshot } = state;
+    const ready = isReadyPhase(snapshot.phase) && Boolean(snapshot.version);
+    const topbarVisible = snapshot.phase === 'ready' && ready;
+    return {
+        showChannelControl: snapshot.betaAllowed,
+        channel: snapshot.channel,
+        topbarUpdateVisible: topbarVisible,
+        startupPromptVisible:
+            topbarVisible && snapshot.startupPrompt && !state.startupPromptDismissed,
+        readyVersion: ready ? snapshot.version : null,
+        readyChannel: snapshot.channel,
+        downloadingVersion: snapshot.phase === 'downloading' ? snapshot.version : null,
+        progress: snapshot.phase === 'downloading' ? snapshot.progress : null,
+        updateReady: topbarVisible,
+        updateInstalling: snapshot.phase === 'installing',
+        updatePreparing: snapshot.phase === 'preparing',
+        updateChecking: snapshot.phase === 'checking',
+        issue: snapshot.issue,
+        issueCopyKey: updateIssueCopyKey(snapshot.issue),
+    };
+}
+
+export class UpdaterCoordinator {
+    private state: UpdateCoordinatorState = createInitialUpdateCoordinatorState();
+    private readonly listeners = new Set<() => void>();
+    private unsubscribePort: (() => void) | null = null;
+    private started = false;
+    private switchSeq = 0;
+
+    constructor(private readonly port: UpdaterCoordinatorPort) {}
+
+    getState = (): UpdateCoordinatorState => this.state;
+
+    subscribe = (listener: () => void): (() => void) => {
+        this.listeners.add(listener);
+        return () => {
+            this.listeners.delete(listener);
+        };
+    };
+
+    private setState(next: UpdateCoordinatorState): void {
+        if (next === this.state) return;
+        this.state = next;
+        for (const listener of this.listeners) listener();
+    }
+
+    private acceptSnapshot(snapshot: UpdateCoordinatorSnapshot): void {
+        this.setState(
+            reduceUpdateCoordinator(this.state, { type: 'snapshot', snapshot }),
+        );
+    }
+
+    async start(): Promise<void> {
+        if (this.started) return;
+        this.started = true;
+        this.unsubscribePort = this.port.subscribe?.((event) => this.handleEvent(event)) ?? null;
+        try {
+            const snapshot = await this.port.readSnapshot();
+            this.acceptSnapshot(snapshot);
+        } catch {
+            // Startup offline / Hub 5xx stays silent: keep stable idle state.
+        }
+    }
+
+    dispose(): void {
+        this.unsubscribePort?.();
+        this.unsubscribePort = null;
+        this.listeners.clear();
+        this.started = false;
+    }
+
+    handleEvent(event: UpdateCoordinatorEvent): void {
+        this.setState(
+            reduceUpdateCoordinator(this.state, { type: 'event', event }),
+        );
+    }
+
+    async switchChannel(channel: UpdateChannel): Promise<void> {
+        const before = this.state;
+        const next = reduceUpdateCoordinator(before, {
+            type: 'channel-requested',
+            channel,
+        });
+        if (next === before) return;
+        this.setState(next);
+        if (this.state.pendingChannel !== channel) return;
+        const seq = ++this.switchSeq;
+        try {
+            const snapshot = await this.port.setChannel(channel);
+            if (seq !== this.switchSeq || this.state.pendingChannel !== channel) return;
+            this.acceptSnapshot(snapshot);
+        } catch {
+            if (seq !== this.switchSeq || this.state.pendingChannel !== channel) return;
+            this.setState({
+                ...this.state,
+                pendingChannel: null,
+                channelSwitchBaseEpoch: null,
+                snapshot: { ...this.state.snapshot, issue: 'transient' },
+            });
+        }
+    }
+
+    async checkNow(): Promise<void> {
+        if (this.state.pendingChannel) return;
+        try {
+            const snapshot = await this.port.checkNow();
+            this.acceptSnapshot(snapshot);
+        } catch {
+            this.setState(reduceUpdateCoordinator(this.state, {
+                type: 'issue',
+                issue: 'transient',
+            }));
+        }
+    }
+
+    async installReady(): Promise<void> {
+        if (this.state.pendingChannel) return;
+        try {
+            const snapshot = await this.port.installReady();
+            this.acceptSnapshot(snapshot);
+        } catch {
+            this.setState(reduceUpdateCoordinator(this.state, {
+                type: 'issue',
+                issue: 'transient',
+            }));
+        }
+    }
+
+    dismissStartupPrompt(): void {
+        this.setState(
+            reduceUpdateCoordinator(this.state, { type: 'dismiss-startup' }),
+        );
+    }
+}

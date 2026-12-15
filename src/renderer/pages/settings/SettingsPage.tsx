@@ -45,6 +45,7 @@ import { expandAgenteamUserPath } from '@/utils/appDataDir';
 import { track } from '@/analytics';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useEscapeCloseLayer } from '@/hooks/useEscapeCloseLayer';
+import type { UpdateChannel, UpdateIssueCode } from '@/hooks/useUpdater';
 import { Z_CLASS, Z_LAYER } from '@/utils/zLayers';
 import { useTtsPreview, type TtsPreviewSettings } from './hooks/useTtsPreview';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
@@ -361,6 +362,107 @@ function isSubscriptionLoginActiveStatus(
   return status === 'starting' || status === 'waiting';
 }
 
+export interface SettingsBetaChannelProps {
+  updateChannel?: UpdateChannel;
+  updateBetaAllowed?: boolean;
+  updateIssue?: UpdateIssueCode | null;
+  onUpdateChannelChange?: (channel: UpdateChannel) => void;
+}
+
+function getUpdateIssueCopyKey(
+  issue: UpdateIssueCode | null | undefined,
+): string | null {
+  switch (issue) {
+    case 'revoked':
+      return 'about.errorRevoked';
+    case 'integrity':
+      return 'about.errorIntegrity';
+    case 'transient':
+      return 'about.errorRetry';
+    default:
+      return null;
+  }
+}
+
+export function UpdateChannelSegmentedControl({
+  value,
+  onChange,
+  disabled = false,
+}: {
+  value: UpdateChannel;
+  onChange: (channel: UpdateChannel) => void;
+  disabled?: boolean;
+}) {
+  const { t: tSettings } = useTranslation('settings');
+  const options: ReadonlyArray<{ value: UpdateChannel; label: string }> = [
+    { value: 'stable', label: tSettings('about.channelStable') },
+    { value: 'beta', label: tSettings('about.channelBeta') },
+  ];
+
+  const handleKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+    current: UpdateChannel,
+  ) => {
+    if (disabled) return;
+    const currentIndex = options.findIndex((option) => option.value === current);
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (currentIndex + 1) % options.length;
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (currentIndex - 1 + options.length) % options.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = options.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = options[nextIndex].value;
+    if (next !== value) onChange(next);
+  };
+
+  return (
+    <div
+      role="radiogroup"
+      aria-label={tSettings('about.channelLabel')}
+      data-update-channel-control="true"
+      className="inline-flex items-center gap-0.5 rounded-lg bg-[var(--paper-inset)] p-0.5"
+    >
+      {options.map((option) => {
+        const checked = option.value === value;
+        return (
+          <label
+            key={option.value}
+            className={`cursor-pointer select-none rounded-md ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
+          >
+            <input
+              type="radio"
+              name="settings-update-channel"
+              value={option.value}
+              checked={checked}
+              disabled={disabled}
+              onChange={() => {
+                if (!checked) onChange(option.value);
+              }}
+              onKeyDown={(event) => handleKeyDown(event, option.value)}
+              className="peer sr-only"
+            />
+            <span
+              className={`block rounded-md px-2 py-0.5 text-sm transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)] ${
+                checked
+                  ? 'bg-[var(--paper-elevated)] font-medium text-[var(--ink)] shadow-sm'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {option.label}
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function Settings({
   mode = 'settings',
   initialSection,
@@ -371,14 +473,19 @@ export default function Settings({
   isActive,
   updateReady: propUpdateReady,
   updateVersion: propUpdateVersion,
+  updateChannel = 'stable',
+  updateBetaAllowed = false,
+  updateIssue = null,
+  onUpdateChannelChange,
   updateChecking,
   updateDownloading,
   updateInstalling,
   updatePreparing,
   onCheckForUpdate,
   onRestartAndUpdate,
-}: SettingsProps) {
+}: SettingsProps & SettingsBetaChannelProps) {
   const linuxDesktop = isLinuxDesktop();
+  const settingsUpdateIssueKey = getUpdateIssueCopyKey(updateIssue);
   const restrictEgress = useEgressRestrictionEnabled();
   const cliProxy = useCliProxyStatus();
   const {
@@ -5641,6 +5748,12 @@ export default function Settings({
                     <p className="text-sm font-medium text-[var(--ink-muted)]">
                       Version {appVersion || '...'}
                     </p>
+                    {!linuxDesktop && updateBetaAllowed && (
+                      <UpdateChannelSegmentedControl
+                        value={updateChannel}
+                        onChange={(next) => onUpdateChannelChange?.(next)}
+                      />
+                    )}
                     {!linuxDesktop && !propUpdateReady && !updateDownloading && (
                       <button
                         type="button"
@@ -5685,13 +5798,21 @@ export default function Settings({
                       <div className="flex items-center gap-2 text-sm text-[var(--ink-secondary)]">
                         <LoaderIcon className="h-4 w-4 animate-spin text-[var(--accent)]" />
                         <span>
-                          {tSettings('about.downloadingVersion', {
-                            version: propUpdateVersion,
-                            progress:
-                              downloadProgress != null
-                                ? `... ${downloadProgress}%`
-                                : '...',
-                          })}
+                          {updateChannel === 'beta'
+                            ? tSettings('about.downloadingVersionBeta', {
+                                version: propUpdateVersion,
+                                progress:
+                                  downloadProgress != null
+                                    ? `... ${downloadProgress}%`
+                                    : '...',
+                              })
+                            : tSettings('about.downloadingVersion', {
+                                version: propUpdateVersion,
+                                progress:
+                                  downloadProgress != null
+                                    ? `... ${downloadProgress}%`
+                                    : '...',
+                              })}
                         </span>
                       </div>
                       {downloadProgress != null && (
@@ -5710,9 +5831,13 @@ export default function Settings({
                   {!linuxDesktop && propUpdateReady && propUpdateVersion && !updatePreparing && (
                     <div className="mt-3 flex items-center gap-2">
                       <span className="text-sm text-[var(--success)]">
-                        {tSettings('about.updateReady', {
-                          version: propUpdateVersion,
-                        })}
+                        {updateChannel === 'beta'
+                          ? tSettings('about.updateReadyBeta', {
+                              version: propUpdateVersion,
+                            })
+                          : tSettings('about.updateReady', {
+                              version: propUpdateVersion,
+                            })}
                       </span>
                       <button
                         type="button"
@@ -5728,6 +5853,14 @@ export default function Settings({
                       </button>
                     </div>
                   )}
+                  {!linuxDesktop &&
+                    settingsUpdateIssueKey &&
+                    !propUpdateReady &&
+                    !updateDownloading && (
+                      <p role="status" className="mt-3 text-xs text-[var(--error)]">
+                        {tSettings(settingsUpdateIssueKey)}
+                      </p>
+                    )}
                 </div>
               </div>
 
