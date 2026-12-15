@@ -390,6 +390,7 @@ export function MeetingView({
           teamFallbackMetaById={teamFallbackMetaById}
           runningSessionIds={runningSessionIds}
           sessionActivity={sessionActivity}
+          composerHeight={composerHeight}
           onClose={() => setRosterOpen(false)}
           onSelectMention={handleSelectMention}
           onOpenSession={onOpenSession}

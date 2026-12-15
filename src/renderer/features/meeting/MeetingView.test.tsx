@@ -739,6 +739,11 @@ describe('MeetingView', () => {
       const overlay = screen.getByTestId('meeting-composer-overlay');
       const scrollOuter = screen.getByTestId('meeting-message-list');
       expect(observed).toContain(overlay);
+      fireEvent.click(screen.getByTestId('meeting-toggle-roster'));
+      const rosterList = screen.getByTestId('meeting-roster-list');
+      expect(rosterList).toHaveStyle({ paddingBottom: '64px' });
+      expect(rosterList).toHaveAttribute('data-bottom-padding', '64');
+
       let measuredHeight = 112;
       expect(resizeCallback).toBeTypeOf('function');
       expect(scrollOuter).toHaveStyle({ paddingBottom: '144px' });
@@ -752,6 +757,9 @@ describe('MeetingView', () => {
       // Heights below the floor keep the 144px minimum clearance.
       expect(scrollOuter).toHaveStyle({ paddingBottom: '144px' });
       expect(scrollOuter).toHaveAttribute('data-bottom-padding', '144');
+      // Roster list clears the measured composer (height + 16px, floor 64px).
+      expect(rosterList).toHaveStyle({ paddingBottom: '128px' });
+      expect(rosterList).toHaveAttribute('data-bottom-padding', '128');
 
       measuredHeight = 236.2;
       act(() => {
@@ -759,15 +767,135 @@ describe('MeetingView', () => {
       });
       expect(scrollOuter).toHaveStyle({ paddingBottom: '237px' });
       expect(scrollOuter).toHaveAttribute('data-bottom-padding', '237');
+      expect(rosterList).toHaveStyle({ paddingBottom: '253px' });
+      expect(rosterList).toHaveAttribute('data-bottom-padding', '253');
 
       measuredHeight = 168;
       act(() => {
         resizeCallback?.([], {} as ResizeObserver);
       });
       expect(scrollOuter).toHaveStyle({ paddingBottom: '168px' });
+      expect(rosterList).toHaveStyle({ paddingBottom: '184px' });
+      expect(rosterList).toHaveAttribute('data-bottom-padding', '184');
     } finally {
       vi.stubGlobal('ResizeObserver', originalResizeObserver);
     }
+  });
+
+  it('pins initial load to the bottom and follows appended messages only while stuck to bottom', () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.getAttribute('data-testid') === 'meeting-message-list') return 900;
+        return originalDescriptor?.get ? originalDescriptor.get.call(this) : 0;
+      },
+    });
+    const makeProps = (items: { id: string; content: string }[]) => ({
+      messages: items.map(({ id, content }) => ({
+        id,
+        role: 'user' as const,
+        content,
+        timestamp: '2026-12-15T05:00:00.000Z',
+      })),
+      employees: EMPLOYEES,
+      teams: TEAMS,
+      onSendRequest: vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false })),
+    });
+
+    try {
+      const { rerender } = render(
+        <MeetingView {...makeProps([{ id: 'm1', content: '第一条' }])} />,
+      );
+      const scrollOuter = screen.getByTestId('meeting-message-list');
+      // Initial mount/load anchors to the latest message.
+      expect(scrollOuter.scrollTop).toBe(900);
+
+      let scrollHeight = 900;
+      Object.defineProperty(scrollOuter, 'scrollHeight', {
+        configurable: true,
+        get: () => scrollHeight,
+      });
+      Object.defineProperty(scrollOuter, 'clientHeight', {
+        configurable: true,
+        value: 400,
+      });
+
+      // User scrolls up 300px to read history.
+      scrollOuter.scrollTop = 900 - 400 - 300;
+      fireEvent.scroll(scrollOuter);
+
+      // Appending a message must not yank the user back to the bottom.
+      scrollHeight = 1100;
+      rerender(
+        <MeetingView
+          {...makeProps([
+            { id: 'm1', content: '第一条' },
+            { id: 'm2', content: '第二条' },
+          ])}
+        />,
+      );
+      expect(scrollOuter.scrollTop).toBe(200);
+
+      // Returning to the bottom re-enables follow-the-tail for later appends.
+      scrollOuter.scrollTop = 1100 - 400;
+      fireEvent.scroll(scrollOuter);
+      scrollHeight = 1250;
+      rerender(
+        <MeetingView
+          {...makeProps([
+            { id: 'm1', content: '第一条' },
+            { id: 'm2', content: '第二条' },
+            { id: 'm3', content: '第三条' },
+          ])}
+        />,
+      );
+      expect(scrollOuter.scrollTop).toBe(1250);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalDescriptor);
+      } else {
+        delete (HTMLElement.prototype as { scrollHeight?: unknown }).scrollHeight;
+      }
+    }
+  });
+
+  it('clamps popover max-height to the measured space between composer anchor and meeting viewport top', () => {
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        modelOptions={MODEL_OPTIONS}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+    const split = screen.getByTestId('meeting-split');
+    const inner = screen.getByTestId('meeting-composer-inner');
+    const overlay = screen.getByTestId('meeting-composer-overlay');
+    let splitTop = 100;
+    let innerTop = 340;
+    vi.spyOn(split, 'getBoundingClientRect').mockImplementation(() => ({ top: splitTop } as DOMRect));
+    vi.spyOn(inner, 'getBoundingClientRect').mockImplementation(() => ({ top: innerTop } as DOMRect));
+
+    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    expect(screen.getByTestId('meeting-mention-picker')).toBeTruthy();
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('220px');
+
+    splitTop = 260;
+    fireEvent(window, new Event('resize'));
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('120px');
+
+    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    splitTop = 120;
+    innerTop = 400;
+    fireEvent.click(screen.getByTestId('eunuch-model-button'));
+    expect(screen.getByTestId('eunuch-model-menu')).toBeTruthy();
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('260px');
+
+    splitTop = 300;
+    fireEvent(window, new Event('resize'));
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('120px');
   });
 
   it('keeps the last message pinned to the bottom as composer height grows only while stuck to bottom', () => {

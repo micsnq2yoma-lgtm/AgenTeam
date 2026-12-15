@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -64,6 +65,16 @@ export interface MeetingComposerProps {
 const DEFAULT_MODEL_OPTIONS: readonly MeetingModelOption[] = [
   { id: 'global', label: '跟随全局', sub: '跟随全局默认模型', isGlobal: true },
 ];
+
+export const MEETING_PICKER_MIN_AVAILABLE_HEIGHT_PX = 120;
+// Picker sits 16px above the composer anchor; keep 4px breathing room below the container top.
+const MEETING_PICKER_ANCHOR_GAP_PX = 20;
+
+export function resolveMeetingPickerMaxHeightPx(composerTop: number, containerTop: number): number {
+  const available = Math.floor(composerTop - containerTop - MEETING_PICKER_ANCHOR_GAP_PX);
+  if (!Number.isFinite(available)) return MEETING_PICKER_MIN_AVAILABLE_HEIGHT_PX;
+  return Math.max(MEETING_PICKER_MIN_AVAILABLE_HEIGHT_PX, available);
+}
 
 // Lightweight in-memory draft cache so switching tabs never loses typed decree text.
 const draftCache = new Map<string, { text: string; mentions: MeetingMentionTarget[] }>();
@@ -147,6 +158,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
 
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const wrapperRef = useRef<HTMLDivElement | null>(null);
+    const innerRef = useRef<HTMLDivElement | null>(null);
 
     const resolvedModelOptions = modelOptions && modelOptions.length > 0
       ? modelOptions
@@ -163,6 +175,30 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
         draftCache.delete(draftKey);
       }
     }, [draftKey, selectedMentions, text]);
+
+    const syncPopoverAvailableHeight = useCallback(() => {
+      const root = wrapperRef.current;
+      const inner = innerRef.current;
+      if (!root || !inner) return;
+      // Bound popovers by the meeting split viewport, not the full window: header
+      // and stage above the split must never be covered or clip the popover top.
+      let boundary: Element | null = root.closest('[data-testid="meeting-split"]');
+      if (!boundary) {
+        let ancestor = root.parentElement;
+        while (ancestor) {
+          const overflowY = window.getComputedStyle(ancestor).overflowY;
+          if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'hidden' || overflowY === 'clip') {
+            boundary = ancestor;
+            break;
+          }
+          ancestor = ancestor.parentElement;
+        }
+      }
+      const boundaryTop = Math.max(0, boundary?.getBoundingClientRect().top ?? 0);
+      const composerTop = inner.getBoundingClientRect().top;
+      const available = resolveMeetingPickerMaxHeightPx(composerTop, boundaryTop);
+      root.style.setProperty('--meeting-picker-max-height', `${available}px`);
+    }, []);
 
     // Measure the actual floating composer height (multiline input, chips, quote bar)
     // so the message list can reserve exactly enough bottom scroll clearance.
@@ -183,6 +219,26 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       observer.observe(root);
       return () => observer.disconnect();
     }, [onHeightChange]);
+
+    // Recompute popover headroom whenever a popover opens or the composer/container resizes.
+    useLayoutEffect(() => {
+      if (!pickerOpen && !modelMenuOpen) return;
+      const root = wrapperRef.current;
+      if (!root) return;
+      syncPopoverAvailableHeight();
+      window.addEventListener('resize', syncPopoverAvailableHeight);
+      let observer: ResizeObserver | undefined;
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(syncPopoverAvailableHeight);
+        observer.observe(root);
+        const boundary = root.closest('[data-testid="meeting-split"]');
+        if (boundary) observer.observe(boundary);
+      }
+      return () => {
+        window.removeEventListener('resize', syncPopoverAvailableHeight);
+        observer?.disconnect();
+      };
+    }, [modelMenuOpen, pickerOpen, syncPopoverAvailableHeight]);
 
     // Close popovers on outside click
     useEffect(() => {
@@ -539,6 +595,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
           data-testid="meeting-composer-fade"
         />
         <div
+          ref={innerRef}
           className="pointer-events-auto relative w-full max-w-3xl"
           data-testid="meeting-composer-inner"
         >

@@ -20,9 +20,20 @@ export interface MeetingRosterPanelProps {
   teamFallbackMetaById?: ReadonlyMap<string, string>;
   runningSessionIds?: ReadonlySet<string>;
   sessionActivity?: ReadonlyMap<string, SessionActivity>;
+  /** Measured floating composer height; reserves scroll clearance so the last row is never covered. */
+  composerHeight?: number | null;
   onClose: () => void;
   onSelectMention: (target: MeetingMentionTarget) => void;
   onOpenSession?: (sessionId: string) => void;
+}
+
+export const MEETING_ROSTER_MIN_BOTTOM_PADDING_PX = 64;
+
+export function resolveMeetingRosterBottomPaddingPx(composerHeight?: number | null): number {
+  const measured = typeof composerHeight === 'number' && Number.isFinite(composerHeight) && composerHeight > 0
+    ? Math.ceil(composerHeight)
+    : 0;
+  return Math.max(MEETING_ROSTER_MIN_BOTTOM_PADDING_PX, measured + 16);
 }
 
 export const MeetingRosterPanel = memo(function MeetingRosterPanel({
@@ -32,6 +43,7 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
   teamFallbackMetaById,
   runningSessionIds,
   sessionActivity,
+  composerHeight = null,
   onClose,
   onSelectMention,
   onOpenSession,
@@ -86,6 +98,8 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
   }, [allVisibleEmployees, searchQuery, visibleTeamsById]);
 
   if (!open) return null;
+
+  const bottomPadding = resolveMeetingRosterBottomPaddingPx(composerHeight);
 
   const renderRow = (emp: MeetingEmployeeWithMeta, isLeader: boolean) => {
     const team = visibleTeamsById.get(emp.teamAgentId);
@@ -240,7 +254,12 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
         />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-16 pt-1">
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-1"
+        style={{ paddingBottom: `${bottomPadding}px` }}
+        data-bottom-padding={bottomPadding}
+        data-testid="meeting-roster-list"
+      >
         <div className="flex items-center justify-between px-1.5 py-1 text-xs font-semibold text-[var(--ink-secondary)]">
           <span>在朝负责人（大臣） {leaders.length}</span>
           <span className="font-medium text-[var(--accent)]">点一下 @ 它</span>

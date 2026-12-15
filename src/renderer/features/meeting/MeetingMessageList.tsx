@@ -247,24 +247,26 @@ export const MeetingMessageList = memo(function MeetingMessageList({
 
   const lastMessageLength = visibleMessages.at(-1)?.content.length ?? 0;
 
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-      stickToBottomRef.current = true;
-    }
-  }, [visibleMessages.length, activeThinkingList.length, lastMessageLength]);
-
-  // Keep the last message fully visible when the floating composer grows
-  // (multiline input, mention chips, quote bar), but never yank a user who
-  // deliberately scrolled up to read history.
-  useEffect(() => {
+  const scrollToBottomIfStuck = useCallback(() => {
     if (!stickToBottomRef.current) return;
     const el = scrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [bottomPadding]);
+  }, []);
+
+  // Follow initial load and appended messages only while the user is stuck to
+  // the bottom; scrolling up to read history must never be yanked back down.
+  useEffect(() => {
+    scrollToBottomIfStuck();
+  }, [scrollToBottomIfStuck, visibleMessages.length, activeThinkingList.length, lastMessageLength]);
+
+  // Keep the last message fully visible when the floating composer grows
+  // (multiline input, mention chips, quote bar), but never yank a user who
+  // deliberately scrolled up to read history.
+  useEffect(() => {
+    scrollToBottomIfStuck();
+  }, [bottomPadding, scrollToBottomIfStuck]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
