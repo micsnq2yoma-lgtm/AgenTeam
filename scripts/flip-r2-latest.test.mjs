@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { flipR2Latest, parseCliArgs } from './flip-r2-latest.mjs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { flipR2Latest, parseCliArgs, sanitizeSummaryText } from './flip-r2-latest.mjs';
 
 const BASE_URL = 'https://download.agenteamhub.com';
 
@@ -33,9 +36,24 @@ function validManifest(version = '0.8.13', overrides = {}) {
   });
 }
 
-test('rejects invalid target_version with 0 network requests', async () => {
-  const invalidVersions = ['', 'v0.8.13', '0.8.13-beta.1', '0.8', '01.2.3', '../etc/passwd'];
+test('rejects invalid target_version including surrounding whitespace, newlines, and injection with 0 network requests', async () => {
+  const invalidVersions = [
+    '',
+    'v0.8.13',
+    '0.8.13-beta.1',
+    '0.8',
+    '01.2.3',
+    '../etc/passwd',
+    ' 0.8.13',
+    '0.8.13 ',
+    ' 0.8.13 ',
+    '0.8.13\n',
+    '0.8.13\r\n',
+    '0.8.13;id',
+  ];
   for (const bad of invalidVersions) {
+    // parseCliArgs must NOT trim targetVersion so surrounding whitespace is rejected downstream.
+    assert.equal(parseCliArgs(['--target-version', bad], {}).targetVersion, bad);
     let calls = 0;
     await assert.rejects(
       () =>
@@ -48,7 +66,7 @@ test('rejects invalid target_version with 0 network requests', async () => {
         }),
       /Invalid target_version/,
     );
-    assert.equal(calls, 0, `expected 0 network calls for "${bad}"`);
+    assert.equal(calls, 0, `expected 0 network calls for ${JSON.stringify(bad)}`);
   }
 });
 
@@ -235,12 +253,13 @@ test('fails when post-flip public verification returns mismatched version', asyn
 test('dry-run validates preflight checks without issuing S3 PUT and parseCliArgs reads flags/env', async () => {
   const parsed = parseCliArgs(
     ['--target-version', '0.8.13', '--reason=Pause rollout', '--dry-run'],
-    {},
+    { GITHUB_STEP_SUMMARY: '/tmp/summary.md' },
   );
   assert.deepEqual(parsed, {
     targetVersion: '0.8.13',
     reason: 'Pause rollout',
     publicBaseUrl: BASE_URL,
+    summaryFile: '/tmp/summary.md',
     dryRun: true,
   });
 
@@ -260,4 +279,55 @@ test('dry-run validates preflight checks without issuing S3 PUT and parseCliArgs
   });
   assert.equal(res.dryRun, true);
   assert.equal(putCalls, 0);
+});
+
+test('sanitizes reason against newline, control-char, and Markdown injection when writing GITHUB_STEP_SUMMARY', async () => {
+  const ctrlChars = String.fromCharCode(0, 7, 27, 127);
+  const maliciousReason = `Pause v0.8.14\r\n## Fake Heading\n- spoof \`code\` ${ctrlChars} <script>`;
+  const sanitized = sanitizeSummaryText(maliciousReason);
+  for (const ch of sanitized) {
+    const code = ch.charCodeAt(0);
+    assert.ok(code > 0x1f && code !== 0x7f, `unexpected control char U+${code.toString(16)}`);
+  }
+  assert.ok(!sanitized.includes('\n'));
+  assert.ok(sanitized.includes('\\#\\# Fake Heading'));
+  assert.ok(sanitized.includes('\\`code\\`'));
+  assert.ok(sanitized.includes('\\<script\\>'));
+
+  const dir = await mkdtemp(join(tmpdir(), 'flip-r2-summary-'));
+  const summaryPath = join(dir, 'step-summary.md');
+  try {
+    const manifestBody = validManifest('0.8.13');
+    await flipR2Latest({
+      targetVersion: '0.8.13',
+      reason: maliciousReason,
+      summaryFile: summaryPath,
+      accountId: 'acct123',
+      accessKeyId: 'ak',
+      secretAccessKey: 'sk',
+      sleep: async () => {},
+      fetchImpl: async (url, init = {}) => {
+        const method = (init.method || 'GET').toUpperCase();
+        if (method === 'HEAD') {
+          return makeResponse({ status: 200, headers: { 'content-length': '1024' } });
+        }
+        if (method === 'PUT') {
+          return makeResponse({ status: 200 });
+        }
+        return makeResponse({ status: 200, body: manifestBody });
+      },
+    });
+
+    const content = await readFile(summaryPath, 'utf8');
+    const lines = content.trim().split('\n');
+    // Strictly: title, blank, Target Version, Audit Reason, Status (no injected extra lines/headings).
+    assert.equal(lines.length, 5);
+    assert.equal(lines[0], '## Flip R2 `releases/latest.json`');
+    assert.equal(lines[2], '- **Target Version**: `0.8.13`');
+    assert.ok(lines[3].startsWith('- **Audit Reason**: '));
+    assert.equal(lines.some((line) => line.startsWith('## Fake Heading')), false);
+    assert.equal(lines.some((line) => line.startsWith('- spoof')), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

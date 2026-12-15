@@ -1,3 +1,4 @@
+import { appendFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_R2_BUCKET,
@@ -11,10 +12,44 @@ export const SEMVER_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const LATEST_CONTENT_TYPE = 'application/json; charset=utf-8';
 const LATEST_OBJECT_KEY = 'releases/latest.json';
 
+/**
+ * Sanitize untrusted audit text before writing to `$GITHUB_STEP_SUMMARY`:
+ * collapses CR/LF and all ASCII control chars into single spaces and escapes
+ * Markdown/HTML-breaking characters so injected headings/lists cannot form.
+ */
+export function sanitizeSummaryText(value) {
+  let out = '';
+  for (const ch of String(value ?? '')) {
+    const code = ch.charCodeAt(0);
+    if (code <= 0x1f || code === 0x7f) {
+      out += ' ';
+    } else {
+      out += ch;
+    }
+  }
+  const collapsed = out.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return '(none)';
+  return collapsed.replace(/[\\`*_{}[\]()#+\-!<>|]/g, (ch) => `\\${ch}`);
+}
+
+export function formatStepSummary({ targetVersion, reason, dryRun = false }) {
+  const safeReason = sanitizeSummaryText(reason);
+  const status = dryRun ? 'Dry-run preflight checks passed' : 'Verified on public endpoint';
+  return [
+    '## Flip R2 `releases/latest.json`',
+    '',
+    `- **Target Version**: \`${targetVersion}\``,
+    `- **Audit Reason**: ${safeReason}`,
+    `- **Status**: ${status}`,
+    '',
+  ].join('\n');
+}
+
 export function parseCliArgs(argv, env = process.env) {
   let targetVersion = env.TARGET_VERSION ?? '';
   let reason = env.FLIP_REASON ?? '';
   let publicBaseUrl = env.PUBLIC_BASE_URL || DEFAULT_PUBLIC_BASE_URL;
+  let summaryFile = env.GITHUB_STEP_SUMMARY ?? '';
   let dryRun = false;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -31,6 +66,10 @@ export function parseCliArgs(argv, env = process.env) {
       publicBaseUrl = argv[++i] ?? '';
     } else if (arg.startsWith('--public-base-url=')) {
       publicBaseUrl = arg.slice('--public-base-url='.length);
+    } else if (arg === '--summary-file') {
+      summaryFile = argv[++i] ?? '';
+    } else if (arg.startsWith('--summary-file=')) {
+      summaryFile = arg.slice('--summary-file='.length);
     } else if (arg === '--dry-run') {
       dryRun = true;
     } else {
@@ -39,9 +78,10 @@ export function parseCliArgs(argv, env = process.env) {
   }
 
   return {
-    targetVersion: String(targetVersion).trim(),
-    reason: String(reason).trim(),
+    targetVersion: typeof targetVersion === 'string' ? targetVersion : String(targetVersion),
+    reason: String(reason),
     publicBaseUrl: String(publicBaseUrl || DEFAULT_PUBLIC_BASE_URL).trim().replace(/\/+$/, ''),
+    summaryFile: String(summaryFile).trim(),
     dryRun,
   };
 }
@@ -54,6 +94,7 @@ export async function flipR2Latest({
   targetVersion,
   reason = '',
   publicBaseUrl = DEFAULT_PUBLIC_BASE_URL,
+  summaryFile = '',
   dryRun = false,
   accountId = process.env.R2_ACCOUNT_ID,
   accessKeyId = process.env.R2_ACCESS_KEY_ID,
@@ -66,15 +107,15 @@ export async function flipR2Latest({
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   verifyAttempts = 3,
 } = {}) {
-  const version = String(targetVersion ?? '').trim();
   const baseUrl = String(publicBaseUrl || DEFAULT_PUBLIC_BASE_URL).trim().replace(/\/+$/, '');
 
-  // Guard 1: Strict 3-part SemVer validation (0 network requests on failure).
-  if (!SEMVER_RE.test(version)) {
+  // Guard 1: Strict 3-part SemVer validation without trimming (0 network requests on failure).
+  if (typeof targetVersion !== 'string' || !SEMVER_RE.test(targetVersion)) {
     throw new Error(
-      `Invalid target_version "${version}": must match strict 3-part SemVer (X.Y.Z)`,
+      `Invalid target_version ${JSON.stringify(targetVersion)}: must match strict 3-part SemVer (X.Y.Z)`,
     );
   }
+  const version = targetVersion;
 
   // Guard 2: Fetch versioned manifest and verify HTTP 200 + valid JSON.
   const versionedPrefix = `${baseUrl}/releases/v${version}/`;
@@ -126,11 +167,18 @@ export async function flipR2Latest({
   }
 
   if (dryRun) {
+    if (summaryFile) {
+      await appendFile(
+        summaryFile,
+        formatStepSummary({ targetVersion: version, reason, dryRun: true }),
+        'utf8',
+      );
+    }
     return {
       ok: true,
       dryRun: true,
       targetVersion: version,
-      reason,
+      reason: sanitizeSummaryText(reason),
       versionedLatestUrl,
       installerUrl,
       installerBytes: contentLength,
@@ -191,12 +239,19 @@ export async function flipR2Latest({
         const verifyJson = JSON.parse(await verifyRes.text());
         verifiedVersion = String(verifyJson?.version ?? '');
         if (verifiedVersion === version) {
+          if (summaryFile) {
+            await appendFile(
+              summaryFile,
+              formatStepSummary({ targetVersion: version, reason, dryRun: false }),
+              'utf8',
+            );
+          }
           return {
             ok: true,
             dryRun: false,
             targetVersion: version,
             verifiedVersion,
-            reason,
+            reason: sanitizeSummaryText(reason),
             versionedLatestUrl,
             installerUrl,
             installerBytes: contentLength,

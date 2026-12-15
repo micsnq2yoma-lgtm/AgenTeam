@@ -44,13 +44,4 @@ jobs:
           test -n "$R2_ACCESS_KEY_ID"
           test -n "$R2_SECRET_ACCESS_KEY"
 
-          RESULT_JSON="$(node scripts/flip-r2-latest.mjs)"
-          echo "$RESULT_JSON"
-
-          {
-            echo "## Flip R2 \`releases/latest.json\`"
-            echo ""
-            echo "- **Target Version**: \`${TARGET_VERSION}\`"
-            echo "- **Audit Reason**: ${FLIP_REASON}"
-            echo "- **Status**: Verified on public endpoint"
-          } >> "$GITHUB_STEP_SUMMARY"
+          node scripts/flip-r2-latest.mjs
