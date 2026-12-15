@@ -3252,10 +3252,6 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
    Flip motion: Option A (3D rotateX button card + sheen, rotateY sidebar flip + stagger)
    Zero permanent will-change; full prefers-reduced-motion fallback.
    ========================================================================== */
-.global-sidebar-mode-switch-wrap {
-  perspective: 900px;
-}
-
 .global-sidebar-mode-btn {
   position: relative;
   height: 2.375rem;
@@ -3263,15 +3259,24 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   background: transparent;
   padding: 0;
   cursor: pointer;
+  /* Keep the native hit area stationary even when the card is edge-on. */
+  perspective: 900px;
+}
+
+.global-sidebar-mode-btn-inner {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
   transform-style: preserve-3d;
   transition: transform 560ms cubic-bezier(0.34, 1.38, 0.64, 1);
 }
 
-.global-sidebar-mode-btn[data-workspace-mode='meeting'] {
+.global-sidebar-mode-btn[data-workspace-mode='meeting'] .global-sidebar-mode-btn-inner {
   transform: rotateX(180deg);
 }
 
 .global-sidebar-mode-btn-face {
+  pointer-events: none;
   position: absolute;
   inset: 0;
   border-radius: 12px;
@@ -3283,7 +3288,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   overflow: hidden;
-  transition: box-shadow 200ms ease, filter 160ms ease, border-color 200ms ease;
+  transition: box-shadow 200ms ease, border-color 200ms ease;
 }
 
 .global-sidebar-mode-btn:hover:not(:disabled) .global-sidebar-mode-btn-face {
@@ -3291,7 +3296,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 }
 
 .global-sidebar-mode-btn:active:not(:disabled) .global-sidebar-mode-btn-face {
-  filter: brightness(0.96);
+  box-shadow: inset 0 0 0 100px rgb(0 0 0 / 4%);
 }
 
 /* Specular light sweep during 3D flip (Option A) */
@@ -3414,7 +3419,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .global-sidebar-mode-btn,
+  .global-sidebar-mode-btn-inner,
   .global-sidebar-mode-btn-face,
   .global-sidebar-mode-flipper {
     transition: none;
