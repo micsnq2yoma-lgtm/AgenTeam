@@ -44,13 +44,16 @@ function createPromoteMockFetch() {
     return buckets.get(name);
   }
 
-  function seed(bucket, key, { body, contentType = 'application/octet-stream', cacheControl = '', etag } = {}) {
+  function seed(bucket, key, { body, contentType = 'application/octet-stream', cacheControl = '', etag, getEtag, headEtag } = {}) {
     const map = ensureBucket(bucket);
+    const resolvedEtag = etag ?? `"etag-seed-${++etagSeq}"`;
     map.set(key, {
       body: Buffer.isBuffer(body) ? body : Buffer.from(body ?? ''),
       contentType,
       cacheControl,
-      etag: etag ?? `"etag-seed-${++etagSeq}"`,
+      etag: resolvedEtag,
+      getEtag: getEtag !== undefined ? getEtag : resolvedEtag,
+      headEtag: headEtag !== undefined ? headEtag : resolvedEtag,
     });
   }
 
@@ -185,7 +188,7 @@ function createPromoteMockFetch() {
       }
       if (headers['if-match'] !== undefined) {
         const existing = map.get(key);
-        if (!existing || existing.etag !== headers['if-match']) {
+        if (!existing || /^W\//i.test(headers['if-match']) || existing.etag !== headers['if-match']) {
           return new Response('Precondition Failed', { status: 412 });
         }
       }
@@ -202,11 +205,14 @@ function createPromoteMockFetch() {
     if (method === 'GET' || method === 'HEAD') {
       const obj = map.get(key);
       if (!obj) return new Response('Not Found', { status: 404 });
+      const selectedEtag = method === 'HEAD'
+        ? (obj.headEtag !== undefined ? obj.headEtag : obj.etag)
+        : (obj.getEtag !== undefined ? obj.getEtag : obj.etag);
       const responseHeaders = {
         'content-type': obj.contentType,
         'cache-control': obj.cacheControl,
         'content-length': String(obj.body.length),
-        etag: obj.etag,
+        ...(selectedEtag !== null && selectedEtag !== undefined ? { etag: selectedEtag } : {}),
       };
       if (method === 'HEAD') return new Response(null, { status: 200, headers: responseHeaders });
       return new Response(obj.body, { status: 200, headers: responseHeaders });
@@ -798,4 +804,117 @@ test('promoteRelease rejects pt_ admin tokens, never reads publisher tokens, and
       return true;
     },
   );
+});
+
+test('promoteRelease sends accept-encoding: identity and falls back to HEAD strong ETag when GET returns Weak ETag W/"..."', async (t) => {
+  const dir = await scratch(t);
+  const version = '0.8.17';
+  const target = 'windows-x86_64';
+  const releaseId = 'rel_weaketagtest12345678';
+  const artifactName = `AgenTeam_${version}_x64-setup.exe`;
+  const bytes = Buffer.from('promote-weak-etag-fallback-bytes');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const signed = await signArtifact(dir, artifactName, bytes);
+
+  const strongEtag = '"d2c2f67a0e792e873ccf0dffa98394d6"';
+  const weakEtag = `W/${strongEtag}`;
+  const mock = createPromoteMockFetch();
+  await seedCandidate(mock, signed, {
+    releaseId,
+    target,
+    version,
+    sha256,
+    artifactName,
+    signature: signed.signature,
+  });
+  mock.seed(PUBLIC_BUCKET, 'releases/latest.json', {
+    body: Buffer.from(JSON.stringify({ version: '0.8.16', platforms: {} })),
+    contentType: 'application/json; charset=utf-8',
+    cacheControl: LATEST_CACHE_CONTROL,
+    etag: strongEtag,
+    getEtag: weakEtag,
+    headEtag: strongEtag,
+  });
+
+  await promoteRelease({
+    releaseId,
+    target,
+    version,
+    sha256,
+    pubkey: signed.pubkey,
+    env: createEnv(),
+    fetchImpl: mock.fetchImpl,
+    sleep: async () => {},
+    verifyAttempts: 1,
+  });
+
+  const s3Get = mock.requests.find(
+    (r) => r.host === 'pubacc.r2.cloudflarestorage.com' && r.method === 'GET' && r.pathname.endsWith('/releases/latest.json'),
+  );
+  const s3Head = mock.requests.find(
+    (r) => r.host === 'pubacc.r2.cloudflarestorage.com' && r.method === 'HEAD' && r.pathname.endsWith('/releases/latest.json'),
+  );
+  const s3Put = mock.requests.find(
+    (r) => r.host === 'pubacc.r2.cloudflarestorage.com' && r.method === 'PUT' && r.pathname.endsWith('/releases/latest.json'),
+  );
+  assert.ok(s3Get, 'expected S3 GET for releases/latest.json');
+  assert.equal(s3Get.headers['accept-encoding'], 'identity');
+  assert.ok(s3Head, 'expected S3 HEAD fallback for releases/latest.json');
+  assert.ok(s3Put, 'expected S3 PUT for releases/latest.json');
+  assert.equal(s3Put.headers['if-match'], strongEtag);
+});
+
+test('promoteRelease fails closed with 0 PUTs when both GET and HEAD return Weak ETag or empty ETag', async (t) => {
+  const dir = await scratch(t);
+  const version = '0.8.17';
+  const target = 'windows-x86_64';
+  const releaseId = 'rel_weaketagfail12345678';
+  const artifactName = `AgenTeam_${version}_x64-setup.exe`;
+  const bytes = Buffer.from('promote-weak-etag-fail-closed');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const signed = await signArtifact(dir, artifactName, bytes);
+
+  for (const scenario of [
+    { name: 'both-weak', getEtag: 'W/"weak-etag"', headEtag: 'W/"weak-etag"', pattern: /Weak ETag/i },
+    { name: 'both-empty', getEtag: '', headEtag: '', pattern: /ETag/i },
+  ]) {
+    const mock = createPromoteMockFetch();
+    await seedCandidate(mock, signed, {
+      releaseId,
+      target,
+      version,
+      sha256,
+      artifactName,
+      signature: signed.signature,
+    });
+    mock.seed(PUBLIC_BUCKET, 'releases/latest.json', {
+      body: Buffer.from(JSON.stringify({ version: '0.8.16', platforms: {} })),
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: LATEST_CACHE_CONTROL,
+      etag: '"unused"',
+      getEtag: scenario.getEtag,
+      headEtag: scenario.headEtag,
+    });
+
+    await assert.rejects(
+      promoteRelease({
+        releaseId,
+        target,
+        version,
+        sha256,
+        pubkey: signed.pubkey,
+        env: createEnv(),
+        fetchImpl: mock.fetchImpl,
+        sleep: async () => {},
+        verifyAttempts: 1,
+      }),
+      scenario.pattern,
+      `scenario ${scenario.name} should fail closed`,
+    );
+    assert.equal(
+      mock.requests.filter((r) => r.method === 'PUT').length,
+      0,
+      `scenario ${scenario.name} must issue 0 PUT requests`,
+    );
+  }
 });

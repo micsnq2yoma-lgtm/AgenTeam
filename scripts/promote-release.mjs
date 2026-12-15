@@ -29,6 +29,7 @@ import {
   putConditionalBuffer,
   putConditionalFileOrVerifyExisting,
   resolveBetaR2Config,
+  resolveStrongEtagForConditionalWrite,
   verifyPublicArtifact,
   verifyPublicManifest,
   verifyPublicText,
@@ -340,10 +341,7 @@ export async function promoteRelease(options = {}) {
       }
       currentVersion = currentManifest.version;
       assertMonotonicVersion(version, currentVersion);
-      if (typeof current.etag !== 'string' || !current.etag.trim()) {
-        throw new Error(`Missing ETag for ${manifestKey}; refusing unconditional manifest update`);
-      }
-      prevEtag = current.etag;
+      prevEtag = await resolveStrongEtagForConditionalWrite(publicClient, manifestKey, current.etag);
     }
 
     const manifest = buildReleaseManifest({

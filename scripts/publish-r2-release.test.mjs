@@ -8,8 +8,11 @@ import test from 'node:test';
 import {
   IMMUTABLE_CACHE_CONTROL,
   LATEST_CACHE_CONTROL,
+  R2S3Client,
   assertMonotonicVersion,
+  publishMacosReleaseToR2,
   publishReleaseToR2,
+  putConditionalBuffer,
   resolveBetaR2Config,
   sealCandidateToPrivateR2,
   signS3Request,
@@ -51,14 +54,17 @@ function createMockR2Fetch({ publicBucket = 'agenteam-downloads' } = {}) {
     return buckets.get(name);
   }
 
-  function seed(bucket, key, { body, contentType = 'application/octet-stream', cacheControl = '', etag } = {}) {
+  function seed(bucket, key, { body, contentType = 'application/octet-stream', cacheControl = '', etag, getEtag, headEtag } = {}) {
     const map = ensureBucket(bucket);
     const buf = Buffer.isBuffer(body) ? body : Buffer.from(body ?? '');
+    const resolvedEtag = etag ?? `"etag-seed-${++etagSeq}"`;
     map.set(key, {
       body: buf,
       contentType,
       cacheControl,
-      etag: etag ?? `"etag-seed-${++etagSeq}"`,
+      etag: resolvedEtag,
+      getEtag: getEtag !== undefined ? getEtag : resolvedEtag,
+      headEtag: headEtag !== undefined ? headEtag : resolvedEtag,
     });
   }
 
@@ -199,7 +205,7 @@ function createMockR2Fetch({ publicBucket = 'agenteam-downloads' } = {}) {
       }
       if (headers['if-match'] !== undefined) {
         const existing = map.get(key);
-        if (!existing || existing.etag !== headers['if-match']) {
+        if (!existing || /^W\//i.test(headers['if-match']) || existing.etag !== headers['if-match']) {
           return new Response('Precondition Failed', { status: 412 });
         }
       }
@@ -216,11 +222,14 @@ function createMockR2Fetch({ publicBucket = 'agenteam-downloads' } = {}) {
     if (method === 'GET' || method === 'HEAD') {
       const obj = map.get(key);
       if (!obj) return new Response('Not Found', { status: 404 });
+      const selectedEtag = method === 'HEAD'
+        ? (obj.headEtag !== undefined ? obj.headEtag : obj.etag)
+        : (obj.getEtag !== undefined ? obj.getEtag : obj.etag);
       const responseHeaders = {
         'content-type': obj.contentType,
         'cache-control': obj.cacheControl,
         'content-length': String(obj.body.length),
-        etag: obj.etag,
+        ...(selectedEtag !== null && selectedEtag !== undefined ? { etag: selectedEtag } : {}),
       };
       if (method === 'HEAD') return new Response(null, { status: 200, headers: responseHeaders });
       return new Response(obj.body, { status: 200, headers: responseHeaders });
@@ -618,4 +627,214 @@ test('resolveBetaR2Config requires independent BETA_R2_* credentials, monotonic 
       return true;
     },
   );
+});
+
+test('R2S3Client.getObject sends accept-encoding: identity and includes it in SigV4 SignedHeaders', async () => {
+  const mock = createMockR2Fetch();
+  mock.seed('agenteam-downloads', 'releases/latest.json', {
+    body: Buffer.from(JSON.stringify({ version: '0.8.16', platforms: {} })),
+    contentType: 'application/json; charset=utf-8',
+    cacheControl: LATEST_CACHE_CONTROL,
+    etag: '"d2c2f67a0e792e873ccf0dffa98394d6"',
+  });
+
+  const client = new R2S3Client({
+    accountId: 'acc123',
+    accessKeyId: 'KEYID',
+    secretAccessKey: 'SECRETKEY',
+    bucket: 'agenteam-downloads',
+    fetchImpl: mock.fetchImpl,
+    sleep: async () => {},
+  });
+
+  const obj = await client.getObject('releases/latest.json');
+  assert.equal(obj.etag, '"d2c2f67a0e792e873ccf0dffa98394d6"');
+
+  const getReq = mock.requests.find((r) => r.method === 'GET' && r.pathname.endsWith('/releases/latest.json'));
+  assert.ok(getReq, 'expected GET request');
+  assert.equal(getReq.headers['accept-encoding'], 'identity');
+  assert.match(getReq.headers.authorization, /SignedHeaders=[^,]*\baccept-encoding\b/);
+});
+
+test('publishReleaseToR2 falls back to HEAD strong ETag when GET returns Weak ETag W/"..."', async (t) => {
+  const dir = await scratch(t);
+  const version = '0.8.17';
+  const exeName = `AgenTeam_${version}_x64-setup.exe`;
+  const exeBytes = Buffer.from('windows-installer-weak-etag-test');
+  const signed = await signArtifact(dir, exeName, exeBytes);
+  const manifest = manifestFor(version, exeName, signed.signature);
+  const expectedSha = createHash('sha256').update(exeBytes).digest('hex');
+
+  await writeFile(join(dir, 'SHA256SUMS'), `${expectedSha}  ${exeName}\n`);
+  await writeFile(join(dir, 'latest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+
+  const strongEtag = '"d2c2f67a0e792e873ccf0dffa98394d6"';
+  const weakEtag = `W/${strongEtag}`;
+  const mock = createMockR2Fetch();
+  mock.seed('agenteam-downloads', 'releases/latest.json', {
+    body: Buffer.from(JSON.stringify({ version: '0.8.16', platforms: {} })),
+    contentType: 'application/json; charset=utf-8',
+    cacheControl: LATEST_CACHE_CONTROL,
+    etag: strongEtag,
+    getEtag: weakEtag,
+    headEtag: strongEtag,
+  });
+
+  await publishReleaseToR2(dir, {
+    accountId: 'acc123',
+    accessKeyId: 'KEYID',
+    secretAccessKey: 'SECRETKEY',
+    pubkey: signed.pubkey,
+    fetchImpl: mock.fetchImpl,
+    sleep: async () => {},
+    verifyAttempts: 1,
+  });
+
+  const s3Get = mock.requests.find(
+    (r) => r.host === 'acc123.r2.cloudflarestorage.com' && r.method === 'GET' && r.pathname.endsWith('/releases/latest.json'),
+  );
+  const s3Head = mock.requests.find(
+    (r) => r.host === 'acc123.r2.cloudflarestorage.com' && r.method === 'HEAD' && r.pathname.endsWith('/releases/latest.json'),
+  );
+  const s3Put = mock.requests.find(
+    (r) => r.host === 'acc123.r2.cloudflarestorage.com' && r.method === 'PUT' && r.pathname.endsWith('/releases/latest.json'),
+  );
+  assert.ok(s3Get, 'expected S3 GET for releases/latest.json');
+  assert.equal(s3Get.headers['accept-encoding'], 'identity');
+  assert.ok(s3Head, 'expected S3 HEAD fallback when GET returned Weak ETag');
+  assert.ok(s3Put, 'expected S3 PUT for releases/latest.json');
+  assert.equal(s3Put.headers['if-match'], strongEtag);
+  assert.ok(!/^W\//i.test(s3Put.headers['if-match']), 'If-Match must never send Weak ETag');
+});
+
+test('publishMacosReleaseToR2 falls back to HEAD strong ETag when GET returns Weak ETag W/"..."', async (t) => {
+  const dir = await scratch(t);
+  const version = '0.8.17';
+  const dmgName = `AgenTeam_${version}_aarch64.dmg`;
+  const tarName = `AgenTeam_${version}_aarch64.app.tar.gz`;
+  const dmgBytes = Buffer.from('macos-dmg-bytes');
+  const tarBytes = Buffer.from('macos-tar-bytes');
+  await writeFile(join(dir, dmgName), dmgBytes);
+  const signedTar = await signArtifact(dir, tarName, tarBytes);
+  const dmgSha = createHash('sha256').update(dmgBytes).digest('hex');
+  const tarSha = createHash('sha256').update(tarBytes).digest('hex');
+  const manifest = {
+    version,
+    platforms: {
+      'darwin-aarch64': {
+        signature: signedTar.signature,
+        url: `https://download.agenteamhub.com/releases/v${version}/${tarName}`,
+      },
+    },
+  };
+  await writeFile(join(dir, 'SHA256SUMS.macos'), `${dmgSha}  ${dmgName}\n${tarSha}  ${tarName}\n`);
+  await writeFile(join(dir, 'latest-macos.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+
+  const strongEtag = '"abc1234567890def"';
+  const weakEtag = `W/${strongEtag}`;
+  const mock = createMockR2Fetch();
+  mock.seed('agenteam-downloads', 'releases/latest-macos.json', {
+    body: Buffer.from(JSON.stringify({ version: '0.8.16', platforms: {} })),
+    contentType: 'application/json; charset=utf-8',
+    cacheControl: LATEST_CACHE_CONTROL,
+    etag: strongEtag,
+    getEtag: weakEtag,
+    headEtag: strongEtag,
+  });
+
+  await publishMacosReleaseToR2(dir, {
+    accountId: 'acc123',
+    accessKeyId: 'KEYID',
+    secretAccessKey: 'SECRETKEY',
+    pubkey: signedTar.pubkey,
+    fetchImpl: mock.fetchImpl,
+    sleep: async () => {},
+    verifyAttempts: 1,
+  });
+
+  const s3Head = mock.requests.find(
+    (r) => r.host === 'acc123.r2.cloudflarestorage.com' && r.method === 'HEAD' && r.pathname.endsWith('/releases/latest-macos.json'),
+  );
+  const s3Put = mock.requests.find(
+    (r) => r.host === 'acc123.r2.cloudflarestorage.com' && r.method === 'PUT' && r.pathname.endsWith('/releases/latest-macos.json'),
+  );
+  assert.ok(s3Head, 'expected S3 HEAD fallback for latest-macos.json');
+  assert.ok(s3Put, 'expected S3 PUT for latest-macos.json');
+  assert.equal(s3Put.headers['if-match'], strongEtag);
+});
+
+test('publishReleaseToR2 fails closed with 0 PUTs when both GET and HEAD return Weak ETag or empty ETag', async (t) => {
+  const dir = await scratch(t);
+  const version = '0.8.17';
+  const exeName = `AgenTeam_${version}_x64-setup.exe`;
+  const exeBytes = Buffer.from('windows-installer-fail-closed');
+  const signed = await signArtifact(dir, exeName, exeBytes);
+  const manifest = manifestFor(version, exeName, signed.signature);
+  const expectedSha = createHash('sha256').update(exeBytes).digest('hex');
+
+  await writeFile(join(dir, 'SHA256SUMS'), `${expectedSha}  ${exeName}\n`);
+  await writeFile(join(dir, 'latest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+
+  for (const scenario of [
+    { name: 'both-weak', getEtag: 'W/"weak-etag"', headEtag: 'W/"weak-etag"', pattern: /Weak ETag/i },
+    { name: 'both-empty', getEtag: '', headEtag: '', pattern: /ETag/i },
+  ]) {
+    const mock = createMockR2Fetch();
+    mock.seed('agenteam-downloads', 'releases/latest.json', {
+      body: Buffer.from(JSON.stringify({ version: '0.8.16', platforms: {} })),
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: LATEST_CACHE_CONTROL,
+      etag: '"unused"',
+      getEtag: scenario.getEtag,
+      headEtag: scenario.headEtag,
+    });
+
+    await assert.rejects(
+      publishReleaseToR2(dir, {
+        accountId: 'acc123',
+        accessKeyId: 'KEYID',
+        secretAccessKey: 'SECRETKEY',
+        pubkey: signed.pubkey,
+        fetchImpl: mock.fetchImpl,
+        sleep: async () => {},
+        verifyAttempts: 1,
+      }),
+      scenario.pattern,
+      `scenario ${scenario.name} should fail closed`,
+    );
+    assert.equal(
+      mock.requests.filter((r) => r.method === 'PUT').length,
+      0,
+      `scenario ${scenario.name} must issue 0 PUT requests`,
+    );
+  }
+});
+
+test('putConditionalBuffer and R2S3Client.putObjectBuffer reject Weak ETag before any network request', async () => {
+  const mock = createMockR2Fetch();
+  const client = new R2S3Client({
+    accountId: 'acc123',
+    accessKeyId: 'KEYID',
+    secretAccessKey: 'SECRETKEY',
+    bucket: 'agenteam-downloads',
+    fetchImpl: mock.fetchImpl,
+    sleep: async () => {},
+  });
+
+  await assert.rejects(
+    client.putObjectBuffer('releases/latest.json', Buffer.from('{}'), {
+      ifMatch: 'W/"d2c2f67a0e792e873ccf0dffa98394d6"',
+    }),
+    /Weak ETag/i,
+  );
+  await assert.rejects(
+    putConditionalBuffer({
+      client,
+      key: 'releases/latest.json',
+      buffer: Buffer.from('{}'),
+      ifMatch: 'W/"d2c2f67a0e792e873ccf0dffa98394d6"',
+    }),
+    /Weak ETag/i,
+  );
+  assert.equal(mock.requests.length, 0, 'low-level Weak ETag guard must fail before issuing any HTTP request');
 });
