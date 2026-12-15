@@ -67,6 +67,8 @@ export interface MeetingMessageListProps {
   eunuchThinking?: boolean;
   /** Dispatched ministers/members currently thinking in this meeting round. */
   thinkingSpeakers?: readonly MeetingThinkingSpeaker[];
+  /** Measured height of the floating MeetingComposer overlay; converted to bottom scroll clearance. */
+  bottomPaddingPx?: number | null;
   onOpenSession?: (sessionId: string) => void;
   onQuoteMessage?: (quote: MeetingQuoteTarget) => void;
   onMentionSpeaker?: (speaker: MeetingMentionSpeakerInfo) => void;
@@ -95,6 +97,15 @@ function isSameCalendarDay(a: Date, b: Date): boolean {
     && a.getMonth() === b.getMonth()
     && a.getDate() === b.getDate()
   );
+}
+
+export const MEETING_MESSAGE_MIN_BOTTOM_PADDING_PX = 144;
+
+export function resolveMeetingMessageBottomPaddingPx(composerHeight?: number | null): number {
+  const measured = typeof composerHeight === 'number' && Number.isFinite(composerHeight) && composerHeight > 0
+    ? composerHeight
+    : MEETING_MESSAGE_MIN_BOTTOM_PADDING_PX;
+  return Math.max(MEETING_MESSAGE_MIN_BOTTOM_PADDING_PX, Math.ceil(measured));
 }
 
 export function formatMeetingTimestamp(iso: string): string {
@@ -310,12 +321,15 @@ export const MeetingMessageList = memo(function MeetingMessageList({
   runningSessionIds,
   eunuchThinking = false,
   thinkingSpeakers = [],
+  bottomPaddingPx = null,
   onOpenSession,
   onQuoteMessage,
   onMentionSpeaker,
   now,
 }: MeetingMessageListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const bottomPadding = resolveMeetingMessageBottomPaddingPx(bottomPaddingPx);
   const [mountNow] = useState<Date>(() => new Date());
   const effectiveNow = now ?? mountNow;
 
@@ -343,11 +357,32 @@ export const MeetingMessageList = memo(function MeetingMessageList({
 
   const lastMessageLength = visibleMessages.at(-1)?.content.length ?? 0;
 
+  const scrollToBottomIfStuck = useCallback(() => {
+    if (!stickToBottomRef.current) return;
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
+  // Follow initial load and appended messages only while the user is stuck to
+  // the bottom; scrolling up to read history must never be yanked back down.
   useEffect(() => {
+    scrollToBottomIfStuck();
+  }, [scrollToBottomIfStuck, visibleMessages.length, activeThinkingList.length, lastMessageLength]);
+
+  // Keep the last message fully visible when the floating composer grows
+  // (multiline input, mention chips, quote bar), but never yank a user who
+  // deliberately scrolled up to read history.
+  useEffect(() => {
+    scrollToBottomIfStuck();
+  }, [bottomPadding, scrollToBottomIfStuck]);
+
+  const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [visibleMessages.length, activeThinkingList.length, lastMessageLength]);
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+  }, []);
 
   if (visibleMessages.length === 0 && activeThinkingList.length === 0) {
     return (
@@ -366,11 +401,14 @@ export const MeetingMessageList = memo(function MeetingMessageList({
   return (
     <div
       ref={scrollRef}
-      className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-5"
+      style={{ paddingBottom: `${bottomPadding}px` }}
+      onScroll={handleScroll}
+      data-bottom-padding={bottomPadding}
       data-testid="meeting-message-list"
     >
       <div
-        className="mx-auto flex w-full max-w-3xl flex-col"
+        className="mx-auto flex w-full max-w-3xl flex-col px-3"
         data-testid="meeting-message-list-inner"
       >
 

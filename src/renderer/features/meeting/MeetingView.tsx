@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCircleIcon } from '@/components/icons';
+import { TeamIcon } from '@/components/icons';
 import type { SessionActivity } from '@/hooks/useSessionActivity';
 
 import { isLeaderEmployee } from '../../../shared/leaderEmployee';
@@ -15,6 +15,7 @@ import { imagePreview } from './MeetingImages';
 import { MeetingComposer, type MeetingComposerHandle } from './MeetingComposer';
 import {
   MeetingMessageList,
+  resolveMeetingMessageBottomPaddingPx,
   type MeetingMentionSpeakerInfo,
   type MeetingQuoteTarget,
   type MeetingThinkingSpeaker,
@@ -94,11 +95,16 @@ export function MeetingView({
   const [sending, setSending] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [stageCollapsed, setStageCollapsed] = useState(false);
-  const [rosterOpen, setRosterOpen] = useState(true);
+  const [rosterOpen, setRosterOpen] = useState(false);
   const [eunuchBoostTick, setEunuchBoostTick] = useState(0);
   const [optimisticMessages, setOptimisticMessages] = useState<OptimisticMeetingMessage[]>([]);
   const [quotedMessage, setQuotedMessage] = useState<MeetingQuoteTarget | null>(null);
+  const [composerHeight, setComposerHeight] = useState<number | null>(null);
   const composerRef = useRef<MeetingComposerHandle | null>(null);
+  const handleComposerHeightChange = useCallback((height: number) => {
+    const next = Math.ceil(height);
+    setComposerHeight((prev) => (prev === next ? prev : next));
+  }, []);
 
   // Drop optimistic bubbles once the canonical backend message arrives (dedupe by clientRequestId / messageId).
   useEffect(() => {
@@ -345,11 +351,11 @@ export function MeetingView({
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--paper)]" data-testid="meeting-view">
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--line)] bg-[var(--paper)] px-5">
+    <div className="relative flex h-full min-h-0 flex-col bg-[var(--paper-elevated)]" data-testid="meeting-view">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--line)] bg-[var(--paper-elevated)] px-5">
         <div className="flex items-center gap-2.5">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-            <MessageCircleIcon className="h-4 w-4 text-[var(--accent)]" />
+            <TeamIcon className="h-4 w-4 text-[var(--accent)]" />
             <span>{title}</span>
           </div>
           <span
@@ -397,13 +403,14 @@ export function MeetingView({
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
+      <div className="meeting-split relative flex min-h-0 flex-1" data-testid="meeting-split">
+        <div className="relative flex min-w-0 flex-1 flex-col">
           <MeetingMessageList
             messages={mergedMessages}
             runningSessionIds={runningSessionIds}
             eunuchThinking={eunuchThinking}
             thinkingSpeakers={thinkingSpeakers}
+            bottomPaddingPx={resolveMeetingMessageBottomPaddingPx(composerHeight)}
             onOpenSession={onOpenSession}
             onQuoteMessage={handleQuoteMessage}
             onMentionSpeaker={handleMentionSpeaker}
@@ -421,22 +428,24 @@ export function MeetingView({
             onSelectModel={onSelectModel ? handleModelSelect : undefined}
             quotedMessage={quotedMessage}
             onClearQuote={handleClearQuote}
+            onHeightChange={handleComposerHeightChange}
             onSend={handleSend}
           />
         </div>
-
-        <MeetingRosterPanel
-          open={rosterOpen}
-          employees={visibleEmployees}
-          teams={visibleTeams}
-          teamFallbackMetaById={teamFallbackMetaById}
-          runningSessionIds={runningSessionIds}
-          sessionActivity={sessionActivity}
-          onClose={() => setRosterOpen(false)}
-          onSelectMention={handleSelectMention}
-          onOpenSession={onOpenSession}
-        />
       </div>
+
+      <MeetingRosterPanel
+        open={rosterOpen}
+        employees={visibleEmployees}
+        teams={visibleTeams}
+        teamFallbackMetaById={teamFallbackMetaById}
+        runningSessionIds={runningSessionIds}
+        sessionActivity={sessionActivity}
+        composerHeight={composerHeight}
+        onClose={() => setRosterOpen(false)}
+        onSelectMention={handleSelectMention}
+        onOpenSession={onOpenSession}
+      />
     </div>
   );
 }

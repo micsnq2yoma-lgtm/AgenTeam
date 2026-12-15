@@ -2707,7 +2707,8 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   align-items: center;
   justify-content: center;
   background-color: var(--paper);
-  z-index: 30;
+  /* Below the hoisted roster drawer (25) and floating composer overlay (30). */
+  z-index: 24;
 }
 
 .meeting-stage-divider::before {
@@ -2981,6 +2982,9 @@ button.meeting-avatar:focus-visible {
   bottom: calc(100% + 16px);
   left: 0;
   width: min(430px, 100%);
+  max-height: max(0px, min(45vh, var(--meeting-picker-max-height, calc(100vh - var(--meeting-composer-height, 144px) - 24px))));
+  display: flex;
+  flex-direction: column;
   background-color: var(--paper-elevated);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
@@ -2995,7 +2999,7 @@ button.meeting-avatar:focus-visible {
   left: 0;
   z-index: 40;
   min-width: 245px;
-  max-height: 260px;
+  max-height: max(0px, min(260px, 45vh, var(--meeting-picker-max-height, calc(100vh - var(--meeting-composer-height, 144px) - 24px))));
   overflow-y: auto;
   background-color: var(--paper-elevated);
   border: 1px solid var(--line-strong);
@@ -3052,11 +3056,18 @@ button.meeting-avatar:focus-visible {
 
 /* Right-side full roster panel (Plan B + Palette 3 + Native Sidebar Status Dots) */
 .meeting-roster-panel {
+  position: absolute;
+  top: 48px;
+  right: 0;
+  bottom: 0;
+  z-index: 25;
   width: 300px;
-  flex-shrink: 0;
+  max-width: 100%;
   border-left: 1px solid var(--line);
-  background-color: var(--paper);
-  background-color: color-mix(in srgb, var(--paper-inset) 38%, var(--paper));
+  background-color: var(--paper-elevated);
+  background-color: color-mix(in srgb, var(--paper-elevated) 96%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: -8px 0 28px rgb(0 0 0 / 0.14);
   display: flex;
   flex-direction: column;
   min-height: 0;

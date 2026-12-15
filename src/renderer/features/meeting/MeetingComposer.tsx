@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -56,6 +57,8 @@ export interface MeetingComposerProps {
   onSelectModel?: (option: MeetingModelOption) => void;
   quotedMessage?: MeetingQuoteTarget | null;
   onClearQuote?: () => void;
+  /** Receives the rendered floating composer height so the message list can reserve scroll clearance. */
+  onHeightChange?: (height: number) => void;
   onSend: (payload: {
     images?: MeetingImage[];
     clientRequestId: string;
@@ -67,6 +70,15 @@ export interface MeetingComposerProps {
 const DEFAULT_MODEL_OPTIONS: readonly MeetingModelOption[] = [
   { id: 'global', label: '跟随全局', sub: '跟随全局默认模型', isGlobal: true },
 ];
+
+// Picker sits 16px above the composer anchor; keep 4px breathing room below the container top.
+const MEETING_PICKER_ANCHOR_GAP_PX = 20;
+
+export function resolveMeetingPickerMaxHeightPx(composerTop: number, containerTop: number): number {
+  const available = Math.floor(composerTop - containerTop - MEETING_PICKER_ANCHOR_GAP_PX);
+  if (!Number.isFinite(available)) return 0;
+  return Math.max(0, available);
+}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -122,6 +134,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       onSelectModel,
       quotedMessage = null,
       onClearQuote,
+      onHeightChange,
       onSend,
     },
     ref,
@@ -146,6 +159,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
 
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const wrapperRef = useRef<HTMLDivElement | null>(null);
+    const innerRef = useRef<HTMLDivElement | null>(null);
 
     const inputFile = useRef<HTMLInputElement>(null);
     const submitting = useRef(false);
@@ -167,6 +181,87 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
         draftCache.delete(draftKey);
       }
     }, [draftKey, images, selectedMentions, text]);
+
+    const findPopoverBoundary = useCallback((root: HTMLElement): Element | null => {
+      // Bound popovers by the MeetingView header bottom (falling back to the view top),
+      // so an expanded stage never collapses popover headroom to zero; popovers can float
+      // upward over the stage while staying below the header.
+      const meetingView = root.closest('[data-testid="meeting-view"]');
+      if (meetingView) {
+        return meetingView.querySelector('header') ?? meetingView;
+      }
+      let ancestor: Element | null = root.parentElement;
+      while (ancestor) {
+        const overflowY = window.getComputedStyle(ancestor).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'hidden' || overflowY === 'clip') {
+          return ancestor;
+        }
+        ancestor = ancestor.parentElement;
+      }
+      return null;
+    }, []);
+
+    const syncPopoverAvailableHeight = useCallback(() => {
+      const root = wrapperRef.current;
+      const inner = innerRef.current;
+      if (!root || !inner) return;
+      const boundary = findPopoverBoundary(root);
+      const boundaryRect = boundary?.getBoundingClientRect();
+      const boundaryTop = Math.max(
+        0,
+        boundary?.tagName === 'HEADER' ? (boundaryRect?.bottom ?? 0) : (boundaryRect?.top ?? 0),
+      );
+      const composerTop = inner.getBoundingClientRect().top;
+      const available = resolveMeetingPickerMaxHeightPx(composerTop, boundaryTop);
+      root.style.setProperty('--meeting-picker-max-height', `${available}px`);
+    }, [findPopoverBoundary]);
+
+    // Measure the actual floating composer height (multiline input, chips, quote bar)
+    // so the message list can reserve exactly enough bottom scroll clearance.
+    useEffect(() => {
+      const root = wrapperRef.current;
+      if (!root || !onHeightChange || typeof ResizeObserver === 'undefined') return;
+      const emitHeight = () => {
+        const height = root.getBoundingClientRect().height;
+        if (!Number.isFinite(height) || height <= 0) return;
+        const rounded = Math.ceil(height);
+        // Popovers size themselves against the measured composer so a short
+        // window or multiline input never pushes their top above the viewport.
+        root.style.setProperty('--meeting-composer-height', `${rounded}px`);
+        onHeightChange(rounded);
+      };
+      emitHeight();
+      const observer = new ResizeObserver(emitHeight);
+      observer.observe(root);
+      return () => observer.disconnect();
+    }, [onHeightChange]);
+
+    // Recompute popover headroom whenever a popover opens or the composer/container resizes.
+    useLayoutEffect(() => {
+      if (!pickerOpen && !modelMenuOpen) return;
+      const root = wrapperRef.current;
+      if (!root) return;
+      syncPopoverAvailableHeight();
+      window.addEventListener('resize', syncPopoverAvailableHeight);
+      let observer: ResizeObserver | undefined;
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(syncPopoverAvailableHeight);
+        observer.observe(root);
+        const meetingView = root.closest('[data-testid="meeting-view"]');
+        if (meetingView) {
+          observer.observe(meetingView);
+          const header = meetingView.querySelector('header');
+          if (header) observer.observe(header);
+        } else {
+          const boundary = findPopoverBoundary(root);
+          if (boundary) observer.observe(boundary);
+        }
+      }
+      return () => {
+        window.removeEventListener('resize', syncPopoverAvailableHeight);
+        observer?.disconnect();
+      };
+    }, [findPopoverBoundary, modelMenuOpen, pickerOpen, syncPopoverAvailableHeight]);
 
     // Close popovers on outside click
     useEffect(() => {
@@ -522,10 +617,20 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
         ref={wrapperRef}
         {...dragHandlers}
         inert={sending}
-        className="shrink-0 border-t border-[var(--line)] bg-[var(--paper)] px-6 pb-3.5 pt-2.5"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center px-4 pb-4"
+        data-testid="meeting-composer-overlay"
       >
         <div
-          className="relative mx-auto w-full max-w-3xl"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-32"
+          style={{
+            background: 'linear-gradient(to bottom, var(--paper-elevated-a0), var(--paper-elevated) 60%)',
+          }}
+          aria-hidden="true"
+          data-testid="meeting-composer-fade"
+        />
+        <div
+          ref={innerRef}
+          className="pointer-events-auto relative w-full max-w-3xl"
           data-testid="meeting-composer-inner"
         >
         {/* Two-column Model-Selector-Style @ Member Popover */}
@@ -556,9 +661,9 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
                 data-testid="meeting-picker-search"
               />
             </div>
-            <div className="grid h-56 grid-cols-[152px_1fr]">
+            <div className="grid h-56 min-h-0 shrink grid-cols-[152px_1fr]">
               <div
-                className="overflow-y-auto border-r border-[var(--line)] bg-[var(--paper-inset)]/40 p-1.5"
+                className="min-h-0 overflow-y-auto border-r border-[var(--line)] bg-[var(--paper-inset)]/40 p-1.5"
                 data-testid="meeting-picker-teams-col"
               >
                 {visibleTeams.map((team) => {
@@ -604,7 +709,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
               </div>
 
               <div
-                className="overflow-y-auto p-1.5"
+                className="min-h-0 overflow-y-auto p-1.5"
                 data-testid="meeting-picker-members-col"
               >
                 <div className="px-1.5 pb-1.5 pt-1 text-xs font-semibold text-[var(--ink-muted)]">
@@ -674,100 +779,33 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
           </div>
         )}
 
-        {/* ABOVE textarea: Eunuch Model Selector (default Global) + Synced Send-To Chips */}
-        <div className="mb-2 flex flex-wrap items-center gap-2">
-          <div className="relative inline-flex items-center">
-            <button
-              type="button"
-              onClick={() => {
-                setModelMenuOpen((prev) => !prev);
-                setPickerOpen(false);
-              }}
-              aria-expanded={modelMenuOpen}
-              aria-haspopup="listbox"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)]"
-              data-testid="eunuch-model-button"
-            >
-              <span>公公模型</span>
-              {currentModel.isGlobal && (
+        {selectedMentions.length > 0 && (
+          <div
+            className="mb-2 flex flex-wrap items-center gap-1.5 px-1"
+            data-testid="meeting-selected-mentions"
+          >
+            {selectedMentions.map((mention) => {
+              const key = mentionTargetKey(mention);
+              const label = mentionTargetToken(mention);
+              return (
                 <span
-                  className="rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
-                  data-testid="eunuch-model-global-badge"
+                  key={key}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
                 >
-                  全局默认
-                </span>
-              )}
-              <span className="max-w-[160px] truncate">{currentModel.label}</span>
-              <ChevronDownIcon className="h-3 w-3 opacity-60" />
-            </button>
-
-            {modelMenuOpen && (
-              <div
-                role="listbox"
-                aria-label="公公模型选择"
-                className="meeting-model-menu"
-                data-testid="eunuch-model-menu"
-              >
-                {resolvedModelOptions.map((opt) => {
-                  const selected = opt.id === currentModel.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onClick={() => {
-                        setModelMenuOpen(false);
-                        onSelectModel?.(opt);
-                      }}
-                      className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                        selected
-                          ? 'bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
-                          : 'text-[var(--ink)] hover:bg-[var(--paper-inset)]'
-                      }`}
-                      data-testid={`eunuch-model-option-${opt.id}`}
-                    >
-                      <span className="truncate">{opt.label}</span>
-                      <span className="shrink-0 text-xs font-normal text-[var(--ink-muted)]">{opt.sub}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="h-4 w-px bg-[var(--line-strong)]" aria-hidden="true" />
-
-          <span className="text-xs text-[var(--ink-muted)]">本次发送给:</span>
-          <div className="flex flex-wrap items-center gap-1.5" data-testid="meeting-selected-mentions">
-            {selectedMentions.length > 0 ? (
-              selectedMentions.map((mention) => {
-                const key = mentionTargetKey(mention);
-                const label = mentionTargetToken(mention);
-                return (
-                  <span
-                    key={key}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
+                  <span>{label}</span>
+                  <button
+                    type="button"
+                    aria-label={`移除 ${label}`}
+                    onClick={() => removeMention(key)}
+                    className="opacity-75 hover:opacity-100"
                   >
-                    <span>{label}</span>
-                    <button
-                      type="button"
-                      aria-label={`移除 ${label}`}
-                      onClick={() => removeMention(key)}
-                      className="opacity-75 hover:opacity-100"
-                    >
-                      <CloseIcon className="h-3 w-3" />
-                    </button>
-                  </span>
-                );
-              })
-            ) : (
-              <span className="text-xs italic text-[var(--ink-muted)]">
-                未指定成员（点击下方按钮、大殿人物或右侧成员 @）
-              </span>
-            )}
+                    <CloseIcon className="h-3 w-3" />
+                  </button>
+                </span>
+              );
+            })}
           </div>
-        </div>
+        )}
 
         {/* Unified Rounded Input Card */}
         <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-3 pb-2 pt-2.5 transition-colors focus-within:border-[var(--accent)]">
@@ -866,6 +904,65 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
               >
                 @ 成员
               </button>
+              <div className="relative inline-flex items-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setModelMenuOpen((prev) => !prev);
+                  setPickerOpen(false);
+                }}
+                aria-expanded={modelMenuOpen}
+                aria-haspopup="listbox"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)]"
+                data-testid="eunuch-model-button"
+              >
+                <span>公公模型</span>
+                {currentModel.isGlobal && (
+                  <span
+                    className="rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
+                    data-testid="eunuch-model-global-badge"
+                  >
+                    全局默认
+                  </span>
+                )}
+                <span className="max-w-[160px] truncate">{currentModel.label}</span>
+                <ChevronDownIcon className="h-3 w-3 opacity-60" />
+              </button>
+
+              {modelMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label="公公模型选择"
+                  className="meeting-model-menu"
+                  data-testid="eunuch-model-menu"
+                >
+                  {resolvedModelOptions.map((opt) => {
+                    const selected = opt.id === currentModel.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => {
+                          setModelMenuOpen(false);
+                          onSelectModel?.(opt);
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          selected
+                            ? 'bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
+                            : 'text-[var(--ink)] hover:bg-[var(--paper-inset)]'
+                        }`}
+                        data-testid={`eunuch-model-option-${opt.id}`}
+                      >
+                        <span className="truncate">{opt.label}</span>
+                        <span className="shrink-0 text-xs font-normal text-[var(--ink-muted)]">{opt.sub}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              </div>
               <button
                 type="button"
                 onClick={clearAllMentions}

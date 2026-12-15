@@ -291,33 +291,34 @@ describe('MeetingView', () => {
     );
 
     const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
-    const chipsBox = screen.getByTestId('meeting-selected-mentions');
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
 
-    // 1. Add @公公（会议助理） -> chip + text both appear
+    // 1. Add @公公（会议助理） -> compact chips row appears + text both appear
     fireEvent.click(screen.getByTestId('mention-option-assistant'));
     expect(input.value).toBe('@公公（会议助理） ');
+    const chipsBox = screen.getByTestId('meeting-selected-mentions');
     expect(within(chipsBox).getByText('@公公（会议助理）')).toBeTruthy();
 
-    // 2. Clicking chip × removes both chip AND token from textarea
+    // 2. Clicking chip × removes both chip AND token from textarea; empty row unmounts
     fireEvent.click(within(chipsBox).getByRole('button', { name: '移除 @公公（会议助理）' }));
     expect(input.value).toBe('');
-    expect(within(chipsBox).queryByText('@公公（会议助理）')).toBeNull();
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
 
     // 3. Typing legacy @会议助理 syncs chip, and manually deleting text removes chip
     fireEvent.change(input, { target: { value: '@会议助理 总结一下' } });
-    expect(within(chipsBox).getByText('@公公（会议助理）')).toBeTruthy();
+    expect(within(screen.getByTestId('meeting-selected-mentions')).getByText('@公公（会议助理）')).toBeTruthy();
     fireEvent.change(input, { target: { value: '总结一下' } });
-    expect(within(chipsBox).queryByText('@公公（会议助理）')).toBeNull();
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
 
     // 4. Atomic Backspace removes the entire @token + trailing space and syncs chip
     fireEvent.change(input, { target: { value: '' } });
     fireEvent.click(screen.getByTestId('court-plaque-team-1'));
     expect(input.value).toBe('@研发负责人 ');
-    expect(within(chipsBox).getByText('@研发负责人')).toBeTruthy();
+    expect(within(screen.getByTestId('meeting-selected-mentions')).getByText('@研发负责人')).toBeTruthy();
     input.setSelectionRange(input.value.length, input.value.length);
     fireEvent.keyDown(input, { key: 'Backspace' });
     expect(input.value).toBe('');
-    expect(within(chipsBox).queryByText('@研发负责人')).toBeNull();
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
 
     // 5. "清空 @" removes all mentions and tokens
     fireEvent.click(screen.getByTestId('mention-option-all'));
@@ -326,8 +327,7 @@ describe('MeetingView', () => {
     expect(input.value).toContain('@公公（会议助理）');
     fireEvent.click(screen.getByTestId('meeting-clear-mentions'));
     expect(input.value).toBe('');
-    expect(within(chipsBox).queryByText('@所有人')).toBeNull();
-    expect(within(chipsBox).queryByText('@公公（会议助理）')).toBeNull();
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
   });
 
   it('renders court stage plaques dynamically, supports fold/expand toggle, and wires roster search + click-to-mention', () => {
@@ -360,8 +360,12 @@ describe('MeetingView', () => {
     fireEvent.click(foldBtn);
     expect(stage).toHaveAttribute('data-collapsed', 'false');
 
-    // 3. Right roster panel: leaders vs members + team chip + search filter + click to @
+    // 3. Right roster panel defaults to collapsed and opens as an overlay drawer
+    expect(screen.queryByTestId('meeting-roster-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('meeting-toggle-roster'));
     const roster = screen.getByTestId('meeting-roster-panel');
+    expect(screen.getByTestId('meeting-split').contains(roster)).toBe(false);
+    expect(screen.getByTestId('meeting-view').contains(roster)).toBe(true);
     expect(within(roster).getByTestId('meeting-roster-row-e1')).toHaveAttribute('data-roster-section', 'leader');
     expect(within(roster).getByTestId('meeting-roster-row-e2')).toHaveAttribute('data-roster-section', 'member');
     expect(within(roster).getByTestId('meeting-roster-team-chip-e2')).toHaveTextContent('核心研发');
@@ -479,7 +483,9 @@ describe('MeetingView', () => {
     expect(reply.querySelector('h3')).toHaveTextContent('进度汇总');
     expect(reply.querySelector('strong')).toHaveTextContent('核心结论');
 
-    // 3. Roster row without meta omits empty 2nd line even when running, and places 奏报中/思考中 inline on row 1
+    // 3. Roster drawer opens on demand; row without meta omits empty 2nd line even when running, and places 奏报中/思考中 inline on row 1
+    expect(screen.queryByTestId('meeting-roster-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('meeting-toggle-roster'));
     expect(screen.queryByTestId('meeting-roster-meta-plain-no-meta')).toBeNull();
     expect(screen.getByTestId('meeting-roster-row-plain-no-meta')).toHaveClass('is-compact');
     const leaderPrimary = screen.getByTestId('meeting-roster-primary-dup-1');
@@ -800,14 +806,387 @@ describe('MeetingView', () => {
       />,
     );
 
+    const view = screen.getByTestId('meeting-view');
+    expect(view).toHaveClass('relative', 'bg-[var(--paper-elevated)]');
+    expect(view.querySelector('header')).toHaveClass('bg-[var(--paper-elevated)]');
+    expect(view.querySelector('header svg')).toHaveClass('app-icon-team', 'h-4', 'w-4', 'text-[var(--accent)]');
+    expect(view.querySelector('header svg')).not.toHaveClass('app-icon-message-circle');
+    expect(screen.getByTestId('meeting-split')).toHaveClass('meeting-split', 'relative');
+
     const scrollOuter = screen.getByTestId('meeting-message-list');
-    expect(scrollOuter).toHaveClass('overflow-y-auto');
-    expect(scrollOuter).not.toHaveClass('max-w-3xl');
+    expect(scrollOuter).toHaveClass('overflow-y-auto', 'px-4', 'pt-5');
+    expect(scrollOuter).not.toHaveClass('pb-36', 'max-w-3xl', 'px-6');
+    expect(scrollOuter).toHaveStyle({ paddingBottom: '144px' });
+    expect(scrollOuter).toHaveAttribute('data-bottom-padding', '144');
 
     const msgInner = screen.getByTestId('meeting-message-list-inner');
-    expect(msgInner).toHaveClass('mx-auto', 'w-full', 'max-w-3xl');
+    expect(msgInner).toHaveClass('mx-auto', 'w-full', 'max-w-3xl', 'px-3');
+
+    const composerOverlay = screen.getByTestId('meeting-composer-overlay');
+    expect(composerOverlay).toHaveClass(
+      'pointer-events-none',
+      'absolute',
+      'inset-x-0',
+      'bottom-0',
+      'z-30',
+      'px-4',
+      'pb-4',
+    );
+    expect(composerOverlay).not.toHaveClass('border-t', 'shrink-0');
+
+    const fade = screen.getByTestId('meeting-composer-fade');
+    expect(fade).toHaveClass('pointer-events-none', 'absolute', 'inset-x-0', 'bottom-0', 'h-32');
+    expect(fade.getAttribute('style') ?? '').toContain('var(--paper-elevated-a0)');
+    expect(fade.getAttribute('style') ?? '').not.toContain('transparent');
 
     const composerInner = screen.getByTestId('meeting-composer-inner');
-    expect(composerInner).toHaveClass('mx-auto', 'w-full', 'max-w-3xl');
+    expect(composerInner).toHaveClass('pointer-events-auto', 'relative', 'w-full', 'max-w-3xl');
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
+    expect(screen.queryByText(/未指定成员/)).toBeNull();
+    expect(screen.queryByText(/本次发送给/)).toBeNull();
+    expect(screen.getByTestId('eunuch-model-button')).toBeTruthy();
+  });
+
+  it('measures MeetingComposer with ResizeObserver and dynamically updates message-list bottom padding with a 144px floor', () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    let resizeCallback: ResizeObserverCallback | null = null;
+    const observed: Element[] = [];
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallback = callback;
+      }
+      observe(target: Element) {
+        observed.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver as unknown as typeof ResizeObserver);
+
+    try {
+      render(
+        <MeetingView
+          messages={[
+            {
+              id: 'm1',
+              role: 'user',
+              content: '最后一条消息必须完整可见',
+              timestamp: '2026-12-15T05:00:00.000Z',
+            },
+          ]}
+          employees={EMPLOYEES}
+          teams={TEAMS}
+          onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+        />,
+      );
+
+      const overlay = screen.getByTestId('meeting-composer-overlay');
+      const scrollOuter = screen.getByTestId('meeting-message-list');
+      expect(observed).toContain(overlay);
+      fireEvent.click(screen.getByTestId('meeting-toggle-roster'));
+      const rosterList = screen.getByTestId('meeting-roster-list');
+      expect(rosterList).toHaveStyle({ paddingBottom: '64px' });
+      expect(rosterList).toHaveAttribute('data-bottom-padding', '64');
+
+      let measuredHeight = 112;
+      expect(resizeCallback).toBeTypeOf('function');
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '144px' });
+
+      const rectSpy = vi.spyOn(overlay, 'getBoundingClientRect');
+      rectSpy.mockImplementation(() => ({ height: measuredHeight } as DOMRect));
+
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      // Heights below the floor keep the 144px minimum clearance.
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '144px' });
+      expect(scrollOuter).toHaveAttribute('data-bottom-padding', '144');
+      // Roster list clears the measured composer (height + 16px, floor 64px).
+      expect(rosterList).toHaveStyle({ paddingBottom: '128px' });
+      expect(rosterList).toHaveAttribute('data-bottom-padding', '128');
+
+      measuredHeight = 236.2;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '237px' });
+      expect(scrollOuter).toHaveAttribute('data-bottom-padding', '237');
+      expect(rosterList).toHaveStyle({ paddingBottom: '253px' });
+      expect(rosterList).toHaveAttribute('data-bottom-padding', '253');
+
+      measuredHeight = 168;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '168px' });
+      expect(rosterList).toHaveStyle({ paddingBottom: '184px' });
+      expect(rosterList).toHaveAttribute('data-bottom-padding', '184');
+    } finally {
+      vi.stubGlobal('ResizeObserver', originalResizeObserver);
+    }
+  });
+
+  it('pins initial load to the bottom and follows appended messages only while stuck to bottom', () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.getAttribute('data-testid') === 'meeting-message-list') return 900;
+        return originalDescriptor?.get ? originalDescriptor.get.call(this) : 0;
+      },
+    });
+    const makeProps = (items: { id: string; content: string }[]) => ({
+      messages: items.map(({ id, content }) => ({
+        id,
+        role: 'user' as const,
+        content,
+        timestamp: '2026-12-15T05:00:00.000Z',
+      })),
+      employees: EMPLOYEES,
+      teams: TEAMS,
+      onSendRequest: vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false })),
+    });
+
+    try {
+      const { rerender } = render(
+        <MeetingView {...makeProps([{ id: 'm1', content: '第一条' }])} />,
+      );
+      const scrollOuter = screen.getByTestId('meeting-message-list');
+      // Initial mount/load anchors to the latest message.
+      expect(scrollOuter.scrollTop).toBe(900);
+
+      let scrollHeight = 900;
+      Object.defineProperty(scrollOuter, 'scrollHeight', {
+        configurable: true,
+        get: () => scrollHeight,
+      });
+      Object.defineProperty(scrollOuter, 'clientHeight', {
+        configurable: true,
+        value: 400,
+      });
+
+      // User scrolls up 300px to read history.
+      scrollOuter.scrollTop = 900 - 400 - 300;
+      fireEvent.scroll(scrollOuter);
+
+      // Appending a message must not yank the user back to the bottom.
+      scrollHeight = 1100;
+      rerender(
+        <MeetingView
+          {...makeProps([
+            { id: 'm1', content: '第一条' },
+            { id: 'm2', content: '第二条' },
+          ])}
+        />,
+      );
+      expect(scrollOuter.scrollTop).toBe(200);
+
+      // Returning to the bottom re-enables follow-the-tail for later appends.
+      scrollOuter.scrollTop = 1100 - 400;
+      fireEvent.scroll(scrollOuter);
+      scrollHeight = 1250;
+      rerender(
+        <MeetingView
+          {...makeProps([
+            { id: 'm1', content: '第一条' },
+            { id: 'm2', content: '第二条' },
+            { id: 'm3', content: '第三条' },
+          ])}
+        />,
+      );
+      expect(scrollOuter.scrollTop).toBe(1250);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalDescriptor);
+      } else {
+        delete (HTMLElement.prototype as { scrollHeight?: unknown }).scrollHeight;
+      }
+    }
+  });
+
+  it('clamps popover max-height to the space between composer anchor and meeting header bottom', () => {
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        modelOptions={MODEL_OPTIONS}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+    const view = screen.getByTestId('meeting-view');
+    const header = view.querySelector('header');
+    expect(header).toBeTruthy();
+    const inner = screen.getByTestId('meeting-composer-inner');
+    const overlay = screen.getByTestId('meeting-composer-overlay');
+    let headerBottom = 100;
+    let innerTop = 340;
+    vi.spyOn(header as HTMLElement, 'getBoundingClientRect').mockImplementation(
+      () => ({ top: 48, bottom: headerBottom } as DOMRect),
+    );
+    vi.spyOn(view, 'getBoundingClientRect').mockImplementation(() => ({ top: 48 } as DOMRect));
+    vi.spyOn(inner, 'getBoundingClientRect').mockImplementation(() => ({ top: innerTop } as DOMRect));
+
+    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    expect(screen.getByTestId('meeting-mention-picker')).toBeTruthy();
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('220px');
+
+    headerBottom = 260;
+    fireEvent(window, new Event('resize'));
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('60px');
+
+    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    headerBottom = 120;
+    innerTop = 400;
+    fireEvent.click(screen.getByTestId('eunuch-model-button'));
+    expect(screen.getByTestId('eunuch-model-menu')).toBeTruthy();
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('260px');
+
+    headerBottom = 300;
+    fireEvent(window, new Event('resize'));
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('80px');
+
+    headerBottom = 400;
+    fireEvent(window, new Event('resize'));
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('0px');
+  });
+
+  it('falls back to the MeetingView top when the header is absent', () => {
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        modelOptions={MODEL_OPTIONS}
+        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+      />,
+    );
+    const view = screen.getByTestId('meeting-view');
+    const inner = screen.getByTestId('meeting-composer-inner');
+    const overlay = screen.getByTestId('meeting-composer-overlay');
+    vi.spyOn(view, 'querySelector').mockReturnValue(null);
+    vi.spyOn(view, 'getBoundingClientRect').mockImplementation(() => ({ top: 120 } as DOMRect));
+    vi.spyOn(inner, 'getBoundingClientRect').mockImplementation(() => ({ top: 340 } as DOMRect));
+
+    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    expect(screen.getByTestId('meeting-mention-picker')).toBeTruthy();
+    expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('200px');
+  });
+
+  it('keeps the last message pinned to the bottom as composer height grows only while stuck to bottom', () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    let resizeCallback: ResizeObserverCallback | null = null;
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallback = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver as unknown as typeof ResizeObserver);
+
+    try {
+      render(
+        <MeetingView
+          messages={[
+            {
+              id: 'm1',
+              role: 'user',
+              content: '历史消息',
+              timestamp: '2026-12-15T05:00:00.000Z',
+            },
+          ]}
+          employees={EMPLOYEES}
+          teams={TEAMS}
+          onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
+        />,
+      );
+
+      const overlay = screen.getByTestId('meeting-composer-overlay');
+      const scrollOuter = screen.getByTestId('meeting-message-list');
+      let scrollHeight = 900;
+      Object.defineProperty(scrollOuter, 'scrollHeight', {
+        configurable: true,
+        get: () => scrollHeight,
+      });
+      Object.defineProperty(scrollOuter, 'clientHeight', {
+        configurable: true,
+        value: 400,
+      });
+
+      let measuredHeight = 240;
+      const rectSpy = vi.spyOn(overlay, 'getBoundingClientRect');
+      rectSpy.mockImplementation(() => ({ height: measuredHeight } as DOMRect));
+      scrollHeight = 980;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      // Still at bottom: growing composer padding keeps the tail fully visible.
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '240px' });
+      expect(scrollOuter.scrollTop).toBe(980);
+
+      // User scrolls up to read history; a later composer resize must not yank them back.
+      scrollOuter.scrollTop = 120;
+      fireEvent.scroll(scrollOuter);
+      measuredHeight = 300;
+      scrollHeight = 1100;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      expect(scrollOuter).toHaveStyle({ paddingBottom: '300px' });
+      expect(scrollOuter.scrollTop).toBe(120);
+    } finally {
+      vi.stubGlobal('ResizeObserver', originalResizeObserver);
+    }
+  });
+
+  it('keeps composer and popovers above the roster drawer and allows selecting a member then sending without blocking input', async () => {
+    const onSendRequest = vi.fn(
+      async (_req: { clientRequestId: string; text: string }) => ({ ok: true, dispatches: [], assistantTriggered: false }),
+    );
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        modelOptions={MODEL_OPTIONS}
+        onSendRequest={onSendRequest}
+      />,
+    );
+
+    const overlay = screen.getByTestId('meeting-composer-overlay');
+    expect(overlay).toHaveClass('z-30');
+    expect(overlay).not.toHaveClass('z-20');
+
+    fireEvent.click(screen.getByTestId('meeting-toggle-roster'));
+    const roster = screen.getByTestId('meeting-roster-panel');
+    expect(within(roster).getByTestId('meeting-roster-close')).toBeTruthy();
+
+    // Pick a member from the still-open drawer: focus returns to the input and typing/sending works.
+    fireEvent.click(within(roster).getByTestId('meeting-roster-row-e1'));
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    expect(input.value).toBe('@研发负责人 ');
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: '@研发负责人 请汇报' } });
+
+    // Both popovers stay inside the elevated composer stacking context above the drawer.
+    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    const picker = screen.getByTestId('meeting-mention-picker');
+    expect(picker.closest('[data-testid="meeting-composer-overlay"]')).not.toBeNull();
+    expect(picker).toHaveClass('meeting-at-picker');
+
+    fireEvent.click(screen.getByTestId('eunuch-model-button'));
+    const modelMenu = screen.getByTestId('eunuch-model-menu');
+    expect(modelMenu.closest('[data-testid="meeting-composer-overlay"]')).not.toBeNull();
+    expect(modelMenu).toHaveClass('meeting-model-menu');
+    expect(screen.queryByTestId('meeting-mention-picker')).toBeNull();
+
+    // Sending while the drawer is open still reaches the meeting send pipeline.
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+    await waitFor(() => {
+      expect(onSendRequest).toHaveBeenCalledTimes(1);
+    });
+    expect(onSendRequest.mock.calls[0]![0].text).toContain('@研发负责人 请汇报');
   });
 });
