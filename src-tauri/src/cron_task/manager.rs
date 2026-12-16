@@ -222,6 +222,10 @@ impl CronTaskManager {
             .get(id)
             .await
             .ok_or_else(|| format!("Task not found: {id}"))?;
+        // Legacy hot edits restart via Stopped, which is permanent revocation for a tracked Task.
+        if task.status == crate::task::TaskStatus::Running && task.continuity.tracked() {
+            return Err("cannot hot-edit a running tracked Task".into());
+        }
         // Validate the compatibility patch before changing a running task's
         // status. Invalid/empty input must be a zero-side-effect rejection,
         // not a failed update that leaves the scheduler stopped.

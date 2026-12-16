@@ -5629,10 +5629,30 @@ mod tests {
             let mut task = matrix_task(mode);
             task.id = uuid::Uuid::new_v4().to_string();
             task.status = TaskStatus::Todo;
+            let workspace = tempfile::tempdir().unwrap();
+            task.workspace_path = workspace.path().to_string_lossy().into_owned();
+            task.run_mode = Some(crate::task::TaskRunMode::NewSession);
+            task.preselected_session_id = None;
+            task.session_ids.clear();
+            let quiet = r#"{"protocolVersion":1,"control":{"decision":"quiet","reason":{"code":"unchanged","message":"No change"}}}"#;
+            task.trigger = Some(crate::task_trigger::TaskTrigger {
+                source: crate::task_trigger::TaskTriggerSource::Time,
+                detector: crate::task_trigger::TaskTriggerDetector::Command {
+                    command: crate::task_trigger::TaskTriggerCommand {
+                        executable: "/bin/sh".to_string(),
+                        args: vec!["-c".to_string(), format!("printf '%s' '{quiet}'")],
+                        cwd: Some(workspace.path().to_string_lossy().into_owned()),
+                    },
+                    timeout_ms: Some(5_000),
+                },
+            });
             let (_dir, store) = store_with_task(&task);
             let action = serde_json::from_str(r#"{"op":"add","id":"verify","label":"acceptance","kind":"verification","required":true}"#).unwrap();
-            store.change_continuity(&task.id, action).await.unwrap();
-            let (running, _) = store
+            store
+                .change_continuity(&task.id, action, crate::task::EvidencePrincipal::Api)
+                .await
+                .unwrap();
+            store
                 .update_status(TaskUpdateStatusInput {
                     id: task.id.clone(),
                     status: TaskStatus::Running,
@@ -5642,23 +5662,47 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            assert_eq!(
-                detector_scheduled_terminal_status(
-                    mode,
-                    DetectorScheduledOutcome::QuietOrDeduplicated
-                ),
-                Some(TaskStatus::Done)
-            );
-            let control = acquire_task_control(&task.id).await;
-            finish_task_with_control_held(
+            let executions: ActiveExecutions = Arc::new(RwLock::new(HashMap::new()));
+            let shutting_down = Arc::new(AtomicBool::new(false));
+            let app_handle: Arc<RwLock<Option<AppHandle>>> = Arc::new(RwLock::new(None));
+            let (queue_id, detector) =
+                claim_detector_invocation(&executions, &shutting_down, &task.id, None)
+                    .await
+                    .unwrap();
+
+            let result = run_command_check_claimed(
+                &task.id,
+                &queue_id,
                 &store,
-                &running,
-                "quiet",
-                TransitionSource::EndCondition,
-                &control,
+                &executions,
+                &app_handle,
+                CommandCheckInvocation {
+                    cause: DetectorInvocationCause::Scheduled,
+                    scheduled_at: Some(1),
+                    detector_lifecycle: detector,
+                    detach_activation: true,
+                    schedule_wakeup: None,
+                    detector_result_override: Some(Ok(crate::task_trigger::DetectorRunSuccess {
+                        invocation_id: "quiet-no-session".to_string(),
+                        decision: crate::task_trigger::DetectorDecision::Quiet,
+                        reason: crate::task_trigger::TaskTriggerReason {
+                            code: "unchanged".to_string(),
+                            message: "No change".to_string(),
+                        },
+                        event: None,
+                        handoff: None,
+                        next_checkpoint: None,
+                        duration_ms: 1,
+                        exit_code: 0,
+                        stderr_tail: None,
+                    })),
+                },
             )
             .await
-            .unwrap();
+            .expect("quiet check should commit successfully");
+
+            assert!(!result.activation_detached);
+            assert!(matches!(result.disposition, RunDisposition::Stop));
             let blocked = store.get(&task.id).await.unwrap();
             assert_eq!(blocked.status, TaskStatus::Blocked);
             assert_eq!(blocked.execution_count, 0);

@@ -5114,13 +5114,39 @@ struct TaskUpdateApiRequest {
     input: task::TaskUpdateInput,
     notification_context: Option<task_notifications::SourceContext>,
 }
-async fn task_update_handler(headers: HeaderMap, Json(request): Json<TaskUpdateApiRequest>) -> Json<serde_json::Value> {
+async fn task_update_handler(
+    headers: HeaderMap,
+    Json(raw): Json<serde_json::Value>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    if !raw["continuity"].is_null() && raw.as_object().is_some_and(|object| {
+        object.keys().any(|key| !matches!(key.as_str(), "id" | "continuity" | "notificationContext"))
+    }) {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({
+            "ok": false, "error": "continuity must be submitted separately from Task updates"
+        })));
+    }
+    let Ok(request) = serde_json::from_value::<TaskUpdateApiRequest>(raw) else {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"ok":false,"error":"Invalid Task update"})));
+    };
+    (StatusCode::OK, apply_task_update(headers, request).await)
+}
+
+async fn apply_task_update(headers: HeaderMap, request: TaskUpdateApiRequest) -> Json<serde_json::Value> {
     let mut input = request.input;
     if let Some(action) = request.continuity {
         let Some(store) = task::get_task_store() else {
             return Json(serde_json::json!({"ok":false,"error":"Task store unavailable"}));
         };
-        return match store.change_continuity(&input.id, action).await {
+        // The Sidecar adds notificationContext even to CLI evidence updates.
+        // Resolve its generation to a live session, never trust a supplied actor.
+        let principal = match request.notification_context {
+            Some(context) => match channel_messaging::caller(&headers, &context.sidecar_id) {
+                Ok(source) => task::EvidencePrincipal::Agent(source.product_session_id),
+                Err(error) => return Json(serde_json::json!({"ok":false,"error":error})),
+            },
+            None => task::EvidencePrincipal::Api,
+        };
+        return match store.change_continuity(&input.id, action, principal).await {
             Ok(row) => Json(serde_json::json!({"ok":true,"task":task::project_task(row).await})),
             Err(error) => Json(serde_json::json!({"ok":false,"error":error})),
         };
@@ -7867,6 +7893,109 @@ mod tests {
             let _ = axum::serve(listener, build_management_router()).await;
         });
         (port, handle)
+    }
+
+    #[tokio::test]
+    async fn continuity_contract_http_and_cron_updates() {
+        const CHILD: &str = "AGENTEAM_TEST_CRON_CONTINUITY_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = crate::process_cmd::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "management_api::tests::continuity_contract_http_and_cron_updates",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        task::ensure_test_docs_root();
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(task::TaskStore::new(dir.path().into()));
+        task::set_task_store(store.clone());
+        let row = store
+            .create_direct(
+                serde_json::from_value(serde_json::json!({
+                    "name":"tracked","workspaceId":"ws","workspacePath":dir.path(),
+                    "taskMdContent":"check","executionMode":"once","executor":"agent"
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let id = &row.id;
+        store
+            .bind_external_thread(
+                id,
+                task::ThreadKey::new("github", "org/repo", "issue#1").unwrap(),
+                task::ThreadRole::Owner,
+            )
+            .await
+            .unwrap();
+        let (running, _) = store
+            .update_status(task::TaskUpdateStatusInput {
+                id: id.clone(),
+                status: task::TaskStatus::Running,
+                actor: task::TransitionActor::User,
+                source: None,
+                message: None,
+            })
+            .await
+            .unwrap();
+        let (port, server) = spawn_test_management_router().await;
+        let client = crate::local_http::builder().build().unwrap();
+        let post = |route: &str| {
+            client
+                .post(format!("http://127.0.0.1:{port}/api/{route}"))
+                .header(
+                    crate::external_cli::INTERNAL_TOKEN_HEADER,
+                    crate::external_cli::internal_token(),
+                )
+        };
+        let patch = serde_json::json!({"prompt":"changed"});
+        let response = post("cron/update")
+            .json(&serde_json::json!({"taskId":id,"patch":patch}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        let body: serde_json::Value = response.json().await.unwrap();
+        assert!(
+            body["error"].as_str().unwrap().contains("tracked"),
+            "{body}"
+        );
+        let error = cron_task::get_cron_task_manager()
+            .update_task_fields(id, patch)
+            .await
+            .unwrap_err();
+        assert!(error.contains("tracked"));
+        let response = post("task/update").json(&serde_json::json!({
+            "id":id, "name":"changed", "continuity":{"op":"add","id":"proof","label":"check","kind":"verification","required":true}
+        })).send().await.unwrap();
+        assert_eq!(response.status().as_u16(), 400);
+        assert_eq!(
+            serde_json::to_value(store.get(id).await.unwrap()).unwrap(),
+            serde_json::to_value(running).unwrap()
+        );
+        for action in [
+            serde_json::json!({"op":"add","id":"verify","label":"check","kind":"verification","required":true}),
+            serde_json::json!({"op":"waive","id":"verify","proof":"reviewed"}),
+        ] {
+            let body: serde_json::Value = post("task/update")
+                .json(&serde_json::json!({"id":id,"continuity":action}))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(body["ok"], true, "{body}");
+        }
+        let saved = serde_json::to_value(store.get(id).await.unwrap()).unwrap();
+        assert_eq!(saved["completionEvidence"][0]["verifiedBy"], "api");
+        server.abort();
     }
 
     #[tokio::test]

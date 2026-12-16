@@ -215,7 +215,8 @@ export function aggregateProjectManagementItems({
       claimedSessionIds.add(targetSessionId);
     }
 
-    if (hiddenSet.has(autoKey)) continue;
+    const missing = task.missingEvidence ?? [];
+    if (hiddenSet.has(autoKey) && !missing.length) continue;
 
     // The captured path may have been reused since the task was created.
     const rawProject = projects.find((p) => p.id === task.workspaceId)
@@ -227,7 +228,6 @@ export function aggregateProjectManagementItems({
     let progressPercent: number;
     let blockerNote: string | undefined;
 
-    const missing = task.missingEvidence ?? [];
     const sources = task.externalThreads?.filter((thread) => thread.status !== 'revoked')
       .map((thread) => [thread.platform, thread.containerId, thread.threadId].join(' ')).join(' · ');
     if (missing.length) {

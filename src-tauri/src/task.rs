@@ -3713,6 +3713,7 @@ impl TaskStore {
         if matches!(existing.status, TaskStatus::Running | TaskStatus::Verifying) {
             return Err(String::from(TaskOpError::update_rejected_while_running()));
         }
+        existing.continuity.require_ordinary_access(existing.status)?;
         if input.execution_mode == Some(TaskExecutionMode::Loop) {
             return Err("Loop task mode is retired; use a Session Goal".to_string());
         }
@@ -4037,14 +4038,14 @@ impl TaskStore {
         input: TaskUpdateStatusInput,
         task_control: &crate::task_scheduler::TaskControlGuard,
     ) -> Result<(Task, StatusTransition), String> {
-        self.commit_status(input, task_control, None).await
+        self.commit_status(input, task_control, TransitionIntent::Normal).await
     }
 
     async fn commit_status(
         &self,
         input: TaskUpdateStatusInput,
         task_control: &crate::task_scheduler::TaskControlGuard,
-        follow_up: Option<String>,
+        intent: TransitionIntent,
     ) -> Result<(Task, StatusTransition), String> {
         // `Deleted` is reserved for `delete()`.
         if input.status == TaskStatus::Deleted {
@@ -4098,10 +4099,7 @@ impl TaskStore {
 
         let now = now_ms();
         let mut updated = existing;
-        let to = updated.continuity.transition(to, now)?;
-        if to == TaskStatus::Todo {
-            updated.continuity.external_follow_up = follow_up;
-        }
+        let to = updated.continuity.transition(from, to, now, intent)?;
         updated.status = to;
         updated.updated_at = now;
         let transition = StatusTransition {
@@ -6490,9 +6488,29 @@ mod tests {
 
     #[tokio::test]
     async fn continuity_contract_settlement_and_revocation() {
+        // Isolate process-wide store and scheduler from other tests.
+        const CHILD: &str = "AGENTEAM_TEST_CONTINUITY_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = crate::process_cmd::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "task::tests::continuity_contract_settlement_and_revocation",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        // Park only the background worker: exercise real scheduler admission
+        // and stop before a headless test could dispatch into a live Session.
+        let worker = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        tauri::async_runtime::set(worker.handle().clone());
         ensure_test_docs_root();
         let dir = tempdir().unwrap();
-        let store = TaskStore::new(dir.path().to_owned());
+        let store = Arc::new(TaskStore::new(dir.path().to_owned()));
+        set_task_store(store.clone());
         let task = store
             .create_direct(sample_direct_input(dir.path()))
             .await
@@ -6507,7 +6525,10 @@ mod tests {
             r#"{"op":"add","id":"prod","label":"production","kind":"deployment","required":true}"#,
         )
         .unwrap();
-        store.change_continuity(id, action).await.unwrap();
+        store
+            .change_continuity(id, action, EvidencePrincipal::Api)
+            .await
+            .unwrap();
         store
             .update_status(status_input(
                 id,
@@ -6542,6 +6563,7 @@ mod tests {
                     id: "prod".into(),
                     proof: "deployment-32".into(),
                 },
+                EvidencePrincipal::Api,
             )
             .await
             .unwrap();
@@ -6553,30 +6575,57 @@ mod tests {
             actor_id: "alice".into(),
         };
         assert!(done.continuity.can_wake(&actor));
-        {
-            let guard = crate::task_scheduler::acquire_task_control(id).await;
-            let fresh = ThreadActor {
-                key: actor.key.clone(),
-                human: true,
-                authorized: true,
-                actor_id: "alice".into(),
-            };
-            let resumed = store
-                .prepare_external_wake(id, fresh, "check again", &guard)
-                .await
-                .unwrap();
-            assert_eq!(resumed.id, task.id);
-            assert_eq!(resumed.execution_count, 1);
-            assert_eq!(resumed.status, TaskStatus::Todo);
-            assert!(compose_dispatch_prompt(&resumed)
-                .unwrap()
-                .contains("check again"));
-            assert_eq!(
-                serde_json::to_value(&resumed).unwrap()["priorEvidence"][0][0]["proof"],
-                "deployment-32"
-            );
-        }
+        let app = crate::task_application::TaskApplication::new(&store, None);
+        assert!(app.rerun_ordinary(id).await.is_err());
+        assert!(app
+            .update_status_ordinary(status_input(
+                id,
+                TaskStatus::Todo,
+                TransitionActor::Agent,
+                Some(TransitionSource::Cli)
+            ))
+            .await
+            .is_err());
+        assert!(app.run_ordinary(id).await.is_err());
+        assert!(app.start_scheduled_task(id).await.is_err());
+        let mut update = empty_update_input(id);
+        update.name = Some("rename".into());
+        assert!(app.update_ordinary(update).await.is_err());
+        assert_eq!(
+            serde_json::to_value(store.get(id).await.unwrap()).unwrap(),
+            serde_json::to_value(&done).unwrap()
+        );
+
+        let fresh = ThreadActor {
+            key: actor.key.clone(),
+            human: true,
+            authorized: true,
+            actor_id: "alice".into(),
+        };
+        let resumed = store
+            .wake_dormant_task_from_external_thread(id, fresh, "check again")
+            .await
+            .unwrap();
+        assert_eq!(resumed.id, task.id);
+        assert_eq!(resumed.status, TaskStatus::Running);
+        assert!(resumed
+            .status_history
+            .iter()
+            .any(|entry| entry.to == TaskStatus::Todo
+                && entry
+                    .message
+                    .as_deref()
+                    .is_some_and(|s| s.contains("External wake"))));
+        assert!(compose_dispatch_prompt(&resumed)
+            .unwrap()
+            .contains("check again"));
+        let projection = serde_json::to_value(&resumed).unwrap();
+        assert_eq!(projection["externalFollowUp"], "check again");
+        assert_eq!(projection["priorEvidence"][0][0]["proof"], "deployment-32");
+        assert_eq!(projection["priorEvidence"][0][0]["verifiedBy"], "api");
+        assert_eq!(projection["completionEvidence"][0]["status"], "pending");
         store.unbind_or_revoke_external_thread(id).await.unwrap();
+        worker.shutdown_background();
         let store = TaskStore::new(dir.path().to_owned());
         assert_eq!(store.get(id).await.unwrap().status, TaskStatus::Stopped);
         assert!(store
@@ -6638,8 +6687,10 @@ mod tests {
             .unwrap();
         assert_eq!(c.finish(TaskStatus::Done, 2), TaskStatus::Blocked);
         assert_eq!(c.missing_evidence, ["deploy"]);
-        assert!(c.confirm("deploy", " ", false).is_err());
-        c.confirm("deploy", "run/123", false).unwrap();
+        assert!(c.confirm("deploy", " ", false, EvidencePrincipal::Api).is_err());
+        assert!(c.confirm("deploy", "run/123", false, EvidencePrincipal::Agent(" ".into())).is_err());
+        c.confirm("deploy", "run/123", false, EvidencePrincipal::Agent("s1".into())).unwrap();
+        assert_eq!(serde_json::to_value(&c).unwrap()["completionEvidence"][0]["verifiedBy"], "agent:s1");
         assert_eq!(c.finish(TaskStatus::Done, 3), TaskStatus::Done);
         let mut actor = ThreadActor {
             key: key.clone(),

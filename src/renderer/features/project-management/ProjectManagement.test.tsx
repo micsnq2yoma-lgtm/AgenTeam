@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   sessions: [] as SessionMetadata[],
   sessionActivity: new Map<string, SessionActivity>(),
   liveTasks: [] as Task[],
+  listen: vi.fn(),
   legacyCronTasks: [] as CronTask[],
   passiveCronTasks: [] as CronTask[],
   listProjectManagementItems: vi.fn(),
@@ -54,7 +55,7 @@ vi.mock('@/api/projectManagement', () => ({
   subscribeProjectManagementChanged: mocks.subscribeProjectManagementChanged,
 }));
 
-vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: vi.fn() }));
+vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: mocks.listen }));
 
 vi.mock('@/api/taskCenter', () => ({
   taskCenterAvailable: mocks.taskCenterAvailable,
@@ -393,13 +394,20 @@ describe('ProjectManagementPage', () => {
 
   it('pins missing Task evidence and shows its thread in Kanban and the drawer', async () => {
     mocks.items = [];
+    mocks.hiddenAutoKeys = ['task:proof'];
+    const { container } = render(<ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />);
+    await waitFor(() => expect(mocks.taskList).toHaveBeenCalled());
+    expect(container.querySelector('[data-project-gantt-row="task:proof"]')).toBeNull();
     mocks.liveTasks = [{
+      executor: 'agent', executionMode: 'once', tags: [], statusHistory: [], dispatchOrigin: 'direct',
       id: 'proof', name: '部署', status: 'blocked', workspaceId: 'proj-course', sessionIds: [],
       createdAt: Date.now(), updatedAt: Date.now(), missingEvidence: ['prod'],
       completionEvidence: [{ id: 'prod', label: '线上验收', kind: 'deployment', required: true, status: 'pending' }],
-      externalThreads: [{ platform: 'github', containerId: 'org/repo', threadId: 'pr#7', status: 'active' }],
-    } as unknown as Task];
-    const { container } = render(<ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />);
+      externalThreads: [{ platform: 'github', containerId: 'org/repo', threadId: 'pr#7', role: 'owner', boundAt: 1, updatedAt: 1, status: 'active' }],
+    }];
+    const statusChanged = mocks.listen.mock.calls.find(([name]) => name === 'task:status-changed')?.[1];
+    expect(statusChanged).toBeTypeOf('function');
+    statusChanged();
     await waitFor(() => expect(container.querySelector('[data-project-gantt-row="task:proof"]')?.getAttribute('data-project-gantt-row-kind')).toBe('focus'));
     fireEvent.click(screen.getByRole('tab', { name: '状态看板' }));
     const note = '缺 1 项完成证据：线上验收 · github org/repo pr#7';
@@ -433,7 +441,8 @@ describe('ProjectManagementPage', () => {
         sessionIds: ['sess-task-live'],
         createdAt: Date.now(),
         updatedAt: Date.now(),
-      } as unknown as Task,
+        executor: 'agent', executionMode: 'once', tags: [], statusHistory: [], dispatchOrigin: 'direct',
+      },
     ];
     // Simulate TaskStore-backed passive cronTasks duplicating task-live-run: must NOT be consumed.
     mocks.passiveCronTasks = [

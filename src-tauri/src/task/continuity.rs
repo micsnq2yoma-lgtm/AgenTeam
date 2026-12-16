@@ -152,7 +152,30 @@ pub(crate) enum ContinuityAction {
     },
 }
 
+// Internal capability only. No request struct deserializes a wake or an audit principal.
+pub(super) enum TransitionIntent {
+    Normal,
+    ExternalThreadWake { actor: ThreadActor, note: String },
+}
+
+pub(crate) enum EvidencePrincipal {
+    Api,
+    Agent(String),
+}
+
 impl Continuity {
+    pub(crate) fn require_ordinary_access(&self, from: TaskStatus) -> Result<(), String> {
+        if self.revoked {
+            return Err("Task permanently revoked".into());
+        }
+        if self.dormant
+            || (self.tracked() && matches!(from, TaskStatus::Done | TaskStatus::Archived))
+        {
+            return Err("dormant Task requires authorized external-thread wake".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn tracked(&self) -> bool {
         self.dormant_on_complete || !self.external_threads.is_empty()
     }
@@ -195,11 +218,29 @@ impl Continuity {
         }
         to
     }
-    pub(super) fn transition(&mut self, to: TaskStatus, now: i64) -> Result<TaskStatus, String> {
-        if self.revoked && matches!(to, TaskStatus::Todo | TaskStatus::Running) {
-            return Err("Task permanently revoked".into());
-        }
+    pub(super) fn transition(
+        &mut self,
+        from: TaskStatus,
+        to: TaskStatus,
+        now: i64,
+        intent: TransitionIntent,
+    ) -> Result<TaskStatus, String> {
+        let follow_up = match intent {
+            TransitionIntent::Normal => {
+                if matches!(to, TaskStatus::Todo | TaskStatus::Running) {
+                    self.require_ordinary_access(from)?;
+                }
+                None
+            }
+            TransitionIntent::ExternalThreadWake { actor, note } => {
+                if from != TaskStatus::Done || to != TaskStatus::Todo || !self.can_wake(&actor) {
+                    return Err("external wake denied".into());
+                }
+                Some(note)
+            }
+        };
         if to == TaskStatus::Todo {
+            self.external_follow_up = follow_up;
             if self.dormant && !self.completion_evidence.is_empty() {
                 self.prior_evidence.push(self.completion_evidence.clone());
                 for item in &mut self.completion_evidence {
@@ -240,15 +281,25 @@ impl Continuity {
         });
         Ok(())
     }
-    pub(super) fn confirm(&mut self, id: &str, proof: &str, waive: bool) -> Result<(), String> {
+    pub(super) fn confirm(
+        &mut self,
+        id: &str,
+        proof: &str,
+        waive: bool,
+        principal: EvidencePrincipal,
+    ) -> Result<(), String> {
         let e = self
             .completion_evidence
             .iter_mut()
             .find(|e| e.id == id && e.status == Verification::Pending)
             .ok_or("unknown or already confirmed evidence")?;
+        let verified_by = match principal {
+            EvidencePrincipal::Api => "api".to_owned(),
+            EvidencePrincipal::Agent(session) => format!("agent:{}", field(&session)?),
+        };
         e.proof = Some(field(proof)?);
         e.verified_at = Some(now_ms());
-        e.verified_by = Some("cli".into());
+        e.verified_by = Some(verified_by);
         e.status = if waive {
             Verification::Waived
         } else {
@@ -399,6 +450,7 @@ impl TaskStore {
         &self,
         id: &str,
         action: ContinuityAction,
+        principal: EvidencePrincipal,
     ) -> Result<Task, String> {
         use ContinuityAction::*;
         match action {
@@ -426,11 +478,11 @@ impl TaskStore {
                     .await
             }
             Satisfy { id: key, proof } => {
-                self.edit_continuity(id, |c| c.confirm(&key, &proof, false))
+                self.edit_continuity(id, |c| c.confirm(&key, &proof, false, principal))
                     .await
             }
             Waive { id: key, proof } => {
-                self.edit_continuity(id, |c| c.confirm(&key, &proof, true))
+                self.edit_continuity(id, |c| c.confirm(&key, &proof, true, principal))
                     .await
             }
             DormantOnComplete { enabled } => {
@@ -500,7 +552,10 @@ impl TaskStore {
                 message: Some(message),
             },
             control,
-            Some(field(note)?),
+            TransitionIntent::ExternalThreadWake {
+                actor,
+                note: field(note)?,
+            },
         )
         .await
         .map(|v| v.0)

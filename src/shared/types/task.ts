@@ -288,6 +288,8 @@ export interface Task {
     verifiedAt?: number;
     verifiedBy?: string;
   }>;
+  externalFollowUp?: string;
+  priorEvidence?: Array<NonNullable<Task['completionEvidence']>>;
   missingEvidence?: string[];
   dormantOnComplete?: boolean;
   dormant?: boolean;
