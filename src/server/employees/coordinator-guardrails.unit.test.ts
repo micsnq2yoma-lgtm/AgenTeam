@@ -67,6 +67,9 @@ it('checks shell arguments, quoted prompts and command positions against the cur
     const gate = (command: string) => coordinatorToolDenial(ctx, 'Bash', { command });
     writeEmployees([{ ...employee, coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: true } }], { homeDir });
     for (const cmd of [
+      'git diff “--output=C:/outside/out”', 'find . “-delete”', 'find . “-exec” rm "{}" +',
+      'rg “--pre=cmd” pat .', 'git diff "“--output=out”"', "find . '‘-delete’'",
+      'find . ＂-delete＂', 'rg «--pre=cmd» x .', 'find . ‟-delete‟',
       "git diff --out''put=C:/outside", "rg --pr''e=script x .", 'git diff --out\\put=x',
       'git diff -oout', 'gh pr merge 2', 'git branch -D old', 'git branch new', 'find . -delete',
       'find . -exec touch x', 'find . -fprint out', 'agenteam employee guardrails id --no-wait-dispatch false',
@@ -87,15 +90,44 @@ it('checks shell arguments, quoted prompts and command positions against the cur
     expect.soft(coordinatorToolDenial({ ...ctx, sessionId: 'unknown' }, 'Write', {})).toBeUndefined();
     restore();
     writeEmployees([{ ...employee, coordinatorGuardrails: { noWaitDispatch: true } }], { homeDir });
-    for (const cmd of ['rg sleep src/', 'git log --grep for', 'echo "while true; sleep"']) {
+    for (const cmd of ["bash -c 'rg sleep src/'", 'env command rg sleep src/', 'rg sleep src/', 'git log --grep for', 'echo "while true; sleep"']) {
       expect.soft(gate(cmd), cmd).toBeUndefined();
     }
-    for (const cmd of ['sleep 5', 'while true; do echo ok; done', 'echo ok | timeout 3', 'echo ok && sleep 3']) {
+    for (const cmd of [
+      'env sleep 5', 'env FOO=bar nohup command sleep 5', 'if true; then sleep 5; fi',
+      'if false; then echo ok; else timeout 3; fi', 'command sleep 5', 'nohup sleep 5',
+      "bash -c 'sleep 5'", "powershell -Command 'Start-Sleep 5'", "sh -c 'env sleep 1'",
+      "bash -lc 'sh -c \"sleep 5\"'", 'sleep 5', 'while true; do echo ok; done', 'echo ok | timeout 3', 'echo ok && sleep 3',
+    ]) {
       expect.soft(gate(cmd), cmd).toContain('WAIT_DENIED');
     }
     writeEmployees([employee], { homeDir });
     expect(gate('sleep 5')).toBeUndefined();
     corrupt();
     expect(gate('sleep 5')).toBeUndefined();
+  } finally { rmSync(homeDir, { recursive: true, force: true }); }
+});
+
+it('rejects a file symlink to a workspace document hard-linked outside', (test) => {
+  const homeDir = mkdtempSync(join(tmpdir(), 'linked-policy-'));
+  try {
+    const root = join(homeDir, 'team');
+    mkdirSync(root);
+    writeFileSync(join(homeDir, 'external.md'), 'original');
+    linkSync(join(homeDir, 'external.md'), join(root, 'linked.md'));
+    try {
+      symlinkSync(join(root, 'linked.md'), join(root, 'alias.md'), 'file');
+    } catch (err) {
+      if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') {
+        return test.skip('Windows file symlink privilege unavailable');
+      }
+      throw err;
+    }
+    writeEmployees([{
+      id: 'id', teamAgentId: 'team', name: 'Lead', activeSessionId: 'sid', archivedSessionIds: [],
+      createdAt: 'now', updatedAt: 'now', coordinatorGuardrails: { forbidDirectCodeWrites: true },
+    }], { homeDir });
+    const context = { homeDir, workspacePath: root, sessionId: 'sid' };
+    expect(coordinatorToolDenial(context, 'Edit', { file_path: 'alias.md' })).toContain('WRITE_DENIED');
   } finally { rmSync(homeDir, { recursive: true, force: true }); }
 });
