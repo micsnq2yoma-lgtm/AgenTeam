@@ -335,3 +335,135 @@ test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/la
   assert.equal(uploadedOptions.get('releases/latest.json'), undefined);
   assert.equal(result.tarReadback.signatureVerified, true);
 });
+
+test('release.yml windows job enforces Release in-app updater self-check before artifact upload and R2 publish', async () => {
+  const repoRoot = resolve(import.meta.dirname, '..');
+  const releaseWorkflow = await readFile(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+  const winStart = releaseWorkflow.indexOf('  windows:');
+  const winEnd = releaseWorkflow.indexOf('  upgrade:');
+  assert.ok(winStart !== -1 && winEnd > winStart);
+  const winJob = releaseWorkflow.slice(winStart, winEnd);
+
+  const installIdx = winJob.indexOf('Install and launch the candidate on the disposable runner');
+  const selfcheckIdx = winJob.indexOf('Verify Release in-app updater preparation self-check');
+  const uploadIdx = winJob.indexOf('uses: actions/upload-artifact@v4');
+  assert.ok(installIdx !== -1 && selfcheckIdx !== -1 && uploadIdx !== -1);
+  assert.ok(
+    installIdx < selfcheckIdx && selfcheckIdx < uploadIdx,
+    'Release updater self-check must run after candidate install and strictly before artifact upload / publish_r2',
+  );
+  assert.match(winJob, /node scripts\/verify-release-updater-selfcheck\.mjs --exe \$exe/);
+});
+
+test('verify-release-updater-selfcheck runs loopback manifest/payload verification and fails closed on Release-only InsecureTransportProtocol', async t => {
+  const { runReleaseUpdaterSelfCheck, validateSelfCheckReport } = await import(
+    './verify-release-updater-selfcheck.mjs'
+  );
+  const dir = await scratch(t);
+  const fakeExe = join(dir, 'AgenTeam.exe');
+  await writeFile(fakeExe, 'fake-release-binary');
+
+  // 1. Positive path: simulated Release binary fetches manifest twice (check + prepare_install),
+  // fetches signed payload once, verifies signature, constructs plugin Update, writes report, exits 0.
+  const passResult = await runReleaseUpdaterSelfCheck({
+    executablePath: fakeExe,
+    expectedVersion: '99.99.99',
+    spawnCommand: async (_exe, args, options) => {
+      assert.equal(options.env.AGENTEAM_QA_ALLOW_REAL_UPDATES, '1');
+      assert.ok(args.includes('--qa-sandbox'));
+      assert.ok(args.includes('--agenteam-updater-selfcheck'));
+      const manifestUrl = args[args.indexOf('--manifest-url') + 1];
+      const resultFile = args[args.indexOf('--result-file') + 1];
+      assert.match(manifestUrl, /^http:\/\/127\.0\.0\.1:\d+\/latest\.json$/);
+
+      const firstManifestRes = await fetch(manifestUrl);
+      assert.equal(firstManifestRes.status, 200);
+      const manifest = await firstManifestRes.json();
+      const payloadRes = await fetch(manifest.platforms['windows-x86_64'].url);
+      assert.equal(payloadRes.status, 200);
+      const payloadBuf = Buffer.from(await payloadRes.arrayBuffer());
+
+      const secondManifestRes = await fetch(manifestUrl);
+      assert.equal(secondManifestRes.status, 200);
+
+      await writeFile(
+        resultFile,
+        JSON.stringify({
+          ok: true,
+          releaseBuild: true,
+          runningVersion: '0.8.19',
+          target: 'windows-x86_64',
+          preparedVersion: '99.99.99',
+          preparedBytes: payloadBuf.length,
+          signatureVerified: true,
+          pluginUpdateConstructed: true,
+          error: null,
+        }),
+      );
+      return { code: 0, signal: null, timedOut: false, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(passResult.report.ok, true);
+  assert.equal(passResult.manifestRequests, 2);
+  assert.equal(passResult.payloadRequests, 1);
+
+  // 2. Negative path: simulated PR #315 regression (Release-only InsecureTransportProtocol)
+  // MUST fail closed and block publish_r2.
+  await assert.rejects(
+    runReleaseUpdaterSelfCheck({
+      executablePath: fakeExe,
+      expectedVersion: '99.99.99',
+      spawnCommand: async (_exe, args) => {
+        const resultFile = args[args.indexOf('--result-file') + 1];
+        await writeFile(
+          resultFile,
+          JSON.stringify({
+            ok: false,
+            releaseBuild: true,
+            runningVersion: '0.8.19',
+            target: 'windows-x86_64',
+            preparedVersion: null,
+            preparedBytes: 0,
+            signatureVerified: false,
+            pluginUpdateConstructed: false,
+            error: 'prepare_install failed: SERVER_ERROR (InsecureTransportProtocol)',
+          }),
+        );
+        return { code: 1, signal: null, timedOut: false, stdout: '', stderr: '' };
+      },
+    }),
+    /InsecureTransportProtocol/,
+  );
+
+  // 3. Report validator rejects non-Release build or insufficient loopback manifest fetches.
+  assert.throws(
+    () =>
+      validateSelfCheckReport(
+        {
+          ok: true,
+          releaseBuild: false,
+          preparedVersion: '99.99.99',
+          preparedBytes: 4096,
+          signatureVerified: true,
+          pluginUpdateConstructed: true,
+        },
+        { expectedVersion: '99.99.99', expectedBytes: 4096, manifestRequests: 2, payloadRequests: 1 },
+      ),
+    /non-Release/,
+  );
+  assert.throws(
+    () =>
+      validateSelfCheckReport(
+        {
+          ok: true,
+          releaseBuild: true,
+          preparedVersion: '99.99.99',
+          preparedBytes: 4096,
+          signatureVerified: true,
+          pluginUpdateConstructed: true,
+        },
+        { expectedVersion: '99.99.99', expectedBytes: 4096, manifestRequests: 1, payloadRequests: 1 },
+      ),
+    /at least 2 loopback manifest fetches/,
+  );
+});

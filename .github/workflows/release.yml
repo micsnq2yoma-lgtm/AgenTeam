@@ -134,6 +134,15 @@ jobs:
             }
             $LASTEXITCODE = 0
           }
+      - name: Verify Release in-app updater preparation self-check
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'AgenTeam-Smoke\AgenTeam.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw "Installed Release AgenTeam.exe not found: $exe" }
+          node scripts/verify-release-updater-selfcheck.mjs --exe $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: AgenTeam-Windows-x64-${{ github.sha }}

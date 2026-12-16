@@ -26,6 +26,8 @@ pub use state::{UpdaterErrorCode, UpdaterPhase, UpdaterSnapshot};
 use crate::logger;
 use crate::sidecar::ManagedSidecar;
 use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 #[cfg(any(target_os = "windows", test))]
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, State};
@@ -616,8 +618,303 @@ async fn perform_platform_install(
     }
 }
 
+struct SelfCheckOverrides {
+    endpoints: serde_json::Value,
+    pubkey: serde_json::Value,
+}
+
+static SELFCHECK_OVERRIDES: OnceLock<SelfCheckOverrides> = OnceLock::new();
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UpdaterSelfCheckArgs {
+    pub(crate) manifest_url: String,
+    pub(crate) pubkey: String,
+    pub(crate) expected_version: String,
+    pub(crate) result_file: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UpdaterSelfCheckReport {
+    pub(crate) ok: bool,
+    pub(crate) release_build: bool,
+    pub(crate) running_version: String,
+    pub(crate) target: String,
+    pub(crate) prepared_version: Option<String>,
+    pub(crate) prepared_bytes: usize,
+    pub(crate) signature_verified: bool,
+    pub(crate) plugin_update_constructed: bool,
+    pub(crate) error: Option<String>,
+}
+
+impl UpdaterSelfCheckReport {
+    pub(crate) fn failed(running_version: String, error: String) -> Self {
+        Self {
+            ok: false,
+            release_build: !cfg!(debug_assertions),
+            running_version,
+            target: get_update_target().to_string(),
+            prepared_version: None,
+            prepared_bytes: 0,
+            signature_verified: false,
+            plugin_update_constructed: false,
+            error: Some(error),
+        }
+    }
+}
+
+fn is_loopback_selfcheck_url(raw: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return false;
+    };
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return false;
+    }
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    matches!(
+        url.host_str(),
+        Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+    )
+}
+
+fn parse_selfcheck_args_with_sandbox(
+    args: &[String],
+    sandbox_active: bool,
+) -> Result<Option<UpdaterSelfCheckArgs>, String> {
+    if !args.iter().any(|arg| arg == "--agenteam-updater-selfcheck") {
+        return Ok(None);
+    }
+    if !sandbox_active {
+        return Err("--agenteam-updater-selfcheck requires --qa-sandbox <abs-dir>".to_string());
+    }
+    let mut manifest_url: Option<String> = None;
+    let mut pubkey: Option<String> = None;
+    let mut expected_version: Option<String> = None;
+    let mut result_file: Option<PathBuf> = None;
+
+    let mut idx = 0usize;
+    while idx < args.len() {
+        let arg = args[idx].as_str();
+        if arg == "--manifest-url" {
+            let val = args
+                .get(idx + 1)
+                .ok_or_else(|| "--manifest-url requires a value".to_string())?;
+            manifest_url = Some(val.trim().to_string());
+            idx += 2;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--manifest-url=") {
+            manifest_url = Some(val.trim().to_string());
+            idx += 1;
+            continue;
+        }
+        if arg == "--pubkey" {
+            let val = args
+                .get(idx + 1)
+                .ok_or_else(|| "--pubkey requires a value".to_string())?;
+            pubkey = Some(val.trim().to_string());
+            idx += 2;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--pubkey=") {
+            pubkey = Some(val.trim().to_string());
+            idx += 1;
+            continue;
+        }
+        if arg == "--expected-version" {
+            let val = args
+                .get(idx + 1)
+                .ok_or_else(|| "--expected-version requires a value".to_string())?;
+            expected_version = Some(val.trim().to_string());
+            idx += 2;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--expected-version=") {
+            expected_version = Some(val.trim().to_string());
+            idx += 1;
+            continue;
+        }
+        if arg == "--result-file" {
+            let val = args
+                .get(idx + 1)
+                .ok_or_else(|| "--result-file requires a path".to_string())?;
+            if val.trim().is_empty() {
+                return Err("--result-file path must not be empty".to_string());
+            }
+            result_file = Some(PathBuf::from(val));
+            idx += 2;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--result-file=") {
+            if val.trim().is_empty() {
+                return Err("--result-file path must not be empty".to_string());
+            }
+            result_file = Some(PathBuf::from(val));
+            idx += 1;
+            continue;
+        }
+        idx += 1;
+    }
+
+    let manifest_url =
+        manifest_url.ok_or_else(|| "--manifest-url is required for updater self-check".to_string())?;
+    if !is_loopback_selfcheck_url(&manifest_url) {
+        return Err("--manifest-url must be a loopback http(s) URL without credentials/fragment".to_string());
+    }
+    let pubkey = pubkey
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "--pubkey is required for updater self-check".to_string())?;
+    let expected_version = expected_version
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "--expected-version is required for updater self-check".to_string())?;
+
+    Ok(Some(UpdaterSelfCheckArgs {
+        manifest_url,
+        pubkey,
+        expected_version,
+        result_file,
+    }))
+}
+
+pub(crate) fn parse_selfcheck_args(args: &[String]) -> Result<Option<UpdaterSelfCheckArgs>, String> {
+    parse_selfcheck_args_with_sandbox(args, crate::qa_sandbox::is_qa_sandbox())
+}
+
+fn install_selfcheck_overrides(manifest_url: &str, pubkey: &str) -> Result<(), String> {
+    if !crate::qa_sandbox::is_qa_sandbox() {
+        return Err("updater self-check overrides require --qa-sandbox".to_string());
+    }
+    if !is_loopback_selfcheck_url(manifest_url) {
+        return Err("updater self-check manifest_url must be loopback".to_string());
+    }
+    if pubkey.trim().is_empty() {
+        return Err("updater self-check pubkey must not be empty".to_string());
+    }
+    let overrides = SelfCheckOverrides {
+        endpoints: serde_json::json!([manifest_url]),
+        pubkey: serde_json::Value::String(pubkey.to_string()),
+    };
+    let _ = SELFCHECK_OVERRIDES.set(overrides);
+    Ok(())
+}
+
+pub(crate) fn write_selfcheck_report(path: Option<&Path>, report: &UpdaterSelfCheckReport) {
+    let serialized = serde_json::to_string_pretty(report)
+        .unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":\"serialize failed: {e}\"}}"));
+    if let Some(target_path) = path {
+        if let Some(parent) = target_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(target_path, format!("{serialized}\n"));
+    }
+    println!("{serialized}");
+}
+
+/// Exercises the real production updater check + signature verification +
+/// `prepare_install` (`tauri_plugin_updater::Update` construction via ephemeral
+/// loopback HTTPS) inside `--qa-sandbox`, stopping strictly before platform
+/// installer execution so there are zero host side effects.
+pub(crate) async fn run_release_updater_selfcheck(
+    app: AppHandle,
+    cfg: UpdaterSelfCheckArgs,
+) -> UpdaterSelfCheckReport {
+    let running_version = app.package_info().version.to_string();
+    if !crate::qa_sandbox::is_qa_sandbox() {
+        return UpdaterSelfCheckReport::failed(
+            running_version,
+            "UPDATER_SELFCHECK_REQUIRES_QA_SANDBOX".to_string(),
+        );
+    }
+    if let Some(reason) = current_update_disabled_reason() {
+        return UpdaterSelfCheckReport::failed(
+            running_version,
+            format!("UPDATER_DISABLED: {reason}"),
+        );
+    }
+    if let Err(err) = install_selfcheck_overrides(&cfg.manifest_url, &cfg.pubkey) {
+        return UpdaterSelfCheckReport::failed(running_version, err);
+    }
+
+    coordinator::initialize_runtime(&app);
+    let check_snapshot = coordinator::check_for_update(app.clone()).await;
+    if check_snapshot.phase != UpdaterPhase::Ready {
+        return UpdaterSelfCheckReport::failed(
+            running_version,
+            format!(
+                "check_for_update did not reach Ready: phase={:?}, error_code={:?}, version={:?}",
+                check_snapshot.phase, check_snapshot.error_code, check_snapshot.version
+            ),
+        );
+    }
+    if check_snapshot.version.as_deref() != Some(cfg.expected_version.as_str()) {
+        return UpdaterSelfCheckReport::failed(
+            running_version,
+            format!(
+                "check_for_update version mismatch: expected {}, got {:?}",
+                cfg.expected_version, check_snapshot.version
+            ),
+        );
+    }
+
+    match coordinator::prepare_install(&app).await {
+        coordinator::InstallPrepOutcome::Started(mut prepared) => {
+            let version_ok = prepared.version == cfg.expected_version
+                && prepared.update.version == cfg.expected_version;
+            let sig_ok = !prepared.update.signature.trim().is_empty();
+            let bytes_len = prepared.bytes.len();
+            // Mark completed without calling `perform_platform_install` or
+            // `prepared.update.install(...)` so zero installer side effects occur.
+            prepared.mark_completed();
+            if !version_ok || !sig_ok || bytes_len == 0 {
+                return UpdaterSelfCheckReport::failed(
+                    running_version,
+                    format!(
+                        "prepare_install returned invalid Update object: version={}, plugin_version={}, sig_non_empty={}, bytes={}",
+                        prepared.version, prepared.update.version, sig_ok, bytes_len
+                    ),
+                );
+            }
+            UpdaterSelfCheckReport {
+                ok: true,
+                release_build: !cfg!(debug_assertions),
+                running_version,
+                target: get_update_target().to_string(),
+                prepared_version: Some(prepared.version),
+                prepared_bytes: bytes_len,
+                signature_verified: true,
+                plugin_update_constructed: true,
+                error: None,
+            }
+        }
+        coordinator::InstallPrepOutcome::Failed { snapshot, message } => {
+            UpdaterSelfCheckReport::failed(
+                running_version,
+                format!(
+                    "prepare_install failed: {message} (phase={:?}, error_code={:?})",
+                    snapshot.phase, snapshot.error_code
+                ),
+            )
+        }
+    }
+}
+
 fn updater_setting<'a>(app: &'a AppHandle, name: &str) -> Result<&'a serde_json::Value, String> {
-    app.config().plugins.0.get("updater").and_then(|config| config.get(name))
+    if crate::qa_sandbox::is_qa_sandbox() {
+        if let Some(overrides) = SELFCHECK_OVERRIDES.get() {
+            match name {
+                "endpoints" => return Ok(&overrides.endpoints),
+                "pubkey" => return Ok(&overrides.pubkey),
+                _ => {}
+            }
+        }
+    }
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|config| config.get(name))
         .ok_or_else(|| format!("Missing updater setting {name}"))
 }
 
@@ -887,6 +1184,42 @@ mod tests {
             update_disabled_reason_for(false, "linux", true, true),
             Some("UPDATER_MANUAL_INSTALL_REQUIRED")
         );
+    }
+
+    #[test]
+    fn selfcheck_args_require_qa_sandbox_and_loopback_manifest_url() {
+        let base_args: Vec<String> = vec![
+            "--agenteam-updater-selfcheck",
+            "--manifest-url",
+            "http://127.0.0.1:41234/latest.json",
+            "--pubkey",
+            "dW50cnVzdGVkIGNvbW1lbnQ6IHRlc3QK",
+            "--expected-version",
+            "99.99.99",
+            "--result-file",
+            "result.json",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+
+        // Without --qa-sandbox, self-check must fail closed.
+        assert!(parse_selfcheck_args_with_sandbox(&base_args, false).is_err());
+
+        // With --qa-sandbox, valid loopback args succeed.
+        let parsed = parse_selfcheck_args_with_sandbox(&base_args, true)
+            .expect("valid selfcheck args")
+            .expect("some args");
+        assert_eq!(parsed.manifest_url, "http://127.0.0.1:41234/latest.json");
+        assert_eq!(parsed.expected_version, "99.99.99");
+        assert_eq!(parsed.result_file, Some(PathBuf::from("result.json")));
+
+        // External host, userinfo, and fragment URLs must be rejected.
+        assert!(!is_loopback_selfcheck_url("https://download.agenteamhub.com/releases/latest.json"));
+        assert!(!is_loopback_selfcheck_url("http://user:pass@127.0.0.1:8080/latest.json"));
+        assert!(!is_loopback_selfcheck_url("http://127.0.0.1:8080/latest.json#frag"));
+        assert!(is_loopback_selfcheck_url("http://127.0.0.1:8080/latest.json"));
+        assert!(is_loopback_selfcheck_url("https://localhost:8443/latest.json"));
     }
 
 }

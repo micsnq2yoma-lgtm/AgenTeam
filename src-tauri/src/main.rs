@@ -13,6 +13,13 @@ fn main() {
         std::process::exit(2);
     }
 
+    // Headless Release updater preparation self-check (requires `--qa-sandbox`).
+    // Exercises the real `tauri_plugin_updater` Release `Update` construction path
+    // with zero GUI/sidecar/installer side effects.
+    if app_lib::is_updater_selfcheck_mode(&args) {
+        std::process::exit(app_lib::run_updater_selfcheck(&args));
+    }
+
     // CLI mode: the canonical HOME launcher supplies a private marker; known
     // app-binary subcommands/flags remain backwards-compatible.
     // This avoids starting the GUI, running cleanup_stale_sidecars (which kills

@@ -141,6 +141,49 @@ pub fn run_cli(args: &[String]) -> i32 {
     cli::run(args)
 }
 
+/// Check if CLI arguments request the headless Release updater preparation self-check.
+pub fn is_updater_selfcheck_mode(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "--agenteam-updater-selfcheck")
+}
+
+/// Run the headless Release updater preparation self-check inside `--qa-sandbox`.
+/// Exercises the real `tauri_plugin_updater` Release `Update` construction path
+/// without launching any GUI window, sidecar, or installer executable.
+pub fn run_updater_selfcheck(args: &[String]) -> i32 {
+    let cfg = match updater::parse_selfcheck_args(args) {
+        Ok(Some(cfg)) => cfg,
+        Ok(None) => return 2,
+        Err(err) => {
+            eprintln!("[updater-selfcheck] invalid arguments: {err}");
+            return 2;
+        }
+    };
+    let result_file = cfg.result_file.clone();
+    let app = match tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(tauri::generate_context!())
+    {
+        Ok(app) => app,
+        Err(err) => {
+            let report = updater::UpdaterSelfCheckReport::failed(
+                "unknown".to_string(),
+                format!("Failed to build Tauri updater self-check app: {err}"),
+            );
+            updater::write_selfcheck_report(result_file.as_deref(), &report);
+            return 1;
+        }
+    };
+    let handle = app.handle().clone();
+    let report =
+        tauri::async_runtime::block_on(updater::run_release_updater_selfcheck(handle, cfg));
+    updater::write_selfcheck_report(result_file.as_deref(), &report);
+    if report.ok {
+        0
+    } else {
+        1
+    }
+}
+
 /// What the main-window `on_navigation` guard should do with a navigation.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum NavDecision {
