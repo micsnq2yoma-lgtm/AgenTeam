@@ -81,10 +81,10 @@ same navigation surface.
 
 Events that describe session or turn execution carry:
 
-- `runtime`: execution runtime (`builtin`, `dsh`, `claude-code`, or `codex`;
+- `runtime`: execution runtime (`builtin`, `claude-code`, or `codex`;
   `unknown` on renderer fallback paths).
 - `runtime_source`: runtime owner source. `builtin` / `unknown` report `null`;
-  DSH reports `integrated`; external runtime turns report `system-cli` for user-installed CLIs or
+  External runtime turns report `system-cli` for user-installed CLIs or
   `managed-provider` for product-managed runtime-backed Providers such as
   `codex-sub`.
 
@@ -301,20 +301,17 @@ Provider attribution comes from the configuration used to execute the turn:
 
 - `provider_id` and `provider_name`: configured Provider identity and display
   name. Builtin subscription uses `anthropic-sub` / `Anthropic (订阅)`.
-  DSH uses the resolved Provider, never the Runtime display name.
 - `api_protocol` and `provider_api_protocol`: effective `anthropic` or `openai`
   protocol. Both fields use the same value.
 - `provider_api_family`: effective request family, `anthropic-messages`,
-  `openai-responses` or `openai-completions`. DSH reads the compiled profile,
-  including per-model routing, native protocol selection and OAuth leases.
+  `openai-responses` or `openai-completions`.
 - `provider_base_url`: effective HTTP(S) endpoint with URL credentials, query
   and fragment removed. Builtin subscription uses `https://api.anthropic.com`.
 
 CLI-owned credentials do not expose a configured API endpoint to the Host.
 Claude Code and Codex retain their Runtime display name as `provider_name`;
 Provider identity, API family/protocol and endpoint remain `null` when unknown.
-DSH without execution attribution reports an unknown Provider rather than a
-CLI label. Attribution and counters are captured before asynchronous transcript
+Attribution and counters are captured before asynchronous transcript
 persistence, so later configuration or turn changes cannot alter this record.
 
 `message_complete` is the Renderer observation of the terminal event, not a

@@ -91,7 +91,7 @@ Product Session 拥有产品 transcript、metadata、配置、事件 scope 和 S
 
 Builtin 与 external Runtime 的 session 操作统一经过 `src/server/session-engine/`。Route handler 只负责校验和响应映射，不直接 import Runtime 实现，也不自行分支 builtin/integrated/external。terminal 必须读取 adapter 的真实成功状态；idle 只表示没有活跃工作。
 
-Runtime 分为 Integrated（Claude Agent SDK；DSH 已下线）、Managed Provider Runtime（Managed Codex）和 External CLI。Agent 的 `runtimePreference` 表达未来执行意图，Channel 只拥有 transport 与实时渠道规则，Session 的 `runtimeBinding` 固化实际执行身份；legacy `runtime/runtimeSource` 只是投影。新 Session 按分发 policy 与 Provider constraint 解析；普通 Provider 的 Agent 未明确选择时采用通用设置默认，明确选择优先。发行版始终开放 Runtime 选择，已有 binding 不受默认值变化影响。DSH 子进程属于该 Session Sidecar，通过生成的协议 client 连接；Runtime 拥有原生会话、工具与工作树，Host 拥有产品状态、权限交互和投影。
+Runtime 分为 Integrated（Claude Agent SDK）、Managed Provider Runtime（Managed Codex）和 External CLI。Agent 的 `runtimePreference` 表达未来执行意图，Channel 只拥有 transport 与实时渠道规则，Session 的 `runtimeBinding` 固化实际执行身份；legacy `runtime/runtimeSource` 只是投影。新 Session 按分发 policy 与 Provider constraint 解析；普通 Provider 的 Agent 未明确选择时采用通用设置默认，明确选择优先。发行版始终开放 Runtime 选择，已有 binding 不受默认值变化影响。
 
 Rewind、Fork、Retry 由 SessionEngine adapter 编排 native history 与产品历史的联合操作；SessionStore 裁决产品提交，Renderer 投影结果。Retry 的回溯与重发接纳共用既有 mutation owner，不能拆成前端两次请求。操作边界与失败语义见 [Session 架构 §4.4](./tech_docs/session_architecture.md#44-rewindforkretry-与-reload-anchor)。
 
@@ -198,7 +198,7 @@ AgenTeam 包含自建 AgentNet 的客户端。Node Sidecar 负责本机业务适
 | System Prompt | Node；产品 append、Workspace 指令和逐轮 reminder 分层组装 | [Prompt](./tech_docs/system_prompt_architecture.md)、[Reminder](./tech_docs/system_reminder_protocol.md) |
 | SessionEngine | Node facade；builtin/integrated/external Runtime 的唯一 route-facing 入口 | [Multi-Agent Runtime](./tech_docs/multi_agent_runtime.md) |
 | Builtin Session | Node；Claude Agent SDK Query、queue、turn、transcript 与配置 owner 分层 | [Session](./tech_docs/session_architecture.md) |
-| Integrated DSH（已下线） | 无执行代码；只保留旧会话的 retired 识别与期望配置回落 | [DSH 下线记录](./tech_docs/myagents_dsh_integrated_runtime.md) |
+| Integrated DSH（已下线） | 旧会话仅只读保留，原有默认配置回落至 Claude Agent SDK | [DSH 下线记录](./tech_docs/myagents_dsh_integrated_runtime.md) |
 | External Runtime | Node；Claude Code/Codex adapter、进程与 normalized event | [Multi-Agent Runtime](./tech_docs/multi_agent_runtime.md) |
 | Provider / OpenAI Bridge | Node + Rust credential owner；Provider route materialization 与协议转换 | [第三方 Provider](./tech_docs/third_party_providers.md) |
 | 托管 CLIProxy | Rust 拥有组件/账号目录/进程与执行 lease；原版 CLIProxy 拥有 OAuth/refresh/协议转换，SDK 仍属 builtin | [CLIProxy](./tech_docs/managed_cliproxy.md) |

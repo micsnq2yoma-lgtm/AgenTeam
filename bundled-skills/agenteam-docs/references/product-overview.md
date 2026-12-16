@@ -38,7 +38,7 @@ AgenTeam 是开源、桌面端、本地优先的个人 AI 团队工作台。它�
 
 ### Chat
 
-适合与当前智能体围绕所属团队目录进行长对话、文件操作、工具调用和持续执行。支持多 Tab、历史恢复、一键「开启新轮次」归档、模型与权限选择、`@` 双栏级联选择智能体（以及 `@` 文件）、`/` Skills、内嵌终端和浏览器。默认集成运行环境可选 Claude Agent SDK 或 DeepSeek Harness；同时支持本机外部 CLI（Claude Code CLI / Codex CLI / Antigravity CLI）。
+适合与当前智能体围绕所属团队目录进行长对话、文件操作、工具调用和持续执行。支持多 Tab、历史恢复、一键「开启新轮次」归档、模型与权限选择、`@` 双栏级联选择智能体（以及 `@` 文件）、`/` Skills、内嵌终端和浏览器。内置运行环境为 Claude Agent SDK；同时支持本机外部 CLI（Claude Code CLI / Codex CLI / Antigravity CLI）。
 
 ### 任务中心
 
