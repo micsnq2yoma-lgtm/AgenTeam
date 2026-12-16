@@ -94,7 +94,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
         {item.blockerNote && (
           <div className="rounded-xl border border-[color-mix(in_srgb,var(--accent)_35%,var(--line))] bg-[var(--accent-warm-subtle)] p-3">
             <div className="mb-1 text-xs font-bold text-[var(--accent)]">
-              当前卡点 / 待确认说明
+              {item.source === 'auto-task' && item.status !== 'waiting_user' ? '任务状态与来源' : '当前卡点 / 待确认说明'}
             </div>
             <p className="leading-relaxed text-[var(--ink)]">{item.blockerNote}</p>
           </div>

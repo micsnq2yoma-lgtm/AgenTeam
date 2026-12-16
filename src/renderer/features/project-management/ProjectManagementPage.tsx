@@ -12,6 +12,7 @@ import {
   updateProjectManagementItem,
 } from '@/api/projectManagement';
 import { getUnmigratedLegacyCronTasks } from '@/api/cronTaskClient';
+import { listenWithCleanup } from '@/utils/tauriListen';
 import { taskCenterAvailable, taskList } from '@/api/taskCenter';
 import { isLeaderEmployee } from '@/components/global-sidebar/leaderEmployee';
 import type { Project } from '@/config/types';
@@ -163,6 +164,10 @@ export default function ProjectManagementPage({
   }, [isActive, loadItems]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    if (taskCenterAvailable()) {
+      void listenWithCleanup('task:status-changed', () => { void loadItems(); }, controller.signal);
+    }
     const unsubscribe = subscribeProjectManagementChanged(() => {
       void loadItems();
     });
@@ -171,6 +176,7 @@ export default function ProjectManagementPage({
     };
     window.addEventListener('focus', handleFocus);
     return () => {
+      controller.abort();
       unsubscribe();
       window.removeEventListener('focus', handleFocus);
     };

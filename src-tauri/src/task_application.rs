@@ -585,7 +585,10 @@ impl<'a> TaskApplication<'a> {
     ) -> Result<TaskStatusMutationResult, TaskApplicationError> {
         let control = crate::task_scheduler::acquire_task_control(&input.id).await;
         let current = self.ordinary_task(&input.id).await?;
-        if crate::task::is_terminal_execution_stop_request(current.status, input.status) {
+        if matches!(input.status, TaskStatus::Todo | TaskStatus::Running) {
+            current.continuity.require_ordinary_access(current.status).map_err(TaskApplicationError::invalid_state)?;
+        }
+        if !current.continuity.tracked() && crate::task::is_terminal_execution_stop_request(current.status, input.status) {
             crate::task_scheduler::get_task_scheduler()
                 .stop_with_control_held(&current.id, &control)
                 .await
@@ -731,6 +734,7 @@ impl<'a> TaskApplication<'a> {
         source: Option<crate::task::TransitionSource>,
     ) -> Result<TaskRunResult, TaskApplicationError> {
         let mut task = self.any_task(task_id).await?;
+        task.continuity.require_ordinary_access(task.status).map_err(TaskApplicationError::invalid_state)?;
         if task.status == TaskStatus::Running {
             return Ok(TaskRunResult {
                 task,
@@ -860,6 +864,7 @@ impl<'a> TaskApplication<'a> {
             .await
             .ok_or_else(|| TaskApplicationError::busy(task_id))?;
         let task = self.ordinary_task(task_id).await?;
+        task.continuity.require_ordinary_access(task.status).map_err(TaskApplicationError::invalid_state)?;
         if !matches!(
             task.status,
             TaskStatus::Blocked | TaskStatus::Stopped | TaskStatus::Done | TaskStatus::Archived
@@ -916,6 +921,7 @@ impl<'a> TaskApplication<'a> {
     ) -> Result<Task, TaskApplicationError> {
         let control = crate::task_scheduler::acquire_task_control(task_id).await;
         let mut task = self.any_task(task_id).await?;
+        task.continuity.require_ordinary_access(task.status).map_err(TaskApplicationError::invalid_state)?;
         if task.status == TaskStatus::Running {
             if let Err(error) = crate::task_scheduler::get_task_scheduler()
                 .start_with_control_held(task_id, &control)

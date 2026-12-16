@@ -214,3 +214,18 @@ agenteam task comment <taskId> --body-file result.md --json
 - App 在线限制和 Task Center 治理入口
 
 quiet 检查保持静默。activate 后由目标 Session 中的 AI 正常交付工作结果；Detector failure 只进入 Task health/backoff，不伪装成业务判断，也不再创建一个 AI Task 去监控 Detector。
+
+## 关联原讨论串与完成证据
+
+需要跨轮验收时，先创建 Task，再在首次 run 前逐项声明。每次 update 只传一个 --continuity JSON 对象。用 task get 核对 externalThreads、completionEvidence、missingEvidence 和 dormant。只使用受信渠道给出的原始标识，不能根据标题、参与人或关键词推断绑定。
+
+```bash
+agenteam task update <taskId> --continuity '{"op":"bind","platform":"github","containerId":"org/repo","threadId":"pr#123","role":"owner"}' --json
+agenteam task update <taskId> --continuity '{"op":"add","id":"live","label":"线上验收","kind":"verification","required":true}' --json
+agenteam task get <taskId> --json
+agenteam task update <taskId> --continuity '{"op":"satisfy","id":"live","proof":"https://example.org/runs/123"}' --json
+```
+
+kind 可用 deployment、verification、pr_merged、human_approval 或 custom。仅在核验后提交 proof。只有用户明确同意免验时才使用 waive 替代 satisfy，并在 proof 记录授权依据。缺必填证据时即使单次执行成功或 Detector quiet 也会 blocked，最后一项确认后自动结案。无契约任务按原规则运行。
+
+owner 可承办，observer 只读。关联任务正常完成后休眠，也可通过 {"op":"dormantOnComplete","enabled":true} 显式开启。外部唤醒仅供受信适配器在原话题真人重新鉴权后调用，CLI 不接收唤醒身份。本阶段未接入 IM。对已绑定或开启休眠的任务，task stop 或 task update <taskId> --continuity '{"op":"revoke"}' 永久撤销该任务的全部订阅并停止执行，不能恢复。操作前确认用户明确要求永久中止。

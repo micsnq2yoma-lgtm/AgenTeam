@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SourceContext {
-    sidecar_id: String,
+    pub(super) sidecar_id: String,
     queue_id: String,
     task_id: Option<String>,
     conversation: Option<ConversationRef>,

@@ -65,6 +65,19 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 }
 
 describe('aggregateProjectManagementItems', () => {
+  it('surfaces missing proof and distinguishes dormant threads', () => {
+    const binding = { platform: 'github', containerId: 'Org/R', threadId: 'pr#1', role: 'owner', status: 'active', boundAt: 1, updatedAt: 1 } as const;
+    const project = (task: Task) => aggregateProjectManagementItems({
+      projects: [], employees: [], sessions: [], sessionActivity: new Map(), tasks: [task],
+      manualItems: [], nowMs: NOW_MS,
+    })[0];
+    const pending = project(makeTask({ status: 'blocked', externalThreads: [binding], missingEvidence: ['live'],
+      completionEvidence: [{ id: 'live', label: '线上验收', kind: 'verification', status: 'pending', required: true }] }));
+    expect(pending.status).toBe('waiting_user');
+    expect(pending.blockerNote).toContain('缺 1 项完成证据：线上验收');
+    expect(pending.blockerNote).toContain('github Org/R pr#1');
+    expect(project(makeTask({ status: 'done', dormant: true })).blockerNote).toContain('休眠');
+  });
   it('resolves stable identity and normalized path while retaining deleted team snapshots', () => {
     const manualItems = [
       { teamAgentId: 'agent-atm' }, { workspacePath: '/work/atm/' }, { teamId: 'proj-atm' },
