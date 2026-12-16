@@ -37,6 +37,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.19] - 2026-12-15
+
+### Fixed
+
+- **正式版客户端「重启更新」100% 失败热修（P0）**：修复 Release 构建中 `tauri-plugin-updater` 拒绝明文 HTTP loopback 导致点击「重启更新」必现失败的问题，改用内存临时自签名 HTTPS loopback 构造 `Update` 对象，加固日志脱敏与超时/Drop 唤醒机制，并新增 `--release` 级别 CI 回归门禁（PR `#315`）。
+
+---
+
 ## [0.8.18] - 2026-12-15
 
 ### Added
