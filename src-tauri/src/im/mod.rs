@@ -24,6 +24,7 @@ pub mod health;
 pub mod heartbeat;
 pub(crate) mod inbound_coalesce;
 mod inbound_metadata;
+mod thread_task;
 mod model_commands;
 mod peer_names;
 mod platform_capabilities;

@@ -3541,6 +3541,22 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             return;
                         }
 
+                        // Run once behind the peer fence, after access and commands, before
+                        // buffering. A replay must never become a second wake event.
+                        if msg.source_metadata.thread_id.is_some() || msg.source_metadata.parent_id.is_some() {
+                            let workspace = {
+                                let router = task_router.lock().await;
+                                router.peer_session_workspace(&session_key)
+                                    .unwrap_or_else(|| router.default_workspace().clone())
+                            };
+                            if super::thread_task::dispatch(&mut msg, &workspace, &task_bot_id).await {
+                                // The original Task owns this turn. Do not also start a chat turn.
+                                task_adapter.ack_clear(&chat_id, &message_id).await;
+                                complete_immediate_without_reply(task_adapter.as_ref(), &msg).await;
+                                return;
+                            }
+                        }
+
                         // The per-peer fence stays held; process readiness must
                         // release the router for Session channel-context callbacks.
                         let (port, _is_new_sidecar) = match SessionRouter::ensure_sidecar(
