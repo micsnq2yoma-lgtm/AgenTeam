@@ -366,7 +366,9 @@ pub fn prune_stale(repo: &Path, lease: &Lease) -> Result<()> {
         return Err(Error::PathBusy);
     }
     registry.leases.remove(index);
-    registry.save()
+    registry.save()?;
+    git(&registry.root, &["worktree", "prune"])?;
+    Ok(())
 }
 
 /// Use a fresh branch and a single safe sibling name (not a caller-provided path).
@@ -585,6 +587,14 @@ pub(crate) mod tests {
             &root,
             &["worktree", "remove", path_str(&lease.worktree_path)?],
         )?;
+        let orphan = prepare(&root, "gone", "orphan", "missing", "HEAD")?;
+        fs::remove_dir_all(&orphan.worktree_path)?;
+        prune_stale(&root, &orphan)?;
+        assert!(!Registry::open(&root)?
+            .trees()?
+            .iter()
+            .any(|t| t.path == orphan.worktree_path));
+        git(&root, &["rev-parse", "--verify", "refs/heads/missing"])?;
         let mut forged = lease.clone();
         forged.lease_id = uuid::Uuid::new_v4().to_string();
         assert!(prune_stale(&root, &forged).is_err());

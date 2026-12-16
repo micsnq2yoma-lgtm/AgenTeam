@@ -38,6 +38,7 @@ vi.mock('../utils/admin-config', () => ({
     model: 'claude-sonnet',
   })),
   loadConfig: vi.fn(() => ({})),
+  resolveSessionBirthPermissionPolicy: vi.fn((path: string) => ({projectPermissionMode:path === '/workspace' ? 'plan' : undefined})),
 }));
 vi.mock('../utils/managed-codex-readiness', () => ({
   isManagedCodexProviderReady: vi.fn(() => true),
@@ -232,6 +233,26 @@ describe('Task turn orchestrator', () => {
     const prompt = runInjectedTurn.mock.calls[0][0].prompt;
     expect(prompt).not.toContain('Task collaboration:');
     expect(prompt).not.toContain('agenteam task comment');
+  });
+
+  it.each(['builtin','codex'] as const)('keeps project identity and executes %s in the leased tree', async runtime => {
+    const { engine, prepareScheduledTurn, runInjectedTurn } = fakeEngine({ runtime });
+    const { resolveTeamWorkspacePathsForSession } = await import('../utils/team-workspace-paths');
+    const cwd = () => resolveTeamWorkspacePathsForSession('/workspace', {sessionId:'session-1', verifyExists:false, projects:[], employee:null}).executionCwd;
+    let actual = '';
+    runInjectedTurn.mockImplementationOnce(async () => {
+      actual = cwd();
+      return {success:true,enqueued:true,text:'ok'};
+    });
+    await createTaskTurnOrchestrator().runScheduledTurn(engine,
+      payload({ initializeSession:true, runMode:'new_session', executionCwd:'/worktree' }), '/workspace');
+    expect(mocks.createSession).toHaveBeenCalledWith('/workspace', expect.objectContaining({runtime}));
+    expect(prepareScheduledTurn).toHaveBeenCalledWith(expect.objectContaining({workspacePath:'/workspace', operation:expect.objectContaining({permissionMode:'plan'})}));
+    const { snapshotForOwnedSession } = await import('../utils/session-snapshot');
+    expect(snapshotForOwnedSession).toHaveBeenCalledWith(expect.objectContaining({id:'agent-1'}),
+      expect.objectContaining({permissionPolicy: {projectPermissionMode:'plan'}}));
+    expect(actual).toBe('/worktree');
+    expect(cwd()).toBe('/workspace');
   });
 
   it('materializes one exact external Session before runtime-native preparation', async () => {

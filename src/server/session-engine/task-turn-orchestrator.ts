@@ -1,3 +1,4 @@
+import { bindTaskExecutionDirectory } from '../utils/task-execution-directory';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../../shared/config-types';
 import type { RuntimeBackedProviderIdentity } from '../../shared/providerExecution';
 import { isKnowledgeBaseId } from '../../shared/knowledge';
@@ -21,7 +22,7 @@ import {
   CRON_TASK_EXIT_TEXT,
   setCronTaskContext,
 } from '../tools/cron-tools';
-import { findProjectAgentByWorkspacePath, loadConfig } from '../utils/admin-config';
+import { findProjectAgentByWorkspacePath, loadConfig, resolveSessionBirthPermissionPolicy } from '../utils/admin-config';
 import { isManagedCodexProviderReady } from '../utils/managed-codex-readiness';
 import { managementApi } from '../utils/management-api-client';
 import {
@@ -40,6 +41,7 @@ import { withScheduledTurnDispatchLock } from './scheduled-turn-lock';
 import type { SessionEngine } from './types';
 
 export type TaskExecutePayload = {
+  executionCwd?: string;
   taskId: string;
   queueId: string;
   prompt: string;
@@ -158,6 +160,7 @@ async function initializeTaskSession(
     : (runtimeIdentity.runtimeSource ?? 'system-cli');
   const agentSnapshot: Partial<SessionMetadata> = agent
     ? snapshotForOwnedSession(agent, {
+        ...(payload.executionCwd ? { permissionPolicy: resolveSessionBirthPermissionPolicy(workspacePath) } : {}),
         runtimeOverride: runtime,
         ...(runtimeSource ? { runtimeSourceOverride: runtimeSource } : {}),
         managedCodexProviderReady: runtimeSource === 'managed-provider'
@@ -228,6 +231,7 @@ export function createTaskTurnOrchestrator() {
       const dispatchGuard = createTaskDispatchGuard(
         payload.taskId, payload.queueId, payload.sessionId, payload.managedKind === 'knowledge_curator',
       );
+      let unbind: (() => void) | undefined;
       const birthLease = payload.initializeSession
         ? beginTaskSessionBirth(
             payload.taskId,
@@ -279,6 +283,11 @@ export function createTaskTurnOrchestrator() {
             intervalMinutes: payload.intervalMinutes ?? 15,
             aiCanExit: payload.aiCanExit ?? false,
           };
+          unbind = payload.executionCwd === undefined ? undefined
+            : bindTaskExecutionDirectory(effectiveSessionId, payload.executionCwd, payload.initializeSession === true && payload.runMode === 'new_session');
+          const policy = payload.executionCwd ? resolveSessionBirthPermissionPolicy(workspacePath) : undefined;
+          const projectMode = policy?.projectPermissionMode
+            ?? (typeof policy?.defaultPermissionMode === 'string' ? policy.defaultPermissionMode : undefined);
           const prepared = await engine.prepareScheduledTurn({
             sessionId: effectiveSessionId,
             workspacePath,
@@ -288,7 +297,7 @@ export function createTaskTurnOrchestrator() {
               initializeSession: payload.initializeSession === true,
               model: payload.model,
               providerId: payload.providerId,
-              permissionMode: payload.permissionMode,
+              permissionMode: payload.permissionMode ?? (payload.executionCwd ? payload.runtimeConfig?.permissionMode ?? projectMode : undefined),
               runtimeConfig: payload.runtimeConfig,
               mcpEnabledServers: payload.mcpEnabledServers,
               requiredSystemSkill: requiredTaskSystemSkill(payload.managedKind),
@@ -418,6 +427,7 @@ export function createTaskTurnOrchestrator() {
           }
         });
       } finally {
+        unbind?.();
         birthLease?.settle();
       }
     },

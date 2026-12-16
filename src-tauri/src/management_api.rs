@@ -5070,6 +5070,8 @@ struct TaskWorktreeRequest {
     op: String,
     repo_root: std::path::PathBuf,
     lease_id: Option<String>,
+    #[serde(default)]
+    force: bool,
 }
 
 async fn manage_worktree(
@@ -5078,6 +5080,11 @@ async fn manage_worktree(
     use crate::task_worktree::{self, Error};
     use serde_json::json;
 
+    if (req.force && req.op != "release")
+        || (req.lease_id.is_some() && matches!(req.op.as_str(), "list" | "reconcile"))
+    {
+        return Err(Error::InvalidInput);
+    }
     let root = req.repo_root;
     if !root.is_absolute()
         || root
@@ -5132,7 +5139,7 @@ async fn manage_worktree(
         if prune {
             task_worktree::prune_stale(&root, &lease)
         } else {
-            task_worktree::release(&root, &lease, false)
+            task_worktree::release(&root, &lease, req.force)
         }
     })
     .await

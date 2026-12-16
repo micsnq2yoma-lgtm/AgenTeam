@@ -5825,8 +5825,12 @@ export function buildRequestBody(
         return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'Expected task worktree list|reconcile|release|prune-stale' });
       }
       const repoRoot = requireNonEmptyStringFlag(flags.repo, 'repo', 'task worktree');
+      if ((flags.leaseId !== undefined && op !== 'release' && op !== 'prune-stale')
+        || (flags.force !== undefined && (op !== 'release' || flags.force !== true))) {
+        return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'Only release accepts --force. Only release and prune-stale accept --lease-id.' });
+      }
       if (op === 'release' || op === 'prune-stale') {
-        return { op, repoRoot, leaseId: requireNonEmptyStringFlag(flags.leaseId, 'lease-id', 'task worktree') };
+        return { op, repoRoot, ...(flags.force === true ? { force: true } : {}), leaseId: requireNonEmptyStringFlag(flags.leaseId, 'lease-id', 'task worktree') };
       }
       return { op, repoRoot };
     }
@@ -5902,8 +5906,8 @@ export function buildRequestBody(
       const worktreeIsolation = flags.worktreeRepo !== undefined || flags.baseRef !== undefined || flags.branchPrefix !== undefined
         ? {
             repoRoot: requireNonEmptyStringFlag(flags.worktreeRepo, 'worktree-repo', 'task create-direct'),
-            baseRef: flags.baseRef,
-            branchPrefix: flags.branchPrefix,
+            baseRef: flags.baseRef === undefined ? undefined : requireNonEmptyStringFlag(flags.baseRef, 'base-ref', 'task create-direct'),
+            branchPrefix: flags.branchPrefix === undefined ? undefined : requireNonEmptyStringFlag(flags.branchPrefix, 'branch-prefix', 'task create-direct'),
           }
         : undefined;
       const taskMdContent = resolveTaskMdContent(flags);

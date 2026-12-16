@@ -3757,7 +3757,7 @@ Commands:
   run-now <taskId>                Bypass Detector and dispatch one AI execution
   rerun <taskId>                  Reset to 'todo' and dispatch
   check-now <taskId>              Run Detector now; activate AI only on a hit
-  worktree list|reconcile|release|prune-stale --repo <path> [--lease-id <uuid>]
+  worktree list|reconcile|release|prune-stale --repo <path> [--lease-id <uuid>] [--force]
   trigger validate --spec-file <json>
                                   Validate a Trigger without running it
   trigger test <taskId> [--checkpoint-file <json>] [--expect quiet|activate]
@@ -3932,11 +3932,11 @@ Related:
   }),
 
   'task/worktree': taskLeafHelp({
-    usage: 'agenteam task worktree list|reconcile|release|prune-stale --repo <absolute-root> [--lease-id <uuid>]',
+    usage: 'agenteam task worktree list|reconcile|release|prune-stale --repo <absolute-root> [--lease-id <uuid>] [--force]',
     when: 'Inspect or return opt-in coding Task checkouts from an internal CLI.',
     effect: 'list shows leases. reconcile reports stale leases and unleased checkouts.',
     options: '  --repo <path>  Trusted primary repository. release and prune-stale require --lease-id.',
-    mutation: 'release preserves branches and refuses dirty or active trees. prune-stale only forgets a missing directory.',
+    mutation: 'release preserves branches and refuses active trees. Only release --force discards uncommitted changes. prune-stale only forgets a missing directory.',
     output: 'Lease records, reconciliation report or operation result.',
     example: 'agenteam task worktree list --repo /code/repo --json',
     recovery: 'Inspect the lease and save local changes before retrying release.',

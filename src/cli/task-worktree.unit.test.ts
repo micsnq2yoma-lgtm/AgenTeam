@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildRequestBody, buildRoute, parseArgs, validateCliCommand, validateInternalCliInvocation } from './agenteam';
 import { handleHelp } from '../server/admin-api';
 
@@ -22,4 +22,28 @@ describe('optional Task worktrees', () => {
     expect(buildRequestBody('task','worktree',[op],parsed.flags)).toEqual({op,repoRoot:'/repo', ...(destructive ? {leaseId:'abc'} : {})});
     expect(JSON.stringify(handleHelp({path:['task','worktree',op]}))).toContain('agenteam task worktree');
   });
+});
+
+it('only forwards an explicit release force switch', () => {
+  const { positional, flags } = parseArgs(['task','worktree','release','--repo','/repo','--lease-id','uuid','--force']);
+  expect(validateInternalCliInvocation(positional, flags)).toBeUndefined();
+  expect(buildRequestBody('task', 'worktree', ['release'], flags)).toMatchObject({ force: true });
+  expect(JSON.stringify(handleHelp({ path: ['task','worktree'] }))).toContain('--force');
+});
+it('rejects incomplete refs, irrelevant IDs and ambiguous force values', () => {
+  const exit = vi.spyOn(process,'exit').mockImplementation(() => { throw Error('exit'); });
+  const stderr = vi.spyOn(console,'error').mockImplementation(() => undefined);
+  try {
+    for (const op of ['list','reconcile','release','prune-stale']) {
+      expect(() => buildRequestBody('task','worktree',[op],{repo:'/r',leaseId:'id',force:'false'})).toThrow();
+    }
+    for (const op of ['list','reconcile']) {
+      expect(() => buildRequestBody('task','worktree',[op],{repo:'/r',leaseId:'id'})).toThrow();
+    }
+    for (const key of ['baseRef','branchPrefix']) {
+      for (const value of [true,' ']) {
+        expect(() => buildRequestBody('task','create-direct',[],{name:'test',taskMdContent:'test',worktreeRepo:'/r',[key]:value})).toThrow();
+      }
+    }
+  } finally { exit.mockRestore(); stderr.mockRestore(); }
 });

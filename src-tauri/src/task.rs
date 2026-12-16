@@ -1658,6 +1658,10 @@ pub struct TaskStore {
 }
 
 impl TaskStore {
+    pub(crate) fn release_terminal_worktree(&self, task: &Task) {
+        crate::task_execution::release_terminal_worktree(task, &self.inner);
+    }
+
     /// Create a new store. Scans disk, runs crash-recovery migration on any
     /// running/verifying rows (PRD §9.1.1), and returns a handle with the live
     /// (post-recovery) map.
@@ -4189,7 +4193,7 @@ impl TaskStore {
             None
         };
 
-        crate::task_execution::release_terminal_worktree(&updated);
+        self.release_terminal_worktree(&updated);
         // Legacy progress.md is intentionally not touched here. New ordinary
         // Tasks use task.md as their single semantic contract; TaskStore's
         // status_history remains the authoritative machine audit trail.
@@ -4572,7 +4576,7 @@ impl TaskStore {
         *inner = next;
         drop(inner);
         drop(session_lifecycle);
-        crate::task_execution::release_terminal_worktree(&updated);
+        self.release_terminal_worktree(&updated);
 
         emit_task_event(
             "task:execution-complete",
@@ -4817,7 +4821,7 @@ impl TaskStore {
         }
         *inner = next;
         drop(inner);
-        crate::task_execution::release_terminal_worktree(&updated);
+        self.release_terminal_worktree(&updated);
         self.reconcile_task_comment_notification_index(&updated);
         if let Err(error) = self.remove_trigger_state(id).await {
             ulog_warn!(
@@ -6135,7 +6139,7 @@ mod tests {
             crate::task_execution::execution_workspace(&old)
                 .await
                 .unwrap(),
-            old.workspace_path
+            (old.workspace_path.as_str(), None)
         );
 
         let mut input = sample_direct_input(dir.path());
@@ -6149,13 +6153,46 @@ mod tests {
             serde_json::to_value(&task).unwrap()["worktreeIsolation"],
             config
         );
-        let cwd = crate::task_execution::execution_workspace(&task)
+        let (identity, cwd) = crate::task_execution::execution_workspace(&task)
             .await
             .unwrap();
+        let cwd = cwd.unwrap();
+        assert!(task.runtime.is_none());
+        let runtime = crate::sidecar::runtime_identity::resolve_agent_runtime_identity_from_values(
+            &serde_json::json!({"agents":[{"id":"configured","runtime":"codex","workspacePath":task.workspace_path}]}),
+            &serde_json::json!([{"id":"project","path":task.workspace_path,"agentId":"configured"}]),
+            Path::new(identity),
+        ).unwrap();
+        assert_eq!(runtime.runtime_for_env(), Some("codex"));
         assert_ne!(cwd, task.workspace_path);
         assert!(Path::new(&cwd).join(".git").is_file());
         crate::task_execution::finish_terminal_checkout(task.clone()).await;
         assert!(Path::new(&cwd).exists());
+        let scheduler = crate::task_scheduler::get_task_scheduler();
+        let queue = scheduler.claim_execution_for_test(&task.id).await.unwrap();
+        crate::task_execution::finish_terminal_checkout(Task {
+            status: TaskStatus::Done,
+            ..task.clone()
+        })
+        .await;
+        assert!(Path::new(&cwd).exists());
+        scheduler.release_execution_for_test(&task.id, &queue).await;
+        store
+            .update_status(TaskUpdateStatusInput {
+                id: task.id.clone(),
+                status: TaskStatus::Stopped,
+                message: None,
+                actor: TransitionActor::User,
+                source: Some(TransitionSource::Ui),
+            })
+            .await
+            .unwrap();
+        wait_for_cleanup(&cwd).await;
+        let cwd = crate::task_execution::execution_workspace(&task)
+            .await
+            .unwrap()
+            .1
+            .unwrap();
         let unsaved = Path::new(&cwd).join("unsaved");
         std::fs::write(&unsaved, "save me").unwrap();
         store.delete(&task.id).await.unwrap();
@@ -6163,8 +6200,31 @@ mod tests {
         crate::task_execution::finish_terminal_checkout(deleted.clone()).await;
         assert_eq!(std::fs::read_to_string(&unsaved).unwrap(), "save me");
         std::fs::remove_file(&unsaved).unwrap();
-        crate::task_execution::finish_terminal_checkout(deleted).await;
-        assert!(!Path::new(&cwd).exists());
+        assert_eq!(deleted.status, TaskStatus::Deleted);
+        let mut next = sample_direct_input(dir.path());
+        next.name = "delete isolated".into();
+        next.worktree_isolation = task.worktree_isolation;
+        let clean = store.create_direct(next).await.unwrap();
+        let path = crate::task_execution::execution_workspace(&clean)
+            .await
+            .unwrap()
+            .1
+            .unwrap();
+        store
+            .delete_with_origin(&clean.id, TransitionActor::User, Some(TransitionSource::Ui))
+            .await
+            .unwrap();
+        wait_for_cleanup(&path).await;
+    }
+
+    async fn wait_for_cleanup(path: &str) {
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while Path::new(path).exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
     }
 
     fn sample_direct_input(ws: &Path) -> TaskCreateDirectInput {

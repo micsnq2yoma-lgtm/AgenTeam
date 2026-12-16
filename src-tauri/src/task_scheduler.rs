@@ -2075,7 +2075,7 @@ async fn release_execution(executions: &ActiveExecutions, task_id: &str, queue_i
             drop(active);
             if let Some(store) = crate::task::get_task_store() {
                 if let Some(task) = store.get(task_id).await {
-                    crate::task_execution::release_terminal_worktree(&task);
+                    store.release_terminal_worktree(&task);
                 }
             }
             if !was_canceled {
@@ -2194,7 +2194,7 @@ impl ExecutionClaimGuard {
         if !keep_for_stop_confirmation {
             if let Some(store) = crate::task::get_task_store() {
                 if let Some(task) = store.get(&self.task_id).await {
-                    crate::task_execution::release_terminal_worktree(&task);
+                    store.release_terminal_worktree(&task);
                 }
             }
         }
