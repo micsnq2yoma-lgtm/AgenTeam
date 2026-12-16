@@ -10592,6 +10592,16 @@ export async function handleCapabilityInstall(payload: { id?: string }): Promise
   if (!catalogDir) return { success: false, error: 'Capability catalog is not bundled with this build' };
 
   const state = service.readCapabilityInstallState();
+  // Never enable a same-id server that bypasses the approved Git pin.
+  if (entry.id === 'freefall' && state.mcpServers.has(entry.id)) {
+    const expected = entry.install.find(step => step.kind === 'mcp');
+    const matches = (loadConfig().mcpServers ?? []).filter(server => server.id === entry.id);
+    const [server] = matches;
+    if (!expected || matches.length !== 1 || server.type !== 'stdio' || server.command !== expected.command
+      || JSON.stringify(server.args) !== JSON.stringify(expected.args)) {
+      return { success: false, error: 'Freefall MCP source conflict. Review the existing server before installing.' };
+    }
+  }
   const steps: Array<{ kind: string; name: string; result: 'installed' | 'already-installed' }> = [];
   for (const step of entry.install) {
     if (step.kind === 'skill') {

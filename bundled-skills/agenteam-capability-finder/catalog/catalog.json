@@ -26,6 +26,27 @@
       ],
       "handoff": "autoclip",
       "notes": "AutoClip 在本机处理视频。模型密钥可在 AutoClip 桌面版设置或环境变量 AUTOCLIP_API_KEY 中配置；没有密钥时可用它的零 API Key 模式。"
+    },
+    {
+      "id": "freefall",
+      "title": "Freefall",
+      "summary": "经授权用语音和屏幕辅助操作桌面，支持截屏观察和模拟操作，真实点击需另行确认",
+      "intents": ["用 Freefall", "语音控制电脑", "屏幕操作演练", "语音和屏幕助手"],
+      "notFor": ["只做语音转写", "普通网页检索", "无人值守执行敏感操作"],
+      "askFirst": true,
+      "risk": "normal",
+      "license": "MIT",
+      "source": {"repository": "https://github.com/walidboulanouar/freefall", "version": "0.2.0", "commit": "e92774592e0f7502c630040acdf3fe2df6da1872"},
+      "requires": [
+        { "command": "uv", "hint": "安装 uv 并允许其准备托管 Python 3.12（https://docs.astral.sh/uv/）" },
+        { "command": "git", "hint": "安装 Git 并确认可访问 GitHub（https://git-scm.com/）" }
+      ],
+      "install": [
+        { "kind": "skill", "name": "freefall", "payload": "payloads/freefall" },
+        { "kind": "mcp", "id": "freefall", "name": "Freefall", "command": "uv", "args": ["tool", "run", "--isolated", "--no-config", "--managed-python", "--python", "3.12", "--from", "git+https://github.com/walidboulanouar/freefall@e92774592e0f7502c630040acdf3fe2df6da1872", "freefall", "mcp"] }
+      ],
+      "handoff": "freefall",
+      "notes": "主支持 macOS 14+ Apple Silicon，Windows / Linux 为预览。首次启动从固定 Git 提交准备运行环境。未连接 Freefall 服务时只能抓屏和模拟操作，连接后可能真实控制桌面。屏幕或语音可能发往模型服务并产生费用。请自行通过环境变量或插件中心配置密钥，勿在聊天中发送。"
     }
   ]
 }

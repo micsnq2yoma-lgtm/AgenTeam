@@ -180,6 +180,22 @@ function parseEntry(value: unknown, index: number): CapabilityEntry {
     fail(`${label}.handoff must name a skill installed by this entry`);
   }
 
+  // The unrelated index package shares this executable name. Bind metadata and
+  // the entire launch vector together, including the final stdio subcommand.
+  if (value.id === 'freefall' || install.some(step => (step.kind === 'skill' ? step.name : step.id) === 'freefall')) {
+    const [skill, mcp] = install;
+    const args = ['tool', 'run', '--isolated', '--no-config', '--managed-python', '--python', '3.12',
+      '--from', `git+${repository}@${commit}`, 'freefall', 'mcp'];
+    if (value.id !== 'freefall' || !value.askFirst || value.source.version !== '0.2.0'
+      || repository !== 'https://github.com/walidboulanouar/freefall'
+      || commit !== 'e92774592e0f7502c630040acdf3fe2df6da1872'
+      || install.length !== 2 || skill.kind !== 'skill' || skill.name !== 'freefall' || skill.payload !== 'payloads/freefall'
+      || mcp.kind !== 'mcp' || mcp.id !== 'freefall' || mcp.command !== 'uv'
+      || mcp.args.length !== args.length || args.some((arg, i) => mcp.args[i] !== arg)) {
+      fail(`${label}: expected the pinned Freefall Git source and stdio command`);
+    }
+  }
+
   return {
     id: id(value.id, `${label}.id`),
     title: text(value.title, `${label}.title`, 60),
