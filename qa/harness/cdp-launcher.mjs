@@ -6,7 +6,9 @@
  * attaching via Playwright `chromium.connectOverCDP` WITHOUT `bringToFront()`.
  */
 
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import {
   existsSync,
   lstatSync,
@@ -161,6 +163,14 @@ async function waitForCdpEndpoint(cdpUrl, timeoutMs, pollIntervalMs = 250) {
   );
 }
 
+async function ensureWindowsQaWindow(pid, timeoutMs) {
+  await promisify(execFile)('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-File',
+    fileURLToPath(new URL('./ensure-qa-window.ps1', import.meta.url)),
+    '-CandidatePid', String(pid),
+  ], { windowsHide: true, timeout: timeoutMs }); // Hide only the helper console.
+}
+
 /**
  * Launch candidate AgenTeam binary in focusless QA sandbox mode and attach via
  * Playwright `chromium.connectOverCDP` (never calls `bringToFront()`).
@@ -176,6 +186,7 @@ export async function launchQaCandidate(options) {
     env: extraEnv = {},
     homeDir,
     spawnImpl = spawn,
+    ensureWindowImpl = ensureWindowsQaWindow,
     connectOverCdpImpl,
     waitForCdpImpl = waitForCdpEndpoint,
   } = options;
@@ -228,7 +239,8 @@ export async function launchQaCandidate(options) {
 
   const child = spawnImpl(binaryPath, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
+    // Leave windowsHide unset: SW_HIDE would override the first ShowWindow
+    // on Windows. --qa-no-focus lets Rust use SW_SHOWNOACTIVATE instead.
     env: childEnv,
   });
 
@@ -299,6 +311,10 @@ export async function launchQaCandidate(options) {
 
   try {
     await waitForCdpImpl(cdpUrl, timeoutMs);
+    // Some Windows hosts still leave the QA WebView hidden after its first show.
+    if (process.platform === 'win32' && child.pid && child.exitCode === null) {
+      await ensureWindowImpl(child.pid, timeoutMs);
+    }
 
     if (typeof connectOverCdpImpl === 'function') {
       browser = await connectOverCdpImpl(cdpUrl);

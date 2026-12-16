@@ -51,6 +51,8 @@ test('cdp-launcher satisfies data-root.ts QA sandbox env contract and scrubs con
   });
 
   const fakeChild = new EventEmitter();
+  fakeChild.pid = 4242;
+  const checkedPids = [];
   fakeChild.exitCode = null;
   fakeChild.signalCode = null;
   fakeChild.kill = (signal) => {
@@ -64,6 +66,8 @@ test('cdp-launcher satisfies data-root.ts QA sandbox env contract and scrubs con
   let spawnedEnv = null;
   let spawnedArgs = null;
   const spawnImpl = (command, args, options) => {
+    assert.ok(args.includes('--qa-no-focus'));
+    assert.equal(options.windowsHide ?? false, false, 'DEF-008: preserve native no-activate window show');
     spawnedEnv = options.env;
     spawnedArgs = args;
     return fakeChild;
@@ -80,6 +84,7 @@ test('cdp-launcher satisfies data-root.ts QA sandbox env contract and scrubs con
     mockHubUrl: 'http://127.0.0.1:41111',
     homeDir: fakeHome,
     spawnImpl,
+    ensureWindowImpl: async (pid) => { checkedPids.push(pid); },
     waitForCdpImpl: async () => ({ Browser: 'WebView2-Mock' }),
     connectOverCdpImpl: async () => fakeBrowser,
     env: {
@@ -88,6 +93,7 @@ test('cdp-launcher satisfies data-root.ts QA sandbox env contract and scrubs con
     },
   });
 
+  assert.deepEqual(checkedPids, process.platform === 'win32' ? [fakeChild.pid] : []);
   assert.ok(spawnedArgs.includes('--qa-sandbox'));
   assert.equal(spawnedEnv.AGENTEAM_QA_SANDBOX, '1');
   assert.equal(spawnedEnv.AGENTEAM_DATA_DIR, session.sandboxDir);
