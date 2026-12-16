@@ -5,15 +5,30 @@ use tauri::AppHandle;
 
 pub(crate) struct UpdateActions;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckMode {
+    Auto,
+    Manual,
+}
+
+impl From<Option<bool>> for CheckMode {
+    fn from(auto: Option<bool>) -> Self {
+        // Parameterless IPC calls from older renderers retain manual behavior.
+        match auto {
+            Some(true) => Self::Auto,
+            Some(false) | None => Self::Manual,
+        }
+    }
+}
+
 #[tauri::command(rename = "updater_check_for_update")]
 pub(crate) async fn check_for_update_with_mode(
     app: AppHandle,
     auto: Option<bool>,
 ) -> UpdaterSnapshot {
-    if auto.unwrap_or(false) {
-        updater::updater_check_for_update(app).await
-    } else {
-        UpdateActions::check_manually(app).await
+    match CheckMode::from(auto) {
+        CheckMode::Auto => updater::updater_check_for_update(app).await,
+        CheckMode::Manual => UpdateActions::check_manually(app).await,
     }
 }
 

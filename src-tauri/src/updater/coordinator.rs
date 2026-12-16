@@ -27,6 +27,7 @@ use crate::hub_account::{self, UpdaterHubSession};
 use crate::proxy_config;
 use crate::ulog_info;
 use crate::ulog_warn;
+use crate::updater_commands::CheckMode;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use futures_util::StreamExt;
 use reqwest::header::{HeaderName, HeaderValue, CONTENT_LENGTH, LOCATION};
@@ -670,12 +671,6 @@ enum PendingAvailableCandidate {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CheckMode {
-    Auto,
-    Manual,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SkipDecision {
     SuppressAsSkipped,
     Proceed,
@@ -1116,6 +1111,19 @@ fn clear_skipped_version_pref_locked(state: &mut RuntimeState, channel: UpdaterC
         persist_update_preferences_locked(state);
     }
     pref_changed || core_changed
+}
+
+fn resolve_candidate_skip_locked(
+    state: &mut RuntimeState,
+    channel: UpdaterChannel,
+    candidate: &str,
+    mode: CheckMode,
+) -> SkipDecision {
+    let decision = evaluate_skip_decision(candidate, state.core.skipped_version_for(channel), mode);
+    if decision == SkipDecision::ClearSkippedAndProceed {
+        clear_skipped_version_pref_locked(state, channel);
+    }
+    decision
 }
 
 fn load_and_prune_update_preferences_locked(state: &mut RuntimeState, running: &str) {
@@ -3270,14 +3278,12 @@ async fn run_stable_check(
         if !state.core.is_current(ticket) {
             return state.core.snapshot();
         }
-        let decision = evaluate_skip_decision(
+        let decision = resolve_candidate_skip_locked(
+            &mut state,
+            UpdaterChannel::Stable,
             &manifest.version,
-            state.core.skipped_version_for(UpdaterChannel::Stable),
             mode,
         );
-        if decision == SkipDecision::ClearSkippedAndProceed {
-            clear_skipped_version_pref_locked(&mut state, UpdaterChannel::Stable);
-        }
         (state.updates_root.clone(), decision)
     };
     if skip_decision == SkipDecision::SuppressAsSkipped {
@@ -3750,14 +3756,12 @@ async fn run_beta_check(
         if !state.core.is_current(ticket) || state.beta_binding.as_ref() != Some(&binding) {
             return state.core.snapshot();
         }
-        let decision = evaluate_skip_decision(
+        let decision = resolve_candidate_skip_locked(
+            &mut state,
+            UpdaterChannel::Beta,
             &manifest.version,
-            state.core.skipped_version_for(UpdaterChannel::Beta),
             mode,
         );
-        if decision == SkipDecision::ClearSkippedAndProceed {
-            clear_skipped_version_pref_locked(&mut state, UpdaterChannel::Beta);
-        }
         (state.updates_root.clone(), decision)
     };
     if skip_decision == SkipDecision::SuppressAsSkipped {
@@ -7190,6 +7194,42 @@ mod tests {
         load_and_prune_update_preferences_locked(&mut restarted, "0.8.19");
         assert!(!restarted.core.snapshot().auto_check_enabled);
         assert!(should_skip_auto_check_locked(&restarted, CheckMode::Auto));
+    }
+
+    #[test]
+    fn ipc_auto_preserves_same_version_skip_until_manual_check() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(temp.path().to_path_buf());
+        state.core = CoordinatorCore::new("0.8.19");
+        let version = "0.8.20";
+        assert!(skip_version_locked_for_target(&mut state, version, "windows-x86_64").1);
+
+        // Simulate the same uncached manifest on both checks without network or a webview.
+        for (auto, phase, skipped) in [
+            (Some(true), UpdaterPhase::Idle, Some(version)),
+            (Some(false), UpdaterPhase::Available, None),
+        ] {
+            let ticket = state.core.begin_check();
+            let decision = resolve_candidate_skip_locked(
+                &mut state,
+                UpdaterChannel::Stable,
+                version,
+                CheckMode::from(auto),
+            );
+            if decision == SkipDecision::SuppressAsSkipped {
+                assert!(state.core.apply_no_update(&ticket, Some(version.into())));
+            } else {
+                assert!(state.core.apply_available(&ticket, version, None, None, None));
+            }
+            let snapshot = state.core.snapshot();
+            assert_eq!(snapshot.phase, phase);
+            assert_eq!(snapshot.skipped_version.as_deref(), skipped);
+            let prefs = cache::read_update_preferences(temp.path()).unwrap().unwrap();
+            assert_eq!(prefs.skipped_stable_version.as_deref(), skipped);
+        }
+        assert_eq!(state.core.snapshot().version.as_deref(), Some(version));
+        assert_eq!(CheckMode::from(None), CheckMode::Manual);
     }
 
     #[test]

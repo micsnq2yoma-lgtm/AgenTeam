@@ -981,14 +981,14 @@ impl StagedDownload {
             if existing_meta_ok && existing_pkg_ok {
                 let _ = fs::remove_dir_all(&self.temp_dir);
                 self.committed = true;
-                if let Some(notes) = self.staged_notes.as_deref() {
-                    let _ = write_release_notes_atomic(
-                        &self.updates_root,
-                        &scope,
-                        &target,
-                        &self.meta.release_id,
-                        Some(notes),
-                    );
+                if let Err(error) = write_release_notes_atomic(
+                    &self.updates_root,
+                    &scope,
+                    &target,
+                    &self.meta.release_id,
+                    self.staged_notes.as_deref(),
+                ) {
+                    ulog_warn!("[updater/cache] failed to sync reused package notes: {error}");
                 }
                 write_active_atomic(&self.updates_root, &scope, &target, &self.meta)?;
                 return Ok(self.meta.clone());
@@ -1517,6 +1517,27 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
             .collect();
         assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn identical_package_reuse_replaces_then_removes_stale_notes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let payload = b"same signed payload";
+        let mut meta = stable_meta();
+        meta.size_bytes = payload.len() as u64;
+        meta.sha256 = crate::updater::pop::body_sha256_hex(payload);
+        meta.release_id = stable_release_id(&meta.sha256).unwrap();
+        let path = notes_path(root, &meta.scope, &meta.target, &meta.release_id).unwrap();
+        for notes in [Some("first"), Some("revised"), None] {
+            let mut stage =
+                StagedDownload::begin(root, &meta.scope, &meta.target, meta.clone()).unwrap();
+            stage.set_notes(notes);
+            stage.write_chunk(payload).unwrap();
+            assert_eq!(stage.finish_with_verifier(&verify_ok).unwrap(), meta);
+            assert_eq!(path.exists(), notes.is_some());
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), notes);
+        }
     }
 
     #[test]

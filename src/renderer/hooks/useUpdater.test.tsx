@@ -589,7 +589,7 @@ it('detects the new host, subscribes to state-changed, and performs one atomic c
     await act(async () => {
       expect(await result.current.checkForUpdate()).toBe('downloading');
     });
-    expect(mocks.invoke).toHaveBeenCalledWith('updater_check_for_update');
+    expect(mocks.invoke).toHaveBeenCalledWith('updater_check_for_update', { auto: false });
     expect(mocks.invoke).not.toHaveBeenCalledWith('check_available_update_version');
     expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
     expect(result.current.updateDownloading).toBe(true);
@@ -811,7 +811,7 @@ it('installs ready packages through updater_install_ready and maps failures with
     expect(outcome).toBe('revoked');
     expect(mocks.invoke).toHaveBeenCalledWith('updater_install_ready');
     expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
-    expect(mocks.invoke).not.toHaveBeenCalledWith('updater_check_for_update');
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'updater_check_for_update')).toBe(false);
     expect(mocks.invoke).not.toHaveBeenCalledWith('install_pending_update');
     expect(result.current.updateErrorCode).toBe('REVOKED');
     expect(result.current.updateReady).toBe(false);
@@ -894,7 +894,7 @@ it('maps version mismatch and integrity failures to short retry copy with no aut
     const afterInstall = mocks.invoke.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000); });
     expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
-    expect(mocks.invoke).not.toHaveBeenCalledWith('updater_check_for_update');
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'updater_check_for_update')).toBe(false);
     expect(mocks.invoke.mock.calls.length).toBe(afterInstall);
   } finally { unmount(); error.mockRestore(); vi.useRealTimers(); mocks.invoke.mockReset(); }
 });
@@ -1152,7 +1152,35 @@ it('skips periodic background check when autoCheckEnabled is false', async () =>
     await act(async () => {
       await vi.advanceTimersByTimeAsync(65 * 60 * 1000);
     });
-    expect(mocks.invoke).not.toHaveBeenCalledWith('updater_check_for_update');
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'updater_check_for_update')).toBe(false);
+  } finally {
+    unmount();
+    vi.useRealTimers();
+    mocks.invoke.mockReset();
+  }
+});
+
+it('marks the 30-minute poll as automatic and the settings action as manual after a skip', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const skipped = makeSnapshot({ sequence: 1, phase: 'idle', skippedVersion: '0.8.20' });
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state' || command === 'updater_check_for_update') return skipped;
+    return null;
+  });
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    const checks = () => mocks.invoke.mock.calls.filter(([cmd]) => cmd === 'updater_check_for_update');
+    await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60 * 1000 - 1); });
+    expect(checks()).toHaveLength(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(checks()).toEqual([['updater_check_for_update', { auto: true }]]);
+    await act(async () => { await result.current.checkForUpdate(); });
+    expect(checks()).toEqual([
+      ['updater_check_for_update', { auto: true }],
+      ['updater_check_for_update', { auto: false }],
+    ]);
   } finally {
     unmount();
     vi.useRealTimers();
