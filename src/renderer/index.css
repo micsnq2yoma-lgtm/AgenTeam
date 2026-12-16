@@ -1959,6 +1959,22 @@ pre code {
   margin: 0;
 }
 
+/* Plan 1: Failed user bubble one-click delete pill (shared across Team Chat & Agent Meeting). */
+.failed-message-delete-pill {
+  color: var(--error);
+  background-color: var(--error-bg);
+  border: 1px solid color-mix(in srgb, var(--error) 32%, transparent);
+}
+
+.failed-message-delete-pill:hover {
+  background-color: color-mix(in srgb, var(--error) 16%, var(--error-bg));
+  border-color: color-mix(in srgb, var(--error) 55%, transparent);
+}
+
+.failed-message-delete-pill:active {
+  transform: scale(0.97);
+}
+
 .user-message-content p + p {
   margin-top: var(--space-3);
 }

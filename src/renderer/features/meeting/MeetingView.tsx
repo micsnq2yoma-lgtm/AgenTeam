@@ -350,6 +350,18 @@ export function MeetingView({
     [onClearRuntimeError, onSendRequest],
   );
 
+  const handleDeleteFailedMessage = useCallback((messageId: string) => {
+    setOptimisticMessages((prev) => {
+      const next = prev.filter(
+        (item) => !(item.optimisticStatus === 'failed' && (item.id === messageId || item.clientRequestId === messageId)),
+      );
+      if (next.length !== prev.length && !next.some((item) => item.optimisticStatus === 'failed')) {
+        setErrorMessage(null);
+      }
+      return next;
+    });
+  }, []);
+
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-[var(--paper-elevated)]" data-testid="meeting-view">
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--line)] bg-[var(--paper-elevated)] px-5">
@@ -413,6 +425,7 @@ export function MeetingView({
             bottomPaddingPx={resolveMeetingMessageBottomPaddingPx(composerHeight)}
             onOpenSession={onOpenSession}
             onQuoteMessage={handleQuoteMessage}
+            onDeleteFailedMessage={handleDeleteFailedMessage}
             onMentionSpeaker={handleMentionSpeaker}
           />
 

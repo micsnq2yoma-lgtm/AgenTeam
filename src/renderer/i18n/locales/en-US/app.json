@@ -329,7 +329,9 @@
       "exportMarkdown": "Export markdown",
       "retry": "Retry",
       "fork": "Fork",
-      "rewind": "Rewind"
+      "rewind": "Rewind",
+      "delete": "Delete",
+      "deleteFailed": "Delete failed message"
     },
     "quote": {
       "self": "You",

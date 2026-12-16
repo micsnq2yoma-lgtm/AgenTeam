@@ -1294,4 +1294,52 @@ describe('MeetingView', () => {
     });
     expect(onSendRequest.mock.calls[0]![0].text).toContain('@研发负责人 请汇报');
   });
+
+  it('deletes a failed optimistic meeting bubble in one click without dialog while preserving composer draft', async () => {
+    const onSendRequest = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, error: '网络超时', dispatches: [], assistantTriggered: false });
+
+    render(
+      <MeetingView
+        messages={[
+          {
+            id: 'srv-ok-1',
+            role: 'user',
+            content: '之前已发送成功的消息',
+            timestamp: '2026-12-16T07:50:00.000Z',
+          },
+        ]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        onSendRequest={onSendRequest}
+      />,
+    );
+
+    // Normal confirmed user bubble never shows failed delete pill.
+    expect(screen.queryByTestId('meeting-delete-failed-message')).toBeNull();
+
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '@公公（会议助理） 请各团队汇报当前交付状态' } });
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('meeting-user-send-failed')).toHaveTextContent('发送失败');
+    });
+    const deleteBtn = screen.getByTestId('meeting-delete-failed-message');
+    expect(deleteBtn).toHaveClass('failed-message-delete-pill');
+    expect(deleteBtn).toHaveTextContent('删除');
+
+    // Draft in composer is preserved after failed send.
+    expect(input.value).toBe('@公公（会议助理） 请各团队汇报当前交付状态');
+
+    // One-click delete removes ONLY the failed optimistic bubble, clears error banner, and preserves composer draft.
+    fireEvent.click(deleteBtn);
+    expect(screen.queryByTestId('meeting-user-send-failed')).toBeNull();
+    expect(screen.queryByTestId('meeting-delete-failed-message')).toBeNull();
+    expect(screen.queryByTestId('meeting-error-banner')).toBeNull();
+    expect(screen.getAllByTestId('meeting-user-message')).toHaveLength(1);
+    expect(screen.getAllByTestId('meeting-user-message')[0]).toHaveTextContent('之前已发送成功的消息');
+    expect(input.value).toBe('@公公（会议助理） 请各团队汇报当前交付状态');
+  });
 });

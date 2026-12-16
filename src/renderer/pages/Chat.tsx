@@ -841,6 +841,7 @@ export default function Chat({
     agentErrorUserMessageId,
     lastDispatchFailedDraft,
     clearLastDispatchFailedDraft,
+    deleteFailedMessage,
     systemStatus,
     systemNotice,
     lastTerminalReason,
@@ -6778,6 +6779,21 @@ export default function Chat({
     clearLastDispatchFailedDraft?.();
   }, [lastDispatchFailedDraft, clearLastDispatchFailedDraft]);
 
+  const handleDeleteFailedMessage = useCallback(
+    (messageId: string) => {
+      deleteFailedMessage?.(messageId);
+      setUnconfirmedRetry((current) => (current?.id === messageId ? null : current));
+      if (restoredFailedDraftRef.current?.failedMessageId === messageId) {
+        // Detach auto-clear marker while intentionally preserving the draft in ChatInput.
+        restoredFailedDraftRef.current = null;
+      }
+      if (agentErrorUserMessageId === messageId) {
+        setAgentError(null);
+      }
+    },
+    [agentErrorUserMessageId, deleteFailedMessage, setAgentError],
+  );
+
   const resendFailedMessage = useCallback(async (userMsg: Message) => {
     if (!messagesRef.current.some(message => message.id === userMsg.id)) return;
     // A lost response can be repaired by replay while the confirmation is open.
@@ -7640,6 +7656,7 @@ export default function Chat({
                   }
                   onQuote={handleQuoteMessage}
                   onJumpToMessage={handleJumpToQuotedMessage}
+                  onDeleteFailedMessage={handleDeleteFailedMessage}
                   conversationOperations={
                     currentRuntime === 'codex'
                       ? currentRuntime : 'builtin'

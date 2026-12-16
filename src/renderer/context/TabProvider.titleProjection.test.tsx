@@ -391,7 +391,7 @@ describe('legacy retry projection and rejection', () => {
 });
 
 function FailedRetractionProbe() {
-  const { messages, lastDispatchFailedDraft, clearLastDispatchFailedDraft } = useTabState();
+  const { messages, lastDispatchFailedDraft, clearLastDispatchFailedDraft, deleteFailedMessage } = useTabState();
   return (
     <div>
       <div data-testid="msg-summary">
@@ -403,6 +403,11 @@ function FailedRetractionProbe() {
       <button type="button" onClick={() => clearLastDispatchFailedDraft?.()}>
         clear-draft
       </button>
+      {messages.map(m => (
+        <button key={m.id} type="button" onClick={() => deleteFailedMessage?.(m.id)}>
+          delete-{m.id}
+        </button>
+      ))}
     </div>
   );
 }
@@ -460,6 +465,10 @@ describe('dispatch_failed retraction preserves failed user row and draft snapsho
 
     fireEvent.click(screen.getByRole('button', { name: 'clear-draft' }));
     expect(screen.getByTestId('failed-draft').textContent).toBe('none');
+
+    // One-click delete removes the local failed row cleanly without affecting canonical messages.
+    fireEvent.click(screen.getByRole('button', { name: 'delete-srv-user-32002' }));
+    expect(screen.getByTestId('msg-summary').textContent).toBe('');
   });
 
   it('deletes user row normally without setting lastDispatchFailedDraft when retraction has no cause', async () => {

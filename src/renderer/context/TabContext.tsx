@@ -235,6 +235,8 @@ export interface TabContextValue extends TabState {
 
     // Chat actions
     sendMessage: (text: string, images?: ImageAttachment[], permissionMode?: PermissionMode, model?: string, providerEnv?: ChatProviderEnv, isCron?: boolean, reasoningEffort?: string, providerRoute?: ProviderRoute, requiredSystemSkill?: ProductSystemSkillRequirement, asyncQuestionReply?: AsyncQuestionReply, agentMentions?: import("../../shared/agentMentions").AgentMentionSnapshot[], primaryContext?: import("../../shared/agentMentions").DesktopPrimaryContext, retryFailedMessageId?: string, clientRequestId?: string, onSubmitted?: () => void) => Promise<boolean>;
+    /** Remove a local failed optimistic user bubble without touching the composer draft. */
+    deleteFailedMessage?: (messageId: string) => void;
     stopResponse: () => Promise<{ success: boolean; alreadyStopped: boolean }>;
     retryCurrentSessionRestore: (targetMessageId?: string) => Promise<CurrentSessionRestoreResult>;
     /** Prepend the next page of older messages. Safe to call repeatedly — guarded internally. */
@@ -327,6 +329,7 @@ const defaultContextValue: TabContextValue = {
     setSystemNotice: () => { },
     setSessionMeta: () => { },
     sendMessage: async () => false,
+    deleteFailedMessage: () => { },
     stopResponse: async () => ({ success: false, alreadyStopped: true }),
     retryCurrentSessionRestore: async () => ({ restored: false, targetMessagePresent: null }),
     loadOlderMessages: async () => { },

@@ -1242,6 +1242,21 @@ export default function TabProvider({
       }
     }
   }, [setPendingDesktopMessages]);
+  const deleteFailedMessage = useCallback(
+    (messageId: string) => {
+      if (!messageId) return;
+      const current = pendingDesktopMessagesRef.current;
+      if (current.length === 0) return;
+      const next = current.filter(row => {
+        if (row.deliveryStatus !== 'failed') return true;
+        return row.id !== messageId && row.metadata?.clientRequestId !== messageId;
+      });
+      if (next.length !== current.length) {
+        setPendingDesktopMessages(next);
+      }
+    },
+    [setPendingDesktopMessages],
+  );
   const [historyMessages, rawSetHistoryMessages] = useState<Message[]>([]);
   // Publish each event's projection before React batches its rendering. A
   // second SSE event/RAF callback in the same batch must see the first one.
@@ -8829,6 +8844,7 @@ export default function TabProvider({
       setSystemNotice,
       setSessionMeta,
       sendMessage,
+      deleteFailedMessage,
       stopResponse,
       retryCurrentSessionRestore,
       loadOlderMessages,
@@ -8892,6 +8908,7 @@ export default function TabProvider({
       setAgentError,
       clearLastDispatchFailedDraft,
       sendMessage,
+      deleteFailedMessage,
       stopResponse,
       retryCurrentSessionRestore,
       loadOlderMessages,

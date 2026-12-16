@@ -328,7 +328,9 @@
       "exportMarkdown": "导出 markdown",
       "retry": "重试",
       "fork": "分支",
-      "rewind": "时间回溯"
+      "rewind": "时间回溯",
+      "delete": "删除",
+      "deleteFailed": "删除发送失败的消息"
     },
     "quote": {
       "self": "我",
