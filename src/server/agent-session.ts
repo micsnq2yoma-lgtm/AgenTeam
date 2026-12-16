@@ -1611,8 +1611,6 @@ function failCurrentImRequest(data?: unknown): void {
 function clearPendingRequests(): string[] {
   return turnClearPendingOutputOwners();
 }
-// Group chat tool deny list (v0.1.28): set per IM message, cleared on next non-group request
-let currentGroupToolsDeny: string[] = [];
 // Track text block indices for detecting text-type content_block_stop
 const imTextBlockIndices = new Set<number>();
 
@@ -2413,6 +2411,7 @@ import {
   resolveTeamWorkspacePathsForSession,
 } from './utils/team-workspace-paths';
 import {
+  denyGroupTool,
   channelInteractionDenyReason,
   getChannelInteractionDisallowedTools,
   shouldDisallowAskUserQuestion,
@@ -4093,6 +4092,16 @@ const CONTEXT_INJECTED_BUILTIN_PREDICATES: Record<
     .split(',')
     .includes('im-bridge-tools'),
 };
+
+function currentGroupToolDenied(tool: string, server?: unknown): boolean {
+  const owner = peekPendingOutputOwner();
+  const request = owner?.requestId ? imRequestRegistry.get(owner.requestId) : undefined;
+  if (request?.groupPolicy) return denyGroupTool(request.groupPolicy, tool, server);
+  // Missing request facts must not silently authorize a group tool call.
+  return !!owner?.sourceItem?.metadata?.source?.endsWith('_group')
+    || !!request?.source?.endsWith('_group')
+    || (!owner && currentScenario.type === 'im' && currentScenario.sourceType === 'group');
+}
 
 /** Resolve Bridge caller identity from the request currently owning SDK output. */
 export function getCurrentImBridgeTurnContext(): import('./session-core/im-bridge-types').ImBridgeTurnContext | null {
@@ -6265,11 +6274,6 @@ function localizeImError(rawError: string): string {
     return rawError.substring(0, 100) + '...';
   }
   return rawError;
-}
-
-/** Set group tool deny list for current IM request (v0.1.28) */
-export function setGroupToolsDeny(tools: string[]): void {
-  currentGroupToolsDeny = tools;
 }
 
 // Pattern B — `setImStreamCallback` removed. Callers in /api/im/chat now
@@ -11853,9 +11857,8 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       });
     }
 
-    // Build disallowed tools list: group deny + channel-incompatible UI tools
-    const disallowedToolsList = [...currentGroupToolsDeny];
-    disallowedToolsList.push(...getChannelInteractionDisallowedTools(currentScenario));
+    // A Query can outlive a sender. Per-request restrictions run in PreToolUse.
+    const disallowedToolsList = [...getChannelInteractionDisallowedTools(currentScenario)];
 
     // SDK 0.2.84 bug: NA() returns "firstParty" for ANY non-bedrock/vertex/foundry provider,
     // causing xd7() to enable thinking for all non-claude-3 models on third-party APIs.
@@ -12134,7 +12137,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       ...(launchAgentDefinitions && Object.keys(launchAgentDefinitions).length > 0
         ? { agents: launchAgentDefinitions }
         : {}),
-      // disallowedTools: group chat deny list + IM-incompatible UI-interaction tools
+      // Query-wide IM-incompatible UI tools; group policy is request scoped.
       // Uses SDK disallowedTools because canUseTool is skipped in bypassPermissions mode
       ...(disallowedToolsList.length > 0 ? { disallowedTools: disallowedToolsList } : {}),
       // Custom permission handling - check rules and prompt user for unknown tools
@@ -12148,6 +12151,9 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       canUseTool: async (toolName: string, input: unknown, options: Parameters<CanUseTool>[2]) => {
         console.debug(`[permission] canUseTool checking: ${toolName}, mode=${configState.currentPermissionMode}`);
 
+        if (currentGroupToolDenied(toolName, options.mcpServer)) {
+          return { behavior: 'deny' as const, message: 'Tool unavailable for this group request' };
+        }
         // First check MCP tool permission based on user's enabled MCP servers
         const mcpCheck = checkMcpToolPermission(toolName, options.mcpServer);
         if (!mcpCheck.allowed) {
@@ -12529,6 +12535,10 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           hooks: [
             async (input: HookInput): Promise<HookJSONOutput> => {
               const pre = input as PreToolUseHookInput;
+              if (currentGroupToolDenied(pre.tool_name, pre.mcp_server)) return {
+                hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
+                  permissionDecision: 'deny' as const, permissionDecisionReason: 'Tool unavailable for this group request' },
+              };
               const mcpCheck = checkMcpToolPermission(pre.tool_name, pre.mcp_server);
               if (!mcpCheck.allowed) return {
                 hookSpecificOutput: { hookEventName: 'PreToolUse' as const,

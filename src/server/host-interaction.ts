@@ -7,7 +7,7 @@ export type ChannelInteractionTool = typeof CHANNEL_INTERACTION_TOOLS[number] | 
 
 /**
  * Resolve the optional group-specific tool deny overlay for one IM request.
- * Group channels are unrestricted by default; private messages never inherit
+ * This overlay is separate from guest restrictions. Private messages never inherit
  * a group-only deny list.
  */
 export function resolveImGroupToolsDeny(
@@ -15,6 +15,42 @@ export function resolveImGroupToolsDeny(
   configured: readonly string[] | undefined,
 ): string[] {
   return sourceType === 'group' ? [...(configured ?? [])] : [];
+}
+
+export interface ImGroupPolicy {
+  readonly guest: boolean;
+  readonly denied: readonly string[];
+}
+
+export function imGroupPolicy(input: {
+  source: string;
+  sourceType?: string;
+  senderIsOwner?: boolean;
+  groupToolsDeny?: readonly string[];
+}): ImGroupPolicy | undefined {
+  if (input.sourceType !== 'group' && !input.source.endsWith('_group')) return undefined;
+  return {
+    guest: input.senderIsOwner !== true,
+    denied: resolveImGroupToolsDeny('group', input.groupToolsDeny),
+  };
+}
+
+// External CLIs cannot all enforce a host hook before local and MCP execution.
+export function requiresBuiltinGate(policy: ImGroupPolicy | undefined): boolean {
+  return !!policy && (policy.guest || policy.denied.length > 0);
+}
+
+const GROUP_READ_TOOLS = new Set(['Read', 'Glob', 'Grep']);
+
+export function denyGroupTool(policy: ImGroupPolicy | undefined, tool: string, server?: unknown): boolean {
+  if (!policy) return false;
+  if (policy.guest && (server || !GROUP_READ_TOOLS.has(tool))) return true;
+  // A scoped SDK deny must not silently turn into an allow on a reused query.
+  return policy.denied.some(rule => {
+    const name = rule.split('(')[0]!.trim();
+    return name.endsWith('*') ? tool.startsWith(name.slice(0, -1))
+      : tool === name || (name.startsWith('mcp__') && tool.startsWith(name + '__'));
+  });
 }
 
 export function normalizeHostInteractionCapability(value: unknown): HostInteractionCapability {

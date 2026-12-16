@@ -337,9 +337,7 @@ pub(super) async fn enqueue_to_sidecar(
         if let Some(ref history) = gc.pending_history {
             body["pendingHistory"] = json!(history);
         }
-        // Empty is an authoritative value: group channels allow all runtime
-        // tools by default. Always put the array on the wire so the Sidecar
-        // cannot reinterpret omission as a legacy deny list.
+        // Explicit restrictions are additional to the non-owner tool gate.
         body["groupToolsDeny"] = json!(gc.tools_deny);
     }
     if let Some(ref rtb) = msg.reply_to_body {
@@ -352,22 +350,19 @@ pub(super) async fn enqueue_to_sidecar(
             body["groupSystemPrompt"] = json!(gsp);
         }
     }
+    // Group authority is an admission fact. Legacy replay without one is untrusted.
+    body["senderIsOwner"] = json!(msg.access_admission.as_ref().map_or_else(
+        || msg.source_type == ImSourceType::Private
+            && allowed_users.is_some_and(|users| users.contains(&msg.sender_id)),
+        |admission| admission.sender_is_owner,
+    ));
     if let Some((bridge_port, bridge_plugin_id, tool_groups)) = adapter_bridge_context {
         body["bridgePort"] = json!(bridge_port);
         body["bridgePluginId"] = json!(bridge_plugin_id);
         body["bridgeEnabledToolGroups"] = json!(tool_groups);
-        body["senderId"] = json!(msg.sender_id);
         if let Some(account_id) = msg.account_id.as_deref() {
             body["accountId"] = json!(account_id);
         }
-        let is_owner = match allowed_users {
-            Some(users) if !users.is_empty() => users.contains(&msg.sender_id),
-            _ => false,
-        };
-        body["senderIsOwner"] = json!(msg
-            .access_admission
-            .as_ref()
-            .map_or(is_owner, |admission| admission.sender_is_owner));
     }
 
     let url = format!("http://127.0.0.1:{}/api/im/enqueue", port);
@@ -476,7 +471,7 @@ mod tests {
         });
 
         let client = crate::local_http::json_client(std::time::Duration::from_secs(5));
-        let message = test_group_message();
+        let mut message = test_group_message();
         for context in [
             test_group_context(vec![]),
             test_group_context(vec!["CustomDangerousTool".to_string()]),
@@ -495,10 +490,18 @@ mod tests {
             )
             .await
             .expect("group enqueue succeeds");
+            message.access_admission = Some(crate::im::access::InputAdmission {
+                sender_is_owner: true,
+                group_approved: true,
+                triggered: true,
+                existing_interaction: None,
+            });
         }
 
         let payloads = captured.lock().expect("capture mutex");
         assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads[1]["senderIsOwner"], serde_json::json!(true));
+        assert_eq!(payloads[0]["senderIsOwner"], serde_json::json!(false));
         assert_eq!(payloads[0]["groupToolsDeny"], serde_json::json!([]));
         assert_eq!(
             payloads[1]["groupToolsDeny"],
