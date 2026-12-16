@@ -177,7 +177,11 @@ describe('SidebarBrandElectric', () => {
       expect(container.querySelector('[data-electric-logo]')).toBeNull();
       expect(container.querySelector('[data-electric-arc="nt"]')).toBeNull();
       expect(container.querySelector('[data-electric-arc="te"]')).toBeNull();
-      expect(screen.getByRole('img', { name: 'AgenTeam' })).toBeInTheDocument();
+      const staticWordmark = screen.getByRole('img', { name: 'AgenTeam' });
+      expect(staticWordmark).toBeInTheDocument();
+      expect(staticWordmark).toHaveAttribute('data-static-wordmark', 'true');
+      expect(staticWordmark).toHaveClass('global-sidebar-brand-static-wordmark');
+      expect(staticWordmark.textContent).toBe('AGENTEAM');
     }
 
     expect(rafSpy).not.toHaveBeenCalled();
@@ -217,8 +221,13 @@ describe('SidebarBrandElectric', () => {
     expect(initialIcon).toHaveClass('opacity-0');
 
     expect(container.querySelector('[data-electric-logo="true"]')).toBeInTheDocument();
-    expect(container.querySelector('[data-electric-arc="nt"]')).toBeInTheDocument();
-    expect(container.querySelector('[data-electric-arc="te"]')).toBeInTheDocument();
+    const ntSlot = container.querySelector('[data-electric-arc="nt"]') as HTMLElement;
+    const teSlot = container.querySelector('[data-electric-arc="te"]') as HTMLElement;
+    expect(ntSlot).toBeInTheDocument();
+    expect(teSlot).toBeInTheDocument();
+    // Arc slots rely on flex-1 layout (no hardcoded inline pixel width) to flush-align with the nav tray.
+    expect(ntSlot.style.width).toBe('');
+    expect(teSlot.style.width).toBe('');
     // Electric mode renders only a single wordmark node (no duplicate sr-only ProductWordmark ghost).
     const electricWordmark = within(brandName).getByRole('img', { name: 'AgenTeam' });
     expect(electricWordmark).toHaveAttribute('data-electric-wordmark', 'true');
@@ -255,8 +264,13 @@ describe('SidebarBrandElectric', () => {
     const brand = container.querySelector('[data-global-sidebar-brand]');
     expect(brand).toHaveAttribute('data-electric-active', 'true');
     expect(container.querySelector('[data-electric-logo="true"]')).toBeInTheDocument();
-    expect(container.querySelector('[data-electric-arc="nt"]')).toBeInTheDocument();
-    expect(container.querySelector('[data-electric-arc="te"]')).toBeInTheDocument();
+    const ntSlot = container.querySelector('[data-electric-arc="nt"]') as HTMLElement;
+    const teSlot = container.querySelector('[data-electric-arc="te"]') as HTMLElement;
+    expect(ntSlot).toBeInTheDocument();
+    expect(teSlot).toBeInTheDocument();
+    // Arc slots rely on flex-1 layout (no hardcoded inline pixel width) to flush-align with the nav tray.
+    expect(ntSlot.style.width).toBe('');
+    expect(teSlot.style.width).toBe('');
     expect(container.querySelector('.agenteam-wordmark-tail')).toHaveTextContent('M');
     expect(rafSpy).not.toHaveBeenCalled();
   });

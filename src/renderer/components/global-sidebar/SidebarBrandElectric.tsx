@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { productName } from '@/assets/brand/brand';
-import { ProductWordmark } from '@/components/brand/ProductWordmark';
 import {
   computeElectricArcGapPx,
   computeElectricIntensity,
@@ -47,6 +46,8 @@ export function SidebarBrandElectric({
 }: SidebarBrandElectricProps) {
   const brandRef = useRef<HTMLDivElement>(null);
   const logoCanvasRef = useRef<HTMLCanvasElement>(null);
+  const ntArcSlotRef = useRef<HTMLSpanElement>(null);
+  const teArcSlotRef = useRef<HTMLSpanElement>(null);
   const ntArcCanvasRef = useRef<HTMLCanvasElement>(null);
   const teArcCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -134,10 +135,18 @@ export function SidebarBrandElectric({
       }
     }
 
-    const drawGapArc = (canvas: HTMLCanvasElement | null, seedSalt: number) => {
-      if (!canvas || currentArcGap <= 1) return;
-      const cssW = currentArcGap + ELECTRIC_ARC_BLEED_X * 2;
+    const drawGapArc = (
+      slotEl: HTMLSpanElement | null,
+      canvas: HTMLCanvasElement | null,
+      seedSalt: number,
+    ) => {
+      const measuredW = slotEl ? Math.round(slotEl.getBoundingClientRect().width) : 0;
+      const gapW = measuredW > 0 ? measuredW : currentArcGap;
+      if (!canvas || gapW <= 1) return;
+      const cssW = gapW + ELECTRIC_ARC_BLEED_X * 2;
       const cssH = ELECTRIC_ARC_CANVAS_HEIGHT;
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
       const ctx = fitElectricCanvas(canvas, cssW, cssH);
       if (!ctx) return;
 
@@ -145,7 +154,7 @@ export function SidebarBrandElectric({
       const cy = cssH / 2;
       const x1 = ELECTRIC_ARC_BLEED_X;
       const x2 = cssW - ELECTRIC_ARC_BLEED_X;
-      const segments = Math.max(6, Math.min(20, Math.round(currentArcGap / 8)));
+      const segments = Math.max(6, Math.min(20, Math.round(gapW / 8)));
       const forks = Math.max(2, Math.min(5, Math.round(2 + 3 * currentIntensity)));
 
       drawElectricArc(ctx, x1, cy, x2, cy, {
@@ -160,8 +169,8 @@ export function SidebarBrandElectric({
       });
     };
 
-    drawGapArc(ntArcCanvasRef.current, 17);
-    drawGapArc(teArcCanvasRef.current, 89);
+    drawGapArc(ntArcSlotRef.current, ntArcCanvasRef.current, 17);
+    drawGapArc(teArcSlotRef.current, teArcCanvasRef.current, 89);
   }, []);
 
   useEffect(() => {
@@ -209,8 +218,8 @@ export function SidebarBrandElectric({
     >
       <span className="global-sidebar-brand-electric-group" aria-hidden="true">AGEN</span>
       <span
+        ref={ntArcSlotRef}
         className="global-sidebar-brand-electric-arc-slot"
-        style={{ width: `${arcGapPx}px` }}
         aria-hidden="true"
         data-electric-arc="nt"
       >
@@ -235,8 +244,8 @@ export function SidebarBrandElectric({
         T
       </span>
       <span
+        ref={teArcSlotRef}
         className="global-sidebar-brand-electric-arc-slot"
-        style={{ width: `${arcGapPx}px` }}
         aria-hidden="true"
         data-electric-arc="te"
       >
@@ -252,7 +261,21 @@ export function SidebarBrandElectric({
       <span className="global-sidebar-brand-electric-group" aria-hidden="true">EA<span className="agenteam-wordmark-tail">M</span></span>
     </span>
   ) : (
-    <ProductWordmark showMark={false} />
+    <span
+      className="agenteam-wordmark global-sidebar-brand-static-wordmark"
+      role="img"
+      aria-label={productName}
+      data-static-wordmark="true"
+    >
+      <span aria-hidden="true">A</span>
+      <span aria-hidden="true">G</span>
+      <span aria-hidden="true">E</span>
+      <span aria-hidden="true">N</span>
+      <span className="agenteam-wordmark-accent" aria-hidden="true">T</span>
+      <span aria-hidden="true">E</span>
+      <span aria-hidden="true">A</span>
+      <span className="agenteam-wordmark-tail" aria-hidden="true">M</span>
+    </span>
   );
 
   return (

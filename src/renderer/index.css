@@ -540,8 +540,20 @@ html[data-color-scheme='dark'] .global-sidebar-brand [data-global-sidebar-brand-
   letter-spacing: 0;
 }
 
-.global-sidebar-brand-electric-wordmark {
-  display: inline-flex;
+.global-sidebar-brand [data-global-sidebar-brand-name] .global-sidebar-brand-static-wordmark {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.global-sidebar-brand [data-global-sidebar-brand-name] .global-sidebar-brand-electric-wordmark {
+  display: flex;
+  width: 100%;
+  min-width: 0;
   align-items: center;
   overflow: visible;
   white-space: nowrap;
@@ -555,10 +567,11 @@ html[data-color-scheme='dark'] .global-sidebar-brand [data-global-sidebar-brand-
 
 .global-sidebar-brand-electric-arc-slot {
   position: relative;
-  display: inline-flex;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
   height: 1em;
   overflow: visible;
 }
