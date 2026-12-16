@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -390,13 +390,36 @@ test('installed candidate must pass the production Release updater gate before R
   const main = await load('src-tauri/src/main.rs');
   assert.match(qa, /'in-app-update'[\s\S]*Invoke-ReleaseUpdaterCheck \$exe\.FullName \$baselinePackage \$baselineSigPath \$baseline[\s\S]*'post-launch'/);
   assert.match(workflow, /upgrade:\s+needs: windows[\s\S]*verify-windows-candidate-upgrade\.ps1\s+publish_r2:[\s\S]*?needs: \[windows, upgrade\]/);
-  assert.match(workflow, /github\.event_name == 'workflow_dispatch' && !inputs\.publish_r2 && !inputs\.publish_macos_r2 && inputs\.qa_baseline/);
+  const upgrade = workflow.split('\n  upgrade:')[1].split('\n  publish_r2:')[0];
+  assert.match(upgrade, /^\s*QA_BASELINE: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_type == 'branch' && !inputs\.publish_r2 && !inputs\.publish_macos_r2 && inputs\.qa_baseline \|\| '' \}\}\s*$/m);
+  assert.match(upgrade, /if \(\$env:QA_BASELINE\) \{\s*if \(\$env:GITHUB_REF_TYPE -ne 'branch'\) \{ throw /);
   assert.match(main, /--release-updater-selfcheck[\s\S]+app_lib::run_updater_selfcheck[\s\S]+app_lib::is_cli_mode/);
   const probe = await load('src-tauri/src/updater/coordinator/selfcheck.rs');
   assert.match(probe, /build_plugin_update_from_manifest\([\s\S]*?\.await\?/);
   assert.match(probe, /Error::InsecureTransportProtocol/);
   assert.match(probe, /verify_with_key\(&bytes, &update\.signature/);
   assert.doesNotMatch(probe, /\.(install|download|download_and_install|run)\(/);
+});
+
+test('upgrade rejects a forced QA baseline on tag dispatch before selecting a historical feed', { skip: process.platform !== 'win32' }, async () => {
+  const workflow = await readFile(resolve(import.meta.dirname, '../.github/workflows/release.yml'), 'utf8');
+  // Execute only the actual guard and feed selection, never the installer.
+  const script = workflow.match(/(if \(\$env:QA_BASELINE\) \{[\s\S]*?)\s+\.\/qa\/verify-windows-candidate-upgrade\.ps1/)[1];
+  const run = ref => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    script + '\nWrite-Output $env:AGENTEAM_RELEASE_FEED_URL'], {
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_TYPE: ref,
+      QA_BASELINE: '0.8.17', AGENTEAM_RELEASE_FEED_URL: '' },
+  });
+  for (const ref of ['tag', '']) {
+    const rejected = run(ref);
+    assert.equal(rejected.status, 1, rejected.stdout);
+    assert.match(rejected.stderr, /QA baseline requires a branch/);
+    assert.doesNotMatch(rejected.stdout, /latest\.json/);
+  }
+  const allowed = run('branch');
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.equal(allowed.stdout.trim(), 'https://download.agenteamhub.com/releases/v0.8.17/latest.json');
 });
 
 test('Windows updater gate rejects nonzero, missing evidence and hung probes', { skip: process.platform !== 'win32' }, () => {

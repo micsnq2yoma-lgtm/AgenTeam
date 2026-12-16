@@ -27,7 +27,7 @@ pub fn run_updater_selfcheck(args: &[String]) -> Result<(), String> {
     let raw = serde_json::json!({
         "version": baseline,
         "platforms": {
-            "windows-x86_64": {
+            (target): {
                 "url": format!("https://download.agenteamhub.com/releases/v{baseline}/AgenTeam_{baseline}_x64-setup.exe"),
                 "signature": signature.trim()
             }
