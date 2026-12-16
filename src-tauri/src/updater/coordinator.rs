@@ -1382,50 +1382,371 @@ fn build_external_client(running: &str, timeout: Duration) -> Result<reqwest::Cl
     proxy_config::build_client_with_proxy(builder).map_err(|_| ())
 }
 
+const LOOPBACK_SERVER_DEADLINE: Duration = Duration::from_secs(20);
+const LOOPBACK_CONN_DEADLINE: Duration = Duration::from_secs(3);
+const LOOPBACK_MAX_REQUEST_HEADER_BYTES: usize = 16 * 1024;
+const MAX_LOG_DETAIL_BYTES: usize = 240;
+
 struct LoopbackManifestServer {
     url: String,
+    ca_cert_der: Vec<u8>,
+    addr: std::net::SocketAddr,
     stop: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
+    active_stream: Arc<std::sync::Mutex<Option<std::net::TcpStream>>>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for LoopbackManifestServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.active_stream.lock() {
+            if let Some(stream) = guard.take() {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        }
+        if !self.finished.load(Ordering::SeqCst) {
+            let _ = std::net::TcpStream::connect_timeout(&self.addr, Duration::from_millis(50));
+        }
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
     }
 }
 
-fn start_loopback_manifest_server(body: Vec<u8>) -> Result<LoopbackManifestServer, String> {
+fn is_log_token_delimiter(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '"' | '\'' | ')' | ']' | '>' | ',' | ';')
+}
+
+fn redact_url_userinfo(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = input[cursor..].find("://") {
+        let scheme_end = cursor + rel;
+        let auth_start = scheme_end + 3;
+        let auth_slice = &input[auth_start..];
+        let auth_len = auth_slice
+            .find(|c: char| matches!(c, '/' | '?' | '#') || is_log_token_delimiter(c))
+            .unwrap_or(auth_slice.len());
+        let authority = &auth_slice[..auth_len];
+        out.push_str(&input[cursor..auth_start]);
+        if let Some(at_pos) = authority.rfind('@') {
+            out.push_str("<redacted>");
+            out.push_str(&authority[at_pos..]);
+        } else {
+            out.push_str(authority);
+        }
+        cursor = auth_start + auth_len;
+    }
+    out.push_str(&input[cursor..]);
+    out
+}
+
+fn redact_query_and_fragment(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '?' || ch == '#' {
+            out.push(ch);
+            out.push_str("<redacted>");
+            while let Some(&next) = chars.peek() {
+                if is_log_token_delimiter(next) || (ch == '?' && next == '#') {
+                    break;
+                }
+                chars.next();
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn redact_all_bearer_tokens(input: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("bearer ") {
+        let pos = cursor + rel;
+        let prev_is_word = pos > 0
+            && input[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        if prev_is_word {
+            out.push_str(&input[cursor..pos + 7]);
+            cursor = pos + 7;
+            continue;
+        }
+        let token_start = pos + 7;
+        let rest = &input[token_start..];
+        let token_len = rest.find(is_log_token_delimiter).unwrap_or(rest.len());
+        out.push_str(&input[cursor..token_start]);
+        if token_len > 0 {
+            out.push_str("<redacted>");
+        }
+        cursor = token_start + token_len;
+    }
+    out.push_str(&input[cursor..]);
+    out
+}
+
+fn sanitize_error_detail_for_log(raw: &str) -> String {
+    // 1. Collapse newlines/tabs/consecutive whitespace to single spaces.
+    let mut collapsed = String::with_capacity(raw.len());
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        if ch.is_whitespace() {
+            if !prev_space {
+                collapsed.push(' ');
+                prev_space = true;
+            }
+        } else {
+            collapsed.push(ch);
+            prev_space = false;
+        }
+    }
+    // 2. Redact URL userinfo@, ?query, #fragment, and all Bearer tokens.
+    let without_userinfo = redact_url_userinfo(&collapsed);
+    let without_query_frag = redact_query_and_fragment(&without_userinfo);
+    let redacted = redact_all_bearer_tokens(&without_query_frag);
+    // 3. Trim and enforce a strict UTF-8 char-boundary byte cap (including "...").
+    let trimmed = redacted.trim();
+    if trimmed.len() <= MAX_LOG_DETAIL_BYTES {
+        return trimmed.to_string();
+    }
+    let mut end = MAX_LOG_DETAIL_BYTES.saturating_sub(3);
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &trimmed[..end])
+}
+
+fn build_loopback_tls_config() -> Result<(Arc<rustls::ServerConfig>, Vec<u8>), String> {
+    let ca_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+        .map_err(|e| format!("loopback CA keygen failed: {e}"))?;
+    let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new())
+        .map_err(|e| format!("loopback CA params failed: {e}"))?;
+    ca_params.distinguished_name = rcgen::DistinguishedName::new();
+    ca_params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "AgenTeam Loopback Updater CA");
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+    let ca_cert = ca_params
+        .self_signed(&ca_key)
+        .map_err(|e| format!("loopback CA self-sign failed: {e}"))?;
+    let ca_cert_der = ca_cert.der().to_vec();
+    let issuer = rcgen::Issuer::new(ca_params, ca_key);
+
+    let leaf_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+        .map_err(|e| format!("loopback leaf keygen failed: {e}"))?;
+    let mut leaf_params = rcgen::CertificateParams::new(Vec::<String>::new())
+        .map_err(|e| format!("loopback leaf params failed: {e}"))?;
+    leaf_params.distinguished_name = rcgen::DistinguishedName::new();
+    leaf_params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "127.0.0.1");
+    leaf_params.subject_alt_names = vec![rcgen::SanType::IpAddress(std::net::IpAddr::V4(
+        std::net::Ipv4Addr::LOCALHOST,
+    ))];
+    leaf_params.is_ca = rcgen::IsCa::ExplicitNoCa;
+    leaf_params.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
+    leaf_params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+    let leaf_cert = leaf_params
+        .signed_by(&leaf_key, &issuer)
+        .map_err(|e| format!("loopback leaf sign failed: {e}"))?;
+
+    let leaf_key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(
+        rustls::pki_types::PrivatePkcs8KeyDer::from(leaf_key.serialize_der()),
+    );
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut server_config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("loopback TLS versions failed: {e}"))?
+        .with_no_client_auth()
+        .with_single_cert(vec![leaf_cert.der().clone()], leaf_key_der)
+        .map_err(|e| format!("loopback TLS cert config failed: {e}"))?;
+    server_config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    server_config.max_early_data_size = 0;
+    server_config.send_tls13_tickets = 0;
+    server_config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    Ok((Arc::new(server_config), ca_cert_der))
+}
+
+fn serve_loopback_https_connection(
+    stream: std::net::TcpStream,
+    server_config: &Arc<rustls::ServerConfig>,
+    body: &[u8],
+    stop: &Arc<AtomicBool>,
+    active_stream: &Arc<std::sync::Mutex<Option<std::net::TcpStream>>>,
+    conn_budget: Duration,
+) -> bool {
     use std::io::{Read, Write};
+
+    struct ActiveStreamGuard<'a> {
+        slot: &'a Arc<std::sync::Mutex<Option<std::net::TcpStream>>>,
+    }
+    impl Drop for ActiveStreamGuard<'_> {
+        fn drop(&mut self) {
+            if let Ok(mut guard) = self.slot.lock() {
+                *guard = None;
+            }
+        }
+    }
+
+    if let Ok(cloned) = stream.try_clone() {
+        if let Ok(mut guard) = active_stream.lock() {
+            *guard = Some(cloned);
+        }
+    }
+    let _active_guard = ActiveStreamGuard {
+        slot: active_stream,
+    };
+    if stop.load(Ordering::SeqCst) {
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+        return false;
+    }
+
+    // Accepted sockets inherit nonblocking mode on macOS/BSD; restore blocking
+    // I/O so TLS handshake and request reads never race into ConnectionReset.
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
+
+    let conn_deadline = Instant::now() + conn_budget;
+    let Ok(conn) = rustls::ServerConnection::new(Arc::clone(server_config)) else {
+        return false;
+    };
+    let mut tls = rustls::StreamOwned::new(conn, stream);
+    let mut request = Vec::with_capacity(512);
+    let mut chunk = [0u8; 1024];
+    let mut header_complete = false;
+
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        let Some(remaining) = conn_deadline.checked_duration_since(Instant::now()) else {
+            return false;
+        };
+        let slice_timeout = remaining.min(Duration::from_millis(200));
+        let _ = tls.sock.set_read_timeout(Some(slice_timeout));
+        let _ = tls.sock.set_write_timeout(Some(slice_timeout));
+
+        match tls.read(&mut chunk) {
+            Ok(0) => {
+                // Peer closed before sending a complete HTTP header terminator.
+                return false;
+            }
+            Ok(n) => {
+                let allowed = LOOPBACK_MAX_REQUEST_HEADER_BYTES.saturating_sub(request.len());
+                let take = n.min(allowed);
+                request.extend_from_slice(&chunk[..take]);
+                if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    header_complete = true;
+                    break;
+                }
+                if request.len() >= LOOPBACK_MAX_REQUEST_HEADER_BYTES {
+                    return false;
+                }
+            }
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => return false,
+        }
+    }
+
+    if !header_complete || stop.load(Ordering::SeqCst) {
+        return false;
+    }
+    let Some(write_remaining) = conn_deadline.checked_duration_since(Instant::now()) else {
+        return false;
+    };
+    let _ = tls.sock.set_write_timeout(Some(write_remaining));
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    if tls.write_all(header.as_bytes()).is_err() || tls.write_all(body).is_err() {
+        return false;
+    }
+    let _ = tls.flush();
+    tls.conn.send_close_notify();
+    while tls.conn.wants_write() {
+        if stop.load(Ordering::SeqCst) || Instant::now() >= conn_deadline {
+            break;
+        }
+        match tls.conn.write_tls(&mut tls.sock) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    let _ = tls.sock.flush();
+    let _ = tls.sock.shutdown(std::net::Shutdown::Write);
+    let drain_timeout = conn_deadline
+        .checked_duration_since(Instant::now())
+        .map_or(Duration::from_millis(1), |rem| {
+            rem.min(Duration::from_millis(250))
+        });
+    let _ = tls.sock.set_read_timeout(Some(drain_timeout));
+    let mut drain = [0u8; 256];
+    let _ = tls.sock.read(&mut drain);
+    true
+}
+
+fn start_loopback_manifest_server_with_budget(
+    body: Vec<u8>,
+    conn_budget: Duration,
+) -> Result<LoopbackManifestServer, String> {
+    let (server_config, ca_cert_der) = build_loopback_tls_config()?;
     let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .map_err(|_| "manifest loopback bind failed".to_string())?;
+        .map_err(|e| format!("manifest loopback bind failed: {e}"))?;
     listener
         .set_nonblocking(true)
-        .map_err(|_| "manifest loopback config failed".to_string())?;
+        .map_err(|e| format!("manifest loopback config failed: {e}"))?;
     let addr = listener
         .local_addr()
-        .map_err(|_| "manifest loopback addr failed".to_string())?;
+        .map_err(|e| format!("manifest loopback addr failed: {e}"))?;
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
+    let finished = Arc::new(AtomicBool::new(false));
+    let finished_thread = Arc::clone(&finished);
+    let active_stream: Arc<std::sync::Mutex<Option<std::net::TcpStream>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let active_stream_thread = Arc::clone(&active_stream);
     let handle = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        struct FinishedGuard(Arc<AtomicBool>);
+        impl Drop for FinishedGuard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let _done = FinishedGuard(finished_thread);
+        let deadline = Instant::now() + LOOPBACK_SERVER_DEADLINE;
         while !stop_thread.load(Ordering::SeqCst) && Instant::now() < deadline {
             match listener.accept() {
-                Ok((mut stream, _)) => {
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-                    let mut buffer = [0u8; 2048];
-                    let _ = stream.read(&mut buffer);
-                    let header = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    );
-                    let _ = stream.write_all(header.as_bytes());
-                    let _ = stream.write_all(&body);
-                    let _ = stream.flush();
-                    return;
+                Ok((stream, _)) => {
+                    if stop_thread.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if serve_loopback_https_connection(
+                        stream,
+                        &server_config,
+                        &body,
+                        &stop_thread,
+                        &active_stream_thread,
+                        conn_budget,
+                    ) {
+                        return;
+                    }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(10));
@@ -1435,27 +1756,72 @@ fn start_loopback_manifest_server(body: Vec<u8>) -> Result<LoopbackManifestServe
         }
     });
     Ok(LoopbackManifestServer {
-        url: format!("http://127.0.0.1:{}/manifest.json", addr.port()),
+        url: format!("https://127.0.0.1:{}/manifest.json", addr.port()),
+        ca_cert_der,
+        addr,
         stop,
+        finished,
+        active_stream,
         handle: Some(handle),
     })
 }
 
+fn start_loopback_manifest_server(body: Vec<u8>) -> Result<LoopbackManifestServer, String> {
+    start_loopback_manifest_server_with_budget(body, LOOPBACK_CONN_DEADLINE)
+}
+
 /// Build the plugin `Update` object for an already fetched/validated manifest
-/// by serving that manifest once over an ephemeral loopback listener. The
-/// plugin version in Cargo.lock has no public constructor for `Update`; this
-/// keeps private fields (config, extract path) plugin-owned while all external
-/// manifest/download traffic stays in the gated coordinator paths.
-async fn build_plugin_update_from_manifest(
-    app: &AppHandle,
+/// by serving that manifest once over an ephemeral loopback HTTPS listener
+/// (`https://127.0.0.1:<port>/manifest.json`) pinned exclusively to an in-memory
+/// ephemeral CA via `tls_certs_only`.
+///
+/// The plugin version in Cargo.lock has no public constructor for `Update` and
+/// rejects plain `http://` endpoints in Release builds (`not(debug_assertions)`)
+/// with `Error::InsecureTransportProtocol`. Using ephemeral loopback HTTPS keeps
+/// private fields plugin-owned without enabling global `dangerousInsecureTransportProtocol`,
+/// while all external manifest/download traffic stays in the gated coordinator paths.
+async fn build_plugin_update_from_manifest<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
     target: &str,
     raw: &serde_json::Value,
     timeout: Duration,
 ) -> Result<tauri_plugin_updater::Update, String> {
-    let body = serde_json::to_vec(raw).map_err(|_| "manifest encode failed".to_string())?;
-    let server = start_loopback_manifest_server(body)?;
-    let endpoint = reqwest::Url::parse(&server.url)
-        .map_err(|_| "manifest loopback URL invalid".to_string())?;
+    let body = serde_json::to_vec(raw).map_err(|e| {
+        let detail = sanitize_error_detail_for_log(&e.to_string());
+        ulog_warn!(
+            "[updater] plugin update build failed stage=encode target={} detail={}",
+            target,
+            detail
+        );
+        format!("UPDATER_MANIFEST_ENCODE_FAILED: {detail}")
+    })?;
+    let server = start_loopback_manifest_server(body).map_err(|e| {
+        let detail = sanitize_error_detail_for_log(&e);
+        ulog_warn!(
+            "[updater] plugin update build failed stage=loopback_server target={} detail={}",
+            target,
+            detail
+        );
+        format!("UPDATER_LOOPBACK_SERVER_FAILED: {detail}")
+    })?;
+    let endpoint = reqwest::Url::parse(&server.url).map_err(|e| {
+        let detail = sanitize_error_detail_for_log(&e.to_string());
+        ulog_warn!(
+            "[updater] plugin update build failed stage=loopback_url target={} detail={}",
+            target,
+            detail
+        );
+        format!("UPDATER_LOOPBACK_URL_INVALID: {detail}")
+    })?;
+    let root_cert = reqwest::Certificate::from_der(&server.ca_cert_der).map_err(|e| {
+        let detail = sanitize_error_detail_for_log(&e.to_string());
+        ulog_warn!(
+            "[updater] plugin update build failed stage=root_cert target={} detail={}",
+            target,
+            detail
+        );
+        format!("UPDATER_LOOPBACK_CERT_INVALID: {detail}")
+    })?;
     let check_timeout = timeout.min(Duration::from_secs(10));
     let updater = app
         .updater_builder()
@@ -1464,16 +1830,44 @@ async fn build_plugin_update_from_manifest(
         .clear_headers()
         .no_proxy()
         .version_comparator(|_, _| true)
+        .configure_client(move |client| client.tls_certs_only([root_cert.clone()]))
         .endpoints(vec![endpoint])
-        .map_err(|_| "UPDATER_BUILD_FAILED".to_string())?
+        .map_err(|e| {
+            let detail = sanitize_error_detail_for_log(&e.to_string());
+            ulog_warn!(
+                "[updater] plugin update build failed stage=endpoints target={} detail={}",
+                target,
+                detail
+            );
+            format!("UPDATER_ENDPOINTS_FAILED: {detail}")
+        })?
         .build()
-        .map_err(|_| "UPDATER_BUILD_FAILED".to_string())?;
-    let checked = updater
-        .check()
-        .await
-        .map_err(|_| "UPDATER_RESTORE_FAILED".to_string())?;
+        .map_err(|e| {
+            let detail = sanitize_error_detail_for_log(&e.to_string());
+            ulog_warn!(
+                "[updater] plugin update build failed stage=builder target={} detail={}",
+                target,
+                detail
+            );
+            format!("UPDATER_BUILD_FAILED: {detail}")
+        })?;
+    let checked = updater.check().await.map_err(|e| {
+        let detail = sanitize_error_detail_for_log(&e.to_string());
+        ulog_warn!(
+            "[updater] plugin update build failed stage=check target={} detail={}",
+            target,
+            detail
+        );
+        format!("UPDATER_RESTORE_FAILED: {detail}")
+    })?;
     drop(server);
-    let mut update = checked.ok_or_else(|| "UPDATER_RESTORE_FAILED".to_string())?;
+    let mut update = checked.ok_or_else(|| {
+        ulog_warn!(
+            "[updater] plugin update build failed stage=no_update target={} detail=updater check returned None",
+            target
+        );
+        "UPDATER_RESTORE_FAILED: updater check returned None".to_string()
+    })?;
     update.headers.clear();
     Ok(update)
 }
@@ -3715,7 +4109,13 @@ async fn resolve_stable_update_for_install(
     let running_version = app.package_info().version.to_string();
     let endpoint = match resolve_stable_endpoint(app, target, &running_version) {
         Ok(endpoint) => endpoint,
-        Err(_) => return StableResolveOutcome::Network(UpdaterErrorCode::ServerError),
+        Err(()) => {
+            ulog_warn!(
+                "[updater] stable install endpoint resolve failed target={}",
+                target
+            );
+            return StableResolveOutcome::Network(UpdaterErrorCode::ServerError);
+        }
     };
     let mut last_code = UpdaterErrorCode::ServerError;
     for attempt in 1..=3u32 {
@@ -3723,28 +4123,37 @@ async fn resolve_stable_update_for_install(
             return StableResolveOutcome::Cancelled;
         }
         let fetch = fetch_public_manifest(&running_version, &endpoint, cancel).await;
-        let resolved: Result<StableResolveOutcome, UpdaterErrorCode> = match fetch.outcome {
+        let resolved: Result<StableResolveOutcome, (UpdaterErrorCode, String)> = match fetch.outcome
+        {
             PublicFetchOutcome::Gate(GateError::Cancelled) => {
                 return StableResolveOutcome::Cancelled;
             }
             PublicFetchOutcome::Gate(error) => return StableResolveOutcome::Gate(error),
-            PublicFetchOutcome::Network(code) => Err(code),
-            PublicFetchOutcome::HttpStatus(_) => Err(UpdaterErrorCode::ServerError),
+            PublicFetchOutcome::Network(code) => {
+                Err((code, "public manifest network fetch failed".to_string()))
+            }
+            PublicFetchOutcome::HttpStatus(status) => Err((
+                UpdaterErrorCode::ServerError,
+                format!("public manifest HTTP {status}"),
+            )),
             PublicFetchOutcome::Body => {
                 let parsed = serde_json::from_slice::<serde_json::Value>(&fetch.body)
-                    .ok()
+                    .map_err(|e| format!("manifest JSON invalid: {e}"))
                     .and_then(|raw| {
                         let decision =
                             evaluate_stable_manifest_value(&raw, target, &running_version)
-                                .ok()?;
-                        Some((raw, decision))
+                                .map_err(|e| format!("manifest schema invalid: {e}"))?;
+                        Ok((raw, decision))
                     });
                 match parsed {
-                    None => Err(UpdaterErrorCode::ServerError),
-                    Some((_, ManifestDecision::NoUpdate { .. })) => {
+                    Err(detail) => Err((
+                        UpdaterErrorCode::ServerError,
+                        sanitize_error_detail_for_log(&detail),
+                    )),
+                    Ok((_, ManifestDecision::NoUpdate { .. })) => {
                         Ok(StableResolveOutcome::VersionMismatch)
                     }
-                    Some((raw, ManifestDecision::Candidate(manifest))) => {
+                    Ok((raw, ManifestDecision::Candidate(manifest))) => {
                         if manifest.version != meta.version || manifest.signature != meta.signature
                         {
                             Ok(StableResolveOutcome::VersionMismatch)
@@ -3757,7 +4166,10 @@ async fn resolve_stable_update_for_install(
                             )
                             .await
                             {
-                                Err(_) => Err(UpdaterErrorCode::ServerError),
+                                Err(err) => Err((
+                                    UpdaterErrorCode::ServerError,
+                                    sanitize_error_detail_for_log(&err),
+                                )),
                                 Ok(mut update) => {
                                     if update.version != meta.version
                                         || update.signature != meta.signature
@@ -3774,15 +4186,16 @@ async fn resolve_stable_update_for_install(
                 }
             }
         };
-        let code = match resolved {
+        let (code, detail) = match resolved {
             Ok(outcome) => return outcome,
-            Err(code) => code,
+            Err(pair) => pair,
         };
         last_code = code;
         ulog_warn!(
-            "[updater] stable install check attempt={}/3 code={}",
+            "[updater] stable install check attempt={}/3 code={} detail={}",
             attempt,
-            last_code.as_str()
+            last_code.as_str(),
+            detail
         );
         if attempt < 3 {
             let sleep = tokio::time::sleep(Duration::from_secs(1));
@@ -3991,6 +4404,7 @@ async fn prepare_stable_install(
     target: String,
 ) -> InstallPrepOutcome {
     let Some(pubkey) = updater_pubkey(app) else {
+        ulog_warn!("[updater] stable install aborted: missing updater pubkey");
         let snapshot = finish_install_network_error(app, &ticket, &cancel, UpdaterErrorCode::ServerError);
         return InstallPrepOutcome::Failed {
             snapshot,
@@ -3998,6 +4412,7 @@ async fn prepare_stable_install(
         };
     };
     let Some(root) = root else {
+        ulog_warn!("[updater] stable install aborted: updates root uninitialized");
         let snapshot = finish_install_network_error(app, &ticket, &cancel, UpdaterErrorCode::ServerError);
         return InstallPrepOutcome::Failed {
             snapshot,
@@ -4013,7 +4428,17 @@ async fn prepare_stable_install(
     .await;
     let bytes = match loaded {
         Ok(Some((disk_meta, bytes))) if disk_meta == meta => bytes,
-        _ => {
+        other => {
+            let reason = match other {
+                Ok(Some(_)) => "active cache metadata diverged from Ready snapshot".to_string(),
+                Ok(None) => "active cache missing on disk".to_string(),
+                Err(err) => sanitize_error_detail_for_log(&err),
+            };
+            ulog_warn!(
+                "[updater] stable install cache verification failed release_id={} detail={}",
+                meta.release_id,
+                reason
+            );
             let _ = cache::clear_scope_artifacts(&root, "stable", &target);
             let snapshot = finish_install_cache_failure(
                 app,
@@ -4086,6 +4511,7 @@ async fn prepare_beta_install(
     target: String,
 ) -> InstallPrepOutcome {
     let Some(pubkey) = updater_pubkey(app) else {
+        ulog_warn!("[updater] beta install aborted: missing updater pubkey");
         let snapshot = finish_install_network_error(app, &ticket, &cancel, UpdaterErrorCode::ServerError);
         return InstallPrepOutcome::Failed {
             snapshot,
@@ -4093,6 +4519,7 @@ async fn prepare_beta_install(
         };
     };
     let Some(root) = root else {
+        ulog_warn!("[updater] beta install aborted: updates root uninitialized");
         let snapshot = finish_install_cache_failure(
             app,
             &ticket,
@@ -4116,7 +4543,17 @@ async fn prepare_beta_install(
     // Pre-authorize sanity check: never call the Hub for corrupt cache bytes.
     match loaded {
         Ok(Some((disk_meta, _bytes))) if disk_meta == meta => {}
-        _ => {
+        other => {
+            let reason = match other {
+                Ok(Some(_)) => "active cache metadata diverged from Ready snapshot".to_string(),
+                Ok(None) => "active cache missing on disk".to_string(),
+                Err(err) => sanitize_error_detail_for_log(&err),
+            };
+            ulog_warn!(
+                "[updater] beta pre-authorize cache verification failed release_id={} detail={}",
+                meta.release_id,
+                reason
+            );
             cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
             let snapshot = finish_install_cache_failure(
                 app,
@@ -4499,7 +4936,17 @@ async fn prepare_beta_install(
     .await;
     let bytes = match reloaded {
         Ok(Some((disk_meta, bytes))) if disk_meta == meta => bytes,
-        _ => {
+        other => {
+            let reason = match other {
+                Ok(Some(_)) => "post-authorize cache metadata diverged".to_string(),
+                Ok(None) => "post-authorize active cache missing on disk".to_string(),
+                Err(err) => sanitize_error_detail_for_log(&err),
+            };
+            ulog_warn!(
+                "[updater] beta post-authorize cache verification failed release_id={} detail={}",
+                meta.release_id,
+                reason
+            );
             cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
             let snapshot = finish_install_cache_failure(
                 app,
@@ -4517,7 +4964,12 @@ async fn prepare_beta_install(
     };
     let raw = match build_beta_install_manifest(&meta, &target) {
         Ok(raw) => raw,
-        Err(_) => {
+        Err(err) => {
+            ulog_warn!(
+                "[updater] beta install manifest synthesis failed release_id={} detail={}",
+                meta.release_id,
+                sanitize_error_detail_for_log(&err)
+            );
             cleanup_beta_release_cache(&root, &binding.scope, &target, &meta.release_id);
             let snapshot = finish_install_cache_failure(
                 app,
@@ -4542,7 +4994,12 @@ async fn prepare_beta_install(
     .await
     {
         Ok(update) => update,
-        Err(_) => {
+        Err(err) => {
+            ulog_warn!(
+                "[updater] beta install plugin update build failed release_id={} detail={}",
+                meta.release_id,
+                sanitize_error_detail_for_log(&err)
+            );
             let snapshot = finish_install_network_error(
                 app,
                 &ticket,
@@ -5043,30 +5500,271 @@ mod tests {
         assert_eq!(sanitize_error_code("RELEASE_REVOKED!bad"), "RELEASE_REVOKEDbad");
     }
 
-    #[test]
-    fn loopback_manifest_server_serves_exact_json_body_once() {
-        use std::io::{Read, Write};
-        let body = br#"{"version":"0.8.16","platforms":{"windows-x86_64":{"url":"https://example.invalid/a.zip","signature":"sig"}}}"#;
+    fn mock_updater_app() -> tauri::App<tauri::test::MockRuntime> {
+        let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
+        let tauri_conf: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let updater_cfg = tauri_conf["plugins"]["updater"].clone();
+        assert_ne!(
+            updater_cfg
+                .get("dangerousInsecureTransportProtocol")
+                .and_then(|v| v.as_bool()),
+            Some(true),
+            "production tauri.conf.json must NEVER enable dangerousInsecureTransportProtocol"
+        );
+        let macos_conf: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.macos.conf.json")).unwrap();
+        assert_ne!(
+            macos_conf["plugins"]["updater"]
+                .get("dangerousInsecureTransportProtocol")
+                .and_then(|v| v.as_bool()),
+            Some(true),
+            "production tauri.macos.conf.json must NEVER enable dangerousInsecureTransportProtocol"
+        );
+        ctx.config_mut()
+            .plugins
+            .0
+            .insert("updater".to_string(), updater_cfg);
+        tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(ctx)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn loopback_manifest_server_serves_exact_json_body_once() {
+        let body = br#"{"version":"0.8.18","platforms":{"windows-x86_64":{"url":"https://example.invalid/a.zip","signature":"sig"}}}"#;
         let server = start_loopback_manifest_server(body.to_vec()).unwrap();
-        let addr = server
-            .url
-            .strip_prefix("http://")
-            .unwrap()
-            .split('/')
-            .next()
-            .unwrap()
-            .to_string();
-        let mut stream = std::net::TcpStream::connect(addr).unwrap();
-        stream
-            .write_all(b"GET /manifest.json HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        assert!(server.url.starts_with("https://127.0.0.1:"));
+        assert!(server.url.ends_with("/manifest.json"));
+
+        // An unpinned client that does not trust our ephemeral CA must reject the connection.
+        let unpinned = crate::local_http::builder()
+            .timeout(Duration::from_secs(3))
+            .build()
             .unwrap();
-        let mut response = Vec::new();
-        stream.read_to_end(&mut response).unwrap();
-        let text = String::from_utf8(response).unwrap();
-        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
-        let (_, served) = text.split_once("\r\n\r\n").unwrap();
-        assert_eq!(served.as_bytes(), body);
+        assert!(
+            unpinned.get(&server.url).send().await.is_err(),
+            "unpinned client must reject ephemeral loopback CA"
+        );
+
+        // A client pinned exclusively to the ephemeral CA reads the exact JSON cleanly.
+        let root_cert = reqwest::Certificate::from_der(&server.ca_cert_der).unwrap();
+        let pinned = crate::local_http::builder()
+            .timeout(Duration::from_secs(3))
+            .tls_certs_only([root_cert])
+            .build()
+            .unwrap();
+        let res = pinned.get(&server.url).send().await.unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        let served = res.bytes().await.unwrap();
+        assert_eq!(served.as_ref(), body);
         drop(server);
+    }
+
+    #[tokio::test]
+    async fn release_mode_rejects_plain_http_and_accepts_ephemeral_https_manifest_build() {
+        let app = mock_updater_app();
+
+        // Prove the exact Release-only bug class: plain http://127.0.0.1 is
+        // rejected with Error::InsecureTransportProtocol when not(debug_assertions).
+        let plain_http = reqwest::Url::parse("http://127.0.0.1:1/manifest.json").unwrap();
+        let plain_result = app.handle().updater_builder().endpoints(vec![plain_http]);
+        #[cfg(not(debug_assertions))]
+        assert!(
+            matches!(
+                plain_result,
+                Err(tauri_plugin_updater::Error::InsecureTransportProtocol)
+            ),
+            "Release build must reject plain http:// loopback endpoints with InsecureTransportProtocol"
+        );
+        #[cfg(debug_assertions)]
+        assert!(
+            plain_result.is_ok(),
+            "Debug build allows plain http:// endpoints (which is why --release CI gate is mandatory)"
+        );
+
+        // 1. Stable manifest path succeeds through the exact production function.
+        let raw_sig = "untrusted comment: test\nRWTEST\ntrusted comment: file\nRWTEST2\n";
+        let base64_sig = base64::engine::general_purpose::STANDARD.encode(raw_sig);
+        let stable_raw = serde_json::json!({
+            "version": "0.8.19",
+            "notes": "",
+            "pub_date": "2026-12-16T05:00:00Z",
+            "platforms": {
+                "windows-x86_64": {
+                    "url": "https://download.agenteamhub.com/releases/v0.8.19/AgenTeam_0.8.19_x64-setup.exe",
+                    "signature": base64_sig
+                }
+            }
+        });
+        let stable_update = build_plugin_update_from_manifest(
+            app.handle(),
+            "windows-x86_64",
+            &stable_raw,
+            Duration::from_secs(10),
+        )
+        .await
+        .expect("stable loopback HTTPS manifest build must succeed in both debug and release");
+        assert_eq!(stable_update.version, "0.8.19");
+        assert_eq!(stable_update.signature, base64_sig);
+        assert!(stable_update.headers.is_empty());
+
+        // 2. Beta synthesized manifest path succeeds through the exact production function.
+        let darwin_binding = beta_binding_for("darwin-aarch64");
+        let darwin_meta = beta_cache_meta(&darwin_binding);
+        let beta_raw = build_beta_install_manifest(&darwin_meta, "darwin-aarch64").unwrap();
+        let beta_update = build_plugin_update_from_manifest(
+            app.handle(),
+            "darwin-aarch64",
+            &beta_raw,
+            Duration::from_secs(10),
+        )
+        .await
+        .expect("beta loopback HTTPS manifest build must succeed in both debug and release");
+        assert_eq!(beta_update.version, darwin_meta.version);
+        assert_eq!(beta_update.signature, darwin_meta.signature);
+        assert!(beta_update.headers.is_empty());
+    }
+
+    #[test]
+    fn sanitize_error_detail_for_log_redacts_query_and_bearer() {
+        let leaked = "check failed on https://r2.example/pkg.exe?X-Amz-Signature=deadbeef&X-Amz-Credential=ak#frag_secret\nAuthorization: Bearer   secret_token_123  and  bearer\tsecond_secret_456  done";
+        let sanitized = sanitize_error_detail_for_log(leaked);
+        assert!(!sanitized.contains("deadbeef"));
+        assert!(!sanitized.contains("frag_secret"));
+        assert!(!sanitized.contains("secret_token_123"));
+        assert!(!sanitized.contains("second_secret_456"));
+        assert!(!sanitized.contains('\n'));
+        assert!(!sanitized.contains('\t'));
+        assert!(sanitized.contains("?<redacted>#<redacted>"));
+        assert!(sanitized.contains("Bearer <redacted>"));
+        assert!(sanitized.contains("bearer <redacted>"));
+        assert!(sanitized.len() <= MAX_LOG_DETAIL_BYTES);
+
+        // Userinfo + fragment without query.
+        let with_userinfo = "fetch https://alice:super_secret_pw@hub.example/path#access_token=tok999 failed";
+        let sanitized_userinfo = sanitize_error_detail_for_log(with_userinfo);
+        assert!(!sanitized_userinfo.contains("alice"));
+        assert!(!sanitized_userinfo.contains("super_secret_pw"));
+        assert!(!sanitized_userinfo.contains("tok999"));
+        assert_eq!(
+            sanitized_userinfo,
+            "fetch https://<redacted>@hub.example/path#<redacted> failed"
+        );
+
+        // Over-long multi-byte UTF-8 input is truncated strictly within MAX_LOG_DETAIL_BYTES.
+        let long_utf8 = format!(
+            "错误🔐{} https://u:p@host/x?sig=secret#frag Bearer tok",
+            "中".repeat(120)
+        );
+        let truncated = sanitize_error_detail_for_log(&long_utf8);
+        assert!(truncated.len() <= MAX_LOG_DETAIL_BYTES);
+        assert!(truncated.ends_with("..."));
+        assert!(!truncated.contains("secret"));
+        assert!(!truncated.contains("frag"));
+        assert!(!truncated.contains("tok"));
+
+        assert_eq!(
+            sanitize_error_detail_for_log("  InsecureTransportProtocol \r\n "),
+            "InsecureTransportProtocol"
+        );
+    }
+
+    #[test]
+    fn loopback_manifest_server_drop_exits_promptly_when_unused() {
+        let server = start_loopback_manifest_server(b"{}".to_vec()).unwrap();
+        let started = Instant::now();
+        drop(server);
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "unused loopback server Drop must exit promptly without waiting for deadline"
+        );
+    }
+
+    #[tokio::test]
+    async fn loopback_manifest_server_rejects_incomplete_request_and_drop_interrupts_stalled_connection() {
+        use std::io::{Read, Write};
+
+        let body = br#"{"version":"0.8.19","platforms":{"windows-x86_64":{"url":"https://example.invalid/a.exe","signature":"sig"}}}"#;
+
+        // 1. Partial HTTP header followed by EOF must NEVER receive HTTP 200.
+        let server = start_loopback_manifest_server_with_budget(
+            body.to_vec(),
+            Duration::from_millis(400),
+        )
+        .unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(rustls::pki_types::CertificateDer::from(
+                server.ca_cert_der.clone(),
+            ))
+            .unwrap();
+        let client_config = Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+        );
+        let server_name =
+            rustls::pki_types::ServerName::try_from("127.0.0.1".to_string()).unwrap();
+        let partial_tcp = std::net::TcpStream::connect(server.addr).unwrap();
+        let _ = partial_tcp.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = partial_tcp.set_write_timeout(Some(Duration::from_secs(2)));
+        let partial_conn =
+            rustls::ClientConnection::new(Arc::clone(&client_config), server_name).unwrap();
+        let mut partial_tls = rustls::StreamOwned::new(partial_conn, partial_tcp);
+        partial_tls
+            .write_all(b"GET /manifest.json HTTP/1.1\r\nHost: 127.0.0.1")
+            .unwrap();
+        partial_tls.flush().unwrap();
+        let _ = partial_tls.sock.shutdown(std::net::Shutdown::Write);
+        let mut partial_response = Vec::new();
+        let _ = partial_tls.read_to_end(&mut partial_response);
+        assert!(
+            partial_response.is_empty()
+                && !String::from_utf8_lossy(&partial_response).contains("200 OK"),
+            "incomplete request header must never receive HTTP 200"
+        );
+
+        // 2. Stalled connection hitting the 400ms absolute deadline gets closed without HTTP 200,
+        // and the server remains healthy for a subsequent valid pinned HTTPS request.
+        let mut stalled_tcp = std::net::TcpStream::connect(server.addr).unwrap();
+        let _ = stalled_tcp.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut stalled_buf = Vec::new();
+        let _ = stalled_tcp.read_to_end(&mut stalled_buf);
+        assert!(
+            stalled_buf.is_empty(),
+            "stalled connection past deadline must never receive HTTP 200"
+        );
+
+        let root_cert = reqwest::Certificate::from_der(&server.ca_cert_der).unwrap();
+        let pinned = crate::local_http::builder()
+            .timeout(Duration::from_secs(3))
+            .tls_certs_only([root_cert])
+            .build()
+            .unwrap();
+        let res = pinned.get(&server.url).send().await.unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        assert_eq!(res.bytes().await.unwrap().as_ref(), body);
+        drop(server);
+
+        // 3. Dropping the server while an active connection is stalled on the full 3s budget
+        // must interrupt the blocked socket and finish well below the 3s timeout.
+        let server_long = start_loopback_manifest_server(body.to_vec()).unwrap();
+        let held_tcp = std::net::TcpStream::connect(server_long.addr).unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let drop_started = Instant::now();
+        drop(server_long);
+        let drop_elapsed = drop_started.elapsed();
+        drop(held_tcp);
+        assert!(
+            drop_elapsed < Duration::from_secs(1),
+            "Drop must interrupt active stalled socket promptly (took {drop_elapsed:?})"
+        );
     }
 
     #[test]
