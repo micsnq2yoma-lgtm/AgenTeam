@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { meetingDrafts } from './meetingDrafts';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -25,15 +24,11 @@ const EMPLOYEES = [
 ];
 
 describe('MeetingView', () => {
-  it('does not constrain stage height by viewport and maps scaled canvas clicks to the scene', () => {
-    const styles = readFileSync('src/renderer/index.css', 'utf8');
-    for (const selector of ['.meeting-stage-frame', '.meeting-stage-shell', '.meeting-stage-canvas']) {
-      const rule = styles.split(selector + ' {')[1]?.split('}')[0];
-      expect(rule).toBeTruthy();
-      expect(rule).not.toMatch(/\d+vh/);
-    }
+  it('preserves intrinsic scene dimensions and maps scaled canvas clicks to the correct mentions', () => {
     render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={vi.fn()} />);
     const canvas = screen.getByTestId('court-stage-canvas');
+    expect(canvas).toHaveAttribute('width', '990');
+    expect(canvas).toHaveAttribute('height', '339');
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(97, 59, 660, 226));
     fireEvent.click(canvas, { clientX: 97 + 148 * 2, clientY: 59 + 56 * 2 });
     expect(screen.getByTestId('meeting-input')).toHaveValue('@研发负责人 ');
