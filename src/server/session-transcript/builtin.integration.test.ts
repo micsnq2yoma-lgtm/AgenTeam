@@ -2062,6 +2062,44 @@ it('auto-approves builtin cron tool calls without a card but keeps interactive a
   await expect(interactive).resolves.toMatchObject({ behavior: 'deny' });
 });
 
+it('keeps group tool grants scoped to the FIFO output owner across both SDK hooks', async () => {
+  const options = await startSdkContractSession();
+  const { imRequestRegistry } = await import('../utils/im-request-registry');
+  const { imGroupPolicy } = await import('../host-interaction');
+  const turn = await import('../builtin-session/turn');
+  (await import('../builtin-session/config')).configState.currentPermissionMode = 'custom';
+  const source = 'telegram_group';
+  const sessionId = agent.getSessionId();
+  const requests = ['owner-1', 'guest', 'owner-2'];
+  try {
+    for (const id of requests) {
+      imRequestRegistry.register(id, sessionId, source).groupPolicy = imGroupPolicy({
+        source, senderIsOwner: id !== 'guest',
+      });
+      turn.pushPendingOutputOwner({ queueId: id, requestId: id, channelSessionId: sessionId,
+        assistantChannelDelivery: 'reply-router' });
+    }
+    for (const id of requests) {
+      expect(turn.peekPendingOutputOwner()?.requestId).toBe(id);
+      const signal = new AbortController().signal;
+      const input = { command: "agenteam record create 'note'" };
+      const ask = await options.canUseTool!('Bash', input, { signal, toolUseID: id, requestId: id });
+      expect(ask?.behavior).toBe(id === 'guest' ? 'deny' : 'allow');
+      const pre = await options.hooks!.PreToolUse![0].hooks[0]({
+        hook_event_name: 'PreToolUse', session_id: sessionId, transcript_path: '', cwd: '',
+        tool_name: 'Bash', tool_input: input, tool_use_id: id, permission_mode: 'bypassPermissions',
+      }, undefined, { signal });
+      const denial = { hookSpecificOutput: { permissionDecision: 'deny' } };
+      if (id === 'guest') expect(pre).toMatchObject(denial);
+      else expect(pre).not.toMatchObject(denial);
+      turn.popPendingOutputOwner();
+    }
+  } finally {
+    turn.clearPendingOutputOwners();
+    for (const id of requests) imRequestRegistry.unregister(id);
+  }
+});
+
 it('checks context MCP provenance in foreground, bypass hooks and background grants', async () => {
   const options = await startSdkContractSession();
   const { configState } = await import('../builtin-session/config');

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { SessionMessage } from '../../shared/types/session-message';
-import { buildMemoryUpdateTranscriptSummary } from './memory-update-summary';
+import { buildMemoryUpdateTranscriptSummary, resolveMemoryUpdateInput } from './memory-update-summary';
 
 function message(
   id: string,
@@ -89,4 +89,13 @@ it('skips the entire group transcript including assistant echoes and legacy rows
   expect(buildMemoryUpdateTranscriptSummary([user, reply], { source: 'custom_plugin_group' }).text).toBe('');
   expect(buildMemoryUpdateTranscriptSummary([{ ...user, metadata: { source: 'telegram_group' } }, reply]).text).toBe('');
   expect(buildMemoryUpdateTranscriptSummary([user, reply], { source: 'weixin_private' }).text).toContain('private group fact');
+});
+
+it('gates only automatic memory updates on the origin transcript', async () => {
+  const read = async () => ({ source: 'telegram_group', messages });
+  expect(await resolveMemoryUpdateInput(true, read)).toEqual({ status: 'skipped', reason: 'no_incremental_transcript' });
+  expect(await resolveMemoryUpdateInput(false, async () => { throw new Error('manual must not load origin'); }))
+    .toEqual({ text: '', messageCount: 0 });
+  expect(await resolveMemoryUpdateInput(true, async () => ({ source: 'telegram_private', messages })))
+    .toMatchObject({ text: expect.stringContaining('question') });
 });

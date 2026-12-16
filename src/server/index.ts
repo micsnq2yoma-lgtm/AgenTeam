@@ -245,7 +245,7 @@ import {
   buildMemoryUpdateReminder,
   MEMORY_UPDATE_COMPLETION_MARKER,
 } from './utils/memory-update-reminder';
-import { buildMemoryUpdateTranscriptSummary } from './session-engine/memory-update-summary';
+import { resolveMemoryUpdateInput } from './session-engine/memory-update-summary';
 import { setImCronContext } from './tools/im-cron-tool';
 // admin-api module (~2900 lines, depends on zod + full config/session/cron surface)
 // is lazy-loaded on first /api/admin/* hit to shave ~150ms off sidecar cold
@@ -11187,23 +11187,10 @@ description: >
             return jsonResponse({ status: 'skipped', reason: 'session_busy' });
           }
 
-          let transcriptSummary: ReturnType<typeof buildMemoryUpdateTranscriptSummary> = {
-            text: '',
-            messageCount: 0,
-          };
-          if (isAuto) {
-            const originSession = await getSessionData(originSessionId);
-            if (!originSession) {
-              return jsonResponse({ status: 'skipped', reason: 'origin_session_not_found' });
-            }
-            transcriptSummary = buildMemoryUpdateTranscriptSummary(originSession.messages, {
-              source: originSession.source,
-              since: summarySince,
-            });
-            if (!transcriptSummary.text) {
-              return jsonResponse({ status: 'skipped', reason: 'no_incremental_transcript' });
-            }
-          }
+          const transcriptSummary = await resolveMemoryUpdateInput(
+            isAuto, () => getSessionData(originSessionId), summarySince,
+          );
+          if ('status' in transcriptSummary) return jsonResponse(transcriptSummary);
 
           // Read UPDATE_MEMORY.md from workspace root
           const updateMdPath = join(currentAgentDir, 'UPDATE_MEMORY.md');

@@ -740,6 +740,33 @@ async fn abort_immediate_reply<A: adapter::ImStreamAdapter>(
     adapter.send_message(&msg.chat_id, text).await
 }
 
+pub(super) async fn handle_enqueue_error<A: adapter::ImStreamAdapter>(
+    router: &reply_router::SharedReplyRouter,
+    adapter: &A,
+    channel_id: &str,
+    msg: &ImMessage,
+    error: &super::router::RouteError,
+) {
+    if error.admission_is_unknown() {
+        router.lock().await.finish_admission(&msg.request_id);
+        return;
+    }
+    router.lock().await.unregister(&msg.request_id).await;
+    let detail = match error {
+        super::router::RouteError::Response(_, body) => body.clone(),
+        _ => error.to_string(),
+    };
+    let _ = abort_immediate_reply(
+        adapter,
+        channel_id,
+        msg,
+        "sidecar_enqueue_failed",
+        &format!("⚠️ {detail}"),
+    )
+    .await;
+    adapter.ack_clear(&msg.chat_id, &msg.message_id).await;
+}
+
 async fn accept_approval_callback(
     pending_approvals: &PendingApprovals,
     client: &reqwest::Client,
@@ -3842,14 +3869,12 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                             "[im] Buffer replay failed requestId={} session_key={} err={}",
                                             buf_request_id, session_key, e,
                                         );
+                                        handle_enqueue_error(
+                                            &reply_router_arc, task_adapter.as_ref(), &task_bot_id, &buf_msg, &e,
+                                        ).await;
                                         if e.admission_is_unknown() {
-                                            // An ambiguous HTTP result is not rejection. Reconcile this
-                                            // exact request; never replay a possibly accepted task.
-                                            reply_router_arc.lock().await.finish_admission(&buf_request_id);
-                                        } else {
-                                            reply_router_arc.lock().await.unregister(&buf_request_id).await;
+                                            break;
                                         }
-                                        break;
                                     }
                                 }
                             }
@@ -4013,27 +4038,9 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     "[im] Enqueue failed requestId={} session_key={} err={}",
                                     request_id, session_key, e,
                                 );
-                                if e.admission_is_unknown() {
-                                    reply_router_arc.lock().await.finish_admission(&request_id);
-                                    return; // outcome reconciliation owns uncertain admission
-                                }
-                                reply_router_arc.lock().await.unregister(&request_id).await;
-                                let e_str = format!("{}", e);
-                                let user_msg = if e_str.starts_with("Sidecar returned ") {
-                                    let inner = e_str.splitn(2, ": ").nth(1).unwrap_or(&e_str);
-                                    format!("⚠️ {}", inner)
-                                } else {
-                                    format!("⚠️ {}", e)
-                                };
-                                let _ = abort_immediate_reply(
-                                    task_adapter.as_ref(),
-                                    &task_bot_id,
-                                    &msg,
-                                    "sidecar_enqueue_failed",
-                                    &user_msg,
-                                )
-                                .await;
-                                task_adapter.ack_clear(&chat_id, &message_id).await;
+                                handle_enqueue_error(
+                                    &reply_router_arc, task_adapter.as_ref(), &task_bot_id, &msg, &e,
+                                ).await;
                                 drop(_permit);
                                 drop(_peer_guard);
                                 drop(peer_lock);

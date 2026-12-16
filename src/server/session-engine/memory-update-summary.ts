@@ -137,3 +137,16 @@ export function buildMemoryUpdateTranscriptSummary(
 
   return { text: kept.join('\n'), coveredThrough, messageCount: entries.length };
 }
+
+/** Admission for POST /api/memory/update. Manual updates never read another transcript. */
+export async function resolveMemoryUpdateInput(
+  auto: boolean,
+  readOrigin: () => Promise<{ source?: string; messages: readonly SessionMessage[] } | null | undefined>,
+  since?: string,
+): Promise<MemoryUpdateTranscriptSummary | { status: 'skipped'; reason: string }> {
+  if (!auto) return { text: '', messageCount: 0 };
+  const origin = await readOrigin();
+  if (!origin) return { status: 'skipped', reason: 'origin_session_not_found' };
+  const summary = buildMemoryUpdateTranscriptSummary(origin.messages, { source: origin.source, since });
+  return summary.text ? summary : { status: 'skipped', reason: 'no_incremental_transcript' };
+}

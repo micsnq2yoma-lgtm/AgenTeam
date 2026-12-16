@@ -127,8 +127,10 @@ impl MessageCoalescer {
                 && msg.source_metadata.parent_id == batch.source_metadata.parent_id
                 && super::inbound_coalesce::reply_anchor(&msg.source_metadata)
                     == super::inbound_coalesce::reply_anchor(&batch.source_metadata)
-                && msg.is_mention == batch.is_mention
-                && msg.reply_to_bot == batch.reply_to_bot
+                // Telegram can omit trigger flags on subsequent fragments.
+                // Only the first fragment may grant a trigger.
+                && ((!msg.is_mention && !msg.reply_to_bot)
+                    || (msg.is_mention == batch.is_mention && msg.reply_to_bot == batch.reply_to_bot))
                 && msg_id_i64 == batch.last_msg_id + 1
                 && time_since_last < self.fragment_merge_ms;
 
@@ -2181,6 +2183,28 @@ mod tests {
                 None, None, false, false,
             );
             assert_eq!(c.push(&msg).len(), usize::from(id != 1));
+        }
+    }
+
+    #[test]
+    fn fragment_trigger_only_flows_from_first_to_tail() {
+        for (mention, reply) in [(true, false), (false, true)] {
+            let mut c = MessageCoalescer::new();
+            let mut first = make_test_msg("room", 1, &"a".repeat(FRAGMENT_MIN_LENGTH));
+            first.is_mention = mention;
+            first.reply_to_bot = reply;
+            assert!(c.push(&first).is_empty());
+            assert!(c
+                .push(&make_test_msg("room", 2, &"b".repeat(FRAGMENT_MIN_LENGTH)))
+                .is_empty());
+            let merged = c.flush_batch_to_msg("room").unwrap();
+            assert_eq!((merged.is_mention, merged.reply_to_bot), (mention, reply));
+            assert_eq!(merged.source_metadata.parts.len(), 2);
+            let mut c = MessageCoalescer::new();
+            c.push(&make_test_msg("room", 0, &"b".repeat(FRAGMENT_MIN_LENGTH)));
+            let separate = c.push(&first);
+            assert_eq!(separate.len(), 1);
+            assert!(!separate[0].is_mention && !separate[0].reply_to_bot);
         }
     }
 

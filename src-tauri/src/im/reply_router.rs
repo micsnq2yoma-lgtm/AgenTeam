@@ -2111,6 +2111,42 @@ mod tests {
         terminal_pause: Option<Arc<TerminalPause>>,
     }
 
+    #[tokio::test]
+    async fn replay_rejection_reports_403_and_clears_only_rejected_request() {
+        let adapter = RecordingAdapter::default();
+        let router = Arc::new(Mutex::new(ReplyRouter::new(
+            Default::default(),
+            Default::default(),
+        )));
+        let mut msg = serde_json::from_value::<crate::im::types::BufferedMessage>(json!({
+            "chat_id":"room", "message_id":"m", "text":"test", "sender_id":"guest",
+            "source_type":"group", "platform":"telegram", "timestamp":"2026-10-20T00:00:00Z", "retry_count":0
+        })).unwrap().to_im_message();
+        for code in [503, 403] {
+            msg.request_id = code.to_string();
+            assert!(router.lock().await.register(
+                msg.request_id.clone(),
+                msg.chat_id.clone(),
+                msg.message_id.clone(),
+                msg.source_type.clone(),
+                None,
+                None,
+                None
+            ));
+            crate::im::agent_channel::handle_enqueue_error(
+                &router,
+                &adapter,
+                "test",
+                &msg,
+                &crate::im::router::RouteError::Response(code, "Builtin required".into()),
+            )
+            .await;
+        }
+        assert_eq!(router.lock().await.request_ids(), ["503"]);
+        assert_eq!(adapter.sent_texts(), ["⚠️ Builtin required"]);
+        assert_eq!(*adapter.ordinary_effects.lock().unwrap(), ["clear"]);
+    }
+
     struct TerminalPause {
         before_accept: bool,
         used: std::sync::atomic::AtomicBool,

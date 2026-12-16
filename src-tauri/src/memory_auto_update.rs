@@ -166,6 +166,8 @@ struct MessageLine {
     created_at: Option<String>,
     #[serde(default)]
     attachments: Option<Value>,
+    #[serde(default)]
+    metadata: Option<Value>,
 }
 
 #[derive(Debug, Default)]
@@ -233,6 +235,7 @@ fn parse_ledger_time(value: Option<&String>) -> Option<DateTime<Utc>> {
 
 #[derive(Debug)]
 enum SessionUpdateOutcome {
+    NoIncrement,
     Updated(Option<String>),
     Busy,
     Canceled,
@@ -826,51 +829,8 @@ pub async fn run_batch<R: Runtime>(
         };
         let outcome =
             update_single_session(&target, sidecar_manager, app_handle, &http_client).await;
-        let attempt_at = Utc::now().to_rfc3339();
-        match &outcome {
-            SessionUpdateOutcome::Updated(covered_through) => {
-                summary.updated += 1;
-                let entry = ledger.sessions.entry(candidate.id.clone()).or_default();
-                entry.last_attempt_at = Some(attempt_at);
-                entry.query_count_at_attempt = Some(candidate.query_count);
-                entry.covered_through = covered_through.clone().or_else(|| summary_since.clone());
-                ulog_info!(
-                    "[memory-auto-update] session {} updated in fresh context",
-                    candidate.id
-                );
-            }
-            SessionUpdateOutcome::Busy => {
-                summary.skipped_busy += 1;
-                ulog_info!(
-                    "[memory-auto-update] session {} busy; will retry on next scan",
-                    candidate.id
-                );
-            }
-            SessionUpdateOutcome::Canceled => break,
-            SessionUpdateOutcome::TerminationUnconfirmed(error) => {
-                let entry = ledger.sessions.entry(candidate.id.clone()).or_default();
-                entry.last_attempt_at = Some(attempt_at);
-                entry.query_count_at_attempt = Some(candidate.query_count);
-                summary.failed += 1;
-                summary.termination_unconfirmed = true;
-                ulog_warn!(
-                    "[memory-auto-update] session {} termination unconfirmed: {}",
-                    candidate.id,
-                    error
-                );
-                break;
-            }
-            SessionUpdateOutcome::Failed(error) => {
-                let entry = ledger.sessions.entry(candidate.id.clone()).or_default();
-                entry.last_attempt_at = Some(attempt_at);
-                entry.query_count_at_attempt = Some(candidate.query_count);
-                summary.failed += 1;
-                ulog_warn!(
-                    "[memory-auto-update] session {} update failed: {}",
-                    candidate.id,
-                    error
-                );
-            }
+        if !record_session_outcome(&outcome, &candidate, &mut summary, &mut ledger, summary_since) {
+            break;
         }
     }
     save_ledger(&ledger);
@@ -999,6 +959,16 @@ fn collect_candidates(
     let Some(agenteam_dir) = crate::app_dirs::agenteam_data_dir() else {
         return vec![];
     };
+    collect_candidates_in(&agenteam_dir, workspace_path, config, summary, ledger)
+}
+
+fn collect_candidates_in(
+    agenteam_dir: &std::path::Path,
+    workspace_path: &str,
+    config: &MemoryAutoUpdateConfig,
+    summary: &mut MemoryAutoUpdateBatchSummary,
+    ledger: &MemoryAutoUpdateLedger,
+) -> Vec<SessionCandidate> {
     let sessions_path = agenteam_dir.join("sessions.json");
     let sessions_content = match std::fs::read_to_string(&sessions_path) {
         Ok(content) => content,
@@ -1038,8 +1008,11 @@ fn collect_candidates(
         // Missing/malformed metadata fails open. A recent JSONL mtime also
         // fails open, covering a durable append whose metadata write failed.
         let metadata = Value::Object(session.other.clone());
+        if has_group_source(&metadata) {
+            continue;
+        }
         let format = match crate::session_transcript::session_format(
-            &agenteam_dir,
+            agenteam_dir,
             &session.id,
             Some(&metadata),
         ) {
@@ -1132,6 +1105,9 @@ fn analyze_session_history(
             Ok(transcript) => transcript,
             Err(_) => return SessionJsonlAnalysis::default(),
         };
+        if transcript.projection.messages.values().any(|msg| has_group_source(&msg["metadata"])) {
+            return SessionJsonlAnalysis::default();
+        }
         let messages: Vec<MessageLine> = transcript
             .projection
             .order
@@ -1163,7 +1139,14 @@ fn analyze_session_jsonl_content(content: &str) -> SessionJsonlAnalysis {
     analyze_session_messages(&lines)
 }
 
+fn has_group_source(metadata: &Value) -> bool {
+    metadata["source"].as_str().is_some_and(|source| source.ends_with("_group"))
+}
+
 fn analyze_session_messages(lines: &[MessageLine]) -> SessionJsonlAnalysis {
+    if lines.iter().any(|msg| msg.metadata.as_ref().is_some_and(has_group_source)) {
+        return SessionJsonlAnalysis::default();
+    }
     let mut last_update_idx: Option<usize> = None;
     let mut last_memory_update_at: Option<DateTime<Utc>> = None;
     let mut last_human_user_at: Option<DateTime<Utc>> = None;
@@ -1359,6 +1342,67 @@ async fn post_memory_update(
             ));
         }
     };
+    classify_memory_response(body)
+}
+
+fn record_session_outcome(
+    outcome: &SessionUpdateOutcome,
+    candidate: &SessionCandidate,
+    summary: &mut MemoryAutoUpdateBatchSummary,
+    ledger: &mut MemoryAutoUpdateLedger,
+    summary_since: Option<String>,
+) -> bool {
+    let attempt_at = Utc::now().to_rfc3339();
+    match outcome {
+        SessionUpdateOutcome::NoIncrement => summary.skipped_no_threshold += 1,
+        SessionUpdateOutcome::Updated(covered_through) => {
+            summary.updated += 1;
+            let entry = ledger.sessions.entry(candidate.id.clone()).or_default();
+            entry.last_attempt_at = Some(attempt_at);
+            entry.query_count_at_attempt = Some(candidate.query_count);
+            entry.covered_through = covered_through.clone().or_else(|| summary_since);
+            ulog_info!(
+                "[memory-auto-update] session {} updated in fresh context",
+                candidate.id
+            );
+        }
+        SessionUpdateOutcome::Busy => {
+            summary.skipped_busy += 1;
+            ulog_info!(
+                "[memory-auto-update] session {} busy; will retry on next scan",
+                candidate.id
+            );
+        }
+        SessionUpdateOutcome::Canceled => return false,
+        SessionUpdateOutcome::TerminationUnconfirmed(error) => {
+            let entry = ledger.sessions.entry(candidate.id.clone()).or_default();
+            entry.last_attempt_at = Some(attempt_at);
+            entry.query_count_at_attempt = Some(candidate.query_count);
+            summary.failed += 1;
+            summary.termination_unconfirmed = true;
+            ulog_warn!(
+                "[memory-auto-update] session {} termination unconfirmed: {}",
+                candidate.id,
+                error
+            );
+            return false;
+        }
+        SessionUpdateOutcome::Failed(error) => {
+            let entry = ledger.sessions.entry(candidate.id.clone()).or_default();
+            entry.last_attempt_at = Some(attempt_at);
+            entry.query_count_at_attempt = Some(candidate.query_count);
+            summary.failed += 1;
+            ulog_warn!(
+                "[memory-auto-update] session {} update failed: {}",
+                candidate.id,
+                error
+            );
+        }
+    }
+    true
+}
+
+fn classify_memory_response(body: MemoryUpdateResponse) -> SessionUpdateOutcome {
     if body.termination_unconfirmed {
         return SessionUpdateOutcome::TerminationUnconfirmed(
             body.reason
@@ -1367,6 +1411,9 @@ async fn post_memory_update(
     }
     match body.status.as_str() {
         "completed" => SessionUpdateOutcome::Updated(body.covered_through),
+        "skipped" if body.reason.as_deref() == Some("no_incremental_transcript") => {
+            SessionUpdateOutcome::NoIncrement
+        }
         "skipped" if body.reason.as_deref() == Some("session_busy") => SessionUpdateOutcome::Busy,
         "timeout" => SessionUpdateOutcome::Failed("turn timed out".to_string()),
         "skipped" => SessionUpdateOutcome::Failed(format!("skipped: {:?}", body.reason)),
@@ -1722,6 +1769,78 @@ mod tests {
         })
         .await
         .expect("deferred Drop owner release completes");
+    }
+
+    #[test]
+    fn active_groups_do_not_pollute_private_memory_batch() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = root.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let at = (Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+        let mut rows = vec![];
+        for (id, source) in [
+            ("desktop", "desktop"),
+            ("private", "telegram_private"),
+            ("group", "feishu_group"),
+            ("legacy", "desktop"),
+        ] {
+            rows.push(
+                serde_json::json!({"id":id,"source":source,"lastActiveAt":at,"agentDir":"/ws"}),
+            );
+            let mut lines = vec![
+                serde_json::json!({"role":"user","content":"hello","timestamp":at})
+                    .to_string();
+                12
+            ];
+            if id == "legacy" {
+                lines.push(
+                    serde_json::json!({"role":"assistant","metadata":{"source":"telegram_group"}})
+                        .to_string(),
+                );
+            }
+            std::fs::write(sessions.join(format!("{id}.jsonl")), lines.join("\n")).unwrap();
+        }
+        std::fs::write(
+            root.path().join("sessions.json"),
+            serde_json::to_vec(&rows).unwrap(),
+        )
+        .unwrap();
+        let mut summary = MemoryAutoUpdateBatchSummary::default();
+        let mut ledger = MemoryAutoUpdateLedger::default();
+        let selected =
+            collect_candidates_in(root.path(), "/ws", &base_config(), &mut summary, &ledger);
+        assert_eq!(
+            selected.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
+            ["desktop", "private"]
+        );
+        let response = serde_json::from_value(
+            serde_json::json!({"status":"skipped","reason":"no_incremental_transcript"}),
+        )
+        .unwrap();
+        let skipped = classify_memory_response(response);
+        assert!(matches!(skipped, SessionUpdateOutcome::NoIncrement));
+        assert!(record_session_outcome(
+            &skipped,
+            &selected[0],
+            &mut summary,
+            &mut ledger,
+            None
+        ));
+        assert!(ledger.sessions.is_empty());
+        for candidate in selected {
+            let response =
+                serde_json::from_value(serde_json::json!({"status":"completed"})).unwrap();
+            assert!(record_session_outcome(
+                &classify_memory_response(response),
+                &candidate,
+                &mut summary,
+                &mut ledger,
+                None
+            ));
+        }
+        assert_eq!((summary.updated, summary.failed), (2, 0));
+        assert_eq!(ledger.sessions.len(), 2);
+        assert!(!ledger.sessions.contains_key("group") && !ledger.sessions.contains_key("legacy"));
     }
 
     fn base_config() -> MemoryAutoUpdateConfig {
