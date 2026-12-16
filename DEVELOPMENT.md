@@ -2,7 +2,7 @@
 
 [返回 README](README.md) · [English](#english) · [贡献指南](CONTRIBUTING.md)
 
-AgenTeam 使用 Tauri v2 + Rust、React 19 + TypeScript，以及 Node.js v24 Sidecar。Agent Runtime 包括 Claude Agent SDK、Integrated DeepSeek Harness 和 Claude Code / Codex 适配。具体模块职责与边界以[架构文档](specs/ARCHITECTURE.md)为准。
+AgenTeam 使用 Tauri v2 + Rust、React 19 + TypeScript，以及 Node.js v24 Sidecar。Agent Runtime 包括 Claude Agent SDK 和 Claude Code / Codex 适配。具体模块职责与边界以[架构文档](specs/ARCHITECTURE.md)为准。
 
 ## 环境准备
 
@@ -103,7 +103,7 @@ specs/                     架构、设计、技术与构建文档
 
 ## English
 
-AgenTeam uses Tauri v2 + Rust, React 19 + TypeScript, and a Node.js v24 Sidecar. Runtimes include Claude Agent SDK, Integrated DeepSeek Harness, and Claude Code / Codex adapters. The [architecture guide](specs/ARCHITECTURE.md) defines module responsibilities and boundaries.
+AgenTeam uses Tauri v2 + Rust, React 19 + TypeScript, and a Node.js v24 Sidecar. Runtimes include Claude Agent SDK and Claude Code / Codex adapters. The [architecture guide](specs/ARCHITECTURE.md) defines module responsibilities and boundaries.
 
 ### Prerequisites
 

@@ -416,7 +416,7 @@ OpenClaw [#162333](https://github.com/openclaw/openclaw/pull/162333) 移除了�
 IM request registry entry 和 SDK output FIFO owner 在工具执行时解析，不能 capture 首条消息 context。这样连续 Session
 既不重复 `/mcp/tools`，也不会因复用 server 而串身份。Bridge 执行时重新以当前 accountId 构造工具 factory 的 agentAccountId，不复用 schema discovery 阶段捕获的执行账号。
 
-Session MCP surface 使用原始插件 JSON Schema 进行 tools/list 和调用校验，不再转换为任意 args record。该代理的内部实现位于 `tools/im-bridge/mcp-server.ts`，仍由原 surface lifecycle 创建。DSH 编译器仅去掉已知标准根 dialect 注解，语义关键字仍按 Runtime 合同检查，不能通过删除约束伪造兼容。
+Session MCP surface 使用原始插件 JSON Schema 进行 tools/list 和调用校验，不再转换为任意 args record。该代理的内部实现位于 `tools/im-bridge/mcp-server.ts`，仍由原 surface lifecycle 创建。
 
 真正的工具调用使用另一条独立预算：
 

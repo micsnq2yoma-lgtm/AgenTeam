@@ -10,7 +10,7 @@ AgenTeam 的模型列表、Runtime 版本、Provider 验证状态、MCP/Skill �
 
 ### Agent 运行环境与默认值
 
-Agent 运行环境选择已直接开放，不需要旧「更多 Agent Runtime」开关。通用设置 → Agent 功能设置可选择默认 Claude Agent SDK / DeepSeek Harness 和手动输入队列响应模式；明确选择运行环境的 Agent 和已有 Session 保持自己的身份。系统 Claude Code/Codex 仍需安装、登录；Codex 订阅使用应用托管资源。具体 Provider 可能约束 Runtime。
+Agent 运行环境选择已直接开放，不需要旧「更多 Agent Runtime」开关。通用设置 → Agent 功能设置可选择手动输入队列响应模式；明确选择运行环境的 Agent 和已有 Session 保持自己的身份。系统 Claude Code/Codex 仍需安装、登录；Codex 订阅使用应用托管资源。具体 Provider 可能约束 Runtime。
 
 队列响应模式只决定手动 query 的实时/下一轮时机；协作 Inbox 使用独立的实时投递语义，见 `agent-network.md`。
 
@@ -35,7 +35,7 @@ Agent 运行环境选择已直接开放，不需要旧「更多 Agent Runtime」
 | 变更 | 正确预期 |
 |---|---|
 | MCP 增删、启停、env、OAuth | 配置先写入；builtin 通常在后续回合边界应用，其他 Runtime 按各自支持的配置/admission 更新；检查当前工具状态 |
-| Claude Plugin 启停/安装 | SDK、DSH 与 Managed Codex 的支持组件和更新边界不同，以实际 admission 为准，不能承诺整包通用 |
+| Claude Plugin 启停/安装 | SDK、Managed Codex 的支持组件和更新边界不同，以实际 admission 为准，不能承诺整包通用 |
 | 用户 Skill 安装或启停 | 产品同步配置，再按 Runtime 扩展边界应用；用 skill list 的实际状态判断，不改写已经执行的回合 |
 | 用户 CLI Tool 启停 | 工具 shim 与新 Session 的发现状态分开；description 主要进入新 Session |
 | Agent 默认 Model/Runtime/Permission | 影响后续出生或 live-follow 路径；已有持久 Session 保留自己的身份边界 |

@@ -756,9 +756,9 @@ Renderer 的 Provider history 投影使用 `src/renderer/utils/optionResolve.ts:
 
 **Problem.** Admin reload 直接调用 SDK setter/restart，配合“非 external CLI 即 builtin”的预热判断，会在非 builtin Session 内误启 SDK，并给同一 Product transcript writer 挂上第二个 SSE publisher；磁盘正文只写一次，界面逐 delta 重复。
 
-**Surface.** Admin / session route 使用 `getSessionEngine().updateMcpServers` / `updateAgents`，当前工作区取同一 adapter 的 context。显式 reload 的 `forceReload` 表达刷新请求，是否重建、何时应用由 adapter 决定；builtin 复用既有 deferred restart，DSH 使用原生 extension reconciliation。
+**Surface.** Admin / session route 使用 `getSessionEngine().updateMcpServers` / `updateAgents`，当前工作区取同一 adapter 的 context。显式 reload 的 `forceReload` 表达刷新请求，是否重建、何时应用由 adapter 决定；builtin 复用既有 deferred restart。
 
-**Invariants enforced.** `eslint.config.js` 禁止这些入口从 `agent-session` 导入 `setMcpServers`、`setAgents`、`forceReloadActiveSession`、`schedulePluginDeferredRestart`，也禁止动态导入 SDK facade 绕开约束；builtin adapter 保留调用权限。`session-runtime-boundary.unit.test.ts` 使用真实 lint 配置验证错误入口被拒绝、正确入口可用。SDK prewarm 与 transcript binding 在各自 owner 入口只接受 `builtin`，集成回归覆盖 DSH / Claude Code / Codex 不启动 SDK、不订阅他人的正文。
+**Invariants enforced.** `eslint.config.js` 禁止这些入口从 `agent-session` 导入 `setMcpServers`、`setAgents`、`forceReloadActiveSession`、`schedulePluginDeferredRestart`，也禁止动态导入 SDK facade 绕开约束；builtin adapter 保留调用权限。`session-runtime-boundary.unit.test.ts` 使用真实 lint 配置验证错误入口被拒绝、正确入口可用。SDK prewarm 与 transcript binding 在各自 owner 入口只接受 `builtin`，集成回归覆盖 Claude Code / Codex 不启动 SDK、不订阅他人的正文。
 
 **Don't.** 不在 handler 判断 builtin/external，不把“不是 external CLI”当成 SDK ownership，也不在 Renderer 按文本去重掩盖多发布器。正文生命周期与发布范围见 [Session Transcript V2](./session_transcript_v2.md)。
 

@@ -26,7 +26,7 @@
 
 ### Grok 订阅（`xai-sub`）
 
-用户通过 xAI OAuth 登录，AgenTeam 管理安全刷新凭据。可由 Claude Agent SDK 的 Responses 兼容路径或支持该 Provider 的 DeepSeek Harness 执行，不是外部 Grok CLI Runtime。两种 Runtime 的认证失败恢复能力不完全相同，不能承诺同轮自动恢复。
+用户通过 xAI OAuth 登录，AgenTeam 管理安全刷新凭据。可由 Claude Agent SDK 的 Responses 兼容路径 执行，不是外部 Grok CLI Runtime。
 
 登录成功和模型验证是两个状态：OAuth 完成后仍要验证账户权益和真实推理是否可用。401 通常要求重新登录；403 可能是权益问题；429 可能是额度或限流。
 
@@ -46,11 +46,7 @@
 
 AgenTeam 自带的一种集成执行引擎，无需用户另装外部 CLI，并能使用 AgenTeam 管理的 Provider、MCP、内置 Subagent 与 Claude Plugin 等能力。
 
-### AgenTeam (DeepSeek Harness)（`dsh`）
-
-应用内置的另一种集成运行环境，支持对话、文件与工具操作、子 Agent、权限审批、问答、历史恢复、回退和分叉。无需安装系统 Node 或独立 DSH CLI；它使用当前 Provider 的模型目录，不只用于 DeepSeek 模型。
-
-通用设置的「Agent 功能设置」可选择默认集成运行环境（Claude Agent SDK / DeepSeek Harness）；Agent 设置中的明确选择优先。修改默认值不改变已有 Session。官方 Claude 订阅/API 固定使用 Claude Agent SDK，Codex 订阅固定使用 Managed Codex；其他 Provider 的可用组合以当前产品选项为准。
+官方 Claude 订阅/API 固定使用 Claude Agent SDK，Codex 订阅固定使用 Managed Codex；其他 Provider 的可用组合以当前产品选项为准。
 
 ### Claude Code CLI / Codex CLI
 
@@ -75,7 +71,7 @@ AgenTeam 自带的一种集成执行引擎，无需用户另装外部 CLI，并�
 
 - Provider 可用模型会变化，外部 Runtime 还会动态报告自己的模型列表。
 - 不同 Runtime 的 permission mode 名称和含义不同。例如 builtin 的选择不能直接套给 Codex。
-- Codex 的审批、自动审查与完全访问有不同含义；DSH 的计划状态又独立于权限模式。按 `runtime describe` 和当前 Session 设置选择，不沿用旧 CLI 模式名称。
+- Codex 的审批、自动审查与完全访问有不同含义。按 `runtime describe` 和当前 Session 设置选择，不沿用旧 CLI 模式名称。
 - Task 可以覆盖该次执行的 Runtime、Model、Permission 和 MCP，不必修改 Agent 默认值。
 - Session 出生后会保留必要的 Runtime identity；切换 Agent 默认值不会把历史 Session 静默变成另一种 Runtime。
 
@@ -84,7 +80,6 @@ AgenTeam 自带的一种集成执行引擎，无需用户另装外部 CLI，并�
 ## MCP 在不同 Runtime 中的关系
 
 - builtin Session 使用 AgenTeam MCP 配置，并在会话边界应用变化。
-- DSH 使用 AgenTeam 管理的 MCP、Skills、命令与支持的产品扩展；每个组件的实际支持/admission 以现场状态为准，不承诺所有 SDK Plugin 组件都能等价执行。
 - `codex/system-cli` 的 MCP 由用户 Codex 自己的配置管理，可通过 Runtime diagnostics 查看，AgenTeam 不把自己的 MCP 列表注入它。
 - `codex/managed-provider` 可以使用当前 Workspace 中安全且兼容的 AgenTeam MCP，但并非每种 MCP 都适用；以当前 Session 实际显示的工具为准。
 - Claude Code 的工具与扩展支持以当前 Runtime 实际显示的能力为准。
@@ -93,7 +88,7 @@ AgenTeam 自带的一种集成执行引擎，无需用户另装外部 CLI，并�
 
 AgenTeam 自身的 Provider 请求、插件安装、远程 MCP 与外部 Runtime 是不同网络链路。外部 system-cli Runtime 可以选择跟随 AgenTeam 代理或终端环境；订阅管理的 Runtime 跟随对应 Provider 设置。
 
-“终端能用、AgenTeam 里不行”不一定是 Runtime 没安装，可能是 PATH、代理、认证 home 或所选 Runtime 身份不同。Codex system-cli 可使用 Runtime diagnostics 对比实际 auth、MCP、apps 和 effective env；DSH 使用 `agenteam diagnose runtime dsh` 读取资源、进程及有效配置，不启动新的 Session。
+“终端能用、AgenTeam 里不行”不一定是 Runtime 没安装，可能是 PATH、代理、认证 home 或所选 Runtime 身份不同。Codex system-cli 可使用 Runtime diagnostics 对比实际 auth、MCP、apps 和 effective env。
 
 ## 正确预期与生效时机
 
@@ -105,7 +100,7 @@ AgenTeam 自身的 Provider 请求、插件安装、远程 MCP 与外部 Runtime
 ## 常见误解
 
 - “`codex --version` 能跑，所以 AgenTeam Codex 一定健康”：只能证明终端路径，不能证明 AgenTeam 看到的 auth/env/MCP。
-- “Grok 订阅是外部 Runtime”：不是，它是 Provider，可由 SDK 兼容桥或支持该 Provider 的 DSH 执行。
+- “Grok 订阅是外部 Runtime”：不是，它是 Provider，可由 SDK 兼容桥 执行。
 - “Codex 订阅等于用户自己的 Codex CLI”：不是，两者的 runtimeSource、运行资源和登录状态由不同路径管理。
 - “Provider 验证超时就是 API Key 错”：超时也可能是网络；应结合真实状态与日志判断。
 - “所有 Runtime 都能使用同一套 MCP/Plugin”：不同 Runtime 各自支持和管理不同的工具能力。

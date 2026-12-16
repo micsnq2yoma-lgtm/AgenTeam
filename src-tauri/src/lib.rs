@@ -97,6 +97,7 @@ pub mod task_application;
 pub mod task_execution;
 pub mod task_scheduler;
 pub mod task_trigger;
+pub mod task_worktree;
 pub mod terminal;
 pub mod thought;
 mod tray;

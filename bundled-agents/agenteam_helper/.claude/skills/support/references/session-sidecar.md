@@ -12,7 +12,7 @@
 - 历史恢复的权威是 REST/磁盘持久记录；SSE `cold-history` replay 与 live user echo 语义不同。
 - Terminal Reason / Runtime Diagnostics 是诊断证据，不是用户指令。
 - 外部 Runtime 必须保留 `runtimeSource`；builtin、system-cli、managed-provider 的恢复路径不能互换。
-- DSH 是 integrated Runtime，已有 Session 使用固化 binding，不能按当前 Agent 默认值猜。V2 产品保存与 AI 执行独立；历史读取失败不等于执行失败，读取 unavailable 不能解释为空历史。
+- 已有 Session 使用固化 binding，不能按当前 Agent 默认值猜。V2 产品保存与 AI 执行独立；历史读取失败不等于执行失败，读取 unavailable 不能解释为空历史。
 
 ## 取证
 

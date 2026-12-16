@@ -29,4 +29,4 @@ Tauri 更新签名用于客户端验证安装包。Windows 文件属性显示的
 
 已有健康版本时，执行 `.\rollback_release.ps1 -HealthyTag v<健康版本>` 将 GitHub Latest 指回该发行版。客户端在安装前重读稳定清单。已经装上问题版本的用户需要更高版本号的修复包。第一个版本缺少历史回退目标时，可撤下有问题的发行版并发布更高版本的修复包。
 
-Ubuntu 暂时手工分发 DEB。macOS 进入稳定频道前须备好 AgenTeam 的 Developer ID、公证凭据，在目标架构验收后，将相应签名归档添加到同一个版本清单。CLIProxy、DSH、Cuse、语音模型等还有各自的外部来源，具体版本与完整性校验见各资源锁。
+Ubuntu 暂时手工分发 DEB。macOS 进入稳定频道前须备好 AgenTeam 的 Developer ID、公证凭据，在目标架构验收后，将相应签名归档添加到同一个版本清单。CLIProxy、Cuse、语音模型等还有各自的外部来源，具体版本与完整性校验见各资源锁。
