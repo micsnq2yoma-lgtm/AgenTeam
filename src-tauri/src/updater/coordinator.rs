@@ -3925,10 +3925,10 @@ async fn resolve_stable_update_for_install(
     let running_version = app.package_info().version.to_string();
     let endpoint = match resolve_stable_endpoint(app, target, &running_version) {
         Ok(endpoint) => endpoint,
-        Err(err) => {
+        Err(()) => {
             ulog_warn!(
-                "[updater] stable install endpoint resolve failed detail={}",
-                sanitize_error_detail_for_log(&err)
+                "[updater] stable install endpoint resolve failed target={}",
+                target
             );
             return StableResolveOutcome::Network(UpdaterErrorCode::ServerError);
         }
