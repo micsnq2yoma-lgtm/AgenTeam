@@ -4,6 +4,8 @@ use super::*;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CronExecutePayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_cwd: Option<String>,
     pub task_id: String,
     /// Ordinary SessionEngine queue identity for this concrete Task turn.
     pub queue_id: String,
@@ -450,6 +452,7 @@ mod tests {
 
     fn task_payload(initialize_session: bool) -> CronExecutePayload {
         CronExecutePayload {
+            execution_cwd: None,
             task_id: "task-1".to_string(),
             queue_id: "queue-1".to_string(),
             prompt: "run".to_string(),

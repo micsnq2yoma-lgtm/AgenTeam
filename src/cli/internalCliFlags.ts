@@ -85,6 +85,8 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "config/get": ["key"],
   "config/set": ["key","value"],
   "config/unset": ["key"],
+  "task/worktree": ["repo","leaseId","force"],
+  "task/create-direct": ["worktreeRepo","baseRef","branchPrefix"],
   "task/comment": ["body","bodyFile","id","replyTo"],
   "task/trigger/validate": ["checkpointFile","expect","id","workspacePath"],
   "thought/list": ["all","archived","kind","limit","query","tag"],

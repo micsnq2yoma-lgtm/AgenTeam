@@ -402,6 +402,7 @@ pub(super) fn task_input_from_cron_config(
         .unwrap_or_else(|| normalize_path(&config.workspace_path));
 
     Ok(crate::task::TaskCreateDirectInput {
+        worktree_isolation: None,
         name: config.name.clone().unwrap_or_else(|| {
             config
                 .prompt

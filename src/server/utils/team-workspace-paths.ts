@@ -1,3 +1,4 @@
+import { taskExecutionDirectory } from './task-execution-directory';
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 
@@ -136,6 +137,11 @@ export function resolveTeamWorkspacePathsForSession(
   );
 
   const verifyExists = options?.verifyExists !== false;
+  const checkout = taskExecutionDirectory(options?.sessionId);
+  if (checkout) {
+    if (verifyExists && !isExistingDirectory(checkout)) throw new Error('Task worktree is missing');
+    return { ...resolved, executionCwd: checkout, isDualDirectoryMode: true, additionalReadWriteDirs: [] };
+  }
   if (verifyExists && resolved.isDualDirectoryMode && !isExistingDirectory(resolved.executionCwd)) {
     console.warn(
       `[team-workspace-paths] Mounted executionCwd does not exist on disk (${resolved.executionCwd}); falling back to soulHomeDir (${resolved.soulHomeDir}).`,

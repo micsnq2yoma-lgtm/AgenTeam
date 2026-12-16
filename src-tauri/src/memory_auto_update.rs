@@ -516,6 +516,7 @@ pub async fn configure_memory_auto_update_task(
     } else {
         store
             .create_system_managed_direct(crate::task::TaskCreateDirectInput {
+                worktree_isolation: None,
                 name: MANAGED_AUTO_UPDATE_NAME.to_string(),
                 executor: crate::task::TaskExecutor::Agent,
                 description: Some("System-managed memory auto-update dispatcher.".to_string()),

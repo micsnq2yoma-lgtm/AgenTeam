@@ -5011,3 +5011,11 @@ describe('Record details and deletion owner routing', () => {
     await expect(handleTaskGet({ id: 'missing' })).resolves.toMatchObject({ success: false, code: 'not_found', error: 'Task not found: missing' });
   });
 });
+
+it('preserves the worktree release failure from management', async () => {
+  const { handleTaskWorktree } = await import('./admin-api');
+  managementApiMocks.managementApi.mockResolvedValueOnce({ok:false,code:'task_worktree_error',error:'Dirty'});
+  expect(await handleTaskWorktree({op:'release',repoRoot:'/repo',leaseId:'id'})).toMatchObject({
+    success:false,code:'task_worktree_error',error:'Dirty',
+  });
+});

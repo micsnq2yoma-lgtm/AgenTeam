@@ -2180,6 +2180,24 @@ describe('session-engine selector and adapters', () => {
     await prepared.release?.();
   });
 
+  it('loads workspace MCP from the registered project while a checkout is bound', async () => {
+    const { bindTaskExecutionDirectory } = await import('../utils/task-execution-directory');
+    const unbind = bindTaskExecutionDirectory('builtin-session', '/worktree', true);
+    try {
+      const result = await getSessionEngine().prepareScheduledTurn({
+        sessionId: 'builtin-session',
+        workspacePath: '/workspace',
+        scenario: { type: 'cron', taskId: 'isolated', intervalMinutes: 15, aiCanExit: false },
+        operation: { kind: 'task', initializeSession: true, beforeDispatch: async () => ({ accepted: true }) },
+      });
+      expect(result.success).toBe(true);
+      expect(mocks.findProjectAgentByWorkspacePath).toHaveBeenCalledWith('/workspace');
+      expect(mocks.getEffectiveMcpServers).toHaveBeenCalledWith('/workspace');
+      expect(mocks.applyMcpOverrideAndAwaitReady).toHaveBeenCalledWith([{id:'fs'}]);
+      if (result.success) await result.release?.();
+    } finally { unbind(); }
+  });
+
   it('reconciles a new builtin Task Session to its exact MCP override before dispatch', async () => {
     const beforeDispatch = vi.fn(async () => ({ accepted: true }));
     const result = await getSessionEngine().prepareScheduledTurn({

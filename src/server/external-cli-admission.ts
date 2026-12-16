@@ -24,6 +24,10 @@ export function externalTaskWorkspaceFailure(
   route: string,
   payload: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
+  if (caller.kind === 'external-cli' && (route === 'task/worktree'
+    || (route === 'task/create-direct' && payload.worktreeIsolation !== undefined))) {
+    return { success: false, code: 'EXTERNAL_CLI_CAPABILITY_NOT_OPEN', error: 'Worktrees require an internal caller.' };
+  }
   if (
     caller.kind !== 'external-cli'
     || (route !== 'task/list' && route !== 'task/create-direct')

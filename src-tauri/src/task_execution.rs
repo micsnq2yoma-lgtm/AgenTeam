@@ -160,6 +160,75 @@ pub(crate) async fn execute_managed_task(
     })
 }
 
+/// Resolve the execution directory only after admission. Never change the Task's
+/// workspace identity: scheduling, authorization and artifacts remain with its owner.
+pub(crate) async fn execution_workspace(
+    task: &Task,
+) -> Result<(&str, Option<String>), TaskExecutionFailure> {
+    let Some(spec) = task.worktree_isolation.clone() else {
+        return Ok((&task.workspace_path, None));
+    };
+    if run_mode(task) != TaskRunMode::NewSession || task.preselected_session_id.is_some() {
+        return Err(TaskExecutionFailure::permanent(
+            "worktreeIsolation requires new-session",
+        ));
+    }
+    let id = task.id.clone();
+    let lease = tokio::task::spawn_blocking(move || spec.checkout(&id))
+        .await
+        .map_err(|e| TaskExecutionFailure::permanent(e.to_string()))?
+        .map_err(|e| TaskExecutionFailure::permanent(format!("worktreeIsolation: {e:?}")))?;
+    Ok((
+        &task.workspace_path,
+        Some(lease.worktree_path.to_string_lossy().into_owned()),
+    ))
+}
+
+fn worktree_terminal(task: &Task) -> bool {
+    task.worktree_isolation.is_some()
+        && matches!(
+            task.status,
+            TaskStatus::Done | TaskStatus::Stopped | TaskStatus::Deleted
+        )
+}
+
+pub(crate) async fn finish_terminal_checkout(current: Task) {
+    if !worktree_terminal(&current)
+        || crate::task_scheduler::get_task_scheduler()
+            .is_executing(&current.id)
+            .await
+    {
+        return;
+    }
+    if let Some(spec) = current.worktree_isolation {
+        let id = current.id.clone();
+        let result = tokio::task::spawn_blocking(move || spec.finish(&id)).await;
+        if !matches!(result, Ok(Ok(()))) {
+            ulog_warn!("[task] retained worktree task={}: {:?}", current.id, result);
+        }
+    }
+}
+
+/// Called after durable status changes and again when the execution claim is
+/// retired. A pending/unconfirmed stop must never remove a writer's cwd.
+pub(crate) fn release_terminal_worktree(
+    task: &Task,
+    tasks: &Arc<tokio::sync::RwLock<std::collections::HashMap<String, Task>>>,
+) {
+    if !worktree_terminal(task) {
+        return;
+    }
+    let id = task.id.clone();
+    let tasks = tasks.clone();
+    tauri::async_runtime::spawn(async move {
+        let _control = crate::task_scheduler::acquire_task_control(&id).await;
+        let current = tasks.read().await.get(&id).cloned();
+        if let Some(current) = current {
+            finish_terminal_checkout(current).await;
+        }
+    });
+}
+
 pub(crate) async fn execute_task(
     handle: &AppHandle,
     task: &Task,
@@ -221,8 +290,15 @@ pub(crate) async fn execute_task(
             TaskExecutionFailure::permanent(format!("task {} disappeared before dispatch", task.id))
         })?
         .map_err(TaskExecutionFailure::permanent)?;
+    let (workspace, execution_cwd) = execution_workspace(task).await?;
+    let prompt = if let Some(workspace) = &execution_cwd {
+        format!("Work only in this isolated Git worktree: {workspace}\n\n{prompt}")
+    } else {
+        prompt
+    };
     let effective_run_mode = run_mode(task);
     let payload = CronExecutePayload {
+        execution_cwd,
         task_id: task.id.clone(),
         queue_id: queue_id.to_string(),
         prompt,
@@ -234,7 +310,11 @@ pub(crate) async fn execute_task(
                 .as_ref()
                 .is_some_and(|conditions| conditions.ai_can_exit),
         ),
-        permission_mode: Some(task.permission_mode.clone().unwrap_or_default()),
+        permission_mode: if task.worktree_isolation.is_some() {
+            task.permission_mode.clone()
+        } else {
+            Some(task.permission_mode.clone().unwrap_or_default())
+        },
         model: initialize_session.then(|| task.model.clone()).flatten(),
         provider_id: initialize_session
             .then(|| task.provider_id.clone())
@@ -259,7 +339,7 @@ pub(crate) async fn execute_task(
     let result = execute_cron_task(
         handle,
         &sidecar,
-        &task.workspace_path,
+        workspace,
         payload,
         session_lifecycle,
     )

@@ -3646,7 +3646,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'cc-plugin/list', 'cc-plugin/show', 'cc-plugin/install', 'cc-plugin/uninstall', 'cc-plugin/enable', 'cc-plugin/disable',
   'skill/list', 'skill/info', 'skill/add', 'skill/remove', 'skill/enable', 'skill/disable', 'skill/sync',
   'config/list', 'config/get', 'config/set', 'config/unset',
-  'task/list', 'task/get', 'task/notification', 'task/comments', 'task/comment', 'task/create-direct', 'task/run',
+  'task/worktree', 'task/list', 'task/get', 'task/notification', 'task/comments', 'task/comment', 'task/create-direct', 'task/run',
   'task/run-now', 'task/rerun', 'task/trigger/validate', 'task/trigger/test', 'task/check-now',
   'task/reset-checkpoint', 'task/update', 'task/update-status', 'task/start', 'task/stop', 'task/runs', 'task/append-session', 'task/archive', 'task/delete',
   'thought/list', 'thought/create', 'record/list', 'record/create', 'record/get', 'record/delete',
@@ -5819,6 +5819,21 @@ export function buildRequestBody(
       id: requirePositional(rest[0] ?? (flags.id as string | undefined), 'task-id', `task ${action}`, 'id'),
       ...taskCliCaller(),
     };
+    if (action === 'worktree') {
+      const op = rest[0];
+      if (rest.length !== 1 || !['list', 'reconcile', 'release', 'prune-stale'].includes(op ?? '')) {
+        return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'Expected task worktree list|reconcile|release|prune-stale' });
+      }
+      const repoRoot = requireNonEmptyStringFlag(flags.repo, 'repo', 'task worktree');
+      if ((flags.leaseId !== undefined && op !== 'release' && op !== 'prune-stale')
+        || (flags.force !== undefined && (op !== 'release' || flags.force !== true))) {
+        return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'Only release accepts --force. Only release and prune-stale accept --lease-id.' });
+      }
+      if (op === 'release' || op === 'prune-stale') {
+        return { op, repoRoot, ...(flags.force === true ? { force: true } : {}), leaseId: requireNonEmptyStringFlag(flags.leaseId, 'lease-id', 'task worktree') };
+      }
+      return { op, repoRoot };
+    }
     if (action === 'trigger') {
       const triggerAction = rest[0];
       if (triggerAction === 'validate') {
@@ -5888,6 +5903,13 @@ export function buildRequestBody(
       // text — avoids shell-escape hell for multi-line / backtick / quoted
       // markdown) takes precedence over `--taskMdContent` when both are
       // set. Mirrors the `cron add --prompt-file` pattern above.
+      const worktreeIsolation = flags.worktreeRepo !== undefined || flags.baseRef !== undefined || flags.branchPrefix !== undefined
+        ? {
+            repoRoot: requireNonEmptyStringFlag(flags.worktreeRepo, 'worktree-repo', 'task create-direct'),
+            baseRef: flags.baseRef === undefined ? undefined : requireNonEmptyStringFlag(flags.baseRef, 'base-ref', 'task create-direct'),
+            branchPrefix: flags.branchPrefix === undefined ? undefined : requireNonEmptyStringFlag(flags.branchPrefix, 'branch-prefix', 'task create-direct'),
+          }
+        : undefined;
       const taskMdContent = resolveTaskMdContent(flags);
       const taskMdFile = flags.taskMdFile ?? flags.taskMdContentFile;
       const executionMode = resolveTaskExecutionMode(flags, true);
@@ -5900,6 +5922,7 @@ export function buildRequestBody(
         : (executionMode === 'recurring' && cronExpression?.trim() ? resolveLocalTimezone() : undefined);
       const endConditions = buildTaskEndConditions(flags);
       return {
+        ...(worktreeIsolation ? { worktreeIsolation } : {}),
         name: rest[0] || flags.name,
         executor: flags.executor ?? 'agent',
         description: flags.description,

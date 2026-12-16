@@ -518,6 +518,8 @@ pub struct TaskExternalSource {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_isolation: Option<crate::task_worktree::Isolation>,
     #[serde(flatten)]
     pub continuity: Continuity,
     pub id: String,
@@ -1176,6 +1178,8 @@ pub(crate) async fn project_task_list(tasks: Vec<Task>) -> Vec<TaskProjection> {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskCreateDirectInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_isolation: Option<crate::task_worktree::Isolation>,
     pub name: String,
     pub executor: TaskExecutor,
     #[serde(default)]
@@ -1654,6 +1658,10 @@ pub struct TaskStore {
 }
 
 impl TaskStore {
+    pub(crate) fn release_terminal_worktree(&self, task: &Task) {
+        crate::task_execution::release_terminal_worktree(task, &self.inner);
+    }
+
     /// Create a new store. Scans disk, runs crash-recovery migration on any
     /// running/verifying rows (PRD §9.1.1), and returns a handle with the live
     /// (post-recovery) map.
@@ -2821,6 +2829,18 @@ impl TaskStore {
         {
             return Err("knowledge curator creation requires an App-owned library binding".into());
         }
+        if let Some(spec) = &input.worktree_isolation {
+            spec.validate()
+                .map_err(|e| format!("invalid worktreeIsolation: {e:?}"))?;
+            if input.executor != TaskExecutor::Agent
+                || input.managed_kind.is_some()
+                || input.run_mode == Some(TaskRunMode::SingleSession)
+                || input.preselected_session_id.is_some()
+            {
+                return Err("worktreeIsolation requires an ordinary new-session agent task".into());
+            }
+            input.run_mode = Some(TaskRunMode::NewSession);
+        }
         let initial_status = if curator_kb_id.is_some() {
             TaskStatus::Stopped
         } else {
@@ -2885,6 +2905,7 @@ impl TaskStore {
 
         let t = Task {
             continuity: Continuity::default(),
+            worktree_isolation: input.worktree_isolation,
             id: id.clone(),
             name: input.name,
             executor: input.executor,
@@ -3069,6 +3090,7 @@ impl TaskStore {
 
         let t = Task {
             continuity: Continuity::default(),
+            worktree_isolation: None,
             id: id.clone(),
             name: input.name,
             executor: input.executor,
@@ -3249,6 +3271,7 @@ impl TaskStore {
 
         let t = Task {
             continuity: Continuity::default(),
+            worktree_isolation: None,
             id: id.clone(),
             name: input.name,
             executor: input.executor,
@@ -3714,6 +3737,13 @@ impl TaskStore {
             return Err(String::from(TaskOpError::update_rejected_while_running()));
         }
         existing.continuity.require_ordinary_access(existing.status)?;
+        if existing.worktree_isolation.is_some()
+            && (input.executor == Some(TaskExecutor::User)
+                || input.run_mode == Some(TaskRunMode::SingleSession)
+                || input.preselected_session_id.is_some())
+        {
+            return Err("worktreeIsolation requires new-session".into());
+        }
         if input.execution_mode == Some(TaskExecutionMode::Loop) {
             return Err("Loop task mode is retired; use a Session Goal".to_string());
         }
@@ -4163,6 +4193,7 @@ impl TaskStore {
             None
         };
 
+        self.release_terminal_worktree(&updated);
         // Legacy progress.md is intentionally not touched here. New ordinary
         // Tasks use task.md as their single semantic contract; TaskStore's
         // status_history remains the authoritative machine audit trail.
@@ -4545,6 +4576,7 @@ impl TaskStore {
         *inner = next;
         drop(inner);
         drop(session_lifecycle);
+        self.release_terminal_worktree(&updated);
 
         emit_task_event(
             "task:execution-complete",
@@ -4789,6 +4821,7 @@ impl TaskStore {
         }
         *inner = next;
         drop(inner);
+        self.release_terminal_worktree(&updated);
         self.reconcile_task_comment_notification_index(&updated);
         if let Err(error) = self.remove_trigger_state(id).await {
             ulog_warn!(
@@ -6090,8 +6123,113 @@ mod tests {
             .await
     }
 
+    #[tokio::test]
+    async fn optional_worktree_round_trips_and_routes_task_execution() {
+        ensure_test_docs_root();
+        let dir = crate::task_worktree::tests::repo().unwrap();
+        let store = TaskStore::new(dir.path().join("data"));
+        let legacy = store
+            .create_direct(sample_direct_input(dir.path()))
+            .await
+            .unwrap();
+        let json = serde_json::to_value(&legacy).unwrap();
+        assert!(json.get("worktreeIsolation").is_none());
+        let old: Task = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            crate::task_execution::execution_workspace(&old)
+                .await
+                .unwrap(),
+            (old.workspace_path.as_str(), None)
+        );
+
+        let mut input = sample_direct_input(dir.path());
+        let root = dir.path().join("repo");
+        let config =
+            serde_json::json!({"repoRoot":root, "baseRef":"origin/main", "branchPrefix":"code"});
+        input.worktree_isolation = Some(serde_json::from_value(config.clone()).unwrap());
+        input.name = "isolated".into();
+        let task = store.create_direct(input).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(&task).unwrap()["worktreeIsolation"],
+            config
+        );
+        let (identity, cwd) = crate::task_execution::execution_workspace(&task)
+            .await
+            .unwrap();
+        let cwd = cwd.unwrap();
+        assert!(task.runtime.is_none());
+        let runtime = crate::sidecar::runtime_identity::resolve_agent_runtime_identity_from_values(
+            &serde_json::json!({"agents":[{"id":"configured","runtime":"codex","workspacePath":task.workspace_path}]}),
+            &serde_json::json!([{"id":"project","path":task.workspace_path,"agentId":"configured"}]),
+            Path::new(identity),
+        ).unwrap();
+        assert_eq!(runtime.runtime_for_env(), Some("codex"));
+        assert_ne!(cwd, task.workspace_path);
+        assert!(Path::new(&cwd).join(".git").is_file());
+        crate::task_execution::finish_terminal_checkout(task.clone()).await;
+        assert!(Path::new(&cwd).exists());
+        let scheduler = crate::task_scheduler::get_task_scheduler();
+        let queue = scheduler.claim_execution_for_test(&task.id).await.unwrap();
+        crate::task_execution::finish_terminal_checkout(Task {
+            status: TaskStatus::Done,
+            ..task.clone()
+        })
+        .await;
+        assert!(Path::new(&cwd).exists());
+        scheduler.release_execution_for_test(&task.id, &queue).await;
+        store
+            .update_status(TaskUpdateStatusInput {
+                id: task.id.clone(),
+                status: TaskStatus::Stopped,
+                message: None,
+                actor: TransitionActor::User,
+                source: Some(TransitionSource::Ui),
+            })
+            .await
+            .unwrap();
+        wait_for_cleanup(&cwd).await;
+        let cwd = crate::task_execution::execution_workspace(&task)
+            .await
+            .unwrap()
+            .1
+            .unwrap();
+        let unsaved = Path::new(&cwd).join("unsaved");
+        std::fs::write(&unsaved, "save me").unwrap();
+        store.delete(&task.id).await.unwrap();
+        let deleted = store.get(&task.id).await.unwrap();
+        crate::task_execution::finish_terminal_checkout(deleted.clone()).await;
+        assert_eq!(std::fs::read_to_string(&unsaved).unwrap(), "save me");
+        std::fs::remove_file(&unsaved).unwrap();
+        assert_eq!(deleted.status, TaskStatus::Deleted);
+        let mut next = sample_direct_input(dir.path());
+        next.name = "delete isolated".into();
+        next.worktree_isolation = task.worktree_isolation;
+        let clean = store.create_direct(next).await.unwrap();
+        let path = crate::task_execution::execution_workspace(&clean)
+            .await
+            .unwrap()
+            .1
+            .unwrap();
+        store
+            .delete_with_origin(&clean.id, TransitionActor::User, Some(TransitionSource::Ui))
+            .await
+            .unwrap();
+        wait_for_cleanup(&path).await;
+    }
+
+    async fn wait_for_cleanup(path: &str) {
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while Path::new(path).exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
     fn sample_direct_input(ws: &Path) -> TaskCreateDirectInput {
         TaskCreateDirectInput {
+            worktree_isolation: None,
             name: "升级 openclaw lark 适配器".to_string(),
             executor: TaskExecutor::Agent,
             description: None,

@@ -1769,6 +1769,7 @@ async function routeAdminApi(
   // Task Center — thoughts + tasks (v0.1.69)
   const taskWorkspaceFailure = externalTaskWorkspaceFailure(caller, route, payload);
   if (taskWorkspaceFailure) return taskWorkspaceFailure;
+  if (route === 'task/worktree') return await api.handleTaskWorktree(payload);
   if (route === 'task/list')
     return await api.handleTaskList(
       payload as Parameters<typeof api.handleTaskList>[0],
