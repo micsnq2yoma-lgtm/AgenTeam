@@ -12,7 +12,8 @@
 
 use super::version::{
     beta_scope, is_strict_version, is_valid_org_slug, is_valid_release_id, is_valid_scope,
-    is_valid_sha256, is_valid_target, is_valid_user_id, stable_release_id,
+    is_valid_sha256, is_valid_skipped_version, is_valid_target, is_valid_user_id,
+    stable_release_id,
 };
 use crate::durable_fs;
 use crate::ulog_warn;
@@ -24,10 +25,14 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const CACHE_SCHEMA_VERSION: u32 = 2;
+pub const UPDATE_PREFERENCES_SCHEMA_VERSION: u32 = 1;
 pub const CHANNEL_PREFERENCE_FILE_NAME: &str = "channel-preference.json";
+pub const UPDATE_PREFERENCES_FILE_NAME: &str = "update-preferences.json";
 pub const ACTIVE_FILE_NAME: &str = "active.json";
 pub const META_FILE_NAME: &str = "meta.json";
+pub const NOTES_FILE_NAME: &str = "notes.md";
 pub const PACKAGE_FILE_NAME: &str = "package.bin";
+pub const MAX_RELEASE_NOTES_BYTES: usize = 16 * 1024;
 pub const LEGACY_PENDING_BIN: &str = "pending_update.bin";
 pub const LEGACY_PENDING_JSON: &str = "pending_update.json";
 pub const LEGACY_PENDING_TMP: &str = "pending_update.bin.tmp";
@@ -214,6 +219,118 @@ pub fn clear_channel_preference(updates_root: &Path) -> Result<bool, String> {
     }
 }
 
+/// Persisted user update preferences (auto-check toggle & per-channel skipped
+/// versions). Stored atomically under `updates/v2/update-preferences.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdatePreferences {
+    pub schema_version: u32,
+    pub auto_check_enabled: bool,
+    pub skipped_stable_version: Option<String>,
+    pub skipped_beta_version: Option<String>,
+}
+
+impl Default for UpdatePreferences {
+    fn default() -> Self {
+        Self {
+            schema_version: UPDATE_PREFERENCES_SCHEMA_VERSION,
+            auto_check_enabled: true,
+            skipped_stable_version: None,
+            skipped_beta_version: None,
+        }
+    }
+}
+
+impl UpdatePreferences {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema_version != UPDATE_PREFERENCES_SCHEMA_VERSION {
+            return Err("unsupported update preferences schema version".into());
+        }
+        if let Some(version) = self.skipped_stable_version.as_deref() {
+            if !is_valid_skipped_version(version) {
+                return Err("invalid skipped_stable_version".into());
+            }
+        }
+        if let Some(version) = self.skipped_beta_version.as_deref() {
+            if !is_valid_skipped_version(version) {
+                return Err("invalid skipped_beta_version".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn update_preferences_path(updates_root: &Path) -> PathBuf {
+    v2_root(updates_root).join(UPDATE_PREFERENCES_FILE_NAME)
+}
+
+pub fn parse_update_preferences_bytes(bytes: &[u8]) -> Result<UpdatePreferences, String> {
+    let prefs: UpdatePreferences = serde_json::from_slice(bytes)
+        .map_err(|_| "invalid update preferences json".to_string())?;
+    prefs.validate()?;
+    Ok(prefs)
+}
+
+pub fn read_update_preferences(updates_root: &Path) -> Result<Option<UpdatePreferences>, String> {
+    let path = update_preferences_path(updates_root);
+    match fs::read(&path) {
+        Ok(bytes) => parse_update_preferences_bytes(&bytes).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("failed to read update preferences".into()),
+    }
+}
+
+/// Load persisted update preferences, falling back to safe defaults whenever
+/// the file is missing or corrupted (never panics).
+pub fn read_update_preferences_or_default(updates_root: &Path) -> UpdatePreferences {
+    match read_update_preferences(updates_root) {
+        Ok(Some(prefs)) => prefs,
+        Ok(None) => UpdatePreferences::default(),
+        Err(_) => {
+            ulog_warn!("[updater/cache] ignoring invalid update preferences; using defaults");
+            UpdatePreferences::default()
+        }
+    }
+}
+
+pub fn write_update_preferences_atomic(
+    updates_root: &Path,
+    preferences: &UpdatePreferences,
+) -> Result<(), String> {
+    preferences.validate()?;
+    let bytes = serde_json::to_vec_pretty(preferences)
+        .map_err(|_| "failed to serialize update preferences".to_string())?;
+    let path = update_preferences_path(updates_root);
+    let parent = path
+        .parent()
+        .ok_or_else(|| "invalid update preferences path".to_string())?;
+    fs::create_dir_all(parent)
+        .map_err(|_| "failed to create update preferences directory".to_string())?;
+    write_file_atomic(&path, &bytes, UPDATE_PREFERENCES_FILE_NAME)
+}
+
+/// Normalize release notes markdown: trim whitespace, turn blank strings into
+/// `None`, and truncate safely on a UTF-8 char boundary to `MAX_RELEASE_NOTES_BYTES`.
+pub fn sanitize_release_notes(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.len() <= MAX_RELEASE_NOTES_BYTES {
+        return Some(trimmed.to_string());
+    }
+    let mut end = MAX_RELEASE_NOTES_BYTES;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    let sliced = trimmed[..end].trim_end();
+    if sliced.is_empty() {
+        None
+    } else {
+        Some(sliced.to_string())
+    }
+}
+
 /// Strict JSON parser: missing fields, wrong types, unknown fields and regex
 /// violations are all corrupt. Never fills defaults.
 pub fn parse_meta_json(json: &str) -> Result<CacheMeta, String> {
@@ -289,6 +406,59 @@ pub fn meta_path(
     release_id: &str,
 ) -> Result<PathBuf, String> {
     Ok(release_dir(updates_root, scope, target, release_id)?.join(META_FILE_NAME))
+}
+
+pub fn notes_path(
+    updates_root: &Path,
+    scope: &str,
+    target: &str,
+    release_id: &str,
+) -> Result<PathBuf, String> {
+    Ok(release_dir(updates_root, scope, target, release_id)?.join(NOTES_FILE_NAME))
+}
+
+/// Read the optional `notes.md` sidecar file for a cached release. Missing or
+/// unreadable files gracefully resolve to `None` without affecting cache validity.
+pub fn read_release_notes(
+    updates_root: &Path,
+    scope: &str,
+    target: &str,
+    release_id: &str,
+) -> Option<String> {
+    let path = notes_path(updates_root, scope, target, release_id).ok()?;
+    let raw = fs::read_to_string(&path).ok()?;
+    sanitize_release_notes(Some(&raw))
+}
+
+/// Atomically write or remove the `notes.md` sidecar next to `meta.json`
+/// without altering `CacheMeta`'s strict 11-field schema.
+pub fn write_release_notes_atomic(
+    updates_root: &Path,
+    scope: &str,
+    target: &str,
+    release_id: &str,
+    notes: Option<&str>,
+) -> Result<(), String> {
+    let path = notes_path(updates_root, scope, target, release_id)?;
+    match sanitize_release_notes(notes) {
+        Some(sanitized) => {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|_| "failed to create release notes directory".to_string())?;
+            }
+            write_file_atomic(&path, sanitized.as_bytes(), NOTES_FILE_NAME)
+        }
+        None => match fs::remove_file(&path) {
+            Ok(()) => {
+                if let Some(parent) = path.parent() {
+                    let _ = durable_fs::sync_directory(parent);
+                }
+                Ok(())
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err("failed to remove release notes sidecar".into()),
+        },
+    }
 }
 
 pub fn updates_dir_from_data_dir(data_dir: &Path) -> PathBuf {
@@ -594,6 +764,7 @@ fn remove_tree_best_effort(path: &Path) {
 pub struct StagedDownload {
     updates_root: PathBuf,
     meta: CacheMeta,
+    staged_notes: Option<String>,
     temp_dir: PathBuf,
     package_file: Option<File>,
     hasher: Sha256,
@@ -637,6 +808,7 @@ impl StagedDownload {
         Ok(Self {
             updates_root: updates_root.to_path_buf(),
             meta,
+            staged_notes: None,
             temp_dir,
             package_file: Some(file),
             hasher: Sha256::new(),
@@ -687,6 +859,7 @@ impl StagedDownload {
         Ok(Self {
             updates_root: updates_root.to_path_buf(),
             meta,
+            staged_notes: None,
             temp_dir,
             package_file: Some(file),
             hasher: Sha256::new(),
@@ -695,6 +868,10 @@ impl StagedDownload {
             dynamic_identity: true,
             committed: false,
         })
+    }
+
+    pub fn set_notes(&mut self, notes: Option<&str>) {
+        self.staged_notes = sanitize_release_notes(notes);
     }
 
     pub fn expected_size(&self) -> Option<u64> {
@@ -776,6 +953,15 @@ impl StagedDownload {
             file.sync_all()
                 .map_err(|_| "failed to sync staged metadata".to_string())?;
         }
+        if let Some(notes) = self.staged_notes.as_deref() {
+            let notes_tmp = self.temp_dir.join(NOTES_FILE_NAME);
+            let mut file = File::create(&notes_tmp)
+                .map_err(|_| "failed to write staged release notes".to_string())?;
+            file.write_all(notes.as_bytes())
+                .map_err(|_| "failed to write staged release notes".to_string())?;
+            file.sync_all()
+                .map_err(|_| "failed to sync staged release notes".to_string())?;
+        }
         let _ = durable_fs::sync_directory(&self.temp_dir);
 
         let scope = self.meta.scope.clone();
@@ -795,6 +981,15 @@ impl StagedDownload {
             if existing_meta_ok && existing_pkg_ok {
                 let _ = fs::remove_dir_all(&self.temp_dir);
                 self.committed = true;
+                if let Err(error) = write_release_notes_atomic(
+                    &self.updates_root,
+                    &scope,
+                    &target,
+                    &self.meta.release_id,
+                    self.staged_notes.as_deref(),
+                ) {
+                    ulog_warn!("[updater/cache] failed to sync reused package notes: {error}");
+                }
                 write_active_atomic(&self.updates_root, &scope, &target, &self.meta)?;
                 return Ok(self.meta.clone());
             }
@@ -1247,5 +1442,163 @@ mod tests {
             .unwrap()
             .exists());
         assert!(!dir.join(".tmp-rel_01j9z3k4m5n6p7q8r9s0t1u2v9-1-abc").exists());
+    }
+
+    #[test]
+    fn update_preferences_atomic_roundtrip_and_corrupt_or_missing_fallback() {
+        let temp = tempfile::tempdir().unwrap();
+        let updates = updates_dir_from_data_dir(temp.path());
+
+        // Missing file falls back to safe defaults.
+        assert_eq!(read_update_preferences(&updates).unwrap(), None);
+        assert_eq!(
+            read_update_preferences_or_default(&updates),
+            UpdatePreferences::default()
+        );
+
+        let prefs = UpdatePreferences {
+            schema_version: UPDATE_PREFERENCES_SCHEMA_VERSION,
+            auto_check_enabled: false,
+            skipped_stable_version: Some("0.8.20".to_string()),
+            skipped_beta_version: Some("0.8.21-beta.2".to_string()),
+        };
+        write_update_preferences_atomic(&updates, &prefs).unwrap();
+        assert_eq!(
+            read_update_preferences(&updates).unwrap(),
+            Some(prefs.clone())
+        );
+        assert_eq!(read_update_preferences_or_default(&updates), prefs);
+
+        // Exact 4-field JSON contract.
+        let path = update_preferences_path(&updates);
+        let raw = fs::read_to_string(&path).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let obj = value.as_object().unwrap();
+        assert_eq!(obj.len(), 4);
+        assert_eq!(obj["schema_version"], serde_json::json!(1));
+        assert_eq!(obj["auto_check_enabled"], serde_json::json!(false));
+        assert_eq!(obj["skipped_stable_version"], serde_json::json!("0.8.20"));
+        assert_eq!(
+            obj["skipped_beta_version"],
+            serde_json::json!("0.8.21-beta.2")
+        );
+
+        // Corrupt JSON, unknown fields, and bad versions fail strict parse and
+        // gracefully fall back to defaults via read_update_preferences_or_default.
+        fs::write(&path, b"{not valid json").unwrap();
+        assert!(read_update_preferences(&updates).is_err());
+        assert_eq!(
+            read_update_preferences_or_default(&updates),
+            UpdatePreferences::default()
+        );
+
+        let mut extra = value.clone();
+        extra
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), serde_json::json!(true));
+        fs::write(&path, serde_json::to_vec(&extra).unwrap()).unwrap();
+        assert!(read_update_preferences(&updates).is_err());
+        assert_eq!(
+            read_update_preferences_or_default(&updates),
+            UpdatePreferences::default()
+        );
+
+        let invalid_ver = UpdatePreferences {
+            skipped_stable_version: Some("v0.8.20".to_string()),
+            ..UpdatePreferences::default()
+        };
+        assert!(write_update_preferences_atomic(&updates, &invalid_ver).is_err());
+
+        // Zero temp files left behind.
+        let leftovers: Vec<_> = fs::read_dir(v2_root(&updates))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn identical_package_reuse_replaces_then_removes_stale_notes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let payload = b"same signed payload";
+        let mut meta = stable_meta();
+        meta.size_bytes = payload.len() as u64;
+        meta.sha256 = crate::updater::pop::body_sha256_hex(payload);
+        meta.release_id = stable_release_id(&meta.sha256).unwrap();
+        let path = notes_path(root, &meta.scope, &meta.target, &meta.release_id).unwrap();
+        for notes in [Some("first"), Some("revised"), None] {
+            let mut stage =
+                StagedDownload::begin(root, &meta.scope, &meta.target, meta.clone()).unwrap();
+            stage.set_notes(notes);
+            stage.write_chunk(payload).unwrap();
+            assert_eq!(stage.finish_with_verifier(&verify_ok).unwrap(), meta);
+            assert_eq!(path.exists(), notes.is_some());
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), notes);
+        }
+    }
+
+    #[test]
+    fn notes_md_sidecar_roundtrip_truncation_and_strict_11_field_cache_meta() {
+        let temp = tempfile::tempdir().unwrap();
+        let updates = updates_dir_from_data_dir(temp.path());
+        let payload = b"hello-package";
+        let mut meta = stable_meta();
+        meta.size_bytes = payload.len() as u64;
+        meta.sha256 = crate::updater::pop::body_sha256_hex(payload);
+        meta.release_id = stable_release_id(&meta.sha256).unwrap();
+
+        let mut staged =
+            StagedDownload::begin(&updates, &meta.scope, &meta.target, meta.clone()).unwrap();
+        staged.set_notes(Some("  ### 更新内容\n- 支持版本更新说明  \n"));
+        staged.write_chunk(payload).unwrap();
+        let committed = staged.finish_with_verifier(&verify_ok).unwrap();
+        assert_eq!(committed, meta);
+
+        // CacheMeta on disk MUST keep its exact 11-field schema without `notes`.
+        let active_raw: serde_json::Value = serde_json::from_slice(
+            &fs::read(active_path(&updates, &meta.scope, &meta.target).unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(active_raw.as_object().unwrap().len(), 11);
+        assert!(active_raw.get("notes").is_none());
+        let meta_raw: serde_json::Value = serde_json::from_slice(
+            &fs::read(meta_path(&updates, &meta.scope, &meta.target, &meta.release_id).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(meta_raw.as_object().unwrap().len(), 11);
+        assert!(meta_raw.get("notes").is_none());
+
+        // notes.md sidecar exists and reads back trimmed.
+        assert_eq!(
+            read_release_notes(&updates, &meta.scope, &meta.target, &meta.release_id).as_deref(),
+            Some("### 更新内容\n- 支持版本更新说明")
+        );
+
+        // Removing notes.md returns None without breaking verified cache loading.
+        write_release_notes_atomic(&updates, &meta.scope, &meta.target, &meta.release_id, None)
+            .unwrap();
+        assert_eq!(
+            read_release_notes(&updates, &meta.scope, &meta.target, &meta.release_id),
+            None
+        );
+        let (loaded_meta, loaded_bytes) =
+            load_verified_active(&updates, &meta.scope, &meta.target, &verify_ok)
+                .unwrap()
+                .unwrap();
+        assert_eq!(loaded_meta, meta);
+        assert_eq!(loaded_bytes, payload);
+
+        // UTF-8 safe truncation at MAX_RELEASE_NOTES_BYTES (16 KiB).
+        let big_cjk = "更新说明测试".repeat(2000);
+        assert!(big_cjk.len() > MAX_RELEASE_NOTES_BYTES);
+        let sanitized = sanitize_release_notes(Some(&big_cjk)).unwrap();
+        assert!(sanitized.len() <= MAX_RELEASE_NOTES_BYTES);
+        assert!(std::str::from_utf8(sanitized.as_bytes()).is_ok());
+        assert_eq!(sanitize_release_notes(Some("   \n\t  ")), None);
+        assert_eq!(sanitize_release_notes(None), None);
     }
 }

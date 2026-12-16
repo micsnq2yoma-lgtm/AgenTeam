@@ -618,7 +618,7 @@ export function selectUpdaterSurface(
 export interface UpdaterCoordinatorPort {
     readSnapshot: () => Promise<UpdaterSnapshot>;
     setChannel: (channel: UpdaterChannel) => Promise<UpdaterSnapshot>;
-    checkNow: () => Promise<UpdaterSnapshot>;
+    checkNow: (options: { auto: boolean }) => Promise<UpdaterSnapshot>;
     installReady: () => Promise<UpdaterInstallReadyResult>;
     downloadAvailable?: () => Promise<UpdaterSnapshot>;
     skipVersion?: (version: string) => Promise<UpdaterSnapshot>;
@@ -718,7 +718,7 @@ export class UpdaterCoordinator {
             this.commit({ ...this.state, sessionDismissedVersion: null });
         }
         try {
-            const snapshot = await this.port.checkNow();
+            const snapshot = await this.port.checkNow({ auto: options.manual !== true });
             if (this.disposed) return this.state.snapshot;
             if (isUpdaterSnapshot(snapshot)) {
                 this.commit(applyUpdaterSnapshot(this.state, snapshot, { startup: false }));
@@ -1071,8 +1071,8 @@ export function useUpdater(): UseUpdaterResult {
                     if (!isUpdaterSnapshot(result)) throw new Error('SERVER_ERROR');
                     return result;
                 },
-                checkNow: async () => {
-                    const result = await invoke<unknown>(UPDATER_COMMANDS.checkForUpdate);
+                checkNow: async ({ auto }) => {
+                    const result = await invoke<unknown>(UPDATER_COMMANDS.checkForUpdate, { auto });
                     if (!isUpdaterSnapshot(result)) throw new Error('SERVER_ERROR');
                     return result;
                 },

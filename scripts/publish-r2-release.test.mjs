@@ -838,3 +838,40 @@ test('putConditionalBuffer and R2S3Client.putObjectBuffer reject Weak ETag befor
   );
   assert.equal(mock.requests.length, 0, 'low-level Weak ETag guard must fail before issuing any HTTP request');
 });
+
+test('publishReleaseToR2 preserves and verifies top-level notes field in latest.json', async (t) => {
+  const dir = await scratch(t);
+  const version = '0.8.20';
+  const exeName = `AgenTeam_${version}_x64-setup.exe`;
+  const exeBytes = Buffer.from('signed-windows-installer-with-notes');
+  const signed = await signArtifact(dir, exeName, exeBytes);
+  await writeFile(join(dir, 'SHA256SUMS'), 'deadbeef  fixture\n', 'utf8');
+  const expectedNotes = '### 新增\n- 支持版本更新说明与跳过版本';
+  const manifest = {
+    version,
+    notes: expectedNotes,
+    platforms: {
+      'windows-x86_64': {
+        signature: signed.signature,
+        url: `https://download.agenteamhub.com/releases/v${version}/${exeName}`,
+      },
+    },
+  };
+  await writeFile(join(dir, 'latest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+
+  const mock = createMockR2Fetch();
+  const result = await publishReleaseToR2(dir, {
+    accountId: 'acc123',
+    accessKeyId: 'KEYID',
+    secretAccessKey: 'SECRETKEY',
+    pubkey: signed.pubkey,
+    fetchImpl: mock.fetchImpl,
+    sleep: async () => {},
+    verifyAttempts: 1,
+  });
+  assert.equal(result.version, version);
+  const published = JSON.parse(
+    mock.ensureBucket('agenteam-downloads').get('releases/latest.json').body.toString('utf8'),
+  );
+  assert.equal(published.notes, expectedNotes);
+});
