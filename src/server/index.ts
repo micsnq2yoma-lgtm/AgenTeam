@@ -258,7 +258,8 @@ import { setImMediaContext } from './tools/im-media-tool';
 import { ensureImBridgeToolSurface } from './tools/im-bridge-tools';
 import {
   normalizeHostInteractionCapability,
-  resolveImGroupToolsDeny,
+  imGroupPolicy,
+  requiresBuiltinGate,
 } from './host-interaction';
 import { getBuiltinMcpInstance } from './tools/builtin-mcp-registry';
 // NOTE: builtin MCP META is auto-registered when agent-session.ts side-effect-imports
@@ -499,7 +500,6 @@ import {
   initializeAgent,
   scheduleBackgroundInitialTranscriptLoad,
   getMcpServers,
-  setGroupToolsDeny,
   setSidecarPort,
   hasActiveBridge,
   getSessionModel,
@@ -10317,11 +10317,22 @@ async function main() {
           // Reconciliation can also seal an absent request before a delayed POST.
           const existingRequest = existingImRequestResponse(payload.requestId, productSessionId);
           if (existingRequest) return existingRequest;
+          const groupPolicy = imGroupPolicy(payload);
+          // Plugin identifiers can themselves contain underscores.
+          const imPlatform = payload.source.slice(0, payload.source.lastIndexOf('_')) as 'telegram' | 'feishu';
+          const imSourceType = groupPolicy ? 'group' : 'private';
+          if (engine.kind !== 'builtin' && requiresBuiltinGate(groupPolicy)) {
+            return jsonResponse({
+              success: false,
+              error: 'This runtime cannot enforce restricted group tools. Use the builtin runtime.',
+            }, 403);
+          }
           const requestEntry = imRequestRegistry.register(
             payload.requestId,
             productSessionId || null,
             payload.source,
           );
+          requestEntry.groupPolicy = groupPolicy;
           const sidForConfigAuthority = productSessionId;
           const snapshotMetaForConfig = sidForConfigAuthority
             ? getSessionMetadata(sidForConfigAuthority)
@@ -10372,12 +10383,11 @@ async function main() {
                 usesProductProviderConfiguration(effectiveRuntime);
               const imCronModel = snapshotResolvedConfig.model;
               const imProviderId = snapshotMetaForConfig?.providerId ?? snapshotResolvedConfig.providerEnv?.providerId;
-              const parsedImSourceType = payload.source.endsWith('_group') ? 'group' : 'private';
               setImCronContext({
                 botId: payload.botId,
                 chatId: payload.sourceId,
-                platform: payload.source.split('_')[0],
-                sourceType: parsedImSourceType,
+                platform: imPlatform,
+                sourceType: imSourceType,
                 workspacePath: agentDir,
                 model: imCronModel,
                 permissionMode: snapshotResolvedConfig.permissionMode,
@@ -10391,20 +10401,17 @@ async function main() {
               setImMediaContext({
                 botId: payload.botId,
                 chatId: payload.sourceId,
-                platform: payload.source.split('_')[0],
+                platform: imPlatform,
                 workspacePath: agentDir,
               });
               let bridgeSurfaceChanged = false;
               if (payload.bridgePort && payload.bridgePluginId) {
-                const bridgeSourceType = payload.source?.split('_')[1] as
-                  | string
-                  | undefined;
                 const imBridgeTurnContext = {
                   senderId: payload.senderId,
                   chatId: payload.sourceId,
                   isOwner: payload.senderIsOwner ?? false,
                   accountId: payload.accountId,
-                  sourceType: bridgeSourceType,
+                  sourceType: imSourceType,
                   hostInteraction: normalizeHostInteractionCapability(
                     payload.hostInteraction,
                   ),
@@ -10472,10 +10479,6 @@ async function main() {
             }
 
             // Build the IM interaction scenario after any Builtin-only MCP sync.
-            const [imPlatform, imSourceType] = payload.source.split('_') as [
-              'telegram' | 'feishu',
-              'private' | 'group',
-            ];
             const hostInteraction = normalizeHostInteractionCapability(
               payload.hostInteraction,
             );
@@ -10495,15 +10498,6 @@ async function main() {
             // the Runtime owner at dispatch, after any queue wait.
             requestEntry.channelInbound = normalizeImInbound(payload);
             const finalMessage = payload.message || '';
-
-            if (engine.kind === 'builtin') {
-              setGroupToolsDeny(
-                resolveImGroupToolsDeny(
-                  payload.sourceType,
-                  payload.groupToolsDeny,
-                ),
-              );
-            }
 
             const metadata = {
               source: payload.source as SessionSource,
@@ -10586,7 +10580,7 @@ async function main() {
                 metadataBirthPending: payload.metadataBirthPending === true,
                 metadata,
                 analyticsOrigin: imTurnOrigin,
-                turnBoundaryOnly: bridgeSurfaceRequiresTurnBoundary,
+                turnBoundaryOnly: !!groupPolicy || bridgeSurfaceRequiresTurnBoundary,
               });
               if (!result.success) {
                 imRequestRegistry.unregister(payload.requestId);
@@ -11203,6 +11197,7 @@ description: >
               return jsonResponse({ status: 'skipped', reason: 'origin_session_not_found' });
             }
             transcriptSummary = buildMemoryUpdateTranscriptSummary(originSession.messages, {
+              source: originSession.source,
               since: summarySince,
             });
             if (!transcriptSummary.text) {

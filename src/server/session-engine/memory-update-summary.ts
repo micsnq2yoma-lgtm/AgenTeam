@@ -60,8 +60,13 @@ function timestampMs(message: SessionMessage): number | undefined {
  */
 export function buildMemoryUpdateTranscriptSummary(
   messages: readonly SessionMessage[],
-  options: { since?: string | null; maxChars?: number } = {},
+  options: { source?: string; since?: string | null; maxChars?: number } = {},
 ): MemoryUpdateTranscriptSummary {
+  // A group's assistant output may quote other participants. Exclude the
+  // whole origin, including legacy sessions identified only by message rows.
+  if (options.source?.endsWith('_group') || messages.some(row => row.metadata?.source?.endsWith('_group'))) {
+    return { text: '', messageCount: 0 };
+  }
   const sinceMs = options.since ? Date.parse(options.since) : undefined;
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS;
 

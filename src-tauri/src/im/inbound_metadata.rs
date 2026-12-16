@@ -116,7 +116,9 @@ pub(super) fn feishu(
         mentions_self: Some(mentions_self),
         // Feishu does not include the quoted message's sender in this event.
         reply_to_self: None,
-        thread_id: message["thread_id"].as_str().map(String::from),
+        thread_id: nonempty(&message["thread_id"]),
+        // Keep the root independently of the immediate reply in context_data.
+        parent_id: nonempty(&message["root_id"]),
         context_data: Some(context(reply, json!(mentions))),
         ..Default::default()
     }

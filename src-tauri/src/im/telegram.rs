@@ -74,7 +74,7 @@ struct PendingBatch {
     sender_name: Option<String>,
     source_type: ImSourceType,
     platform: ImPlatform,
-    // OR'd across all fragments — true if ANY fragment had mention/reply-to-bot
+    // Only fragments with matching activation facts can join the batch.
     is_mention: bool,
     reply_to_bot: bool,
     hint_group_name: Option<String>,
@@ -122,6 +122,13 @@ impl MessageCoalescer {
             // Check if this is a continuation fragment
             let is_continuation = is_fragment
                 && msg.sender_id == batch.sender_id
+                && msg.source_type == batch.source_type
+                && msg.source_metadata.thread_id == batch.source_metadata.thread_id
+                && msg.source_metadata.parent_id == batch.source_metadata.parent_id
+                && super::inbound_coalesce::reply_anchor(&msg.source_metadata)
+                    == super::inbound_coalesce::reply_anchor(&batch.source_metadata)
+                && msg.is_mention == batch.is_mention
+                && msg.reply_to_bot == batch.reply_to_bot
                 && msg_id_i64 == batch.last_msg_id + 1
                 && time_since_last < self.fragment_merge_ms;
 
@@ -140,9 +147,6 @@ impl MessageCoalescer {
                 batch.source_metadata.platform_message_id = None;
                 batch.last_msg_id = msg_id_i64;
                 batch.last_received = now;
-                // OR mention flags: if any fragment has mention, the merged msg does too
-                batch.is_mention = batch.is_mention || msg.is_mention;
-                batch.reply_to_bot = batch.reply_to_bot || msg.reply_to_bot;
                 if batch.hint_group_name.is_none() {
                     batch.hint_group_name = msg.hint_group_name.clone();
                 }
@@ -2165,6 +2169,19 @@ mod tests {
         assert_eq!(result[0].text, "hello");
         assert_eq!(result[0].sender_id, "42");
         assert_eq!(result[0].sender_name.as_deref(), Some("testuser"));
+    }
+
+    #[test]
+    fn fragments_in_different_topics_or_replies_stay_separate() {
+        let mut c = MessageCoalescer::new();
+        for (id, thread, reply) in [(1, 10, 1), (2, 20, 1), (3, 20, 2)] {
+            let mut msg = make_test_msg("chat", id, &"a".repeat(4100));
+            msg.source_metadata = crate::im::inbound_metadata::telegram(
+                &serde_json::json!({"message_thread_id":thread,"reply_to_message":{"message_id":reply}}),
+                None, None, false, false,
+            );
+            assert_eq!(c.push(&msg).len(), usize::from(id != 1));
+        }
     }
 
     #[test]

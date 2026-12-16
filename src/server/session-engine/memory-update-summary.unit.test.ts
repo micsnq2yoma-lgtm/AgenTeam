@@ -82,3 +82,11 @@ describe('buildMemoryUpdateTranscriptSummary', () => {
     expect(summary.coveredThrough).toBe('2026-01-01T03:05:30.000Z');
   });
 });
+
+it('skips the entire group transcript including assistant echoes and legacy rows', () => {
+  const user = message('g', 'user', 'private group fact', '2026-12-01T00:00:00Z');
+  const reply = message('r', 'assistant', 'echo', '2026-12-01T00:01:00Z');
+  expect(buildMemoryUpdateTranscriptSummary([user, reply], { source: 'custom_plugin_group' }).text).toBe('');
+  expect(buildMemoryUpdateTranscriptSummary([{ ...user, metadata: { source: 'telegram_group' } }, reply]).text).toBe('');
+  expect(buildMemoryUpdateTranscriptSummary([user, reply], { source: 'weixin_private' }).text).toContain('private group fact');
+});

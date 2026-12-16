@@ -2375,6 +2375,11 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     let is_dingtalk_bind = text.starts_with("BIND_") && msg.platform == ImPlatform::Dingtalk;
                     let is_openclaw_bind = text.starts_with("BIND_") && matches!(msg.platform, ImPlatform::OpenClaw(_));
                     if is_telegram_bind || is_feishu_bind || is_dingtalk_bind || is_openclaw_bind {
+                        // Binding codes must never authorize a group participant.
+                        if msg.source_type == ImSourceType::Group {
+                            complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg).await;
+                            continue;
+                        }
                         // Admission captured the disk-current qualification for this input.
                         if msg.access_admission.as_ref().is_some_and(|admission| admission.sender_is_owner) {
                             complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg).await;
@@ -3363,6 +3368,13 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     if is_bridge_platform {
                         if let AnyAdapter::Bridge(ref bridge) = *adapter_for_reply {
                             if let Some((cmd_name, cmd_args)) = bridge.match_command(&text) {
+                                // Plugin commands run outside the Sidecar's tool hooks.
+                                if msg.source_type == ImSourceType::Group
+                                    && !msg.access_admission.as_ref().is_some_and(|a| a.sender_is_owner)
+                                {
+                                    complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg).await;
+                                    continue;
+                                }
                                 ulog_info!("[im] Plugin command /{} from {} (args: {:?})", cmd_name, msg.sender_id, cmd_args);
                                 let bridge_clone = adapter_for_reply.clone();
                                 let chat_id_clone = chat_id.clone();
@@ -3773,6 +3785,22 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     task_buffer.lock().await.push(&buf_msg);
                                     break;
                                 }
+                                // Replay retains the admission snapshot but must also honor
+                                // the current group deny list, just like live delivery.
+                                let replay_group = if buf_msg.source_type == ImSourceType::Group {
+                                    Some(GroupStreamContext {
+                                        group_name: buf_msg.hint_group_name.clone().unwrap_or_else(|| buf_msg.chat_id.clone()),
+                                        platform: buf_msg.platform.clone(),
+                                        activation: task_group_activation.read().await.clone(),
+                                        is_first_turn: false,
+                                        pending_history: None,
+                                        tools_deny: task_group_tools_deny.read().await.clone(),
+                                        is_mention: buf_msg.is_mention,
+                                        message_count: 0,
+                                    })
+                                } else {
+                                    None
+                                };
                                 let result = enqueue_to_sidecar(
                                     &task_stream_client,
                                     port,
@@ -3780,7 +3808,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     None,
                                     Some(&task_bot_id),
                                     task_bot_name.as_deref(),
-                                    None,
+                                    replay_group.as_ref(),
                                     buf_metadata_birth_pending,
                                     Some(&allowed_snapshot_buf),
                                     bridge_ctx_buf,
