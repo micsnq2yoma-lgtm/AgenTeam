@@ -15,6 +15,8 @@
 
 mod cache;
 mod coordinator;
+#[cfg(windows)]
+pub use coordinator::selfcheck::run_updater_selfcheck;
 mod pop;
 mod state;
 mod verify;
