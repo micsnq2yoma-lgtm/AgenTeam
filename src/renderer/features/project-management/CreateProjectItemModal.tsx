@@ -79,6 +79,7 @@ export function CreateProjectItemModal({
     try {
       await onSubmit({
         title: trimmedTitle,
+        teamId: matchedTeam?.id,
         teamAgentId: matchedTeam?.agentId,
         teamName: resolvedTeamName,
         workspacePath: matchedTeam?.workspacePath,

@@ -194,14 +194,15 @@ function normalizeItem(raw: unknown): ProjectItem | null {
   const nowIso = new Date().toISOString();
   const remindAfterHours = clampRemindAfterHours(obj.remindAfterHours, 2);
   const blockerNote = trimBounded(obj.blockerNote, PROJECT_ITEM_LIMITS.maxBlockerLen);
+  const teamId = trimBounded(obj.teamId, 128) || trimBounded(obj.projectId, 128);
+  const teamAgentId = trimBounded(obj.teamAgentId, 128) || trimBounded(obj.agentId, 128);
   const artifactPath = trimBounded(obj.artifactPath, PROJECT_ITEM_LIMITS.maxArtifactPathLen);
 
   return {
     id,
     title,
-    ...(typeof obj.teamAgentId === 'string' && obj.teamAgentId.trim()
-      ? { teamAgentId: obj.teamAgentId.trim().slice(0, 128) }
-      : {}),
+    ...(teamId ? { teamId } : {}),
+    ...(teamAgentId ? { teamAgentId } : {}),
     teamName: trimBounded(obj.teamName, PROJECT_ITEM_LIMITS.maxTeamNameLen) || '未分配团队',
     ...(typeof obj.workspacePath === 'string' && obj.workspacePath.trim()
       ? { workspacePath: trimBounded(obj.workspacePath, PROJECT_ITEM_LIMITS.maxArtifactPathLen) }
@@ -385,6 +386,9 @@ export async function createProjectItem(
   const item: ProjectItem = {
     id: `pm-${randomUUID().slice(0, 10)}`,
     title,
+    ...(typeof input.teamId === 'string' && input.teamId.trim()
+      ? { teamId: trimBounded(input.teamId, 128) }
+      : {}),
     ...(typeof input.teamAgentId === 'string' && input.teamAgentId.trim()
       ? { teamAgentId: input.teamAgentId.trim().slice(0, 128) }
       : {}),
@@ -527,6 +531,14 @@ export async function updateProjectItem(
       updates: nextUpdates,
       updatedAt: options?.preserveUpdatedAt ? prev.updatedAt : nowIso,
     };
+
+    if (patch.teamId === null) delete updated.teamId;
+    else if (typeof patch.teamId === 'string' && patch.teamId.trim()) {
+      updated.teamId = trimBounded(patch.teamId, 128);
+    } else if (patch.teamAgentId !== undefined && patch.teamAgentId !== prev.teamAgentId) {
+      // Older clients can reassign the agent without sending a project ID.
+      delete updated.teamId;
+    }
 
     if (patch.teamAgentId === null) delete updated.teamAgentId;
     else if (typeof patch.teamAgentId === 'string' && patch.teamAgentId.trim()) {

@@ -146,7 +146,8 @@ export function useProjectManagementReminders({
   alertCount: number;
   refresh: () => Promise<void>;
 } {
-  const { projects } = useConfig();
+  const { projects, config } = useConfig();
+  const agents = config?.agents;
   const employees = useEmployees();
   const visibleWorkspacePaths = useMemo(
     () => projects.filter((p) => !p.hidden && !p.internal).map((p) => p.path),
@@ -237,6 +238,7 @@ export function useProjectManagementReminders({
     () =>
       aggregateProjectManagementItems({
         projects,
+        agents,
         employees,
         sessions,
         sessionActivity,
@@ -246,7 +248,7 @@ export function useProjectManagementReminders({
         autoOverrides,
         hiddenAutoKeys,
       }),
-    [autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
+    [agents, autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
   );
 
   useEffect(() => {

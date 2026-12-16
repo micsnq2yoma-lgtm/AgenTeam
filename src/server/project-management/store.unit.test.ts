@@ -34,6 +34,25 @@ describe('project-management store', () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
+  it('preserves old project and agent identifiers when loading historical snapshots', async () => {
+    writeFileSync(storePath, JSON.stringify({ version: 2, items: [
+      { id: 'item', title: 'T', teamName: '旧名', projectId: 'proj-atm', agentId: 'agent-atm' },
+    ] }));
+    expect((await listProjectItems(storePath)).items[0]).toMatchObject({
+      teamId: 'proj-atm', teamAgentId: 'agent-atm', teamName: '旧名',
+    });
+  });
+
+  it('round-trips the project identifier and clears it on legacy agent reassignment', async () => {
+    const created = await createProjectItem({
+      title: 'T', teamId: 'proj-atm', teamAgentId: 'agent-atm', teamName: '当前团队',
+      startDate: '2026-12-14', dueDate: '2026-12-18',
+    }, storePath);
+    expect((await listProjectItems(storePath)).items[0].teamId).toBe('proj-atm');
+    await updateProjectItem(created.id, { teamAgentId: 'other' }, storePath);
+    expect((await listProjectItems(storePath)).items[0].teamId).toBeUndefined();
+  });
+
   it('backs up corrupt store file to .corrupt-* before overwriting on next mutation', async () => {
     const empty = await listProjectItems(storePath);
     expect(empty.version).toBe(2);
