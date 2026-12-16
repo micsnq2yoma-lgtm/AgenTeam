@@ -3757,6 +3757,7 @@ Commands:
   run-now <taskId>                Bypass Detector and dispatch one AI execution
   rerun <taskId>                  Reset to 'todo' and dispatch
   check-now <taskId>              Run Detector now; activate AI only on a hit
+  worktree list|reconcile|release|prune-stale --repo <path> [--lease-id <uuid>]
   trigger validate --spec-file <json>
                                   Validate a Trigger without running it
   trigger test <taskId> [--checkpoint-file <json>] [--expect quiet|activate]
@@ -3930,6 +3931,16 @@ Related:
     recovery: 'Run task list --query <name> if the id is unknown.',
   }),
 
+  'task/worktree': taskLeafHelp({
+    usage: 'agenteam task worktree list|reconcile|release|prune-stale --repo <absolute-root> [--lease-id <uuid>]',
+    when: 'Inspect or return opt-in coding Task checkouts from an internal CLI.',
+    effect: 'list shows leases. reconcile reports stale leases and unleased checkouts.',
+    options: '  --repo <path>  Trusted primary repository. release and prune-stale require --lease-id.',
+    mutation: 'release preserves branches and refuses dirty or active trees. prune-stale only forgets a missing directory.',
+    output: 'Lease records, reconciliation report or operation result.',
+    example: 'agenteam task worktree list --repo /code/repo --json',
+    recovery: 'Inspect the lease and save local changes before retrying release.',
+  }),
   'task/create-direct': taskLeafHelp({
     usage:
       'agenteam task create-direct --name <name> --taskMdFile <path> — Create a Task',
@@ -3937,7 +3948,7 @@ Related:
     effect:
       'Creates a Todo Task in the current workspace. Omit workspace flags normally; pass both only for explicit cross-workspace creation.',
     options:
-      '  --taskMdFile <path>  Preferred action body (or --taskMdContent)\n  --executionMode once|scheduled|recurring\n  --dispatchAt <ISO>    Scheduled one-shot time\n  --intervalMinutes <n> Fixed interval; --startAt controls the first tick\n  --cronExpression / --cronTimezone for wall-clock recurrence\n  --trigger-file <path> Optional command Detector\n  --providerId <id> --model <id>  Optional builtin route pair',
+      '  --taskMdFile <path>  Preferred action body (or --taskMdContent)\n  --executionMode once|scheduled|recurring\n  --dispatchAt <ISO>    Scheduled one-shot time\n  --intervalMinutes <n> Fixed interval; --startAt controls the first tick\n  --cronExpression / --cronTimezone for wall-clock recurrence\n  --worktree-repo <absolute-path> [--base-ref HEAD] [--branch-prefix task]  Isolate agent execution in a trusted Git repository (new-session only)\n  --trigger-file <path> Optional command Detector\n  --providerId <id> --model <id>  Optional builtin route pair',
     mutation:
       'Persists Todo only; does not start AI. A recurring interval without startAt gets its first tick about 2 seconds after task run.',
     output:
@@ -6206,6 +6217,10 @@ export async function handleTaskComment(payload: {
     sessionId,
   });
   return wrapMgmtResponse(resp);
+}
+
+export async function handleTaskWorktree(payload: Record<string, unknown>): Promise<AdminResponse> {
+  return wrapMgmtResponse(await managementApi('/api/task/worktree', 'POST', payload));
 }
 
 export async function handleTaskCreateDirect(

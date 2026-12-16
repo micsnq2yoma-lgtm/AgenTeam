@@ -42,7 +42,7 @@ pub struct Lease {
     pub created_at: SystemTime,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize)]
 pub struct Reconciliation {
     pub stale: Vec<Lease>,
     /// Includes manually managed trees. Advisory only, never permission to remove.
@@ -269,6 +269,106 @@ impl Registry {
     }
 }
 
+/// Opt in per task, never inferred from the workspace or its hosting provider.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Isolation {
+    pub repo_root: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_prefix: Option<String>,
+}
+
+impl Isolation {
+    pub fn validate(&self) -> Result<()> {
+        let prefix = self.branch_prefix.as_deref().unwrap_or("task");
+        let base = self.base_ref.as_deref().unwrap_or("HEAD");
+        if !self.repo_root.is_absolute()
+            || self
+                .repo_root
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+            || !valid_name(prefix)
+            || prefix.len() > 64
+            || !valid_name(base)
+        {
+            return Err(Error::InvalidInput);
+        }
+        Ok(())
+    }
+
+    /// The first dispatch creates a branch. Later ticks reuse that exact checkout.
+    /// A fresh generation gets a new suffix because release preserves branches.
+    pub fn checkout(&self, task_id: &str) -> Result<Lease> {
+        self.validate()?;
+        {
+            let registry = Registry::open(&self.repo_root)?;
+            if let Some(current) = registry.leases.iter().find(|l| l.task_id == task_id) {
+                if !registry.owns(current, &registry.trees()?)? {
+                    return Err(Error::OwnershipChanged);
+                }
+                return Ok(current.clone());
+            }
+        }
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let directory = format!("agenteam-{suffix}");
+        let branch = format!(
+            "{}/{suffix}",
+            self.branch_prefix.as_deref().unwrap_or("task")
+        );
+        prepare(
+            &self.repo_root,
+            task_id,
+            &directory,
+            &branch,
+            self.base_ref.as_deref().unwrap_or("HEAD"),
+        )
+    }
+
+    pub fn finish(&self, task_id: &str) -> Result<()> {
+        self.validate()?;
+        if let Some(lease) = list(&self.repo_root)?
+            .into_iter()
+            .find(|l| l.task_id == task_id)
+        {
+            release(&self.repo_root, &lease, false)?;
+        }
+        Ok(())
+    }
+}
+
+/// Only forget a missing checkout. An existing path with an unreadable marker
+/// or changed owner must be inspected manually. Never delete files or refs here.
+pub fn prune_stale(repo: &Path, lease: &Lease) -> Result<()> {
+    let mut registry = Registry::open(repo)?;
+    let index = registry
+        .leases
+        .iter()
+        .position(|l| l == lease)
+        .ok_or(Error::UnknownLease)?;
+    if lease.repo_root != registry.root
+        || uuid::Uuid::parse_str(&lease.lease_id).is_err()
+        || lease.worktree_path.parent() != registry.root.parent()
+    {
+        return Err(Error::OwnershipChanged);
+    }
+    match fs::symlink_metadata(&lease.worktree_path) {
+        Ok(_) => return Err(Error::TaskBusy),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    if registry
+        .trees()?
+        .iter()
+        .any(|tree| tree.path == lease.worktree_path && tree.locked)
+    {
+        return Err(Error::PathBusy);
+    }
+    registry.leases.remove(index);
+    registry.save()
+}
+
 /// Use a fresh branch and a single safe sibling name (not a caller-provided path).
 pub fn prepare(
     repo: &Path,
@@ -421,11 +521,11 @@ pub fn release(repo: &Path, lease: &Lease, force: bool) -> Result<()> {
     Ok(())
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    fn repo() -> Result<TempDir> {
+    pub(crate) fn repo() -> Result<TempDir> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().join("repo");
         fs::create_dir(&root)?;
@@ -441,6 +541,58 @@ mod tests {
     }
 
     #[test]
+    fn isolated_tasks_use_separate_checkouts_and_resume_only_their_lease() -> Result<()> {
+        let tmp = repo()?;
+        let root = tmp.path().join("repo");
+        let spec = Isolation {
+            repo_root: root.clone(),
+            base_ref: Some("origin/main".into()),
+            branch_prefix: Some("feature".into()),
+        };
+        let (a, b) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| spec.checkout("one"));
+            let second = spec.checkout("two");
+            (first.join().unwrap(), second)
+        });
+        let (a, b) = (a?, b?);
+        assert_ne!(a.worktree_path, b.worktree_path);
+        assert!(a.branch.starts_with("feature/"));
+        assert_eq!(spec.checkout("one")?, a);
+        fs::write(a.worktree_path.join("draft"), "keep")?;
+        assert!(!b.worktree_path.join("draft").exists() && !root.join("draft").exists());
+        assert!(matches!(prune_stale(&root, &a), Err(Error::TaskBusy)));
+        assert!(matches!(spec.finish("one"), Err(Error::Dirty)));
+        assert_eq!(fs::read_to_string(a.worktree_path.join("draft"))?, "keep");
+        spec.finish("two")?;
+        assert!(!b.worktree_path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_only_prune_never_deletes_replacements() -> Result<()> {
+        let tmp = repo()?;
+        let root = tmp.path().join("repo");
+        let lease = prepare(&root, "one", "tree", "topic", "HEAD")?;
+        let marker = Registry::open(&root)?.marker(&lease.worktree_path)?;
+        fs::write(marker, uuid::Uuid::new_v4().to_string())?;
+        assert!(matches!(
+            release(&root, &lease, true),
+            Err(Error::OwnershipChanged)
+        ));
+        assert!(prune_stale(&root, &lease).is_err());
+        assert!(lease.worktree_path.is_dir());
+        git(
+            &root,
+            &["worktree", "remove", path_str(&lease.worktree_path)?],
+        )?;
+        let mut forged = lease.clone();
+        forged.lease_id = uuid::Uuid::new_v4().to_string();
+        assert!(prune_stale(&root, &forged).is_err());
+        prune_stale(&root, &lease)?;
+        assert!(list(&root)?.is_empty());
+        Ok(())
+    }
+    #[test]
     fn round_trip() -> Result<()> {
         let tmp = repo()?;
         let root = tmp.path().join("repo");
@@ -455,6 +607,7 @@ mod tests {
         assert!(!lease.worktree_path.exists());
         assert!(list(&root)?.is_empty());
         assert_eq!(Registry::open(&root)?.trees()?.len(), 1);
+        git(&root, &["show-ref", "--verify", "refs/heads/task/one"])?;
         assert!(matches!(
             release(&root, &lease, true),
             Err(Error::UnknownLease)
@@ -551,6 +704,7 @@ mod tests {
         let path = &lease.worktree_path;
         fs::write(path.join("untracked"), "important")?;
         assert!(matches!(release(&root, &lease, false), Err(Error::Dirty)));
+        assert_eq!(fs::read_to_string(path.join("untracked"))?, "important");
         fs::remove_file(path.join("untracked"))?;
         fs::write(path.join(".gitignore"), "modified")?;
         assert!(matches!(release(&root, &lease, false), Err(Error::Dirty)));
@@ -595,18 +749,20 @@ mod tests {
         let shared = root.join("node_modules");
         fs::create_dir(&shared)?;
         fs::write(shared.join("sentinel"), "safe")?;
-        let link = lease.worktree_path.join("node_modules");
+        let nested = lease.worktree_path.join("src");
+        fs::create_dir(&nested)?;
+        let link = nested.join("node_modules");
         #[cfg(windows)]
         {
             let status = crate::process_cmd::new("cmd.exe")
-                .current_dir(&lease.worktree_path)
+                .current_dir(&nested)
                 .args([
                     "/d",
                     "/c",
                     "mklink",
                     "/J",
                     "node_modules",
-                    r"..\repo\node_modules",
+                    r"..\..\repo\node_modules",
                 ])
                 .output()?;
             assert!(status.status.success());

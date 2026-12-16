@@ -744,6 +744,7 @@ fn build_management_router() -> Router {
         .route("/api/task/notification/terminal", post(task_notifications::terminal))
         .route("/api/task/notification/authorize", post(task_notifications::authorize))
         .route("/api/task/notification/operate", post(task_notifications::operate))
+        .route("/api/task/worktree", post(task_worktree_handler))
         .route("/api/task/create-direct", post(task_create_direct_handler))
         .route("/api/task/update", post(task_update_handler))
         .route("/api/task/update-status", post(task_update_status_handler))
@@ -5061,6 +5062,91 @@ struct TaskCreateDirectApiRequest {
     actor: Option<task::TransitionActor>,
     #[serde(default)]
     source: Option<task::TransitionSource>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TaskWorktreeRequest {
+    op: String,
+    repo_root: std::path::PathBuf,
+    lease_id: Option<String>,
+}
+
+async fn manage_worktree(
+    req: TaskWorktreeRequest,
+) -> Result<serde_json::Value, crate::task_worktree::Error> {
+    use crate::task_worktree::{self, Error};
+    use serde_json::json;
+
+    let root = req.repo_root;
+    if !root.is_absolute()
+        || root
+            .components()
+            .any(|p| p == std::path::Component::ParentDir)
+    {
+        return Err(Error::InvalidInput);
+    }
+    let join_error = |e: tokio::task::JoinError| Error::Storage(e.to_string());
+    let prune = match req.op.as_str() {
+        "list" => {
+            return tokio::task::spawn_blocking(move || {
+                task_worktree::list(&root).map(|leases| json!({"ok": true, "leases": leases}))
+            })
+            .await
+            .map_err(join_error)?
+        }
+        "reconcile" => {
+            return tokio::task::spawn_blocking(move || {
+                task_worktree::reconcile(&root).map(|report| json!({"ok": true, "report": report}))
+            })
+            .await
+            .map_err(join_error)?
+        }
+        "prune-stale" => true,
+        "release" => false,
+        _ => return Err(Error::InvalidInput),
+    };
+    let id = req.lease_id.ok_or(Error::InvalidInput)?;
+    let repo = root.clone();
+    let lease = tokio::task::spawn_blocking(move || task_worktree::list(&repo))
+        .await
+        .map_err(join_error)??
+        .into_iter()
+        .find(|lease| lease.lease_id == id)
+        .ok_or(Error::UnknownLease)?;
+    let _control = crate::task_scheduler::acquire_task_control(&lease.task_id).await;
+    let store = task::get_task_store().ok_or(Error::TaskBusy)?;
+    if crate::task_scheduler::get_task_scheduler()
+        .is_executing(&lease.task_id)
+        .await
+        || store.get(&lease.task_id).await.is_some_and(|t| {
+            matches!(
+                t.status,
+                task::TaskStatus::Running | task::TaskStatus::Verifying
+            )
+        })
+    {
+        return Err(Error::TaskBusy);
+    }
+    tokio::task::spawn_blocking(move || {
+        if prune {
+            task_worktree::prune_stale(&root, &lease)
+        } else {
+            task_worktree::release(&root, &lease, false)
+        }
+    })
+    .await
+    .map_err(join_error)??;
+    Ok(json!({"ok": true, "leaseId": id}))
+}
+
+async fn task_worktree_handler(Json(req): Json<TaskWorktreeRequest>) -> Json<serde_json::Value> {
+    Json(match manage_worktree(req).await {
+        Ok(data) => data,
+        Err(error) => serde_json::json!({
+            "ok": false, "code": "task_worktree_error", "error": format!("{error:?}"), "reason": error
+        }),
+    })
 }
 
 async fn task_create_direct_handler(

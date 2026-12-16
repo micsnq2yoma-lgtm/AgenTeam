@@ -2073,6 +2073,11 @@ async fn release_execution(executions: &ActiveExecutions, task_id: &str, queue_i
             let was_canceled = execution.canceled;
             active.remove(task_id);
             drop(active);
+            if let Some(store) = crate::task::get_task_store() {
+                if let Some(task) = store.get(task_id).await {
+                    crate::task_execution::release_terminal_worktree(&task);
+                }
+            }
             if !was_canceled {
                 if let Some(ledger) = crate::work_ledger::global_work_ledger() {
                     let now_ms = chrono::Utc::now().timestamp_millis();
@@ -2186,6 +2191,13 @@ impl ExecutionClaimGuard {
             active.remove(&self.task_id);
         }
         drop(active);
+        if !keep_for_stop_confirmation {
+            if let Some(store) = crate::task::get_task_store() {
+                if let Some(task) = store.get(&self.task_id).await {
+                    crate::task_execution::release_terminal_worktree(&task);
+                }
+            }
+        }
         emit_execution_state_event(&self.executions, &self.app_handle, &self.task_id).await;
         self.settled = true;
     }

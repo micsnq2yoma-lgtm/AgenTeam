@@ -253,6 +253,7 @@ async fn ensure_job_running(
         None => {
             store
                 .create_system_managed_direct(TaskCreateDirectInput {
+                    worktree_isolation: None,
                     name: spec.name.to_string(),
                     executor: TaskExecutor::Agent,
                     description: Some(

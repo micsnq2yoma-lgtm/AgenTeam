@@ -384,6 +384,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $testExecutable 'workspace_files::'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $testExecutable 'task_worktree::' 'optional_worktree_round_trips' --color never | Tee-Object -Variable worktreeResults
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($worktreeResults -match 'task_worktree::tests::shared_dependencies_survive_release \.\.\. ok')) {
+            throw 'Missing Windows nested junction protection test'
+          }
           & $testExecutable 'knowledge::'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $testExecutable 'updater::'

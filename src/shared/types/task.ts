@@ -267,8 +267,15 @@ export interface TaskLastExecution {
   };
 }
 
+export interface TaskWorktreeIsolation {
+  repoRoot: string;
+  baseRef?: string;
+  branchPrefix?: string;
+}
+
 /** A Task — workspace-scoped execution unit. */
 export interface Task {
+  worktreeIsolation?: TaskWorktreeIsolation;
   externalThreads?: Array<{
     platform: string;
     containerId: string;
@@ -421,6 +428,7 @@ export interface TaskDocs {
 
 /** Payload for `cmd_task_create_direct` (PRD §10.2.2). */
 export interface TaskCreateDirectInput {
+  worktreeIsolation?: TaskWorktreeIsolation;
   name: string;
   executor: TaskExecutor;
   description?: string;

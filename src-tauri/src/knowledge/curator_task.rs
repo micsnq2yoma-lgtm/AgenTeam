@@ -51,6 +51,7 @@ fn create_input(
     locale: crate::i18n::SupportedLocale,
 ) -> TaskCreateDirectInput {
     TaskCreateDirectInput {
+        worktree_isolation: None,
         name: crate::i18n::t("task.knowledgeCurator", locale).into(),
         executor: TaskExecutor::Agent,
         description: None,

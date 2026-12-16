@@ -1002,6 +1002,7 @@ mod tests {
 
     fn direct_input(workspace: &std::path::Path) -> TaskCreateDirectInput {
         TaskCreateDirectInput {
+            worktree_isolation: None,
             name: "Application task".to_string(),
             executor: TaskExecutor::Agent,
             description: None,
