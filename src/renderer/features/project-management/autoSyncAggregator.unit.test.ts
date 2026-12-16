@@ -65,6 +65,36 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 }
 
 describe('aggregateProjectManagementItems', () => {
+  it('resolves stable identity and normalized path while retaining deleted team snapshots', () => {
+    const manualItems = [
+      { teamAgentId: 'agent-atm' }, { workspacePath: '/work/atm/' }, { teamId: 'proj-atm' },
+      { teamAgentId: 'deleted', workspacePath: '/work/atm' },
+    ].map((link, index) => ({
+      ...link, id: String(index), title: 'T', teamName: '旧名', status: 'in_progress',
+      startDate: '2026-12-14', dueDate: '2026-12-18', updatedAt: NOW_ISO,
+    } as ProjectItem));
+    const items = aggregateProjectManagementItems({
+      projects: [{ ...PROJECTS[0], displayName: '当前团队' }], employees: EMPLOYEES,
+      agents: [{ id: 'agent-atm', name: '不同的智能体名' }],
+      sessions: [makeSession()], sessionActivity: new Map([['sess-1', 'running']]),
+      tasks: [makeTask()], manualItems, nowMs: NOW_MS,
+    });
+    expect(items).toHaveLength(6);
+    for (const row of items) expect(row.teamName).toBe(row.id === '3' ? '旧名' : '当前团队');
+  });
+
+  it('prefers a task workspace ID when the creation path now belongs to another team', () => {
+    const items = aggregateProjectManagementItems({
+      projects: [
+        { ...PROJECTS[0], id: 'other', agentId: 'other', displayName: '占用旧路径' },
+        { ...PROJECTS[0], path: '/work/new', displayName: '当前团队' },
+      ],
+      tasks: [makeTask()], employees: [], sessions: [], sessionActivity: new Map(),
+      manualItems: [], nowMs: NOW_MS,
+    });
+    expect(items[0]).toMatchObject({ teamName: '当前团队', workspacePath: '/work/new' });
+  });
+
   it('maps live sessions and tasks, filters maintenance/meeting/managed noise, and deduplicates shared sessions', () => {
     const activity = new Map<string, SessionActivity>([
       ['sess-running', 'running'],
@@ -389,7 +419,7 @@ describe('aggregateProjectManagementItems', () => {
     ];
 
     const items = aggregateProjectManagementItems({
-      projects: PROJECTS,
+      projects: [{ ...PROJECTS[0], displayName: '当前团队' }],
       employees: EMPLOYEES,
       sessions: [
         // Should be deduplicated because cron-run-1 claimed internalSessionId
@@ -412,6 +442,7 @@ describe('aggregateProjectManagementItems', () => {
       'cron:cron-recent-stop',
     ]);
     const cronRunning = items.find((i) => i.autoKey === 'cron:cron-run-1')!;
+    expect(cronRunning.teamName).toBe('当前团队');
     expect(cronRunning.source).toBe('auto-cron');
     expect(cronRunning.status).toBe('in_progress');
     expect(cronRunning.targetSessionId).toBe('sess-cron-internal');

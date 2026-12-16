@@ -31,10 +31,10 @@ const TEAM_DOT_TOKENS = [
 
 const FOCUS_GROUP_KEY = '__focus__';
 
-function getTeamDotColor(teamName: string): string {
+function getTeamDotColor(teamKey: string): string {
   let hash = 0;
-  for (let i = 0; i < teamName.length; i += 1) {
-    hash = (hash * 31 + teamName.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < teamKey.length; i += 1) {
+    hash = (hash * 31 + teamKey.charCodeAt(i)) >>> 0;
   }
   return TEAM_DOT_TOKENS[hash % TEAM_DOT_TOKENS.length];
 }
@@ -380,7 +380,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
         focus.push(item);
         continue;
       }
-      const key = item.teamName || '未分配团队';
+      const key = item.teamId ? `project:${item.teamId}` : `name:${item.teamName}`;
       const list = teamMap.get(key);
       if (list) list.push(item);
       else teamMap.set(key, [item]);
@@ -466,11 +466,11 @@ export const ProjectGanttView = memo(function ProjectGanttView({
     };
   }, [fontRevision, measureBarTextLayouts]);
 
-  const toggleTeam = (teamName: string) => {
+  const toggleTeam = (teamKey: string) => {
     setCollapsedTeams((prev) => {
       const next = new Set(prev);
-      if (next.has(teamName)) next.delete(teamName);
-      else next.add(teamName);
+      if (next.has(teamKey)) next.delete(teamKey);
+      else next.add(teamKey);
       return next;
     });
   };
@@ -756,16 +756,17 @@ export const ProjectGanttView = memo(function ProjectGanttView({
             </div>
           )}
 
-          {activeGroups.map(([teamName, teamItems]) => {
-            const isCollapsed = collapsedTeams.has(teamName);
-            const dotColor = getTeamDotColor(teamName);
+          {activeGroups.map(([teamKey, teamItems]) => {
+            const teamName = teamItems[0].teamName || '未分配团队';
+            const isCollapsed = collapsedTeams.has(teamKey);
+            const dotColor = getTeamDotColor(teamKey);
             return (
-              <div key={teamName} className="flex flex-col">
+              <div key={teamKey} className="flex flex-col">
                 {/* Team group header */}
                 <div className="flex border-b border-[var(--line-subtle)] bg-[var(--paper-inset)]/55">
                   <button
                     type="button"
-                    onClick={() => toggleTeam(teamName)}
+                    onClick={() => toggleTeam(teamKey)}
                     className="sticky left-0 z-10 flex w-[280px] shrink-0 items-center gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--paper-inset)]/80"
                     aria-expanded={!isCollapsed}
                   >

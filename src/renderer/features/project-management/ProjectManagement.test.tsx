@@ -14,10 +14,12 @@ import {
   type ProjectAutoOverride,
   type ProjectItem,
 } from '../../../shared/types/projectManagement';
+import { aggregateProjectManagementItems } from './autoSyncAggregator';
 import ProjectManagementPage from './ProjectManagementPage';
 import { dispatchProjectManagementReminders } from './useProjectManagementReminders';
 
 const mocks = vi.hoisted(() => ({
+  displayName: '',
   items: [] as ProjectItem[],
   autoOverrides: {} as Record<string, ProjectAutoOverride>,
   hiddenAutoKeys: [] as string[],
@@ -79,6 +81,7 @@ vi.mock('@/hooks/useConfig', () => ({
       {
         id: 'proj-atm',
         name: 'ATM修改',
+        displayName: mocks.displayName,
         path: '/work/atm',
         agentId: 'agent-atm',
       },
@@ -165,6 +168,7 @@ describe('ProjectManagementPage', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.displayName = '';
     mocks.autoOverrides = {};
     mocks.hiddenAutoKeys = [];
     mocks.sessions = [];
@@ -302,6 +306,33 @@ describe('ProjectManagementPage', () => {
     expect(container.querySelector('[data-kanban-column="done"]')).not.toBeNull();
   });
 
+  it('reflects a live rename across Gantt, search, drawer and Kanban without rewriting the snapshot', async () => {
+    mocks.items = [makeItem({ status: 'in_progress', dueDate: '2099-12-30' })];
+    const page = () => <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />;
+    const { container, rerender } = render(page());
+    await waitFor(() => expect(container).toHaveTextContent('ATM修改'));
+    const group = screen.getByRole('button', { name: /ATM修改/, expanded: true });
+    const color = group.querySelector('[aria-hidden="true"]')?.getAttribute('style');
+    expect(color).toContain('background-color');
+    fireEvent.click(group);
+    mocks.displayName = '当前团队';
+    rerender(page());
+    const renamed = screen.getByRole('button', { name: /当前团队/, expanded: false });
+    expect(renamed.querySelector('[aria-hidden="true"]')?.getAttribute('style')).toBe(color);
+    fireEvent.click(renamed);
+    expect(container).toHaveTextContent('当前团队');
+    expect(container).not.toHaveTextContent('ATM修改');
+    const search = screen.getByLabelText('搜索项目事项');
+    fireEvent.change(search, { target: { value: 'ATM修改' } });
+    expect(container.querySelector('[data-project-gantt-bar]')).toBeNull();
+    fireEvent.change(search, { target: { value: '当前团队' } });
+    fireEvent.click(container.querySelector('[data-project-gantt-bar]')!);
+    expect(container.querySelector('[data-project-detail-drawer]')).toHaveTextContent('当前团队');
+    fireEvent.click(screen.getByRole('tab', { name: '状态看板' }));
+    expect(container.querySelector('[data-project-kanban-view]')).toHaveTextContent('当前团队');
+    expect(mocks.items[0].teamName).toBe('ATM修改');
+  });
+
   it('opens detail drawer, jumps to leader session, and decrements alert badge on acknowledge', async () => {
     const onOpenSession = vi.fn();
     const { container } = render(
@@ -329,6 +360,7 @@ describe('ProjectManagementPage', () => {
   });
 
   it('anchors create modal inside right main pane (absolute inset-0) and creates a new item', async () => {
+    mocks.displayName = '当前团队';
     const { container } = render(
       <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
     );
@@ -340,6 +372,7 @@ describe('ProjectManagementPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ 新建事项' }));
     const modal = container.querySelector('[data-create-project-item-modal]') as HTMLElement;
     expect(modal).not.toBeNull();
+    expect(modal).toHaveTextContent('当前团队');
     expect(modal).toHaveClass('absolute', 'inset-0');
     expect(modal).not.toHaveClass('fixed');
 
@@ -349,7 +382,9 @@ describe('ProjectManagementPage', () => {
     fireEvent.click(within(modal).getByRole('button', { name: '创建事项' }));
 
     await waitFor(() => {
-      expect(mocks.createProjectManagementItem).toHaveBeenCalledTimes(1);
+      expect(mocks.createProjectManagementItem).toHaveBeenCalledWith(expect.objectContaining({
+        teamId: 'proj-atm', teamName: '当前团队', teamAgentId: 'agent-atm', workspacePath: '/work/atm',
+      }));
       expect(screen.getAllByText('上线前最终走查').length).toBeGreaterThan(0);
     });
   });
@@ -843,6 +878,21 @@ describe('ProjectManagementPage', () => {
 });
 
 describe('dispatchProjectManagementReminders', () => {
+  it('uses the current project name in the actual notification payload', async () => {
+    const invokeFn = vi.fn(async () => undefined);
+    const items = aggregateProjectManagementItems({
+      projects: [{ id: 'p', providerId: 'default', permissionMode: 'auto', name: 'ATM修改', displayName: '当前团队', path: '/work/atm', agentId: 'agent-atm' }],
+      manualItems: [makeItem()], sessions: [], tasks: [], employees: [], sessionActivity: new Map(),
+    });
+    await dispatchProjectManagementReminders({
+      items, nowMs: Date.parse('2026-12-15T12:00:00Z'), osNotificationsEnabled: true,
+      isTauri: true, invokeFn: invokeFn as never, markNotifiedFn: vi.fn(async () => undefined),
+    });
+    expect(invokeFn).toHaveBeenCalledWith('cmd_show_notification', expect.objectContaining({
+      body: '当前团队｜需要你拍板最终色值',
+    }));
+  });
+
   it('fires cmd_show_notification with paired sessionId+workspacePath and deduplicates repeat sweeps', async () => {
     const invokeFn = vi.fn(async () => undefined);
     const markNotifiedFn = vi.fn(async () => undefined);

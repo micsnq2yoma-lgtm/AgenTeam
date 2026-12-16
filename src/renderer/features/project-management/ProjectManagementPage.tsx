@@ -28,7 +28,7 @@ import {
   type ProjectItemStatus,
 } from '../../../shared/types/projectManagement';
 import type { Task } from '../../../shared/types/task';
-import { aggregateProjectManagementItems } from './autoSyncAggregator';
+import { aggregateProjectManagementItems, findItemProject, projectTeamName } from './autoSyncAggregator';
 import { CreateProjectItemModal, type TeamOption } from './CreateProjectItemModal';
 import { ProjectDetailDrawer } from './ProjectDetailDrawer';
 import { ProjectGanttView, type GanttTimeScale } from './ProjectGanttView';
@@ -69,7 +69,8 @@ export default function ProjectManagementPage({
   onOpenSession,
   onOpenWorkspace,
 }: ProjectManagementPageProps) {
-  const { projects } = useConfig();
+  const { projects, config } = useConfig();
+  const agents = config?.agents;
   const employees = useEmployees();
   const visibleWorkspacePaths = useMemo(
     () => projects.filter((p) => !p.hidden && !p.internal).map((p) => p.path),
@@ -143,6 +144,7 @@ export default function ProjectManagementPage({
     () =>
       aggregateProjectManagementItems({
         projects,
+        agents,
         employees,
         sessions,
         sessionActivity,
@@ -152,7 +154,7 @@ export default function ProjectManagementPage({
         autoOverrides,
         hiddenAutoKeys,
       }),
-    [autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
+    [agents, autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
   );
 
   useEffect(() => {
@@ -185,13 +187,13 @@ export default function ProjectManagementPage({
         const leader = teamEmps.find((emp) => isLeaderEmployee(emp)) ?? teamEmps[0];
         return {
           id: project.id,
-          name: project.name,
+          name: projectTeamName(project, agents),
           agentId: project.agentId,
           workspacePath: project.path,
           leaderSessionId: leader?.activeSessionId,
         };
       });
-  }, [employees, projects]);
+  }, [agents, employees, projects]);
 
   const visibleSourceItems = useMemo(
     () => (coreOnly ? items.filter((item) => !isDenoisedAutoHistoryItem(item)) : items),
@@ -247,12 +249,10 @@ export default function ProjectManagementPage({
 
   const resolveLeaderTarget = useCallback(
     (item: ProjectItem): { sessionId?: string; project?: Project } => {
-      const matchedProject = projects.find(
-        (p) =>
-          (item.teamAgentId && p.agentId === item.teamAgentId)
-          || (item.workspacePath && p.path === item.workspacePath)
-          || p.name === item.teamName,
-      );
+      const matchedProject = findItemProject(item, projects)
+        ?? (!item.teamId && !item.teamAgentId && !item.workspacePath
+          ? projects.find((p) => projectTeamName(p, agents) === item.teamName)
+          : undefined);
       // Auto-synced items jump directly to their own live session.
       if (item.source && item.source !== 'manual' && item.targetSessionId?.trim()) {
         return { sessionId: item.targetSessionId.trim(), project: matchedProject };
@@ -270,7 +270,7 @@ export default function ProjectManagementPage({
       }
       return { project: matchedProject };
     },
-    [employees, projects],
+    [agents, employees, projects],
   );
 
   const handleJumpToLeader = useCallback(

@@ -45,6 +45,8 @@ export interface ProjectItem {
   source?: ProjectItemSource;
   /** Stable deterministic key for auto-synced items (e.g. `session:<id>`, `task:<id>`, `cron:<id>`). */
   autoKey?: string;
+  /** Stable project ID. Older snapshots may only have teamAgentId or workspacePath. */
+  teamId?: string;
   teamAgentId?: string;
   teamName: string;
   workspacePath?: string;
@@ -79,6 +81,8 @@ export interface ProjectManagementDocument {
 
 export interface CreateProjectItemInput {
   title: string;
+  /** Stable project ID. Older snapshots may only have teamAgentId or workspacePath. */
+  teamId?: string;
   teamAgentId?: string;
   teamName: string;
   workspacePath?: string;
@@ -96,6 +100,7 @@ export interface CreateProjectItemInput {
 
 export interface UpdateProjectItemInput {
   title?: string;
+  teamId?: string | null;
   teamAgentId?: string | null;
   teamName?: string;
   workspacePath?: string | null;

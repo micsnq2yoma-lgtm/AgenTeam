@@ -25,9 +25,31 @@ import {
   type ProjectItemStatus,
 } from '../../../shared/types/projectManagement';
 import type { Task } from '../../../shared/types/task';
+import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
 
+type TeamAgent = { id: string; name: string };
+
+export function projectTeamName(project: Project, agents?: readonly TeamAgent[]): string {
+  return resolveTeamDisplayName({
+    project,
+    agent: agents?.find((agent) => agent.id === project.agentId),
+  });
+}
+
+/** Never rebind a deleted team to an unrelated project that reused its path. */
+export function findItemProject(item: ProjectItem, projects: readonly Project[]): Project | undefined {
+  const byId = item.teamId && projects.find((p) => p.id === item.teamId);
+  if (byId) return byId;
+  if (item.teamAgentId || item.teamId) {
+    return projects.find((p) => p.agentId === (item.teamAgentId || item.teamId));
+  }
+  if (item.workspacePath) return projects.find((p) => workspacePathsEqual(p.path, item.workspacePath));
+  return undefined;
+}
+
 export interface AutoSyncAggregateInput {
+  agents?: readonly TeamAgent[];
   projects: readonly Project[];
   employees: readonly EmployeeRecord[];
   sessions: readonly SessionMetadata[];
@@ -142,6 +164,7 @@ function isWithinRecentWindow(value: string | number | undefined | null, nowMs: 
 
 export function aggregateProjectManagementItems({
   projects,
+  agents,
   employees,
   sessions,
   sessionActivity,
@@ -161,10 +184,6 @@ export function aggregateProjectManagementItems({
   const findProjectByPath = (path?: string | null): Project | undefined => {
     if (!path?.trim()) return undefined;
     return visibleProjects.find((p) => workspacePathsEqual(p.path, path));
-  };
-  const findProjectById = (id?: string | null): Project | undefined => {
-    if (!id?.trim()) return undefined;
-    return visibleProjects.find((p) => p.id === id);
   };
 
   const employeeById = new Map<string, EmployeeRecord>();
@@ -198,14 +217,11 @@ export function aggregateProjectManagementItems({
 
     if (hiddenSet.has(autoKey)) continue;
 
-    const matchedProject =
-      findProjectByPath(task.workspacePath)
-      ?? findProjectById(task.workspaceId);
-
-    // Skip tasks belonging exclusively to a hidden/internal project that is not an independent automation task.
-    const rawProject =
-      projects.find((p) => (task.workspacePath && workspacePathsEqual(p.path, task.workspacePath)) || p.id === task.workspaceId);
+    // The captured path may have been reused since the task was created.
+    const rawProject = projects.find((p) => p.id === task.workspaceId)
+      ?? (task.workspacePath ? projects.find((p) => workspacePathsEqual(p.path, task.workspacePath)) : undefined);
     if (rawProject?.internal) continue;
+    const matchedProject = rawProject?.hidden ? undefined : rawProject;
 
     let status: ProjectItemStatus;
     let progressPercent: number;
@@ -264,7 +280,8 @@ export function aggregateProjectManagementItems({
       source: 'auto-task',
       title: task.name?.trim() || '未命名自动化任务',
       ...(matchedProject?.agentId ? { teamAgentId: matchedProject.agentId } : {}),
-      teamName: matchedProject?.name || '自动化任务',
+      teamId: matchedProject?.id,
+      teamName: matchedProject ? projectTeamName(matchedProject, agents) : '自动化任务',
       ...(matchedProject?.path
         ? { workspacePath: matchedProject.path }
         : task.workspacePath
@@ -346,7 +363,8 @@ export function aggregateProjectManagementItems({
       source: 'auto-cron',
       title: cron.name?.trim() || cron.prompt?.trim().slice(0, 60) || '未命名定时任务',
       ...(matchedProject?.agentId ? { teamAgentId: matchedProject.agentId } : {}),
-      teamName: matchedProject?.name || '定时任务',
+      teamId: matchedProject?.id,
+      teamName: matchedProject ? projectTeamName(matchedProject, agents) : '定时任务',
       ...(matchedProject?.path
         ? { workspacePath: matchedProject.path }
         : cron.workspacePath
@@ -444,7 +462,8 @@ export function aggregateProjectManagementItems({
       source: 'auto-session',
       title: rawTitle,
       ...(matchedProject.agentId ? { teamAgentId: matchedProject.agentId } : {}),
-      teamName: matchedProject.name,
+      teamId: matchedProject.id,
+      teamName: projectTeamName(matchedProject, agents),
       workspacePath: matchedProject.path,
       targetSessionId: session.id,
       status,
@@ -468,8 +487,10 @@ export function aggregateProjectManagementItems({
   const manualAutoKeys = new Set<string>();
   const normalizedManual = manualItems.map((item) => {
     if (item.autoKey) manualAutoKeys.add(item.autoKey);
+    const project = findItemProject(item, visibleProjects);
     return {
       ...item,
+      ...(project ? { teamId: project.id, teamName: projectTeamName(project, agents) } : {}),
       source: item.source ?? ('manual' as const),
     };
   });
