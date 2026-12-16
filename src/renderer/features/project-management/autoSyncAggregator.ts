@@ -29,6 +29,7 @@ import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
 import {
   createTeamOwnershipContext,
+  employeeTeamId,
   isSessionOwnedByTeam,
 } from '../../../shared/teamOwnership';
 
@@ -46,7 +47,14 @@ export function findItemProject(item: ProjectItem, projects: readonly Project[])
   const byId = item.teamId && projects.find((p) => p.id === item.teamId);
   if (byId) return byId;
   if (item.teamAgentId || item.teamId) {
-    return projects.find((p) => p.agentId === (item.teamAgentId || item.teamId));
+    // Both `project.agentId` and the durable `project.id` are legal team identities
+    // (parity with Rust live_agent_ids); a project stays live under either alias.
+    const aliases = [item.teamAgentId, item.teamId].filter(
+      (value): value is string => typeof value === 'string' && value.trim().length > 0,
+    );
+    return projects.find((p) =>
+      aliases.includes(p.agentId ?? '') || aliases.includes(p.id),
+    );
   }
   if (item.workspacePath) return projects.find((p) => workspacePathsEqual(p.path, item.workspacePath));
   return undefined;
@@ -186,9 +194,10 @@ export function aggregateProjectManagementItems({
 
   const visibleProjects = projects.filter((p) => !p.hidden && !p.internal);
   const ownershipContext = createTeamOwnershipContext(projects, employees);
-  const liveEmployees = employees.filter((emp) =>
-    ownershipContext.liveTeamIds.has(emp.teamAgentId.trim()),
-  );
+  const liveEmployees = employees.filter((emp) => {
+    const teamId = employeeTeamId(emp);
+    return !teamId || ownershipContext.liveTeamIds.has(teamId);
+  });
   const findProjectByPath = (path?: string | null): Project | undefined => {
     if (!path?.trim()) return undefined;
     return visibleProjects.find((p) => workspacePathsEqual(p.path, path));

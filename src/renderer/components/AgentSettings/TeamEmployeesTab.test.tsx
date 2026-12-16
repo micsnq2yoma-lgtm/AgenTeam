@@ -22,6 +22,12 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   apiFetch: vi.fn(),
   teamAgentConfig: null as Record<string, unknown> | null,
+  projects: [{
+    id: 'proj-1',
+    agentId: 'team-agent-1',
+    name: 'AgenTeam',
+    path: '/Users/boss/.agenteam/projects/AgenTeam',
+  }] as Array<{ id: string; agentId?: string; name: string; path: string }>,
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -54,12 +60,7 @@ vi.mock('@/hooks/taskCenterStore', () => ({
 vi.mock('@/hooks/useConfig', () => ({
   useConfig: () => ({
     config: mocks.teamAgentConfig ? { agents: [mocks.teamAgentConfig] } : undefined,
-    projects: [{
-      id: 'proj-1',
-      agentId: 'team-agent-1',
-      name: 'AgenTeam',
-      path: '/Users/boss/.agenteam/projects/AgenTeam',
-    }],
+    projects: mocks.projects,
     providers: [
       {
         id: 'anthropic',
@@ -103,6 +104,12 @@ describe('TeamEmployeesTab', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.teamAgentConfig = null;
+    mocks.projects = [{
+      id: 'proj-1',
+      agentId: 'team-agent-1',
+      name: 'AgenTeam',
+      path: '/Users/boss/.agenteam/projects/AgenTeam',
+    }];
     await i18n.changeLanguage('zh-CN');
     mocks.listEmployees.mockResolvedValue([...INITIAL_EMPLOYEES]);
     mocks.getSessions.mockResolvedValue([]);
@@ -183,7 +190,7 @@ describe('TeamEmployeesTab', () => {
     expect(await screen.findByText('员工一号')).toBeInTheDocument();
     expect(screen.getByText('前端工程')).toBeInTheDocument();
     expect(screen.getByText(/Gemini 4 Neon/)).toBeInTheDocument();
-    expect(mocks.listEmployees).toHaveBeenCalledWith('team-agent-1');
+    expect(mocks.listEmployees).toHaveBeenCalledWith();
 
     // Create new employee
     fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
@@ -866,5 +873,40 @@ describe('TeamEmployeesTab', () => {
 
     resolvePin();
     await waitFor(() => expect(screen.queryByLabelText('智能体名称')).not.toBeInTheDocument());
+  });
+
+  it('keeps legacy project.id and missing-team employees visible while hiding explicit dead teams', async () => {
+    const base = {
+      createdAt: '2026-12-06T00:00:00Z',
+      updatedAt: '2026-12-06T00:00:00Z',
+    };
+    const session = (id: string) => ({
+      id,
+      agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+      title: id,
+      createdAt: '2026-12-06T00:00:00Z',
+      lastActiveAt: '2026-12-06T00:00:00Z',
+    });
+    mocks.listEmployees.mockResolvedValue([
+      { ...base, id: 'emp-old-id', teamAgentId: 'proj-1', name: '旧ID员工', activeSessionId: 'sess-old-id', archivedSessionIds: [] },
+      { ...base, id: 'emp-dead', teamAgentId: 'dead-team', name: '死团队员工', activeSessionId: 'sess-dead', archivedSessionIds: [] },
+      { ...base, id: 'emp-missing', name: '缺字段旧员工', activeSessionId: 'sess-missing', archivedSessionIds: ['sess-missing-arch'] },
+      { ...base, id: 'emp-empty', teamAgentId: '', name: '空字段旧员工', activeSessionId: 'sess-empty', archivedSessionIds: [] },
+    ]);
+    mocks.getSessions.mockResolvedValue([
+      session('sess-old-id'),
+      session('sess-dead'),
+      session('sess-missing'),
+      session('sess-missing-arch'),
+      session('sess-empty'),
+    ]);
+
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+
+    expect(await screen.findByText('旧ID员工')).toBeInTheDocument();
+    expect(screen.getByText('缺字段旧员工')).toBeInTheDocument();
+    expect(screen.getByText('空字段旧员工')).toBeInTheDocument();
+    expect(screen.queryByText('死团队员工')).not.toBeInTheDocument();
+    expect(mocks.listEmployees).toHaveBeenCalledWith();
   });
 });

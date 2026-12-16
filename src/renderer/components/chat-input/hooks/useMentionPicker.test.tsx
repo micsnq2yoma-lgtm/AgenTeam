@@ -337,4 +337,28 @@ describe("cascading mention picker (Plan A: Teams -> Agents)", () => {
     const ids = groups.flatMap((group) => group.sessions.map((session) => session.id)).sort();
     expect(ids).toEqual(["s-live", "s-new-ordinary"]);
   });
+
+  it("matches legacy project.id aliases, retains missing teamAgentId records, and blocks explicit dead teams", () => {
+    const workspaces: SessionWorkspaceMeta[] = [
+      { path: "/ws", name: "项目团队", id: "proj-old-id", agentId: "agent-new-id" },
+    ];
+    const employees = [
+      { id: "emp-old-id", teamAgentId: "proj-old-id", activeSessionId: "s-old-id", archivedSessionIds: [] },
+      { id: "emp-missing", activeSessionId: "s-missing", archivedSessionIds: [] },
+      { id: "emp-dead", teamAgentId: "dead-team", activeSessionId: "s-dead", archivedSessionIds: [] },
+    ];
+    const groups = buildMentionTeamGroups(
+      [
+        sessionItem("s-old-id", "旧ID会话", "/ws", { agentId: "proj-old-id", employeeId: "emp-old-id" }),
+        sessionItem("s-missing", "缺字段会话", "/ws", { employeeId: "emp-missing" }),
+        sessionItem("s-dead", "死团队会话", "/ws", { agentId: "dead-team", employeeId: "emp-dead" }),
+      ],
+      "/ws",
+      null,
+      workspaces,
+      employees,
+    );
+    const ids = groups.flatMap((group) => group.sessions.map((session) => session.id)).sort();
+    expect(ids).toEqual(["s-missing", "s-old-id"]);
+  });
 });

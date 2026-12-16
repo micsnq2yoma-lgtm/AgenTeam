@@ -32,6 +32,7 @@ use crate::sidecar::ManagedSidecarManager;
 use crate::task::{Task, TaskListFilter, TaskStore};
 use crate::task_application::TaskApplication;
 use crate::utils::bom::strip_bom;
+use crate::utils::file_lock::{with_file_lock, FileLockError, FileLockOptions};
 use crate::workspace_path::normalize_workspace_path_identity;
 use crate::{ulog_info, ulog_warn};
 
@@ -161,6 +162,89 @@ fn project_path(project: &Value) -> Option<&str> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+const REMOVED_PROJECT_IDENTITIES_FILE: &str = "removed-project-identities.json";
+
+fn lock_error(message: String) -> FileLockError {
+    FileLockError::Io(std::io::Error::other(message))
+}
+
+/// Drop recoverable identity mappings for a managed path once that path's team
+/// is being deleted/recreated: a fresh team at the same path must never inherit
+/// the dead team's old project/agent identity.
+fn purge_removed_project_identities(
+    data_dir: &Path,
+    target_identity: &str,
+    target_team_agent_id: Option<&str>,
+    dead_team_ids: &HashSet<String>,
+) -> Result<usize, String> {
+    let path = data_dir.join(REMOVED_PROJECT_IDENTITIES_FILE);
+    let Some(mut value) = read_json_file(&path)? else {
+        return Ok(0);
+    };
+    let Some(entries) = value.get_mut("entries").and_then(Value::as_array_mut) else {
+        return Ok(0);
+    };
+    let before = entries.len();
+    let target_team = target_team_agent_id.map(str::trim).filter(|id| !id.is_empty());
+    entries.retain(|entry| {
+        let entry_project = entry.get("project");
+        let entry_path = entry
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| entry_project.and_then(project_path).map(str::to_string));
+        let path_hit = entry_path
+            .as_deref()
+            .is_some_and(|path| path_matches_target(path, target_identity));
+        let mut ids = entry_project.map(project_identity_ids).unwrap_or_default();
+        if let Some(top_id) = entry.get("agentId").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty()) {
+            ids.push(top_id.to_string());
+        }
+        let id_hit = ids.iter().any(|id| {
+            dead_team_ids.contains(id) || target_team.is_some_and(|target| target == id)
+        });
+        !(path_hit || id_hit)
+    });
+    let removed = before.saturating_sub(entries.len());
+    if removed > 0 {
+        write_json_atomic(&path, &value)?;
+    }
+    Ok(removed)
+}
+
+async fn remove_stale_projects_locked(
+    data_dir: &Path,
+    target_identity: &str,
+    target_team_agent_id: Option<&str>,
+) -> Result<(HashSet<String>, HashSet<String>, usize), String> {
+    let lock_path = data_dir.join("projects.json.lock");
+    let data_dir_owned = data_dir.to_path_buf();
+    let target_owned = target_identity.to_string();
+    let team_owned = target_team_agent_id.map(str::to_string);
+    with_file_lock(
+        &lock_path,
+        FileLockOptions::default(),
+        move || -> Result<(HashSet<String>, HashSet<String>, usize), FileLockError> {
+            let (live_ids, dead_ids, removed) = remove_stale_projects(
+                &data_dir_owned,
+                &target_owned,
+                team_owned.as_deref(),
+            )
+            .map_err(lock_error)?;
+            purge_removed_project_identities(
+                &data_dir_owned,
+                &target_owned,
+                team_owned.as_deref(),
+                &dead_ids,
+            )
+            .map_err(lock_error)?;
+            Ok((live_ids, dead_ids, removed))
+        },
+    )
+    .await
+    .map_err(String::from)
 }
 
 fn remove_stale_projects(
@@ -458,16 +542,33 @@ fn task_belongs_to_dead_team(
     path_matches_target(&task.workspace_path, target_identity)
 }
 
+fn resolve_writable_task_store<'a>(task_store: Option<&'a TaskStore>) -> Result<&'a TaskStore, String> {
+    if let Some(store) = task_store {
+        store.ensure_writable()?;
+        return Ok(store);
+    }
+    let Some(global_store) = crate::task::get_task_store() else {
+        return Err(
+            "[managed-team-cleanup] Task store unavailable; refusing to pretend dead-team task cleanup succeeded"
+                .to_string(),
+        );
+    };
+    global_store.ensure_writable()?;
+    Ok(global_store.as_ref())
+}
+
+/// Verify a writable TaskStore exists before any destructive domain is touched.
+fn ensure_task_store_ready(task_store: Option<&TaskStore>) -> Result<(), String> {
+    resolve_writable_task_store(task_store).map(|_| ())
+}
+
 async fn cleanup_tasks(
     task_store: Option<&TaskStore>,
     dead_ids: &HashSet<String>,
     live_ids: &HashSet<String>,
     target_identity: &str,
-) -> usize {
-    let global_store = crate::task::get_task_store();
-    let Some(store) = task_store.or_else(|| global_store.map(|arc| &**arc)) else {
-        return 0;
-    };
+) -> Result<usize, String> {
+    let store = resolve_writable_task_store(task_store)?;
     let tasks = store
         .list(TaskListFilter {
             include_managed: Some(true),
@@ -482,16 +583,15 @@ async fn cleanup_tasks(
     let application = TaskApplication::new(store, None);
     let mut deleted = 0usize;
     for task in selected {
-        match application.delete_internal(&task.id).await {
-            Ok(()) => deleted += 1,
-            Err(error) => ulog_warn!(
+        application.delete_internal(&task.id).await.map_err(|error| {
+            format!(
                 "[managed-team-cleanup] Failed to delete task {}: {}",
-                task.id,
-                error
-            ),
-        }
+                task.id, error
+            )
+        })?;
+        deleted += 1;
     }
-    deleted
+    Ok(deleted)
 }
 
 fn cleanup_legacy_cron(data_dir: &Path, target_identity: &str) -> Result<usize, String> {
@@ -542,6 +642,141 @@ fn remove_transcript_files(data_dir: &Path, session_ids: &[String]) -> usize {
     removed
 }
 
+#[derive(Clone)]
+struct SessionCleanupPolicy {
+    target_identity: String,
+    dead_bound_sessions: HashSet<String>,
+    live_team_ids: HashSet<String>,
+    surviving_employee_ids: HashSet<String>,
+    live_bound_session_ids: HashSet<String>,
+    /// Sessions owned by any surviving employee record or explicit live team.
+    protected_session_ids: HashSet<String>,
+}
+
+#[derive(Clone, Default)]
+struct SessionCleanupPlan {
+    removed_session_ids: Vec<String>,
+    removed_sessions: usize,
+    /// Every id that must not survive this cleanup: rows removed from
+    /// sessions.json plus dead employee bindings without a row. Protected
+    /// sessions are excluded here and therefore never tombstoned, stopped or
+    /// deleted from transcripts.
+    candidate_ids: Vec<String>,
+}
+
+fn plan_session_cleanup(
+    sessions_value: Option<&Value>,
+    policy: &SessionCleanupPolicy,
+) -> SessionCleanupPlan {
+    let mut effective_protected: HashSet<String> = policy.protected_session_ids.clone();
+    if let Some(Value::Array(sessions)) = sessions_value {
+        for session in sessions {
+            let Some(session_id) = session_id_of(session)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            else {
+                continue;
+            };
+            let explicit_team = session
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if explicit_team.is_some_and(|team| policy.live_team_ids.contains(team)) {
+                effective_protected.insert(session_id.to_string());
+            }
+        }
+    }
+
+    let mut removed_session_ids: Vec<String> = Vec::new();
+    let mut removed_sessions = 0usize;
+    if let Some(Value::Array(sessions)) = sessions_value {
+        for session in sessions {
+            let Some(session_id) = session_id_of(session)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            else {
+                continue;
+            };
+            if effective_protected.contains(session_id) {
+                continue;
+            }
+            let at_target = session_agent_dir(session)
+                .is_some_and(|dir| path_matches_target(dir, &policy.target_identity));
+            if !at_target && !policy.dead_bound_sessions.contains(session_id) {
+                continue;
+            }
+            let explicit_team = session
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let explicit_employee = session
+                .get("employeeId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let owned_by_live_team = if let Some(team) = explicit_team {
+                policy.live_team_ids.contains(team)
+            } else if let Some(employee_id) = explicit_employee {
+                policy.surviving_employee_ids.contains(employee_id)
+            } else {
+                policy.live_bound_session_ids.contains(session_id)
+            };
+            if !owned_by_live_team && !removed_session_ids.iter().any(|id| id == session_id) {
+                removed_sessions += 1;
+                removed_session_ids.push(session_id.to_string());
+            }
+        }
+    }
+
+    let mut candidate_ids = removed_session_ids.clone();
+    let mut extra_bound: Vec<String> = policy
+        .dead_bound_sessions
+        .iter()
+        .filter(|id| {
+            !id.is_empty()
+                && !effective_protected.contains(*id)
+                && !candidate_ids.iter().any(|existing| existing == *id)
+        })
+        .cloned()
+        .collect();
+    extra_bound.sort();
+    candidate_ids.extend(extra_bound);
+
+    SessionCleanupPlan {
+        removed_session_ids,
+        removed_sessions,
+        candidate_ids,
+    }
+}
+
+enum SessionCommitOutcome {
+    Committed(SessionCleanupPlan),
+    Retry,
+}
+
+fn filter_removed_session_rows(value: &Value, removed_ids: &HashSet<String>) -> Value {
+    let kept: Vec<Value> = value
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| {
+                    let Some(session_id) = session_id_of(row)
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                    else {
+                        return true;
+                    };
+                    !removed_ids.contains(session_id)
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    Value::Array(kept)
+}
+
 /// Clean every persisted domain that still references a dead managed team at
 /// `target_path`. Refuses paths outside `<data_dir>/projects/`.
 pub async fn cleanup_dead_managed_team(
@@ -557,13 +792,18 @@ pub async fn cleanup_dead_managed_team(
                 .to_string(),
         );
     }
+    // TaskStore is the only authority for stopping/deleting background tasks.
+    // Fail before mutating any domain when it is missing/unwritable so callers
+    // never delete a folder or create a new team over still-running dead tasks.
+    ensure_task_store_ready(task_store)?;
+
     let target_identity = normalize_workspace_path_identity(target_path.trim());
     let normalized_target_team = target_team_agent_id
         .map(str::trim)
         .filter(|id| !id.is_empty());
 
     let (live_team_ids, mut dead_team_ids, removed_projects) =
-        remove_stale_projects(data_dir, &target_identity, normalized_target_team)?;
+        remove_stale_projects_locked(data_dir, &target_identity, normalized_target_team).await?;
     if let Some(target_id) = normalized_target_team {
         dead_team_ids.insert(target_id.to_string());
     }
@@ -572,9 +812,9 @@ pub async fn cleanup_dead_managed_team(
     // that have neither agentId nor employeeId; their only ownership link is an
     // EmployeeRecord's activeSessionId/archivedSessionIds).
     let sessions_path = data_dir.join("sessions.json");
-    let mut sessions_value = read_json_file(&sessions_path)?;
+    let initial_sessions = read_json_file(&sessions_path)?;
     let mut target_session_ids: HashSet<String> = HashSet::new();
-    if let Some(Value::Array(sessions)) = sessions_value.as_ref() {
+    if let Some(Value::Array(sessions)) = initial_sessions.as_ref() {
         for session in sessions {
             let at_target = session_agent_dir(session)
                 .is_some_and(|dir| path_matches_target(dir, &target_identity));
@@ -606,93 +846,140 @@ pub async fn cleanup_dead_managed_team(
         .collect();
 
     // Surviving employee ownership is authoritative for legacy sessions that
-    // carry no agentId/employeeId metadata.
+    // carry no agentId/employeeId metadata. Every session bound to a surviving
+    // employee is protected: cross-bound archived sessions must keep both their
+    // index row and transcript even when a removed historical employee also
+    // referenced the same session id.
     let surviving_employees = employee_store::read_employees_snapshot_in_dir(data_dir);
-    let mut live_employee_team: HashMap<String, String> = HashMap::new();
+    let mut surviving_employee_ids: HashSet<String> = HashSet::new();
     let mut live_bound_session_ids: HashSet<String> = HashSet::new();
+    let mut protected_session_ids: HashSet<String> = HashSet::new();
     for emp in &surviving_employees {
-        let team = emp.team_agent_id.trim();
-        if team.is_empty() || !live_team_ids.contains(team) {
-            continue;
+        let emp_id = emp.id.trim();
+        if !emp_id.is_empty() {
+            surviving_employee_ids.insert(emp_id.to_string());
+            live_bound_session_ids.insert(emp_id.to_string());
+            protected_session_ids.insert(emp_id.to_string());
         }
-        live_employee_team.insert(emp.id.trim().to_string(), team.to_string());
-        live_bound_session_ids.insert(emp.id.trim().to_string());
-        live_bound_session_ids.insert(emp.active_session_id.trim().to_string());
+        let active = emp.active_session_id.trim();
+        if !active.is_empty() {
+            live_bound_session_ids.insert(active.to_string());
+            protected_session_ids.insert(active.to_string());
+        }
         for sid in &emp.archived_session_ids {
-            live_bound_session_ids.insert(sid.trim().to_string());
-        }
-    }
-
-    let mut removed_session_ids: Vec<String> = Vec::new();
-    let mut removed_sessions = 0usize;
-    if let Some(Value::Array(sessions)) = sessions_value.as_mut() {
-        let mut kept = Vec::with_capacity(sessions.len());
-        for session in sessions.drain(..) {
-            let Some(session_id) = session_id_of(&session).map(str::to_string) else {
-                kept.push(session);
-                continue;
-            };
-            let at_target = session_agent_dir(&session)
-                .is_some_and(|dir| path_matches_target(dir, &target_identity));
-            if !at_target && !dead_bound_sessions.contains(&session_id) {
-                kept.push(session);
-                continue;
-            }
-            let explicit_team = session
-                .get("agentId")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let explicit_employee = session
-                .get("employeeId")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let owned_by_live_team = if let Some(team) = explicit_team {
-                live_team_ids.contains(team)
-            } else if let Some(employee_id) = explicit_employee {
-                live_employee_team.contains_key(employee_id)
-            } else {
-                live_bound_session_ids.contains(&session_id)
-            };
-            if owned_by_live_team {
-                kept.push(session);
-            } else {
-                removed_sessions += 1;
-                removed_session_ids.push(session_id);
+            let trimmed = sid.trim();
+            if !trimmed.is_empty() {
+                live_bound_session_ids.insert(trimmed.to_string());
+                protected_session_ids.insert(trimmed.to_string());
             }
         }
-        if removed_sessions > 0 {
-            *sessions = kept;
-        }
-    }
-    if removed_sessions > 0 {
-        if let Some(value) = sessions_value.as_ref() {
-            write_json_atomic(&sessions_path, value)?;
-        }
     }
 
-    let mut tombstone_ids: Vec<String> = Vec::new();
-    for sid in removed_session_ids
-        .iter()
-        .chain(purged.bound_session_ids.iter())
-    {
-        let trimmed = sid.trim();
-        if !trimmed.is_empty() && !tombstone_ids.iter().any(|existing| existing == trimmed) {
-            tombstone_ids.push(trimmed.to_string());
-        }
-    }
-    let tombstoned_sessions =
-        employee_store::tombstone_sessions_in_dir(data_dir, &tombstone_ids)?;
+    let policy = SessionCleanupPolicy {
+        target_identity: target_identity.clone(),
+        dead_bound_sessions,
+        live_team_ids: live_team_ids.clone(),
+        surviving_employee_ids,
+        live_bound_session_ids,
+        protected_session_ids,
+    };
+    let sessions_lock_path = data_dir.join("sessions.lock");
+    let mut stopped_ids: HashSet<String> = HashSet::new();
+    let mut final_plan: Option<SessionCleanupPlan> = None;
+    let mut lifecycle_guard = None;
+    for _attempt in 0..16 {
+        let read_policy = policy.clone();
+        let read_data_dir = data_dir.to_path_buf();
+        let snapshot_plan = with_file_lock(
+            &sessions_lock_path,
+            FileLockOptions::default(),
+            move || -> Result<SessionCleanupPlan, FileLockError> {
+                let path = read_data_dir.join("sessions.json");
+                let current = read_json_file(&path).map_err(lock_error)?;
+                Ok(plan_session_cleanup(current.as_ref(), &read_policy))
+            },
+        )
+        .await?;
 
-    let mut retired_sidecars = 0usize;
-    if let Some(sidecars) = sidecars {
-        for sid in &tombstone_ids {
-            crate::sidecar::session_lifecycle::retire_session_writer_best_effort(sidecars, sid);
-            retired_sidecars += 1;
+        let candidate_ids = snapshot_plan.candidate_ids;
+        let candidate_refs: Vec<&str> = candidate_ids.iter().map(String::as_str).collect();
+        let guard = if sidecars.is_some() && !candidate_refs.is_empty() {
+            Some(crate::sidecar::acquire_session_lifecycle(&candidate_refs).await)
+        } else {
+            None
+        };
+        // Stop every candidate Sidecar writer BEFORE rewriting sessions.json so
+        // an old writer cannot write dead rows back over the cleaned index.
+        if let Some(sc) = sidecars {
+            for sid in &candidate_ids {
+                if stopped_ids.insert(sid.clone()) {
+                    crate::sidecar::session_lifecycle::retire_session_writer_best_effort(sc, sid);
+                }
+            }
+        } else {
+            for sid in &candidate_ids {
+                stopped_ids.insert(sid.clone());
+            }
+        }
+
+        let commit_policy = policy.clone();
+        let commit_data_dir = data_dir.to_path_buf();
+        let stopped_snapshot = stopped_ids.clone();
+        let outcome = with_file_lock(
+            &sessions_lock_path,
+            FileLockOptions::default(),
+            move || -> Result<SessionCommitOutcome, FileLockError> {
+                let path = commit_data_dir.join("sessions.json");
+                let current = read_json_file(&path).map_err(lock_error)?;
+                let plan = plan_session_cleanup(current.as_ref(), &commit_policy);
+                if !plan
+                    .candidate_ids
+                    .iter()
+                    .all(|id| stopped_snapshot.contains(id))
+                {
+                    return Ok(SessionCommitOutcome::Retry);
+                }
+                if plan.removed_sessions > 0 {
+                    if let Some(value) = current.as_ref() {
+                        if value.is_array() {
+                            let removed_ids: HashSet<String> =
+                                plan.removed_session_ids.iter().cloned().collect();
+                            let filtered = filter_removed_session_rows(value, &removed_ids);
+                            write_json_atomic(&path, &filtered).map_err(lock_error)?;
+                        }
+                    }
+                }
+                Ok(SessionCommitOutcome::Committed(plan))
+            },
+        )
+        .await?;
+        match outcome {
+            SessionCommitOutcome::Committed(plan) => {
+                final_plan = Some(plan);
+                lifecycle_guard = guard;
+                break;
+            }
+            SessionCommitOutcome::Retry => {
+                drop(guard);
+            }
         }
     }
+    let plan = final_plan.ok_or_else(|| {
+        "[managed-team-cleanup] Failed to stabilize sessions.json under concurrent writes; retry"
+            .to_string()
+    })?;
+    let removed_sessions = plan.removed_sessions;
+    let tombstone_ids = plan.candidate_ids;
+    let retired_sidecars = if sidecars.is_some() {
+        tombstone_ids.len()
+    } else {
+        0
+    };
+    let tombstoned_sessions = employee_store::tombstone_sessions_in_dir(data_dir, &tombstone_ids)?;
     let removed_transcripts = remove_transcript_files(data_dir, &tombstone_ids);
+    // Release per-session lifecycle guards only after index + tombstones +
+    // transcripts are committed.
+    drop(lifecycle_guard);
 
     let (removed_config_agents, cleaned_config_keys) =
         cleanup_config(data_dir, &target_identity, &dead_team_ids, &live_team_ids)?;
@@ -706,7 +993,7 @@ pub async fn cleanup_dead_managed_team(
         &live_team_ids,
         &target_identity,
     )
-    .await;
+    .await?;
     let removed_legacy_cron_rows = cleanup_legacy_cron(data_dir, &target_identity)?;
 
     let report = ManagedTeamCleanupReport {
@@ -1312,5 +1599,696 @@ mod tests {
                 .unwrap();
         assert_eq!(projects_after.as_array().unwrap().len(), 1);
         assert!(external.exists());
+    }
+
+    fn session_ids_of(sessions: &Value) -> Vec<String> {
+        sessions
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    }
+
+    fn deleted_session_ids_of(employees: &Value) -> Vec<String> {
+        employees
+            .get("deletedSessionIds")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn cleanup_protects_cross_bound_sessions_transcripts_and_legacy_records() {
+        let temp = tempdir().unwrap();
+        let data_dir = temp.path().to_path_buf();
+        let target = data_dir.join("projects").join("AAA");
+        let live_path = data_dir.join("projects").join("Live");
+        let external_path = temp.path().join("external-workspace");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&live_path).unwrap();
+        fs::create_dir_all(&external_path).unwrap();
+        let target_str = target.to_string_lossy().into_owned();
+        let live_str = live_path.to_string_lossy().into_owned();
+        let external_str = external_path.to_string_lossy().into_owned();
+
+        write_json(
+            &data_dir.join("projects.json"),
+            &json!([
+                { "id": "team-dead", "agentId": "team-dead", "name": "AAA", "path": target_str },
+                { "id": "team-live", "agentId": "team-live", "name": "Live", "path": live_str },
+                { "id": "team-ext", "agentId": "team-ext", "name": "External", "path": external_str }
+            ]),
+        );
+        let legacy_employee = json!({
+            "id": "emp-legacy",
+            "name": "遗留智能体",
+            "activeSessionId": "sess-legacy-bound",
+            "archivedSessionIds": [],
+            "createdAt": "2026-12-01T10:00:00Z",
+            "updatedAt": "2026-12-01T10:00:00Z"
+        });
+        write_json(
+            &data_dir.join("employees.json"),
+            &json!({
+                "version": 1,
+                "employees": [
+                    employee(
+                        "emp-dead",
+                        "team-dead",
+                        "已删智能体",
+                        "sess-shared-active",
+                        &["sess-shared-arch", "sess-dead-only"]
+                    ),
+                    employee(
+                        "emp-live",
+                        "team-live",
+                        "在线智能体",
+                        "sess-live",
+                        &["sess-shared-arch"]
+                    ),
+                    employee("emp-ext", "team-ext", "外部智能体", "sess-shared-active", &[]),
+                    legacy_employee
+                ]
+            }),
+        );
+        write_json(
+            &data_dir.join("sessions.json"),
+            &json!([
+                { "id": "sess-shared-active", "agentDir": target_str, "employeeId": "emp-ext", "title": "共享进行中" },
+                { "id": "sess-shared-arch", "agentDir": target_str, "title": "共享归档" },
+                { "id": "sess-legacy-bound", "agentDir": target_str, "title": "历史无 teamAgentId 绑定" },
+                { "id": "sess-dead-only", "agentDir": target_str, "agentId": "team-dead", "employeeId": "emp-dead", "title": "死亡会话" },
+                { "id": "sess-live", "agentDir": live_str, "agentId": "team-live", "employeeId": "emp-live", "title": "在线会话" }
+            ]),
+        );
+        for sid in [
+            "sess-shared-active",
+            "sess-shared-arch",
+            "sess-legacy-bound",
+            "sess-dead-only",
+            "sess-live",
+        ] {
+            write_json(&data_dir.join("sessions-v2").join(format!("{sid}.jsonl")), &json!({}));
+        }
+
+        let task_store = TaskStore::new(data_dir.clone());
+        let report = cleanup_dead_managed_team(
+            &data_dir,
+            &target_str,
+            Some("team-dead"),
+            Some(&task_store),
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(report.removed_employees, 1);
+        assert_eq!(report.removed_sessions, 1);
+
+        let sessions: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("sessions.json")).unwrap())
+                .unwrap();
+        let session_ids = session_ids_of(&sessions);
+        assert!(session_ids.contains(&"sess-shared-active".to_string()));
+        assert!(session_ids.contains(&"sess-shared-arch".to_string()));
+        assert!(session_ids.contains(&"sess-legacy-bound".to_string()));
+        assert!(session_ids.contains(&"sess-live".to_string()));
+        assert!(!session_ids.contains(&"sess-dead-only".to_string()));
+
+        let employees: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("employees.json")).unwrap())
+                .unwrap();
+        let employee_ids: Vec<&str> = employees["employees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e.get("id").and_then(Value::as_str))
+            .collect();
+        assert!(employee_ids.contains(&"emp-live"));
+        assert!(employee_ids.contains(&"emp-ext"));
+        assert!(employee_ids.contains(&"emp-legacy"));
+        assert!(!employee_ids.contains(&"emp-dead"));
+
+        let deleted_sessions = deleted_session_ids_of(&employees);
+        assert!(deleted_sessions.contains(&"sess-dead-only".to_string()));
+        for protected in [
+            "sess-shared-active",
+            "sess-shared-arch",
+            "sess-legacy-bound",
+            "sess-live",
+        ] {
+            assert!(
+                !deleted_sessions.contains(&protected.to_string()),
+                "protected session {protected} must never be tombstoned"
+            );
+            assert!(
+                data_dir
+                    .join("sessions-v2")
+                    .join(format!("{protected}.jsonl"))
+                    .exists(),
+                "protected transcript {protected} must remain"
+            );
+        }
+        assert!(!data_dir.join("sessions-v2").join("sess-dead-only.jsonl").exists());
+
+        // Migration must not resurrect the dead employee/session nor discard the
+        // surviving legacy record without teamAgentId.
+        assert_eq!(ensure_migrated_in_dir(&data_dir).unwrap(), 0);
+        let surviving = employee_store::read_employees_snapshot_in_dir(&data_dir);
+        assert!(surviving.iter().all(|emp| emp.id != "emp-dead"));
+        assert!(surviving.iter().any(|emp| emp.id == "emp-legacy"));
+    }
+
+    #[tokio::test]
+    async fn cleanup_rejects_unavailable_and_corrupt_task_store_before_mutation() {
+        let temp = tempdir().unwrap();
+        let data_dir = temp.path().to_path_buf();
+        let target = data_dir.join("projects").join("AAA");
+        let target_str = target.to_string_lossy().into_owned();
+        write_json(
+            &data_dir.join("projects.json"),
+            &json!([{ "id": "team-dead", "agentId": "team-dead", "path": target_str }]),
+        );
+        write_json(
+            &data_dir.join("employees.json"),
+            &json!({
+                "version": 1,
+                "employees": [employee("emp-dead", "team-dead", "已删智能体", "sess-dead", &[])]
+            }),
+        );
+        write_json(
+            &data_dir.join("sessions.json"),
+            &json!([{ "id": "sess-dead", "agentDir": target_str, "agentId": "team-dead", "employeeId": "emp-dead" }]),
+        );
+        write_json(&data_dir.join("sessions-v2").join("sess-dead.jsonl"), &json!({}));
+        let projects_before = fs::read_to_string(data_dir.join("projects.json")).unwrap();
+        let employees_before = fs::read_to_string(data_dir.join("employees.json")).unwrap();
+        let sessions_before = fs::read_to_string(data_dir.join("sessions.json")).unwrap();
+
+        let unavailable = cleanup_dead_managed_team(
+            &data_dir,
+            &target_str,
+            Some("team-dead"),
+            None,
+            None,
+        )
+        .await;
+        assert!(unavailable.is_err());
+        assert_eq!(
+            fs::read_to_string(data_dir.join("projects.json")).unwrap(),
+            projects_before
+        );
+        assert_eq!(
+            fs::read_to_string(data_dir.join("employees.json")).unwrap(),
+            employees_before
+        );
+        assert_eq!(
+            fs::read_to_string(data_dir.join("sessions.json")).unwrap(),
+            sessions_before
+        );
+        assert!(data_dir.join("sessions-v2").join("sess-dead.jsonl").exists());
+
+        fs::write(data_dir.join("tasks.jsonl"), "not-json\n").unwrap();
+        let corrupt_store = TaskStore::new(data_dir.clone());
+        assert!(corrupt_store.ensure_writable().is_err());
+        let corrupt = cleanup_dead_managed_team(
+            &data_dir,
+            &target_str,
+            Some("team-dead"),
+            Some(&corrupt_store),
+            None,
+        )
+        .await;
+        assert!(corrupt.is_err());
+        assert_eq!(
+            fs::read_to_string(data_dir.join("projects.json")).unwrap(),
+            projects_before
+        );
+        assert_eq!(
+            fs::read_to_string(data_dir.join("employees.json")).unwrap(),
+            employees_before
+        );
+        assert_eq!(
+            fs::read_to_string(data_dir.join("sessions.json")).unwrap(),
+            sessions_before
+        );
+        assert!(data_dir.join("sessions-v2").join("sess-dead.jsonl").exists());
+    }
+
+    #[tokio::test]
+    async fn cleanup_waits_on_sessions_lock_and_preserves_concurrent_live_session_write() {
+        let temp = tempdir().unwrap();
+        let data_dir = temp.path().to_path_buf();
+        let target = data_dir.join("projects").join("AAA");
+        let live_path = data_dir.join("projects").join("Live");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&live_path).unwrap();
+        let target_str = target.to_string_lossy().into_owned();
+        let live_str = live_path.to_string_lossy().into_owned();
+        write_json(
+            &data_dir.join("projects.json"),
+            &json!([
+                { "id": "team-dead", "agentId": "team-dead", "path": target_str },
+                { "id": "team-live", "agentId": "team-live", "path": live_str }
+            ]),
+        );
+        write_json(
+            &data_dir.join("employees.json"),
+            &json!({
+                "version": 1,
+                "employees": [
+                    employee("emp-dead", "team-dead", "已删", "sess-dead", &[]),
+                    employee("emp-live", "team-live", "在线", "sess-live", &[])
+                ]
+            }),
+        );
+        write_json(
+            &data_dir.join("sessions.json"),
+            &json!([
+                { "id": "sess-dead", "agentDir": target_str, "agentId": "team-dead", "employeeId": "emp-dead" },
+                { "id": "sess-live", "agentDir": live_str, "agentId": "team-live", "employeeId": "emp-live" }
+            ]),
+        );
+        write_json(&data_dir.join("sessions-v2").join("sess-dead.jsonl"), &json!({}));
+        write_json(&data_dir.join("sessions-v2").join("sess-live.jsonl"), &json!({}));
+
+        let sessions_lock = data_dir.join("sessions.lock");
+        let held_guard = crate::utils::file_lock::acquire_file_lock_blocking(
+            &sessions_lock,
+            FileLockOptions::default(),
+        )
+        .unwrap();
+        let task_data_dir = data_dir.clone();
+        let task_target = target_str.clone();
+        let handle = tauri::async_runtime::spawn(async move {
+            let store = TaskStore::new(task_data_dir.clone());
+            cleanup_dead_managed_team(
+                &task_data_dir,
+                &task_target,
+                Some("team-dead"),
+                Some(&store),
+                None,
+            )
+            .await
+        });
+
+        // Cleanup proceeds through projects.json first, then must wait for our
+        // sessions.lock ownership before touching sessions.json.
+        let projects_path = data_dir.join("projects.json");
+        let mut projects_cleaned = false;
+        for _ in 0..100 {
+            if let Ok(Some(value)) = read_json_file(&projects_path) {
+                let still_has_dead = value
+                    .as_array()
+                    .map(|rows| {
+                        rows.iter()
+                            .any(|p| p.get("id").and_then(Value::as_str) == Some("team-dead"))
+                    })
+                    .unwrap_or(false);
+                if !still_has_dead {
+                    projects_cleaned = true;
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(projects_cleaned, "cleanup should finish projects phase before sessions lock");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let sessions_during_lock: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("sessions.json")).unwrap())
+                .unwrap();
+        assert!(
+            session_ids_of(&sessions_during_lock).contains(&"sess-dead".to_string()),
+            "cleanup must not rewrite sessions.json while another process holds sessions.lock"
+        );
+
+        // Simulate another process committing a new live-team session while it
+        // owns the cross-process lock.
+        let mut sessions = sessions_during_lock;
+        sessions.as_array_mut().unwrap().push(json!({
+            "id": "sess-concurrent-live",
+            "agentDir": live_str,
+            "agentId": "team-live",
+            "employeeId": "emp-live",
+            "title": "并发新建会话"
+        }));
+        write_json(&data_dir.join("sessions.json"), &sessions);
+        write_json(
+            &data_dir.join("sessions-v2").join("sess-concurrent-live.jsonl"),
+            &json!({}),
+        );
+        drop(held_guard);
+
+        handle.await.unwrap().unwrap();
+        let sessions_after: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("sessions.json")).unwrap())
+                .unwrap();
+        let session_ids = session_ids_of(&sessions_after);
+        assert!(session_ids.contains(&"sess-concurrent-live".to_string()));
+        assert!(session_ids.contains(&"sess-live".to_string()));
+        assert!(!session_ids.contains(&"sess-dead".to_string()));
+        assert!(
+            data_dir
+                .join("sessions-v2")
+                .join("sess-concurrent-live.jsonl")
+                .exists()
+        );
+        assert!(!data_dir.join("sessions-v2").join("sess-dead.jsonl").exists());
+    }
+
+    #[tokio::test]
+    async fn cleanup_waits_on_projects_lock_and_preserves_concurrent_live_project_write() {
+        let temp = tempdir().unwrap();
+        let data_dir = temp.path().to_path_buf();
+        let target = data_dir.join("projects").join("AAA");
+        let live_path = data_dir.join("projects").join("Live");
+        let concurrent_path = data_dir.join("projects").join("Concurrent");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&live_path).unwrap();
+        fs::create_dir_all(&concurrent_path).unwrap();
+        let target_str = target.to_string_lossy().into_owned();
+        let live_str = live_path.to_string_lossy().into_owned();
+        let concurrent_str = concurrent_path.to_string_lossy().into_owned();
+        write_json(
+            &data_dir.join("projects.json"),
+            &json!([
+                { "id": "team-dead", "agentId": "team-dead", "path": target_str },
+                { "id": "team-live", "agentId": "team-live", "path": live_str }
+            ]),
+        );
+        write_json(
+            &data_dir.join("employees.json"),
+            &json!({
+                "version": 1,
+                "employees": [employee("emp-dead", "team-dead", "已删", "sess-dead", &[])]
+            }),
+        );
+        write_json(
+            &data_dir.join("sessions.json"),
+            &json!([{ "id": "sess-dead", "agentDir": target_str, "agentId": "team-dead" }]),
+        );
+
+        let projects_lock = data_dir.join("projects.json.lock");
+        let held_guard = crate::utils::file_lock::acquire_file_lock_blocking(
+            &projects_lock,
+            FileLockOptions::default(),
+        )
+        .unwrap();
+        let task_data_dir = data_dir.clone();
+        let task_target = target_str.clone();
+        let handle = tauri::async_runtime::spawn(async move {
+            let store = TaskStore::new(task_data_dir.clone());
+            cleanup_dead_managed_team(
+                &task_data_dir,
+                &task_target,
+                Some("team-dead"),
+                Some(&store),
+                None,
+            )
+            .await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let projects_during_lock: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("projects.json")).unwrap())
+                .unwrap();
+        assert!(
+            projects_during_lock
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p.get("id").and_then(Value::as_str) == Some("team-dead")),
+            "cleanup must not rewrite projects.json while another process holds projects.json.lock"
+        );
+
+        let mut projects = projects_during_lock;
+        projects.as_array_mut().unwrap().push(json!({
+            "id": "team-concurrent",
+            "agentId": "team-concurrent",
+            "name": "Concurrent",
+            "path": concurrent_str
+        }));
+        write_json(&data_dir.join("projects.json"), &projects);
+        drop(held_guard);
+
+        handle.await.unwrap().unwrap();
+        let projects_after: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("projects.json")).unwrap())
+                .unwrap();
+        let ids: Vec<&str> = projects_after
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.get("id").and_then(Value::as_str))
+            .collect();
+        assert!(ids.contains(&"team-live"));
+        assert!(ids.contains(&"team-concurrent"));
+        assert!(!ids.contains(&"team-dead"));
+    }
+
+    #[tokio::test]
+    async fn cleanup_retires_real_active_sidecar_writers_before_removing_transcripts() {
+        let temp = tempdir().unwrap();
+        let data_dir = temp.path().to_path_buf();
+        let target = data_dir.join("projects").join("AAA");
+        let live_path = data_dir.join("projects").join("Live");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&live_path).unwrap();
+        let target_str = target.to_string_lossy().into_owned();
+        let live_str = live_path.to_string_lossy().into_owned();
+        write_json(
+            &data_dir.join("projects.json"),
+            &json!([
+                { "id": "team-dead", "agentId": "team-dead", "path": target_str },
+                { "id": "team-live", "agentId": "team-live", "path": live_str }
+            ]),
+        );
+        write_json(
+            &data_dir.join("employees.json"),
+            &json!({
+                "version": 1,
+                "employees": [
+                    employee("emp-dead", "team-dead", "已删", "sess-dead", &[]),
+                    employee("emp-live", "team-live", "在线", "sess-live", &[])
+                ]
+            }),
+        );
+        write_json(
+            &data_dir.join("sessions.json"),
+            &json!([
+                { "id": "sess-dead", "agentDir": target_str, "agentId": "team-dead", "employeeId": "emp-dead" },
+                { "id": "sess-live", "agentDir": live_str, "agentId": "team-live", "employeeId": "emp-live" }
+            ]),
+        );
+        write_json(&data_dir.join("sessions-v2").join("sess-dead.jsonl"), &json!({}));
+
+        let sidecars: ManagedSidecarManager = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::sidecar::SidecarManager::new(),
+        ));
+        sidecars
+            .lock()
+            .unwrap()
+            .insert_test_ready_frontend_sidecar(
+                "sess-dead",
+                31441,
+                crate::sidecar::SidecarOwner::Tab("tab-dead".to_string()),
+            );
+        sidecars
+            .lock()
+            .unwrap()
+            .insert_test_ready_frontend_sidecar(
+                "sess-live",
+                31442,
+                crate::sidecar::SidecarOwner::Tab("tab-live".to_string()),
+            );
+        assert!(sidecars.lock().unwrap().get_session_sidecar("sess-dead").is_some());
+
+        let task_store = TaskStore::new(data_dir.clone());
+        let report = cleanup_dead_managed_team(
+            &data_dir,
+            &target_str,
+            Some("team-dead"),
+            Some(&task_store),
+            Some(&sidecars),
+        )
+        .await
+        .unwrap();
+        assert!(report.retired_sidecars >= 1);
+        {
+            let mut manager = sidecars.lock().unwrap();
+            assert!(manager.get_session_sidecar("sess-dead").is_none());
+            assert!(manager.get_session_sidecar("sess-live").is_some());
+        }
+        crate::sidecar::session_lifecycle::retire_session_writer_best_effort(
+            &sidecars, "sess-live",
+        );
+    }
+
+    #[tokio::test]
+    async fn cleanup_purges_recoverable_project_identity_mappings_for_dead_target() {
+        let temp = tempdir().unwrap();
+        let data_dir = temp.path().to_path_buf();
+        let target = data_dir.join("projects").join("AAA");
+        let other = data_dir.join("projects").join("Other");
+        fs::create_dir_all(&target).unwrap();
+        let target_str = target.to_string_lossy().into_owned();
+        let other_str = other.to_string_lossy().into_owned();
+        write_json(
+            &data_dir.join("removed-project-identities.json"),
+            &json!({
+                "version": 1,
+                "entries": [
+                    { "path": target_str, "project": { "id": "old-id-path", "agentId": "old-agent-path", "path": target_str } },
+                    { "path": other_str, "project": { "id": "old-id-dead", "agentId": "team-dead", "path": other_str } },
+                    { "path": other_str, "project": { "id": "keep-id", "agentId": "keep-agent", "path": other_str } }
+                ]
+            }),
+        );
+        write_json(
+            &data_dir.join("projects.json"),
+            &json!([{ "id": "team-dead", "agentId": "team-dead", "path": target_str }]),
+        );
+        write_json(&data_dir.join("employees.json"), &json!({ "version": 1, "employees": [] }));
+        write_json(&data_dir.join("sessions.json"), &json!([]));
+        let task_store = TaskStore::new(data_dir.clone());
+        cleanup_dead_managed_team(
+            &data_dir,
+            &target_str,
+            Some("team-dead"),
+            Some(&task_store),
+            None,
+        )
+        .await
+        .unwrap();
+
+        let archive: Value = serde_json::from_str(
+            &fs::read_to_string(data_dir.join("removed-project-identities.json")).unwrap(),
+        )
+        .unwrap();
+        let entries = archive["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["project"]["id"].as_str(), Some("keep-id"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn cleanup_matches_physical_upper_and_lower_case_variant_paths_end_to_end() {
+        let temp = tempdir().unwrap();
+        let data_dir = temp.path().to_path_buf();
+        let target_upper = data_dir.join("projects").join("AAA");
+        fs::create_dir_all(&target_upper).unwrap();
+        let target_lower = data_dir.join("projects").join("aaa");
+        assert!(target_lower.exists(), "AAA and aaa alias the same physical folder on Windows");
+        let upper_str = target_upper.to_string_lossy().into_owned();
+        let lower_str = target_lower.to_string_lossy().into_owned();
+        write_json(
+            &data_dir.join("projects.json"),
+            &json!([{ "id": "team-dead-old", "agentId": "team-dead-old", "path": lower_str }]),
+        );
+        write_json(
+            &data_dir.join("employees.json"),
+            &json!({
+                "version": 1,
+                "employees": [employee("emp-dead", "team-dead-old", "旧智能体", "sess-upper", &["sess-lower"])]
+            }),
+        );
+        write_json(
+            &data_dir.join("sessions.json"),
+            &json!([
+                { "id": "sess-upper", "agentDir": upper_str, "title": "大写路径会话" },
+                { "id": "sess-lower", "agentDir": lower_str, "title": "小写路径会话" }
+            ]),
+        );
+        write_json(&data_dir.join("sessions-v2").join("sess-upper.jsonl"), &json!({}));
+        write_json(&data_dir.join("sessions-v2").join("sess-lower.jsonl"), &json!({}));
+
+        let task_store = TaskStore::new(data_dir.clone());
+        let report = cleanup_dead_managed_team(
+            &data_dir,
+            &upper_str,
+            Some("team-dead-old"),
+            Some(&task_store),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.removed_projects, 1);
+        assert_eq!(report.removed_employees, 1);
+        assert_eq!(report.removed_sessions, 2);
+        assert!(!data_dir.join("sessions-v2").join("sess-upper.jsonl").exists());
+        assert!(!data_dir.join("sessions-v2").join("sess-lower.jsonl").exists());
+        assert!(target_upper.exists(), "metadata cleanup must keep the physical folder");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cleanup_does_not_treat_distinct_case_variant_directories_as_the_same_path() {
+        let temp = tempdir().unwrap();
+        let data_dir = temp.path().to_path_buf();
+        let target_upper = data_dir.join("projects").join("AAA");
+        let target_lower = data_dir.join("projects").join("aaa");
+        fs::create_dir_all(&target_upper).unwrap();
+        fs::create_dir_all(&target_lower).unwrap();
+        let upper_str = target_upper.to_string_lossy().into_owned();
+        let lower_str = target_lower.to_string_lossy().into_owned();
+        write_json(
+            &data_dir.join("projects.json"),
+            &json!([
+                { "id": "team-upper", "agentId": "team-upper", "path": upper_str },
+                { "id": "team-lower", "agentId": "team-lower", "path": lower_str }
+            ]),
+        );
+        write_json(
+            &data_dir.join("employees.json"),
+            &json!({
+                "version": 1,
+                "employees": [
+                    employee("emp-upper", "team-upper", "大写团队", "sess-upper", &[]),
+                    employee("emp-lower", "team-lower", "小写团队", "sess-lower", &[])
+                ]
+            }),
+        );
+        write_json(
+            &data_dir.join("sessions.json"),
+            &json!([
+                { "id": "sess-upper", "agentDir": upper_str, "title": "大写路径会话" },
+                { "id": "sess-lower", "agentDir": lower_str, "title": "小写路径会话" }
+            ]),
+        );
+        write_json(&data_dir.join("sessions-v2").join("sess-upper.jsonl"), &json!({}));
+        write_json(&data_dir.join("sessions-v2").join("sess-lower.jsonl"), &json!({}));
+
+        let task_store = TaskStore::new(data_dir.clone());
+        let report = cleanup_dead_managed_team(
+            &data_dir,
+            &upper_str,
+            Some("team-upper"),
+            Some(&task_store),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.removed_projects, 1);
+        assert_eq!(report.removed_sessions, 1);
+        let projects: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("projects.json")).unwrap())
+                .unwrap();
+        let project_ids: Vec<&str> = projects
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.get("id").and_then(Value::as_str))
+            .collect();
+        assert_eq!(project_ids, vec!["team-lower"]);
+        let sessions: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("sessions.json")).unwrap())
+                .unwrap();
+        assert_eq!(session_ids_of(&sessions), vec!["sess-lower".to_string()]);
+        assert!(data_dir.join("sessions-v2").join("sess-lower.jsonl").exists());
     }
 }

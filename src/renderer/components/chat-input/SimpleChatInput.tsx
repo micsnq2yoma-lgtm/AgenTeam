@@ -506,6 +506,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const workspaces: SessionWorkspaceMeta[] = projects.map(project => {
       const resolvedAgentId = agentIdByProjectId.get(project.id) ?? project.agentId;
       return {
+        id: project.id,
         path: project.path,
         name: resolveTeamDisplayName({
           project,

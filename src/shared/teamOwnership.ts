@@ -4,8 +4,16 @@
  * A workspace path is not an ownership identity: deleting a managed team and
  * creating another team with the same (or a case-variant) folder name reuses
  * the path. Sessions and EmployeeRecords left behind by the deleted team must
- * never be re-attributed to the new team. The live teamAgentId (project.agentId
- * falling back to project.id) is the ownership identity.
+ * never be re-attributed to the new team.
+ *
+ * Identity table (kept in parity with Rust `employee_store::read_workspace_to_agent_map`):
+ * - A live project owns BOTH its `project.agentId` (preferred) and its
+ *   `project.id`. Legacy employees/sessions bound to the old `project.id` stay
+ *   visible while that project is live.
+ * - Explicit `teamAgentId`/session `agentId` values not owned by any live
+ *   project are dead and strictly rejected.
+ * - Legacy EmployeeRecords with missing/empty `teamAgentId` are incomplete
+ *   records, not dead ones: they never throw and never poison their sessions.
  */
 import { workspacePathsEqual } from './workspacePath';
 
@@ -17,7 +25,7 @@ export interface TeamOwnershipProject {
 
 export interface TeamOwnershipEmployee {
   id: string;
-  teamAgentId: string;
+  teamAgentId?: string | null;
   activeSessionId?: string | null;
   archivedSessionIds?: readonly string[] | null;
 }
@@ -34,21 +42,55 @@ export interface TeamOwnershipContext {
   employeeById: ReadonlyMap<string, TeamOwnershipEmployee>;
   /** Sessions owned by a live employee, mapped to that employee's live team. */
   liveSessionOwners: ReadonlyMap<string, string>;
-  /** Sessions referenced by employees whose team no longer exists. */
+  /** Sessions referenced by employees whose explicit team no longer exists. */
   deadEmployeeSessionIds: ReadonlySet<string>;
 }
 
+export interface TeamEmployeeFilterOptions {
+  /** Keep sessions of legacy EmployeeRecords whose `teamAgentId` is missing/empty. */
+  includeUnscopedLegacy?: boolean;
+}
+
+function trimmed(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** Canonical primary identity for display/creation: `project.agentId` then `project.id`. */
 export function teamIdForProject(project: TeamOwnershipProject): string {
-  const agentId = project.agentId?.trim();
-  if (agentId) return agentId;
-  return project.id?.trim() ?? '';
+  return trimmed(project.agentId) || trimmed(project.id);
+}
+
+/** Every live identity a project owns (alias-compatible with Rust `live_agent_ids`). */
+export function projectIdentityIds(project: TeamOwnershipProject): string[] {
+  const ids: string[] = [];
+  for (const candidate of [trimmed(project.agentId), trimmed(project.id)]) {
+    if (candidate && !ids.includes(candidate)) ids.push(candidate);
+  }
+  return ids;
+}
+
+/** Safe `teamAgentId` reader for legacy records with missing or null field. */
+export function employeeTeamId(employee: TeamOwnershipEmployee): string {
+  return trimmed(employee.teamAgentId);
+}
+
+function targetTeamSet(teamAgentId: string | readonly string[]): Set<string> {
+  const values = typeof teamAgentId === 'string' ? [teamAgentId] : teamAgentId;
+  const targets = new Set<string>();
+  for (const value of values) {
+    const id = trimmed(value);
+    if (id) targets.add(id);
+  }
+  return targets;
 }
 
 function employeeSessionIds(employee: TeamOwnershipEmployee): string[] {
   const ids: string[] = [];
-  if (employee.activeSessionId?.trim()) ids.push(employee.activeSessionId.trim());
+  const active = trimmed(employee.activeSessionId);
+  if (active) ids.push(active);
   for (const id of employee.archivedSessionIds ?? []) {
-    if (id.trim()) ids.push(id.trim());
+    const value = trimmed(id);
+    if (value) ids.push(value);
   }
   return ids;
 }
@@ -59,8 +101,7 @@ export function createTeamOwnershipContext(
 ): TeamOwnershipContext {
   const liveTeamIds = new Set<string>();
   for (const project of projects) {
-    const teamId = teamIdForProject(project);
-    if (teamId) liveTeamIds.add(teamId);
+    for (const id of projectIdentityIds(project)) liveTeamIds.add(id);
   }
 
   const employeeById = new Map<string, TeamOwnershipEmployee>();
@@ -69,8 +110,12 @@ export function createTeamOwnershipContext(
 
   for (const employee of employees) {
     employeeById.set(employee.id, employee);
-    const teamId = employee.teamAgentId.trim();
+    const teamId = employeeTeamId(employee);
     const sessionIds = employeeSessionIds(employee);
+    if (!teamId) {
+      // Legacy incomplete record: cannot claim liveness and cannot mark death.
+      continue;
+    }
     if (liveTeamIds.has(teamId)) {
       for (const sessionId of sessionIds) {
         if (!liveSessionOwners.has(sessionId)) {
@@ -97,13 +142,16 @@ export function isOrphanedTeamSession(
   session: TeamOwnershipSession,
   context: TeamOwnershipContext,
 ): boolean {
-  const explicitTeam = session.agentId?.trim();
+  const explicitTeam = trimmed(session.agentId);
   if (explicitTeam && !context.liveTeamIds.has(explicitTeam)) return true;
 
-  const employeeId = session.employeeId?.trim();
+  const employeeId = trimmed(session.employeeId);
   if (employeeId) {
     const employee = context.employeeById.get(employeeId);
-    if (!employee || !context.liveTeamIds.has(employee.teamAgentId.trim())) return true;
+    if (!employee) return true;
+    const employeeTeam = employeeTeamId(employee);
+    // Explicit dead team is rejected; legacy empty teamAgentId is retained.
+    if (employeeTeam && !context.liveTeamIds.has(employeeTeam)) return true;
   }
 
   const liveOwner = context.liveSessionOwners.get(session.id);
@@ -111,26 +159,30 @@ export function isOrphanedTeamSession(
   return context.deadEmployeeSessionIds.has(session.id);
 }
 
-/** True when `session` belongs to `project`'s live team. */
+/** True when `session` belongs to `project`'s live team (either live project id). */
 export function isSessionOwnedByTeam(
   session: TeamOwnershipSession,
   project: TeamOwnershipProject,
   context: TeamOwnershipContext,
 ): boolean {
-  const teamId = teamIdForProject(project);
-  if (!teamId || !context.liveTeamIds.has(teamId)) return false;
+  const projectIds = projectIdentityIds(project);
+  if (projectIds.length === 0 || !projectIds.some((id) => context.liveTeamIds.has(id))) {
+    return false;
+  }
 
-  const explicitTeam = session.agentId?.trim();
-  if (explicitTeam && explicitTeam !== teamId) return false;
+  const explicitTeam = trimmed(session.agentId);
+  if (explicitTeam && !projectIds.includes(explicitTeam)) return false;
 
-  const employeeId = session.employeeId?.trim();
+  const employeeId = trimmed(session.employeeId);
   if (employeeId) {
     const employee = context.employeeById.get(employeeId);
-    if (!employee || employee.teamAgentId.trim() !== teamId) return false;
+    if (!employee) return false;
+    const employeeTeam = employeeTeamId(employee);
+    if (employeeTeam && !projectIds.includes(employeeTeam)) return false;
   }
 
   const liveOwner = context.liveSessionOwners.get(session.id);
-  if (liveOwner && liveOwner !== teamId) return false;
+  if (liveOwner && !projectIds.includes(liveOwner)) return false;
 
   if (!liveOwner && context.deadEmployeeSessionIds.has(session.id)) return false;
 
@@ -143,18 +195,27 @@ export function isEmployeeOwnedByTeam(
   employee: TeamOwnershipEmployee,
   project: TeamOwnershipProject,
 ): boolean {
-  const teamId = teamIdForProject(project);
-  return Boolean(teamId) && employee.teamAgentId.trim() === teamId;
+  const teamId = employeeTeamId(employee);
+  if (!teamId) return false;
+  return projectIdentityIds(project).includes(teamId);
 }
 
 /** Session ids referenced by the surviving employees of one team. */
 export function collectTeamEmployeeSessionIds(
   employees: readonly TeamOwnershipEmployee[],
-  teamAgentId: string,
+  teamAgentId: string | readonly string[],
+  options: TeamEmployeeFilterOptions = {},
 ): Set<string> {
+  const targets = targetTeamSet(teamAgentId);
   const ids = new Set<string>();
+  if (targets.size === 0) return ids;
   for (const employee of employees) {
-    if (employee.teamAgentId.trim() !== teamAgentId) continue;
+    const teamId = employeeTeamId(employee);
+    if (teamId) {
+      if (!targets.has(teamId)) continue;
+    } else if (!options.includeUnscopedLegacy) {
+      continue;
+    }
     for (const id of employeeSessionIds(employee)) ids.add(id);
   }
   return ids;
@@ -164,14 +225,25 @@ export function collectTeamEmployeeSessionIds(
 export function filterTeamEmployeeSessions<T extends TeamOwnershipSession>(
   sessions: readonly T[],
   employees: readonly TeamOwnershipEmployee[],
-  teamAgentId: string,
+  teamAgentId: string | readonly string[],
+  options: TeamEmployeeFilterOptions = {},
 ): T[] {
-  const owned = collectTeamEmployeeSessionIds(employees, teamAgentId);
+  const targets = targetTeamSet(teamAgentId);
+  const owned = collectTeamEmployeeSessionIds(employees, teamAgentId, options);
   return sessions.filter((session) => {
     if (!owned.has(session.id)) return false;
+    const explicitTeam = trimmed(session.agentId);
+    if (explicitTeam && !targets.has(explicitTeam)) return false;
     if (session.employeeId) {
       const employee = employees.find((item) => item.id === session.employeeId);
-      if (employee && employee.teamAgentId.trim() !== teamAgentId) return false;
+      if (employee) {
+        const employeeTeam = employeeTeamId(employee);
+        if (employeeTeam) {
+          if (!targets.has(employeeTeam)) return false;
+        } else if (!options.includeUnscopedLegacy) {
+          return false;
+        }
+      }
     }
     return true;
   });

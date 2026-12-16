@@ -162,3 +162,110 @@ describe('teamOwnership', () => {
     expect(kept.map((item) => item.id)).toEqual(['sess-live', 'sess-live-old']);
   });
 });
+
+describe('teamOwnership dual identity and legacy null guards (P1-1)', () => {
+  it('matches an old employee bound to project.id when the live project also has a separate agentId', () => {
+    const dualProject: TeamOwnershipProject = {
+      id: 'proj-legacy-id',
+      agentId: 'agent-new',
+      path: '/work/dual',
+    };
+    const legacyEmployee: TeamOwnershipEmployee = {
+      id: 'emp-legacy-alias',
+      teamAgentId: 'proj-legacy-id',
+      activeSessionId: 'sess-legacy-alias',
+      archivedSessionIds: [],
+    };
+    const context = createTeamOwnershipContext([dualProject], [legacyEmployee]);
+
+    expect(context.liveTeamIds.has('agent-new')).toBe(true);
+    expect(context.liveTeamIds.has('proj-legacy-id')).toBe(true);
+    expect(isEmployeeOwnedByTeam(legacyEmployee, dualProject)).toBe(true);
+    expect(isOrphanedTeamSession(
+      { id: 'sess-legacy-alias', agentDir: '/work/dual', employeeId: 'emp-legacy-alias' },
+      context,
+    )).toBe(false);
+    expect(isSessionOwnedByTeam(
+      { id: 'sess-legacy-alias', agentDir: '/work/dual', employeeId: 'emp-legacy-alias' },
+      dualProject,
+      context,
+    )).toBe(true);
+    expect(filterTeamEmployeeSessions(
+      [{ id: 'sess-legacy-alias', employeeId: 'emp-legacy-alias' }],
+      [legacyEmployee],
+      ['agent-new', 'proj-legacy-id'],
+    ).map((s) => s.id)).toEqual(['sess-legacy-alias']);
+  });
+
+  it('strictly blocks an explicit dead teamAgentId even on a path-matched project', () => {
+    const liveProject: TeamOwnershipProject = {
+      id: 'proj-new',
+      agentId: 'agent-new',
+      path: WIN_TARGET,
+    };
+    const deadEmployee: TeamOwnershipEmployee = {
+      id: 'emp-dead-explicit',
+      teamAgentId: 'agent-deleted',
+      activeSessionId: 'sess-dead-explicit',
+      archivedSessionIds: [],
+    };
+    const context = createTeamOwnershipContext([liveProject], [deadEmployee]);
+
+    expect(isEmployeeOwnedByTeam(deadEmployee, liveProject)).toBe(false);
+    expect(isOrphanedTeamSession({
+      id: 'sess-dead-explicit',
+      agentDir: WIN_TARGET,
+      employeeId: 'emp-dead-explicit',
+    }, context)).toBe(true);
+    expect(isSessionOwnedByTeam({
+      id: 'sess-dead-explicit',
+      agentDir: WIN_TARGET,
+      employeeId: 'emp-dead-explicit',
+    }, liveProject, context)).toBe(false);
+    expect(isSessionOwnedByTeam({
+      id: 'sess-dead-agent',
+      agentDir: WIN_TARGET,
+      agentId: 'agent-deleted',
+    }, liveProject, context)).toBe(false);
+  });
+
+  it('retains legacy EmployeeRecord without teamAgentId without throwing or marking its sessions dead', () => {
+    const liveProject: TeamOwnershipProject = {
+      id: 'proj-new',
+      agentId: 'agent-new',
+      path: WIN_TARGET,
+    };
+    const legacyNull = {
+      id: 'emp-null-team',
+      teamAgentId: null,
+      activeSessionId: 'sess-null-team',
+      archivedSessionIds: [],
+    } as unknown as TeamOwnershipEmployee;
+    const legacyMissing = {
+      id: 'emp-missing-team',
+      activeSessionId: 'sess-missing-team',
+      archivedSessionIds: [],
+    } as unknown as TeamOwnershipEmployee;
+
+    expect(() => createTeamOwnershipContext([liveProject], [legacyNull, legacyMissing])).not.toThrow();
+    const context = createTeamOwnershipContext([liveProject], [legacyNull, legacyMissing]);
+    expect(context.deadEmployeeSessionIds.has('sess-null-team')).toBe(false);
+    expect(context.deadEmployeeSessionIds.has('sess-missing-team')).toBe(false);
+    expect(isOrphanedTeamSession({
+      id: 'sess-missing-team',
+      agentDir: WIN_TARGET,
+      employeeId: 'emp-missing-team',
+    }, context)).toBe(false);
+    expect(isSessionOwnedByTeam({
+      id: 'sess-missing-team',
+      agentDir: WIN_TARGET,
+      employeeId: 'emp-missing-team',
+    }, liveProject, context)).toBe(true);
+    expect(filterTeamEmployeeSessions(
+      [{ id: 'sess-missing-team', employeeId: 'emp-missing-team' }],
+      [legacyMissing],
+      ['agent-new'],
+      { includeUnscopedLegacy: true },
+    ).map((s) => s.id)).toEqual(['sess-missing-team']);
+  });
+});

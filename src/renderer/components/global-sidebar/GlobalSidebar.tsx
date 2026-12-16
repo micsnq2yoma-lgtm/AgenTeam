@@ -143,7 +143,9 @@ import { isAutomationHistoryOrigin } from '../../../shared/session-origin';
 import { normalizeWorkspacePathIdentity, workspacePathsEqual } from '../../../shared/workspacePath';
 import {
   createTeamOwnershipContext,
+  employeeTeamId,
   isSessionOwnedByTeam,
+  projectIdentityIds,
 } from '../../../shared/teamOwnership';
 import {
   DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
@@ -1217,7 +1219,10 @@ export default memo(function GlobalSidebar({
       if (onBeforeRemoveProject) {
         await onBeforeRemoveProject(target).catch(() => {});
       }
-      await removeProject(target.id);
+      // "Remove from list" keeps local data so a later re-import can restore
+      // the original Project/Agent identity; managed folder deletion starts
+      // fresh and must not reuse the dead team's identity.
+      await removeProject(target.id, { preserveIdentity: !shouldDeleteLocalFolder });
       if (shouldDeleteLocalFolder) {
         try {
           await invoke('cmd_remove_bot_workspace', {
@@ -1321,7 +1326,7 @@ export default memo(function GlobalSidebar({
     const teamAgentId = project.agentId ?? project.id;
     const trimmedName = payload.name.trim();
 
-    if (findDuplicateEmployeeInTeam(employees, teamAgentId, trimmedName)) {
+    if (findDuplicateEmployeeInTeam(employees, projectIdentityIds(project), trimmedName)) {
       throw new Error(formatDuplicateEmployeeNameError(trimmedName));
     }
 
@@ -1480,6 +1485,7 @@ export default memo(function GlobalSidebar({
           })
         : await setSessionAsTeamLeader({
             teamAgentId,
+            teamAgentIds: projectIdentityIds(project),
             session,
             existingEmployee: employee ?? null,
             teamEmployees: employees,
@@ -2439,15 +2445,18 @@ function WorkspaceTree({
 
   const { employeesByActiveSessionId, archivedEmployeeSessionIds } = useMemo(() => {
     const byActive = new Map<string, EmployeeRecord>();
-    for (const emp of employees) {
-      if (!ownershipContext.liveTeamIds.has(emp.teamAgentId)) continue;
+    const liveEmployees = employees.filter((emp) => {
+      const teamId = employeeTeamId(emp);
+      return !teamId || ownershipContext.liveTeamIds.has(teamId);
+    });
+    for (const emp of liveEmployees) {
       if (emp.activeSessionId) {
         byActive.set(emp.activeSessionId, emp);
       }
     }
     return {
       employeesByActiveSessionId: byActive,
-      archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(employees),
+      archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(liveEmployees),
     };
   }, [employees, ownershipContext]);
 

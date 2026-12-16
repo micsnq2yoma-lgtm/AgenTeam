@@ -23,6 +23,8 @@ import { seedSessionMentionMeta } from "@/utils/sessionMentionMeta";
 export interface SessionWorkspaceMeta {
   path: string;
   name: string;
+  /** Durable project row id (`Project.id`); ownership alias alongside `agentId`. */
+  id?: string;
   agentId?: string;
   icon?: string;
   archived?: boolean;
@@ -173,9 +175,11 @@ function buildFilteredSessionPicks(
     const key = normalizeWorkspacePathIdentity(item.path);
     if (key) {
       workspaceByPath.set(key, item);
+      const projectId = item.id?.trim() || "";
+      const agentId = item.agentId?.trim() || "";
       projectByPath.set(key, {
-        id: item.agentId?.trim() || key,
-        ...(item.agentId ? { agentId: item.agentId } : {}),
+        id: projectId || agentId || key,
+        ...(agentId ? { agentId } : {}),
         path: item.path,
       });
     }

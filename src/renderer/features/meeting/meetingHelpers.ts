@@ -54,11 +54,13 @@ export function getDeterministicTeamColor(
   teamId: string,
   teamColorMap?: ReadonlyMap<string, string>,
 ): string {
-  const mapped = teamColorMap?.get(teamId);
+  // Legacy EmployeeRecords may have no teamAgentId; never crash on undefined.
+  const safeTeamId = typeof teamId === 'string' ? teamId : '';
+  const mapped = teamColorMap?.get(safeTeamId);
   if (mapped) return mapped;
   let hash = 0;
-  for (let i = 0; i < teamId.length; i++) {
-    hash = ((hash << 5) - hash + teamId.charCodeAt(i)) | 0;
+  for (let i = 0; i < safeTeamId.length; i++) {
+    hash = ((hash << 5) - hash + safeTeamId.charCodeAt(i)) | 0;
   }
   const index = Math.abs(hash) % MEETING_TEAM_DOT_PALETTE.length;
   return MEETING_TEAM_DOT_PALETTE[index] ?? MEETING_TEAM_DOT_PALETTE[0];

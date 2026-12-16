@@ -4,7 +4,9 @@ import type { Project } from '../types';
 
 const state = vi.hoisted(() => ({
   projects: [] as Project[],
+  archive: null as unknown,
   writes: 0,
+  archiveWrites: 0,
 }));
 
 vi.mock('./configStore', () => ({
@@ -13,10 +15,20 @@ vi.mock('./configStore', () => ({
   ensureConfigDir: async () => undefined,
   getConfigDir: async () => '/cfg',
   PROJECTS_FILE: 'projects.json',
-  safeLoadJson: async () => structuredClone(state.projects),
-  safeWriteJson: async (_path: string, data: Project[]) => {
+  safeLoadJson: async (path: string, validate?: (data: unknown) => boolean) => {
+    const data = path.endsWith('removed-project-identities.json') ? state.archive : state.projects;
+    if (data === null || data === undefined) return null;
+    if (validate && !validate(data)) return null;
+    return structuredClone(data);
+  },
+  safeWriteJson: async (path: string, data: unknown) => {
+    if (path.endsWith('removed-project-identities.json')) {
+      state.archiveWrites += 1;
+      state.archive = structuredClone(data);
+      return;
+    }
     state.writes += 1;
-    state.projects = structuredClone(data);
+    state.projects = structuredClone(data) as Project[];
   },
 }));
 
@@ -55,7 +67,9 @@ function project(overrides: Partial<Project> & Pick<Project, 'id' | 'path'>): Pr
 describe('addProject create-only policy', () => {
   beforeEach(() => {
     state.projects = [];
+    state.archive = null;
     state.writes = 0;
+    state.archiveWrites = 0;
   });
 
   it('rejects an active workspace without touching any field', async () => {
@@ -135,7 +149,9 @@ describe('addProject create-only policy', () => {
 describe('project displayName uniqueness on update/patch', () => {
   beforeEach(() => {
     state.projects = [];
+    state.archive = null;
     state.writes = 0;
+    state.archiveWrites = 0;
   });
 
   it('rejects renaming via patchProject or updateProject to another project displayName', async () => {

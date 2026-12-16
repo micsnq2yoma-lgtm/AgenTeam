@@ -534,4 +534,40 @@ describe('aggregateProjectManagementItems', () => {
     ]);
     expect(items.every((item) => item.teamName !== undefined)).toBe(true);
   });
+
+  it('keeps employees bound to legacy project.id or missing teamAgentId while rejecting explicit dead teams', () => {
+    const projects: Project[] = [PROJECTS[0]];
+    const employees = [
+      { ...EMPLOYEES[0], id: 'emp-legacy-id', teamAgentId: 'proj-atm', activeSessionId: 'sess-legacy-id' },
+      { id: 'emp-missing-team', name: '缺团队字段员工', activeSessionId: 'sess-missing-team', archivedSessionIds: [] },
+      { ...EMPLOYEES[0], id: 'emp-dead', teamAgentId: 'dead-team', activeSessionId: 'sess-dead' },
+    ] as EmployeeRecord[];
+    const sessions = [
+      makeSession({ id: 'sess-legacy-id', agentDir: '/work/atm', employeeId: 'emp-legacy-id' }),
+      makeSession({ id: 'sess-missing-team', agentDir: '/work/atm', employeeId: 'emp-missing-team' }),
+      makeSession({ id: 'sess-dead', agentDir: '/work/atm', employeeId: 'emp-dead' }),
+    ].map((session, index) => ({
+      ...session,
+      // Legacy persisted session metadata carried project/team identity in `agentId`.
+      ...(index === 0 ? { agentId: 'proj-atm' } : index === 2 ? { agentId: 'dead-team' } : {}),
+    })) as unknown as SessionMetadata[];
+    const manualItems = [
+      { id: 'legacy-id-only', title: '旧ID人工项', teamAgentId: 'proj-atm', teamName: '旧名', status: 'in_progress', startDate: '2026-12-14', dueDate: '2026-12-18', updatedAt: NOW_ISO },
+      { id: 'dead-team-only', title: '死团队人工项', teamAgentId: 'dead-team', workspacePath: '/work/atm', teamName: '旧名', status: 'in_progress', startDate: '2026-12-14', dueDate: '2026-12-18', updatedAt: NOW_ISO },
+    ].map((link) => ({ ...link, source: 'manual', updates: [] } as unknown as ProjectItem));
+
+    const items = aggregateProjectManagementItems({
+      projects,
+      employees,
+      sessions,
+      sessionActivity: new Map(),
+      tasks: [],
+      manualItems,
+      nowMs: NOW_MS,
+    });
+
+    const keys = items.map((item) => item.autoKey ?? item.id).sort();
+    expect(keys).toEqual(['dead-team-only', 'legacy-id-only', 'session:sess-legacy-id', 'session:sess-missing-team']);
+    expect(items.find((item) => item.id === 'dead-team-only')?.teamName).toBe('旧名');
+  });
 });

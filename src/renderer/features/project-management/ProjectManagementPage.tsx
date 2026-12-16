@@ -28,6 +28,7 @@ import {
   type ProjectItemStatus,
 } from '../../../shared/types/projectManagement';
 import type { Task } from '../../../shared/types/task';
+import { employeeTeamId, projectIdentityIds } from '../../../shared/teamOwnership';
 import { aggregateProjectManagementItems, findItemProject, projectTeamName } from './autoSyncAggregator';
 import { CreateProjectItemModal, type TeamOption } from './CreateProjectItemModal';
 import { ProjectDetailDrawer } from './ProjectDetailDrawer';
@@ -181,8 +182,9 @@ export default function ProjectManagementPage({
     return projects
       .filter((project) => !project.hidden)
       .map((project) => {
-        const teamEmps = employees.filter(
-          (emp) => project.agentId && emp.teamAgentId === project.agentId,
+        const identityIds = projectIdentityIds(project);
+        const teamEmps = employees.filter((emp) =>
+          identityIds.includes(employeeTeamId(emp)),
         );
         const leader = teamEmps.find((emp) => isLeaderEmployee(emp)) ?? teamEmps[0];
         return {
@@ -259,7 +261,10 @@ export default function ProjectManagementPage({
       }
       // Manual items prefer the team leader's current live activeSessionId over a potentially stale snapshot.
       if (matchedProject?.agentId) {
-        const teamEmps = employees.filter((e) => e.teamAgentId === matchedProject.agentId);
+        const identityIds = projectIdentityIds(matchedProject);
+        const teamEmps = employees.filter((e) =>
+          identityIds.includes(employeeTeamId(e)),
+        );
         const leader = teamEmps.find((e) => isLeaderEmployee(e)) ?? teamEmps[0];
         if (leader?.activeSessionId) {
           return { sessionId: leader.activeSessionId, project: matchedProject };

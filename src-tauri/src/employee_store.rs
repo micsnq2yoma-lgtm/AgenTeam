@@ -290,6 +290,7 @@ pub struct EmployeeDefaultTarget {
 #[serde(rename_all = "camelCase")]
 pub struct EmployeeRecord {
     pub id: String,
+    #[serde(default)]
     pub team_agent_id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -736,8 +737,9 @@ pub(crate) fn read_employees_snapshot_in_dir(data_dir: &Path) -> Vec<EmployeeRec
 
 /// Remove every EmployeeRecord owned by one of `dead_team_ids`, or an orphaned
 /// dead-team record whose bound sessions live under the managed target path.
-/// Tombstones the removed records and their bound sessions so `ensure_migrated`
-/// can never resurrect them.
+/// Tombstones only the removed employee records; bound session tombstones are
+/// decided by the caller after protecting sessions owned by surviving employees
+/// and explicit live teams (a shared/cross-bound session must survive).
 pub(crate) struct PurgedTeamEmployees {
     pub(crate) removed_count: usize,
     pub(crate) removed_team_ids: Vec<String>,
@@ -771,23 +773,22 @@ pub(crate) fn purge_dead_team_employees_in_dir(
     for emp in store.employees.drain(..) {
         let team = emp.team_agent_id.trim().to_string();
         let team_dead = !team.is_empty() && dead_team_ids.contains(&team);
-        let orphan_at_target = !live_team_ids.contains(&team) && is_target_bound(&emp);
+        // Legacy incomplete records without a teamAgentId are never treated as
+        // dead here; only an explicit dead team or an explicit orphan binding
+        // at the managed target may remove an employee.
+        let orphan_at_target =
+            !team.is_empty() && !live_team_ids.contains(&team) && is_target_bound(&emp);
         if team_dead || orphan_at_target {
             removed_count += 1;
             push_unique_id(&mut removed_team_ids, &team);
             push_unique_id(&mut store.deleted_employee_ids, &emp.id);
-            push_unique_id(&mut bound_session_ids, &emp.active_session_id);
-            for sid in &emp.archived_session_ids {
-                push_unique_id(&mut bound_session_ids, sid);
-            }
-            for sid in &emp.archived_session_ids {
-                push_unique_id(&mut store.deleted_session_ids, sid);
-            }
             if !emp.active_session_id.trim().is_empty() {
-                push_unique_id(&mut store.deleted_session_ids, emp.active_session_id.trim());
+                push_unique_id(&mut bound_session_ids, emp.active_session_id.trim());
             } else if !emp.id.trim().is_empty() {
-                push_unique_id(&mut store.deleted_session_ids, emp.id.trim());
                 push_unique_id(&mut bound_session_ids, emp.id.trim());
+            }
+            for sid in &emp.archived_session_ids {
+                push_unique_id(&mut bound_session_ids, sid.trim());
             }
         } else {
             kept.push(emp);
@@ -1123,7 +1124,7 @@ fn ensure_migrated_in_dir_excluding(
         if projects_loaded {
             for emp in &store.employees {
                 let team = emp.team_agent_id.trim();
-                if live_team_ids.contains(team) {
+                if team.is_empty() || live_team_ids.contains(team) {
                     continue;
                 }
                 dead_employee_session_ids.insert(emp.id.clone());

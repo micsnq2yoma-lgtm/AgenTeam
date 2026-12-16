@@ -122,12 +122,14 @@ function normalizeEmployeeRecord(raw: unknown): EmployeeRecord | null {
   const obj = raw as Record<string, unknown>;
   if (
     !isSafeEmployeeIdentifier(obj.id)
-    || !isNonEmptyString(obj.teamAgentId)
     || !isNonEmptyString(obj.name)
     || !isNonEmptyString(obj.activeSessionId)
   ) {
     return null;
   }
+  // Missing/empty teamAgentId is a legacy incomplete record, not a malformed one:
+  // preserve it so recovery never drops employees before ownership can be decided.
+  const teamAgentId = typeof obj.teamAgentId === 'string' ? obj.teamAgentId.trim() : '';
   const nowIso = new Date().toISOString();
   const archivedSessionIds = Array.isArray(obj.archivedSessionIds)
     ? obj.archivedSessionIds.filter((item): item is string => isNonEmptyString(item))
@@ -138,7 +140,7 @@ function normalizeEmployeeRecord(raw: unknown): EmployeeRecord | null {
       : undefined;
   return {
     id: obj.id,
-    teamAgentId: obj.teamAgentId.trim(),
+    teamAgentId,
     name: obj.name.trim(),
     ...(isNonEmptyString(obj.roleTitle) ? { roleTitle: obj.roleTitle.trim() } : {}),
     ...(defaultTarget ? { defaultTarget } : {}),
