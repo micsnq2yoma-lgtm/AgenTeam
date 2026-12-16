@@ -1,3 +1,4 @@
+import { insertMention } from '@/utils/insertMention';
 import {
   forwardRef,
   useCallback,
@@ -331,7 +332,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     const pickerRightEmployees = useMemo(() => {
       const q = pickerQuery.trim().toLocaleLowerCase();
       const visibleIds = new Set(visibleTeams.map((t) => t.agentId));
-      const pool = employees.filter((emp) => visibleTeams.length === 0 || visibleIds.has(emp.teamAgentId));
+      const pool = employees.filter((emp) => visibleIds.has(emp.teamAgentId));
       const list = q
         ? pool.filter((emp) => {
             const teamName = teamNameMap.get(emp.teamAgentId) ?? '';
@@ -353,6 +354,17 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       });
     }, [activeTeamId, employees, pickerQuery, teamNameMap, visibleTeams]);
 
+    // Stage/roster mousedown closes the popover before click inserts the member.
+    const typedTrigger = useRef<{ start: number; end: number } | null>(null);
+    const pendingCaret = useRef<number | null>(null);
+    useLayoutEffect(() => {
+      const caret = pendingCaret.current;
+      if (caret === null) return;
+      pendingCaret.current = null;
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(caret, caret);
+    });
+
     const addMention = useCallback((mention: MeetingMentionTarget) => {
       if (submitting.current) return;
       const key = mentionTargetKey(mention);
@@ -360,17 +372,24 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       setSelectedMentions((prev) =>
         prev.some((item) => mentionTargetKey(item) === key) ? prev : [...prev, mention],
       );
-      setText((prev) => {
-        const cleaned = prev.replace(/(?:^|\s)@[^\s@]*$/u, (match) => (match.startsWith(' ') ? ' ' : ''));
-        if (cleaned.includes(token)) return cleaned;
-        const sep = cleaned.length > 0 && !/\s$/.test(cleaned) ? ' ' : '';
-        return `${cleaned}${sep}${token} `;
-      });
+      const end = textareaRef.current?.selectionStart ?? text.length;
+      const trigger = typedTrigger.current;
+      typedTrigger.current = null;
+      const start = trigger?.end === end && text[trigger.start] === '@' ? trigger.start : end;
+      const cleaned = text.slice(0, start) + text.slice(end);
+      if (cleaned.includes(token)) {
+        setText(cleaned);
+        pendingCaret.current = cleaned === text ? null : start;
+      } else {
+        const { value, caret } = insertMention(text, start, end, token);
+        setText(value);
+        pendingCaret.current = value === text ? null : caret;
+      }
       setPickerOpen(false);
       setPickerQuery('');
       setPickerKbdIdx(0);
       textareaRef.current?.focus();
-    }, []);
+    }, [text]);
 
     const removeMention = useCallback((key: string) => {
       setSelectedMentions((prev) => {
@@ -455,16 +474,20 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       });
     }, [commitSend, employees, images, pendingConfirm, reading, quotedMessage, selectedMentions, sending, text, visibleTeams]);
 
-    const handleChange = useCallback((value: string) => {
+    const handleChange = useCallback((value: string, caret: number) => {
       setText(value);
       setSelectedMentions((prev) => syncMentionsWithText(value, prev));
-      const match = value.match(/(?:^|\s)@([^\s@]*)$/u);
-      if (match) {
+      const before = value.slice(0, caret);
+      const match = before.match(/@([^\s@]*)$/u);
+      // A pasted email is prose, not a query to replace on the next shortcut.
+      const email = /[a-z0-9._%+-]@[^\s@]+\.[a-z]{2,}$/iu.test(before);
+      typedTrigger.current = match?.index == null || email ? null : { start: match.index, end: caret };
+      if (match && !email) {
         const q = match[1] ?? '';
         setModelMenuOpen(false);
         setPickerOpen(true);
         setPickerQuery(q);
-        setPickerFocusCol(q.trim() ? 'members' : 'members');
+        setPickerFocusCol('members');
         setPickerKbdIdx(0);
       } else {
         setPickerOpen(false);
@@ -481,6 +504,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
           hasQuery || visibleTeams.length === 0 ? 'members' : pickerFocusCol;
 
         if (e.key === 'Escape') {
+          typedTrigger.current = null;
           e.preventDefault();
           setPickerOpen(false);
           return true;
@@ -868,7 +892,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
             value={text}
             disabled={sending}
             placeholder="输入旨意，或输入 @ 键盘选人..."
-            onChange={(e) => handleChange(e.target.value)}
+            onChange={(e) => handleChange(e.target.value, e.target.selectionStart)}
             onKeyDown={handleKeyDown}
             className="max-h-[120px] min-h-[24px] w-full resize-none border-none bg-transparent text-sm leading-relaxed text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)]"
             data-testid="meeting-input"

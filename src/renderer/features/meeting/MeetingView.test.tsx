@@ -333,6 +333,58 @@ describe('MeetingView', () => {
     expect(onSendRequest).toHaveBeenCalledTimes(1);
   });
 
+  it('replaces a typed trigger even when stage mousedown dismisses the picker first', () => {
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={vi.fn()} />);
+    const input = screen.getByTestId('meeting-input');
+    fireEvent.change(input, { target: { value: '且@' } });
+    const plaque = screen.getByTestId('court-plaque-team-1');
+    fireEvent.mouseDown(plaque);
+    fireEvent.click(plaque);
+    expect(input).toHaveValue('且 @研发负责人 ');
+  });
+
+  it('does not move the caret on the next edit after a duplicate shortcut', () => {
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={vi.fn()} />);
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    const button = screen.getByTestId('mention-option-assistant');
+    fireEvent.click(button);
+    fireEvent.click(button);
+    const next = input.value + '继续';
+    fireEvent.change(input, { target: { value: next, selectionStart: next.length } });
+    expect(input.selectionStart).toBe(next.length);
+  });
+
+  it('preserves a pasted email when a shortcut is clicked', () => {
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={vi.fn()} />);
+    const input = screen.getByTestId('meeting-input');
+    fireEvent.change(input, { target: { value: 'a@example.com' } });
+    expect(screen.queryByTestId('meeting-mention-picker')).toBeNull();
+    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    expect(input).toHaveValue('a@example.com @公公（会议助理） ');
+  });
+
+  it('excludes orphan employees when no teams remain', () => {
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={[]} onSendRequest={vi.fn()} />);
+    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    expect(screen.queryByTestId('mention-option-employee-e1')).toBeNull();
+  });
+
+  it.each(['继续', ' 继续'])('inserts a meeting member at the caret before %j', async tail => {
+    const send = vi.fn().mockResolvedValue({ ok: true });
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={send} />);
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '且@' + tail, selectionStart: 2 } });
+    fireEvent.click(screen.getByTestId('mention-option-employee-e1'));
+    expect(input.value).toBe('且 @研发负责人 继续');
+    expect(input.selectionStart).toBe('且 @研发负责人 '.length);
+    fireEvent.click(screen.getByTestId('court-plaque-team-1'));
+    expect(input.value).toBe('且 @研发负责人 继续');
+    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    expect(input.value).toBe('且 @研发负责人 @公公（会议助理） 继续');
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+    await waitFor(() => expect(send.mock.calls[0]?.[0].mentions).toHaveLength(2));
+  });
+
   it('keeps @mentions bidirectionally synced with textarea edits, chip removal, clear button, and atomic Backspace', () => {
     render(
       <MeetingView

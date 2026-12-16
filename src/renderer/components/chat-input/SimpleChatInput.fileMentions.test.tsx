@@ -194,10 +194,21 @@ describe('SimpleChatInput file & folder mention visual distinction', () => {
       ref.current?.insertReferences(['agenteam_files/my long report.pdf', 'src/components/']);
     });
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-    expect(textarea.value).toBe('@"agenteam_files/my long report.pdf" @src/components/');
+    expect(textarea.value).toBe('@"agenteam_files/my long report.pdf" @src/components/ ');
     const chips = screen.getByTestId('chat-input-file-mention-chips');
     expect(chips.querySelector('[data-mention-kind="file"]')).toHaveTextContent('my long report.pdf');
     expect(chips.querySelector('[data-mention-kind="folder"]')).toHaveTextContent('components/');
+  });
+
+  it('moves past an existing separator after a dropped file without adding another', async () => {
+    fileServiceMocks.copyPaths.mockResolvedValueOnce({ success: true, copiedFiles: [{ targetPath: 'a.pdf' }] });
+    const { ref } = renderComposer();
+    const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+    input.focus();
+    fireEvent.change(input, { target: { value: '且 后', selectionStart: 1 } });
+    await act(async () => { await ref.current?.processDroppedFilePaths?.(['/tmp/a.pdf']); });
+    expect(input.value).toBe('且 @a.pdf 后');
+    await waitFor(() => expect(input.selectionStart).toBe('且 @a.pdf '.length));
   });
 
   it('auto-inserts a leading space and quotes Chinese-parenthesis filename when dropped right after prose', async () => {

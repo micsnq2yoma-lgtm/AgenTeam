@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import {
+  buildMentionTeamGroups,
   isAutomationMentionSession,
   sessionMentionPicks,
   shouldTerminateMentionQuery,
@@ -29,6 +30,17 @@ const workspaces: SessionWorkspaceMeta[] = [
 ];
 
 describe('session mention picks', () => {
+  it('does not resurrect deleted teams from history, including while projects load', () => {
+    const orphan = { ...sessions[0]!, id: 'gone', agentDir: '/deleted/aaa', title: 'ghost' };
+    for (const directory of [workspaces, []]) {
+      const data = [...sessions, orphan];
+      const groups = buildMentionTeamGroups(data, '/w/日常助理', null, directory);
+      expect(groups.flatMap(group => group.sessions.map(item => item.id))).not.toContain('gone');
+      expect(groups.map(group => group.name)).not.toContain('aaa');
+      expect(sessionMentionPicks(data, 'ghost', '/w/日常助理', null, directory)).toEqual([]);
+    }
+  });
+
   it('offers same-workspace sessions newest first, followed by active cross-project sessions, never current or archived/hidden', () => {
     const picks = sessionMentionPicks(sessions, '', '/w/日常助理', 'current-0001', workspaces);
     expect(picks.map(pick => pick.id)).toEqual([

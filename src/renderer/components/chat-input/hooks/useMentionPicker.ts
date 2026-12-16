@@ -172,7 +172,8 @@ function buildFilteredSessionPicks(
     const workspaceKey =
       normalizeWorkspacePathIdentity(session.agentDir) || session.agentDir;
     const meta = workspaceByPath.get(workspaceKey);
-    if (!sameWorkspace && meta && (meta.archived || meta.visible === false)) {
+    // Empty or still-loading directories must not resurrect teams from history.
+    if (!sameWorkspace && (!meta || meta.archived || meta.visible === false)) {
       continue;
     }
     const workspaceName = meta?.name.trim() || folderName(session.agentDir);
@@ -273,19 +274,7 @@ export function buildMentionTeamGroups(
     workspaces,
   );
   for (const pick of picks) {
-    let group = groupsByKey.get(pick.workspaceKey);
-    if (!group) {
-      group = {
-        key: pick.workspaceKey,
-        path: pick.workspacePath,
-        name: pick.workspaceName,
-        sameWorkspace: pick.sameWorkspace,
-        ...(pick.agentId ? { agentId: pick.agentId } : {}),
-        sessions: [],
-      };
-      groupsByKey.set(pick.workspaceKey, group);
-    }
-    group.sessions.push(pick);
+    groupsByKey.get(pick.workspaceKey)?.sessions.push(pick);
   }
 
   const groups = Array.from(groupsByKey.values());
@@ -319,10 +308,6 @@ export function useMentionPicker(
   currentSessionId?: string | null,
   workspaces: readonly SessionWorkspaceMeta[] = EMPTY_WORKSPACES,
 ) {
-  const workspacesRef = useRef(workspaces);
-  useEffect(() => {
-    workspacesRef.current = workspaces;
-  }, [workspaces]);
 
   const workspacesSignature = useMemo(
     () =>
