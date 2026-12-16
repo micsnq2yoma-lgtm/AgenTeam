@@ -1022,15 +1022,10 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   color: var(--ink);
 }
 
-/* Subtle semantic accent icon & alert badge for Project Management inside the Segmented Bar */
+/* High-contrast semantic alert badge for Project Management inside the Segmented Bar */
 .global-sidebar-pm-card {
-  --sidebar-pm-icon: var(--accent);
-  --sidebar-pm-badge-bg: var(--accent);
+  --sidebar-pm-badge-bg: color-mix(in srgb, var(--accent) 65%, var(--ink));
   --sidebar-pm-badge-ink: var(--paper-elevated);
-}
-
-.global-sidebar-pm-icon {
-  color: var(--sidebar-pm-icon);
 }
 
 .global-sidebar-pm-badge {
@@ -1051,6 +1046,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 :is(.dark, html[data-color-scheme='dark']) .global-sidebar-pm-card {
+  --sidebar-pm-badge-bg: color-mix(in srgb, var(--accent) 85%, var(--ink));
   --sidebar-pm-badge-ink: var(--paper);
 }
 

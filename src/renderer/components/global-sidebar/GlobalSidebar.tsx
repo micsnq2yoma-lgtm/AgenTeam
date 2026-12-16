@@ -1796,7 +1796,7 @@ export default memo(function GlobalSidebar({
                   }`}
                 >
                   <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
-                    <GanttIcon className="global-sidebar-pm-icon h-[13px] w-[13px]" />
+                    <GanttIcon className="global-sidebar-nav-card-icon h-[13px] w-[13px]" />
                   </span>
                   <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.projectManagementShort')}</span>
                   <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.projectManagement')}</span>

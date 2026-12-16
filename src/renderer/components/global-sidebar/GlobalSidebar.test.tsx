@@ -883,11 +883,12 @@ describe('GlobalSidebar rail flyout', () => {
     fireEvent.click(knowledgeCard);
     expect(onOpenKnowledge).toHaveBeenCalledTimes(1);
 
-    // 1st cell in Row 2 Segmented Bar: Project Management with subtle terracotta icon accent + dynamic alert badge.
+    // 1st cell in Row 2 Segmented Bar: Project Management shares identical unselected icon/surface + dynamic alert badge.
     const pmCard = within(cardsGrid).getByRole('button', {
       name: String(i18n.t('app:globalSidebar.projectManagement')),
     });
     expect(pmCard).toHaveClass('global-sidebar-nav-card', 'global-sidebar-pm-card');
+    expect(pmCard.querySelector('.global-sidebar-nav-card-icon')).not.toBeNull();
     expect(pmCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.projectManagement')));
     expect(pmCard.querySelector('.global-sidebar-nav-adaptive-icon')).not.toBeNull();
     expect(pmCard.querySelector('.global-sidebar-nav-label-short')?.textContent).toBe(
@@ -3711,14 +3712,18 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(indexCss).toContain('@container global-sidebar-nav (min-width: 332px)');
 
     // Plan B Segmented Bar: unified warm-gray outer bar (with darker inset in dark mode),
-    // 1px vertical hairlines, pure warm-white active slider, semantic-only PM accent tokens.
-    expect(indexCss).toContain('.global-sidebar-nav-segmented {');
-    expect(indexCss).toContain(":is(.dark, html[data-color-scheme='dark']) .global-sidebar-nav-segmented {");
-    expect(indexCss).toContain(
+    // 1px vertical hairlines, pure warm-white active slider, zero hardcoded hex anywhere in segmented/PM rules.
+    const segStart = indexCss.indexOf('.global-sidebar-nav-segmented {');
+    expect(segStart).toBeGreaterThan(-1);
+    const segEnd = indexCss.indexOf('.global-sidebar-resource-row[data-recently-created]', segStart);
+    expect(segEnd).toBeGreaterThan(segStart);
+    const segBlock = indexCss.slice(segStart, segEnd);
+    expect(segBlock).toContain(":is(.dark, html[data-color-scheme='dark']) .global-sidebar-nav-segmented {");
+    expect(segBlock).toContain(
       '.global-sidebar-nav-segmented > .global-sidebar-nav-card + .global-sidebar-nav-card::before',
     );
-    expect(indexCss).not.toContain('--sidebar-pm-bg: #F0D6C5');
-    expect(indexCss).not.toContain('--sidebar-pm-icon: #B85C38');
+    expect(segBlock).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(segBlock).not.toContain('.global-sidebar-pm-icon');
 
     // Team card avatar status dot anchored to top-left corner (not bottom-right).
     const activitySlotIdx = indexCss.indexOf('.global-sidebar-team-activity-slot {');

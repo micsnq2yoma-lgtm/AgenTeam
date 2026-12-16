@@ -343,4 +343,32 @@ describe('production Theme contrast', () => {
     expect(contrast(foreground, tokens.get('--button-primary-bg')!)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(foreground, tokens.get('--button-primary-bg-hover')!)).toBeGreaterThanOrEqual(4.5);
   });
+
+  it('keeps the sidebar project-management alert badge WCAG AA (>= 4.5:1) in every theme and scheme', () => {
+    const mixHex = (first: string, second: string, firstWeight: number): string => {
+      const a = Number.parseInt(first.slice(1), 16);
+      const b = Number.parseInt(second.slice(1), 16);
+      return `#${[16, 8, 0]
+        .map(shift => Math.round(((a >> shift) & 255) * firstWeight + ((b >> shift) & 255) * (1 - firstWeight))
+          .toString(16)
+          .padStart(2, '0'))
+        .join('')}`;
+    };
+
+    for (const definition of themeRegistry.getAcceptedDefinitions()) {
+      for (const scheme of ['light', 'dark'] as const) {
+        const tokens = tokensFor(definition.stylesheetText, definition.id, scheme);
+        const accent = resolvedColorToken(tokens, '--accent');
+        const ink = resolvedColorToken(tokens, '--ink');
+        const badgeBg = scheme === 'light'
+          ? mixHex(accent, ink, 0.65)
+          : mixHex(accent, ink, 0.85);
+        const badgeInk = resolvedColorToken(tokens, scheme === 'light' ? '--paper-elevated' : '--paper');
+        expect(
+          contrast(badgeInk, badgeBg),
+          `${definition.id}.${scheme} sidebar PM badge`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
 });
