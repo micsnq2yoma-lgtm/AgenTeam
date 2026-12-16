@@ -69,7 +69,12 @@ pub(super) fn telegram(
             .and_then(|time| chrono::DateTime::from_timestamp(time, 0)),
         sender_id_type: Some("user_id".into()),
         sender_username: message["from"]["username"].as_str().map(String::from),
-        sender_is_bot: message["from"]["is_bot"].as_bool(),
+        // Inline bot and anonymous channel posts cannot attest a human author.
+        sender_is_bot: if message["via_bot"].is_null() && message["sender_chat"].is_null() {
+            message["from"]["is_bot"].as_bool()
+        } else {
+            None
+        },
         self_id,
         self_id_type: Some("user_id".into()),
         self_username,
@@ -126,6 +131,9 @@ pub(super) fn feishu(
 
 pub(super) fn dingtalk(data: &Value) -> ImSourceMetadata {
     ImSourceMetadata {
+        // Optional native facts only. A conversationId/msgId pair is not a thread.
+        thread_id: nonempty(&data["threadId"]),
+        sender_is_bot: data["senderIsBot"].as_bool(),
         platform_message_id: data["msgId"].as_str().map(String::from),
         sent_at: data["createAt"]
             .as_i64()

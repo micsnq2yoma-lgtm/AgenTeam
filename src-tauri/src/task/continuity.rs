@@ -40,7 +40,7 @@ pub enum ThreadRole {
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Subscription {
+pub(crate) enum Subscription {
     Active,
     Dormant,
     Revoked,
@@ -100,7 +100,7 @@ pub struct Continuity {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     completion_evidence: Vec<Evidence>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(super) missing_evidence: Vec<String>,
+    pub(crate) missing_evidence: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     dormant_on_complete: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -110,7 +110,6 @@ pub struct Continuity {
 }
 
 // Supplied by the trusted channel adapter after a fresh access check. Never a wire DTO.
-#[allow(dead_code)]
 pub(crate) struct ThreadActor {
     pub key: ThreadKey,
     pub human: bool,
@@ -164,6 +163,13 @@ pub(crate) enum EvidencePrincipal {
 }
 
 impl Continuity {
+    pub(crate) fn thread_state(&self, key: &ThreadKey) -> Option<(ThreadRole, Subscription)> {
+        self.external_threads
+            .iter()
+            .find(|binding| &binding.key == key)
+            .map(|binding| (binding.role, binding.status))
+    }
+
     pub(crate) fn require_ordinary_access(&self, from: TaskStatus) -> Result<(), String> {
         if self.revoked {
             return Err("Task permanently revoked".into());
@@ -322,7 +328,6 @@ impl Continuity {
 }
 
 impl TaskStore {
-    #[allow(dead_code)]
     pub(crate) async fn find_tasks_by_external_thread(
         &self,
         platform: &str,
@@ -495,7 +500,6 @@ impl TaskStore {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) async fn wake_dormant_task_from_external_thread(
         &self,
         id: &str,
@@ -535,13 +539,29 @@ impl TaskStore {
         {
             return Err("external wake denied".into());
         }
+        // Follow-ups may contain coalesced turns or long Telegram fragments.
+        // Keep key validation strict and the status ledger single-line.
+        let note = note.trim();
+        if note.is_empty()
+            || note.len() > 64 * 1024
+            || note
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
+        {
+            return Err("invalid Task follow-up".into());
+        }
+        let preview: String = note
+            .chars()
+            .take(160)
+            .map(|c| if c.is_whitespace() { ' ' } else { c })
+            .collect();
         let message = format!(
             "External wake {} {} {} by {}: {}",
             actor.key.platform,
             actor.key.container_id,
             actor.key.thread_id,
             field(&actor.actor_id)?,
-            field(note)?
+            preview
         );
         self.commit_status(
             TaskUpdateStatusInput {
@@ -554,7 +574,7 @@ impl TaskStore {
             control,
             TransitionIntent::ExternalThreadWake {
                 actor,
-                note: field(note)?,
+                note: note.to_owned(),
             },
         )
         .await
