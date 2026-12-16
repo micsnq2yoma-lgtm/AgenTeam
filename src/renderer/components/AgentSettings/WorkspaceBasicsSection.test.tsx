@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   patchAgent: vi.fn(),
   refresh: vi.fn(),
   projects: [] as Project[],
+  extraProviders: [] as Provider[],
+  readiness: 'ready',
+  openExternal: vi.fn(),
   runtimeModels: [] as Array<{ value: string; displayName: string; isDefault?: boolean }>,
   providers: [{
     id: 'test-provider', name: 'Test Provider', vendor: 'Test', cloudProvider: 'Test',
@@ -27,8 +30,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/hooks/useConfig', () => ({ useConfig: () => ({
   config: {  },
   projects: mocks.projects,
-  providers: mocks.providers,
-  apiKeys: { 'test-provider': 'test-only-placeholder' },
+  providers: [...mocks.providers, ...mocks.extraProviders],
+  apiKeys: { 'test-provider': 'test-only-placeholder', 'antigravity-sub': 'fixture', empty: 'fixture' },
   providerVerifyStatus: {},
   patchProject: vi.fn(),
   refreshConfig: mocks.refresh,
@@ -40,6 +43,12 @@ vi.mock('@/hooks/useRuntimeDetections', () => ({
 }));
 vi.mock('@/config/services/agentConfigService', () => ({
   patchAgentConfig: mocks.patchAgent, patchAgentProjectConfig: mocks.patch,
+}));
+vi.mock('@/utils/openExternal', () => ({ openExternal: mocks.openExternal }));
+vi.mock('@/hooks/useAntigravityCatalog', () => ({
+  useAntigravityCatalog: () => ({
+    readiness: mocks.readiness, models: mocks.runtimeModels, loading: false, error: false, refresh: vi.fn(),
+  }),
 }));
 vi.mock('@/hooks/useRuntimeModelCatalog', () => ({
   useRuntimeModelCatalog: () => ({
@@ -67,6 +76,8 @@ describe('Workspace basics menus', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.runtimeModels = [];
+    mocks.extraProviders = [];
+    mocks.readiness = 'ready';
     mocks.projects = [project];
     // jsdom has no layout. Supply a viewport and distinct row positions while
     // exercising the real shared Popover and Floating UI positioning code.
@@ -193,6 +204,61 @@ describe('Workspace basics menus', () => {
     mocks.projects = [project, duplicateLegacy];
     render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it.each(['antigravity', 'codex'] as const)('shows saved %s effort before opening the empty catalog', runtime => {
+    const external: AgentConfig = {
+      ...agent, runtime, runtimePreference: undefined,
+      runtimeConfig: { source: 'system-cli', model: 'saved-model', reasoningEffort: 'high' },
+    };
+    render(<WorkspaceBasicsSection project={project} agent={external} agentDir={project.path} />);
+    const trigger = screen.getByRole('button', { name: /saved-model/i });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveTextContent('高');
+  });
+
+  it('omits blocked and empty providers even if credentialed', async () => {
+    mocks.extraProviders = [
+      { ...mocks.providers[0], id: 'antigravity-sub', name: 'Blocked' },
+      { ...mocks.providers[0], id: 'empty', name: 'Empty', models: [] },
+    ];
+    render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
+    await userEvent.click(screen.getByRole('button', { name: /Test Provider/ }));
+    expect(await screen.findByTitle('Test Provider')).toBeVisible();
+    expect(screen.queryByTitle('Blocked')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Empty')).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])('suppresses system Codex alongside Managed Codex unless selected (%s)', async selected => {
+    mocks.extraProviders = [{ ...mocks.providers[0], id: 'codex-sub', name: 'Managed Codex', runtimeReady: true }];
+    mocks.runtimeModels = [{ value: 'gpt-codex', displayName: 'GPT Codex' }];
+    const current: AgentConfig = selected
+      ? { ...agent, runtime: 'codex', runtimePreference: undefined, runtimeConfig: { source: 'system-cli', model: 'gpt-codex' } }
+      : agent;
+    render(<WorkspaceBasicsSection project={project} agent={current} agentDir={project.path} />);
+    await userEvent.click(screen.getByRole('button', { name: selected ? /Codex CLI/ : /Test Provider/ }));
+    expect(await screen.findByTitle('Managed Codex')).toBeVisible();
+    expect(Boolean(screen.queryByTitle('Codex CLI'))).toBe(selected);
+  });
+
+  it.each([
+    ['auth_required', '未登录', '登录'],
+    ['protocol_outdated', '需更新', '更新'],
+  ])('renders the Antigravity icon and action for %s without offering stale models', async (state, status, action) => {
+    mocks.readiness = state;
+    mocks.runtimeModels = [{ value: 'stale', displayName: 'Stale model' }];
+    const current: AgentConfig = {
+      ...agent, runtime: 'antigravity', runtimePreference: undefined, runtimeConfig: { source: 'system-cli' },
+    };
+    render(<WorkspaceBasicsSection project={project} agent={current} agentDir={project.path} />);
+    const trigger = screen.getByRole('button', { name: /Antigravity CLI/ });
+    expect(trigger.querySelector('[data-vendor="orchestrator"]')).toBeTruthy();
+    await userEvent.click(trigger);
+    expect(await screen.findByText(status)).toBeVisible();
+    expect(screen.queryByText('Stale model')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: action }));
+    expect(mocks.openExternal).toHaveBeenCalledOnce();
+    expect(mocks.patchAgent).not.toHaveBeenCalled();
   });
 
   it('allows changing reasoning effort inside the Antigravity model picker and displays it on the model button', async () => {

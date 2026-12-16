@@ -46,7 +46,10 @@ import {
   getDefaultNewSessionPermissionMode,
   translatePermissionModeBetweenRuntimes,
 } from '../../../shared/runtimeBirthFields';
-import { agentUsesManagedCodexProvider, toProviderExecutionIntent } from '../../../shared/providerExecution';
+import { isRuntimeBackedProvider, agentUsesManagedCodexProvider, toProviderExecutionIntent } from '../../../shared/providerExecution';
+import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
+import { openExternal } from '@/utils/openExternal';
+import { reasoningEffortChoices } from '../../../shared/reasoningEffort';
 import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
 import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
 import { useToast } from '@/components/Toast';
@@ -54,6 +57,8 @@ import {
   isProviderModelCompatibleWithRuntime,
 } from '@/utils/runtimeProviderProjection';
 import {
+  ANTIGRAVITY_INSTALL_DOCS_URL,
+  filterVisibleProvidersForModelMenu,
   normalizeAntigravityRuntimeModels,
 } from '@/utils/antigravityCatalog';
 import {
@@ -87,7 +92,12 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
   // Only credentialed providers — the picker must not expose a provider
   // the user can't actually use, and must match the Chat model switcher's
   // "available" set (see useAvailableProviders for rationale).
-  const availableProviders = useAvailableProviders();
+  const credentialedProviders = useAvailableProviders();
+  const availableProviders = useMemo(
+    () => filterVisibleProvidersForModelMenu(credentialedProviders.filter(provider => provider.models.length > 0)),
+    [credentialedProviders],
+  );
+  const hasManagedCodex = availableProviders.some(provider => isRuntimeBackedProvider(provider));
   const toast = useToast();
   // Derive canonical name from project — use as initializer key to reset input
   const canonicalName = useMemo(
@@ -115,9 +125,14 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
   const isAntigravity = currentRuntime === 'antigravity';
 
   const showCli = (runtime: 'antigravity' | 'codex' | 'claude-code') =>
-    !!agent && runtimeSelectorAvailable && (currentRuntime === runtime || runtimeDetection.detections[runtime].installed);
-  const antigravityCatalog = useRuntimeModelCatalog(showCli('antigravity') ? 'antigravity' : undefined, openPopup === 'model');
-  const codexCatalog = useRuntimeModelCatalog(showCli('codex') ? 'codex' : undefined, openPopup === 'model');
+    !!agent && runtimeSelectorAvailable && (currentRuntime === runtime
+      || (runtimeDetection.detections[runtime].installed && !(runtime === 'codex' && hasManagedCodex)));
+  const antigravityCatalog = useAntigravityCatalog({
+    detection: runtimeDetection.detections.antigravity,
+    enabled: openPopup === 'model' && showCli('antigravity'),
+    onRedetect: runtimeDetection.retry,
+  });
+  const codexCatalog = useRuntimeModelCatalog('codex', openPopup === 'model' && showCli('codex'));
 
   // Sync name when canonical name changes externally
   useEffect(() => {
@@ -362,20 +377,40 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
     };
   });
 
+  const { readiness } = antigravityCatalog;
+  const needsUpdate = readiness === 'protocol_outdated';
+  const needsAction = needsUpdate || readiness === 'auth_required';
   const cliGroups = [
     { runtime: 'claude-code', id: CLAUDE_CODE_CLI_PROVIDER_ID, name: 'Claude Code', iconVendorHint: 'claude',
       models: CC_MODELS.filter(m => m.value.trim()), catalog: undefined },
     { runtime: 'codex', id: SYSTEM_CODEX_PROVIDER_ID, name: 'Codex CLI', iconVendorHint: 'openai',
       models: codexCatalog.models, catalog: codexCatalog },
-    { runtime: 'antigravity', id: ANTIGRAVITY_CLI_PROVIDER_ID, name: 'Antigravity CLI', iconVendorHint: 'gemini',
-      models: normalizeAntigravityRuntimeModels(antigravityCatalog.models), catalog: antigravityCatalog },
+    { runtime: 'antigravity', id: ANTIGRAVITY_CLI_PROVIDER_ID, name: 'Antigravity CLI', iconVendorHint: 'antigravity',
+      models: needsAction ? [] : normalizeAntigravityRuntimeModels(antigravityCatalog.models),
+      catalog: {
+        error: antigravityCatalog.error || readiness === 'unavailable',
+        loading: antigravityCatalog.loading,
+        retry: antigravityCatalog.refresh,
+      } },
   ] as const;
   for (const { runtime, id, name, iconVendorHint, models, catalog } of cliGroups) {
     if (!showCli(runtime)) continue;
+    const actionRequired = runtime === 'antigravity' && needsAction;
+    const failed = Boolean(catalog?.error) && !models.length;
     groups.push({
       id, name, iconVendorHint,
-      hasWarning: Boolean(catalog?.error),
-      notice: catalog?.error ? (
+      hasWarning: actionRequired || failed,
+      notice: actionRequired ? (
+        <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
+          <span className={needsUpdate ? 'text-[var(--warning)]' : 'text-[var(--ink-muted)]'}>
+            {needsUpdate ? tChat('input.antigravityStatus.needsUpdate') : tChat('input.antigravityStatus.notLoggedIn')}
+          </span>
+          <button type="button" className="shrink-0 text-[var(--accent)] hover:underline"
+            onClick={() => void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL)}>
+            {needsUpdate ? tChat('input.antigravityStatus.updateAction') : tChat('input.antigravityStatus.loginAction')}
+          </button>
+        </div>
+      ) : failed && catalog ? (
         <div className="flex items-start justify-between gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
           <span role="status">{tChat('input.runtimeModelCatalogFailed')}</span>
           <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={catalog.retry}>
@@ -413,6 +448,12 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
   const activeModel = groups.find(group => group.id === selectedGroupId)?.models.find(model => model.id === effectiveModel);
   const effectiveReasoningEffort = ((cli || usesManagedCodexProvider)
     ? agentRuntimeConfig?.reasoningEffort : agent?.reasoningEffort) ?? 'default';
+  // The native catalog loads lazily. Preserve the saved tier on the closed
+  // trigger without inventing selectable tiers for an unknown ACP model.
+  const activeEffortChoices = activeModel ? activeModel.effortChoices
+    : cli && effectiveModel ? reasoningEffortChoices(cli.runtime, undefined, undefined, effectiveModel) : null;
+  const showSavedEffort = effectiveReasoningEffort !== 'default'
+    && (!!activeEffortChoices?.length || (!!cli && !!effectiveModel && !activeModel));
   const isSelectedProviderAvailable = selectedProvider
     ? isProviderAvailable(selectedProvider, apiKeys, providerVerifyStatus)
       && isProviderModelCompatibleWithRuntime(
@@ -506,7 +547,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
               />
             )}
             <span className="truncate">{providerName} / {modelName}</span>
-            {!!activeModel?.effortChoices?.length && effectiveReasoningEffort !== 'default' && (
+            {showSavedEffort && (
               <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
                 {formatReasoningEffortLabel(effectiveReasoningEffort, tChat)}
               </span>
@@ -535,10 +576,10 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
           selectedModelId={effectiveModel}
           reasoningEffort={effectiveReasoningEffort}
           onReasoningEffortChange={handleEffortSelect}
-          activeEffortChoices={activeModel?.effortChoices ?? null}
+          activeEffortChoices={activeEffortChoices}
           activeDefaultReasoningEffort={activeModel?.defaultReasoningEffort}
           activeEffortDescriptions={activeModel?.effortDescriptions}
-          topAction={cli ? {
+          topAction={cli && !(isAntigravity && needsAction) ? {
             label: t('agentSettings.basics.defaultModel'),
             icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
             selected: !effectiveModel,
