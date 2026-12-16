@@ -94,6 +94,14 @@ export function MeetingView({
 }: MeetingViewProps) {
   const [sending, setSending] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const errorSourceRef = useRef<{ kind: 'send-failed'; messageId: string } | { kind: 'other' } | null>(null);
+  const setOwnedErrorMessage = useCallback(
+    (message: string | null, source: { kind: 'send-failed'; messageId: string } | { kind: 'other' } | null = null) => {
+      errorSourceRef.current = message ? source : null;
+      setErrorMessage(message);
+    },
+    [],
+  );
   const [stageCollapsed, setStageCollapsed] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [eunuchBoostTick, setEunuchBoostTick] = useState(0);
@@ -198,10 +206,10 @@ export function MeetingView({
       const teamEmployees = visibleEmployees.filter((emp) => emp.teamAgentId === team.agentId);
       const leader = teamEmployees.find((emp) => isLeaderEmployee(emp)) ?? teamEmployees[0];
       if (!leader) {
-        setErrorMessage('该团队暂无可 @ 的成员');
+        setOwnedErrorMessage('该团队暂无可 @ 的成员', { kind: 'other' });
         return;
       }
-      setErrorMessage(null);
+      setOwnedErrorMessage(null);
       composerRef.current?.addMention({
         kind: 'employee',
         employeeId: leader.id,
@@ -210,7 +218,7 @@ export function MeetingView({
         teamName: team.name,
       });
     },
-    [visibleEmployees],
+    [setOwnedErrorMessage, visibleEmployees],
   );
 
   const handleSelectEunuch = useCallback(() => {
@@ -248,7 +256,7 @@ export function MeetingView({
       }
       if (!matched) return;
       const teamName = visibleTeams.find((t) => t.agentId === matched.teamAgentId)?.name ?? speaker.teamName;
-      setErrorMessage(null);
+      setOwnedErrorMessage(null);
       composerRef.current?.addMention({
         kind: 'employee',
         employeeId: matched.id,
@@ -258,16 +266,16 @@ export function MeetingView({
       });
       composerRef.current?.focus();
     },
-    [handleSelectEunuch, visibleEmployees, visibleTeams],
+    [handleSelectEunuch, setOwnedErrorMessage, visibleEmployees, visibleTeams],
   );
 
   const handleModelSelect = useCallback(
     (option: MeetingModelOption) => {
-      setErrorMessage(null);
+      setOwnedErrorMessage(null);
       onClearRuntimeError?.();
       onSelectModel?.(option);
     },
-    [onClearRuntimeError, onSelectModel],
+    [onClearRuntimeError, onSelectModel, setOwnedErrorMessage],
   );
 
   const handleQuoteMessage = useCallback((quote: MeetingQuoteTarget) => {
@@ -288,7 +296,7 @@ export function MeetingView({
       images?: MeetingImage[];
     }) => {
       setSending(true);
-      setErrorMessage(null);
+      setOwnedErrorMessage(null);
       onClearRuntimeError?.();
       setEunuchBoostTick((prev) => prev + 1);
       const optimisticEntry: OptimisticMeetingMessage = {
@@ -308,7 +316,10 @@ export function MeetingView({
       try {
         const result = await onSendRequest(payload);
         if (!result.ok) {
-          setErrorMessage(result.error || '发送失败');
+          setOwnedErrorMessage(result.error || '发送失败', {
+            kind: 'send-failed',
+            messageId: optimisticEntry.id,
+          });
           setOptimisticMessages((prev) =>
             prev.map((item) =>
               item.clientRequestId === payload.clientRequestId
@@ -329,12 +340,15 @@ export function MeetingView({
             ),
           );
           if (result.assistantError) {
-            setErrorMessage(result.assistantError);
+            setOwnedErrorMessage(result.assistantError, { kind: 'other' });
           }
         }
         return result.ok;
       } catch (err) {
-        setErrorMessage(err instanceof Error ? err.message : '发送失败');
+        setOwnedErrorMessage(err instanceof Error ? err.message : '发送失败', {
+          kind: 'send-failed',
+          messageId: optimisticEntry.id,
+        });
         setOptimisticMessages((prev) =>
           prev.map((item) =>
             item.clientRequestId === payload.clientRequestId
@@ -347,20 +361,32 @@ export function MeetingView({
         setSending(false);
       }
     },
-    [onClearRuntimeError, onSendRequest],
+    [onClearRuntimeError, onSendRequest, setOwnedErrorMessage],
   );
 
-  const handleDeleteFailedMessage = useCallback((messageId: string) => {
-    setOptimisticMessages((prev) => {
-      const next = prev.filter(
-        (item) => !(item.optimisticStatus === 'failed' && (item.id === messageId || item.clientRequestId === messageId)),
+  const handleDeleteFailedMessage = useCallback(
+    (messageId: string) => {
+      setOptimisticMessages((prev) =>
+        prev.filter(
+          (item) =>
+            !(
+              item.optimisticStatus === 'failed' &&
+              (item.id === messageId || item.clientRequestId === messageId)
+            ),
+        ),
       );
-      if (next.length !== prev.length && !next.some((item) => item.optimisticStatus === 'failed')) {
-        setErrorMessage(null);
+      // Clear error banner outside the updater (StrictMode-safe) and ONLY when
+      // the banner was produced by this exact failed message (never clear unrelated errors).
+      if (
+        errorSourceRef.current?.kind === 'send-failed' &&
+        (errorSourceRef.current.messageId === messageId ||
+          errorSourceRef.current.messageId === `optimistic-${messageId}`)
+      ) {
+        setOwnedErrorMessage(null);
       }
-      return next;
-    });
-  }, []);
+    },
+    [setOwnedErrorMessage],
+  );
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-[var(--paper-elevated)]" data-testid="meeting-view">

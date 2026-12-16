@@ -6779,6 +6779,8 @@ export default function Chat({
     clearLastDispatchFailedDraft?.();
   }, [lastDispatchFailedDraft, clearLastDispatchFailedDraft]);
 
+  // Referentially stable: error-banner ownership cleanup happens atomically inside
+  // TabProvider.deleteFailedMessage so Message.areMessagesEqual never sees stale closures.
   const handleDeleteFailedMessage = useCallback(
     (messageId: string) => {
       deleteFailedMessage?.(messageId);
@@ -6787,11 +6789,8 @@ export default function Chat({
         // Detach auto-clear marker while intentionally preserving the draft in ChatInput.
         restoredFailedDraftRef.current = null;
       }
-      if (agentErrorUserMessageId === messageId) {
-        setAgentError(null);
-      }
     },
-    [agentErrorUserMessageId, deleteFailedMessage, setAgentError],
+    [deleteFailedMessage],
   );
 
   const resendFailedMessage = useCallback(async (userMsg: Message) => {

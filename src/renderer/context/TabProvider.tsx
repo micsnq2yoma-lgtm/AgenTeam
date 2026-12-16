@@ -1224,39 +1224,25 @@ export default function TabProvider({
     },
     [setPendingDesktopMessages],
   );
-  const failSettledPendingSendingMessages = useCallback(() => {
+  const failSettledPendingSendingMessages = useCallback((): string[] => {
     const current = pendingDesktopMessagesRef.current;
-    if (!current.some(row => row.deliveryStatus === 'sending')) return;
-    let changed = false;
+    if (!current.some(row => row.deliveryStatus === 'sending')) return [];
+    const newlyFailedIds: string[] = [];
     const next = current.map(row => {
       if (row.deliveryStatus !== 'sending') return row;
       const reqId = row.metadata?.clientRequestId;
       if (reqId && inFlightDesktopSendIdsRef.current.has(reqId)) return row;
-      changed = true;
+      newlyFailedIds.push(row.id);
       return { ...row, deliveryStatus: 'failed' as const };
     });
-    if (changed) {
+    if (newlyFailedIds.length > 0) {
       setPendingDesktopMessages(next);
       if (!next.some(row => row.deliveryStatus === 'sending')) {
         pendingAttachmentsRef.current = null;
       }
     }
+    return newlyFailedIds;
   }, [setPendingDesktopMessages]);
-  const deleteFailedMessage = useCallback(
-    (messageId: string) => {
-      if (!messageId) return;
-      const current = pendingDesktopMessagesRef.current;
-      if (current.length === 0) return;
-      const next = current.filter(row => {
-        if (row.deliveryStatus !== 'failed') return true;
-        return row.id !== messageId && row.metadata?.clientRequestId !== messageId;
-      });
-      if (next.length !== current.length) {
-        setPendingDesktopMessages(next);
-      }
-    },
-    [setPendingDesktopMessages],
-  );
   const [historyMessages, rawSetHistoryMessages] = useState<Message[]>([]);
   // Publish each event's projection before React batches its rendering. A
   // second SSE event/RAF callback in the same batch must see the first one.
@@ -1618,18 +1604,74 @@ export default function TabProvider({
   const [runtimeDiagnostics, setRuntimeDiagnostics] =
     useState<RuntimeDiagnostics | null>(null);
   const [agentError, setAgentErrorState] = useState<string | null>(null);
-  const [agentErrorUserMessageId, setAgentErrorUserMessageId] = useState<
+  const [agentErrorUserMessageId, rawSetAgentErrorUserMessageId] = useState<
     string | null
   >(null);
+  const agentErrorUserMessageIdRef = useRef<string | null>(null);
+  const setAgentErrorUserMessageId = useCallback((id: string | null) => {
+    agentErrorUserMessageIdRef.current = id;
+    rawSetAgentErrorUserMessageId(id);
+  }, []);
   const [lastDispatchFailedDraft, setLastDispatchFailedDraft] =
     useState<DispatchFailedDraftSnapshot | null>(null);
   const clearLastDispatchFailedDraft = useCallback(() => {
     setLastDispatchFailedDraft(null);
   }, []);
-  const setAgentError = useCallback((value: SetStateAction<string | null>) => {
-    setAgentErrorUserMessageId(null);
-    setAgentErrorState(value);
-  }, []);
+  const setAgentError = useCallback(
+    (value: SetStateAction<string | null>) => {
+      setAgentErrorUserMessageId(null);
+      setAgentErrorState(value);
+    },
+    [setAgentErrorUserMessageId],
+  );
+  const setOwnedAgentError = useCallback(
+    (value: SetStateAction<string | null>, ownerUserMessageId: string | null) => {
+      setAgentErrorUserMessageId(ownerUserMessageId);
+      setAgentErrorState(value);
+    },
+    [setAgentErrorUserMessageId],
+  );
+  const deleteFailedMessage = useCallback(
+    (messageId: string) => {
+      if (!messageId) return;
+      const current = pendingDesktopMessagesRef.current;
+      if (current.length === 0) return;
+      // P2-1: When a failed pending preview is merged onto a canonical history row
+      // (chatTimelineRows.projectOptimisticUserMessages), the rendered row carries
+      // the canonical history id; resolve its clientRequestId so we still match.
+      const canonicalRow = historyMessagesRef.current.find(
+        row => row.role === 'user' && row.id === messageId,
+      );
+      const resolvedClientRequestId = canonicalRow?.metadata?.clientRequestId;
+      const matchesTarget = (row: Message) =>
+        row.deliveryStatus === 'failed' &&
+        (row.id === messageId ||
+          row.metadata?.clientRequestId === messageId ||
+          (resolvedClientRequestId !== undefined &&
+            row.metadata?.clientRequestId === resolvedClientRequestId));
+      const deletedRows = current.filter(matchesTarget);
+      if (deletedRows.length === 0) return;
+      setPendingDesktopMessages(current.filter(row => !matchesTarget(row)));
+
+      // P1-1 + P1-2: Atomically clear agentError ONLY when the error banner is
+      // owned by the deleted failed bubble (preserving banners of other failures).
+      const ownerId = agentErrorUserMessageIdRef.current;
+      if (ownerId) {
+        const deletedIds = new Set<string>([messageId]);
+        if (resolvedClientRequestId) deletedIds.add(resolvedClientRequestId);
+        for (const row of deletedRows) {
+          deletedIds.add(row.id);
+          if (row.metadata?.clientRequestId) {
+            deletedIds.add(row.metadata.clientRequestId);
+          }
+        }
+        if (deletedIds.has(ownerId)) {
+          setAgentError(null);
+        }
+      }
+    },
+    [setPendingDesktopMessages, setAgentError],
+  );
   const [systemStatus, setSystemStatus] = useState<string | null>(null); // e.g., 'compacting'
   const [systemNotice, setSystemNotice] = useState<SystemNotice | null>(null);
   // PRD 0.2.32 — 归一化 context 用量快照（tab-scoped）。Set on chat:context-usage,
@@ -4684,11 +4726,11 @@ export default function TabProvider({
           flushSync(() => {
             // isStreamingRef.current set inside moveStreamingToHistory's updater
             moveStreamingToHistory('failed');
+            const newlyFailedIds = !isSessionActiveRef.current
+              ? failSettledPendingSendingMessages()
+              : [];
             if (errorMessage) {
-              setAgentError(errorMessage);
-            }
-            if (!isSessionActiveRef.current) {
-              failSettledPendingSendingMessages();
+              setOwnedAgentError(errorMessage, newlyFailedIds.at(-1) ?? null);
             }
             settleTurnActivity();
             setSystemStatus(null); // Clear system status on error
@@ -6096,6 +6138,8 @@ export default function TabProvider({
       recoverStreamingUi,
       setStreamingMessage,
       setAgentError,
+      setAgentErrorUserMessageId,
+      setOwnedAgentError,
       toast,
       postJson,
       loadBornSessionMetadata,
@@ -7114,7 +7158,10 @@ export default function TabProvider({
                 prev.filter((q) => q.queueId !== localQueueId),
               );
             }
-            setAgentError(response.error ?? appText('tabProvider.sendFailed'));
+            setOwnedAgentError(
+              response.error ?? appText('tabProvider.sendFailed'),
+              pendingMessage.id,
+            );
             pendingAttachmentsRef.current = null;
             if (!isSessionActiveRef.current && !isStreamingRef.current) {
               setIsLoading(false);
@@ -7136,7 +7183,10 @@ export default function TabProvider({
             error instanceof Error
               ? error.message
               : appText('tabProvider.networkError');
-          setAgentError(`${appText('tabProvider.sendUnconfirmed')} ${msg === 'Failed to fetch' ? appText('tabProvider.networkDisconnected') : msg}`);
+          setOwnedAgentError(
+            `${appText('tabProvider.sendUnconfirmed')} ${msg === 'Failed to fetch' ? appText('tabProvider.networkDisconnected') : msg}`,
+            pendingMessage.id,
+          );
           pendingAttachmentsRef.current = null;
           if (!isSessionActiveRef.current && !isStreamingRef.current) {
             setIsLoading(false);

@@ -391,17 +391,39 @@ describe('legacy retry projection and rejection', () => {
 });
 
 function FailedRetractionProbe() {
-  const { messages, lastDispatchFailedDraft, clearLastDispatchFailedDraft, deleteFailedMessage } = useTabState();
+  const {
+    messages,
+    agentError,
+    agentErrorUserMessageId,
+    lastDispatchFailedDraft,
+    clearLastDispatchFailedDraft,
+    sendMessage,
+    deleteFailedMessage,
+  } = useTabState();
   return (
     <div>
       <div data-testid="msg-summary">
         {messages.map(m => `${m.id}:${m.role}:${m.deliveryStatus ?? 'ok'}:${typeof m.content === 'string' ? m.content : ''}`).join('|')}
       </div>
+      <div data-testid="agent-error">{agentError ?? 'none'}</div>
+      <div data-testid="agent-error-owner">{agentErrorUserMessageId ?? 'none'}</div>
       <div data-testid="failed-draft">
         {lastDispatchFailedDraft ? `${lastDispatchFailedDraft.id}:${lastDispatchFailedDraft.text}` : 'none'}
       </div>
       <button type="button" onClick={() => clearLastDispatchFailedDraft?.()}>
         clear-draft
+      </button>
+      <button
+        type="button"
+        onClick={() => void sendMessage('第一次本地失败', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'req-fail-1')}
+      >
+        send-fail-1
+      </button>
+      <button
+        type="button"
+        onClick={() => void sendMessage('第二次网络失败', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'req-fail-2')}
+      >
+        send-fail-2
       </button>
       {messages.map(m => (
         <button key={m.id} type="button" onClick={() => deleteFailedMessage?.(m.id)}>
@@ -506,5 +528,69 @@ describe('dispatch_failed retraction preserves failed user row and draft snapsho
 
     expect(screen.getByTestId('msg-summary').textContent).toBe('');
     expect(screen.getByTestId('failed-draft').textContent).toBe('none');
+  });
+
+  it('binds agentErrorUserMessageId on local HTTP rejection and network failure, and atomically clears only the owned banner when multiple failed bubbles coexist', async () => {
+    let sendCount = 0;
+    tauriHarness.proxyFetch.mockImplementation(async (path: string) => {
+      if (path === '/chat/send') {
+        sendCount += 1;
+        if (sendCount === 1) {
+          return new Response(JSON.stringify({ success: false, error: '队列已满' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        throw new Error('Failed to fetch');
+      }
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    render(
+      <TabProvider
+        tabId="tab-local-fail-multi"
+        agentDir="/tmp/atmer"
+        sessionId="pending-local-fail-multi"
+        sessionTitle="New Chat"
+        claimSessionOpeningTransition={() => () => undefined}
+      >
+        <FailedRetractionProbe />
+      </TabProvider>,
+    );
+    await waitFor(() => expect(sseHarness.state.eventHandler).not.toBeNull());
+
+    // 1. First local HTTP send rejected by backend -> binds owner to pending-send-req-fail-1.
+    fireEvent.click(screen.getByRole('button', { name: 'send-fail-1' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-error').textContent).toBe('队列已满');
+    });
+    expect(screen.getByTestId('agent-error-owner').textContent).toBe('pending-send-req-fail-1');
+    expect(screen.getByTestId('msg-summary').textContent).toContain(
+      'pending-send-req-fail-1:user:failed:第一次本地失败',
+    );
+
+    // 2. Second local HTTP send throws network error -> coexists with #1 and owns the active banner.
+    fireEvent.click(screen.getByRole('button', { name: 'send-fail-2' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-error-owner').textContent).toBe('pending-send-req-fail-2');
+    });
+    expect(screen.getByTestId('agent-error').textContent).not.toBe('none');
+    expect(screen.getByTestId('msg-summary').textContent).toContain('pending-send-req-fail-1:user:failed:第一次本地失败');
+    expect(screen.getByTestId('msg-summary').textContent).toContain('pending-send-req-fail-2:user:failed:第二次网络失败');
+
+    // 3. Deleting #1 must NOT clear #2's active error banner or owner.
+    fireEvent.click(screen.getByRole('button', { name: 'delete-pending-send-req-fail-1' }));
+    expect(screen.getByTestId('msg-summary').textContent).toBe('pending-send-req-fail-2:user:failed:第二次网络失败');
+    expect(screen.getByTestId('agent-error-owner').textContent).toBe('pending-send-req-fail-2');
+    expect(screen.getByTestId('agent-error').textContent).not.toBe('none');
+
+    // 4. Deleting #2 atomically clears the banner owned by #2.
+    fireEvent.click(screen.getByRole('button', { name: 'delete-pending-send-req-fail-2' }));
+    expect(screen.getByTestId('msg-summary').textContent).toBe('');
+    expect(screen.getByTestId('agent-error').textContent).toBe('none');
+    expect(screen.getByTestId('agent-error-owner').textContent).toBe('none');
   });
 });

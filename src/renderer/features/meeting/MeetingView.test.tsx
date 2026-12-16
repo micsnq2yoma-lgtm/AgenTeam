@@ -1342,4 +1342,39 @@ describe('MeetingView', () => {
     expect(screen.getAllByTestId('meeting-user-message')[0]).toHaveTextContent('之前已发送成功的消息');
     expect(input.value).toBe('@公公（会议助理） 请各团队汇报当前交付状态');
   });
+
+  it('does not clear an unrelated non-send-failure error banner when deleting a failed meeting bubble', async () => {
+    const onSendRequest = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, error: '网络超时', dispatches: [], assistantTriggered: false });
+
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES.filter((e) => e.teamAgentId === 'team-1')}
+        teams={[
+          { agentId: 'team-1', name: '核心研发' },
+          { agentId: 'team-empty', name: '空团队' },
+        ]}
+        onSendRequest={onSendRequest}
+      />,
+    );
+
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '失败消息' } });
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('meeting-user-send-failed')).toHaveTextContent('发送失败');
+    });
+
+    // Trigger an unrelated non-send-failure banner (empty team plaque).
+    fireEvent.click(screen.getByTestId('court-plaque-team-empty'));
+    expect(screen.getByTestId('meeting-error-banner')).toHaveTextContent('该团队暂无可 @ 的成员');
+
+    // Deleting the failed bubble must keep the unrelated banner intact.
+    fireEvent.click(screen.getByTestId('meeting-delete-failed-message'));
+    expect(screen.queryByTestId('meeting-user-send-failed')).toBeNull();
+    expect(screen.getByTestId('meeting-error-banner')).toHaveTextContent('该团队暂无可 @ 的成员');
+  });
 });
