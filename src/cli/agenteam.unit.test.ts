@@ -1185,6 +1185,9 @@ describe('agenteam CLI Task Detector contracts', () => {
       expect(buildRequestBody('task', 'update', ['task-1'], {
         clearTrigger: true,
       })).toEqual({ id: 'task-1', clearTrigger: true });
+      const continuity = { op: 'satisfy', id: 'live', proof: 'run/1' };
+      expect(buildRequestBody('task', 'update', ['task-1'], { continuity: JSON.stringify(continuity) }))
+        .toEqual({ id: 'task-1', continuity });
       expect(buildRequestBody('task', 'check-now', ['task-1'], {})).toEqual({ id: 'task-1' });
       expect(buildRequestBody('task', 'run-now', ['task-1'], {})).toEqual({
         id: 'task-1',
@@ -2485,6 +2488,11 @@ describe('ISS-003 PR-4: unified agenteam plugin CLI, im-driver split & legacy co
     ]) {
       expect(validateCliCommand(cmd)).toBeUndefined();
     }
+  });
+
+  it.each(['show', 'check', 'install'])('routes Freefall capability %s by id only', action => {
+    expect(validateCliCommand(['capability', action, 'freefall'])).toBeUndefined();
+    expect(buildRequestBody('capability', action, ['freefall'], { json: true })).toEqual({ id: 'freefall' });
   });
 
   it('builds structured request payloads for plugin list/show/enable/disable/add/remove/doctor', () => {

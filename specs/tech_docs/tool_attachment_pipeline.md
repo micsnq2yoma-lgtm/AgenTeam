@@ -6,9 +6,6 @@
 
 `ToolAttachment` wire 与 Renderer 都是 Runtime-neutral；当前生产者包括 builtin Claude Agent SDK 和 Codex。没有产物映射的 Runtime 不伪造附件。
 
-
-Host 的 `DshAttachmentRegistry` 在发布时把对象设为只读，并在签发 lease 前校验字节身份、兼容旧版仍可写的对象；`readOnlyPath` 必须与磁盘权限一致，否则 Runtime 会拒绝模型侧图片消费。工具发布附件和模型随后读取附件分别使用各自有效的 request scope，不能沿用已经结束的工具 scope。
-
 ## Owner 与数据流
 
 ```text
@@ -182,4 +179,4 @@ Settings TTS 试听由设置弹窗自身持有，`useTtsPreview` 只是其局部
 
 发送 CLI 的附件是输入文件，不是工具生成的 `ToolAttachment`。跨会话入口先读取并校验全批次，再由 Rust workspace IO 导入目标工作区 `agenteam_files/channel-handoff/<eventId>/`。Inbox 只携带宿主生成的路径、名字、MIME、image、caption；拒绝投递时由 workspace IO 清理，ACK 不明时保留，成功后沿普通工作区文件生命周期保留。
 
-目标校验引用属于本事件目录；图片通过 SessionEngine 的既有 ImagePayload 输入，builtin/DSH/外部 adapter 都使用原 per-Session 附件持久化；文件用原 @工作区引用进入 payload/transcript，模型可读取或交给同一 CLI 发送。来源临时文件删除不影响目标副本；没有跨 Session ToolAttachment ref 或提示词内 base64。
+目标校验引用属于本事件目录；图片通过 SessionEngine 的既有 ImagePayload 输入，builtin/外部 adapter 都使用原 per-Session 附件持久化；文件用原 @工作区引用进入 payload/transcript，模型可读取或交给同一 CLI 发送。来源临时文件删除不影响目标副本；没有跨 Session ToolAttachment ref 或提示词内 base64。

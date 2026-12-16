@@ -3750,7 +3750,7 @@ Commands:
   append-session <taskId> <sid>   Link an SDK session id to a task
   run <taskId>                    Enable the Task scheduler from todo
   start <taskId>                  Resume a stopped schedule and return its next tick
-  stop <taskId>                   Pause schedule and stop an active execution
+  stop <taskId>                   Pause ordinary tasks. Permanently revoke thread-bound or dormantOnComplete tasks.
   runs <taskId> [--limit N]       Show recent AI execution records
   exit [--reason <text>]          End the current eligible scheduled Task from inside its run
   readme                          Full scheduled/conditional automation guide
@@ -3850,6 +3850,12 @@ Options for 'update' <taskId>:
     --clearProviderOverride   Reset providerId + model to follow Agent
     --clearRuntimeOverride    Reset runtime + runtimeConfig to follow Agent
     --clearMcpOverride        Reset MCP override to follow Agent
+    --continuity <json>       task update only. Inspect with task get --json.
+      {"op":"bind","platform":"github","containerId":"org/repo","threadId":"pr#12","role":"owner"}
+      {"op":"add","id":"live","label":"Production","kind":"deployment","required":true}
+      {"op":"satisfy","id":"live","proof":"run/123"}  (waive requires a reason in proof)
+      {"op":"dormantOnComplete","enabled":true}
+      {"op":"revoke"}        Permanently stop and revoke all bindings.
     --clear-trigger           Restore the effective always Detector
   Update is rejected when the task is Running/Verifying.
   Notification semantics: --notification* flags MERGE with the existing
@@ -3949,8 +3955,8 @@ Related:
     effect:
       'Updates the existing Task under its authoritative lock; omitted fields stay unchanged.',
     options:
-      '  <taskId>             Required Task id\n  Use create-direct schedule/runtime flags; --clear-trigger restores always\n  --clearProviderOverride / --clearRuntimeOverride / --clearMcpOverride',
-    mutation: 'Rejected while Running/Verifying; does not start AI.',
+      '  <taskId>             Required Task id\n  Use create-direct schedule/runtime flags; --clear-trigger restores always\n  --continuity <json>     Supply one op separately. bind | revoke (permanent stop) | add | satisfy | waive | dormantOnComplete. Inspect with task get --json.\n  --clearProviderOverride / --clearRuntimeOverride / --clearMcpOverride',
+    mutation: 'Schedule edits are rejected while Running/Verifying. A separate --continuity action can record evidence or permanently revoke subscriptions.',
     output: 'Authoritative updated Task and docs.',
     example: 'agenteam task update <taskId> --intervalMinutes 30 --json',
     recovery:
@@ -4015,7 +4021,7 @@ Related:
     output: 'Current stopped state and nextExecutionAt=null.',
     example: 'agenteam task stop <taskId> --json',
     recovery:
-      'Use task start to resume or reset-checkpoint only when the managed cursor must be cleared.',
+      'Thread-bound or dormantOnComplete tasks are permanently revoked. Other tasks can resume with task start.',
   }),
 
   'task/runs': taskLeafHelp({
@@ -10592,6 +10598,16 @@ export async function handleCapabilityInstall(payload: { id?: string }): Promise
   if (!catalogDir) return { success: false, error: 'Capability catalog is not bundled with this build' };
 
   const state = service.readCapabilityInstallState();
+  // Never enable a same-id server that bypasses the approved Git pin.
+  if (entry.id === 'freefall' && state.mcpServers.has(entry.id)) {
+    const expected = entry.install.find(step => step.kind === 'mcp');
+    const matches = (loadConfig().mcpServers ?? []).filter(server => server.id === entry.id);
+    const [server] = matches;
+    if (!expected || matches.length !== 1 || server.type !== 'stdio' || server.command !== expected.command
+      || JSON.stringify(server.args) !== JSON.stringify(expected.args)) {
+      return { success: false, error: 'Freefall MCP source conflict. Review the existing server before installing.' };
+    }
+  }
   const steps: Array<{ kind: string; name: string; result: 'installed' | 'already-installed' }> = [];
   for (const step of entry.install) {
     if (step.kind === 'skill') {

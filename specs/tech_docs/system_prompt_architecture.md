@@ -76,7 +76,7 @@ Workspace 指令可能由 Runtime 原生加载，Codex 的 AgenTeam append 则�
 
 受管「浏览器」的登录态保存不属于 Prompt 契约。应用级 Browser Host 会在成功工具调用和 Context teardown 边界自动 checkpoint Cookie；模型无需、也不应被提示主动调用存储工具来维持产品正确性。该 headed Context 不使用 Playwright `storageState()`，避免身份维护创建用户可见的临时页面；localStorage 与 IndexedDB 不跨 Product Session 恢复。标准 `playwright` 仍遵循上游 MCP 的 argv/storage-state 语义，MyAgents 不用隐藏 Prompt 改写它。
 
-固定 Channel prompt 的准入由 Rust Session owner 的 `/api/im/channel-context` 返回的精确绑定投影为 `channelBound`；Agent 能力列表不参与该判断，builtin 与 external/DSH 共用入口。`scenario` 描述入口能力，不断言消息来自桌面；已绑定渠道不注入 Widget 指南。打开或从桌面输入不改变既有发送模式，实际来源与模式仍由 admission 的逐轮上下文描述。产品身份按需使用 `agenteam agent current --json`，构建诊断使用 `agenteam version --json`，不逐轮注入内部 Runtime ID 或构建指纹。
+固定 Channel prompt 的准入由 Rust Session owner 的 `/api/im/channel-context` 返回的精确绑定投影为 `channelBound`；Agent 能力列表不参与该判断，builtin 与 external 共用入口。`scenario` 描述入口能力，不断言消息来自桌面；已绑定渠道不注入 Widget 指南。打开或从桌面输入不改变既有发送模式，实际来源与模式仍由 admission 的逐轮上下文描述。产品身份按需使用 `agenteam agent current --json`，构建诊断使用 `agenteam version --json`，不逐轮注入内部 Runtime ID 或构建指纹。
 
 ### 场景模型
 
@@ -318,7 +318,7 @@ badge、visible tail、标题、预览、搜索和测试 Checklist。
 
 `channelPrompt.ts` 保存固定 S1 渠道身份原则、S2 统一发送能力、渠道澄清方式和 S3 Managed Codex 提问规则；`system-prompt.ts` 按场景/实际能力选入，禁止在稳定 system 段插入本轮 mode、sender、chat 或时间。原 `agenteam-cli-im-media` 被统一发送能力取代；两种模式均有工具，区别由每轮 reminder 明示。Managed Codex 没有可用原生卡片时按本轮发送方式提出问题，不能无条件假定文本会回推。
 
-每次实际 admission 经 `session-core/channel-context.ts` 捕获有效配置和调用入口，再用 shared renderer 合成；builtin 与 external/DSH 共用同一 schema/模板。DSH 沿既有 root/product-session 注入固定段，逐轮事实仍属于 User reminder。完整协议与快照见 [System Reminder](system_reminder_protocol.md#channel-context)。
+每次实际 admission 经 `session-core/channel-context.ts` 捕获有效配置和调用入口，再用 shared renderer 合成；builtin 与 external 共用同一 schema/模板。完整协议与快照见 [System Reminder](system_reminder_protocol.md#channel-context)。
 
 渠道提示词只属于 Rust 确认当前实际绑定的 Session：固定 system 段与逐轮 `CHANNEL_CONTEXT` 都按精确绑定准入，不能用 Agent 的渠道能力列表或入口 scenario 代替绑定。桌面打开已绑定 Session 保留渠道语义；未绑定桌面即使所属 Agent 有渠道也不注入。mode 切换不修改固定 system 前缀，实际执行轮快照与下一轮生效策略不变。
 

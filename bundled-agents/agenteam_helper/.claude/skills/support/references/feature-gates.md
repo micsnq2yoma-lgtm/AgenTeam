@@ -13,13 +13,13 @@
 ## Agent 运行环境
 
 - 当前发行版直接开放 Agent Runtime 选择；不要求旧 `multiAgentRuntime` 实验开关。
-- 通用设置 → Agent 功能设置选择默认 Claude Agent SDK / DeepSeek Harness；Agent 明确选择与已有 Session identity 优先。
-- 选项不可用时区分 Provider 约束、DSH 资源、系统 CLI 安装/登录、Managed Codex readiness；不能只改旧字段。
+- 内置运行环境为 Claude Agent SDK。排查时先核对 Agent 明确选择与已有 Session identity。
+- 选项不可用时区分 Provider 约束、系统 CLI 安装/登录、Managed Codex readiness；不能只改旧字段。
 
 ```bash
 agenteam runtime list --json
 agenteam agent show <agent-id> --json
-rg -n "runtimeSource|defaultIntegratedRuntime|integrated-dsh|managed-provider|codex-sub" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -120
+rg -n "runtimeSource|managed-provider|codex-sub" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -120
 ```
 
 ## CLI 工具注册表

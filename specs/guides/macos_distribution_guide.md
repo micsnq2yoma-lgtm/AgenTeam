@@ -125,7 +125,7 @@ source ~/.zshrc
 ```
 
 环境变量配置正确后，构建脚本与 Tauri 依次完成：
-1. ✅ 构建脚本按目标准备资源，为 DSH 内嵌的 Mach-O 可执行文件、`.node` 与动态库签名
+1. ✅ 构建脚本按目标准备资源，为内嵌的 Mach-O 可执行文件、`.node` 与动态库签名
 2. ✅ Tauri 使用 Developer ID 签名应用并提交到 Apple 公证，默认关闭 S3 加速上传
 3. ✅ 等待公证完成（通常 2-5 分钟）
 4. ✅ Staple 公证票据到应用，生成 DMG 与更新包，并验证签名、票据和 Gatekeeper
@@ -194,7 +194,7 @@ Tauri CLI 2.11.4 在签名前对 `.app` 执行 `xattr -crs`，简略错误会隐
 /usr/bin/xattr -crs src-tauri/target/debug/bundle/macos/AgenTeam.app
 ```
 
-2026-09-06 的 DSH 集成故障由 3 个平台 evidence JSON 的 `0400` 权限引起：导入时保留只读权限，复制进 App 后 `xattr` 返回 `Permission denied`。`ingest:dsh-runtime` 已在临时副本中统一资源权限，保持文件内容和原始交付物不变，并在原子替换前重新校验完整交付包。已有 staging 需用锁定交付物重新运行导入，再运行 `./build_dev.sh`；不要对源交付包递归 chmod，也不要用 `sudo`、跳过签名或忽略 `xattr` 失败来绕过问题。具体权限和校验边界见 [DSH 集成指南](../tech_docs/myagents_dsh_integrated_runtime.md#7-generated-protocol-and-artifact-consumption)。
+导入只读资源时，先在临时副本中校正权限再校验内容，避免签名前清理扩展属性时出现 `Permission denied`。不要跳过签名或忽略 `xattr` 失败。
 
 ### Q: 公证失败怎么办？
 

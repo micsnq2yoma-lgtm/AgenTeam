@@ -102,7 +102,7 @@ Claude Agent SDK 执行路径：
 5. 403 表示 entitlement / region / model 问题，429 表示 rate/quota，不能触发 auth refresh；
 6. completion 只上报 status 与 generation，不记录 bearer。
 
-DSH 用 OpenAI Responses profile 发起模型请求，每次经现有 Host credential port 向同一 Rust owner 取当前 bearer，不在 DSH profile、配置或环境变量中持久化 bearer。DSH 的通用 pi-ai adapter 没有 Bridge 的 upstream 401 回调，因此首次 401 的同轮强制刷新/重放仅属于 SDK Bridge 路径；DSH 目前让该轮按真实失败结算。不能把 403 或 429 推断为过期 credential，也不能声称两条路径有同轮恢复能力。
+首次 401 的同轮强制刷新与重放由 SDK Bridge 处理。不能把 403 或 429 推断为凭据过期。
 
 One-shot verification 必须在完整 SDK / translator terminal success 后才提交 verified state。收到 2xx headers 不等于 turn 成功；旧 generation 的 late failure 不能污染新登录 lineage。
 

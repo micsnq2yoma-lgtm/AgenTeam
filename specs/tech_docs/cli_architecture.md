@@ -97,7 +97,7 @@ CLI 脚本只有一条执行 authority：`cli.rs` 使用当前安装包的 bundl
 - **AI 调用场景**：SDK 路径由 `buildClaudeSessionEnv()` 提供端口。
 - **终端调用场景**：只有没有 Session 身份且环境没有有效 `AGENTEAM_PORT` 时，`cli.rs` 才从 `~/.myagents/sidecar.port` 读取并校验 Global 端口。已有 Session 身份（包括格式无效的值）不能回退 Global。
 
-App 启动时生成进程生命周期内的内部 CLI capability，并自动注入 Global/Session Sidecar、集成终端和受管 Agent Runtime。内部 Agent 从 Bash 调用完整的内置 `agenteam` CLI，不需要用户配置 token；CLI 独立进程仍凭自动注入的 `AGENTEAM_INTERNAL_CLI_TOKEN` 向 Sidecar 证明内部身份。DSH generation 由 Host 显式注入当前 `AGENTEAM_PORT`、Product `AGENTEAM_SESSION_ID` 和该内部 capability，不继承陈旧 routing 值。普通终端不会获得内部 capability：它通过薄启动器发现 Global Host 后，必须携带设置页生成的 `AGENTEAM_API_TOKEN`，并且只能进入静态公开清单。端口、Session ID、`--port` 和 payload 自报来源都不是内部身份。
+App 启动时生成进程生命周期内的内部 CLI capability，并自动注入 Global/Session Sidecar、集成终端和受管 Agent Runtime。内部 Agent 从 Bash 调用完整的内置 `agenteam` CLI，不需要用户配置 token；CLI 独立进程仍凭自动注入的 `AGENTEAM_INTERNAL_CLI_TOKEN` 向 Sidecar 证明内部身份。普通终端不会获得内部 capability：它通过薄启动器发现 Global Host 后，必须携带设置页生成的 `AGENTEAM_API_TOKEN`，并且只能进入静态公开清单。端口、Session ID、`--port` 和 payload 自报来源都不是内部身份。
 
 外部访问默认关闭。Rust App owner 在 `config.json.externalCliAccess` 中锁内管理开关、单个可恢复 token 与创建时间；普通 Renderer `AppConfig` 投影和通用 `config get/set` 不暴露或修改这份私有 envelope。设置 → 外部调用是唯一明文显示、复制、重置和启停入口。关闭或重置只影响后续准入，已经准入的业务继续按各自 owner 完成。
 
@@ -351,7 +351,7 @@ canonical HOME launcher 总是传私有 marker，Rust 在调用 Node 前剥掉�
 }
 ```
 
-Rust CLI 入口启动内置 Node 时继续继承标准输入输出。Windows 专用进程创建路径通过 `STARTF_USESHOWWINDOW + SW_HIDE` 让新分配的 console 在创建时即隐藏；已有终端 console 不受影响。不能改用后台进程通用的 `CREATE_NO_WINDOW`：DSH 受限令牌下该标志可能导致子进程以 `STATUS_DLL_INIT_FAILED` 退出。
+Rust CLI 入口启动内置 Node 时继续继承标准输入输出。Windows 专用进程创建路径通过 `STARTF_USESHOWWINDOW + SW_HIDE` 让新分配的 console 在创建时即隐藏；已有终端 console 不受影响。不能改用后台进程通用的 `CREATE_NO_WINDOW`：受限令牌下该标志可能导致子进程以 `STATUS_DLL_INIT_FAILED` 退出。
 
 ### Rust 端口回退
 
@@ -637,13 +637,13 @@ Skill 安装目录（`~/.agenteam/skills/<name>/` 或 `<工作区>/.claude/skill
 
 Cuse 是可关闭的版本化 Skill，携带独立 CLI，由构建从 Cuse 发布源下载，运行时不联网更新。它复用上述内容归属/启停分离与完整目录投影，详见 [Cuse bundle](cuse_bundle.md)。
 
-Round 6 diagnostics: `config list [prefix]` enumerates the existing config reader's normalized keys with types/descriptions and no values; credential maps remain opaque. `status` reads actual MCP states from SessionEngine's current effective snapshot, independently of global configuration and workspace selection. Missing/stale observations remain unknown. `runtime describe dsh` directs model discovery to the Provider catalog. `skill list --verbose` expands normal admission details; abnormal admissions remain visible by default. Session recovery commands require `session list --agent <agentId> --json`.
+Round 6 diagnostics: `config list [prefix]` enumerates the existing config reader's normalized keys with types/descriptions and no values; credential maps remain opaque. `status` reads actual MCP states from SessionEngine's current effective snapshot, independently of global configuration and workspace selection. Missing/stale observations remain unknown. `skill list --verbose` expands normal admission details; abnormal admissions remain visible by default. Session recovery commands require `session list --agent <agentId> --json`.
 
 `model add` 的参数准入与 group/leaf help 由 `src/shared/modelAddOptions.ts` 的同一声明生成；请求字段仍由 CLI 的显式映射构造，Provider 定义校验与写入由 Admin `handleModelAdd` 负责。协议、认证类型、上游格式、正整数限制及 primary model 成员关系在 dry-run 与写盘前使用同一校验。没有实现效果的 `--type` / `--api-key` 不属于 add 契约，凭据走已有 `model set-key`。`config unset --dry-run` 必须通过 CLI preview 准入，且不删除实际配置。
 
 `config list` 现在标明 `settable`。通用 `config set` 只接收显式登记的简单偏好键和值，`--dry-run` 也做同样校验；有独立 owner 或副作用的配置仍走专用命令或设置页。`config unset <key>` 可删除已有误写键，但拒绝敏感和受专用 owner 管理的字段。`agent show.effectiveDefaults` 保留兼容字段名，其 `scope` 明确为未来 Session 的 Agent 默认值；`runtime describe.defaultPermissionMode` 是 Runtime 目录兜底值；`config get defaultPermissionMode` 是 App 新 Session 默认值。当前 Session 的真实权限以其固化配置和当前 generation 的 runtime 诊断为准。
 
-`version` separates Rust-launcher App identity from Sidecar identity. Bundles embed version/commit/dirty/capture time during esbuild; source-mode processes capture metadata once at startup, never at diagnostic request time. A launcher that did not send App metadata is reported as unknown. `diagnose runtime dsh` goes through SessionEngine and the existing runtime adapter: it verifies installed handoff bytes, uses the lifecycle owner's process and handshake identity, and projects effective model/permissions/extensions plus names of allowed environment and general-proxy keys and proxy endpoints stripped of credentials, paths and query values. It never exposes environment values, credentials or permission rule targets, and never creates a diagnostic Session.
+`version` separates Rust-launcher App identity from Sidecar identity. Bundles embed version/commit/dirty/capture time during esbuild; source-mode processes capture metadata once at startup, never at diagnostic request time. A launcher that did not send App metadata is reported as unknown.
 
 
 ### CLI admission and audit reads

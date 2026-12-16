@@ -5976,6 +5976,13 @@ export function buildRequestBody(
       }
       if (flags.triggerFile !== undefined) body.trigger = resolveTaskTriggerFile(flags.triggerFile);
       if (flags.clearTrigger) body.clearTrigger = true;
+      if (flags.continuity !== undefined) {
+        const action: unknown = JSON.parse(String(flags.continuity));
+        if (!action || typeof action !== 'object' || !('op' in action)) {
+          throw new Error('--continuity requires a JSON object with op');
+        }
+        body.continuity = action;
+      }
       if (flags.intervalMinutes !== undefined) body.intervalMinutes = parseIntervalMinutesFlag(flags.intervalMinutes);
       if (flags.cronExpression !== undefined) body.cronExpression = flags.cronExpression;
       if (flags.cronTimezone !== undefined) body.cronTimezone = flags.cronTimezone;
@@ -5997,6 +6004,9 @@ export function buildRequestBody(
       // Rust merges this field-level patch under the authoritative Task lock.
       if (notification !== undefined) body.notificationPatch = notification;
       if (promptFromTaskMd !== undefined) body.prompt = promptFromTaskMd;
+      if (body.continuity && Object.keys(body).length !== 2) {
+        throw new Error('Use --continuity separately from other Task updates');
+      }
       return body;
     }
     if (action === 'run' || action === 'run-now' || action === 'rerun') {

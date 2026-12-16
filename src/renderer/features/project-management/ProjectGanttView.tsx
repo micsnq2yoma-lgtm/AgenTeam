@@ -642,7 +642,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
               marginLeft: `${barLeftPx}px`,
               width: `${barWidthPx}px`,
             }}
-            title={`${item.title} (${item.startDate} ~ ${item.dueDate})`}
+            title={`${item.title}${item.blockerNote ? ' · ' + item.blockerNote : ''} (${item.startDate} ~ ${item.dueDate})`}
           >
             {item.progressPercent > 0 && item.progressPercent < 100 && (
               <span

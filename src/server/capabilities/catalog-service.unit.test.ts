@@ -44,21 +44,27 @@ function installSkill(name: string): void {
 }
 
 describe('capability prompt section', () => {
-  it('lists AutoClip while it is not installed', () => {
+  it('lists Freefall alongside AutoClip before installation', () => {
     const section = getCapabilityCatalogPromptSection(paths, noMcp);
     expect(section).toContain('<agenteam-capability-catalog>');
     expect(section).toMatch(/^- autoclip: /m);
+    expect(section).toMatch(/^- freefall: /m);
   });
 
   it('hides an entry once all its steps are installed, but not when only the Skill is', () => {
     installSkill('autoclip');
     expect(getCapabilityCatalogPromptSection(paths, noMcp)).toMatch(/^- autoclip: /m);
-    expect(getCapabilityCatalogPromptSection(paths, () => ['autoclip'])).toBe('');
+    expect(getCapabilityCatalogPromptSection(paths, () => ['autoclip'])).not.toMatch(/^- autoclip: /m);
+    installSkill('freefall');
+    expect(getCapabilityCatalogPromptSection(paths, () => ['autoclip'])).toMatch(/^- freefall: /m);
+    expect(getCapabilityCatalogPromptSection(paths, () => ['autoclip', 'freefall'])).toBe('');
   });
 
   it('hides a dismissed entry and shows it again after undismiss', async () => {
     expect(await setCapabilityDismissed('autoclip', true, paths.dismissedFile)).toEqual(['autoclip']);
-    expect(getCapabilityCatalogPromptSection(paths, noMcp)).toBe('');
+    const remaining = getCapabilityCatalogPromptSection(paths, noMcp);
+    expect(remaining).not.toMatch(/^- autoclip: /m);
+    expect(remaining).toMatch(/^- freefall: /m);
     expect(await setCapabilityDismissed('autoclip', false, paths.dismissedFile)).toEqual([]);
     expect(getCapabilityCatalogPromptSection(paths, noMcp)).toMatch(/autoclip/);
     expect(JSON.parse(readFileSync(paths.dismissedFile!, 'utf-8'))).toEqual({ version: 1, dismissed: [] });
