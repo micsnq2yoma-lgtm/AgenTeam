@@ -5109,12 +5109,22 @@ async fn task_create_direct_handler(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TaskUpdateApiRequest {
+    continuity: Option<task::ContinuityAction>,
     #[serde(flatten)]
     input: task::TaskUpdateInput,
     notification_context: Option<task_notifications::SourceContext>,
 }
 async fn task_update_handler(headers: HeaderMap, Json(request): Json<TaskUpdateApiRequest>) -> Json<serde_json::Value> {
     let mut input = request.input;
+    if let Some(action) = request.continuity {
+        let Some(store) = task::get_task_store() else {
+            return Json(serde_json::json!({"ok":false,"error":"Task store unavailable"}));
+        };
+        return match store.change_continuity(&input.id, action).await {
+            Ok(row) => Json(serde_json::json!({"ok":true,"task":task::project_task(row).await})),
+            Err(error) => Json(serde_json::json!({"ok":false,"error":error})),
+        };
+    }
     if let Err(error) = task_notifications::validate_update(&headers, request.notification_context, &mut input).await { return Json(serde_json::json!({"ok":false,"error":error})); }
 
     let application = match crate::task_application::TaskApplication::from_globals() {
@@ -7425,6 +7435,25 @@ mod session_activity_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continuity_contract_api_does_not_accept_wake_or_spoofed_actor() {
+        let request = serde_json::json!({
+            "id": "task-1", "continuity": {
+                "op": "bind", "platform": "github", "containerId": "org/repo",
+                "threadId": "pr#42", "role": "owner"
+            }
+        });
+        let parsed: TaskUpdateApiRequest = serde_json::from_value(request.clone()).unwrap();
+        assert_eq!(parsed.input.id, "task-1");
+        assert!(matches!(parsed.continuity, Some(task::ContinuityAction::Bind { .. })));
+        let mut spoof = request;
+        spoof["continuity"]["authorized"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<TaskUpdateApiRequest>(spoof).is_err());
+        assert!(serde_json::from_value::<TaskUpdateApiRequest>(serde_json::json!({
+            "id": "task-1", "continuity": { "op": "wake" }
+        })).is_err());
+    }
 
     /// The Agent-reachable mail surface is exactly mail::ROUTES: a sixth
     /// `/api/mail/` route (an account manager, a sender) fails here.

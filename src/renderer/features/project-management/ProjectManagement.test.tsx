@@ -54,6 +54,8 @@ vi.mock('@/api/projectManagement', () => ({
   subscribeProjectManagementChanged: mocks.subscribeProjectManagementChanged,
 }));
 
+vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: vi.fn() }));
+
 vi.mock('@/api/taskCenter', () => ({
   taskCenterAvailable: mocks.taskCenterAvailable,
   taskList: mocks.taskList,
@@ -387,6 +389,23 @@ describe('ProjectManagementPage', () => {
       }));
       expect(screen.getAllByText('上线前最终走查').length).toBeGreaterThan(0);
     });
+  });
+
+  it('pins missing Task evidence and shows its thread in Kanban and the drawer', async () => {
+    mocks.items = [];
+    mocks.liveTasks = [{
+      id: 'proof', name: '部署', status: 'blocked', workspaceId: 'proj-course', sessionIds: [],
+      createdAt: Date.now(), updatedAt: Date.now(), missingEvidence: ['prod'],
+      completionEvidence: [{ id: 'prod', label: '线上验收', kind: 'deployment', required: true, status: 'pending' }],
+      externalThreads: [{ platform: 'github', containerId: 'org/repo', threadId: 'pr#7', status: 'active' }],
+    } as unknown as Task];
+    const { container } = render(<ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />);
+    await waitFor(() => expect(container.querySelector('[data-project-gantt-row="task:proof"]')?.getAttribute('data-project-gantt-row-kind')).toBe('focus'));
+    fireEvent.click(screen.getByRole('tab', { name: '状态看板' }));
+    const note = '缺 1 项完成证据：线上验收 · github org/repo pr#7';
+    expect(container.querySelector('[data-kanban-column="waiting"]')?.textContent).toContain(note);
+    fireEvent.click(screen.getByText(note));
+    expect(screen.getAllByText(note)).toHaveLength(2);
   });
 
   it('auto-syncs live sessions and tasks when manual store is empty, jumps to live session, and hides auto items persistently', async () => {

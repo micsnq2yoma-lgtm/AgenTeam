@@ -227,7 +227,19 @@ export function aggregateProjectManagementItems({
     let progressPercent: number;
     let blockerNote: string | undefined;
 
-    if (task.status === 'blocked') {
+    const missing = task.missingEvidence ?? [];
+    const sources = task.externalThreads?.filter((thread) => thread.status !== 'revoked')
+      .map((thread) => [thread.platform, thread.containerId, thread.threadId].join(' ')).join(' · ');
+    if (missing.length) {
+      status = 'waiting_user';
+      progressPercent = 85;
+      const labels = missing.map((id) => task.completionEvidence?.find((entry) => entry.id === id)?.label ?? id);
+      blockerNote = '缺 ' + missing.length + ' 项完成证据：' + labels.join('、');
+    } else if (task.dormant && task.status === 'done') {
+      status = 'done';
+      progressPercent = 100;
+      blockerNote = '休眠';
+    } else if (task.status === 'blocked') {
       status = 'waiting_user';
       progressPercent = 75;
       blockerNote = task.lastExecution?.error?.trim() || '任务处于阻塞状态，需要你处理';
@@ -258,10 +270,10 @@ export function aggregateProjectManagementItems({
 
     // Elevate to waiting_user if its active session is currently waiting_for_user or errored.
     const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
-    if (liveSessionAct === 'waiting_for_user' && status !== 'done') {
+    if (!task.dormant && liveSessionAct === 'waiting_for_user' && status !== 'done') {
       status = 'waiting_user';
       blockerNote = blockerNote ?? '任务会话正在等待你确认';
-    } else if (liveSessionAct === 'error' && status !== 'done') {
+    } else if (!task.dormant && liveSessionAct === 'error' && status !== 'done') {
       status = 'waiting_user';
       blockerNote = blockerNote ?? '任务最近一次执行出错';
     }
@@ -302,7 +314,13 @@ export function aggregateProjectManagementItems({
       updatedAt: toIsoTimestamp(task.updatedAt, nowDate.toISOString()),
     };
 
-    autoItems.push(applyAutoOverride(derived, autoOverrides[autoKey]));
+    const projected = applyAutoOverride(derived, autoOverrides[autoKey]);
+    if (missing.length || task.dormant) {
+      Object.assign(projected, { status, progressPercent, blockerNote });
+    }
+    if (task.dormant) projected.title += ' · 休眠';
+    if (sources) projected.blockerNote = [projected.blockerNote, sources].filter(Boolean).join(' · ');
+    autoItems.push(projected);
   }
 
   // 1b. Unmigrated Legacy CronTasks -> auto-cron

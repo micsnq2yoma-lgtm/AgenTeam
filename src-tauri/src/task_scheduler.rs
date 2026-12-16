@@ -230,7 +230,7 @@ fn startup_pending_recovery_plan(
     task: &Task,
     pending: &PendingTaskActivation,
 ) -> StartupPendingRecoveryPlan {
-    if task.deleted {
+    if task.deleted || task.continuity.revoked {
         return StartupPendingRecoveryPlan::None;
     }
     if task.status == TaskStatus::Running {
@@ -989,6 +989,9 @@ impl TaskSchedulerController {
             .get(task_id)
             .await
             .ok_or_else(|| format!("task not found: {task_id}"))?;
+        if task.continuity.revoked {
+            return Err(format!("task {task_id} is permanently revoked"));
+        }
         if task.deleted {
             return Err(format!("task {task_id} is deleted"));
         }
@@ -1075,6 +1078,9 @@ impl TaskSchedulerController {
             .get(task_id)
             .await
             .ok_or_else(|| format!("task not found: {task_id}"))?;
+        if task.continuity.revoked {
+            return Err(format!("task {task_id} is permanently revoked"));
+        }
         if task.deleted {
             return Err(format!("task {task_id} is deleted"));
         }
@@ -1093,7 +1099,7 @@ impl TaskSchedulerController {
             ));
         }
         if task.status == TaskStatus::Running && end_condition_reached(&task) {
-            store
+            let (committed, _) = store
                 .update_status_with_task_control_held(
                     TaskUpdateStatusInput {
                         id: task.id.clone(),
@@ -1105,6 +1111,9 @@ impl TaskSchedulerController {
                     &control,
                 )
                 .await?;
+            if committed.status == TaskStatus::Blocked {
+                return Err(format!("task {task_id} is waiting for completion evidence"));
+            }
             return Err(format!(
                 "task {task_id} has reached its end condition and was completed"
             ));
@@ -1204,7 +1213,7 @@ impl TaskSchedulerController {
                 format!("task not found: {task_id}"),
             ));
         };
-        if task.deleted {
+        if task.deleted || task.continuity.revoked {
             return Err(crate::task_trigger::DetectorRunFailure::from_message(
                 "task_deleted",
                 format!("task {task_id} is deleted"),
@@ -1318,7 +1327,7 @@ impl TaskSchedulerController {
                     format!("task not found: {task_id}"),
                 ));
             };
-            if task.deleted {
+            if task.deleted || task.continuity.revoked {
                 return Err(crate::task_trigger::DetectorRunFailure::from_message(
                     "task_deleted",
                     format!("task {task_id} is deleted"),
@@ -2261,7 +2270,7 @@ async fn run_scheduler_loop(
         if task.deleted || task.status != TaskStatus::Running {
             return;
         }
-        if task.effective_trigger().is_command() {
+        if task.continuity.external_follow_up.is_none() && task.effective_trigger().is_command() {
             match store.read_trigger_state(&task.id).await {
                 Ok(state) => {
                     if let Some(pending) = state.pending_activation {
@@ -2333,7 +2342,7 @@ async fn run_scheduler_loop(
                 }
             }
         }
-        if end_condition_reached(&task) {
+        if task.continuity.external_follow_up.is_none() && end_condition_reached(&task) {
             let transition = finish_task(
                 store,
                 &task,
@@ -2365,7 +2374,7 @@ async fn run_scheduler_loop(
                 return;
             }
         };
-        if task.effective_trigger().is_command() {
+        if task.continuity.external_follow_up.is_none() && task.effective_trigger().is_command() {
             if let Ok(state) = store.read_trigger_state(&task.id).await {
                 if let Some(backoff_until) = state
                     .backoff_until
@@ -2500,7 +2509,7 @@ async fn run_one(
     if task.deleted || task.status != TaskStatus::Running {
         return Ok(RunDisposition::Stop);
     }
-    if task.effective_trigger().is_command() {
+    if task.continuity.external_follow_up.is_none() && task.effective_trigger().is_command() {
         let state = store.read_trigger_state(task_id).await?;
         if state
             .backoff_until
@@ -2523,7 +2532,7 @@ async fn run_one(
         }
     }
 
-    if task.effective_trigger().is_command() {
+    if task.continuity.external_follow_up.is_none() && task.effective_trigger().is_command() {
         let (queue_id, detector) =
             match claim_detector_invocation(executions, shutting_down, task_id, Some(scheduled_at)).await {
                 Ok(claim) => claim,
@@ -2722,6 +2731,7 @@ async fn run_command_check_claimed(
         return Ok(CommandCheckResult::settled(RunDisposition::Stop));
     };
     if task.deleted
+        || task.continuity.revoked
         || (cause == DetectorInvocationCause::Scheduled && task.status != TaskStatus::Running)
     {
         return Ok(CommandCheckResult::settled(RunDisposition::Stop));
@@ -2967,6 +2977,7 @@ async fn dispatch_pending_activation(
         return Ok(RunDisposition::Stop);
     };
     if current_task.deleted
+        || current_task.continuity.revoked
         || (execution_trigger == TaskExecutionTrigger::Scheduled
             && current_task.status != TaskStatus::Running)
     {
@@ -3093,6 +3104,7 @@ async fn run_one_claimed(
         return Ok(RunDisposition::Stop);
     };
     if task.deleted
+        || task.continuity.revoked
         || (trigger == TaskExecutionTrigger::Scheduled && task.status != TaskStatus::Running)
     {
         return Ok(RunDisposition::Stop);
@@ -3653,6 +3665,7 @@ fn execution_terminal_transition(
     let termination_unconfirmed = outcome.is_some_and(|value| value.termination_unconfirmed);
     if !record.ok
         && (termination_unconfirmed
+            || task.continuity.external_follow_up.is_some()
             || !failure_retryable
             || matches!(
                 task.execution_mode,
@@ -3685,7 +3698,7 @@ fn execution_terminal_transition(
     if matches!(
         task.execution_mode,
         TaskExecutionMode::Once | TaskExecutionMode::Scheduled
-    ) || end_condition_reached(&after_execution)
+    ) || task.continuity.external_follow_up.is_some() || end_condition_reached(&after_execution)
     {
         return Some(TaskExecutionTerminalTransition {
             status: TaskStatus::Done,
@@ -3722,6 +3735,10 @@ pub fn next_execution_at(task: &Task) -> Result<Option<DateTime<Utc>>, String> {
     }
     validate_task_schedule(task)?;
     let now = Utc::now();
+    // A freshly authorized human follow-up is its own single activation.
+    if task.continuity.external_follow_up.is_some() {
+        return Ok(Some(now));
+    }
     let clamp = |candidate: DateTime<Utc>, seconds: i64| {
         let minimum = now + chrono::Duration::seconds(seconds);
         if candidate > minimum {
@@ -5604,6 +5621,52 @@ mod tests {
         .unwrap();
         task.execution_mode = mode;
         task
+    }
+
+    #[tokio::test]
+    async fn continuity_contract_quiet_one_shot_waits_for_proof() {
+        for mode in [TaskExecutionMode::Once, TaskExecutionMode::Scheduled] {
+            let mut task = matrix_task(mode);
+            task.id = uuid::Uuid::new_v4().to_string();
+            task.status = TaskStatus::Todo;
+            let (_dir, store) = store_with_task(&task);
+            let action = serde_json::from_str(r#"{"op":"add","id":"verify","label":"acceptance","kind":"verification","required":true}"#).unwrap();
+            store.change_continuity(&task.id, action).await.unwrap();
+            let (running, _) = store
+                .update_status(TaskUpdateStatusInput {
+                    id: task.id.clone(),
+                    status: TaskStatus::Running,
+                    actor: TransitionActor::System,
+                    source: Some(TransitionSource::Scheduler),
+                    message: None,
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                detector_scheduled_terminal_status(
+                    mode,
+                    DetectorScheduledOutcome::QuietOrDeduplicated
+                ),
+                Some(TaskStatus::Done)
+            );
+            let control = acquire_task_control(&task.id).await;
+            finish_task_with_control_held(
+                &store,
+                &running,
+                "quiet",
+                TransitionSource::EndCondition,
+                &control,
+            )
+            .await
+            .unwrap();
+            let blocked = store.get(&task.id).await.unwrap();
+            assert_eq!(blocked.status, TaskStatus::Blocked);
+            assert_eq!(blocked.execution_count, 0);
+            assert_eq!(
+                serde_json::to_value(blocked).unwrap()["missingEvidence"],
+                serde_json::json!(["verify"])
+            );
+        }
     }
 
     #[cfg(unix)]

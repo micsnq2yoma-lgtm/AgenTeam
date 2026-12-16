@@ -173,7 +173,7 @@ impl CronTaskManager {
             .get(id)
             .await
             .ok_or_else(|| format!("Task not found: {id}"))?;
-        if task.status != crate::task::TaskStatus::Running {
+        if task.status != crate::task::TaskStatus::Running && !task.continuity.tracked() {
             if crate::task_scheduler::get_task_scheduler()
                 .is_executing(id)
                 .await

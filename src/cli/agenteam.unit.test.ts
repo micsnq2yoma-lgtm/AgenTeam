@@ -1185,6 +1185,9 @@ describe('agenteam CLI Task Detector contracts', () => {
       expect(buildRequestBody('task', 'update', ['task-1'], {
         clearTrigger: true,
       })).toEqual({ id: 'task-1', clearTrigger: true });
+      const continuity = { op: 'satisfy', id: 'live', proof: 'run/1' };
+      expect(buildRequestBody('task', 'update', ['task-1'], { continuity: JSON.stringify(continuity) }))
+        .toEqual({ id: 'task-1', continuity });
       expect(buildRequestBody('task', 'check-now', ['task-1'], {})).toEqual({ id: 'task-1' });
       expect(buildRequestBody('task', 'run-now', ['task-1'], {})).toEqual({
         id: 'task-1',

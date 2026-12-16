@@ -585,7 +585,7 @@ impl<'a> TaskApplication<'a> {
     ) -> Result<TaskStatusMutationResult, TaskApplicationError> {
         let control = crate::task_scheduler::acquire_task_control(&input.id).await;
         let current = self.ordinary_task(&input.id).await?;
-        if crate::task::is_terminal_execution_stop_request(current.status, input.status) {
+        if !current.continuity.tracked() && crate::task::is_terminal_execution_stop_request(current.status, input.status) {
             crate::task_scheduler::get_task_scheduler()
                 .stop_with_control_held(&current.id, &control)
                 .await

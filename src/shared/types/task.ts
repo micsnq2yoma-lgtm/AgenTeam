@@ -269,6 +269,29 @@ export interface TaskLastExecution {
 
 /** A Task — workspace-scoped execution unit. */
 export interface Task {
+  externalThreads?: Array<{
+    platform: string;
+    containerId: string;
+    threadId: string;
+    role: 'owner' | 'observer';
+    status: 'active' | 'dormant' | 'revoked';
+    boundAt: number;
+    updatedAt: number;
+  }>;
+  completionEvidence?: Array<{
+    id: string;
+    label: string;
+    kind: 'deployment' | 'verification' | 'pr_merged' | 'human_approval' | 'custom';
+    required: boolean;
+    status: 'pending' | 'satisfied' | 'waived';
+    proof?: string;
+    verifiedAt?: number;
+    verifiedBy?: string;
+  }>;
+  missingEvidence?: string[];
+  dormantOnComplete?: boolean;
+  dormant?: boolean;
+  revoked?: boolean;
   notificationDestination?: { label: string; availability: string; reason?: string; events?: string[]; executionResultsSubscribed?: boolean };
   id: string;
   name: string;
