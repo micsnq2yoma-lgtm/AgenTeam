@@ -986,6 +986,7 @@
       "deleteMessage": "确定要删除智能体「{{name}}」吗？"
     },
     "basics": {
+      "defaultConfig": "默认配置",
       "basicInfo": "基础信息",
       "name": "名称",
       "workspace": "团队",

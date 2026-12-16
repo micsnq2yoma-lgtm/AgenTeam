@@ -986,6 +986,7 @@
       "deleteMessage": "Delete agent \"{{name}}\"?"
     },
     "basics": {
+      "defaultConfig": "Default configuration",
       "basicInfo": "Basic info",
       "name": "Name",
       "workspace": "Team",
