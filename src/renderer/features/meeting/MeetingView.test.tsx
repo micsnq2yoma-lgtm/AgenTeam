@@ -1,3 +1,4 @@
+import { meetingDrafts } from './meetingDrafts';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
@@ -138,6 +139,58 @@ describe('MeetingView', () => {
     paste([file]);
     expect(screen.getByRole('alert')).toHaveTextContent('8');
     expect(screen.getAllByAltText('small.png')).toHaveLength(8);
+  });
+
+  it('restores a replaced meeting on a new tab and clears its draft after send', async () => {
+    const tab = { id: 'old-tab', view: 'meeting' as const, sessionId: 'resident', title: '', agentDir: '/tmp' };
+    const lifecycle = createMeetingTabLifecycle({
+      startBackgroundCompletion: vi.fn(async () => ({ started: false })),
+      stopSseProxy: vi.fn(), releaseTabSession: vi.fn(), stopLegacyTabSidecar: vi.fn(), log: vi.fn(),
+    });
+    const send = vi.fn().mockResolvedValue({ ok: true });
+    const mount = (id: string, sessionId: string) => render(
+      <MeetingView key={id} messages={[]} employees={EMPLOYEES} teams={TEAMS}
+        draftKey={sessionId} onSendRequest={send} />,
+    );
+    const first = mount(tab.id, tab.sessionId);
+    const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
+    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    const text = input.value + 'pending';
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.paste(input, { clipboardData: { files: [new File(['abc'], 'pending.png', { type: 'image/png' })] } });
+    await screen.findByAltText('pending.png');
+    first.unmount();
+    await lifecycle.afterDetach?.(tab, 'replaced');
+    expect(meetingDrafts.get(tab.id)).toBeUndefined();
+    const other = mount('other-tab', 'other-session');
+    expect(screen.getByTestId('meeting-input')).toHaveValue('');
+    expect(screen.queryByAltText('pending.png')).toBeNull();
+    other.unmount();
+    mount('new-tab', tab.sessionId);
+    expect(screen.getByTestId('meeting-input')).toHaveValue(text);
+    expect(screen.getByTestId('meeting-selected-mentions')).toBeVisible();
+    expect(screen.getByAltText('pending.png')).toHaveAttribute('src', 'data:image/png;base64,YWJj');
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+    await waitFor(() => expect(meetingDrafts.get(tab.sessionId)).toBeUndefined());
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])('applies late send success only to the submitted draft (edited=%s)', async (edited) => {
+    const pending = Promise.withResolvers<{ ok: true; dispatches: []; assistantTriggered: false }>();
+    const draftKey = 'late-send';
+    const mount = () => render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS}
+      draftKey={draftKey} onSendRequest={() => pending.promise} />);
+    const first = mount();
+    const type = (value: string) => fireEvent.change(screen.getByTestId('meeting-input'), { target: { value } });
+    type('submitted');
+    fireEvent.click(screen.getByTestId('meeting-send-button'));
+    first.unmount();
+    mount();
+    if (edited) type('new draft');
+    await act(async () => { pending.resolve({ ok: true, dispatches: [], assistantTriggered: false }); });
+    expect(screen.getByTestId('meeting-input')).toHaveValue(edited ? 'new draft' : '');
+    expect(meetingDrafts.get(draftKey)?.text).toBe(edited ? 'new draft' : undefined);
+    meetingDrafts.delete(draftKey);
   });
 
   it('drops cached attachments when the meeting is closed, not on a normal remount', async () => {

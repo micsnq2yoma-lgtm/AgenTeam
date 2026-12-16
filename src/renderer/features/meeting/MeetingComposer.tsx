@@ -172,8 +172,21 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     const currentModel = resolvedModelOptions.find((m) => m.id === selectedModelId)
       ?? resolvedModelOptions[0]!;
 
-    // Persist draft in memory across tab switches
-    useEffect(() => {
+    const resetAfterSend = useCallback(() => {
+      setText('');
+      setImages([]);
+      setSelectedMentions([]);
+      setPickerOpen(false);
+      setPickerQuery('');
+      onClearQuote?.();
+    }, [onClearQuote, setImages]);
+
+    useLayoutEffect(() => {
+      if (draftKey) return draftCache.onSent(draftKey, resetAfterSend);
+    }, [draftKey, resetAfterSend]);
+
+    // Commit edits before a pending send can resolve on a remounted tab.
+    useLayoutEffect(() => {
       if (!draftKey) return;
       if (text || images.length || selectedMentions.length > 0) {
         draftCache.set(draftKey, { text, mentions: selectedMentions, images });
@@ -398,22 +411,18 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     const commitSend = useCallback(
       async (payload: { clientRequestId: string; text: string; mentions: MeetingMentionTarget[] }) => {
         if (submitting.current || sending || reading) return;
+        const submitted = draftKey ? draftCache.get(draftKey) : undefined;
         submitting.current = true;
         setPendingConfirm(null);
         try {
           if (await onSend({ ...payload, ...(images.length ? { images } : {}) }) === false) return;
-          setText('');
-          setImages([]);
-          setSelectedMentions([]);
-          setPickerOpen(false);
-          setPickerQuery('');
-          onClearQuote?.();
-          if (draftKey) draftCache.delete(draftKey);
+          if (draftKey) draftCache.completeSend(draftKey, submitted);
+          else resetAfterSend();
         } finally {
           submitting.current = false;
         }
       },
-      [draftKey, images, onClearQuote, onSend, reading, sending, setImages],
+      [draftKey, images, onSend, reading, resetAfterSend, sending],
     );
 
     const handleSubmit = useCallback(() => {
