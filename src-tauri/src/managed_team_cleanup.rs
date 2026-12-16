@@ -543,18 +543,14 @@ fn task_belongs_to_dead_team(
 }
 
 fn resolve_writable_task_store<'a>(task_store: Option<&'a TaskStore>) -> Result<&'a TaskStore, String> {
-    if let Some(store) = task_store {
-        store.ensure_writable()?;
-        return Ok(store);
-    }
-    let Some(global_store) = crate::task::get_task_store() else {
+    let Some(store) = task_store else {
         return Err(
             "[managed-team-cleanup] Task store unavailable; refusing to pretend dead-team task cleanup succeeded"
                 .to_string(),
         );
     };
-    global_store.ensure_writable()?;
-    Ok(global_store.as_ref())
+    store.ensure_writable()?;
+    Ok(store)
 }
 
 /// Verify a writable TaskStore exists before any destructive domain is touched.

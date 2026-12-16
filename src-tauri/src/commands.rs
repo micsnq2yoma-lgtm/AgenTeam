@@ -576,11 +576,12 @@ pub async fn cmd_remove_bot_workspace(
     // Metadata cleanup happens for every managed deletion path (and remains
     // idempotent when the folder was already gone) before the folder itself is
     // moved to trash.
+    let task_store = crate::task::get_task_store().cloned();
     let report = crate::managed_team_cleanup::cleanup_dead_managed_team(
         &data_dir,
         &workspace_path,
         team_agent_id.as_deref(),
-        None,
+        task_store.as_deref(),
         Some(&sidecars),
     )
     .await?;
@@ -1031,11 +1032,12 @@ pub async fn cmd_prepare_team_folder<R: Runtime>(
                 return Err(format!("Destination already exists: {}", dest_path));
             }
             let sidecars = state.inner().clone();
+            let task_store = crate::task::get_task_store().cloned();
             let report = crate::managed_team_cleanup::cleanup_dead_managed_team(
                 &data_dir,
                 &dest_path,
                 None,
-                None,
+                task_store.as_deref(),
                 Some(&sidecars),
             )
             .await?;

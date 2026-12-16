@@ -236,16 +236,19 @@ export function aggregateProjectManagementItems({
     if (hiddenSet.has(autoKey) && !missing.length) continue;
 
     // The captured path may have been reused since the task was created.
-    // Never fall back to path matching when the task still names a workspace
-    // that is no longer live: that is a deleted team's leftover task.
+    // Never fall back to path matching when the task names a workspace that
+    // no longer matches the project owning its captured path: that is a
+    // deleted team's leftover task. When the path belongs to no loaded project
+    // (e.g. an external workspace or project list not yet hydrated), keep the
+    // task visible as an unbound automation item instead of dropping it.
     const byWorkspaceId = projects.find(
       (p) => p.id === task.workspaceId || (Boolean(p.agentId) && p.agentId === task.workspaceId),
     );
-    const rawProject = byWorkspaceId
-      ?? (!task.workspaceId?.trim() && task.workspacePath
-        ? projects.find((p) => workspacePathsEqual(p.path, task.workspacePath))
-        : undefined);
-    if (!rawProject && task.workspaceId?.trim()) continue;
+    const byPath = task.workspacePath
+      ? projects.find((p) => workspacePathsEqual(p.path, task.workspacePath))
+      : undefined;
+    if (!byWorkspaceId && task.workspaceId?.trim() && byPath) continue;
+    const rawProject = byWorkspaceId ?? (!task.workspaceId?.trim() ? byPath : undefined);
     if (rawProject?.internal) continue;
     const matchedProject = rawProject?.hidden ? undefined : rawProject;
 
