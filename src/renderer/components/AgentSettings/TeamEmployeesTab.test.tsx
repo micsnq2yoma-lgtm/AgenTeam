@@ -142,6 +142,7 @@ describe('TeamEmployeesTab', () => {
     mocks.updateEmployee.mockImplementation(async (id, patch) => ({
       ...INITIAL_EMPLOYEES[0],
       id,
+      coordinatorGuardrails: patch.coordinatorGuardrails,
       name: patch.name ?? INITIAL_EMPLOYEES[0].name,
       roleTitle: patch.roleTitle ?? undefined,
       defaultTarget: patch.defaultTarget ?? undefined,
@@ -227,14 +228,38 @@ describe('TeamEmployeesTab', () => {
 
     // Edit existing employee
     fireEvent.click(screen.getByRole('button', { name: '编辑 员工一号' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '禁直写业务仓' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '异步派发' }));
     fireEvent.change(screen.getByLabelText('岗位头衔'), { target: { value: '资深前端' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', expect.objectContaining({
       name: '员工一号',
       roleTitle: '资深前端',
+      coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: true },
     })));
     expect(await screen.findByText('资深前端')).toBeInTheDocument();
+
+    const openEdit = () => fireEvent.click(screen.getByRole('button', { name: '编辑 员工一号' }));
+    const toggle = (name: string) => screen.getByRole('checkbox', { name });
+    openEdit();
+    expect(toggle('禁直写业务仓')).toBeChecked();
+    fireEvent.click(toggle('禁直写业务仓'));
+    fireEvent.click(screen.getAllByRole('button', { name: '取消' })[0]!);
+    openEdit();
+    for (const name of ['禁直写业务仓', '异步派发']) {
+      expect(toggle(name)).toBeChecked();
+      fireEvent.click(toggle(name));
+    }
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', expect.objectContaining({
+      coordinatorGuardrails: { forbidDirectCodeWrites: false, noWaitDispatch: false },
+    })));
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: '异步派发' })).toBeNull());
+    openEdit();
+    expect(toggle('异步派发')).not.toBeChecked();
+    expect(toggle('禁直写业务仓')).not.toBeChecked();
+    fireEvent.click(screen.getAllByRole('button', { name: '取消' })[0]!);
 
     // Delete employee
     fireEvent.click(screen.getByRole('button', { name: '删除 员工一号' }));

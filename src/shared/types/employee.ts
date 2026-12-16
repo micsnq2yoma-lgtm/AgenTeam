@@ -7,6 +7,21 @@
  * - Never introduce a bare `Team` interface/type.
  */
 
+export interface CoordinatorGuardrails {
+  forbidDirectCodeWrites?: boolean;
+  noWaitDispatch?: boolean;
+}
+
+export function normalizeCoordinatorGuardrails(value: unknown): CoordinatorGuardrails | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const policy = value as CoordinatorGuardrails;
+  if (policy.forbidDirectCodeWrites !== true && policy.noWaitDispatch !== true) return undefined;
+  return {
+    ...(policy.forbidDirectCodeWrites === true ? { forbidDirectCodeWrites: true } : {}),
+    ...(policy.noWaitDispatch === true ? { noWaitDispatch: true } : {}),
+  };
+}
+
 export interface EmployeeDefaultTarget {
   runtime?: string;
   providerId?: string;
@@ -28,6 +43,7 @@ export interface EmployeeRecord {
   /** Optional per-employee default execution target (runtime/provider/model/reasoningEffort). */
   defaultTarget?: EmployeeDefaultTarget;
   /** Optional per-employee default permission mode. */
+  coordinatorGuardrails?: CoordinatorGuardrails;
   permissionMode?: string;
   /** Optional preferred mounted working directory ID (from `Project.workingDirectories`). */
   workdirId?: string;
@@ -45,6 +61,7 @@ export interface CreateEmployeeInput {
   name: string;
   roleTitle?: string;
   defaultTarget?: EmployeeDefaultTarget;
+  coordinatorGuardrails?: CoordinatorGuardrails;
   permissionMode?: string;
   workdirId?: string;
   activeSessionId: string;
@@ -54,6 +71,7 @@ export interface UpdateEmployeePatch {
   name?: string;
   roleTitle?: string | null;
   defaultTarget?: EmployeeDefaultTarget | null;
+  coordinatorGuardrails?: CoordinatorGuardrails | null;
   permissionMode?: string | null;
   workdirId?: string | null;
   activeSessionId?: string;

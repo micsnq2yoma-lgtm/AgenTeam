@@ -4707,7 +4707,8 @@ SUBCOMMANDS
                 [--provider <providerId>] [--model <model>] [--reasoning-effort <level>]
                 [--permission-mode <mode>] [--persona <text> | --persona-file <path>]
                 [-p <prompt> | --prompt-file <path>] [--no-reply] [--json]
-  employee send <id> (-p <prompt> | --prompt-file <path>) [--no-reply] [--json]
+  employee guardrails <id> [--forbid-direct-code-writes true|false] [--no-wait-dispatch true|false]
+  employee send <id> (-p <prompt> | --prompt-file <path>) [--no-wait] [--no-reply] [--json]
   employee reset <id> [--json]
   employee rename <id> --name <name> [--json]
   employee remove <id> [--json] (alias: delete)
@@ -4731,7 +4732,11 @@ OPTIONS
   <id>             Required Agent ID (employeeId)
   --json           Machine-readable record, active/archived sessions, and persona status`,
 
+  'employee/guardrails': `agenteam employee guardrails <id> [--forbid-direct-code-writes true|false] [--no-wait-dispatch true|false]
+  Without flags, show the current policy. Only supplied switches change. Both default to false.
+  Builtin permits team documents (.md/.markdown/.mdx/.txt/.rst/.adoc) and simple shell inspection or dispatch. External runtimes receive instructions only.`,
   'employee/hire': `agenteam employee hire --team <teamId> --name <name> — Create a persistent Agent under a Team
+  Optional --forbid-direct-code-writes true|false and --no-wait-dispatch true|false. With guards enabled, hire first then send separately.
 
 OPTIONS
   --team <teamId>            Required owning Team ID
@@ -4750,6 +4755,7 @@ OPTIONS
   --json                     Machine-readable record and bound sessionId`,
 
   'employee/send': `agenteam employee send <id> (-p <prompt> | --prompt-file <path>) — Send a message to a persistent Agent
+  --no-wait confirms asynchronous admission (default). Results return automatically unless --no-reply is set. Do not sleep or poll.
 
 OPTIONS
   <id>                Required Agent ID (employeeId)
@@ -5054,6 +5060,7 @@ RECOVERY
   argument error (missing <sessionId>, missing update fields, or invalid level).`,
 
   'session/send': `agenteam session send <sessionId> — Assign work in existing context
+  --no-wait confirms asynchronous admission (default). Results return automatically unless --no-reply is set. Do not sleep or poll.
 
 WHEN TO CALL
   When a known Session should do new work and retain its existing context.

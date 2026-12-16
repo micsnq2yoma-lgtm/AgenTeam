@@ -2752,3 +2752,26 @@ describe('ISS-005 team and employee CLI contracts (with 100% agent/session backw
     });
   });
 });
+
+it('coordinator dispatch is async without dropping replyBack', () => {
+  for (const group of ['employee', 'session']) {
+    const { positional, flags } = parseArgs([group, 'send', 'id', '--no-wait', '-p', 'work']);
+    expect(validateInternalCliInvocation(positional, flags)).toBeUndefined();
+    expect(buildRequestBody(group, 'send', ['id'], flags)).toMatchObject({ prompt: 'work', replyBack: true });
+    expect(buildRequestBody(group, 'send', ['id'], { ...flags, noReply: true }).replyBack).toBe(false);
+    const extra = parseArgs([group, 'send', 'id', '--no-wait', 'false', '-p', 'work']);
+    expect(validateInternalCliInvocation(extra.positional, extra.flags)).toBeDefined();
+    const bad = parseArgs([group, 'send', 'id', '--no-wait=false', '-p', 'work']);
+    expect(validateInternalCliInvocation(bad.positional, bad.flags)).toBeDefined();
+  }
+  expect(validateInternalCliInvocation(['employee', 'guardrails', 'id'], { noWaitDispatch: 'maybe' })).toBeDefined();
+  expect(buildRequestBody('employee', 'hire', [], {
+    team: 'team-1', name: 'Lead', forbidDirectCodeWrites: 'true',
+  })).toMatchObject({ coordinatorGuardrails: { forbidDirectCodeWrites: true } });
+  const parsed = parseArgs(['employee', 'guardrails', 'id', '--forbid-direct-code-writes', 'true', '--no-wait-dispatch', 'false']);
+  expect(validateCliCommand(parsed.positional)).toBeUndefined();
+  expect(validateInternalCliInvocation(parsed.positional, parsed.flags)).toBeUndefined();
+  expect(buildRequestBody('employee', 'guardrails', ['id'], parsed.flags)).toEqual({
+    employeeId: 'id', coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: false },
+  });
+});

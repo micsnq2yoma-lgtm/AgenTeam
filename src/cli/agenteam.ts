@@ -141,7 +141,7 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
         key === 'disable-nonessential' ||
         key === 'full' ||
         key === 'verbose' ||
-        key === 'no-reply' ||
+        key === 'no-reply' || key === 'no-wait' ||
         key === 'clear-provider-override' ||
         key === 'clear-runtime-override' ||
         key === 'clear-mcp-override' ||
@@ -164,6 +164,7 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
         if (key === 'wait' && inlineValue !== undefined) {
           flags.waitInvalidValue = inlineValue;
         }
+        if (key === 'no-wait' && inlineValue !== undefined) flags.noWaitInvalidValue = inlineValue;
         flags[camelCase(key)] = true;
         i++;
         continue;
@@ -413,7 +414,7 @@ Commands:
   model     Manage model providers
   agent     Discover local/network Agents; manage local settings and channels
   team      Manage Teams (top-level workspaces with shared Team Soul and channels)
-  employee  Manage persistent Agents under a Team (compatible CLI: list/show/hire/send/reset/remove)
+  employee  Manage persistent Agents under a Team (compatible CLI: list/show/hire/guardrails/send/reset/remove)
   runtime   Inspect Agent Runtimes (list installed + describe models/modes)
   skill     Manage skills (install from URL/local source, list, enable/disable, sync)
   cron      Legacy-compatible scheduled Task aliases
@@ -1264,6 +1265,11 @@ export function printResult(
     }
     return;
   }
+  if (group === 'employee' && action === 'guardrails') {
+    const data = result.data as { employeeId: string; coordinatorGuardrails: Record<string, boolean> };
+    console.log(`${data.employeeId}: forbidDirectCodeWrites=${!!data.coordinatorGuardrails.forbidDirectCodeWrites} noWaitDispatch=${!!data.coordinatorGuardrails.noWaitDispatch}`);
+    return;
+  }
   if (group === 'employee' && action === 'show') {
     const emp = (result.data as Record<string, unknown> | undefined) ?? {};
     console.log(`Agent: ${String(emp.name ?? '(unnamed)')}`);
@@ -1273,6 +1279,7 @@ export function printResult(
       console.log(`  role:     ${emp.roleTitle}`);
     }
     console.log(`  session:  ${String(emp.activeSessionId ?? '?')}`);
+    if (emp.coordinatorGuardrails) console.log('  guardrails:', JSON.stringify(emp.coordinatorGuardrails));
     const archived = Array.isArray(emp.archivedSessionIds) ? emp.archivedSessionIds.length : 0;
     console.log(`  archived: ${archived}`);
     if (typeof emp.permissionMode === 'string' && emp.permissionMode) {
@@ -3633,7 +3640,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'agent/list', 'agent/create', 'agent/current', 'agent/show', 'agent/enable', 'agent/disable', 'agent/archive', 'agent/unarchive',
   'team/list', 'team/show', 'team/create',
   'hub/team-bundle',
-  'employee/list', 'employee/show', 'employee/hire', 'employee/send', 'employee/reset', 'employee/rename', 'employee/remove',
+  'employee/list', 'employee/show', 'employee/hire', 'employee/guardrails', 'employee/send', 'employee/reset', 'employee/rename', 'employee/remove',
   'agent/set', 'agent/channel/list', 'agent/channel/add', 'agent/channel/remove', 'agent/runtime-status',
   'runtime/list', 'runtime/describe', 'runtime/diagnose', 'diagnose/runtime',
   'cron/list', 'cron/add', 'cron/start', 'cron/run-now', 'cron/stop', 'cron/remove', 'cron/update', 'cron/runs',
@@ -3751,6 +3758,17 @@ export function validateInternalCliInvocation(positional: string[], flags: Recor
   const groupHelp = flags.help === true && positional.length === 1;
   const action = positional[1] ?? 'list';
   const route = group ? buildRoute(group, action, positional.slice(2)) : '';
+  if ((route === 'employee/send' || route === 'session/send') && flags.noWait !== undefined
+    && (flags.noWait !== true || flags.noWaitInvalidValue !== undefined || positional.length > 3)) {
+    return { code: 'ARGUMENT_INVALID', error: '--no-wait is a presence-only flag. Results return asynchronously.' };
+  }
+  if (route === 'employee/guardrails' || route === 'employee/hire') {
+    for (const key of ['forbidDirectCodeWrites', 'noWaitDispatch']) {
+      if (flags[key] !== undefined && flags[key] !== 'true' && flags[key] !== 'false') {
+        return { code: 'ARGUMENT_INVALID', error: `${key} requires true or false` };
+      }
+    }
+  }
   const publicLeaf = findExternalCliPublicCapability(group && positional.length === 1 ? [group, action] : positional);
   const allowed = new Set(groupHelp ? [] : [...(INTERNAL_CLI_FLAGS[route] ?? []), ...(publicLeaf?.capability.flags ?? [])]);
   const unknown = Object.keys(flags).find(flag => !globals.has(flag) && !allowed.has(flag));
@@ -5187,6 +5205,15 @@ export function buildRequestBody(
 
   // Employee commands (ISS-005 durable employee lifecycle)
   if (group === 'employee') {
+    const coordinatorGuardrails = {
+      ...(flags.forbidDirectCodeWrites !== undefined ? { forbidDirectCodeWrites: flags.forbidDirectCodeWrites === 'true' } : {}),
+      ...(flags.noWaitDispatch !== undefined ? { noWaitDispatch: flags.noWaitDispatch === 'true' } : {}),
+    };
+    if (action === 'guardrails') {
+      const employeeId = requirePositional(rest[0] ?? (flags.employeeId as string | undefined) ?? (flags.id as string | undefined),
+        'employeeId', 'employee guardrails', 'employeeId');
+      return { employeeId, coordinatorGuardrails };
+    }
     if (action === 'list') {
       const teamId =
         typeof flags.team === 'string' && flags.team.trim()
@@ -5288,6 +5315,7 @@ export function buildRequestBody(
         ...(overrides.reasoningEffort ? { reasoningEffort: overrides.reasoningEffort } : {}),
         ...(overrides.permissionMode ? { permissionMode: overrides.permissionMode } : {}),
         ...(overrides.employeeId ? { employeeId: overrides.employeeId } : {}),
+        ...(Object.keys(coordinatorGuardrails).length ? { coordinatorGuardrails } : {}),
         ...(persona ? { persona } : {}),
         ...(prompt ? { prompt, replyBack: !flags.noReply } : {}),
       };

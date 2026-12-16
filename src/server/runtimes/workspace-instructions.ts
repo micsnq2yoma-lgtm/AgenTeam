@@ -1,3 +1,4 @@
+import { coordinatorInstructions } from '../employees/coordinator-guardrails';
 // Cross-Runtime Workspace Instructions & Layered Soul Assembly (ISS-005)
 //
 // Reads layered instruction files uniformly across all four runtimes:
@@ -89,6 +90,7 @@ export interface LayeredSoulOptions {
 }
 
 export interface EmployeePersonaResolveOptions {
+  runtime?: import('../../shared/types/runtime').RuntimeType;
   workspacePath?: string;
   sessionId?: string;
   employeeId?: string;
@@ -477,7 +479,8 @@ export function resolveEmployeePersona(
  */
 export function formatEmployeePersonaBlock(options: EmployeePersonaResolveOptions): string {
   const resolved = resolveEmployeePersona(options);
-  if (!resolved || !resolved.content) return '';
+  const instructions = coordinatorInstructions(options);
+  if (!resolved || !resolved.content) return instructions;
   const safeContent = resolved.content.replaceAll(
     '</agenteam-employee-persona>',
     '&lt;/agenteam-employee-persona&gt;',
@@ -493,6 +496,7 @@ export function formatEmployeePersonaBlock(options: EmployeePersonaResolveOption
     '',
     safeContent,
     '</agenteam-employee-persona>',
+    ...(instructions ? [instructions] : []),
   ].join('\n');
 }
 

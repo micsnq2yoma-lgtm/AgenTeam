@@ -220,7 +220,7 @@ CHOOSE THE RIGHT ACTION
     agenteam agent current --json
 - Dispatch within a Team (DEFAULT — reuse fixed employees, never spawn per-task sessions):
     agenteam employee list [--team <teamId>]
-    agenteam employee send <employeeId> -p "<delta-prompt>"
+    agenteam employee send <employeeId> -p "<delta-prompt>" [--no-wait]
     agenteam employee reset <employeeId>        # fresh round on same desk when switching unrelated topics
     agenteam employee hire --team <teamId> --name "<name>"  # ONLY on user request or full-pool urgent concurrency
 - Cross-team discovery & Session operations (\`activeSessionId\` from \`employee list/show\`):
@@ -229,7 +229,7 @@ CHOOSE THE RIGHT ACTION
     agenteam session state <sessionId>          # read idle/running/waiting_user_action without waking (do NOT poll in loops)
     agenteam session get <sessionId>            # read visible requests and answers in its transcript
     agenteam session watch <sessionId>          # observe without assigning work
-    agenteam session send <sessionId> -p "<prompt>"
+    agenteam session send <sessionId> -p "<prompt>" [--no-wait]
     agenteam session start --agent <agentId> -p "<prompt>"  # standalone ad-hoc session ONLY, never for team employees
 
 Use IDs returned by discovery commands; do not guess IDs or use workspace paths

@@ -286,6 +286,34 @@ pub struct EmployeeDefaultTarget {
     pub reasoning_effort: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CoordinatorGuardrails {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forbid_direct_code_writes: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wait_dispatch: bool,
+}
+
+impl CoordinatorGuardrails {
+    fn enabled(&self) -> bool {
+        self.forbid_direct_code_writes || self.no_wait_dispatch
+    }
+}
+
+fn deserialize_guardrails<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<CoordinatorGuardrails>, D::Error> {
+    Ok(Option::<CoordinatorGuardrails>::deserialize(deserializer)?
+        .filter(CoordinatorGuardrails::enabled))
+}
+
+fn deserialize_guardrails_patch<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<CoordinatorGuardrails>>, D::Error> {
+    deserialize_guardrails(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EmployeeRecord {
@@ -299,6 +327,8 @@ pub struct EmployeeRecord {
     pub default_target: Option<EmployeeDefaultTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    #[serde(rename = "coordinatorGuardrails", default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_guardrails")]
+    pub coordinator_guardrails: Option<CoordinatorGuardrails>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workdir_id: Option<String>,
     pub active_session_id: String,
@@ -321,6 +351,8 @@ pub struct CreateEmployeeInput {
     pub default_target: Option<EmployeeDefaultTarget>,
     #[serde(default)]
     pub permission_mode: Option<String>,
+    #[serde(rename = "coordinatorGuardrails", default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_guardrails")]
+    pub coordinator_guardrails: Option<CoordinatorGuardrails>,
     #[serde(default)]
     pub workdir_id: Option<String>,
     #[serde(default)]
@@ -338,6 +370,8 @@ pub struct UpdateEmployeePatch {
     pub default_target: Option<Option<EmployeeDefaultTarget>>,
     #[serde(default, deserialize_with = "deserialize_nullable_string")]
     pub permission_mode: Option<Option<String>>,
+    #[serde(rename = "coordinatorGuardrails", default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_guardrails_patch")]
+    pub coordinator_guardrails: Option<Option<CoordinatorGuardrails>>,
     #[serde(default, deserialize_with = "deserialize_nullable_string")]
     pub workdir_id: Option<Option<String>>,
     #[serde(default)]
@@ -1404,6 +1438,7 @@ fn ensure_migrated_in_dir_excluding(
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: session_id.to_string(),
                 archived_session_ids: Vec::new(),
@@ -1573,6 +1608,7 @@ pub fn create_employee_in_dir(
             emp.role_title = normalize_opt_string(input.role_title);
             emp.default_target = normalize_target(input.default_target);
             emp.permission_mode = normalize_opt_string(input.permission_mode);
+            emp.coordinator_guardrails = input.coordinator_guardrails.filter(CoordinatorGuardrails::enabled);
             emp.workdir_id = normalize_opt_string(input.workdir_id);
             emp.updated_at = now;
             let upgraded = emp.clone();
@@ -1596,6 +1632,7 @@ pub fn create_employee_in_dir(
         role_title: normalize_opt_string(input.role_title),
         default_target: normalize_target(input.default_target),
         permission_mode: normalize_opt_string(input.permission_mode),
+        coordinator_guardrails: input.coordinator_guardrails.filter(CoordinatorGuardrails::enabled),
         workdir_id: normalize_opt_string(input.workdir_id),
         active_session_id,
         archived_session_ids: Vec::new(),
@@ -1663,6 +1700,9 @@ pub fn update_employee_in_dir(
     }
     if let Some(permission_mode) = patch.permission_mode {
         emp.permission_mode = normalize_opt_string(permission_mode);
+    }
+    if let Some(policy) = patch.coordinator_guardrails {
+        emp.coordinator_guardrails = policy.filter(CoordinatorGuardrails::enabled);
     }
     if let Some(workdir_id) = patch.workdir_id {
         emp.workdir_id = normalize_opt_string(workdir_id);
@@ -1934,6 +1974,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn coordinator_guardrails_are_optional_and_canonical() {
+        let mut value = json!({"id":"e","teamAgentId":"team","name":"Lead","activeSessionId":"s","createdAt":"x","updatedAt":"x"});
+        for input in [None, Some(json!({"noWaitDispatch":false})), Some(json!({"forbidDirectCodeWrites":true}))] {
+            if let Some(policy) = input { value["coordinatorGuardrails"] = policy; }
+            let employee: EmployeeRecord = serde_json::from_value(value.clone()).unwrap();
+            let saved = serde_json::to_value(employee).unwrap();
+            assert!(saved.get("coordinator_guardrails").is_none());
+            if value["coordinatorGuardrails"]["forbidDirectCodeWrites"] == true {
+                assert_eq!(saved["coordinatorGuardrails"], json!({"forbidDirectCodeWrites":true}));
+            } else {
+                assert!(saved.get("coordinatorGuardrails").is_none());
+            }
+        }
+    }
+
+    #[test]
     fn crud_and_reset_turn_preserve_identity_and_archive_chain() {
         let dir = tempfile::tempdir().unwrap();
         let created = create_employee_in_dir(
@@ -1951,6 +2007,7 @@ mod tests {
                     ..Default::default()
                 }),
                 permission_mode: Some("auto".to_string()),
+                coordinator_guardrails: Some(CoordinatorGuardrails { forbid_direct_code_writes: true, no_wait_dispatch: false }),
                 workdir_id: Some("repo-main".to_string()),
                 active_session_id: "sess-turn-1".to_string(),
             },
@@ -1969,6 +2026,7 @@ mod tests {
                 role_title: Some(Some("全栈工程师".to_string())),
                 default_target: None,
                 permission_mode: Some(Some("fullAgency".to_string())),
+                coordinator_guardrails: None,
                 workdir_id: Some(Some("repo-hub".to_string())),
                 active_session_id: None,
             },
@@ -1978,6 +2036,12 @@ mod tests {
         assert_eq!(updated.role_title.as_deref(), Some("全栈工程师"));
         assert_eq!(updated.permission_mode.as_deref(), Some("fullAgency"));
         assert_eq!(updated.workdir_id.as_deref(), Some("repo-hub"));
+        assert!(updated.coordinator_guardrails.unwrap().forbid_direct_code_writes);
+        let cleared = update_employee_in_dir(
+            dir.path(), "emp-1",
+            serde_json::from_value(json!({"coordinatorGuardrails":{"forbidDirectCodeWrites":false}})).unwrap(),
+        ).unwrap();
+        assert!(cleared.coordinator_guardrails.is_none());
         assert_eq!(
             updated
                 .default_target
@@ -2105,6 +2169,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-im-1".to_string(),
             },
@@ -2182,6 +2247,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-existing".to_string(),
             },
@@ -2295,6 +2361,7 @@ mod tests {
                     role_title: None,
                     default_target: None,
                     permission_mode: None,
+                    coordinator_guardrails: None,
                     workdir_id: None,
                     active_session_id: "sess-butler".to_string(),
                     archived_session_ids: Vec::new(),
@@ -2308,6 +2375,7 @@ mod tests {
                     role_title: None,
                     default_target: None,
                     permission_mode: None,
+                    coordinator_guardrails: None,
                     workdir_id: None,
                     active_session_id: "sess-roster".to_string(),
                     archived_session_ids: Vec::new(),
@@ -2365,6 +2433,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-a".to_string(),
             },
@@ -2381,6 +2450,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-b".to_string(),
             },
@@ -2398,6 +2468,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-other".to_string(),
             },
@@ -2415,6 +2486,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-c".to_string(),
             },
@@ -2508,6 +2580,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-1".to_string(),
             },
@@ -2568,6 +2641,7 @@ mod tests {
                     role_title: None,
                     default_target: None,
                     permission_mode: None,
+                    coordinator_guardrails: None,
                     workdir_id: None,
                     active_session_id: "sess-older".to_string(),
                     archived_session_ids: Vec::new(),
@@ -2581,6 +2655,7 @@ mod tests {
                     role_title: None,
                     default_target: None,
                     permission_mode: None,
+                    coordinator_guardrails: None,
                     workdir_id: None,
                     active_session_id: "sess-newest".to_string(),
                     archived_session_ids: Vec::new(),
@@ -2594,6 +2669,7 @@ mod tests {
                     role_title: None,
                     default_target: None,
                     permission_mode: None,
+                    coordinator_guardrails: None,
                     workdir_id: None,
                     active_session_id: "sess-oldest".to_string(),
                     archived_session_ids: Vec::new(),
@@ -2701,6 +2777,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-1".to_string(),
             },
@@ -2728,6 +2805,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-old".to_string(),
             },
@@ -2757,6 +2835,7 @@ mod tests {
                 role_title: Some("首席架构顾问".to_string()),
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-1".to_string(),
             },
@@ -2824,6 +2903,7 @@ mod tests {
                     role_title: Some("战略顾问".to_string()),
                     default_target: None,
                     permission_mode: None,
+                    coordinator_guardrails: None,
                     workdir_id: None,
                     active_session_id: "sess-1".to_string(),
                     archived_session_ids: Vec::new(),
@@ -2837,6 +2917,7 @@ mod tests {
                     role_title: None,
                     default_target: None,
                     permission_mode: None,
+                    coordinator_guardrails: None,
                     workdir_id: None,
                     active_session_id: "sess-2".to_string(),
                     archived_session_ids: Vec::new(),
@@ -2950,6 +3031,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-1".to_string(),
             },
@@ -3015,6 +3097,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-1".to_string(),
             },
@@ -3069,6 +3152,7 @@ mod tests {
                     role_title: None,
                     default_target: None,
                     permission_mode: None,
+                    coordinator_guardrails: None,
                     workdir_id: None,
                     active_session_id: "sess-1".to_string(),
                     archived_session_ids: Vec::new(),
@@ -3082,6 +3166,7 @@ mod tests {
                     role_title: None,
                     default_target: None,
                     permission_mode: None,
+                    coordinator_guardrails: None,
                     workdir_id: None,
                     active_session_id: "sess-2".to_string(),
                     archived_session_ids: Vec::new(),
@@ -3375,6 +3460,7 @@ mod tests {
                     reasoning_effort: Some("high".to_string()),
                 }),
                 permission_mode: Some("fullAgency".to_string()),
+                coordinator_guardrails: None,
                 workdir_id: Some("wd-1".to_string()),
                 active_session_id: "sess-lead-new".to_string(),
             },
@@ -3450,6 +3536,7 @@ mod tests {
                     reasoning_effort: Some("medium".to_string()),
                 }),
                 permission_mode: Some("auto".to_string()),
+                coordinator_guardrails: None,
                 workdir_id: Some("wd-race".to_string()),
                 active_session_id: "sess-race-1".to_string(),
             },
@@ -3499,6 +3586,7 @@ mod tests {
                 role_title: Some("负责人".to_string()),
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-existing-lead".to_string(),
             },
@@ -3530,6 +3618,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-other-candidate".to_string(),
             },
@@ -3549,6 +3638,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                coordinator_guardrails: None,
                 workdir_id: None,
                 active_session_id: "sess-other-candidate".to_string(),
             },
