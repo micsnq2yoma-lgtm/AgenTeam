@@ -6,7 +6,9 @@
  * attaching via Playwright `chromium.connectOverCDP` WITHOUT `bringToFront()`.
  */
 
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import {
   existsSync,
   lstatSync,
@@ -161,6 +163,14 @@ async function waitForCdpEndpoint(cdpUrl, timeoutMs, pollIntervalMs = 250) {
   );
 }
 
+async function ensureWindowsQaWindow(pid, timeoutMs, execFileImpl) {
+  await execFileImpl('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+    fileURLToPath(new URL('./ensure-qa-window.ps1', import.meta.url)),
+    '-CandidatePid', String(pid),
+  ], { windowsHide: true, timeout: timeoutMs }); // Hide only the helper console.
+}
+
 /**
  * Launch candidate AgenTeam binary in focusless QA sandbox mode and attach via
  * Playwright `chromium.connectOverCDP` (never calls `bringToFront()`).
@@ -176,6 +186,8 @@ export async function launchQaCandidate(options) {
     env: extraEnv = {},
     homeDir,
     spawnImpl = spawn,
+    execFileImpl = promisify(execFile),
+    platform = process.platform,
     connectOverCdpImpl,
     waitForCdpImpl = waitForCdpEndpoint,
   } = options;
@@ -228,7 +240,8 @@ export async function launchQaCandidate(options) {
 
   const child = spawnImpl(binaryPath, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
+    // Leave windowsHide unset: SW_HIDE would override the first ShowWindow
+    // on Windows. --qa-no-focus lets Rust use SW_SHOWNOACTIVATE instead.
     env: childEnv,
   });
 
@@ -298,7 +311,12 @@ export async function launchQaCandidate(options) {
   };
 
   try {
+    const deadline = Date.now() + timeoutMs;
     await waitForCdpImpl(cdpUrl, timeoutMs);
+    // Some Windows hosts still leave the QA WebView hidden after its first show.
+    if (platform === 'win32' && child.pid && child.exitCode === null) {
+      await ensureWindowsQaWindow(child.pid, Math.max(1000, deadline - Date.now()), execFileImpl);
+    }
 
     if (typeof connectOverCdpImpl === 'function') {
       browser = await connectOverCdpImpl(cdpUrl);
