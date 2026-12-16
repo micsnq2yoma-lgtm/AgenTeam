@@ -220,12 +220,15 @@ describe('TeamEmployeesTab', () => {
 
     // Edit existing employee
     fireEvent.click(screen.getByRole('button', { name: '编辑 员工一号' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '禁直写业务仓' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '异步派发' }));
     fireEvent.change(screen.getByLabelText('岗位头衔'), { target: { value: '资深前端' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', expect.objectContaining({
       name: '员工一号',
       roleTitle: '资深前端',
+      coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: true },
     })));
     expect(await screen.findByText('资深前端')).toBeInTheDocument();
 

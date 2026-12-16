@@ -965,6 +965,9 @@
       "saveSuccess": "{{file}} 已保存"
     },
     "employees": {
+      "guardrails": "总控护栏",
+      "forbidDirectCodeWrites": "禁直写业务仓",
+      "noWaitDispatch": "异步派发",
       "title": "智能体名册",
       "add": "新建智能体",
       "createTitle": "新建智能体",

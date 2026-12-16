@@ -1,3 +1,4 @@
+import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordinator-guardrails';
 import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { trackInboxDelivery } from './inbox/delivery-tracker';
@@ -11922,6 +11923,9 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       : undefined;
     const soulHomeDir = teamPaths?.soulHomeDir || agentDir || undefined;
     const executionCwd = teamPaths?.executionCwd || agentDir;
+    const guardContext = () => ({
+      sessionId, employeeId: currentProductSessionMeta?.employeeId, workspacePath: soulHomeDir, cwd: executionCwd,
+    });
     const additionalReadWriteDirs = teamPaths?.additionalReadWriteDirs ?? [];
     const sdkAdditionalDirectories = buildClaudeAdditionalDirectories(
       additionalReadWriteDirs,
@@ -12151,6 +12155,8 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       canUseTool: async (toolName: string, input: unknown, options: Parameters<CanUseTool>[2]) => {
         console.debug(`[permission] canUseTool checking: ${toolName}, mode=${configState.currentPermissionMode}`);
 
+        const denial = coordinatorToolDenial(guardContext(), toolName, input);
+        if (denial) return { behavior: 'deny' as const, message: denial };
         if (currentGroupToolDenied(toolName, options.mcpServer)) {
           return { behavior: 'deny' as const, message: 'Tool unavailable for this group request' };
         }
@@ -12535,6 +12541,8 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           hooks: [
             async (input: HookInput): Promise<HookJSONOutput> => {
               const pre = input as PreToolUseHookInput;
+              const denial = coordinatorPreToolUse(guardContext(), pre.tool_name, pre.tool_input);
+              if (denial) return denial;
               if (currentGroupToolDenied(pre.tool_name, pre.mcp_server)) return {
                 hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
                   permissionDecision: 'deny' as const, permissionDecisionReason: 'Tool unavailable for this group request' },

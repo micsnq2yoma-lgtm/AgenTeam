@@ -1116,7 +1116,7 @@ mod tests {
     fn windows_launcher_captures_piped_stdout_stderr_env_and_exit_code() {
         use std::process::{Command, Stdio};
 
-        let Ok(node) = which::which("node") else {
+        let Some(node) = crate::system_binary::find("node") else {
             return;
         };
 

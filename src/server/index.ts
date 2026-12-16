@@ -1913,6 +1913,10 @@ async function routeAdminApi(
     const { handleEmployeeShow } = await import('./employees/admin-handlers');
     return await handleEmployeeShow(payload as { employeeId?: string; id?: string });
   }
+  if (route === 'employee/guardrails') {
+    const { handleEmployeeGuardrails } = await import('./employees/admin-handlers');
+    return handleEmployeeGuardrails(payload);
+  }
   if (route === 'employee/hire') {
     const { handleEmployeeHire } = await import('./employees/admin-handlers');
     const result = await handleEmployeeHire(payload, {

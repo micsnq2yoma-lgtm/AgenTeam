@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConfig } from '../../shared/types/agent';
 import { resolveSessionConfig } from '../utils/resolve-session-config';
 import {
+  handleEmployeeGuardrails,
   handleEmployeeHire,
   handleEmployeeList,
   handleEmployeeRemove,
@@ -108,10 +109,14 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     };
 
     // Hire heterogeneous Antigravity employee under a builtin-default team
+    expect(await handleEmployeeHire({
+      teamId: 'team-alpha', name: 'Lead', prompt: 'start', coordinatorGuardrails: { forbidDirectCodeWrites: true },
+    }, deps)).toMatchObject({ success: false, error: expect.stringContaining('employee send') });
     const hired = await handleEmployeeHire(
       {
         teamId: 'team-alpha',
         name: 'Gemini 四号',
+        coordinatorGuardrails: { noWaitDispatch: true },
         roleTitle: 'Backend Architect',
         runtime: 'antigravity',
         model: 'gemini-4-neon',
@@ -140,6 +145,13 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     // Verify Phase 1A employees.json schema on disk
     const persisted = readEmployees({ homeDir });
     expect(persisted).toHaveLength(1);
+    expect(persisted[0].coordinatorGuardrails).toEqual({ noWaitDispatch: true });
+    expect(handleEmployeeGuardrails({ employeeId, coordinatorGuardrails: { forbidDirectCodeWrites: true } }, { homeDir }).success).toBe(true);
+    expect(handleEmployeeGuardrails({ employeeId }, { homeDir }).data).toMatchObject({
+      coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: true },
+    });
+    expect(handleEmployeeGuardrails({ employeeId, coordinatorGuardrails: { forbidDirectCodeWrites: false, noWaitDispatch: false } }, { homeDir }).success).toBe(true);
+    expect(readEmployees({ homeDir })[0]).not.toHaveProperty('coordinatorGuardrails');
     expect(persisted[0]).toMatchObject({
       id: employeeId,
       teamAgentId: 'team-alpha',

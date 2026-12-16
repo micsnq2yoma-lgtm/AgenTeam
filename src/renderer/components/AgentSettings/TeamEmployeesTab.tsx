@@ -83,6 +83,7 @@ interface EmployeeFormState {
   providerId: string;
   model: string;
   reasoningEffort: string;
+  coordinatorGuardrails: NonNullable<EmployeeRecord['coordinatorGuardrails']>;
   permissionMode: string;
 }
 
@@ -94,6 +95,7 @@ const EMPTY_FORM: EmployeeFormState = {
   providerId: '',
   model: '',
   reasoningEffort: '',
+  coordinatorGuardrails: {},
   permissionMode: '',
 };
 
@@ -457,6 +459,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       providerId: effective?.providerId ?? '',
       model: effective?.model ?? '',
       reasoningEffort: effective?.reasoningEffort ?? '',
+      coordinatorGuardrails: emp.coordinatorGuardrails ?? {},
       permissionMode: emp.permissionMode ?? '',
     });
     setFormOpen(true);
@@ -538,6 +541,8 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           name: trimmedName,
           roleTitle: form.roleTitle.trim() ? form.roleTitle.trim() : null,
           defaultTarget: defaultTarget ?? null,
+          ...(existingBeforeSave?.coordinatorGuardrails || Object.values(form.coordinatorGuardrails).some(Boolean)
+            ? { coordinatorGuardrails: form.coordinatorGuardrails } : {}),
           permissionMode: form.permissionMode || null,
         });
         const isLeaderNow = isLeaderEmployee(updated);
@@ -621,6 +626,8 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
             name: trimmedName,
             ...(form.roleTitle.trim() ? { roleTitle: form.roleTitle.trim() } : {}),
             ...(defaultTarget ? { defaultTarget } : {}),
+            ...(Object.values(form.coordinatorGuardrails).some(Boolean)
+              ? { coordinatorGuardrails: form.coordinatorGuardrails } : {}),
             ...(form.permissionMode ? { permissionMode: form.permissionMode } : {}),
             activeSessionId: session.id,
           });
@@ -1392,6 +1399,19 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                   className="w-full"
                 />
               </div>
+
+              <fieldset className="flex flex-wrap gap-4 text-sm sm:col-span-2" disabled={saving}>
+                <legend className="mb-1 text-xs font-medium text-[var(--ink-muted)]">{t('agentSettings.employees.guardrails')}</legend>
+                {(['forbidDirectCodeWrites', 'noWaitDispatch'] as const).map(key => (
+                  <label key={key} className="flex items-center gap-2">
+                    <input type="checkbox" checked={!!form.coordinatorGuardrails[key]} onChange={event => {
+                      const checked = event.currentTarget.checked;
+                      setForm(prev => ({ ...prev, coordinatorGuardrails: { ...prev.coordinatorGuardrails, [key]: checked } }));
+                    }} />
+                    {t(`agentSettings.employees.${key}`)}
+                  </label>
+                ))}
+              </fieldset>
 
               <div className="block sm:col-span-2">
                 <span className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">

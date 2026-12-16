@@ -965,6 +965,9 @@
       "saveSuccess": "Saved {{file}}"
     },
     "employees": {
+      "guardrails": "Coordinator guardrails",
+      "forbidDirectCodeWrites": "Block direct repository writes",
+      "noWaitDispatch": "Async dispatch",
       "title": "Agents",
       "add": "New Agent",
       "createTitle": "New Agent",

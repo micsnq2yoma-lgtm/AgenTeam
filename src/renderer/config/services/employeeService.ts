@@ -1,3 +1,4 @@
+import { normalizeCoordinatorGuardrails, type CoordinatorGuardrails } from '../../../shared/types/employee';
 import { invoke } from '@tauri-apps/api/core';
 
 import {
@@ -20,6 +21,7 @@ export interface EmployeeRecord {
   name: string;
   roleTitle?: string;
   defaultTarget?: EmployeeDefaultTarget;
+  coordinatorGuardrails?: CoordinatorGuardrails;
   permissionMode?: string;
   activeSessionId: string;
   archivedSessionIds: string[];
@@ -32,6 +34,7 @@ export interface CreateEmployeeInput {
   name: string;
   roleTitle?: string;
   defaultTarget?: EmployeeDefaultTarget;
+  coordinatorGuardrails?: CoordinatorGuardrails;
   permissionMode?: string;
   activeSessionId?: string;
 }
@@ -40,6 +43,7 @@ export interface UpdateEmployeePatch {
   name?: string;
   roleTitle?: string | null;
   defaultTarget?: EmployeeDefaultTarget | null;
+  coordinatorGuardrails?: CoordinatorGuardrails | null;
   permissionMode?: string | null;
   activeSessionId?: string;
 }
@@ -199,6 +203,7 @@ export async function createEmployee(input: CreateEmployeeInput): Promise<Employ
     name: input.name.trim(),
     ...(input.roleTitle?.trim() ? { roleTitle: input.roleTitle.trim() } : {}),
     ...(cleanDefaultTarget(input.defaultTarget) ? { defaultTarget: cleanDefaultTarget(input.defaultTarget) } : {}),
+    ...(input.coordinatorGuardrails ? { coordinatorGuardrails: normalizeCoordinatorGuardrails(input.coordinatorGuardrails) } : {}),
     ...(input.permissionMode?.trim() ? { permissionMode: input.permissionMode.trim() } : {}),
     ...(input.activeSessionId?.trim() ? { activeSessionId: input.activeSessionId.trim() } : {}),
   };
@@ -224,6 +229,7 @@ export async function createEmployee(input: CreateEmployeeInput): Promise<Employ
     name: normalized.name,
     ...(normalized.roleTitle ? { roleTitle: normalized.roleTitle } : {}),
     ...(normalized.defaultTarget ? { defaultTarget: normalized.defaultTarget } : {}),
+    ...(normalized.coordinatorGuardrails ? { coordinatorGuardrails: normalized.coordinatorGuardrails } : {}),
     ...(normalized.permissionMode ? { permissionMode: normalized.permissionMode } : {}),
     activeSessionId: normalized.activeSessionId ?? nextFallbackId('session'),
     archivedSessionIds: [],
@@ -284,6 +290,11 @@ export async function updateEmployee(employeeId: string, patch: UpdateEmployeePa
     else delete next.defaultTarget;
   }
 
+  if (patch.coordinatorGuardrails !== undefined) {
+    const policy = normalizeCoordinatorGuardrails(patch.coordinatorGuardrails);
+    if (policy) next.coordinatorGuardrails = policy;
+    else delete next.coordinatorGuardrails;
+  }
   if (patch.permissionMode === null) {
     delete next.permissionMode;
   } else if (patch.permissionMode !== undefined) {

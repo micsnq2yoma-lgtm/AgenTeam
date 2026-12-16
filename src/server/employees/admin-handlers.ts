@@ -1,3 +1,4 @@
+import { normalizeCoordinatorGuardrails, type CoordinatorGuardrails } from '../../shared/types/employee';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -462,7 +463,29 @@ export async function handleEmployeeShow(
   };
 }
 
+function validPolicy(raw: unknown): raw is CoordinatorGuardrails {
+  return !!raw && typeof raw === 'object' && !Array.isArray(raw)
+    && Object.entries(raw).every(([key, value]) => ['forbidDirectCodeWrites', 'noWaitDispatch'].includes(key) && typeof value === 'boolean');
+}
+
+export function handleEmployeeGuardrails(
+  payload: { employeeId?: unknown; coordinatorGuardrails?: unknown },
+  options?: EmployeeStoreOptions,
+): EmployeeAdminResult {
+  const policy = payload.coordinatorGuardrails ?? {};
+  if (typeof payload.employeeId !== 'string' || !validPolicy(policy)) return { success: false, error: 'Invalid employee guardrails' };
+  const employee = getEmployeeById(payload.employeeId, options);
+  if (!employee) return { success: false, error: 'Employee not found' };
+  if (Object.keys(policy).length) {
+    employee.coordinatorGuardrails = normalizeCoordinatorGuardrails({ ...employee.coordinatorGuardrails, ...policy });
+    employee.updatedAt = new Date().toISOString();
+    upsertEmployee(employee, options);
+  }
+  return { success: true, data: { employeeId: employee.id, coordinatorGuardrails: employee.coordinatorGuardrails ?? {} } };
+}
+
 export interface EmployeeHirePayload extends Record<string, unknown> {
+  coordinatorGuardrails?: unknown;
   teamId?: unknown;
   teamAgentId?: unknown;
   name?: unknown;
@@ -497,6 +520,14 @@ export async function handleEmployeeHire(
         : undefined;
   const personaText = typeof payload.persona === 'string' ? payload.persona.trim() : '';
   const promptText = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
+  if (payload.coordinatorGuardrails !== undefined && !validPolicy(payload.coordinatorGuardrails)) {
+    return { success: false, error: 'Invalid employee guardrails' };
+  }
+  const coordinatorGuardrails = normalizeCoordinatorGuardrails(payload.coordinatorGuardrails);
+  // hire --prompt starts execution before publishing the roster entry.
+  if (promptText && coordinatorGuardrails) {
+    return { success: false, error: 'Hire with guardrails first, then use agenteam employee send --no-wait.' };
+  }
 
   if (!teamId) {
     return {
@@ -658,6 +689,7 @@ export async function handleEmployeeHire(
     name,
     ...(roleTitle ? { roleTitle } : {}),
     defaultTarget,
+    ...(coordinatorGuardrails ? { coordinatorGuardrails } : {}),
     ...(resolvedOverrides.resolved.permissionMode
       ? { permissionMode: resolvedOverrides.resolved.permissionMode }
       : {}),

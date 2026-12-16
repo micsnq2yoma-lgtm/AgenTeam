@@ -1,3 +1,4 @@
+import { normalizeCoordinatorGuardrails, type CoordinatorGuardrails } from '../../shared/types/employee';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -46,6 +47,7 @@ export interface EmployeeRecord {
   name: string;
   roleTitle?: string;
   defaultTarget?: ExecutionTarget;
+  coordinatorGuardrails?: CoordinatorGuardrails;
   permissionMode?: string;
   workdirId?: string;
   activeSessionId: string;
@@ -132,6 +134,7 @@ function normalizeEmployeeRecord(raw: unknown): EmployeeRecord | null {
   const archivedSessionIds = Array.isArray(obj.archivedSessionIds)
     ? obj.archivedSessionIds.filter((item): item is string => isNonEmptyString(item))
     : [];
+  const coordinatorGuardrails = normalizeCoordinatorGuardrails(obj.coordinatorGuardrails);
   const defaultTarget =
     obj.defaultTarget && typeof obj.defaultTarget === 'object'
       ? (obj.defaultTarget as ExecutionTarget)
@@ -142,6 +145,7 @@ function normalizeEmployeeRecord(raw: unknown): EmployeeRecord | null {
     name: obj.name.trim(),
     ...(isNonEmptyString(obj.roleTitle) ? { roleTitle: obj.roleTitle.trim() } : {}),
     ...(defaultTarget ? { defaultTarget } : {}),
+    ...(coordinatorGuardrails ? { coordinatorGuardrails } : {}),
     ...(isNonEmptyString(obj.permissionMode) ? { permissionMode: obj.permissionMode.trim() } : {}),
     ...(isNonEmptyString(obj.workdirId) ? { workdirId: obj.workdirId.trim() } : {}),
     activeSessionId: obj.activeSessionId.trim(),
@@ -333,6 +337,7 @@ export function writeEmployeesStore(
   const deletedSessionIds = normalizeIdList(store.deletedSessionIds);
   const normalizedEmployees = store.employees.map((emp) => ({
     ...emp,
+    coordinatorGuardrails: normalizeCoordinatorGuardrails(emp.coordinatorGuardrails),
     ...(emp.defaultTarget ? { defaultTarget: normalizeDefaultTargetForStore(emp.defaultTarget) } : {}),
   }));
   // Write only canonical `version: 1` (never emit both `version` and `schemaVersion`,
