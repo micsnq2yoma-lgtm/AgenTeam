@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import { linkSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -13,6 +13,8 @@ it('coordinator enforces the current employee policy against the team root, incl
     const repo = root + '-Hub';
     mkdirSync(root);
     mkdirSync(repo);
+    writeFileSync(join(repo, 'out.md'), 'external');
+    linkSync(join(repo, 'out.md'), join(root, 'hard.md'));
     symlinkSync(repo, join(root, 'escape'), 'junction');
     symlinkSync(join(repo, 'missing'), join(root, 'dangling'), 'junction');
     const context = { homeDir, sessionId: 's', workspacePath: root, cwd: root };
@@ -21,7 +23,7 @@ it('coordinator enforces the current employee policy against the team root, incl
     writeEmployees([employee], { homeDir });
     expect(deny(repo)).toBeUndefined();
     writeEmployees([{ ...employee, coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: true } }], { homeDir });
-    for (const path of [join(repo, 'new.md'), 'escape/sub/plan.md', 'dangling/day.md', '../Team-Hub/new.md', 'workspace/app.ts', '~/a.md', repo, '../Team-Hub/a.ts', '..\\Team-Hub/a.ts', 'escape/new/a.ts', 'escape', 'escape/../x', 'C:\\other\\x', '']) {
+    for (const path of ['hard.md', join(repo, 'new.md'), 'escape/sub/plan.md', 'dangling/day.md', '../Team-Hub/new.md', 'workspace/app.ts', '~/a.md', repo, '../Team-Hub/a.ts', '..\\Team-Hub/a.ts', 'escape/new/a.ts', 'escape', 'escape/../x', 'C:\\other\\x', '']) {
       expect(deny(path)).toContain('employee send');
     }
     expect(coordinatorToolDenial({ ...context, cwd: repo }, 'Edit', { file_path: 'src/plan.md' })).toBeTruthy();
@@ -40,9 +42,13 @@ it('coordinator enforces the current employee policy against the team root, incl
     });
     expect(coordinatorPreToolUse(context, 'Edit', { file_path: 'memory/day.md' })).toBeUndefined();
     for (const runtime of ['builtin', 'codex', 'claude-code', 'antigravity'] as const) {
-      const prompt = buildSystemPromptAppend({ type: 'desktop' }, { ...context, runtime });
+      const prompt = buildSystemPromptAppend({ type: 'desktop' }, { ...context, executionCwd: repo, runtime });
       expect(prompt).toContain('--no-wait');
-      expect(prompt).toContain('External runtimes rely on this instruction');
+      expect(prompt).toContain('Use absolute paths under the team workspace: ' + root);
+      if (runtime === 'builtin') {
+        expect(prompt).toContain('gh pr');
+        expect(prompt).not.toContain('External runtimes rely');
+      } else expect(prompt).toContain('External runtimes rely on this instruction');
     }
     writeEmployees([{ ...employee, coordinatorGuardrails: { forbidDirectCodeWrites: false } }], { homeDir });
     expect(deny(repo)).toBeUndefined();
@@ -50,5 +56,46 @@ it('coordinator enforces the current employee policy against the team root, incl
     expect(deny(repo)).toBeUndefined();
     expect(coordinatorToolDenial(context, 'Bash', { command: 'agenteam session send s -p work; sleep 30' })).toBeTruthy();
     expect(coordinatorToolDenial(context, 'Bash', { command: 'agenteam session send s -p "check sleep logic"' })).toBeUndefined();
+  } finally { rmSync(homeDir, { recursive: true, force: true }); }
+});
+
+it('checks shell arguments, quoted prompts and command positions against the current roster', () => {
+  const homeDir = mkdtempSync(join(tmpdir(), 'shell-policy-'));
+  try {
+    const ctx = { homeDir, sessionId: 'sid', workspacePath: homeDir };
+    const employee = { id: 'id', teamAgentId: 'team', name: 'Lead', activeSessionId: 'sid', archivedSessionIds: [], createdAt: 'now', updatedAt: 'now' };
+    const gate = (command: string) => coordinatorToolDenial(ctx, 'Bash', { command });
+    writeEmployees([{ ...employee, coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: true } }], { homeDir });
+    for (const cmd of [
+      "git diff --out''put=C:/outside", "rg --pr''e=script x .", 'git diff --out\\put=x',
+      'git diff -oout', 'gh pr merge 2', 'git branch -D old', 'git branch new', 'find . -delete',
+      'find . -exec touch x', 'find . -fprint out', 'agenteam employee guardrails id --no-wait-dispatch false',
+      'agenteam employee send e -p "$(pwd)"', 'agenteam session send s -p "`pwd`"', 'cat x > out', 'cat "x',
+    ]) expect.soft(gate(cmd), cmd).toContain('DENIED');
+    for (const cmd of [
+      'gh pr view 2 --json state', 'gh pr checks', 'gh pr diff', 'gh pr list', 'gh issue view 2',
+      'agenteam agent list', 'agenteam team show id', 'agenteam team list', 'agenteam task list',
+      'agenteam record list', 'agenteam employee guardrails id', 'agenteam employee current',
+      'git branch --list feat', 'git branch -a', 'git show-ref', 'find . -name "*.ts"', 'head a', 'tail a', 'wc -l a',
+      'agenteam session send s --prompt "A && B | C > D $ value"',
+      'agenteam employee send e -p "修正 A && B"', "agenteam session send s --prompt 'x | y > $z'",
+    ]) expect.soft(gate(cmd), cmd).toBeUndefined();
+    const corrupt = () => writeFileSync(join(homeDir, 'employees.json'), '{');
+    const restore = () => writeFileSync(join(homeDir, 'employees.json'), '[]');
+    corrupt();
+    expect(gate('touch x')).toContain('COORDINATOR_WRITE_DENIED');
+    expect.soft(coordinatorToolDenial({ ...ctx, sessionId: 'unknown' }, 'Write', {})).toBeUndefined();
+    restore();
+    writeEmployees([{ ...employee, coordinatorGuardrails: { noWaitDispatch: true } }], { homeDir });
+    for (const cmd of ['rg sleep src/', 'git log --grep for', 'echo "while true; sleep"']) {
+      expect.soft(gate(cmd), cmd).toBeUndefined();
+    }
+    for (const cmd of ['sleep 5', 'while true; do echo ok; done', 'echo ok | timeout 3', 'echo ok && sleep 3']) {
+      expect.soft(gate(cmd), cmd).toContain('WAIT_DENIED');
+    }
+    writeEmployees([employee], { homeDir });
+    expect(gate('sleep 5')).toBeUndefined();
+    corrupt();
+    expect(gate('sleep 5')).toBeUndefined();
   } finally { rmSync(homeDir, { recursive: true, force: true }); }
 });

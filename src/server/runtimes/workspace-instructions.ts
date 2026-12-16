@@ -90,6 +90,7 @@ export interface LayeredSoulOptions {
 }
 
 export interface EmployeePersonaResolveOptions {
+  runtime?: import('../../shared/types/runtime').RuntimeType;
   workspacePath?: string;
   sessionId?: string;
   employeeId?: string;

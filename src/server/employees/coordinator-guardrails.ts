@@ -1,6 +1,8 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { readEmployeesStoreStrict } from './employee-store';
+import type { EmployeeRecord } from '../../shared/types/employee';
+import type { RuntimeType } from '../../shared/types/runtime';
+import { readEmployeesStoreStrict, resolveEmployeesFilePath } from './employee-store';
 
 interface Context {
   employeeId?: string;
@@ -8,21 +10,43 @@ interface Context {
   homeDir?: string;
   workspacePath?: string;
   cwd?: string;
+  runtime?: RuntimeType;
 }
+
+// Scope fallback to the exact roster and session. Successful reads, including
+// an explicit disable, always supersede the previous policy.
+const lastPolicy = new Map<string, NonNullable<EmployeeRecord['coordinatorGuardrails']>>();
 
 function policyFor(ctx: Context) {
   if (!ctx.employeeId && !ctx.sessionId) return;
-  const { employees } = readEmployeesStoreStrict({ homeDir: ctx.homeDir });
-  const employee = (ctx.employeeId && employees.find(item => item.id === ctx.employeeId))
-    || employees.find(item => item.activeSessionId === ctx.sessionId || (!!ctx.sessionId && item.archivedSessionIds.includes(ctx.sessionId)));
-  return employee?.coordinatorGuardrails;
+  const path = resolveEmployeesFilePath(ctx);
+  const key = JSON.stringify([path, ctx.sessionId || ctx.employeeId]);
+  try {
+    if (lastPolicy.has(key)) lstatSync(path); // missing roster also counts as a read failure
+    const { employees } = readEmployeesStoreStrict(ctx);
+    const employee = (ctx.employeeId && employees.find(item => item.id === ctx.employeeId))
+      || employees.find(item => item.activeSessionId === ctx.sessionId || (!!ctx.sessionId && item.archivedSessionIds.includes(ctx.sessionId)));
+    const policy = employee?.coordinatorGuardrails;
+    if (policy) lastPolicy.set(key, policy);
+    else lastPolicy.delete(key);
+    return policy;
+  } catch {
+    return lastPolicy.get(key);
+  }
 }
 
 export function coordinatorInstructions(ctx: Context): string {
-  let policy;
-  try { policy = policyFor(ctx); } catch { return 'Employee policy unavailable. Defer writes and dispatch until the roster is readable.'; }
+  const policy = policyFor(ctx);
+  const builtin = !ctx.runtime || ctx.runtime === 'builtin';
   return [
-    policy?.forbidDirectCodeWrites && 'Write only planning, task and memory documents inside the team workspace. Delegate repository changes via agenteam employee send. External runtimes rely on this instruction and do not enforce the builtin tool gate.',
+    policy?.forbidDirectCodeWrites && [
+      'Write planning, task and memory documents only. Use absolute paths under the team workspace:',
+      ctx.workspacePath || '(team path unavailable, defer writes)',
+      'The execution directory may be outside it. Delegate code changes via agenteam employee send.',
+      builtin
+        ? 'Builtin tool gate active. Use Write/Edit for documents. Run one simple inspection (git status/diff/log, gh pr view/checks/diff, gh issue view, rg, find, head, tail, wc, agenteam list/show commands) or agenteam employee/session send at a time.'
+        : 'External runtimes rely on this instruction and do not enforce the builtin tool gate.',
+    ].join(' '),
     policy?.noWaitDispatch && 'Dispatch with agenteam employee send or agenteam session send --no-wait. Results return asynchronously by default. Never sleep or poll for completion.',
   ].filter(Boolean).join('\n');
 }
@@ -74,27 +98,99 @@ const writeDenied = 'COORDINATOR_WRITE_DENIED: 仅可在团队工作区写任务
 const shellTools = new Set(['Bash', 'PowerShell', 'Shell']);
 const fileTools = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
-// Do not try to infer every possible shell write. Allow simple inspection
-// and dispatch commands only. Workspace edits go through checked file tools.
-function inspectionOrDispatch(command: string): boolean {
-  if (/[;&|<>`$()\r\n]/.test(command)) return false;
-  return /^(?:agenteam (?:employee|session) (?:send|show|list|state|get)|git (?:-C [^\s]+ )?(?:status|diff|log|show)|pwd|ls|cat|rg)(?:\s|$)/.test(command)
-    && !/--(?:output|ext-diff|textconv|pre|pager|exec-path|config-env)|\s-[coP]\b/.test(command);
+// Parse a deliberately small shell subset. Unsupported expansion or escaping
+// invalidates inspection, but quoted separators stay part of the argument.
+function shellWords(command: string) {
+  const segments: string[][] = [];
+  let argv: string[] = [];
+  let word = '';
+  let started = false;
+  let quote = '';
+  let simple = true;
+  const flush = () => {
+    if (started) argv.push(word);
+    word = '';
+    started = false;
+  };
+  for (let index = 0; index < command.length; index++) {
+    const ch = command[index];
+    const literalDollar = quote === "'" || (quote === '"' && /[ \t"]/.test(command[index + 1]));
+    if (ch === '`' || ch === '\\' || (ch === '$' && !literalDollar) || /[\r\n\0]/.test(ch)) simple = false;
+    if (quote) {
+      if (ch === quote) quote = '';
+      else word += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      started = true;
+    } else if (/[;&|\r\n]/.test(ch)) {
+      simple = false;
+      flush();
+      if (argv.length) segments.push(argv);
+      argv = [];
+    } else if (ch === ' ' || ch === '\t') {
+      flush();
+    } else {
+      if (/[<>()[\]{}*?!#~^%]|\s/.test(ch)) simple = false;
+      started = true;
+      word += ch;
+    }
+  }
+  flush();
+  if (argv.length) segments.push(argv);
+  return { segments, simple: simple && !quote && segments.length === 1 };
+}
+
+function inspectionOrDispatch([bin, ...args]: string[]): boolean {
+  const [group, action, ...rest] = args;
+  if (bin === 'agenteam') {
+    if (group === 'employee' && action === 'guardrails') {
+      return rest.filter(arg => arg !== '--json').length === 1
+        && rest.every(arg => arg === '--json' || /^[\w.-]+$/.test(arg) && !arg.startsWith('-'));
+    }
+    return ['employee', 'session', 'agent', 'team', 'task', 'record'].includes(group)
+      && (['show', 'list', 'state', 'get', 'current'].includes(action)
+        || (['employee', 'session'].includes(group) && action === 'send'));
+  }
+  if (bin === 'gh') {
+    return ((group === 'pr' && ['view', 'checks', 'diff', 'list'].includes(action))
+      || (group === 'issue' && action === 'view'))
+      && rest.every(arg => !arg.startsWith('-') || /^(?:--(?:json|jq|repo|state|limit|name-only|patch|color|comments|required|base|head|author|search)|-[RqLs])$/.test(arg));
+  }
+  if (bin === 'git') {
+    const [sub, ...params] = group === '-C' ? rest : args;
+    if (sub === 'branch') {
+      return params.every(arg => (params.includes('--list') && !arg.startsWith('-'))
+        || ['-a', '-r', '-v', '-vv', '--all', '--remotes', '--list', '--show-current'].includes(arg));
+    }
+    return ['status', 'diff', 'log', 'show', 'show-ref'].includes(sub)
+      && params.every(arg => !arg.startsWith('-') || /^(?:--(?:stat|shortstat|name-only|name-status|oneline|short|branch|staged|cached|no-color|no-ext-diff|no-textconv|graph|all|heads|tags|verify|grep|since|until|author|max-count)(?:=.*)?|--|-[sbp]|-n\d*)$/.test(arg));
+  }
+  if (bin === 'find') {
+    return args.every(arg => !arg.startsWith('-') || /^-(?:name|iname|path|type|print|print0|maxdepth|mindepth|size|mtime|empty|not|or|and)$/.test(arg));
+  }
+  if (bin === 'rg') {
+    return args.every(arg => !arg.startsWith('-') || /^(?:--(?:files|hidden|glob|line-number|fixed-strings|ignore-case|count|files-with-matches)|--|-[inFlwgc]+|-[ABC]\d*)$/.test(arg));
+  }
+  return ['pwd', 'ls', 'cat', 'head', 'tail', 'wc'].includes(bin);
+}
+
+function waits(argv: string[]): boolean {
+  const first = argv.find(arg => !/^[a-z_]\w*=/i.test(arg)) ?? '';
+  return /^(?:sleep|start-sleep|timeout|watch|while|until|for)(?:\.exe)?$/i.test(first.split(/[\\/]/).pop()!);
 }
 
 export function coordinatorToolDenial(ctx: Context, tool: string, input: unknown): string | undefined {
   if (!fileTools.has(tool) && !shellTools.has(tool)) return;
-  let policy;
-  try { policy = policyFor(ctx); } catch { return 'COORDINATOR_POLICY_UNAVAILABLE: 无法核对智能体护栏，请先检查名册。'; }
+  const policy = policyFor(ctx);
   if (!policy) return;
   const args = (input ?? {}) as Record<string, unknown>;
   if (shellTools.has(tool)) {
     const command = typeof args.command === 'string' ? args.command.trim() : '';
-    if (policy.noWaitDispatch && /(?:^|[;&|\s])(?:sleep|start-sleep|while|until|watch|for|timeout)(?:\s|$)/i.test(command)
-      && !(inspectionOrDispatch(command) && /^agenteam (?:employee|session) send\s/.test(command))) {
+    const { simple, segments } = shellWords(command);
+    if (policy.noWaitDispatch && segments.some(waits)) {
       return 'COORDINATOR_WAIT_DENIED: 使用 --no-wait 异步派发，等待结果自动回流。';
     }
-    if (policy.forbidDirectCodeWrites && !inspectionOrDispatch(command)) return writeDenied;
+    if (policy.forbidDirectCodeWrites && (!simple || !inspectionOrDispatch(segments[0]))) return writeDenied;
   } else if (policy.forbidDirectCodeWrites && !writable(ctx, tool === 'NotebookEdit' ? args.notebook_path : args.file_path)) {
     return writeDenied;
   }

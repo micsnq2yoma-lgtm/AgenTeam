@@ -2759,6 +2759,8 @@ it('coordinator dispatch is async without dropping replyBack', () => {
     expect(validateInternalCliInvocation(positional, flags)).toBeUndefined();
     expect(buildRequestBody(group, 'send', ['id'], flags)).toMatchObject({ prompt: 'work', replyBack: true });
     expect(buildRequestBody(group, 'send', ['id'], { ...flags, noReply: true }).replyBack).toBe(false);
+    const extra = parseArgs([group, 'send', 'id', '--no-wait', 'false', '-p', 'work']);
+    expect(validateInternalCliInvocation(extra.positional, extra.flags)).toBeDefined();
     const bad = parseArgs([group, 'send', 'id', '--no-wait=false', '-p', 'work']);
     expect(validateInternalCliInvocation(bad.positional, bad.flags)).toBeDefined();
   }
