@@ -894,25 +894,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     count: number;
   } | null>(null);
 
-  // Close all dropdown menus (plus, mode, model, provider)
-  const closeAllMenus = useCallback(() => {
-    setShowPlusMenu(false);
-    setShowModeMenu(false);
-    setShowModelMenu(false);
-    setShowToolMenu(false);
-  }, []);
-
-  // Close all menus when clicking outside (toolbar buttons use stopPropagation to prevent this)
-  useEffect(() => {
-    const handleClickOutside = () => {
-      closeAllMenus();
-      setShowSlashMenu(false);
-      setSlashPosition(null);
-    };
-    document.addEventListener('click', handleClickOutside);
-    return () => document.removeEventListener('click', handleClickOutside);
-  }, [closeAllMenus]);
-
   useEffect(() => {
     textareaRef.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- textareaRef is stable
@@ -2100,11 +2081,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               viewportPadding={{ top: 52, bottom: 8, left: 8, right: 8 }}
               className="overflow-y-auto"
               open={showSlashMenu}
-              onClose={() => setShowSlashMenu(false)}
+              onClose={() => { setShowSlashMenu(false); setSlashPosition(null); }}
               anchorRef={textareaWrapperRef}
               placement="top-start"
               offset={8}
-              closeOnEscape={false}
               style={{ boxShadow: 'var(--shadow-md)' }}
             >
               <SlashCommandMenu
