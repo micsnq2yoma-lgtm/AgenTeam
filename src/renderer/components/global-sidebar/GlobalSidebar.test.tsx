@@ -845,7 +845,13 @@ describe('GlobalSidebar rail flyout', () => {
     expect(onOpenMeeting).toHaveBeenCalledTimes(1);
 
     const cardsGrid = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-nav-cards]')!;
-    expect(cardsGrid).toHaveClass('grid-cols-3');
+    expect(cardsGrid).toHaveClass('global-sidebar-nav-segmented', 'grid-cols-3');
+    // Plan B Segmented Bar order: Project Management | Knowledge | Tasks
+    expect(
+      Array.from(cardsGrid.querySelectorAll<HTMLElement>('[data-global-sidebar-nav-card]')).map(
+        (el) => el.getAttribute('data-global-sidebar-nav-card'),
+      ),
+    ).toEqual(['project-management', 'knowledge', 'tasks']);
 
     const tasksCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) });
     expect(tasksCard).toHaveClass('global-sidebar-nav-card');
@@ -877,11 +883,11 @@ describe('GlobalSidebar rail flyout', () => {
     fireEvent.click(knowledgeCard);
     expect(onOpenKnowledge).toHaveBeenCalledTimes(1);
 
-    // 3rd cell in Row 2: Morandi warm-clay Project Management card + dynamic alert badge.
+    // 1st cell in Row 2 Segmented Bar: Project Management with subtle terracotta icon accent + dynamic alert badge.
     const pmCard = within(cardsGrid).getByRole('button', {
       name: String(i18n.t('app:globalSidebar.projectManagement')),
     });
-    expect(pmCard).toHaveClass('global-sidebar-pm-card');
+    expect(pmCard).toHaveClass('global-sidebar-nav-card', 'global-sidebar-pm-card');
     expect(pmCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.projectManagement')));
     expect(pmCard.querySelector('.global-sidebar-nav-adaptive-icon')).not.toBeNull();
     expect(pmCard.querySelector('.global-sidebar-nav-label-short')?.textContent).toBe(
@@ -3701,6 +3707,13 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(trayBlock).toContain('container-name: global-sidebar-nav;');
     expect(indexCss).toContain('@container global-sidebar-nav (min-width: 262px)');
     expect(indexCss).toContain('@container global-sidebar-nav (min-width: 332px)');
+
+    // Plan B Segmented Bar: unified warm-gray outer bar, 1px vertical hairlines, no solid terracotta PM card fill.
+    expect(indexCss).toContain('.global-sidebar-nav-segmented {');
+    expect(indexCss).toContain(
+      '.global-sidebar-nav-segmented > .global-sidebar-nav-card + .global-sidebar-nav-card::before',
+    );
+    expect(indexCss).not.toContain('--sidebar-pm-bg: #F0D6C5');
 
     // Team card avatar status dot anchored to top-left corner (not bottom-right).
     const activitySlotIdx = indexCss.indexOf('.global-sidebar-team-activity-slot {');

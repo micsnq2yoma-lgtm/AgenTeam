@@ -1778,44 +1778,10 @@ export default memo(function GlobalSidebar({
                 </button>
               </div>
 
-              <div className="global-sidebar-nav-row-3 grid grid-cols-3 gap-1.5" data-global-sidebar-nav-cards>
-                <button
-                  type="button"
-                  onClick={handleOpenTaskCenter}
-                  aria-current={activeView === 'taskcenter' ? 'page' : undefined}
-                  aria-label={t('globalSidebar.tasks')}
-                  title={t('globalSidebar.tasks')}
-                  data-global-sidebar-nav-button
-                  data-global-sidebar-nav-card="tasks"
-                  className="global-sidebar-nav-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                >
-                  <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
-                    <TasksIcon className="global-sidebar-nav-card-icon h-[13px] w-[13px]" />
-                  </span>
-                  <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.tasksShort')}</span>
-                  <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.tasks')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onOpenKnowledge?.()}
-                  disabled={!onOpenKnowledge}
-                  aria-current={isKnowledgeActive ? 'page' : undefined}
-                  aria-label={t('globalSidebar.knowledge')}
-                  title={t('globalSidebar.knowledge')}
-                  data-global-sidebar-nav-button
-                  data-global-sidebar-nav-card="knowledge"
-                  className={`global-sidebar-nav-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                    !onOpenKnowledge ? 'cursor-not-allowed opacity-45' : ''
-                  }`}
-                >
-                  <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
-                    <BookIcon className="global-sidebar-nav-card-icon h-[13px] w-[13px]" />
-                  </span>
-                  <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.knowledgeShort')}</span>
-                  <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
-                </button>
-
+              <div
+                className="global-sidebar-nav-segmented global-sidebar-nav-row-3 grid grid-cols-3"
+                data-global-sidebar-nav-cards
+              >
                 <button
                   type="button"
                   onClick={() => onOpenProjectManagement?.()}
@@ -1825,7 +1791,7 @@ export default memo(function GlobalSidebar({
                   title={t('globalSidebar.projectManagement')}
                   data-global-sidebar-nav-button
                   data-global-sidebar-nav-card="project-management"
-                  className={`global-sidebar-pm-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  className={`global-sidebar-nav-card global-sidebar-pm-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     !onOpenProjectManagement ? 'cursor-not-allowed opacity-45' : ''
                   }`}
                 >
@@ -1842,6 +1808,43 @@ export default memo(function GlobalSidebar({
                       {projectManagementAlertCount > 99 ? '99+' : projectManagementAlertCount}
                     </span>
                   )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenKnowledge?.()}
+                  disabled={!onOpenKnowledge}
+                  aria-current={isKnowledgeActive ? 'page' : undefined}
+                  aria-label={t('globalSidebar.knowledge')}
+                  title={t('globalSidebar.knowledge')}
+                  data-global-sidebar-nav-button
+                  data-global-sidebar-nav-card="knowledge"
+                  className={`global-sidebar-nav-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    !onOpenKnowledge ? 'cursor-not-allowed opacity-45' : ''
+                  }`}
+                >
+                  <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
+                    <BookIcon className="global-sidebar-nav-card-icon h-[13px] w-[13px]" />
+                  </span>
+                  <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.knowledgeShort')}</span>
+                  <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenTaskCenter}
+                  aria-current={activeView === 'taskcenter' ? 'page' : undefined}
+                  aria-label={t('globalSidebar.tasks')}
+                  title={t('globalSidebar.tasks')}
+                  data-global-sidebar-nav-button
+                  data-global-sidebar-nav-card="tasks"
+                  className="global-sidebar-nav-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
+                    <TasksIcon className="global-sidebar-nav-card-icon h-[13px] w-[13px]" />
+                  </span>
+                  <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.tasksShort')}</span>
+                  <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.tasks')}</span>
                 </button>
               </div>
             </div>

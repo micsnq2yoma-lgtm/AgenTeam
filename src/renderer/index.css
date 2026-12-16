@@ -923,30 +923,59 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
+/* Plan B: Unified warm-gray Segmented Bar for Row 2 (Project Management | Knowledge | Tasks). */
+.global-sidebar-nav-segmented {
+  padding: 2px;
+  border-radius: 12px;
+  background: var(--sidebar-footer-ctrl-bg);
+  border: 1px solid var(--sidebar-footer-ctrl-border);
+}
+
 .global-sidebar-nav-card {
   position: relative;
   overflow: hidden;
-  height: 2.125rem;
-  border-radius: 10px;
-  background: var(--sidebar-footer-ctrl-bg);
-  border: 1px solid var(--sidebar-footer-ctrl-border);
+  height: 1.875rem;
+  border-radius: 9px;
+  background: transparent;
+  border: 1px solid transparent;
   color: var(--ink-secondary);
   box-shadow: none;
   transition:
-    background 0.2s ease,
-    border-color 0.2s ease,
-    box-shadow 0.2s ease,
-    color 0.2s ease;
+    background 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    color 0.18s ease;
+}
+
+.global-sidebar-nav-segmented > .global-sidebar-nav-card + .global-sidebar-nav-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 1px;
+  background: color-mix(in srgb, var(--line-strong) 55%, transparent);
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+.global-sidebar-nav-segmented > .global-sidebar-nav-card:hover:not(:disabled)::before,
+.global-sidebar-nav-segmented > .global-sidebar-nav-card:focus-visible:not(:disabled)::before,
+.global-sidebar-nav-segmented > .global-sidebar-nav-card[aria-current='page']::before,
+.global-sidebar-nav-segmented > .global-sidebar-nav-card:hover:not(:disabled) + .global-sidebar-nav-card::before,
+.global-sidebar-nav-segmented > .global-sidebar-nav-card:focus-visible:not(:disabled) + .global-sidebar-nav-card::before,
+.global-sidebar-nav-segmented > .global-sidebar-nav-card[aria-current='page'] + .global-sidebar-nav-card::before {
+  opacity: 0;
 }
 
 .global-sidebar-nav-card-icon {
   color: var(--ink-muted);
-  transition: color 0.2s ease;
+  transition: color 0.18s ease;
 }
 
 .global-sidebar-nav-card:hover:not(:disabled),
 .global-sidebar-nav-card:focus-visible:not(:disabled) {
-  background: var(--sidebar-footer-hover-bg);
+  background: var(--paper-elevated);
   border-color: var(--sidebar-footer-hover-border);
   box-shadow: var(--sidebar-footer-hover-shadow);
   color: var(--ink);
@@ -963,6 +992,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   border-color: var(--sidebar-footer-active-border);
   box-shadow: var(--sidebar-footer-active-shadow);
   color: var(--ink);
+  font-weight: 600;
 }
 
 .global-sidebar-nav-card[aria-current='page']:hover:not(:disabled),
@@ -973,44 +1003,11 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   color: var(--ink);
 }
 
-/* Morandi warm-clay Project Management cell inside the 3-column adaptive nav row */
+/* Subtle warm-terracotta icon & alert badge accent for Project Management inside the Segmented Bar */
 .global-sidebar-pm-card {
-  --sidebar-pm-bg: #F0D6C5;
-  --sidebar-pm-hover: #E9C9B4;
-  --sidebar-pm-border: #DFC0AC;
-  --sidebar-pm-ink: #4A2B1B;
   --sidebar-pm-icon: #B85C38;
   --sidebar-pm-badge-bg: #9C4220;
   --sidebar-pm-badge-ink: #FFFBF7;
-
-  position: relative;
-  overflow: hidden;
-  height: 2.125rem;
-  border-radius: 10px;
-  background-color: var(--sidebar-pm-bg);
-  border: 1px solid var(--sidebar-pm-border);
-  color: var(--sidebar-pm-ink);
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    transform 160ms var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
-.global-sidebar-pm-card:hover:not(:disabled),
-.global-sidebar-pm-card:focus-visible:not(:disabled) {
-  background-color: var(--sidebar-pm-hover);
-  border-color: color-mix(in srgb, var(--sidebar-pm-icon) 45%, var(--sidebar-pm-border));
-}
-
-.global-sidebar-pm-card:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
-.global-sidebar-pm-card[aria-current='page'] {
-  background-color: var(--sidebar-pm-hover);
-  border-color: var(--sidebar-pm-icon);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sidebar-pm-icon) 36%, transparent);
 }
 
 .global-sidebar-pm-icon {
@@ -1035,10 +1032,6 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 :is(.dark, html[data-color-scheme='dark']) .global-sidebar-pm-card {
-  --sidebar-pm-bg: #3D2B22;
-  --sidebar-pm-hover: #493328;
-  --sidebar-pm-border: #6B4736;
-  --sidebar-pm-ink: #F6DFD2;
   --sidebar-pm-icon: #E89674;
   --sidebar-pm-badge-bg: #E89674;
   --sidebar-pm-badge-ink: #24150E;
@@ -1445,15 +1438,14 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
   .global-sidebar-meeting-badge,
   .global-sidebar-nav-card,
   .global-sidebar-nav-card-icon,
-  .global-sidebar-pm-card,
+  .global-sidebar-nav-segmented > .global-sidebar-nav-card + .global-sidebar-nav-card::before,
   .global-sidebar-pm-badge {
     transition: none;
   }
 
   .global-sidebar-meeting-btn:hover:not(:disabled),
   .global-sidebar-meeting-btn:active:not(:disabled),
-  .global-sidebar-meeting-btn:hover:not(:disabled) .global-sidebar-meeting-badge,
-  .global-sidebar-pm-card:active:not(:disabled) {
+  .global-sidebar-meeting-btn:hover:not(:disabled) .global-sidebar-meeting-badge {
     transform: none;
   }
 
