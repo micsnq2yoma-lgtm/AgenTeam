@@ -161,7 +161,7 @@ pub fn run_updater_selfcheck(args: &[String]) -> i32 {
     let result_file = cfg.result_file.clone();
     let app = match tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .build(tauri::generate_context!())
+        .build(app_context())
     {
         Ok(app) => app,
         Err(err) => {
