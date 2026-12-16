@@ -931,6 +931,11 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   border: 1px solid var(--sidebar-footer-ctrl-border);
 }
 
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-nav-segmented {
+  background: color-mix(in srgb, var(--paper-inset) 75%, var(--paper));
+  border-color: var(--line);
+}
+
 .global-sidebar-nav-card {
   position: relative;
   overflow: hidden;
@@ -975,10 +980,15 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 
 .global-sidebar-nav-card:hover:not(:disabled),
 .global-sidebar-nav-card:focus-visible:not(:disabled) {
-  background: var(--paper-elevated);
-  border-color: var(--sidebar-footer-hover-border);
-  box-shadow: var(--sidebar-footer-hover-shadow);
+  background: color-mix(in srgb, var(--paper-elevated) 55%, transparent);
+  border-color: transparent;
+  box-shadow: none;
   color: var(--ink);
+}
+
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-nav-card:hover:not(:disabled),
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-nav-card:focus-visible:not(:disabled) {
+  background: color-mix(in srgb, var(--paper-elevated) 52%, transparent);
 }
 
 .global-sidebar-nav-card:hover:not(:disabled) .global-sidebar-nav-card-icon,
@@ -988,26 +998,35 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 .global-sidebar-nav-card[aria-current='page'] {
-  background: var(--sidebar-footer-active-bg);
-  border-color: var(--sidebar-footer-active-border);
-  box-shadow: var(--sidebar-footer-active-shadow);
+  background: var(--paper-elevated);
+  border-color: color-mix(in srgb, var(--line-strong) 45%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink);
   font-weight: 600;
 }
 
 .global-sidebar-nav-card[aria-current='page']:hover:not(:disabled),
 .global-sidebar-nav-card[aria-current='page']:focus-visible:not(:disabled) {
-  background: var(--sidebar-footer-active-bg);
-  border-color: var(--sidebar-footer-active-border);
-  box-shadow: var(--sidebar-footer-active-shadow);
+  background: var(--paper-elevated);
+  border-color: color-mix(in srgb, var(--line-strong) 45%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink);
 }
 
-/* Subtle warm-terracotta icon & alert badge accent for Project Management inside the Segmented Bar */
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-nav-card[aria-current='page'],
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-nav-card[aria-current='page']:hover:not(:disabled),
+:is(.dark, html[data-color-scheme='dark']) .global-sidebar-nav-card[aria-current='page']:focus-visible:not(:disabled) {
+  background: color-mix(in srgb, var(--paper-elevated) 92%, var(--ink));
+  border-color: color-mix(in srgb, var(--line-strong) 70%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--paper-inset) 70%, transparent);
+  color: var(--ink);
+}
+
+/* Subtle semantic accent icon & alert badge for Project Management inside the Segmented Bar */
 .global-sidebar-pm-card {
-  --sidebar-pm-icon: #B85C38;
-  --sidebar-pm-badge-bg: #9C4220;
-  --sidebar-pm-badge-ink: #FFFBF7;
+  --sidebar-pm-icon: var(--accent);
+  --sidebar-pm-badge-bg: var(--accent);
+  --sidebar-pm-badge-ink: var(--paper-elevated);
 }
 
 .global-sidebar-pm-icon {
@@ -1032,9 +1051,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 :is(.dark, html[data-color-scheme='dark']) .global-sidebar-pm-card {
-  --sidebar-pm-icon: #E89674;
-  --sidebar-pm-badge-bg: #E89674;
-  --sidebar-pm-badge-ink: #24150E;
+  --sidebar-pm-badge-ink: var(--paper);
 }
 
 /* A workspace just created from the New Agent panel flashes once, then

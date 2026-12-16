@@ -944,14 +944,16 @@ describe('GlobalSidebar rail flyout', () => {
     const railButtons = within(primaryNav).getAllByRole('button');
     expect(railButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
       String(i18n.t('app:globalSidebar.meeting')),
-      String(i18n.t('app:globalSidebar.tasks')),
-      String(i18n.t('app:globalSidebar.knowledge')),
       String(i18n.t('app:globalSidebar.projectManagement')),
+      String(i18n.t('app:globalSidebar.knowledge')),
+      String(i18n.t('app:globalSidebar.tasks')),
     ]);
+    fireEvent.click(railButtons[1]);
+    expect(onOpenProjectManagement).toHaveBeenCalledTimes(2);
     fireEvent.click(railButtons[2]);
     expect(onOpenKnowledge).toHaveBeenCalledTimes(2);
     fireEvent.click(railButtons[3]);
-    expect(onOpenProjectManagement).toHaveBeenCalledTimes(2);
+    expect(onOpenTaskCenter).toHaveBeenCalledTimes(2);
   });
 
   it('uses instant portaled tooltips for workspace header and row actions', () => {
@@ -3686,9 +3688,9 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(activeHoverIdx).toBeGreaterThan(-1);
 
     const activeHoverBlock = indexCss.slice(activeHoverIdx, activeHoverIdx + 360);
-    expect(activeHoverBlock).toContain('background: var(--sidebar-footer-active-bg);');
-    expect(activeHoverBlock).toContain('border-color: var(--sidebar-footer-active-border);');
-    expect(activeHoverBlock).toContain('box-shadow: var(--sidebar-footer-active-shadow);');
+    expect(activeHoverBlock).toContain('background: var(--paper-elevated);');
+    expect(activeHoverBlock).toContain('border-color: color-mix(in srgb, var(--line-strong) 45%, transparent);');
+    expect(activeHoverBlock).toContain('box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 8%, transparent);');
     expect(activeHoverBlock).toContain('color: var(--ink);');
 
     expect(indexCss).not.toContain('.global-sidebar-nav-card::after');
@@ -3708,12 +3710,15 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(indexCss).toContain('@container global-sidebar-nav (min-width: 262px)');
     expect(indexCss).toContain('@container global-sidebar-nav (min-width: 332px)');
 
-    // Plan B Segmented Bar: unified warm-gray outer bar, 1px vertical hairlines, no solid terracotta PM card fill.
+    // Plan B Segmented Bar: unified warm-gray outer bar (with darker inset in dark mode),
+    // 1px vertical hairlines, pure warm-white active slider, semantic-only PM accent tokens.
     expect(indexCss).toContain('.global-sidebar-nav-segmented {');
+    expect(indexCss).toContain(":is(.dark, html[data-color-scheme='dark']) .global-sidebar-nav-segmented {");
     expect(indexCss).toContain(
       '.global-sidebar-nav-segmented > .global-sidebar-nav-card + .global-sidebar-nav-card::before',
     );
     expect(indexCss).not.toContain('--sidebar-pm-bg: #F0D6C5');
+    expect(indexCss).not.toContain('--sidebar-pm-icon: #B85C38');
 
     // Team card avatar status dot anchored to top-left corner (not bottom-right).
     const activitySlotIdx = indexCss.indexOf('.global-sidebar-team-activity-slot {');

@@ -1859,10 +1859,11 @@ export default memo(function GlobalSidebar({
               />
               <SidebarNavButton
                 expanded={false}
-                active={activeView === 'taskcenter'}
-                icon={<TasksIcon className="h-4 w-4" />}
-                label={t('globalSidebar.tasks')}
-                onClick={handleOpenTaskCenter}
+                active={isProjectManagementActive}
+                disabled={!onOpenProjectManagement}
+                icon={<GanttIcon className="h-4 w-4" />}
+                label={t('globalSidebar.projectManagement')}
+                onClick={() => onOpenProjectManagement?.()}
               />
               <SidebarNavButton
                 expanded={false}
@@ -1874,11 +1875,10 @@ export default memo(function GlobalSidebar({
               />
               <SidebarNavButton
                 expanded={false}
-                active={isProjectManagementActive}
-                disabled={!onOpenProjectManagement}
-                icon={<GanttIcon className="h-4 w-4" />}
-                label={t('globalSidebar.projectManagement')}
-                onClick={() => onOpenProjectManagement?.()}
+                active={activeView === 'taskcenter'}
+                icon={<TasksIcon className="h-4 w-4" />}
+                label={t('globalSidebar.tasks')}
+                onClick={handleOpenTaskCenter}
               />
             </>
           )}
