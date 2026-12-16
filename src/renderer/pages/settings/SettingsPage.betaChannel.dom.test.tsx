@@ -95,7 +95,7 @@ type ExtraSettingsProps = {
   onUpdateChannelChange?: (channel: 'stable' | 'beta') => void;
   onCheckUpdaterEligibility?: () => Promise<UpdaterEligibilityResult | null>;
   onCheckForUpdate?: () => Promise<
-    'up-to-date' | 'downloading' | 'error' | 'revoked' | 'integrity' | 'transient' | 'silent' | 'ahead'
+    'up-to-date' | 'available' | 'downloading' | 'error' | 'revoked' | 'integrity' | 'transient' | 'silent' | 'ahead'
   >;
 };
 

@@ -6,6 +6,7 @@ import type {
   UpdaterChannel,
   UpdaterEligibilityResult,
   UpdaterErrorCode,
+  UpdaterPhase,
 } from '@/hooks/useUpdater';
 
 export type SubscriptionStatus = SubscriptionStatusWithVerify;
@@ -42,7 +43,12 @@ export interface SettingsProps {
   onSectionChange?: () => void;
   isActive?: boolean;
   updateReady?: boolean;
+  updateAvailable?: boolean;
+  updatePhase?: UpdaterPhase;
   updateVersion?: string | null;
+  updateNotes?: string | null;
+  skippedVersion?: string | null;
+  autoCheckEnabled?: boolean;
   updateChannel?: UpdaterChannel;
   updateSelectedChannel?: UpdaterChannel;
   updateBetaAllowed?: boolean;
@@ -55,5 +61,9 @@ export interface SettingsProps {
   onUpdateChannelChange?: (channel: UpdaterChannel) => void | Promise<void>;
   onCheckUpdaterEligibility?: () => Promise<UpdaterEligibilityResult | null>;
   onCheckForUpdate?: () => Promise<CheckUpdateResult>;
+  onDownloadAvailable?: () => void | Promise<void>;
+  onSkipVersion?: (version: string) => void | Promise<void>;
+  onClearSkippedVersion?: () => void | Promise<void>;
+  onSetAutoCheck?: (enabled: boolean) => void | Promise<void>;
   onRestartAndUpdate?: () => void;
 }
