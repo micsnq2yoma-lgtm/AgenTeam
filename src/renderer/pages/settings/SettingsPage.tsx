@@ -26,6 +26,7 @@ import {
   PlayIcon,
 } from '@/components/icons';
 import { ExternalLink } from '@/components/ExternalLink';
+import Markdown from '@/components/Markdown';
 import React, {
   useCallback,
   useEffect,
@@ -469,7 +470,12 @@ export default function Settings({
   onSectionChange,
   isActive,
   updateReady: propUpdateReady,
+  updateAvailable = false,
+  updatePhase,
   updateVersion: propUpdateVersion,
+  updateNotes = null,
+  skippedVersion = null,
+  autoCheckEnabled = true,
   updateChannel = 'stable',
   updateSelectedChannel,
   updateBetaAllowed = false,
@@ -482,6 +488,10 @@ export default function Settings({
   updateInstalling,
   updatePreparing,
   onCheckForUpdate,
+  onDownloadAvailable,
+  onSkipVersion,
+  onClearSkippedVersion,
+  onSetAutoCheck,
   onRestartAndUpdate,
 }: SettingsProps & SettingsBetaChannelProps) {
   const linuxDesktop = isLinuxDesktop();
@@ -5770,7 +5780,10 @@ export default function Settings({
                           }}
                         />
                       )}
-                    {!linuxDesktop && !propUpdateReady && !updateDownloading && (
+                    {!linuxDesktop &&
+                      !propUpdateReady &&
+                      !updateDownloading &&
+                      !updateAvailable && (
                       <button
                         type="button"
                         onClick={async () => {
@@ -5818,76 +5831,169 @@ export default function Settings({
                       {tSettings('about.manualLinuxUpdate')}
                     </p>
                   )}
-                  {!linuxDesktop && updateDownloading && propUpdateVersion && (
-                    <div className="mt-3 space-y-2">
-                      <div className="flex items-center gap-2 text-sm text-[var(--ink-secondary)]">
-                        <LoaderIcon className="h-4 w-4 animate-spin text-[var(--accent)]" />
-                        <span>
-                          {updateChannel === 'beta'
-                            ? tSettings('about.downloadingVersionBeta', {
-                                version: propUpdateVersion,
-                                progress:
-                                  downloadProgress != null
-                                    ? `... ${downloadProgress}%`
-                                    : '...',
-                              })
-                            : tSettings('about.downloadingVersion', {
-                                version: propUpdateVersion,
-                                progress:
-                                  downloadProgress != null
-                                    ? `... ${downloadProgress}%`
-                                    : '...',
-                              })}
-                        </span>
-                      </div>
-                      {downloadProgress != null && (
-                        <div className="h-1.5 w-48 overflow-hidden rounded-full bg-[var(--paper-inset)]">
-                          <div
-                            className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
-                            style={{ width: `${downloadProgress}%` }}
-                          />
+                  {!linuxDesktop &&
+                    propUpdateVersion &&
+                    (updateAvailable ||
+                      updateDownloading ||
+                      (propUpdateReady && !updatePreparing)) && (
+                      <div className="mt-4 w-full max-w-md rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-4 text-left">
+                        <div className="flex items-center justify-between gap-2">
+                          {updateDownloading ? (
+                            <div className="flex items-center gap-2 text-sm text-[var(--ink-secondary)]">
+                              <LoaderIcon className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
+                              <span>
+                                {updateChannel === 'beta'
+                                  ? tSettings('about.downloadingVersionBeta', {
+                                      version: propUpdateVersion,
+                                      progress:
+                                        downloadProgress != null
+                                          ? `... ${downloadProgress}%`
+                                          : '...',
+                                    })
+                                  : tSettings('about.downloadingVersion', {
+                                      version: propUpdateVersion,
+                                      progress:
+                                        downloadProgress != null
+                                          ? `... ${downloadProgress}%`
+                                          : '...',
+                                    })}
+                              </span>
+                            </div>
+                          ) : (
+                            <span
+                              className={`text-sm font-medium ${
+                                propUpdateReady
+                                  ? 'text-[var(--success)]'
+                                  : 'text-[var(--ink)]'
+                              }`}
+                            >
+                              {updateChannel === 'beta'
+                                ? tSettings('about.updateReadyBeta', {
+                                    version: propUpdateVersion,
+                                  })
+                                : tSettings('about.updateReady', {
+                                    version: propUpdateVersion,
+                                  })}
+                            </span>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )}
-                  {/* Hidden during silent replacement (updatePreparing) for the
-                                        same reason CustomTitleBar hides its button: pending bytes
-                                        are mid-replacement, click would hit inconsistent state. */}
-                  {!linuxDesktop && propUpdateReady && propUpdateVersion && !updatePreparing && (
-                    <div className="mt-3 flex items-center gap-2">
-                      <span className="text-sm text-[var(--success)]">
-                        {updateChannel === 'beta'
-                          ? tSettings('about.updateReadyBeta', {
-                              version: propUpdateVersion,
-                            })
-                          : tSettings('about.updateReady', {
-                              version: propUpdateVersion,
-                            })}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={
-                          updateInstalling ? undefined : onRestartAndUpdate
-                        }
-                        disabled={updateInstalling}
-                        className="rounded-lg bg-[var(--success)] px-3 py-1.5 text-xs font-medium text-[var(--on-success)] transition-colors hover:opacity-90 disabled:opacity-80 disabled:cursor-wait"
-                      >
-                        {updateInstalling
-                          ? tSettings('about.installing')
-                          : tSettings('about.restartInstall')}
-                      </button>
-                    </div>
-                  )}
+                        {updateNotes && updateNotes.trim().length > 0 && (
+                          <div className="mt-2.5 max-h-[180px] overflow-y-auto text-sm text-[var(--ink)]">
+                            <Markdown compact>{updateNotes.trim()}</Markdown>
+                          </div>
+                        )}
+                        {updateDownloading && downloadProgress != null && (
+                          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--paper-inset)]">
+                            <div
+                              className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+                              style={{ width: `${downloadProgress}%` }}
+                            />
+                          </div>
+                        )}
+                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--line-subtle)] pt-3">
+                          <button
+                            type="button"
+                            disabled={updateInstalling}
+                            onClick={() => void onSkipVersion?.(propUpdateVersion)}
+                            className="rounded-md px-1.5 py-1 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)] disabled:opacity-50"
+                          >
+                            {tSettings('about.skipVersion')}
+                          </button>
+                          {updateDownloading ? (
+                            <button
+                              type="button"
+                              disabled
+                              className="flex items-center gap-1.5 rounded-lg bg-[var(--success)] px-3 py-1.5 text-xs font-medium text-[var(--on-success)] opacity-80 cursor-wait"
+                            >
+                              <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
+                              {tSettings('about.downloadingShort')}
+                            </button>
+                          ) : propUpdateReady ? (
+                            <button
+                              type="button"
+                              onClick={
+                                updateInstalling ? undefined : onRestartAndUpdate
+                              }
+                              disabled={updateInstalling}
+                              className="rounded-lg bg-[var(--success)] px-3 py-1.5 text-xs font-medium text-[var(--on-success)] transition-colors hover:opacity-90 disabled:opacity-80 disabled:cursor-wait"
+                            >
+                              {updateInstalling
+                                ? tSettings('about.installing')
+                                : tSettings('about.restartInstall')}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void onDownloadAvailable?.()}
+                              className="rounded-lg bg-[var(--success)] px-3 py-1.5 text-xs font-medium text-[var(--on-success)] transition-colors hover:opacity-90"
+                            >
+                              {tSettings('about.downloadAndUpdate')}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  {!linuxDesktop &&
+                    skippedVersion &&
+                    !updateAvailable &&
+                    !updateDownloading &&
+                    !propUpdateReady &&
+                    (!updatePhase || updatePhase === 'idle') && (
+                      <div className="mt-4 flex w-full max-w-md items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper)] px-4 py-2.5 text-left">
+                        <span className="text-xs text-[var(--ink-muted)]">
+                          {tSettings('about.skippedVersionLabel', {
+                            version: skippedVersion,
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void onClearSkippedVersion?.()}
+                          className="rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--paper-inset)]"
+                        >
+                          {tSettings('about.updateAnyway')}
+                        </button>
+                      </div>
+                    )}
                   {!linuxDesktop &&
                     settingsUpdateIssueKey &&
                     !propUpdateReady &&
-                    !updateDownloading && (
+                    !updateDownloading &&
+                    !updateAvailable && (
                       <p role="status" className="mt-3 text-xs text-[var(--error)]">
                         {tSettings(settingsUpdateIssueKey)}
                       </p>
                     )}
                 </div>
               </div>
+
+              {/* Auto-check updates toggle (minimalist: label + switch only) */}
+              {!linuxDesktop && (
+                <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-medium text-[var(--ink)]">
+                      {tSettings('about.autoCheckTitle')}
+                    </h3>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoCheckEnabled}
+                      aria-label={tSettings('about.autoCheckTitle')}
+                      onClick={() => void onSetAutoCheck?.(!autoCheckEnabled)}
+                      className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
+                        autoCheckEnabled
+                          ? 'bg-[var(--accent)]'
+                          : 'bg-[var(--line-strong)]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
+                          autoCheckEnabled ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Run logs: kept with the software version, where people look when reporting a problem */}
               <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">

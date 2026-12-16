@@ -397,8 +397,20 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   const updater = useUpdater();
   const {
     updateReady = false,
+    updateAvailable = false,
+    updatePhase = 'idle',
+    updateNotes = null,
+    skippedVersion = null,
+    autoCheckEnabled = true,
+    sessionDismissedVersion = null,
+    runningVersion = '',
     updateVersion = null,
     restartAndUpdate,
+    downloadAvailableUpdate,
+    skipUpdateVersion,
+    clearSkippedVersion,
+    setAutoCheckEnabled,
+    dismissUpdateForSession,
     checking: updateChecking = false,
     downloading: updateDownloading = false,
     installing: updateInstalling = false,
@@ -416,8 +428,13 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   const titlebarUpdateReady = updaterSurface
     ? updaterSurface.topbarUpdateVisible
     : updateReady;
+  const titlebarUpdatePhase = updaterSurface
+    ? updaterSurface.updatePhase
+    : updatePhase;
   const titlebarUpdateVersion = updaterSurface
-    ? updaterSurface.readyVersion
+    ? updaterSurface.readyVersion ??
+      updaterSurface.downloadingVersion ??
+      updaterSurface.availableVersion
     : updateVersion;
   const titlebarUpdateChannel = updaterSurface
     ? updaterSurface.readyChannel
@@ -5237,7 +5254,12 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   const settingsUpdaterBinding = useMemo(
     () => ({
       updateReady,
+      updateAvailable,
+      updatePhase,
       updateVersion,
+      updateNotes,
+      skippedVersion,
+      autoCheckEnabled,
       updateChannel,
       updateSelectedChannel,
       updateBetaAllowed,
@@ -5252,17 +5274,30 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       onCheckUpdaterEligibility:
         updater.checkEligibility ?? (async () => null),
       onCheckForUpdate: checkForUpdate,
+      onDownloadAvailable: () => downloadAvailableUpdate?.(),
+      onSkipVersion: (version: string) => skipUpdateVersion?.(version),
+      onClearSkippedVersion: () => clearSkippedVersion?.(),
+      onSetAutoCheck: (enabled: boolean) => setAutoCheckEnabled?.(enabled),
       onRestartAndUpdate: () => void handleRestartAndUpdate(),
     }),
     [
+      autoCheckEnabled,
       checkForUpdate,
+      clearSkippedVersion,
+      downloadAvailableUpdate,
       handleRestartAndUpdate,
+      setAutoCheckEnabled,
+      skipUpdateVersion,
+      skippedVersion,
+      updateAvailable,
       updateBetaAllowed,
       updateChannel,
       updateChecking,
       updateDownloading,
       updateErrorCode,
       updateInstalling,
+      updateNotes,
+      updatePhase,
       updatePreparing,
       updateProgress,
       updateReady,
@@ -5412,11 +5447,19 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             {/* Chrome-style titlebar with tabs */}
             <CustomTitleBar
               updateReady={titlebarUpdateReady}
+              updatePhase={titlebarUpdatePhase}
               updateVersion={titlebarUpdateVersion}
+              runningVersion={runningVersion}
               updateChannel={titlebarUpdateChannel}
+              updateNotes={updateNotes}
+              updateProgress={updateProgress}
+              sessionDismissedVersion={sessionDismissedVersion}
               updateInstalling={updateInstalling}
               updatePreparing={updatePreparing}
+              onDownloadAvailable={() => void downloadAvailableUpdate?.()}
               onRestartAndUpdate={() => void handleRestartAndUpdate()}
+              onSkipVersion={(ver) => void skipUpdateVersion?.(ver)}
+              onDismissForSession={(ver) => dismissUpdateForSession?.(ver)}
               restoreCount={restorePillCount}
               onRestoreSession={handleRestoreLastSession}
               onDismissRestore={handleDismissRestore}

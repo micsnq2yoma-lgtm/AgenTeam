@@ -926,3 +926,236 @@ it('reports ahead-of-channel without claiming the latest stable version', async 
     expect(result.current.updateReady).toBe(false);
   } finally { unmount(); mocks.invoke.mockReset(); }
 });
+
+// ---------------------------------------------------------------------------
+// Release notes, available phase, skip version, auto-check, session dismiss
+// ---------------------------------------------------------------------------
+
+it('accepts legacy coordinator snapshots missing notes, skippedVersion, and autoCheckEnabled', () => {
+  const legacySnapshot = {
+    sequence: 1,
+    operationId: null,
+    channelEpoch: 0,
+    accountEpoch: 0,
+    admissionEpoch: 0,
+    selectedChannel: 'stable',
+    channel: 'stable',
+    eligible: false,
+    phase: 'idle',
+    runningVersion: '0.8.19',
+    version: null,
+    channelHeadVersion: null,
+    releaseId: null,
+    generation: null,
+    errorCode: null,
+    progress: null,
+    updatedAt: '2026-12-16T00:00:00Z',
+  };
+  expect(isUpdaterSnapshot(legacySnapshot)).toBe(true);
+  const next = applyUpdaterSnapshot(
+    createInitialUpdateCoordinatorState(),
+    legacySnapshot as unknown as UpdaterSnapshot,
+  );
+  expect(next.snapshot.notes).toBeNull();
+  expect(next.snapshot.skippedVersion).toBeNull();
+  expect(next.snapshot.autoCheckEnabled).toBe(true);
+});
+
+it('rejects snapshots with invalid types for notes, skippedVersion, or autoCheckEnabled', () => {
+  const base = createInitialUpdaterSnapshot({ sequence: 1, runningVersion: '0.8.19' });
+  expect(isUpdaterSnapshot({ ...base, notes: 123 })).toBe(false);
+  expect(isUpdaterSnapshot({ ...base, skippedVersion: false })).toBe(false);
+  expect(isUpdaterSnapshot({ ...base, autoCheckEnabled: 'yes' })).toBe(false);
+});
+
+it('exposes available phase, notes, and new IPC commands (download, skip, clearSkipped, setAutoCheck)', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const availableSnap = createInitialUpdaterSnapshot({
+    sequence: 1,
+    runningVersion: '0.8.19',
+    phase: 'available',
+    version: '0.8.20',
+    notes: '### 新功能\n- 支持版本更新说明\n- 支持跳过此版本',
+    skippedVersion: null,
+    autoCheckEnabled: true,
+  });
+  const downloadingSnap = createInitialUpdaterSnapshot({
+    sequence: 2,
+    runningVersion: '0.8.19',
+    phase: 'downloading',
+    version: '0.8.20',
+    notes: availableSnap.notes,
+    progress: { downloadedBytes: 50, totalBytes: 100 },
+    autoCheckEnabled: true,
+  });
+  const skippedSnap = createInitialUpdaterSnapshot({
+    sequence: 3,
+    runningVersion: '0.8.19',
+    phase: 'idle',
+    version: null,
+    notes: null,
+    skippedVersion: '0.8.20',
+    autoCheckEnabled: true,
+  });
+  const clearedSnap = createInitialUpdaterSnapshot({
+    sequence: 4,
+    runningVersion: '0.8.19',
+    phase: 'available',
+    version: '0.8.20',
+    notes: availableSnap.notes,
+    skippedVersion: null,
+    autoCheckEnabled: true,
+  });
+  const autoCheckOffSnap = createInitialUpdaterSnapshot({
+    sequence: 5,
+    runningVersion: '0.8.19',
+    phase: 'available',
+    version: '0.8.20',
+    notes: availableSnap.notes,
+    skippedVersion: null,
+    autoCheckEnabled: false,
+  });
+
+  mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+    if (command === 'updater_get_state') return availableSnap;
+    if (command === 'updater_download_available') return downloadingSnap;
+    if (command === 'updater_skip_version') {
+      expect(args).toEqual({ version: '0.8.20' });
+      return skippedSnap;
+    }
+    if (command === 'updater_clear_skipped_version') return clearedSnap;
+    if (command === 'updater_set_auto_check') {
+      expect(args).toEqual({ enabled: false });
+      return autoCheckOffSnap;
+    }
+    return null;
+  });
+
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    expect(result.current.updatePhase).toBe('available');
+    expect(result.current.updateAvailable).toBe(true);
+    expect(result.current.updateReady).toBe(false);
+    expect(result.current.updateVersion).toBe('0.8.20');
+    expect(result.current.updateNotes).toContain('支持版本更新说明');
+    expect(result.current.autoCheckEnabled).toBe(true);
+
+    await act(async () => {
+      await result.current.downloadAvailableUpdate();
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('updater_download_available');
+    expect(result.current.updatePhase).toBe('downloading');
+    expect(result.current.updateProgress).toBe(50);
+
+    await act(async () => {
+      await result.current.skipUpdateVersion('0.8.20');
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('updater_skip_version', { version: '0.8.20' });
+    expect(result.current.skippedVersion).toBe('0.8.20');
+    expect(result.current.updatePhase).toBe('idle');
+
+    await act(async () => {
+      await result.current.clearSkippedVersion();
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('updater_clear_skipped_version');
+    expect(result.current.skippedVersion).toBeNull();
+    expect(result.current.updatePhase).toBe('available');
+
+    await act(async () => {
+      await result.current.setAutoCheckEnabled(false);
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('updater_set_auto_check', { enabled: false });
+    expect(result.current.autoCheckEnabled).toBe(false);
+  } finally {
+    unmount();
+    mocks.invoke.mockReset();
+  }
+});
+
+it('tracks sessionDismissedVersion in memory and clears it on higher version or manual check', async () => {
+  mocks.platform = 'windows-x86_64';
+  const listeners = captureListeners();
+  const v20 = createInitialUpdaterSnapshot({
+    sequence: 1,
+    runningVersion: '0.8.19',
+    phase: 'available',
+    version: '0.8.20',
+    notes: '- fix',
+  });
+  const v21 = createInitialUpdaterSnapshot({
+    sequence: 2,
+    runningVersion: '0.8.19',
+    phase: 'available',
+    version: '0.8.21',
+    notes: '- newer',
+  });
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') return v20;
+    if (command === 'updater_check_for_update') return { ...v21, sequence: 3 };
+    return null;
+  });
+
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    expect(result.current.sessionDismissedVersion).toBeNull();
+    expect(result.current.surface.topbarPillVisible).toBe(true);
+
+    act(() => {
+      result.current.dismissUpdateForSession('0.8.20');
+    });
+    expect(result.current.sessionDismissedVersion).toBe('0.8.20');
+    expect(result.current.surface.topbarPillVisible).toBe(false);
+    // Settings -> About still sees updateAvailable=true
+    expect(result.current.updateAvailable).toBe(true);
+
+    // Higher version arrives -> auto-clears sessionDismissedVersion
+    await act(async () => {
+      listeners.get('updater:state-changed')?.({ payload: v21 });
+    });
+    expect(result.current.sessionDismissedVersion).toBeNull();
+    expect(result.current.surface.topbarPillVisible).toBe(true);
+
+    // Dismiss again, then manual check clears it
+    act(() => {
+      result.current.dismissUpdateForSession('0.8.21');
+    });
+    expect(result.current.sessionDismissedVersion).toBe('0.8.21');
+    await act(async () => {
+      await result.current.checkForUpdate();
+    });
+    expect(result.current.sessionDismissedVersion).toBeNull();
+  } finally {
+    unmount();
+    mocks.invoke.mockReset();
+  }
+});
+
+it('skips periodic background check when autoCheckEnabled is false', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const autoOff = createInitialUpdaterSnapshot({
+    sequence: 1,
+    runningVersion: '0.8.19',
+    phase: 'idle',
+    autoCheckEnabled: false,
+  });
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') return autoOff;
+    return null;
+  });
+  vi.useFakeTimers();
+  const { unmount } = renderHook(() => useUpdater());
+  try {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(65 * 60 * 1000);
+    });
+    expect(mocks.invoke).not.toHaveBeenCalledWith('updater_check_for_update');
+  } finally {
+    unmount();
+    vi.useRealTimers();
+    mocks.invoke.mockReset();
+  }
+});
