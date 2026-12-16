@@ -4,7 +4,11 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { verifyInstaller } from './agenteam-release.mjs';
+import {
+  buildReleaseManifest,
+  validateReleaseManifest,
+  verifyInstaller,
+} from './agenteam-release.mjs';
 import {
   IMMUTABLE_CACHE_CONTROL,
   LATEST_CACHE_CONTROL,
@@ -334,4 +338,47 @@ test('publishMacosReleaseToR2 uploads macOS artifacts and flips only releases/la
   assert.equal(uploadedOptions.get('releases/latest-macos.json').ifNoneMatch, '*');
   assert.equal(uploadedOptions.get('releases/latest.json'), undefined);
   assert.equal(result.tarReadback.signatureVerified, true);
+});
+
+test('release manifests inject validated release notes for Windows and macOS and release.yml wires CHANGELOG.md', async () => {
+  const repoRoot = resolve(import.meta.dirname, '..');
+  const releaseWorkflow = await readFile(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+  assert.match(releaseWorkflow, /node --test scripts\/agenteam-release\.test\.mjs scripts\/extract-release-notes\.test\.mjs/);
+  assert.match(releaseWorkflow, /node scripts\/agenteam-release\.mjs candidate --changelog CHANGELOG\.md/);
+  assert.match(releaseWorkflow, /node scripts\/agenteam-release\.mjs candidate-macos --platform darwin-aarch64 --changelog CHANGELOG\.md/);
+
+  const winWithNotes = buildReleaseManifest({
+    target: 'windows-x86_64',
+    version: '0.8.20',
+    signature: 'sig-win',
+    notes: '  ### Added\n- Windows notes  \n',
+  });
+  assert.equal(winWithNotes.notes, '### Added\n- Windows notes');
+  validateReleaseManifest(winWithNotes, { target: 'windows-x86_64', version: '0.8.20' });
+
+  const macEmptyNotes = buildReleaseManifest({
+    target: 'darwin-aarch64',
+    version: '0.8.20',
+    signature: 'sig-mac',
+    notes: '',
+  });
+  assert.equal(macEmptyNotes.notes, '');
+  validateReleaseManifest(macEmptyNotes, { target: 'darwin-aarch64', version: '0.8.20' });
+
+  const legacyWithoutNotes = buildReleaseManifest({
+    target: 'windows-x86_64',
+    version: '0.8.20',
+    signature: 'sig-win',
+  });
+  assert.equal('notes' in legacyWithoutNotes, false);
+  validateReleaseManifest(legacyWithoutNotes, { target: 'windows-x86_64', version: '0.8.20' });
+
+  assert.throws(
+    () => validateReleaseManifest({ ...winWithNotes, notes: 123 }, { target: 'windows-x86_64', version: '0.8.20' }),
+    /notes must be a string/,
+  );
+  assert.throws(
+    () => validateReleaseManifest({ ...winWithNotes, notes: 'x'.repeat(16 * 1024 + 1) }, { target: 'windows-x86_64', version: '0.8.20' }),
+    /notes exceed/,
+  );
 });

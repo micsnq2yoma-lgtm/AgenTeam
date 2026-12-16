@@ -56,6 +56,130 @@ pub fn is_strict_newer(remote: &str, current: &str) -> bool {
     remote > current
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PrereleaseIdent {
+    Numeric(u64),
+    AlphaNumeric(String),
+}
+
+impl Ord for PrereleaseIdent {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (Self::Numeric(a), Self::Numeric(b)) => a.cmp(b),
+            // SemVer 2.0.0 §11.4.3: numeric identifiers always have lower precedence
+            // than non-numeric identifiers.
+            (Self::Numeric(_), Self::AlphaNumeric(_)) => std::cmp::Ordering::Less,
+            (Self::AlphaNumeric(_), Self::Numeric(_)) => std::cmp::Ordering::Greater,
+            (Self::AlphaNumeric(a), Self::AlphaNumeric(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for PrereleaseIdent {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedSemver {
+    core: [u64; 3],
+    prerelease: Vec<PrereleaseIdent>,
+}
+
+impl Ord for ParsedSemver {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let core_cmp = self.core.cmp(&other.core);
+        if core_cmp != std::cmp::Ordering::Equal {
+            return core_cmp;
+        }
+        // SemVer 2.0.0 §11.3: a normal version has higher precedence than a pre-release version.
+        match (self.prerelease.is_empty(), other.prerelease.is_empty()) {
+            (true, true) => std::cmp::Ordering::Equal,
+            (true, false) => std::cmp::Ordering::Greater,
+            (false, true) => std::cmp::Ordering::Less,
+            (false, false) => self.prerelease.cmp(&other.prerelease),
+        }
+    }
+}
+
+impl PartialOrd for ParsedSemver {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn parse_semver(raw: &str) -> Option<ParsedSemver> {
+    if raw.is_empty() || !raw.is_ascii() || raw.len() > 128 {
+        return None;
+    }
+    let (without_build, build) = match raw.split_once('+') {
+        Some((base, build)) => (base, Some(build)),
+        None => (raw, None),
+    };
+    if let Some(build) = build {
+        if build.is_empty()
+            || build.split('.').any(|part| {
+                part.is_empty()
+                    || !part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return None;
+        }
+    }
+    let (core_str, prerelease_str) = match without_build.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (without_build, None),
+    };
+    let core = parse_strict_version(core_str)?;
+    let mut prerelease = Vec::new();
+    if let Some(pre) = prerelease_str {
+        if pre.is_empty() {
+            return None;
+        }
+        for part in pre.split('.') {
+            if part.is_empty()
+                || !part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                return None;
+            }
+            if part.bytes().all(|b| b.is_ascii_digit()) {
+                let value = parse_strict_segment(part)?;
+                prerelease.push(PrereleaseIdent::Numeric(value));
+            } else {
+                prerelease.push(PrereleaseIdent::AlphaNumeric(part.to_string()));
+            }
+        }
+    }
+    Some(ParsedSemver { core, prerelease })
+}
+
+/// Validates a persisted or user-supplied skipped version string (supports
+/// strict 3-part SemVer as well as SemVer 2.0.0 prerelease/build forms).
+pub fn is_valid_skipped_version(raw: &str) -> bool {
+    parse_semver(raw).is_some()
+}
+
+/// SemVer 2.0.0 precedence comparison supporting both strict 3-part Stable
+/// versions and Beta prerelease versions (build metadata ignored per §10).
+pub fn compare_semver(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    let left = parse_semver(left)?;
+    let right = parse_semver(right)?;
+    Some(left.cmp(&right))
+}
+
+/// True when both sides are valid SemVer strings (including optional
+/// prerelease suffixes) and `candidate` has strictly higher precedence than
+/// `reference`.
+#[cfg(test)]
+pub fn is_semver_newer(candidate: &str, reference: &str) -> bool {
+    compare_semver(candidate, reference) == Some(std::cmp::Ordering::Greater)
+}
+
 pub fn is_valid_target(target: &str) -> bool {
     matches!(target, "windows-x86_64" | "darwin-aarch64")
 }
@@ -218,5 +342,39 @@ mod tests {
             stable_release_id(sha).as_deref(),
             Some("rel_stable0123456789abcdef01234567")
         );
+    }
+
+    #[test]
+    fn semver_comparison_supports_stable_and_beta_prerelease_precedence() {
+        use std::cmp::Ordering;
+
+        assert!(is_valid_skipped_version("0.8.20"));
+        assert!(is_valid_skipped_version("0.8.20-beta.1"));
+        assert!(is_valid_skipped_version("0.8.20-beta.2+build.9"));
+        assert!(!is_valid_skipped_version(""));
+        assert!(!is_valid_skipped_version("v0.8.20"));
+        assert!(!is_valid_skipped_version("0.8.20-"));
+        assert!(!is_valid_skipped_version("0.8.20-01"));
+        assert!(!is_valid_skipped_version("0.8.20+"));
+        assert!(!is_valid_skipped_version("not-semver"));
+
+        assert_eq!(compare_semver("0.8.21", "0.8.20"), Some(Ordering::Greater));
+        assert_eq!(compare_semver("0.8.20", "0.8.20"), Some(Ordering::Equal));
+        assert_eq!(compare_semver("0.8.19", "0.8.20"), Some(Ordering::Less));
+
+        // Prerelease ordering: beta.1 < beta.2 < beta.10 < rc.1 < stable release.
+        assert!(is_semver_newer("0.8.20-beta.2", "0.8.20-beta.1"));
+        assert!(is_semver_newer("0.8.20-beta.10", "0.8.20-beta.2"));
+        assert!(is_semver_newer("0.8.20-rc.1", "0.8.20-beta.10"));
+        assert!(is_semver_newer("0.8.20", "0.8.20-rc.1"));
+        assert!(!is_semver_newer("0.8.20-beta.1", "0.8.20"));
+        // Build metadata does not affect precedence.
+        assert_eq!(
+            compare_semver("0.8.20-beta.1+abc", "0.8.20-beta.1+def"),
+            Some(Ordering::Equal)
+        );
+        // Invalid inputs never compare.
+        assert_eq!(compare_semver("v0.8.20", "0.8.19"), None);
+        assert!(!is_semver_newer("v0.8.20", "0.8.19"));
     }
 }

@@ -101,6 +101,8 @@ pub mod terminal;
 pub mod thought;
 mod tray;
 mod updater;
+#[path = "updater/commands.rs"]
+mod updater_commands;
 pub mod utils;
 pub mod wake_lock;
 mod webview_policy;
@@ -699,7 +701,11 @@ pub fn run() {
             updater::updater_get_state,
             updater::updater_check_eligibility,
             updater::updater_set_channel,
-            updater::updater_check_for_update,
+            updater_commands::check_for_update_with_mode,
+            updater_commands::updater_download_available,
+            updater_commands::updater_skip_version,
+            updater_commands::updater_clear_skipped_version,
+            updater_commands::updater_set_auto_check,
             updater::updater_install_ready,
             updater::check_available_update_version,
             updater::check_and_download_update,

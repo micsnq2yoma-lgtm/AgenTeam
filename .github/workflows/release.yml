@@ -88,7 +88,7 @@ jobs:
           "sdk_sha256=$sdkHash" >> $env:GITHUB_OUTPUT
           (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  $name" | Set-Content candidate/SHA256SUMS -Encoding ascii
       - name: Check updater signing and profile import
-        run: node --test scripts/agenteam-release.test.mjs
+        run: node --test scripts/agenteam-release.test.mjs scripts/extract-release-notes.test.mjs
       - name: Install and launch the candidate on the disposable runner
         shell: pwsh
         timeout-minutes: 8
@@ -201,7 +201,7 @@ jobs:
           export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           (cd candidate && sha256sum -c SHA256SUMS)
           node node_modules/@tauri-apps/cli/tauri.js signer sign candidate/*-setup.exe
-          node scripts/agenteam-release.mjs candidate
+          node scripts/agenteam-release.mjs candidate --changelog CHANGELOG.md
       - name: Upload versioned release to Cloudflare R2 and flip latest.json
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -488,7 +488,7 @@ jobs:
           export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           (cd candidate-macos && sha256sum -c SHA256SUMS.macos)
           node node_modules/@tauri-apps/cli/tauri.js signer sign candidate-macos/*_aarch64.app.tar.gz
-          node scripts/agenteam-release.mjs candidate-macos --platform darwin-aarch64
+          node scripts/agenteam-release.mjs candidate-macos --platform darwin-aarch64 --changelog CHANGELOG.md
       - name: Upload versioned macOS release to Cloudflare R2 and flip latest-macos.json
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
