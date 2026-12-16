@@ -110,7 +110,8 @@ function shellWords(command: string) {
   let started = false;
   let quote = '';
   // PowerShell treats smart quotes as syntax even inside ASCII quoting.
-  let simple = !/[\u2018-\u201f\p{Pi}\p{Pf}\uff02\uff07]/u.test(command);
+  const smartQuotes = /[\u2018-\u201f\p{Pi}\p{Pf}\uff02\uff07]/u.test(command);
+  let simple = !smartQuotes;
   const flush = () => {
     if (started) argv.push(word);
     word = '';
@@ -126,7 +127,7 @@ function shellWords(command: string) {
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       started = true;
-    } else if (/[;&|\r\n]/.test(ch)) {
+    } else if (/[;&|(){}\r\n]/.test(ch)) {
       simple = false;
       flush();
       if (argv.length) segments.push(argv);
@@ -134,14 +135,14 @@ function shellWords(command: string) {
     } else if (ch === ' ' || ch === '\t') {
       flush();
     } else {
-      if (/[<>()[\]{}*?!#~^%]|\s/.test(ch)) simple = false;
+      if (/[<>[\]*?!#~^%]|\s/.test(ch)) simple = false;
       started = true;
       word += ch;
     }
   }
   flush();
   if (argv.length) segments.push(argv);
-  return { segments, simple: simple && !quote && segments.length === 1 };
+  return { segments, smartQuotes, simple: simple && !quote && segments.length === 1 };
 }
 
 function inspectionOrDispatch([bin, ...args]: string[]): boolean {
@@ -178,33 +179,86 @@ function inspectionOrDispatch([bin, ...args]: string[]): boolean {
   return ['pwd', 'ls', 'cat', 'head', 'tail', 'wc'].includes(bin);
 }
 
-function waits(argv: string[], depth = 0): boolean {
+const shellValueOptions = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
+const psValueOptions = new Set([
+  'executionpolicy', 'ep', 'windowstyle', 'w', 'workingdirectory', 'wd', 'inputformat', 'if',
+  'outputformat', 'of', 'configurationname', 'config', 'custompipename', 'version', 'settingsfile',
+]);
+
+function decodePowerShell(value?: string): string | undefined {
+  if (!value) return;
+  // Buffer.from silently drops malformed characters and incomplete quanta.
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.length % 2 || bytes.toString('base64') !== value) return;
+  try {
+    return new TextDecoder('utf-16le', { fatal: true }).decode(bytes).trim() || undefined;
+  } catch { return; }
+}
+
+function containsWait(parsed: ReturnType<typeof shellWords>, depth = 0): boolean {
+  return depth > 8 || parsed.smartQuotes || parsed.segments.some(segment => waits(segment, depth));
+}
+
+function shellWaits(args: string[], powershell: boolean, depth: number): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') break;
+    if (powershell) {
+      if (!/^[-/]./.test(arg)) break;
+      const option = arg.slice(1).toLowerCase();
+      if (option === 'ec' || 'encodedcommand'.startsWith(option)) {
+        const script = decodePowerShell(args[i + 1]);
+        return !script || containsWait(shellWords(script), depth + 1);
+      }
+      if ('command'.startsWith(option)) {
+        return containsWait(shellWords(args.slice(i + 1).join(' ')), depth + 1);
+      }
+      if (psValueOptions.has(option)) i++;
+    } else {
+      if (!/^[-+]./.test(arg)) break;
+      if (shellValueOptions.has(arg)) i++;
+      else if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)) {
+        return containsWait(shellWords(args[i + 1] ?? ''), depth + 1);
+      }
+    }
+  }
+  return false;
+}
+
+function waits(argv: string[], depth: number): boolean {
   for (let i = 0; i < argv.length; i++) {
     if (/^[a-z_]\w*=/i.test(argv[i])) continue;
     const name = argv[i].split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, '');
     if (['if', 'then', 'do', 'else', 'elif', '!'].includes(name)) continue;
-    if (['command', 'env', 'nohup'].includes(name)) {
+    if (['command', 'env', 'nohup', 'time', 'exec'].includes(name)) {
       while (argv[i + 1]?.startsWith('-')) {
         const option = argv[++i];
         if (option === '--') break;
-        if (name === 'env' && ['-u', '--unset', '-C', '--chdir'].includes(option)) i++;
+        if (name === 'command' && /^-p*[vV][pvV]*$/.test(option)) return false;
+        if (name === 'exec' && option === '-a') i++;
+        if (name === 'time' && ['-f', '--format', '-o', '--output'].includes(option)) i++;
+        if (name !== 'env') continue;
+        if (option.startsWith('-S') || /^--split-string(?:=|$)/.test(option)) {
+          const value = option === '-S' || option === '--split-string'
+            ? argv[++i] : option.replace(/^(?:-S|--split-string=)/, '');
+          if (!value) return true;
+          // env inserts the split words before the remaining arguments.
+          const split = shellWords(value);
+          if (!split.segments.length) return true;
+          split.segments[0].unshift('env');
+          split.segments[split.segments.length - 1].push(...argv.slice(i + 1));
+          return containsWait(split, depth + 1);
+        }
+        if (['-u', '--unset', '-C', '--chdir', '--argv0'].includes(option)) i++;
+        // Signal names are optional. Never consume a bare command as a signal.
+        if (/^--(?:default|ignore|block)-signal$/.test(option)
+          && /^(?:SIG)?(?:INT|TERM|HUP|PIPE|QUIT|USR[12]|\d+)$/i.test(argv[i + 1])) i++;
       }
       continue;
     }
     const powershell = name === 'powershell' || name === 'pwsh';
-    if (powershell || ['bash', 'sh', 'dash', 'zsh'].includes(name)) {
-      for (let j = i + 1; j < argv.length; j++) {
-        const arg = argv[j];
-        if (powershell ? /^-(?:command|c)$/i.test(arg) : /^-[a-z]*c[a-z]*$/i.test(arg)) {
-          // Bound recursion on untrusted command text. Only the shell's
-          // script argument is code, not any following positional data.
-          if (depth >= 8) return true;
-          const script = powershell ? argv.slice(j + 1).join(' ') : argv[j + 1] ?? '';
-          return shellWords(script).segments.some(segment => waits(segment, depth + 1));
-        }
-        if (!arg.startsWith('-') || arg === '--') break;
-      }
-      return false;
+    if (powershell || ['bash', 'sh', 'dash', 'zsh', 'ksh'].includes(name)) {
+      return shellWaits(argv.slice(i + 1), powershell, depth);
     }
     return ['sleep', 'start-sleep', 'timeout', 'watch', 'while', 'until', 'for'].includes(name);
   }
@@ -218,11 +272,11 @@ export function coordinatorToolDenial(ctx: Context, tool: string, input: unknown
   const args = (input ?? {}) as Record<string, unknown>;
   if (shellTools.has(tool)) {
     const command = typeof args.command === 'string' ? args.command.trim() : '';
-    const { simple, segments } = shellWords(command);
-    if (policy.noWaitDispatch && segments.some(segment => waits(segment))) {
+    const parsed = shellWords(command);
+    if (policy.noWaitDispatch && containsWait(parsed)) {
       return 'COORDINATOR_WAIT_DENIED: 使用 --no-wait 异步派发，等待结果自动回流。';
     }
-    if (policy.forbidDirectCodeWrites && (!simple || !inspectionOrDispatch(segments[0]))) return writeDenied;
+    if (policy.forbidDirectCodeWrites && (!parsed.simple || !inspectionOrDispatch(parsed.segments[0]))) return writeDenied;
   } else if (policy.forbidDirectCodeWrites && !writable(ctx, tool === 'NotebookEdit' ? args.notebook_path : args.file_path)) {
     return writeDenied;
   }

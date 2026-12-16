@@ -90,10 +90,31 @@ it('checks shell arguments, quoted prompts and command positions against the cur
     expect.soft(coordinatorToolDenial({ ...ctx, sessionId: 'unknown' }, 'Write', {})).toBeUndefined();
     restore();
     writeEmployees([{ ...employee, coordinatorGuardrails: { noWaitDispatch: true } }], { homeDir });
-    for (const cmd of ["bash -c 'rg sleep src/'", 'env command rg sleep src/', 'rg sleep src/', 'git log --grep for', 'echo "while true; sleep"']) {
+    const encode = (script: string) => Buffer.from(script, 'utf16le').toString('base64');
+    for (const cmd of [
+      'rg sleep src/ | head -n 5', 'git status && echo ok', 'command -v sleep', 'command -V sleep',
+      'command -pv sleep', 'echo "(sleep 5)"', "env -S 'rg sleep src/'",
+      'pwsh -EncodedCommand ' + encode('Get-Date'), "bash -o pipefail -c 'rg sleep src/'",
+      "bash -c 'rg sleep src/'", 'env command rg sleep src/', 'rg sleep src/', 'git log --grep for', 'echo "while true; sleep"']) {
       expect.soft(gate(cmd), cmd).toBeUndefined();
     }
     for (const cmd of [
+      'sle‘ep’ 5', 'sle“ep” 5', 'sle＂ep＂ 5', 'sle«ep» 5', '{ sleep 5; }', '(sleep 5)',
+      'time sleep 5', 'exec sleep 5', 'exec -a worker sleep 5', 'time -p (sleep 5)',
+      "bash -o pipefail -c 'sleep 5'", "bash +o pipefail -c 'sleep 5'", "bash --rcfile x -c 'sleep 5'",
+      "bash -O extglob -c 'sleep 5'", "bash +O extglob -c 'sleep 5'", "ksh --init-file x -c 'sleep 5'",
+      "powershell -NoProfile -ExecutionPolicy Bypass -Command 'Start-Sleep 5'",
+      "powershell -WindowStyle Hidden -Command 'Start-Sleep 5'",
+      "pwsh /ep Bypass /w Hidden /wd tmp /if text /of text /config x /CustomPipeName y /c 'sleep 5'",
+      ...['-EncodedCommand', '-encodedcommand', '-e', '-en', '/ENC', '-ec', '-encoded'].map(
+        flag => 'powershell ' + flag + ' ' + encode('Start-Sleep 5'),
+      ),
+      'pwsh -enc', 'powershell -e %%%', 'pwsh -ec QQ==', 'pwsh -e ' + encode(' '),
+      'pwsh -e ' + encode('sle“ep” 5'), 'pwsh -e ' + encode('env sleep 5'),
+      "env -S 'sleep 5'", "env --split-string='sleep 5'", "env --split-string 'sleep 5'",
+      "env -S 'bash -c' 'sleep 5'", 'env -u FOO sleep 5', 'env -C /tmp sleep 5',
+      'env --unset FOO --chdir /tmp sleep 5', 'env --default-signal INT sleep 5',
+      'env --default-signal sleep 5', 'command -v sleep && sleep 5',
       'env sleep 5', 'env FOO=bar nohup command sleep 5', 'if true; then sleep 5; fi',
       'if false; then echo ok; else timeout 3; fi', 'command sleep 5', 'nohup sleep 5',
       "bash -c 'sleep 5'", "powershell -Command 'Start-Sleep 5'", "sh -c 'env sleep 1'",
