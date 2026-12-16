@@ -260,7 +260,7 @@ describe('templateProvisioner', () => {
       adoptExisting: false,
       assistantTemplateId: 'atmer',
     });
-    expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', { workspacePath: destPath });
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', { workspacePath: destPath, teamAgentId: null });
     expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === 'cmd_remove_bot_workspace')).toHaveLength(1);
 
     // Nothing downstream of registration may run for a rejected team.
@@ -525,6 +525,6 @@ describe('templateProvisioner', () => {
     ).rejects.toThrow('disk full while writing CLAUDE.md');
 
     expect(mocks.removeOrHideProject).toHaveBeenCalledWith('proj-soul-fail');
-    expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', { workspacePath: destPath });
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', { workspacePath: destPath, teamAgentId: null });
   });
 });

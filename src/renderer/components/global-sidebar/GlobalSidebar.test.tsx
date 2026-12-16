@@ -3060,6 +3060,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(mocks.removeProject).toHaveBeenCalledWith('proj-managed');
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', {
       workspacePath: '/Users/me/.agenteam/projects/项目执行团队',
+      teamAgentId: 'agent-managed',
     });
 
     // 2. Managed team with checkbox unchecked: removes project but does NOT call cmd_remove_bot_workspace.

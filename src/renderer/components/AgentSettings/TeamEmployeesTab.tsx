@@ -70,6 +70,7 @@ import { isRuntimeBackedProvider, type RuntimeBackedProviderIdentity } from '../
 import { mapPermissionModeAcrossRuntimes } from '../../../shared/runtimeBirthFields';
 import { CC_MODELS, type RuntimeSource, type RuntimeType } from '../../../shared/types/runtime';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
+import { filterTeamEmployeeSessions } from '../../../shared/teamOwnership';
 
 interface TeamEmployeesTabProps {
   agentDir: string;
@@ -383,7 +384,9 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       ]);
       if (isMountedRef.current) {
         setEmployees(list);
-        setSessionsById(new Map(sessions.map((item) => [item.id, item])));
+        setSessionsById(new Map(
+          filterTeamEmployeeSessions(sessions, list, teamAgentId).map((item) => [item.id, item]),
+        ));
       }
     } catch (err) {
       if (isMountedRef.current) {
@@ -410,7 +413,9 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         .then(([list, sessions]) => {
           if (isMountedRef.current) {
             setEmployees(list);
-            setSessionsById(new Map(sessions.map((item) => [item.id, item])));
+            setSessionsById(new Map(
+              filterTeamEmployeeSessions(sessions, list, teamAgentId).map((item) => [item.id, item]),
+            ));
           }
         })
         .catch(() => {});

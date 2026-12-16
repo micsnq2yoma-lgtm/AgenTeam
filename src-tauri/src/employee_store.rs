@@ -655,15 +655,18 @@ fn write_store_file_unlocked(data_dir: &Path, store: &EmployeeStoreFile) -> Resu
     Ok(())
 }
 
-fn read_workspace_to_agent_map(data_dir: &Path) -> (HashMap<String, String>, HashSet<String>) {
+fn read_workspace_to_agent_map(
+    data_dir: &Path,
+) -> (HashMap<String, String>, HashSet<String>, HashSet<String>, bool) {
     let mut map = HashMap::new();
     let mut hidden_agent_ids = HashSet::new();
+    let mut live_agent_ids = HashSet::new();
     let projects_path = data_dir.join("projects.json");
     let Ok(content) = fs::read_to_string(&projects_path) else {
-        return (map, hidden_agent_ids);
+        return (map, hidden_agent_ids, live_agent_ids, false);
     };
     let Ok(Value::Array(projects)) = serde_json::from_str::<Value>(strip_bom(&content)) else {
-        return (map, hidden_agent_ids);
+        return (map, hidden_agent_ids, live_agent_ids, false);
     };
     for project in projects {
         let is_internal_or_hidden = project.get("internal").and_then(Value::as_bool) == Some(true)
@@ -680,6 +683,17 @@ fn read_workspace_to_agent_map(data_dir: &Path) -> (HashMap<String, String>, Has
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
             });
+        if let Some(agent_id) = agent_id {
+            live_agent_ids.insert(agent_id.to_string());
+        }
+        if let Some(project_id) = project
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            live_agent_ids.insert(project_id.to_string());
+        }
         if is_internal_or_hidden {
             if let Some(agent_id) = agent_id {
                 hidden_agent_ids.insert(agent_id.to_string());
@@ -698,7 +712,7 @@ fn read_workspace_to_agent_map(data_dir: &Path) -> (HashMap<String, String>, Has
             map.entry(path).or_insert_with(|| agent_id.to_string());
         }
     }
-    (map, hidden_agent_ids)
+    (map, hidden_agent_ids, live_agent_ids, true)
 }
 
 fn read_sessions_array(data_dir: &Path) -> Vec<Value> {
@@ -710,6 +724,108 @@ fn read_sessions_array(data_dir: &Path) -> Vec<Value> {
         Ok(Value::Array(items)) => items,
         _ => Vec::new(),
     }
+}
+
+/// Snapshot surviving EmployeeRecords without running migration promotion.
+pub(crate) fn read_employees_snapshot_in_dir(data_dir: &Path) -> Vec<EmployeeRecord> {
+    let Ok(_guard) = store_lock().read() else {
+        return Vec::new();
+    };
+    read_store_file_unlocked(data_dir).employees
+}
+
+/// Remove every EmployeeRecord owned by one of `dead_team_ids`, or an orphaned
+/// dead-team record whose bound sessions live under the managed target path.
+/// Tombstones the removed records and their bound sessions so `ensure_migrated`
+/// can never resurrect them.
+pub(crate) struct PurgedTeamEmployees {
+    pub(crate) removed_count: usize,
+    pub(crate) removed_team_ids: Vec<String>,
+    pub(crate) bound_session_ids: Vec<String>,
+}
+
+pub(crate) fn purge_dead_team_employees_in_dir(
+    data_dir: &Path,
+    dead_team_ids: &HashSet<String>,
+    live_team_ids: &HashSet<String>,
+    target_session_ids: &HashSet<String>,
+) -> Result<PurgedTeamEmployees, String> {
+    let _guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let mut store = read_store_file_unlocked(data_dir);
+
+    let is_target_bound = |emp: &EmployeeRecord| -> bool {
+        target_session_ids.contains(emp.id.trim())
+            || target_session_ids.contains(emp.active_session_id.trim())
+            || emp
+                .archived_session_ids
+                .iter()
+                .any(|sid| target_session_ids.contains(sid.trim()))
+    };
+
+    let mut removed_count = 0usize;
+    let mut removed_team_ids: Vec<String> = Vec::new();
+    let mut bound_session_ids: Vec<String> = Vec::new();
+    let mut kept = Vec::with_capacity(store.employees.len());
+    for emp in store.employees.drain(..) {
+        let team = emp.team_agent_id.trim().to_string();
+        let team_dead = !team.is_empty() && dead_team_ids.contains(&team);
+        let orphan_at_target = !live_team_ids.contains(&team) && is_target_bound(&emp);
+        if team_dead || orphan_at_target {
+            removed_count += 1;
+            push_unique_id(&mut removed_team_ids, &team);
+            push_unique_id(&mut store.deleted_employee_ids, &emp.id);
+            push_unique_id(&mut bound_session_ids, &emp.active_session_id);
+            for sid in &emp.archived_session_ids {
+                push_unique_id(&mut bound_session_ids, sid);
+            }
+            for sid in &emp.archived_session_ids {
+                push_unique_id(&mut store.deleted_session_ids, sid);
+            }
+            if !emp.active_session_id.trim().is_empty() {
+                push_unique_id(&mut store.deleted_session_ids, emp.active_session_id.trim());
+            } else if !emp.id.trim().is_empty() {
+                push_unique_id(&mut store.deleted_session_ids, emp.id.trim());
+                push_unique_id(&mut bound_session_ids, emp.id.trim());
+            }
+        } else {
+            kept.push(emp);
+        }
+    }
+    store.employees = kept;
+
+    if removed_count > 0 {
+        write_store_file_unlocked(data_dir, &store)?;
+    }
+    Ok(PurgedTeamEmployees {
+        removed_count,
+        removed_team_ids,
+        bound_session_ids,
+    })
+}
+
+/// Append session tombstones without removing unrelated employee records.
+pub(crate) fn tombstone_sessions_in_dir(
+    data_dir: &Path,
+    session_ids: &[String],
+) -> Result<usize, String> {
+    if session_ids.is_empty() {
+        return Ok(0);
+    }
+    let _guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let mut store = read_store_file_unlocked(data_dir);
+    let before = store.deleted_session_ids.len();
+    for sid in session_ids {
+        push_unique_id(&mut store.deleted_session_ids, sid);
+    }
+    let added = store.deleted_session_ids.len().saturating_sub(before);
+    if added > 0 {
+        write_store_file_unlocked(data_dir, &store)?;
+    }
+    Ok(added)
 }
 
 fn is_hidden_or_unmigratable_session(session: &Value) -> bool {
@@ -998,7 +1114,29 @@ fn ensure_migrated_in_dir_excluding(
     let mut session_title_renames: Vec<(String, String)> = Vec::new();
 
     if !sessions.is_empty() {
-        let (workspace_to_agent, hidden_agent_ids) = read_workspace_to_agent_map(data_dir);
+        let (workspace_to_agent, hidden_agent_ids, live_team_ids, projects_loaded) =
+            read_workspace_to_agent_map(data_dir);
+        // Defense in depth: legacy sessions that only inherit ownership from a
+        // dead employee (or name a dead explicit agentId) must never be laundered
+        // into a live team merely because the folder path was reused.
+        let mut dead_employee_session_ids: HashSet<String> = HashSet::new();
+        if projects_loaded {
+            for emp in &store.employees {
+                let team = emp.team_agent_id.trim();
+                if live_team_ids.contains(team) {
+                    continue;
+                }
+                dead_employee_session_ids.insert(emp.id.clone());
+                if !emp.active_session_id.trim().is_empty() {
+                    dead_employee_session_ids.insert(emp.active_session_id.trim().to_string());
+                }
+                for sid in &emp.archived_session_ids {
+                    if !sid.trim().is_empty() {
+                        dead_employee_session_ids.insert(sid.trim().to_string());
+                    }
+                }
+            }
+        }
         let mut sessions_by_id: HashMap<&str, &Value> = HashMap::new();
         for session in &sessions {
             if let Some(session_id) = session
@@ -1123,6 +1261,23 @@ fn ensure_migrated_in_dir_excluding(
 
             if known_employee_ids.contains(session_id) || known_session_ids.contains(session_id) {
                 continue;
+            }
+
+            if projects_loaded && dead_employee_session_ids.contains(session_id) {
+                continue;
+            }
+
+            if projects_loaded {
+                if let Some(explicit_agent_id) = session
+                    .get("agentId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    if !live_team_ids.contains(explicit_agent_id) {
+                        continue;
+                    }
+                }
             }
 
             // Never split a session that already belongs to an existing (or tombstoned)
@@ -3482,5 +3637,60 @@ mod tests {
         assert!(promoted_sessions.contains("sess-future-skew"));
         assert!(!promoted_sessions.contains("sess-inflight-hire"));
         assert!(!promoted_sessions.contains("sess-deleted-emp"));
+    }
+
+    #[test]
+    fn ensure_migrated_never_promotes_sessions_naming_a_dead_team_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "proj-live",
+                    "agentId": "agent-live",
+                    "name": "Live Team",
+                    "path": "/work/live-team"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-dead-explicit",
+                    "agentId": "team-dead",
+                    "agentDir": "/work/live-team",
+                    "title": "旧团队负责人",
+                    "createdAt": "2026-11-01T10:00:00Z",
+                    "lastActiveAt": "2026-11-01T10:00:00Z"
+                },
+                {
+                    "id": "sess-live-legacy",
+                    "agentDir": "/work/live-team",
+                    "title": "在线历史",
+                    "createdAt": "2026-11-01T10:00:00Z",
+                    "lastActiveAt": "2026-11-01T10:00:00Z"
+                },
+                {
+                    "id": "sess-live-explicit",
+                    "agentId": "agent-live",
+                    "agentDir": "/work/live-team",
+                    "title": "在线明确",
+                    "createdAt": "2026-11-01T10:00:00Z",
+                    "lastActiveAt": "2026-11-01T10:00:00Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 2);
+        let all = list_employees_in_dir(dir.path(), None).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|emp| emp.team_agent_id == "agent-live"));
+        assert!(all.iter().all(|emp| emp.id != "sess-dead-explicit"));
     }
 }

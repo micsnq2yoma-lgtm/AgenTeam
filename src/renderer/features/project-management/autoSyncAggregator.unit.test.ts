@@ -456,4 +456,82 @@ describe('aggregateProjectManagementItems', () => {
     const isoTask = items.find((i) => i.autoKey === 'task:task-iso-deadline')!;
     expect(isoTask.dueDate).toBe('2026-12-24');
   });
+
+  it('hides deleted-team orphan sessions and tasks at a reused path while keeping live teams intact', () => {
+    const projects: Project[] = [
+      { id: 'team-new', name: 'AAA', path: '/work/AAA', agentId: 'agent-new', providerId: 'default', permissionMode: 'auto' },
+      { id: 'team-live', name: '在线团队', path: '/work/live', agentId: 'agent-live', providerId: 'default', permissionMode: 'auto' },
+    ];
+    const employees: EmployeeRecord[] = [
+      {
+        id: 'emp-old-lead',
+        teamAgentId: 'agent-old-AAA',
+        name: '项目负责人',
+        activeSessionId: 'sess-old-lead',
+        archivedSessionIds: ['sess-old-archived'],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-15T10:00:00.000Z',
+      },
+      {
+        id: 'emp-old-two',
+        teamAgentId: 'agent-old-aaa',
+        name: '智能体一号',
+        activeSessionId: 'sess-old-two',
+        archivedSessionIds: [],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-15T10:00:00.000Z',
+      },
+      {
+        id: 'emp-live',
+        teamAgentId: 'agent-live',
+        name: '在线负责人',
+        activeSessionId: 'sess-live',
+        archivedSessionIds: [],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-15T10:00:00.000Z',
+      },
+    ];
+    const sessions: SessionMetadata[] = [
+      makeSession({ id: 'sess-old-lead', agentDir: '/work/AAA', title: '旧项目负责人', employeeId: 'emp-old-lead' }),
+      makeSession({ id: 'sess-old-archived', agentDir: '/work/AAA', title: '旧归档会话' }),
+      makeSession({ id: 'sess-old-two', agentDir: '/work/aaa', title: '旧智能体一号' }),
+      makeSession({ id: 'sess-new', agentDir: '/work/AAA', title: '新团队普通会话' }),
+      makeSession({ id: 'sess-live', agentDir: '/work/live', title: '在线团队会话', employeeId: 'emp-live' }),
+      makeSession({ id: 'sess-live-ordinary', agentDir: '/work/live', title: '在线团队普通会话' }),
+    ];
+    const activity = new Map<string, SessionActivity>([
+      ['sess-old-lead', 'running'],
+      ['sess-old-archived', 'running'],
+      ['sess-old-two', 'running'],
+      ['sess-new', 'running'],
+      ['sess-live', 'running'],
+      ['sess-live-ordinary', 'running'],
+    ]);
+    const tasks: Task[] = [
+      makeTask({ id: 'task-old-team', name: '旧团队任务', workspaceId: 'agent-old-AAA', workspacePath: '/work/AAA', sessionIds: [] }),
+      makeTask({ id: 'task-old-project', name: '旧项目任务', workspaceId: 'old-project-id', workspacePath: '/work/AAA', sessionIds: [] }),
+      makeTask({ id: 'task-new', name: '新团队任务', workspaceId: 'team-new', workspacePath: '/work/AAA', sessionIds: [] }),
+      makeTask({ id: 'task-live', name: '在线团队任务', workspaceId: 'agent-live', workspacePath: '/work/live', sessionIds: [] }),
+    ];
+
+    const items = aggregateProjectManagementItems({
+      projects,
+      employees,
+      sessions,
+      sessionActivity: activity,
+      tasks,
+      manualItems: [],
+      nowMs: NOW_MS,
+    });
+
+    const keys = items.map((item) => item.autoKey).sort();
+    expect(keys).toEqual([
+      'session:sess-live',
+      'session:sess-live-ordinary',
+      'session:sess-new',
+      'task:task-live',
+      'task:task-new',
+    ]);
+    expect(items.every((item) => item.teamName !== undefined)).toBe(true);
+  });
 });

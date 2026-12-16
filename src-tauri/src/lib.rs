@@ -53,6 +53,7 @@ mod macos_edit_menu;
 #[cfg(target_os = "macos")]
 mod macos_traffic_light;
 pub mod managed_codex;
+pub mod managed_team_cleanup;
 pub mod management_api;
 mod mcp_selection;
 pub mod mcp_startup_admission;

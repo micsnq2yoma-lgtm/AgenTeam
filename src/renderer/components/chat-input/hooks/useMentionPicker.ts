@@ -11,6 +11,12 @@ import {
   type SystemMaintenanceSessionKind,
 } from "../../../../shared/session-origin";
 import { getSessions } from "@/api/sessionClient";
+import {
+  createTeamOwnershipContext,
+  isOrphanedTeamSession,
+  isSessionOwnedByTeam,
+  type TeamOwnershipEmployee,
+} from "../../../../shared/teamOwnership";
 import { seedSessionMentionMeta } from "@/utils/sessionMentionMeta";
 
 /** Known local team (workspace) metadata used to resolve display names, icons, and visibility. */
@@ -68,10 +74,13 @@ export interface RawMentionSession {
   source?: string;
   systemMaintenanceKind?: SystemMaintenanceSessionKind;
   sessionKind?: string;
+  agentId?: string;
+  employeeId?: string;
 }
 
 const SESSION_PICKER_LIMIT = 200;
 const EMPTY_WORKSPACES: readonly SessionWorkspaceMeta[] = [];
+const EMPTY_EMPLOYEES: readonly TeamOwnershipEmployee[] = [];
 
 /** Query length at which a settled 0-match mention popup auto-hides while keeping
  * `@` tracking active so Backspace can seamlessly reveal matches again. */
@@ -155,18 +164,32 @@ function buildFilteredSessionPicks(
   workspace: string | null | undefined,
   currentSessionId: string | null | undefined,
   workspaces: readonly SessionWorkspaceMeta[],
+  employees: readonly TeamOwnershipEmployee[] = EMPTY_EMPLOYEES,
 ): TeamAgentMentionPick[] {
   const needle = query.trim().toLocaleLowerCase();
   const workspaceByPath = new Map<string, SessionWorkspaceMeta>();
+  const projectByPath = new Map<string, { id: string; agentId?: string; path: string }>();
   for (const item of workspaces) {
     const key = normalizeWorkspacePathIdentity(item.path);
-    if (key) workspaceByPath.set(key, item);
+    if (key) {
+      workspaceByPath.set(key, item);
+      projectByPath.set(key, {
+        id: item.agentId?.trim() || key,
+        ...(item.agentId ? { agentId: item.agentId } : {}),
+        path: item.path,
+      });
+    }
   }
+  const ownershipContext = createTeamOwnershipContext(
+    Array.from(projectByPath.values()),
+    employees,
+  );
   const picks: TeamAgentMentionPick[] = [];
   for (const session of sessions) {
     if (session.id === currentSessionId || !session.title.trim()) continue;
     if (session.sessionKind === 'meeting' || session.sessionKind === 'assistant') continue;
     if (isAutomationMentionSession(session)) continue;
+    if (isOrphanedTeamSession(session, ownershipContext)) continue;
     const sameWorkspace =
       !!workspace && workspacePathsEqual(session.agentDir, workspace);
     const workspaceKey =
@@ -175,6 +198,12 @@ function buildFilteredSessionPicks(
     // Empty or still-loading directories must not resurrect teams from history.
     if (!sameWorkspace && (!meta || meta.archived || meta.visible === false)) {
       continue;
+    }
+    if (meta) {
+      const project = projectByPath.get(workspaceKey);
+      if (!project || !isSessionOwnedByTeam(session, project, ownershipContext)) {
+        continue;
+      }
     }
     const workspaceName = meta?.name.trim() || folderName(session.agentDir);
     if (!matchesSessionQuery(session.title, workspaceName, needle)) continue;
@@ -207,6 +236,7 @@ export function sessionMentionPicks(
   workspace: string | null | undefined,
   currentSessionId: string | null | undefined,
   workspaces: readonly SessionWorkspaceMeta[] = EMPTY_WORKSPACES,
+  employees: readonly TeamOwnershipEmployee[] = EMPTY_EMPLOYEES,
 ): SessionMentionPick[] {
   return buildFilteredSessionPicks(
     sessions,
@@ -214,6 +244,7 @@ export function sessionMentionPicks(
     workspace,
     currentSessionId,
     workspaces,
+    employees,
   ).map(({ id, title, workspaceName, sameWorkspace, lastActiveAt, agentId }) => ({
     id,
     title,
@@ -231,6 +262,7 @@ export function buildMentionTeamGroups(
   workspace: string | null | undefined,
   currentSessionId: string | null | undefined,
   workspaces: readonly SessionWorkspaceMeta[] = EMPTY_WORKSPACES,
+  employees: readonly TeamOwnershipEmployee[] = EMPTY_EMPLOYEES,
 ): MentionTeamGroup[] {
   const groupsByKey = new Map<string, MentionTeamGroup>();
 
@@ -272,6 +304,7 @@ export function buildMentionTeamGroups(
     workspace,
     currentSessionId,
     workspaces,
+    employees,
   );
   for (const pick of picks) {
     groupsByKey.get(pick.workspaceKey)?.sessions.push(pick);
@@ -307,6 +340,7 @@ export function useMentionPicker(
   workspace: string | null | undefined,
   currentSessionId?: string | null,
   workspaces: readonly SessionWorkspaceMeta[] = EMPTY_WORKSPACES,
+  employees: readonly TeamOwnershipEmployee[] = EMPTY_EMPLOYEES,
 ) {
 
   const workspacesSignature = useMemo(
@@ -471,8 +505,9 @@ export function useMentionPicker(
             workspace,
             currentSessionId,
             workspaces,
+            employees,
           ),
-    [loading, error, rawSessions, workspace, currentSessionId, workspaces],
+    [loading, error, rawSessions, workspace, currentSessionId, workspaces, employees],
   );
 
   const searchItems = useMemo(
@@ -485,6 +520,7 @@ export function useMentionPicker(
             workspace,
             currentSessionId,
             workspaces,
+            employees,
           ),
     [
       loading,
@@ -495,6 +531,7 @@ export function useMentionPicker(
       workspace,
       currentSessionId,
       workspaces,
+      employees,
     ],
   );
 
