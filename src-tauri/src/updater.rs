@@ -881,7 +881,7 @@ pub(crate) async fn run_release_updater_selfcheck(
                 release_build: !cfg!(debug_assertions),
                 running_version,
                 target: get_update_target().to_string(),
-                prepared_version: Some(prepared.version),
+                prepared_version: Some(prepared.version.clone()),
                 prepared_bytes: bytes_len,
                 signature_verified: true,
                 plugin_update_constructed: true,
