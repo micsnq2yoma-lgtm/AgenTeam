@@ -135,8 +135,8 @@ export function MeetingView({
   );
 
   const visibleEmployees = useMemo(
-    () => employees.filter((emp) => visibleTeams.length === 0 || visibleTeamIds.has(emp.teamAgentId)),
-    [employees, visibleTeamIds, visibleTeams.length],
+    () => employees.filter((emp) => visibleTeamIds.has(emp.teamAgentId)),
+    [employees, visibleTeamIds],
   );
 
   const mentionableTeamIds = useMemo(() => {

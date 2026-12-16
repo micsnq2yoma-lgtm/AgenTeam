@@ -69,8 +69,8 @@ export const MeetingRosterPanel = memo(function MeetingRosterPanel({
   );
 
   const allVisibleEmployees = useMemo(
-    () => employees.filter((emp) => teams.length === 0 || visibleTeamsById.has(emp.teamAgentId)),
-    [employees, teams.length, visibleTeamsById],
+    () => employees.filter((emp) => visibleTeamsById.has(emp.teamAgentId)),
+    [employees, visibleTeamsById],
   );
 
   const { leaders, members } = useMemo(() => {

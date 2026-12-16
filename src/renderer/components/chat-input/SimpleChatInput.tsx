@@ -1,3 +1,4 @@
+import { insertMention } from '@/utils/insertMention';
 import { activeAgentSnapshots, type AgentMentionSnapshot, type QueryMentionContext } from '../../../shared/agentMentions';
 import { findSessionMentions } from '../../../shared/sessionMentions';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
@@ -810,10 +811,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     );
     sessionMentionBindingsRef.current = bindings;
     setSessionMentionBindings(bindings);
-    const token = binding.displayToken;
-    const next = `${text.slice(0, atPosition)}${token} ${text.slice(end)}`;
-    setInputValue(next); setShowFileSearch(false); setAtPosition(null);
-    const caret = atPosition + token.length + 1;
+    const { value, caret } = insertMention(text, atPosition, end, binding.displayToken);
+    setInputValue(value);
+    setShowFileSearch(false);
+    setAtPosition(null);
     scheduleCaretReveal(caret);
   };
 
@@ -1089,35 +1090,19 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 
     // Get cursor position (or end if no focus)
     const cursorPos = textareaRef.current?.selectionStart ?? currentInput.length;
-    const before = currentInput.slice(0, cursorPos);
-    const after = currentInput.slice(cursorPos);
-
-    // Add space before if needed (not at start, not after space/newline)
-    const needsSpaceBefore = before.length > 0 && !/[\s]$/.test(before);
-    // Add space after if needed (not at end, not before space/newline)
-    const needsSpaceAfter = after.length > 0 && !/^[\s]/.test(after);
-
-    const newValue = `${before}${needsSpaceBefore ? ' ' : ''}${references}${needsSpaceAfter ? ' ' : ''}${after}`;
-    setInputValue(newValue);
-
-    // Focus textarea, move caret after inserted references, scroll into view, and sync backdrop
-    const newCursorPos = cursorPos + (needsSpaceBefore ? 1 : 0) + references.length + (needsSpaceAfter ? 1 : 0);
-    scheduleCaretReveal(newCursorPos);
+    const { value, caret } = insertMention(currentInput, cursorPos, cursorPos, references);
+    setInputValue(value);
+    scheduleCaretReveal(caret);
   }, [scheduleCaretReveal, textareaRef]);
 
-  // Append a reference token to the END of input with leading-space padding and
-  // guaranteed trailing space. Used by file-preview 「引用文件」/ 「引用」 selection.
-  // Distinct from `insertReferences` (insert at cursor, no trailing space) — appending
-  // and trailing-space matter for the file-preview UX where the user always wants a
-  // ready-to-type position right after the token.
+  // File preview actions always append, regardless of the last selection.
   const appendReferenceToken = useCallback((token: string) => {
     if (!token) return;
     const formatted = token.startsWith('@') ? formatFileReferenceToken(token) : token;
     const currentInput = inputValueRef.current;
-    const needsSpaceBefore = currentInput.length > 0 && !/\s$/.test(currentInput);
-    const newValue = `${currentInput}${needsSpaceBefore ? ' ' : ''}${formatted} `;
-    setInputValue(newValue);
-    scheduleCaretReveal(newValue.length);
+    const { value, caret } = insertMention(currentInput, currentInput.length, currentInput.length, formatted);
+    setInputValue(value);
+    scheduleCaretReveal(caret);
   }, [scheduleCaretReveal]);
 
   // Insert /slash-command at cursor position or end of input

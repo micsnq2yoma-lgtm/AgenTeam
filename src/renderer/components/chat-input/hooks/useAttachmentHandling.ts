@@ -1,3 +1,4 @@
+import { insertMention } from '@/utils/insertMention';
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../../../../shared/workspaceFilesDir';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
@@ -189,12 +190,8 @@ export function useAttachmentHandling({
     );
     const references = paths.map(path => formatFileReferenceToken(path)).join(' ');
 
-    const before = currentInput.slice(0, cursorPos);
-    const after = currentInput.slice(cursorPos);
-    const leadingSpace = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
-    const trailingSpace = after.length > 0 && /^\s/.test(after) ? '' : ' ';
-    const insertedText = `${leadingSpace}${references}${trailingSpace}`;
-    const newValue = before + insertedText + after;
+    const { value: newValue, caret: nextCaret, leadingSpace, trailingSpace } =
+      insertMention(currentInput, cursorPos, cursorPos, references);
 
     if (kind && onReferencesInserted) {
       onReferencesInserted(paths.map(path => ({ path, kind })));
@@ -207,7 +204,6 @@ export function useAttachmentHandling({
     // React commits the new value and auto-resize finishes. Upload entry points
     // close the plus menu or run behind a native picker, so the caret can end up
     // on <body> or out of the overflowing textarea viewport until the next keystroke.
-    const nextCaret = cursorPos + insertedText.length;
     if (onCaretMoved) {
       onCaretMoved(nextCaret, { respectExternalFocus: true });
     } else if (typeof window !== 'undefined') {

@@ -73,7 +73,7 @@ vi.mock('@/api/unifiedPlugins', () => ({
 }));
 
 vi.mock('@/config/useConfigData', () => ({
-  useConfigData: () => ({ config: { chatSendShortcut: 'enter' }, projects: [], managedCodexModelCatalogStatus: workspaceMocks.modelCatalogStatus }),
+  useConfigData: () => ({ config: { chatSendShortcut: 'enter' }, projects: [{ id: "advisor", path: "/other/advisor", name: "advisor" }], managedCodexModelCatalogStatus: workspaceMocks.modelCatalogStatus }),
 }));
 
 vi.mock('@/hooks/useWorkspaceFileService', () => ({
@@ -326,6 +326,27 @@ describe('SimpleChatInput send paths', () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith('query', undefined, undefined, undefined, expect.any(Function)));
   });
 
+  it.each(['', '继续', ' 继续', '，继续'])('pads a Chinese mention before %j and sends its bound session', async (tail) => {
+    const spy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
+      { id: 'platform-agent', agentDir: '/ws', title: '平台与生态助理', createdAt: '', lastActiveAt: '' },
+    ]);
+    try {
+      const onSend = vi.fn().mockResolvedValue(false);
+      renderInput({ workspacePath: '/ws', onSend });
+      const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+      fireEvent.change(input, { target: { value: '且@' + tail, selectionStart: 2 } });
+      fireEvent.click(await screen.findByText('平台与生态助理'));
+      const prefix = '且 @平台与生态助理 ';
+      expect(input.value).toBe(prefix + tail.trimStart());
+      await waitFor(() => expect(input.selectionStart).toBe(prefix.length));
+      expect(screen.getByTestId('chat-input-mention-backdrop').querySelector('[data-session-mention="platform-agent"]')).toBeTruthy();
+      fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+      await waitFor(() => expect(onSend.mock.calls[0]?.[0]).toBe(('且 @Session-id:platform-agent ' + tail.trimStart()).trim()));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('replaces the exact @ fragment with readable @AgentName + chip, preserves tail/caret, and sends @Session-id token', async () => {
     await i18n.changeLanguage('zh-CN');
     const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
@@ -338,7 +359,7 @@ describe('SimpleChatInput send paths', () => {
       input.focus(); input.setSelectionRange(7, 7);
       fireEvent.change(input, { target: { value: 'before @ after', selectionStart: 8 } });
       fireEvent.click(await screen.findByText('Review Agent'));
-      await waitFor(() => expect(input.value).toBe('before @Review Agent  after'));
+      await waitFor(() => expect(input.value).toBe('before @Review Agent after'));
       await waitFor(() => expect(input.selectionStart).toBe('before @Review Agent '.length));
       // Chip strip shows the agent icon + readable name
       const chips = screen.getByTestId('chat-input-file-mention-chips');
@@ -349,8 +370,8 @@ describe('SimpleChatInput send paths', () => {
 
       fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
       await waitFor(() => expect(onSend).toHaveBeenCalled());
-      expect(onSend).toHaveBeenLastCalledWith('before @Session-id:session-review  after', undefined, undefined, undefined, expect.any(Function));
-      expect(input.value).toBe('before @Review Agent  after');
+      expect(onSend).toHaveBeenLastCalledWith('before @Session-id:session-review after', undefined, undefined, undefined, expect.any(Function));
+      expect(input.value).toBe('before @Review Agent after');
       fireEvent.change(input, { target: { value: 'no mention' } });
       fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
       await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
