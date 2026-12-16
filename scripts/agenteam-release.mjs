@@ -3,6 +3,11 @@ import { createReadStream } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  MAX_RELEASE_NOTES_BYTES,
+  extractReleaseNotesFromFile,
+  truncateUtf8Bytes,
+} from './extract-release-notes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const config = JSON.parse(await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8'));
@@ -134,16 +139,23 @@ export function buildReleaseManifest({
   version,
   signature,
   baseUrl = DEFAULT_RELEASE_BASE_URL,
+  notes,
 }) {
   assertReleaseTarget(target);
   assertStrictSemver(version, 'manifest version');
   if (typeof signature !== 'string' || signature.trim().length === 0) {
     throw new Error('Release manifest signature must be a non-empty string');
   }
+  if (notes !== undefined && typeof notes !== 'string') {
+    throw new Error('Release manifest notes must be a string when provided');
+  }
   const normalizedBaseUrl = normalizeBaseUrl(baseUrl);
   const filename = artifactFilenameForTarget(target, version);
-  return {
+  const manifest = {
     version,
+    ...(notes !== undefined
+      ? { notes: truncateUtf8Bytes(notes.trim(), MAX_RELEASE_NOTES_BYTES) }
+      : {}),
     platforms: {
       [target]: {
         signature: signature.trim(),
@@ -151,6 +163,7 @@ export function buildReleaseManifest({
       },
     },
   };
+  return manifest;
 }
 
 export function renderReleaseManifest(manifest) {
@@ -169,6 +182,16 @@ export function validateReleaseManifest(
     throw new Error(
       `Manifest version mismatch: expected "${version}", got "${manifestVersion}"`,
     );
+  }
+  if (manifest.notes !== undefined) {
+    if (typeof manifest.notes !== 'string') {
+      throw new Error('Release manifest notes must be a string when provided');
+    }
+    if (Buffer.byteLength(manifest.notes, 'utf8') > MAX_RELEASE_NOTES_BYTES) {
+      throw new Error(
+        `Release manifest notes exceed ${MAX_RELEASE_NOTES_BYTES} UTF-8 bytes`,
+      );
+    }
   }
   const platforms = manifest.platforms;
   if (!platforms || typeof platforms !== 'object' || Array.isArray(platforms)) {
@@ -387,11 +410,18 @@ export async function prepareRelease(directory, options = {}) {
   const path = join(directory, name);
   const signature = (await readFile(path + '.sig', 'utf8')).trim();
   await verifyInstaller(path, signature, plugins.updater.pubkey);
+  const notes = options.notes !== undefined
+    ? options.notes
+    : await extractReleaseNotesFromFile(
+        options.changelogPath ?? join(root, 'CHANGELOG.md'),
+        version,
+      );
   const manifest = buildReleaseManifest({
     target: 'windows-x86_64',
     version,
     signature,
     baseUrl,
+    notes,
   });
   const feed = join(directory, 'latest.json');
   await writeFile(feed, renderReleaseManifest(manifest));
@@ -427,11 +457,18 @@ export async function prepareMacosRelease(directory, options = {}) {
   const sigPath = `${tarPath}.sig`;
   const signature = (await readFile(sigPath, 'utf8')).trim();
   await verifyInstaller(tarPath, signature, plugins.updater.pubkey);
+  const notes = options.notes !== undefined
+    ? options.notes
+    : await extractReleaseNotesFromFile(
+        options.changelogPath ?? join(root, 'CHANGELOG.md'),
+        version,
+      );
   const manifest = buildReleaseManifest({
     target: 'darwin-aarch64',
     version,
     signature,
     baseUrl,
+    notes,
   });
   const feed = join(directory, 'latest-macos.json');
   await writeFile(feed, renderReleaseManifest(manifest));
@@ -446,6 +483,8 @@ function parseCliArgs(argv) {
   let directory = null;
   let baseUrl;
   let platform = 'windows-x86_64';
+  let changelogPath;
+  let notes;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--base-url') {
@@ -458,23 +497,36 @@ function parseCliArgs(argv) {
       if (!platform || !['windows-x86_64', 'darwin-aarch64'].includes(platform)) {
         throw new Error(`Unsupported --platform value: ${platform}`);
       }
+    } else if (arg === '--changelog') {
+      changelogPath = argv[index + 1];
+      index += 1;
+      if (!changelogPath) throw new Error('Missing value for --changelog');
+    } else if (arg === '--notes') {
+      notes = argv[index + 1];
+      index += 1;
+      if (notes === undefined) throw new Error('Missing value for --notes');
     } else if (!arg.startsWith('--') && !directory) {
       directory = arg;
     } else {
-      throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory> [--platform <windows-x86_64|darwin-aarch64>] [--base-url <url>]');
+      throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory> [--platform <windows-x86_64|darwin-aarch64>] [--base-url <url>] [--changelog <path>] [--notes <text>]');
     }
   }
   if (!directory) {
-    throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory> [--platform <windows-x86_64|darwin-aarch64>] [--base-url <url>]');
+    throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory> [--platform <windows-x86_64|darwin-aarch64>] [--base-url <url>] [--changelog <path>] [--notes <text>]');
   }
-  return { directory, baseUrl, platform };
+  return { directory, baseUrl, platform, changelogPath, notes };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { directory, baseUrl, platform } = parseCliArgs(process.argv.slice(2));
+  const { directory, baseUrl, platform, changelogPath, notes } = parseCliArgs(process.argv.slice(2));
+  const opts = {
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(changelogPath ? { changelogPath: resolve(changelogPath) } : {}),
+    ...(notes !== undefined ? { notes } : {}),
+  };
   if (platform === 'darwin-aarch64') {
-    await prepareMacosRelease(resolve(directory), baseUrl ? { baseUrl } : {});
+    await prepareMacosRelease(resolve(directory), opts);
   } else {
-    await prepareRelease(resolve(directory), baseUrl ? { baseUrl } : {});
+    await prepareRelease(resolve(directory), opts);
   }
 }

@@ -11,10 +11,13 @@
 //! - Logs and diagnostic output never contain presigned URL query strings,
 //!   `Authorization`/`Bearer`, PoP signatures, admin tokens or R2 secrets.
 
-use super::cache::{self, CacheChannel, CacheMeta, ChannelPreference, StagedDownload};
+use super::cache::{
+    self, CacheChannel, CacheMeta, ChannelPreference, StagedDownload, UpdatePreferences,
+};
 use super::pop::{self, PopHeaders, PopPurpose};
 use super::state::{
-    CoordinatorCore, OperationTicket, UpdaterChannel, UpdaterErrorCode, UpdaterSnapshot,
+    CoordinatorCore, OperationTicket, UpdaterChannel, UpdaterErrorCode, UpdaterPhase,
+    UpdaterSnapshot,
 };
 use super::version;
 use base64::Engine as _;
@@ -311,6 +314,7 @@ struct BetaManifest {
     sha256: String,
     size_bytes: u64,
     generation: u64,
+    expires_at: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -322,12 +326,15 @@ struct StableArtifactWire {
 #[derive(Debug, Clone, Deserialize)]
 struct StableManifestWire {
     version: String,
+    #[serde(default)]
+    notes: Option<String>,
     platforms: HashMap<String, StableArtifactWire>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StableManifest {
     version: String,
+    notes: Option<String>,
     url: String,
     signature: String,
 }
@@ -392,6 +399,7 @@ fn evaluate_beta_manifest_value(
         sha256: wire.sha256,
         size_bytes: wire.size_bytes,
         generation: wire.generation,
+        expires_at: wire.expires_at,
     };
     if version::is_strict_newer(&manifest.version, running_version) {
         Ok(ManifestDecision::Candidate(manifest))
@@ -430,6 +438,7 @@ fn evaluate_stable_manifest_value(
     }
     let manifest = StableManifest {
         version: wire.version,
+        notes: cache::sanitize_release_notes(wire.notes.as_deref()),
         url: artifact.url.clone(),
         signature: artifact.signature.clone(),
     };
@@ -647,6 +656,58 @@ struct CleanupTarget {
     target: String,
 }
 
+#[derive(Debug, Clone)]
+enum PendingAvailableCandidate {
+    Stable {
+        manifest: StableManifest,
+        target: String,
+    },
+    Beta {
+        manifest: BetaManifest,
+        binding: BetaBinding,
+        target: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckMode {
+    Auto,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SkipDecision {
+    SuppressAsSkipped,
+    Proceed,
+    ClearSkippedAndProceed,
+}
+
+fn evaluate_skip_decision(
+    candidate_version: &str,
+    skipped_version: Option<&str>,
+    mode: CheckMode,
+) -> SkipDecision {
+    let Some(skipped) = skipped_version else {
+        return SkipDecision::Proceed;
+    };
+    match version::compare_semver(candidate_version, skipped) {
+        Some(std::cmp::Ordering::Greater) => SkipDecision::ClearSkippedAndProceed,
+        Some(std::cmp::Ordering::Equal) | Some(std::cmp::Ordering::Less) => match mode {
+            CheckMode::Auto => SkipDecision::SuppressAsSkipped,
+            CheckMode::Manual => SkipDecision::ClearSkippedAndProceed,
+        },
+        None => SkipDecision::ClearSkippedAndProceed,
+    }
+}
+
+fn is_beta_url_expiring(expires_at: &str) -> bool {
+    let Ok(parsed) = DateTime::parse_from_rfc3339(expires_at) else {
+        return true;
+    };
+    let expiry_utc = parsed.with_timezone(&Utc);
+    expiry_utc <= Utc::now() + chrono::Duration::seconds(15)
+}
+
 struct RuntimeState {
     core: CoordinatorCore,
     app: Option<AppHandle>,
@@ -657,6 +718,8 @@ struct RuntimeState {
     account_key: Option<AccountKey>,
     beta_binding: Option<BetaBinding>,
     channel_preference: Option<ChannelPreference>,
+    update_preferences: UpdatePreferences,
+    pending_available: Option<PendingAvailableCandidate>,
     pending_cleanup: Vec<CleanupTarget>,
 }
 
@@ -672,6 +735,8 @@ impl RuntimeState {
             account_key: None,
             beta_binding: None,
             channel_preference: None,
+            update_preferences: UpdatePreferences::default(),
+            pending_available: None,
             pending_cleanup: Vec::new(),
         }
     }
@@ -1032,6 +1097,69 @@ fn updater_pubkey(app: &AppHandle) -> Option<String> {
         .map(|value| value.to_string())
 }
 
+fn persist_update_preferences_locked(state: &mut RuntimeState) {
+    if let Some(root) = state.updates_root.as_ref() {
+        if cache::write_update_preferences_atomic(root, &state.update_preferences).is_err() {
+            ulog_warn!("[updater] update preferences write failed");
+        }
+    }
+}
+
+fn clear_skipped_version_pref_locked(state: &mut RuntimeState, channel: UpdaterChannel) -> bool {
+    let slot = match channel {
+        UpdaterChannel::Stable => &mut state.update_preferences.skipped_stable_version,
+        UpdaterChannel::Beta => &mut state.update_preferences.skipped_beta_version,
+    };
+    let pref_changed = slot.take().is_some();
+    let core_changed = state.core.clear_skipped_version_for(channel);
+    if pref_changed {
+        persist_update_preferences_locked(state);
+    }
+    pref_changed || core_changed
+}
+
+fn load_and_prune_update_preferences_locked(state: &mut RuntimeState, running: &str) {
+    let mut prefs = state
+        .updates_root
+        .as_ref()
+        .map(|root| cache::read_update_preferences_or_default(root))
+        .unwrap_or_default();
+    let mut dirty = false;
+    if let Some(skipped) = prefs.skipped_stable_version.as_deref() {
+        if version::compare_semver(running, skipped) != Some(std::cmp::Ordering::Less) {
+            prefs.skipped_stable_version = None;
+            dirty = true;
+        }
+    }
+    if let Some(skipped) = prefs.skipped_beta_version.as_deref() {
+        if version::compare_semver(running, skipped) != Some(std::cmp::Ordering::Less) {
+            prefs.skipped_beta_version = None;
+            dirty = true;
+        }
+    }
+    state.update_preferences = prefs.clone();
+    state.core.load_preferences(
+        prefs.auto_check_enabled,
+        prefs.skipped_stable_version,
+        prefs.skipped_beta_version,
+    );
+    if dirty {
+        persist_update_preferences_locked(state);
+    }
+}
+
+fn is_version_suppressed_by_skip(
+    state: &RuntimeState,
+    channel: UpdaterChannel,
+    candidate_version: &str,
+) -> bool {
+    evaluate_skip_decision(
+        candidate_version,
+        state.core.skipped_version_for(channel),
+        CheckMode::Auto,
+    ) == SkipDecision::SuppressAsSkipped
+}
+
 fn restore_stable_startup_cache(
     state: &mut RuntimeState,
     root: &Path,
@@ -1063,8 +1191,9 @@ fn restore_stable_startup_cache(
                     && version::stable_release_id(&meta.sha256).as_deref()
                         == Some(meta.release_id.as_str())
                     && version::is_strict_newer(&meta.version, &running);
-                if valid_stable {
-                    state.core.restore_ready_from_cache(meta);
+                if valid_stable && !is_version_suppressed_by_skip(state, UpdaterChannel::Stable, &meta.version) {
+                    let notes = cache::read_release_notes(root, "stable", target, &meta.release_id);
+                    state.core.restore_ready_from_cache_with_notes(meta, notes);
                 } else {
                     let _ = cache::clear_scope_artifacts(root, "stable", target);
                 }
@@ -1109,8 +1238,9 @@ fn restore_beta_startup_cache(
                 && version::is_valid_release_id(&meta.release_id)
                 && meta.validate().is_ok()
                 && version::is_strict_newer(&meta.version, &running);
-            if valid_beta {
-                if !state.core.restore_ready_from_cache(meta) {
+            if valid_beta && !is_version_suppressed_by_skip(state, UpdaterChannel::Beta, &meta.version) {
+                let notes = cache::read_release_notes(root, &binding.scope, target, &meta.release_id);
+                if !state.core.restore_ready_from_cache_with_notes(meta, notes) {
                     let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
                 }
             } else {
@@ -1142,7 +1272,9 @@ pub(crate) fn initialize_runtime(app: &AppHandle) {
     state.active_cancel = None;
     state.beta_binding = None;
     state.channel_preference = None;
+    state.pending_available = None;
     state.pending_cleanup.clear();
+    load_and_prune_update_preferences_locked(&mut state, &running);
 
     let existing_account_key = state.account_key.clone();
     let identity = existing_account_key.or_else(|| {
@@ -1247,6 +1379,7 @@ pub(crate) fn on_hub_account_changed(status: &HubAccountStatus) {
     state.account_key = Some(key.clone());
     let app = state.app.clone();
     cancel_active_locked(&mut state);
+    state.pending_available = None;
     let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
     clear_channel_preference_locked(&mut state);
     state.core.on_account_session_changed(key.signed_in);
@@ -2304,6 +2437,7 @@ fn apply_no_update_current(
     if !state.core.is_current(ticket) {
         return None;
     }
+    state.pending_available = None;
     let _ = state.core.apply_no_update(ticket, head_version);
     clear_active_cancel_if_same(&mut state, cancel);
     let snapshot = state.core.snapshot();
@@ -2539,6 +2673,7 @@ async fn finish_and_commit(
     pubkey: String,
     legacy_stable: bool,
     legacy_version: String,
+    notes: Option<String>,
     expected_binding: Option<BetaBinding>,
     expected_scope: String,
     expected_target: String,
@@ -2554,6 +2689,7 @@ async fn finish_and_commit(
             &cancel_for_task,
             &pubkey,
             legacy_stable,
+            notes,
             expected_binding,
             &scope_for_task,
             &target_for_task,
@@ -2597,12 +2733,14 @@ async fn finish_and_commit(
     outcome.snapshot.unwrap_or_else(current_snapshot)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish_and_commit_blocking(
     stage: StagedDownload,
     ticket: &OperationTicket,
     cancel: &Arc<AtomicBool>,
     pubkey: &str,
     legacy_stable: bool,
+    notes: Option<String>,
     expected_binding: Option<BetaBinding>,
     expected_scope: &str,
     expected_target: &str,
@@ -2659,11 +2797,11 @@ fn finish_and_commit_blocking(
                     },
                 };
             }
-            let applied = state.core.apply_ready(ticket, meta);
-            if !applied {
-                if let Some(root) = state.updates_root.clone() {
-                    let _ = cache::clear_active(&root, expected_scope, expected_target);
-                }
+            let applied = state.core.apply_ready_with_notes(ticket, meta, notes);
+            if applied {
+                state.pending_available = None;
+            } else if let Some(root) = state.updates_root.clone() {
+                let _ = cache::clear_active(&root, expected_scope, expected_target);
             }
             clear_active_cancel_if_same(&mut state, cancel);
             let snapshot = state.core.snapshot();
@@ -2678,6 +2816,7 @@ fn finish_and_commit_blocking(
             if let Some(root) = state.updates_root.clone() {
                 cache::cleanup_temp_dirs(&root, expected_scope, expected_target);
             }
+            state.pending_available = None;
             let _ = state.core.apply_integrity_error(ticket);
             clear_active_cancel_if_same(&mut state, cancel);
             let snapshot = state.core.snapshot();
@@ -2937,6 +3076,7 @@ fn commit_eligibility_false_locked(
     let mut cleanup = false;
     if previous == Some(true) {
         cancel_active_locked(state);
+        state.pending_available = None;
         cleanup = cleanup_beta_binding_and_ready_locked(state);
         state.beta_binding = None;
     }
@@ -2964,6 +3104,7 @@ fn commit_eligibility_signed_out_locked(
             .is_some_and(|meta| meta.channel == CacheChannel::Beta)
     {
         cancel_active_locked(state);
+        state.pending_available = None;
         cleanup = cleanup_beta_binding_and_ready_locked(state);
         state.beta_binding = None;
     }
@@ -3060,6 +3201,7 @@ async fn run_stable_check(
     app: &AppHandle,
     ticket: &OperationTicket,
     cancel: &Arc<AtomicBool>,
+    mode: CheckMode,
 ) -> UpdaterSnapshot {
     let (running_version, target) = {
         let state = lock_runtime();
@@ -3123,6 +3265,104 @@ async fn run_stable_check(
         }
     };
 
+    let (root, skip_decision) = {
+        let mut state = lock_runtime();
+        if !state.core.is_current(ticket) {
+            return state.core.snapshot();
+        }
+        let decision = evaluate_skip_decision(
+            &manifest.version,
+            state.core.skipped_version_for(UpdaterChannel::Stable),
+            mode,
+        );
+        if decision == SkipDecision::ClearSkippedAndProceed {
+            clear_skipped_version_pref_locked(&mut state, UpdaterChannel::Stable);
+        }
+        (state.updates_root.clone(), decision)
+    };
+    if skip_decision == SkipDecision::SuppressAsSkipped {
+        if let Some(snapshot) =
+            apply_no_update_current(app, ticket, cancel, Some(manifest.version))
+        {
+            return snapshot;
+        }
+        return current_snapshot();
+    }
+
+    // If a verified identical package is already cached on disk, transition
+    // straight to Ready (carrying notes) instead of re-downloading.
+    if let (Some(root_dir), Some(pubkey)) = (root, updater_pubkey(app)) {
+        if let Ok(Some((disk_meta, _bytes))) =
+            load_verified_active_async(root_dir.clone(), "stable".to_string(), target.clone(), pubkey)
+                .await
+        {
+            if disk_meta.channel == CacheChannel::Stable
+                && disk_meta.scope == "stable"
+                && disk_meta.target == target
+                && disk_meta.version == manifest.version
+                && disk_meta.signature == manifest.signature
+                && version::is_strict_newer(&disk_meta.version, &running_version)
+            {
+                let resolved_notes = if let Some(fresh_notes) = manifest.notes.clone() {
+                    let _ = cache::write_release_notes_atomic(
+                        &root_dir,
+                        "stable",
+                        &target,
+                        &disk_meta.release_id,
+                        Some(&fresh_notes),
+                    );
+                    Some(fresh_notes)
+                } else {
+                    cache::read_release_notes(&root_dir, "stable", &target, &disk_meta.release_id)
+                };
+                let mut state = lock_runtime();
+                if !state.core.is_current(ticket) {
+                    return state.core.snapshot();
+                }
+                state.pending_available = None;
+                let _ = state
+                    .core
+                    .apply_ready_with_notes(ticket, disk_meta, resolved_notes);
+                clear_active_cancel_if_same(&mut state, cancel);
+                let snapshot = state.core.snapshot();
+                drop(state);
+                emit_snapshot(app, &snapshot);
+                emit_legacy_ready(app, &manifest.version);
+                return snapshot;
+            }
+        }
+    }
+
+    // Wait for explicit user confirmation before downloading the package.
+    let mut state = lock_runtime();
+    if !state.core.is_current(ticket) {
+        return state.core.snapshot();
+    }
+    state.pending_available = Some(PendingAvailableCandidate::Stable {
+        manifest: manifest.clone(),
+        target,
+    });
+    let _ = state.core.apply_available(
+        ticket,
+        &manifest.version,
+        None,
+        None,
+        manifest.notes.clone(),
+    );
+    clear_active_cancel_if_same(&mut state, cancel);
+    let snapshot = state.core.snapshot();
+    drop(state);
+    emit_snapshot(app, &snapshot);
+    snapshot
+}
+
+async fn download_stable_candidate(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    manifest: StableManifest,
+    target: String,
+) -> UpdaterSnapshot {
     let root = {
         let mut state = lock_runtime();
         if !state.core.is_current(ticket) {
@@ -3147,7 +3387,7 @@ async fn run_stable_check(
         return current_snapshot();
     }
     let template = stable_template_meta(&manifest, &target, now_rfc3339());
-    let stage = match StagedDownload::begin_dynamic(&root, "stable", &target, template) {
+    let mut stage = match StagedDownload::begin_dynamic(&root, "stable", &target, template) {
         Ok(stage) => stage,
         Err(_) => {
             if let Some(snapshot) = apply_integrity_current(app, ticket, cancel) {
@@ -3157,25 +3397,8 @@ async fn run_stable_check(
             return current_snapshot();
         }
     };
-    let began = {
-        let mut state = lock_runtime();
-        if !state.core.is_current(ticket) {
-            return state.core.snapshot();
-        }
-        let began = state.core.begin_download_without_release(ticket, &manifest.version, None);
-        let snapshot = began.then(|| state.core.snapshot());
-        drop(state);
-        if let Some(snapshot) = snapshot {
-            emit_snapshot(app, &snapshot);
-        }
-        began
-    };
-    if !began {
-        drop(stage);
-        return current_snapshot();
-    }
+    stage.set_notes(manifest.notes.as_deref());
     emit_legacy_started(app, &manifest.version);
-    let mut stage = stage;
     let spec = DownloadSpec {
         url: &manifest.url,
         expected_size: None,
@@ -3190,13 +3413,15 @@ async fn run_stable_check(
         StreamOutcome::Completed => {
             let Some(pubkey) = updater_pubkey(app) else {
                 drop(stage);
-                if let Some(snapshot) = apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError) {
+                if let Some(snapshot) =
+                    apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError)
+                {
                     emit_legacy_failed(app, &manifest.version);
                     return snapshot;
                 }
                 return current_snapshot();
             };
-            return finish_and_commit(
+            finish_and_commit(
                 app,
                 stage,
                 ticket.clone(),
@@ -3204,19 +3429,22 @@ async fn run_stable_check(
                 pubkey,
                 true,
                 manifest.version.clone(),
+                manifest.notes.clone(),
                 None,
                 "stable".to_string(),
-                target.clone(),
+                target,
             )
-            .await;
+            .await
         }
         StreamOutcome::HttpStatus(_) => {
             drop(stage);
-            if let Some(snapshot) = apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError) {
+            if let Some(snapshot) =
+                apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError)
+            {
                 emit_legacy_failed(app, &manifest.version);
                 return snapshot;
             }
-            return current_snapshot();
+            current_snapshot()
         }
         StreamOutcome::Network(code) => {
             drop(stage);
@@ -3224,7 +3452,7 @@ async fn run_stable_check(
                 emit_legacy_failed(app, &manifest.version);
                 return snapshot;
             }
-            return current_snapshot();
+            current_snapshot()
         }
         StreamOutcome::Integrity => {
             drop(stage);
@@ -3232,7 +3460,7 @@ async fn run_stable_check(
                 emit_legacy_failed(app, &manifest.version);
                 return snapshot;
             }
-            return current_snapshot();
+            current_snapshot()
         }
         StreamOutcome::Gate(GateError::Blocked) => {
             drop(stage);
@@ -3240,7 +3468,7 @@ async fn run_stable_check(
                 emit_legacy_failed(app, &manifest.version);
                 return snapshot;
             }
-            return current_snapshot();
+            current_snapshot()
         }
         StreamOutcome::Gate(GateError::Cancelled) | StreamOutcome::Cancelled | StreamOutcome::Stale => {
             drop(stage);
@@ -3340,6 +3568,7 @@ fn commit_explicit_loss(
     }
     let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
     state.beta_binding = None;
+    state.pending_available = None;
     clear_beta_preference_locked(&mut state);
     let _ = state.core.apply_explicit_loss(code);
     let snapshot = state.core.snapshot();
@@ -3445,6 +3674,7 @@ async fn run_beta_check(
     app: &AppHandle,
     ticket: &OperationTicket,
     cancel: &Arc<AtomicBool>,
+    mode: CheckMode,
 ) -> UpdaterSnapshot {
     let (running_version, target, binding) = {
         let state = lock_runtime();
@@ -3494,7 +3724,7 @@ async fn run_beta_check(
             );
         }
     };
-    let mut manifest = match perform_beta_latest(&session, &target, &running_version, cancel).await {
+    let manifest = match perform_beta_latest(&session, &target, &running_version, cancel).await {
         BetaLatestOutcome::Candidate { manifest, .. } => manifest,
         BetaLatestOutcome::NoUpdate { head_version } => {
             return apply_no_update_current(app, ticket, cancel, head_version)
@@ -3513,6 +3743,129 @@ async fn run_beta_check(
         BetaLatestOutcome::Gate(GateError::Cancelled) => return current_snapshot(),
     };
 
+    let sanitized_notes = cache::sanitize_release_notes(Some(&manifest.notes));
+
+    let (root, skip_decision) = {
+        let mut state = lock_runtime();
+        if !state.core.is_current(ticket) || state.beta_binding.as_ref() != Some(&binding) {
+            return state.core.snapshot();
+        }
+        let decision = evaluate_skip_decision(
+            &manifest.version,
+            state.core.skipped_version_for(UpdaterChannel::Beta),
+            mode,
+        );
+        if decision == SkipDecision::ClearSkippedAndProceed {
+            clear_skipped_version_pref_locked(&mut state, UpdaterChannel::Beta);
+        }
+        (state.updates_root.clone(), decision)
+    };
+    if skip_decision == SkipDecision::SuppressAsSkipped {
+        return apply_no_update_current(app, ticket, cancel, Some(manifest.version))
+            .unwrap_or_else(current_snapshot);
+    }
+
+    // If a verified identical Beta package is already cached on disk, enter
+    // Ready directly (syncing generation and notes.md sidecar).
+    if let (Some(root_dir), Some(pubkey)) = (root, updater_pubkey(app)) {
+        if let Ok(Some((mut disk_meta, _bytes))) = load_verified_active_async(
+            root_dir.clone(),
+            binding.scope.clone(),
+            target.clone(),
+            pubkey,
+        )
+        .await
+        {
+            if disk_meta.channel == CacheChannel::Beta
+                && disk_meta.scope == binding.scope
+                && disk_meta.target == target
+                && disk_meta.release_id == manifest.release_id
+                && disk_meta.version == manifest.version
+                && disk_meta.sha256 == manifest.sha256
+                && disk_meta.size_bytes == manifest.size_bytes
+                && disk_meta.signature == manifest.signature
+            {
+                if manifest.generation > disk_meta.generation {
+                    if let Ok(updated) = cache::update_active_generation(
+                        &root_dir,
+                        &binding.scope,
+                        &target,
+                        &disk_meta.release_id,
+                        manifest.generation,
+                    ) {
+                        disk_meta = updated;
+                    }
+                }
+                let resolved_notes = if let Some(fresh_notes) = sanitized_notes.clone() {
+                    let _ = cache::write_release_notes_atomic(
+                        &root_dir,
+                        &binding.scope,
+                        &target,
+                        &disk_meta.release_id,
+                        Some(&fresh_notes),
+                    );
+                    Some(fresh_notes)
+                } else {
+                    cache::read_release_notes(
+                        &root_dir,
+                        &binding.scope,
+                        &target,
+                        &disk_meta.release_id,
+                    )
+                };
+                let mut state = lock_runtime();
+                if !state.core.is_current(ticket) || state.beta_binding.as_ref() != Some(&binding) {
+                    return state.core.snapshot();
+                }
+                state.pending_available = None;
+                let _ = state
+                    .core
+                    .apply_ready_with_notes(ticket, disk_meta, resolved_notes);
+                clear_active_cancel_if_same(&mut state, cancel);
+                let snapshot = state.core.snapshot();
+                drop(state);
+                emit_snapshot(app, &snapshot);
+                return snapshot;
+            }
+        }
+    }
+
+    // Wait for explicit user confirmation before downloading the Beta package.
+    let mut state = lock_runtime();
+    if !state.core.is_current(ticket) || state.beta_binding.as_ref() != Some(&binding) {
+        return state.core.snapshot();
+    }
+    state.pending_available = Some(PendingAvailableCandidate::Beta {
+        manifest: manifest.clone(),
+        binding,
+        target,
+    });
+    let _ = state.core.apply_available(
+        ticket,
+        &manifest.version,
+        Some(&manifest.release_id),
+        Some(manifest.generation),
+        sanitized_notes,
+    );
+    clear_active_cancel_if_same(&mut state, cancel);
+    let snapshot = state.core.snapshot();
+    drop(state);
+    emit_snapshot(app, &snapshot);
+    snapshot
+}
+
+async fn download_beta_candidate(
+    app: &AppHandle,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    mut manifest: BetaManifest,
+    binding: BetaBinding,
+    target: String,
+) -> UpdaterSnapshot {
+    let running_version = {
+        let state = lock_runtime();
+        state.running_version.clone()
+    };
     let Some(pubkey) = updater_pubkey(app) else {
         return apply_error_current(app, ticket, cancel, UpdaterErrorCode::ServerError)
             .unwrap_or_else(current_snapshot);
@@ -3520,6 +3873,31 @@ async fn run_beta_check(
 
     let mut refreshed = false;
     loop {
+        if !refreshed && is_beta_url_expiring(&manifest.expires_at) {
+            refreshed = true;
+            match refresh_beta_candidate(
+                app,
+                ticket,
+                cancel,
+                &target,
+                &running_version,
+                &binding,
+            )
+            .await
+            {
+                BetaDownloadFlowResult::Candidate(next_manifest) => {
+                    if !same_beta_candidate(&manifest, &next_manifest)
+                        || next_manifest.generation < manifest.generation
+                    {
+                        return apply_integrity_current(app, ticket, cancel)
+                            .unwrap_or_else(current_snapshot);
+                    }
+                    manifest = next_manifest;
+                }
+                BetaDownloadFlowResult::Done(snapshot) => return snapshot,
+            }
+        }
+        let sanitized_notes = cache::sanitize_release_notes(Some(&manifest.notes));
         let root = {
             let mut state = lock_runtime();
             if !state.core.is_current(ticket) {
@@ -3570,7 +3948,8 @@ async fn run_beta_check(
                     .unwrap_or_else(current_snapshot);
             }
             match StagedDownload::begin(&root, &binding.scope, &target, meta) {
-                Ok(stage) => {
+                Ok(mut stage) => {
+                    stage.set_notes(sanitized_notes.as_deref());
                     let began = state.core.begin_download(
                         ticket,
                         &manifest.version,
@@ -3617,6 +3996,7 @@ async fn run_beta_check(
                     pubkey.clone(),
                     false,
                     manifest.version.clone(),
+                    sanitized_notes,
                     Some(binding.clone()),
                     binding.scope.clone(),
                     target.clone(),
@@ -3679,16 +4059,23 @@ async fn run_beta_check(
 }
 
 // ---------------------------------------------------------------------------
-// Channel operations
+// Channel operations, on-demand download, skip & auto-check preferences
 // ---------------------------------------------------------------------------
 
-pub(crate) async fn check_for_update(app: AppHandle) -> UpdaterSnapshot {
+fn should_skip_auto_check_locked(state: &RuntimeState, mode: CheckMode) -> bool {
+    mode == CheckMode::Auto && !state.core.auto_check_enabled()
+}
+
+async fn check_for_update_inner(app: AppHandle, mode: CheckMode) -> UpdaterSnapshot {
     ensure_initialized(&app);
     if super::current_update_disabled_reason().is_some() {
         return current_snapshot();
     }
     let setup = {
         let mut state = lock_runtime();
+        if should_skip_auto_check_locked(&state, mode) {
+            return state.core.snapshot();
+        }
         if state.core.is_busy() {
             return state.core.snapshot();
         }
@@ -3703,6 +4090,7 @@ pub(crate) async fn check_for_update(app: AppHandle) -> UpdaterSnapshot {
                 .is_some_and(binding_valid);
         if selected_beta && !beta_valid {
             cancel_active_locked(&mut state);
+            state.pending_available = None;
             cleanup_scheduled = cleanup_beta_binding_and_ready_locked(&mut state);
             state.beta_binding = None;
             clear_beta_preference_locked(&mut state);
@@ -3727,13 +4115,234 @@ pub(crate) async fn check_for_update(app: AppHandle) -> UpdaterSnapshot {
         spawn_cleanup_flush();
     }
     if beta_flow {
-        run_beta_check(&app, &ticket, &cancel).await;
+        run_beta_check(&app, &ticket, &cancel, mode).await;
     } else {
-        run_stable_check(&app, &ticket, &cancel).await;
+        run_stable_check(&app, &ticket, &cancel, mode).await;
     }
     let mut state = lock_runtime();
     clear_active_cancel_if_same(&mut state, &cancel);
     state.core.snapshot()
+}
+
+pub(crate) async fn check_for_update(app: AppHandle) -> UpdaterSnapshot {
+    check_for_update_inner(app, CheckMode::Manual).await
+}
+
+pub(crate) async fn check_for_update_auto(app: AppHandle) -> UpdaterSnapshot {
+    check_for_update_inner(app, CheckMode::Auto).await
+}
+
+/// Start downloading the currently `Available` release on explicit user action.
+/// Single-flight and idempotent: returns current snapshot if already busy,
+/// already `Ready`, or not in `Available` phase.
+pub(crate) async fn download_available(app: AppHandle) -> UpdaterSnapshot {
+    ensure_initialized(&app);
+    if super::current_update_disabled_reason().is_some() {
+        return current_snapshot();
+    }
+    let setup = {
+        let mut state = lock_runtime();
+        if state.core.is_busy() || state.core.phase() != UpdaterPhase::Available {
+            return state.core.snapshot();
+        }
+        match (state.core.effective_channel(), state.pending_available.clone()) {
+            (UpdaterChannel::Stable, Some(PendingAvailableCandidate::Stable { manifest, target })) => {
+                let Some(ticket) = state.core.begin_download_from_available(None) else {
+                    return state.core.snapshot();
+                };
+                let cancel = Arc::new(AtomicBool::new(false));
+                state.active_cancel = Some(cancel.clone());
+                let snapshot = state.core.snapshot();
+                (
+                    snapshot,
+                    ticket,
+                    cancel,
+                    PendingAvailableCandidate::Stable { manifest, target },
+                )
+            }
+            (
+                UpdaterChannel::Beta,
+                Some(PendingAvailableCandidate::Beta {
+                    manifest,
+                    binding,
+                    target,
+                }),
+            ) if state.core.eligible() == Some(true)
+                && state.beta_binding.as_ref() == Some(&binding)
+                && binding_valid(&binding) =>
+            {
+                let Some(ticket) =
+                    state.core.begin_download_from_available(Some(manifest.size_bytes))
+                else {
+                    return state.core.snapshot();
+                };
+                let cancel = Arc::new(AtomicBool::new(false));
+                state.active_cancel = Some(cancel.clone());
+                let snapshot = state.core.snapshot();
+                (
+                    snapshot,
+                    ticket,
+                    cancel,
+                    PendingAvailableCandidate::Beta {
+                        manifest,
+                        binding,
+                        target,
+                    },
+                )
+            }
+            _ => return state.core.snapshot(),
+        }
+    };
+    let (snapshot, ticket, cancel, candidate) = setup;
+    emit_snapshot(&app, &snapshot);
+    match candidate {
+        PendingAvailableCandidate::Stable { manifest, target } => {
+            download_stable_candidate(&app, &ticket, &cancel, manifest, target).await;
+        }
+        PendingAvailableCandidate::Beta {
+            manifest,
+            binding,
+            target,
+        } => {
+            download_beta_candidate(&app, &ticket, &cancel, manifest, binding, target).await;
+        }
+    }
+    let mut state = lock_runtime();
+    clear_active_cancel_if_same(&mut state, &cancel);
+    state.core.snapshot()
+}
+
+fn skip_version_locked(
+    state: &mut RuntimeState,
+    raw_version: &str,
+) -> (UpdaterSnapshot, bool, bool) {
+    let target = super::get_update_target();
+    skip_version_locked_for_target(state, raw_version, target)
+}
+
+fn skip_version_locked_for_target(
+    state: &mut RuntimeState,
+    raw_version: &str,
+    target: &str,
+) -> (UpdaterSnapshot, bool, bool) {
+    let trimmed = raw_version.trim();
+    if !version::is_valid_skipped_version(trimmed) {
+        return (state.core.snapshot(), false, false);
+    }
+    let channel = state.core.selected_channel();
+    match channel {
+        UpdaterChannel::Stable => {
+            state.update_preferences.skipped_stable_version = Some(trimmed.to_string());
+        }
+        UpdaterChannel::Beta => {
+            state.update_preferences.skipped_beta_version = Some(trimmed.to_string());
+        }
+    }
+    persist_update_preferences_locked(state);
+
+    let mut cleanup_scheduled = false;
+    let can_cancel = !matches!(
+        state.core.phase(),
+        UpdaterPhase::Authorizing | UpdaterPhase::Installing
+    );
+    if can_cancel {
+        cancel_active_locked(state);
+        state.pending_available = None;
+        let scope_opt = match channel {
+            UpdaterChannel::Stable => Some("stable".to_string()),
+            UpdaterChannel::Beta => state
+                .beta_binding
+                .as_ref()
+                .map(|b| b.scope.clone())
+                .or_else(|| {
+                    state
+                        .core
+                        .ready_meta()
+                        .filter(|m| m.channel == CacheChannel::Beta)
+                        .map(|m| m.scope.clone())
+                }),
+        };
+        if let (Some(root), Some(scope)) = (state.updates_root.clone(), scope_opt) {
+            let ready_matches = state
+                .core
+                .ready_meta()
+                .is_some_and(|meta| meta.scope == scope && meta.version == trimmed);
+            let disk_active_matches = version::is_valid_target(target)
+                && cache::read_active(&root, &scope, target)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|meta| meta.version == trimmed);
+            if ready_matches || disk_active_matches {
+                let effective_target = state
+                    .core
+                    .ready_meta()
+                    .filter(|meta| meta.scope == scope)
+                    .map(|meta| meta.target.clone())
+                    .unwrap_or_else(|| target.to_string());
+                schedule_scope_cleanup_locked(state, &scope, &effective_target);
+                cleanup_scheduled = true;
+            } else if version::is_valid_target(target) {
+                cache::cleanup_temp_dirs(&root, &scope, target);
+            }
+        }
+    }
+    let changed = state.core.apply_skip_version(channel, trimmed.to_string());
+    (state.core.snapshot(), changed, cleanup_scheduled)
+}
+
+pub(crate) fn skip_version(app: &AppHandle, version: &str) -> UpdaterSnapshot {
+    ensure_initialized(app);
+    let (snapshot, changed, cleanup) = {
+        let mut state = lock_runtime();
+        skip_version_locked(&mut state, version)
+    };
+    if changed {
+        emit_snapshot(app, &snapshot);
+    }
+    if cleanup {
+        spawn_cleanup_flush();
+    }
+    snapshot
+}
+
+fn clear_skipped_version_locked(state: &mut RuntimeState) -> (UpdaterSnapshot, bool) {
+    let channel = state.core.selected_channel();
+    let changed = clear_skipped_version_pref_locked(state, channel);
+    (state.core.snapshot(), changed)
+}
+
+pub(crate) async fn clear_skipped_version(app: AppHandle) -> UpdaterSnapshot {
+    ensure_initialized(&app);
+    let (snapshot, changed) = {
+        let mut state = lock_runtime();
+        clear_skipped_version_locked(&mut state)
+    };
+    if changed {
+        emit_snapshot(&app, &snapshot);
+    }
+    check_for_update_inner(app, CheckMode::Manual).await
+}
+
+fn set_auto_check_locked(state: &mut RuntimeState, enabled: bool) -> (UpdaterSnapshot, bool) {
+    let pref_changed = state.update_preferences.auto_check_enabled != enabled;
+    state.update_preferences.auto_check_enabled = enabled;
+    if pref_changed {
+        persist_update_preferences_locked(state);
+    }
+    let core_changed = state.core.set_auto_check_enabled(enabled);
+    (state.core.snapshot(), pref_changed || core_changed)
+}
+
+pub(crate) fn set_auto_check(app: &AppHandle, enabled: bool) -> UpdaterSnapshot {
+    ensure_initialized(app);
+    let (snapshot, changed) = {
+        let mut state = lock_runtime();
+        set_auto_check_locked(&mut state, enabled)
+    };
+    if changed {
+        emit_snapshot(app, &snapshot);
+    }
+    snapshot
 }
 
 pub(crate) async fn set_channel(app: &AppHandle, channel: &str) -> Result<UpdaterSnapshot, String> {
@@ -3757,6 +4366,7 @@ fn switch_to_stable_locked(state: &mut RuntimeState) -> (UpdaterSnapshot, bool) 
     let mut cleanup = false;
     if beta_involved {
         cancel_active_locked(state);
+        state.pending_available = None;
         cleanup = cleanup_beta_binding_and_ready_locked(state);
         state.beta_binding = None;
         state.core.switch_to_stable();
@@ -3779,7 +4389,7 @@ fn switch_to_stable(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
     }
     let handle = app.clone();
     let _ = tauri::async_runtime::spawn(async move {
-        let _ = check_for_update(handle).await;
+        let _ = check_for_update_auto(handle).await;
     });
     Ok(snapshot)
 }
@@ -3789,6 +4399,7 @@ async fn switch_to_beta(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
         let snapshot = {
             let mut state = lock_runtime();
             cancel_active_locked(&mut state);
+            state.pending_available = None;
             let cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
             state.beta_binding = None;
             clear_beta_preference_locked(&mut state);
@@ -3856,6 +4467,7 @@ async fn switch_to_beta(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
         };
         if let Some(binding) = allowed_binding {
             cancel_active_locked(&mut state);
+            state.pending_available = None;
             if let Some(old_binding) = state.beta_binding.take() {
                 if old_binding != binding {
                     schedule_scope_cleanup_locked(&mut state, &old_binding.scope, &old_binding.target);
@@ -3876,6 +4488,7 @@ async fn switch_to_beta(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
                 let _ = state.core.apply_gate_lock();
             }
             cancel_active_locked(&mut state);
+            state.pending_available = None;
             cleanup = cleanup_beta_binding_and_ready_locked(&mut state);
             state.beta_binding = None;
             clear_beta_preference_locked(&mut state);
@@ -3892,7 +4505,7 @@ async fn switch_to_beta(app: &AppHandle) -> Result<UpdaterSnapshot, String> {
     if snapshot.channel == UpdaterChannel::Beta && snapshot.error_code.is_none() {
         let handle = app.clone();
         let _ = tauri::async_runtime::spawn(async move {
-            let _ = check_for_update(handle).await;
+            let _ = check_for_update_auto(handle).await;
         });
     }
     Ok(snapshot)
@@ -5199,7 +5812,6 @@ pub(crate) async fn diagnose_connectivity(app: &AppHandle) -> Result<String, Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::state::UpdaterPhase;
 
     const VALID_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const VALID_SIG_HEX: &str =
@@ -5791,6 +6403,7 @@ mod tests {
     fn stable_template_meta_roundtrips_cache_validation() {
         let manifest = StableManifest {
             version: "0.8.16".to_string(),
+            notes: None,
             url: "https://download.agenteamhub.com/releases/AgenTeam.exe".to_string(),
             signature: "sig".to_string(),
         };
@@ -6425,6 +7038,250 @@ mod tests {
         assert!(
             updater_permissions.is_empty(),
             "WebView ACL must not include updater permissions: {updater_permissions:?}"
+        );
+    }
+
+    #[test]
+    fn evaluate_stable_manifest_extracts_sanitizes_and_tolerates_missing_notes() {
+        let with_notes = serde_json::json!({
+            "version": "0.8.20",
+            "notes": "  ### 新增\n- 版本更新说明浮层  \n",
+            "platforms": {
+                "windows-x86_64": {
+                    "url": "https://download.agenteamhub.com/releases/v0.8.20/AgenTeam_0.8.20_x64-setup.exe",
+                    "signature": "sig-0820"
+                }
+            }
+        });
+        match evaluate_stable_manifest_value(&with_notes, "windows-x86_64", "0.8.19").unwrap() {
+            ManifestDecision::Candidate(manifest) => {
+                assert_eq!(manifest.version, "0.8.20");
+                assert_eq!(
+                    manifest.notes.as_deref(),
+                    Some("### 新增\n- 版本更新说明浮层")
+                );
+            }
+            other => panic!("expected candidate, got {other:?}"),
+        }
+
+        let blank_notes = serde_json::json!({
+            "version": "0.8.20",
+            "notes": "   \n\t  ",
+            "platforms": {
+                "windows-x86_64": {
+                    "url": "https://download.agenteamhub.com/releases/v0.8.20/AgenTeam_0.8.20_x64-setup.exe",
+                    "signature": "sig-0820"
+                }
+            }
+        });
+        match evaluate_stable_manifest_value(&blank_notes, "windows-x86_64", "0.8.19").unwrap() {
+            ManifestDecision::Candidate(manifest) => assert_eq!(manifest.notes, None),
+            other => panic!("expected candidate, got {other:?}"),
+        }
+
+        let missing_notes = serde_json::json!({
+            "version": "0.8.20",
+            "platforms": {
+                "windows-x86_64": {
+                    "url": "https://download.agenteamhub.com/releases/v0.8.20/AgenTeam_0.8.20_x64-setup.exe",
+                    "signature": "sig-0820"
+                }
+            }
+        });
+        match evaluate_stable_manifest_value(&missing_notes, "windows-x86_64", "0.8.19").unwrap() {
+            ManifestDecision::Candidate(manifest) => assert_eq!(manifest.notes, None),
+            other => panic!("expected candidate, got {other:?}"),
+        }
+
+        let oversized_notes = serde_json::json!({
+            "version": "0.8.20",
+            "notes": "更新日志条目".repeat(2000),
+            "platforms": {
+                "windows-x86_64": {
+                    "url": "https://download.agenteamhub.com/releases/v0.8.20/AgenTeam_0.8.20_x64-setup.exe",
+                    "signature": "sig-0820"
+                }
+            }
+        });
+        match evaluate_stable_manifest_value(&oversized_notes, "windows-x86_64", "0.8.19").unwrap() {
+            ManifestDecision::Candidate(manifest) => {
+                let notes = manifest.notes.expect("truncated notes");
+                assert!(notes.len() <= cache::MAX_RELEASE_NOTES_BYTES);
+            }
+            other => panic!("expected candidate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn skip_decision_covers_auto_manual_supersede_and_beta_prerelease() {
+        assert_eq!(
+            evaluate_skip_decision("0.8.20", None, CheckMode::Auto),
+            SkipDecision::Proceed
+        );
+        assert_eq!(
+            evaluate_skip_decision("0.8.20", Some("0.8.20"), CheckMode::Auto),
+            SkipDecision::SuppressAsSkipped
+        );
+        assert_eq!(
+            evaluate_skip_decision("0.8.21", Some("0.8.20"), CheckMode::Auto),
+            SkipDecision::ClearSkippedAndProceed
+        );
+        assert_eq!(
+            evaluate_skip_decision("0.8.20", Some("0.8.20"), CheckMode::Manual),
+            SkipDecision::ClearSkippedAndProceed
+        );
+        assert_eq!(
+            evaluate_skip_decision("0.8.20-beta.1", Some("0.8.20-beta.1"), CheckMode::Auto),
+            SkipDecision::SuppressAsSkipped
+        );
+        assert_eq!(
+            evaluate_skip_decision("0.8.20-beta.2", Some("0.8.20-beta.1"), CheckMode::Auto),
+            SkipDecision::ClearSkippedAndProceed
+        );
+        assert_eq!(
+            evaluate_skip_decision("0.8.20", Some("0.8.20-rc.1"), CheckMode::Auto),
+            SkipDecision::ClearSkippedAndProceed
+        );
+    }
+
+    #[test]
+    fn auto_check_disabled_blocks_auto_mode_allows_manual_and_persists() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(temp.path().to_path_buf());
+        state.running_version = "0.8.19".to_string();
+        state.core = CoordinatorCore::new("0.8.19");
+
+        assert!(!should_skip_auto_check_locked(&state, CheckMode::Auto));
+        let (snap, changed) = set_auto_check_locked(&mut state, false);
+        assert!(changed);
+        assert!(!snap.auto_check_enabled);
+        assert!(should_skip_auto_check_locked(&state, CheckMode::Auto));
+        assert!(!should_skip_auto_check_locked(&state, CheckMode::Manual));
+
+        // Persisted across restart.
+        let mut restarted = RuntimeState::new();
+        restarted.updates_root = Some(temp.path().to_path_buf());
+        restarted.running_version = "0.8.19".to_string();
+        restarted.core = CoordinatorCore::new("0.8.19");
+        load_and_prune_update_preferences_locked(&mut restarted, "0.8.19");
+        assert!(!restarted.core.snapshot().auto_check_enabled);
+        assert!(should_skip_auto_check_locked(&restarted, CheckMode::Auto));
+    }
+
+    #[test]
+    fn skip_version_cancels_inflight_download_cleans_ready_cache_and_isolates_channels() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let target = "windows-x86_64";
+        let release_id = version::stable_release_id(VALID_SHA).unwrap();
+
+        // Populate a verified-looking stable cache directory + notes.md sidecar.
+        let meta = CacheMeta {
+            schema_version: cache::CACHE_SCHEMA_VERSION,
+            channel: CacheChannel::Stable,
+            target: target.to_string(),
+            scope: "stable".to_string(),
+            release_id: release_id.clone(),
+            version: "0.8.20".to_string(),
+            sha256: VALID_SHA.to_string(),
+            size_bytes: 5,
+            signature: "sig".to_string(),
+            generation: 0,
+            downloaded_at: "2026-12-16T00:00:00Z".to_string(),
+        };
+        let rel_dir = cache::release_dir(root, "stable", target, &release_id).unwrap();
+        std::fs::create_dir_all(&rel_dir).unwrap();
+        std::fs::write(rel_dir.join(cache::PACKAGE_FILE_NAME), b"hello").unwrap();
+        std::fs::write(
+            rel_dir.join(cache::META_FILE_NAME),
+            cache::serialize_meta(&meta).unwrap(),
+        )
+        .unwrap();
+        cache::write_release_notes_atomic(root, "stable", target, &release_id, Some("### 0.8.20"))
+            .unwrap();
+        cache::write_active_atomic(root, "stable", target, &meta).unwrap();
+
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(root.to_path_buf());
+        state.running_version = "0.8.19".to_string();
+        state.core = CoordinatorCore::new("0.8.19");
+        assert!(state.core.restore_ready_from_cache_with_notes(
+            meta.clone(),
+            cache::read_release_notes(root, "stable", target, &release_id),
+        ));
+        assert_eq!(state.core.snapshot().notes.as_deref(), Some("### 0.8.20"));
+
+        // Simulate an active download ticket & cancel token.
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.active_cancel = Some(cancel.clone());
+        let ticket = state.core.begin_check();
+
+        let (snap, changed, cleanup) = skip_version_locked_for_target(&mut state, "0.8.20", target);
+        assert!(changed);
+        assert!(cleanup);
+        assert!(cancel.load(Ordering::SeqCst));
+        assert!(!state.core.is_current(&ticket));
+        assert_eq!(snap.phase, UpdaterPhase::Idle);
+        assert_eq!(snap.version, None);
+        assert_eq!(snap.notes, None);
+        assert_eq!(snap.skipped_version.as_deref(), Some("0.8.20"));
+        assert!(state.pending_available.is_none());
+
+        flush_pending_cleanup_locked(&mut state);
+        assert!(!rel_dir.exists());
+        assert!(!cache::active_path(root, "stable", target).unwrap().exists());
+
+        // Persisted on disk & isolated to stable channel.
+        let disk_prefs = cache::read_update_preferences(root).unwrap().unwrap();
+        assert_eq!(disk_prefs.skipped_stable_version.as_deref(), Some("0.8.20"));
+        assert_eq!(disk_prefs.skipped_beta_version, None);
+
+        // Reload on same running version preserves skip; reload after upgrade prunes it.
+        let mut same_ver = RuntimeState::new();
+        same_ver.updates_root = Some(root.to_path_buf());
+        same_ver.core = CoordinatorCore::new("0.8.19");
+        load_and_prune_update_preferences_locked(&mut same_ver, "0.8.19");
+        assert_eq!(
+            same_ver.core.snapshot().skipped_version.as_deref(),
+            Some("0.8.20")
+        );
+        assert!(is_version_suppressed_by_skip(
+            &same_ver,
+            UpdaterChannel::Stable,
+            "0.8.20"
+        ));
+        assert!(!is_version_suppressed_by_skip(
+            &same_ver,
+            UpdaterChannel::Stable,
+            "0.8.21"
+        ));
+
+        // Clear skipped version updates memory + disk.
+        let (cleared_snap, cleared) = clear_skipped_version_locked(&mut same_ver);
+        assert!(cleared);
+        assert_eq!(cleared_snap.skipped_version, None);
+        assert_eq!(
+            cache::read_update_preferences(root)
+                .unwrap()
+                .unwrap()
+                .skipped_stable_version,
+            None
+        );
+
+        // Re-skip then simulate app upgraded to 0.8.20 -> stale skip pruned.
+        let _ = skip_version_locked_for_target(&mut same_ver, "0.8.20", target);
+        let mut upgraded = RuntimeState::new();
+        upgraded.updates_root = Some(root.to_path_buf());
+        upgraded.core = CoordinatorCore::new("0.8.20");
+        load_and_prune_update_preferences_locked(&mut upgraded, "0.8.20");
+        assert_eq!(upgraded.core.snapshot().skipped_version, None);
+        assert_eq!(
+            cache::read_update_preferences(root)
+                .unwrap()
+                .unwrap()
+                .skipped_stable_version,
+            None
         );
     }
 }

@@ -28,6 +28,7 @@ impl UpdaterChannel {
 pub enum UpdaterPhase {
     Idle,
     Checking,
+    Available,
     Downloading,
     Ready,
     Authorizing,
@@ -112,6 +113,9 @@ pub struct UpdaterSnapshot {
     pub error_code: Option<UpdaterErrorCode>,
     pub progress: Option<UpdaterProgress>,
     pub updated_at: String,
+    pub notes: Option<String>,
+    pub skipped_version: Option<String>,
+    pub auto_check_enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +158,11 @@ pub struct CoordinatorCore {
     error_code: Option<UpdaterErrorCode>,
     progress: Option<UpdaterProgress>,
     updated_at: String,
+    notes: Option<String>,
+    ready_notes: Option<String>,
+    skipped_stable_version: Option<String>,
+    skipped_beta_version: Option<String>,
+    auto_check_enabled: bool,
     /// Bound Ready metadata (verified active cache offer). Never serialized.
     ready_meta: Option<CacheMeta>,
     last_account_signed_in: Option<bool>,
@@ -181,6 +190,11 @@ impl CoordinatorCore {
             error_code: None,
             progress: None,
             updated_at: now_rfc3339(),
+            notes: None,
+            ready_notes: None,
+            skipped_stable_version: None,
+            skipped_beta_version: None,
+            auto_check_enabled: true,
             ready_meta: None,
             last_account_signed_in: None,
         }
@@ -205,6 +219,9 @@ impl CoordinatorCore {
             error_code: self.error_code,
             progress: self.progress,
             updated_at: self.updated_at.clone(),
+            notes: self.notes.clone(),
+            skipped_version: self.skipped_version_for(self.selected_channel).map(str::to_string),
+            auto_check_enabled: self.auto_check_enabled,
         }
     }
 
@@ -249,6 +266,102 @@ impl CoordinatorCore {
         self.ready_meta.as_ref()
     }
 
+    pub fn phase(&self) -> UpdaterPhase {
+        self.phase
+    }
+
+    pub fn auto_check_enabled(&self) -> bool {
+        self.auto_check_enabled
+    }
+
+    pub fn skipped_version_for(&self, channel: UpdaterChannel) -> Option<&str> {
+        match channel {
+            UpdaterChannel::Stable => self.skipped_stable_version.as_deref(),
+            UpdaterChannel::Beta => self.skipped_beta_version.as_deref(),
+        }
+    }
+
+    pub fn load_preferences(
+        &mut self,
+        auto_check_enabled: bool,
+        skipped_stable_version: Option<String>,
+        skipped_beta_version: Option<String>,
+    ) {
+        self.auto_check_enabled = auto_check_enabled;
+        self.skipped_stable_version = skipped_stable_version;
+        self.skipped_beta_version = skipped_beta_version;
+    }
+
+    pub fn set_auto_check_enabled(&mut self, enabled: bool) -> bool {
+        if self.auto_check_enabled == enabled {
+            return false;
+        }
+        self.auto_check_enabled = enabled;
+        self.touch();
+        true
+    }
+
+    pub fn clear_skipped_version_for(&mut self, channel: UpdaterChannel) -> bool {
+        let slot = match channel {
+            UpdaterChannel::Stable => &mut self.skipped_stable_version,
+            UpdaterChannel::Beta => &mut self.skipped_beta_version,
+        };
+        if slot.take().is_some() {
+            self.touch();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Record a skipped version for `channel`. When targeting the currently
+    /// selected channel (and not already committed to OS installation),
+    /// invalidates any active check/download ticket, clears candidate/ready
+    /// UI state, and transitions back to `Idle`.
+    pub fn apply_skip_version(&mut self, channel: UpdaterChannel, version: String) -> bool {
+        let slot = match channel {
+            UpdaterChannel::Stable => &mut self.skipped_stable_version,
+            UpdaterChannel::Beta => &mut self.skipped_beta_version,
+        };
+        let pref_changed = slot.as_deref() != Some(version.as_str());
+        *slot = Some(version);
+
+        let mut state_changed = pref_changed;
+        if channel == self.selected_channel
+            && !matches!(
+                self.phase,
+                UpdaterPhase::Authorizing | UpdaterPhase::Installing
+            )
+            && (self.operation_id.is_some()
+                || matches!(
+                    self.phase,
+                    UpdaterPhase::Checking
+                        | UpdaterPhase::Available
+                        | UpdaterPhase::Downloading
+                        | UpdaterPhase::Ready
+                )
+                || self.ready_meta.is_some()
+                || self.notes.is_some()
+                || self.version.is_some())
+        {
+            self.operation_id = None;
+            self.phase = UpdaterPhase::Idle;
+            self.error_code = None;
+            self.progress = None;
+            self.version = None;
+            self.release_id = None;
+            self.generation = None;
+            self.notes = None;
+            self.ready_meta = None;
+            self.ready_notes = None;
+            state_changed = true;
+        }
+        if state_changed {
+            self.touch();
+        }
+        state_changed
+    }
+
     pub fn is_busy(&self) -> bool {
         self.operation_id.is_some()
             || matches!(
@@ -288,6 +401,7 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.touch();
         self.ticket().expect("operation id just created")
     }
@@ -317,10 +431,61 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.channel_head_version = head_version;
         self.ready_meta = None;
+        self.ready_notes = None;
         self.touch();
         true
+    }
+
+    /// Check discovered a newer, non-skipped release that is not yet cached on
+    /// disk: enter `Available` with release notes and wait for explicit user
+    /// confirmation before downloading.
+    pub fn apply_available(
+        &mut self,
+        ticket: &OperationTicket,
+        version: &str,
+        release_id: Option<&str>,
+        generation: Option<u64>,
+        notes: Option<String>,
+    ) -> bool {
+        if !self.is_current(ticket) {
+            return false;
+        }
+        self.operation_id = None;
+        self.phase = UpdaterPhase::Available;
+        self.error_code = None;
+        self.progress = None;
+        self.version = Some(version.to_string());
+        self.channel_head_version = Some(version.to_string());
+        self.release_id = release_id.map(str::to_string);
+        self.generation = generation;
+        self.notes = notes;
+        self.ready_meta = None;
+        self.ready_notes = None;
+        self.touch();
+        true
+    }
+
+    /// Transition from `Available` to `Downloading` upon explicit user action,
+    /// preserving candidate version/release_id/generation/notes without UI flicker.
+    pub fn begin_download_from_available(
+        &mut self,
+        total_bytes: Option<u64>,
+    ) -> Option<OperationTicket> {
+        if self.is_busy() || self.phase != UpdaterPhase::Available || self.version.is_none() {
+            return None;
+        }
+        self.operation_id = Some(uuid::Uuid::new_v4().to_string());
+        self.phase = UpdaterPhase::Downloading;
+        self.error_code = None;
+        self.progress = Some(UpdaterProgress {
+            downloaded_bytes: 0,
+            total_bytes,
+        });
+        self.touch();
+        self.ticket()
     }
 
     pub fn begin_download(
@@ -353,6 +518,7 @@ impl CoordinatorCore {
 
     /// Stable-channel download start before SHA-256/size are known. The
     /// deterministic release id is derived once the stream completes.
+    #[cfg(test)]
     pub fn begin_download_without_release(
         &mut self,
         ticket: &OperationTicket,
@@ -399,7 +565,18 @@ impl CoordinatorCore {
         true
     }
 
+    #[cfg(test)]
     pub fn apply_ready(&mut self, ticket: &OperationTicket, meta: CacheMeta) -> bool {
+        let existing_notes = self.notes.clone();
+        self.apply_ready_with_notes(ticket, meta, existing_notes)
+    }
+
+    pub fn apply_ready_with_notes(
+        &mut self,
+        ticket: &OperationTicket,
+        meta: CacheMeta,
+        notes: Option<String>,
+    ) -> bool {
         if !self.is_current(ticket) {
             return false;
         }
@@ -413,6 +590,8 @@ impl CoordinatorCore {
         if is_strict_newer(&meta.version, &self.running_version) {
             self.channel_head_version = Some(meta.version.clone());
         }
+        self.notes = notes.clone();
+        self.ready_notes = notes;
         self.ready_meta = Some(meta);
         self.touch();
         true
@@ -434,7 +613,9 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.ready_meta = None;
+        self.ready_notes = None;
         self.touch();
     }
 
@@ -450,6 +631,7 @@ impl CoordinatorCore {
                 self.version = Some(meta.version.clone());
                 self.release_id = Some(meta.release_id.clone());
                 self.generation = Some(meta.generation);
+                self.notes = self.ready_notes.clone();
                 self.error_code = Some(code);
             }
             _ => {
@@ -458,6 +640,7 @@ impl CoordinatorCore {
                 self.version = None;
                 self.release_id = None;
                 self.generation = None;
+                self.notes = None;
             }
         }
         self.touch();
@@ -501,6 +684,7 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.touch();
         true
     }
@@ -519,6 +703,7 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.touch();
         true
     }
@@ -546,8 +731,10 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.channel_head_version = None;
         self.ready_meta = None;
+        self.ready_notes = None;
         self.touch();
         true
     }
@@ -577,8 +764,10 @@ impl CoordinatorCore {
         self.progress = None;
         self.version = None;
         self.release_id = None;
+        self.notes = None;
         self.channel_head_version = None;
         self.ready_meta = None;
+        self.ready_notes = None;
         self.touch();
         true
     }
@@ -594,6 +783,7 @@ impl CoordinatorCore {
             self.version = Some(meta.version.clone());
             self.release_id = Some(meta.release_id.clone());
             self.generation = Some(meta.generation);
+            self.notes = self.ready_notes.clone();
         }
         Some(ticket)
     }
@@ -602,6 +792,7 @@ impl CoordinatorCore {
     /// candidate (new operation_id, new nonce, captured epochs).
     pub fn start_authorize_operation(&mut self) -> OperationTicket {
         let op = self.begin_operation_locked(UpdaterPhase::Authorizing);
+        self.notes = self.ready_notes.clone();
         op
     }
 
@@ -653,6 +844,7 @@ impl CoordinatorCore {
             self.version = Some(meta.version.clone());
             self.release_id = Some(meta.release_id.clone());
             self.generation = Some(meta.generation);
+            self.notes = self.ready_notes.clone();
         }
         self.touch();
         true
@@ -703,8 +895,10 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.channel_head_version = None;
         self.ready_meta = None;
+        self.ready_notes = None;
         self.touch();
     }
 
@@ -744,8 +938,10 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.channel_head_version = None;
         self.ready_meta = None;
+        self.ready_notes = None;
         self.touch();
     }
 
@@ -766,8 +962,10 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.channel_head_version = None;
         self.ready_meta = None;
+        self.ready_notes = None;
         self.touch();
     }
 
@@ -789,8 +987,10 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.channel_head_version = None;
         self.ready_meta = None;
+        self.ready_notes = None;
         self.touch();
     }
 
@@ -830,8 +1030,10 @@ impl CoordinatorCore {
             self.version = None;
             self.release_id = None;
             self.generation = None;
+            self.notes = None;
             self.channel_head_version = None;
             self.ready_meta = None;
+            self.ready_notes = None;
             if self.phase != UpdaterPhase::Error {
                 self.phase = UpdaterPhase::Idle;
             }
@@ -873,14 +1075,25 @@ impl CoordinatorCore {
         self.version = None;
         self.release_id = None;
         self.generation = None;
+        self.notes = None;
         self.channel_head_version = None;
         self.ready_meta = None;
+        self.ready_notes = None;
         self.touch();
     }
 
     /// Restore a verified startup cache entry matching the effective channel,
     /// target, scope and `running < version` rule.
+    #[cfg(test)]
     pub fn restore_ready_from_cache(&mut self, meta: CacheMeta) -> bool {
+        self.restore_ready_from_cache_with_notes(meta, None)
+    }
+
+    pub fn restore_ready_from_cache_with_notes(
+        &mut self,
+        meta: CacheMeta,
+        notes: Option<String>,
+    ) -> bool {
         if meta.channel != CacheChannel::from(self.channel)
             || !is_strict_newer(&meta.version, &self.running_version)
         {
@@ -894,6 +1107,8 @@ impl CoordinatorCore {
         self.channel_head_version = Some(meta.version.clone());
         self.release_id = Some(meta.release_id.clone());
         self.generation = Some(meta.generation);
+        self.notes = notes.clone();
+        self.ready_notes = notes;
         self.ready_meta = Some(meta);
         self.touch();
         true
@@ -1006,6 +1221,9 @@ mod tests {
             "errorCode",
             "progress",
             "updatedAt",
+            "notes",
+            "skippedVersion",
+            "autoCheckEnabled",
         ];
         assert_eq!(obj.len(), expected.len());
         for key in expected {
@@ -1016,6 +1234,9 @@ mod tests {
         assert_eq!(obj["phase"], serde_json::json!("idle"));
         assert_eq!(obj["eligible"], serde_json::Value::Null);
         assert_eq!(obj["runningVersion"], serde_json::json!("0.8.14"));
+        assert_eq!(obj["notes"], serde_json::Value::Null);
+        assert_eq!(obj["skippedVersion"], serde_json::Value::Null);
+        assert_eq!(obj["autoCheckEnabled"], serde_json::json!(true));
     }
 
     #[test]
@@ -1476,5 +1697,95 @@ mod tests {
         assert!(stable_err.set_eligibility_result(true, Some("agenteam-dev".into()), Some("stable".into())));
         assert_eq!(stable_err.snapshot().eligible, Some(true));
         assert_eq!(stable_err.snapshot().error_code, Some(UpdaterErrorCode::Offline));
+    }
+
+    #[test]
+    fn available_to_downloading_to_ready_preserves_notes_and_serializes_available_phase() {
+        let mut core = CoordinatorCore::new("0.8.19");
+        let check_ticket = core.begin_check();
+        assert!(core.apply_available(
+            &check_ticket,
+            "0.8.20",
+            None,
+            None,
+            Some("### 新增\n- 版本更新说明".to_string())
+        ));
+        let avail = core.snapshot();
+        assert_eq!(avail.phase, UpdaterPhase::Available);
+        assert_eq!(
+            serde_json::to_value(avail.phase).unwrap(),
+            serde_json::json!("available")
+        );
+        assert_eq!(avail.version.as_deref(), Some("0.8.20"));
+        assert_eq!(avail.notes.as_deref(), Some("### 新增\n- 版本更新说明"));
+        assert_eq!(avail.operation_id, None);
+        assert!(!core.is_busy());
+
+        // User confirms download -> enters Downloading preserving version & notes.
+        let dl_ticket = core.begin_download_from_available(Some(1024)).unwrap();
+        let dl_snap = core.snapshot();
+        assert_eq!(dl_snap.phase, UpdaterPhase::Downloading);
+        assert_eq!(dl_snap.version.as_deref(), Some("0.8.20"));
+        assert_eq!(dl_snap.notes.as_deref(), Some("### 新增\n- 版本更新说明"));
+        assert!(core.is_busy());
+        // Single-flight: second begin_download_from_available returns None.
+        assert!(core.begin_download_from_available(Some(1024)).is_none());
+
+        assert!(core.apply_progress(&dl_ticket, 512, Some(1024)));
+        assert_eq!(
+            core.snapshot().notes.as_deref(),
+            Some("### 新增\n- 版本更新说明")
+        );
+
+        assert!(core.apply_ready(&dl_ticket, stable_meta("0.8.20")));
+        let ready = core.snapshot();
+        assert_eq!(ready.phase, UpdaterPhase::Ready);
+        assert_eq!(ready.version.as_deref(), Some("0.8.20"));
+        assert_eq!(ready.notes.as_deref(), Some("### 新增\n- 版本更新说明"));
+        assert!(core.is_renderable_ready());
+
+        // Offline failure during a subsequent check restores Ready + notes.
+        let recheck = core.begin_check();
+        assert!(core.apply_network_error(&recheck, UpdaterErrorCode::Offline));
+        let restored = core.snapshot();
+        assert_eq!(restored.phase, UpdaterPhase::Ready);
+        assert_eq!(restored.notes.as_deref(), Some("### 新增\n- 版本更新说明"));
+    }
+
+    #[test]
+    fn skip_version_cancels_inflight_ticket_and_projects_per_channel_on_switch() {
+        let mut core = CoordinatorCore::new("0.8.19");
+        let t = core.begin_check();
+        assert!(core.apply_available(&t, "0.8.20", None, None, Some("notes".into())));
+        let dl_ticket = core.begin_download_from_available(Some(100)).unwrap();
+        assert!(core.is_current(&dl_ticket));
+
+        // Skipping while Downloading immediately invalidates the ticket and resets to Idle.
+        assert!(core.apply_skip_version(UpdaterChannel::Stable, "0.8.20".into()));
+        assert!(!core.is_current(&dl_ticket));
+        assert!(!core.apply_ready(&dl_ticket, stable_meta("0.8.20")));
+        let snap = core.snapshot();
+        assert_eq!(snap.phase, UpdaterPhase::Idle);
+        assert_eq!(snap.version, None);
+        assert_eq!(snap.notes, None);
+        assert_eq!(snap.skipped_version.as_deref(), Some("0.8.20"));
+
+        // Switching to Beta projects Beta's skipped version (None), leaving Stable's intact.
+        core.set_eligibility_result(true, Some("agenteam-dev".into()), Some("stable".into()));
+        core.switch_to_beta_allowed();
+        assert_eq!(core.snapshot().skipped_version, None);
+
+        // Skipping a Beta version only affects Beta.
+        assert!(core.apply_skip_version(UpdaterChannel::Beta, "0.8.21".into()));
+        assert_eq!(core.snapshot().skipped_version.as_deref(), Some("0.8.21"));
+
+        // Switching back to Stable projects Stable's skipped version again.
+        core.switch_to_stable();
+        assert_eq!(core.snapshot().skipped_version.as_deref(), Some("0.8.20"));
+
+        // Auto-check toggle updates snapshot cleanly.
+        assert!(core.set_auto_check_enabled(false));
+        assert!(!core.snapshot().auto_check_enabled);
+        assert!(!core.set_auto_check_enabled(false));
     }
 }

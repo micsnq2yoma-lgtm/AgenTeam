@@ -343,9 +343,42 @@ pub async fn updater_set_channel(
 }
 
 /// Run one check on the current effective channel.
+/// Defaults to manual check (ignores `auto_check_enabled` and clears a matching
+/// skipped version); callers may optionally pass `{ auto: true }` for automatic
+/// periodic checks.
 #[tauri::command]
-pub async fn updater_check_for_update(app: AppHandle) -> UpdaterSnapshot {
-    coordinator::check_for_update(app).await
+pub async fn updater_check_for_update(app: AppHandle, auto: Option<bool>) -> UpdaterSnapshot {
+    if auto.unwrap_or(false) {
+        coordinator::check_for_update_auto(app).await
+    } else {
+        coordinator::check_for_update(app).await
+    }
+}
+
+/// Start downloading the currently `Available` release on explicit user action.
+#[tauri::command]
+pub async fn updater_download_available(app: AppHandle) -> UpdaterSnapshot {
+    coordinator::download_available(app).await
+}
+
+/// Persist a skipped version for the currently selected channel, cancel any
+/// in-flight download, clean residual cache, and return to `Idle`.
+#[tauri::command]
+pub fn updater_skip_version(app: AppHandle, version: String) -> UpdaterSnapshot {
+    coordinator::skip_version(&app, &version)
+}
+
+/// Clear the skipped version for the currently selected channel and trigger
+/// a manual check.
+#[tauri::command]
+pub async fn updater_clear_skipped_version(app: AppHandle) -> UpdaterSnapshot {
+    coordinator::clear_skipped_version(app).await
+}
+
+/// Persist the automatic update check toggle (`auto_check_enabled`).
+#[tauri::command]
+pub fn updater_set_auto_check(app: AppHandle, enabled: bool) -> UpdaterSnapshot {
+    coordinator::set_auto_check(&app, enabled)
 }
 
 /// Install the verified Ready candidate through the platform handoff.
@@ -391,7 +424,9 @@ pub async fn check_available_update_version(app: AppHandle) -> Result<Option<Str
     }
     let snapshot = coordinator::check_for_update(app).await;
     Ok(
-        if matches!(snapshot.phase, UpdaterPhase::Ready) && snapshot.error_code.is_none() {
+        if matches!(snapshot.phase, UpdaterPhase::Available | UpdaterPhase::Ready)
+            && snapshot.error_code.is_none()
+        {
             snapshot.version
         } else {
             None
@@ -399,14 +434,17 @@ pub async fn check_available_update_version(app: AppHandle) -> Result<Option<Str
     )
 }
 
-/// Manual check and silent download; returns true when a package is Ready.
+/// Manual check and download; returns true when a package is Ready.
 #[tauri::command]
 pub async fn check_and_download_update(app: AppHandle) -> Result<bool, String> {
     logger::info(&app, "[Updater] Manual update check requested");
     if let Some(reason) = current_update_disabled_reason() {
         return Err(reason.to_string());
     }
-    let snapshot = coordinator::check_for_update(app).await;
+    let mut snapshot = coordinator::check_for_update(app.clone()).await;
+    if snapshot.phase == UpdaterPhase::Available && snapshot.error_code.is_none() {
+        snapshot = coordinator::download_available(app).await;
+    }
     Ok(matches!(snapshot.phase, UpdaterPhase::Ready) && snapshot.error_code.is_none())
 }
 
@@ -507,7 +545,7 @@ pub async fn check_update_on_startup(app: AppHandle) {
     cleanup_stale_windows_updater_temp_dirs(&app).await;
 
     logger::info(&app, "[Updater] Starting background update check...");
-    let snapshot = coordinator::check_for_update(app.clone()).await;
+    let snapshot = coordinator::check_for_update_auto(app.clone()).await;
     logger::info(
         &app,
         format!(
