@@ -163,9 +163,9 @@ async function waitForCdpEndpoint(cdpUrl, timeoutMs, pollIntervalMs = 250) {
   );
 }
 
-async function ensureWindowsQaWindow(pid, timeoutMs) {
-  await promisify(execFile)('powershell.exe', [
-    '-NoProfile', '-NonInteractive', '-File',
+async function ensureWindowsQaWindow(pid, timeoutMs, execFileImpl) {
+  await execFileImpl('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
     fileURLToPath(new URL('./ensure-qa-window.ps1', import.meta.url)),
     '-CandidatePid', String(pid),
   ], { windowsHide: true, timeout: timeoutMs }); // Hide only the helper console.
@@ -186,7 +186,8 @@ export async function launchQaCandidate(options) {
     env: extraEnv = {},
     homeDir,
     spawnImpl = spawn,
-    ensureWindowImpl = ensureWindowsQaWindow,
+    execFileImpl = promisify(execFile),
+    platform = process.platform,
     connectOverCdpImpl,
     waitForCdpImpl = waitForCdpEndpoint,
   } = options;
@@ -310,10 +311,11 @@ export async function launchQaCandidate(options) {
   };
 
   try {
+    const deadline = Date.now() + timeoutMs;
     await waitForCdpImpl(cdpUrl, timeoutMs);
     // Some Windows hosts still leave the QA WebView hidden after its first show.
-    if (process.platform === 'win32' && child.pid && child.exitCode === null) {
-      await ensureWindowImpl(child.pid, timeoutMs);
+    if (platform === 'win32' && child.pid && child.exitCode === null) {
+      await ensureWindowsQaWindow(child.pid, Math.max(1000, deadline - Date.now()), execFileImpl);
     }
 
     if (typeof connectOverCdpImpl === 'function') {

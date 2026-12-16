@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -19,6 +20,59 @@ import {
   verifyEvidencePack,
   writeEvidencePack,
 } from './evidence-pack.mjs';
+
+const helperPath = fileURLToPath(new URL('./ensure-qa-window.ps1', import.meta.url));
+
+test('Windows helper runs hidden with exact candidate arguments and cleans up on rejection', async (t) => {
+  const dir = scratch(t, 'qa-window-');
+  const binaryPath = join(dir, 'AgenTeam.exe');
+  writeFileSync(binaryPath, 'stub');
+  const sandboxDir = join(dir, 'sandbox');
+  const child = new EventEmitter();
+  child.pid = 12345;
+  child.exitCode = null;
+  child.kill = (signal) => {
+    child.signalCode = signal;
+    child.emit('exit', null, signal);
+    return true;
+  };
+  const failure = new Error('window unavailable');
+  let invocation;
+  await assert.rejects(launchQaCandidate({
+    binaryPath, sandboxDir, cdpPort: 9444, mockHubUrl: 'http://127.0.0.1:41111',
+    platform: 'win32',
+    spawnImpl: () => child,
+    waitForCdpImpl: async () => {},
+    execFileImpl: async (command, args, options) => {
+      invocation = { command, args, options };
+      assert.ok(existsSync(join(sandboxDir, '.qa-cdp.lock')));
+      throw failure;
+    },
+    connectOverCdpImpl: async () => assert.fail('must not attach after helper failure'),
+  }), failure);
+  assert.equal(invocation.command, 'powershell.exe');
+  assert.deepEqual(invocation.args, [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', helperPath, '-CandidatePid', String(child.pid),
+  ]);
+  assert.equal(invocation.options.windowsHide, true);
+  assert.equal(child.signalCode, 'SIGTERM');
+  assert.equal(existsSync(join(sandboxDir, '.qa-cdp.lock')), false);
+});
+
+test('QA window script parses and avoids activation APIs', () => {
+  const script = readFileSync(helperPath, 'utf8');
+  assert.ok(script.trim());
+  assert.doesNotMatch(script, /SetForegroundWindow|BringWindowToTop|SetActiveWindow|HWND_TOPMOST/i);
+  if (process.platform === 'win32') {
+    execFileSync('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+      '$errors = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile($env:QA_SCRIPT, [ref]$null, [ref]$errors); if ($errors.Count) { throw $errors[0] }',
+    ], { windowsHide: true, env: { ...process.env, QA_SCRIPT: helperPath } });
+  }
+  assert.match(script, /IsIconic\(main\)/);
+  assert.match(script, /w <= 0 \|\| h <= 0/);
+});
 
 function scratch(t, prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -84,7 +138,7 @@ test('cdp-launcher satisfies data-root.ts QA sandbox env contract and scrubs con
     mockHubUrl: 'http://127.0.0.1:41111',
     homeDir: fakeHome,
     spawnImpl,
-    ensureWindowImpl: async (pid) => { checkedPids.push(pid); },
+    execFileImpl: async (_command, args) => { checkedPids.push(Number(args.at(-1))); },
     waitForCdpImpl: async () => ({ Browser: 'WebView2-Mock' }),
     connectOverCdpImpl: async () => fakeBrowser,
     env: {
