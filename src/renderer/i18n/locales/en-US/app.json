@@ -89,6 +89,9 @@
     "installingUpdate": "Installing update...",
     "updateToVersion": "Update to v{{version}}",
     "updateToBetaVersion": "Beta v{{version}}",
+    "newVersionPill": "New v{{version}}",
+    "downloading": "Downloading...",
+    "downloadingPercent": "Downloading {{percent}}%",
     "restartAndUpdate": "Restart and update",
     "installing": "Installing...",
     "restartUpdate": "Restart update",
@@ -97,6 +100,17 @@
     "maximize": "Maximize",
     "restoreWindow": "Restore",
     "close": "Close"
+  },
+  "updatePopover": {
+    "dialogLabel": "Release notes",
+    "close": "Close",
+    "skipVersion": "Skip this version",
+    "later": "Later",
+    "downloadAndUpdate": "Download & Update",
+    "downloading": "Downloading...",
+    "downloadingPercent": "Downloading {{percent}}%",
+    "restartUpdate": "Restart to update",
+    "installing": "Installing..."
   },
   "appChrome": {
     "updateInstallBlocked": "Background services are still exiting. The update is saved; try again shortly or after restarting Windows.",
