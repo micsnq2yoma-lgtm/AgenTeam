@@ -2661,21 +2661,22 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 .meeting-stage-shell {
   flex-shrink: 0;
   overflow: hidden;
-  max-height: 46vh;
+  display: grid;
+  grid-template-rows: 1fr;
   opacity: 1;
   transform-origin: top center;
   transform: translateY(0) scaleY(1);
   transition:
-    max-height 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    grid-template-rows 0.36s cubic-bezier(0.22, 1, 0.36, 1),
     opacity 0.24s ease,
     transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
     padding 0.36s cubic-bezier(0.22, 1, 0.36, 1);
-  padding: 10px 16px 14px;
-  background-color: var(--paper);
+  padding-block: 10px 14px;
+  background-color: var(--paper-elevated);
 }
 
 .meeting-stage-shell.is-collapsed {
-  max-height: 0;
+  grid-template-rows: 0fr;
   padding-top: 0;
   padding-bottom: 0;
   opacity: 0;
@@ -2685,21 +2686,19 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 
 .meeting-stage-frame {
   position: relative;
-  width: 100%;
-  max-height: 42vh;
-  aspect-ratio: 330 / 113;
-  margin: 0 auto;
+  /* Intrinsic canvas ratio sets height even in short windows. */
+  container-type: inline-size;
   border-radius: var(--radius-xl);
   overflow: hidden;
   border: 1px solid var(--line-strong);
   box-shadow: var(--theme-shadow-xs);
-  background-color: #5c1914;
+  background-color: var(--paper-elevated);
 }
 
 .meeting-stage-canvas {
   display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   cursor: pointer;
@@ -2732,6 +2731,13 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   font-weight: 600;
 }
 
+/* Below this width the hint would collide with the eunuch plaque. */
+@container (width < 760px) {
+  .meeting-stage-badge-bl {
+    display: none;
+  }
+}
+
 .meeting-stage-plaque-layer {
   position: absolute;
   inset: 0;
@@ -2744,9 +2750,9 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   position: absolute;
   transform: translateX(-50%);
   width: 11.4%;
-  min-width: 78px;
+  min-width: min(78px, 12cqw);
   max-width: 138px;
-  height: 26px;
+  height: clamp(20px, 3.4cqw, 26px);
   padding: 0 10px;
   border-radius: 999px;
   background: linear-gradient(180deg, #fae298 0%, #f1c764 55%, #e2ae42 100%);
@@ -2824,7 +2830,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: var(--paper);
+  background-color: var(--paper-elevated);
   /* Below the hoisted roster drawer (25) and floating composer overlay (30). */
   z-index: 24;
 }
@@ -3109,67 +3115,6 @@ button.meeting-avatar:focus-visible {
   box-shadow: var(--theme-shadow-md);
   z-index: 40;
   overflow: hidden;
-}
-
-.meeting-model-menu {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 0;
-  z-index: 40;
-  min-width: 245px;
-  max-height: max(0px, min(260px, 45vh, var(--meeting-picker-max-height, calc(100vh - var(--meeting-composer-height, 144px) - 24px))));
-  overflow-y: auto;
-  background-color: var(--paper-elevated);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--theme-shadow-md);
-  padding: 6px;
-}
-
-.meeting-q-pill {
-  border: 1px solid var(--line);
-  background-color: var(--paper);
-  color: var(--ink-secondary);
-  border-radius: 999px;
-  padding: 3px 10px;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.meeting-q-pill:hover:not(:disabled) {
-  background-color: var(--paper-inset);
-  color: var(--ink);
-}
-
-.meeting-q-pill--primary {
-  background-color: var(--ink);
-  background-color: color-mix(in srgb, var(--ink) 92%, var(--paper));
-  border-color: transparent;
-  color: var(--paper);
-}
-
-.meeting-q-pill--primary:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--ink) 84%, var(--paper));
-  color: var(--paper);
-}
-
-:is(.dark, html[data-color-scheme='dark']) .meeting-q-pill--primary {
-  background-color: color-mix(in srgb, var(--paper-elevated) 84%, var(--ink));
-  border-color: var(--line-strong);
-  color: var(--ink);
-}
-
-.meeting-q-pill.is-active {
-  background-color: var(--accent-warm-subtle);
-  border-color: var(--accent-warm-muted);
-  color: var(--accent);
-}
-
-.meeting-q-pill--ghost {
-  color: var(--ink-muted);
-  font-weight: 500;
 }
 
 /* Right-side full roster panel (Plan B + Palette 3 + Native Sidebar Status Dots) */

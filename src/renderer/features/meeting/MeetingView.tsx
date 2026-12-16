@@ -25,7 +25,6 @@ import { MeetingRosterPanel } from './MeetingRosterPanel';
 import {
   resolveEmployeeMentionDisplayName,
   type MeetingEmployeeWithMeta,
-  type MeetingModelOption,
 } from './meetingHelpers';
 
 export interface MeetingViewProps {
@@ -39,10 +38,7 @@ export interface MeetingViewProps {
   runtimeError?: string | null;
   onClearRuntimeError?: () => void;
   draftKey?: string;
-  modelOptions?: readonly MeetingModelOption[];
-  selectedModelId?: string;
   teamFallbackMetaById?: ReadonlyMap<string, string>;
-  onSelectModel?: (option: MeetingModelOption) => void;
   onSendRequest: (request: MeetingSendRequest) => Promise<MeetingSendResponse>;
   onOpenSession?: (sessionId: string) => void;
 }
@@ -85,10 +81,7 @@ export function MeetingView({
   runtimeError = null,
   onClearRuntimeError,
   draftKey,
-  modelOptions,
-  selectedModelId,
   teamFallbackMetaById,
-  onSelectModel,
   onSendRequest,
   onOpenSession,
 }: MeetingViewProps) {
@@ -267,15 +260,6 @@ export function MeetingView({
       composerRef.current?.focus();
     },
     [handleSelectEunuch, setOwnedErrorMessage, visibleEmployees, visibleTeams],
-  );
-
-  const handleModelSelect = useCallback(
-    (option: MeetingModelOption) => {
-      setOwnedErrorMessage(null);
-      onClearRuntimeError?.();
-      onSelectModel?.(option);
-    },
-    [onClearRuntimeError, onSelectModel, setOwnedErrorMessage],
   );
 
   const handleQuoteMessage = useCallback((quote: MeetingQuoteTarget) => {
@@ -462,9 +446,6 @@ export function MeetingView({
             teamFallbackMetaById={teamFallbackMetaById}
             sending={sending}
             draftKey={draftKey}
-            modelOptions={modelOptions}
-            selectedModelId={selectedModelId}
-            onSelectModel={onSelectModel ? handleModelSelect : undefined}
             quotedMessage={quotedMessage}
             onClearQuote={handleClearQuote}
             onHeightChange={handleComposerHeightChange}

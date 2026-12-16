@@ -391,11 +391,12 @@ export const MeetingMessageList = memo(function MeetingMessageList({
     return (
       <div
         className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center text-sm text-[var(--ink-muted)]"
+        style={{ paddingBottom: bottomPadding }}
         data-testid="meeting-empty-state"
       >
         <span className="font-medium text-[var(--ink-secondary)]">智能体会议</span>
         <span className="text-xs text-[var(--ink-muted)]">
-          点击大殿大臣或右侧成员即可 @，或使用下方快捷按钮发起议事
+          输入 @ 或点击大臣、公公选人
         </span>
       </div>
     );
