@@ -814,6 +814,12 @@ fn filter_removed_session_rows(value: &Value, removed_ids: &HashSet<String>) -> 
     Value::Array(kept)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionCleanupCheckpoint {
+    BeforeCommit(usize),
+    RetryGap(usize),
+}
+
 /// Clean every persisted domain that still references a dead managed team at
 /// `target_path`. Refuses paths outside `<data_dir>/projects/`.
 pub async fn cleanup_dead_managed_team(
@@ -823,6 +829,28 @@ pub async fn cleanup_dead_managed_team(
     task_store: Option<&TaskStore>,
     sidecars: Option<&ManagedSidecarManager>,
 ) -> Result<ManagedTeamCleanupReport, String> {
+    cleanup_dead_managed_team_with_checkpoint(
+        data_dir,
+        target_path,
+        target_team_agent_id,
+        task_store,
+        sidecars,
+        |_| {},
+    )
+    .await
+}
+
+async fn cleanup_dead_managed_team_with_checkpoint<F>(
+    data_dir: &Path,
+    target_path: &str,
+    target_team_agent_id: Option<&str>,
+    task_store: Option<&TaskStore>,
+    sidecars: Option<&ManagedSidecarManager>,
+    mut on_checkpoint: F,
+) -> Result<ManagedTeamCleanupReport, String>
+where
+    F: FnMut(SessionCleanupCheckpoint),
+{
     if !is_managed_projects_path(data_dir, target_path) {
         return Err(
             "[managed-team-cleanup] Refusing to clean path outside managed projects directory"
@@ -953,10 +981,9 @@ pub async fn cleanup_dead_managed_team(
         protected_session_ids,
     };
     let sessions_lock_path = data_dir.join("sessions.lock");
-    let mut stopped_ids: HashSet<String> = HashSet::new();
     let mut final_plan: Option<SessionCleanupPlan> = None;
     let mut lifecycle_guard = None;
-    for _attempt in 0..16 {
+    for attempt in 0..16 {
         let read_policy = policy.clone();
         let read_data_dir = data_dir.to_path_buf();
         let snapshot_plan = with_file_lock(
@@ -977,27 +1004,26 @@ pub async fn cleanup_dead_managed_team(
         } else {
             None
         };
-        // Stop every candidate Sidecar writer BEFORE rewriting sessions.json so
-        // an old writer cannot write dead rows back over the cleaned index.
-        // Any stop/exit-confirmation failure aborts immediately before the index
-        // rewrite, tombstones or transcript deletion.
+        // Every attempt re-confirms all current candidates while holding the
+        // freshly acquired lifecycle guards. Never reuse a prior attempt's stop
+        // confirmations: the retry gap releases guards, so a session can start
+        // a new Sidecar before storage retries. Any stop/exit-confirmation
+        // failure aborts immediately before the index rewrite, tombstones or
+        // transcript deletion.
+        let mut attempt_confirmed_ids: HashSet<String> = HashSet::new();
         if let Some(sc) = sidecars {
             for sid in &candidate_ids {
-                if stopped_ids.contains(sid) {
-                    continue;
-                }
                 crate::sidecar::session_lifecycle::retire_session_writer_strict(sc, sid)?;
-                stopped_ids.insert(sid.clone());
+                attempt_confirmed_ids.insert(sid.clone());
             }
         } else {
-            for sid in &candidate_ids {
-                stopped_ids.insert(sid.clone());
-            }
+            attempt_confirmed_ids.extend(candidate_ids.iter().cloned());
         }
+        on_checkpoint(SessionCleanupCheckpoint::BeforeCommit(attempt));
 
         let commit_policy = policy.clone();
         let commit_data_dir = data_dir.to_path_buf();
-        let stopped_snapshot = stopped_ids.clone();
+        let stopped_snapshot = attempt_confirmed_ids;
         let outcome = with_file_lock(
             &sessions_lock_path,
             FileLockOptions::default(),
@@ -1034,6 +1060,7 @@ pub async fn cleanup_dead_managed_team(
             }
             SessionCommitOutcome::Retry => {
                 drop(guard);
+                on_checkpoint(SessionCleanupCheckpoint::RetryGap(attempt));
             }
         }
     }
@@ -1972,6 +1999,202 @@ mod tests {
         assert!(
             !deleted_session_ids_of(&employees).contains(&"sess-dead".to_string()),
             "failed cleanup must not tombstone sessions"
+        );
+    }
+
+    #[tokio::test]
+    async fn cleanup_lingering_sidecar_stop_failure_aborts_before_index_and_transcript() {
+        let temp = tempdir().unwrap();
+        let data_dir = temp.path().to_path_buf();
+        let target = data_dir.join("projects").join("AAA");
+        let target_str = target.to_string_lossy().into_owned();
+        write_json(
+            &data_dir.join("projects.json"),
+            &json!([{ "id": "team-dead", "agentId": "team-dead", "path": target_str }]),
+        );
+        write_json(
+            &data_dir.join("employees.json"),
+            &json!({
+                "version": 1,
+                "employees": [employee("emp-dead", "team-dead", "已删", "sess-dead", &[])]
+            }),
+        );
+        write_json(
+            &data_dir.join("sessions.json"),
+            &json!([{ "id": "sess-dead", "agentDir": target_str, "agentId": "team-dead", "employeeId": "emp-dead" }]),
+        );
+        write_json(
+            &data_dir.join("sessions-v2").join("sess-dead.jsonl"),
+            &json!({}),
+        );
+        let sessions_before = fs::read_to_string(data_dir.join("sessions.json")).unwrap();
+
+        let sidecars: ManagedSidecarManager = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::sidecar::SidecarManager::new(),
+        ));
+        {
+            let mut manager = sidecars.lock().unwrap();
+            manager.set_linger_policy_for_test(std::time::Duration::from_secs(240), 2);
+            manager.insert_test_ready_frontend_sidecar(
+                "sess-dead",
+                31443,
+                crate::sidecar::SidecarOwner::Tab("tab-lingering".to_string()),
+            );
+            let release = manager.release_tab_session("sess-dead", "tab-lingering", false);
+            drop(manager);
+            crate::sidecar::finish_session_owner_release(&sidecars, release).unwrap();
+        }
+        assert_eq!(sidecars.lock().unwrap().linger_count(), 1);
+        crate::sidecar::session_lifecycle::fail_lingering_termination_for_test("sess-dead");
+
+        let task_store = TaskStore::new(data_dir.clone());
+        let result = cleanup_dead_managed_team(
+            &data_dir,
+            &target_str,
+            Some("team-dead"),
+            Some(&task_store),
+            Some(&sidecars),
+        )
+        .await;
+        let error = result.expect_err("lingering sidecar stop failure must abort cleanup");
+        assert!(
+            error.contains("retire session writer")
+                && error.contains("Cannot terminate lingering session writer"),
+            "unexpected cleanup error: {error}"
+        );
+        assert_eq!(
+            fs::read_to_string(data_dir.join("sessions.json")).unwrap(),
+            sessions_before,
+            "sessions.json must not be rewritten when lingering stop fails"
+        );
+        assert!(data_dir.join("sessions-v2").join("sess-dead.jsonl").exists());
+        let employees: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("employees.json")).unwrap())
+                .unwrap();
+        assert!(
+            !deleted_session_ids_of(&employees).contains(&"sess-dead".to_string()),
+            "failed lingering stop must not tombstone sessions"
+        );
+    }
+
+    #[tokio::test]
+    async fn cleanup_reconfirms_retry_gap_sidecar_started_after_prior_stop() {
+        let temp = tempdir().unwrap();
+        let data_dir = temp.path().to_path_buf();
+        let target = data_dir.join("projects").join("AAA");
+        let live_path = data_dir.join("projects").join("Live");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&live_path).unwrap();
+        let target_str = target.to_string_lossy().into_owned();
+        let live_str = live_path.to_string_lossy().into_owned();
+        write_json(
+            &data_dir.join("projects.json"),
+            &json!([
+                { "id": "team-dead", "agentId": "team-dead", "path": target_str },
+                { "id": "team-live", "agentId": "team-live", "path": live_str }
+            ]),
+        );
+        write_json(
+            &data_dir.join("employees.json"),
+            &json!({
+                "version": 1,
+                "employees": [
+                    employee("emp-dead", "team-dead", "已删", "sess-dead", &[]),
+                    employee("emp-live", "team-live", "在线", "sess-live", &[])
+                ]
+            }),
+        );
+        write_json(
+            &data_dir.join("sessions.json"),
+            &json!([
+                { "id": "sess-dead", "agentDir": target_str, "agentId": "team-dead", "employeeId": "emp-dead" },
+                { "id": "sess-live", "agentDir": live_str, "agentId": "team-live", "employeeId": "emp-live" }
+            ]),
+        );
+        write_json(
+            &data_dir.join("sessions-v2").join("sess-dead.jsonl"),
+            &json!({}),
+        );
+
+        let sidecars: ManagedSidecarManager = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::sidecar::SidecarManager::new(),
+        ));
+        sidecars
+            .lock()
+            .unwrap()
+            .insert_test_ready_frontend_sidecar(
+                "sess-dead",
+                31448,
+                crate::sidecar::SidecarOwner::Tab("tab-dead".to_string()),
+            );
+        sidecars
+            .lock()
+            .unwrap()
+            .insert_test_ready_frontend_sidecar(
+                "sess-live",
+                31447,
+                crate::sidecar::SidecarOwner::Tab("tab-live".to_string()),
+            );
+
+        let task_store = TaskStore::new(data_dir.clone());
+        let hook_target = target_str.clone();
+        let hook_sidecars = std::sync::Arc::clone(&sidecars);
+        let mut injected_retry_row = false;
+        let mut injected_retry_sidecar = false;
+        cleanup_dead_managed_team_with_checkpoint(
+            &data_dir,
+            &target_str,
+            Some("team-dead"),
+            Some(&task_store),
+            Some(&sidecars),
+            |checkpoint| match checkpoint {
+                SessionCleanupCheckpoint::BeforeCommit(0) => {
+                    let path = data_dir.join("sessions.json");
+                    let mut current: Value =
+                        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+                    current.as_array_mut().unwrap().push(json!({
+                        "id": "sess-retry-gap",
+                        "agentDir": hook_target,
+                        "agentId": "team-dead"
+                    }));
+                    write_json(&path, &current);
+                    injected_retry_row = true;
+                }
+                SessionCleanupCheckpoint::RetryGap(0) => {
+                    hook_sidecars
+                        .lock()
+                        .unwrap()
+                        .insert_test_ready_frontend_sidecar(
+                            "sess-dead",
+                            31449,
+                            crate::sidecar::SidecarOwner::Tab("tab-retry-gap".to_string()),
+                        );
+                    injected_retry_sidecar = true;
+                }
+                _ => {}
+            },
+        )
+        .await
+        .unwrap();
+        assert!(injected_retry_row);
+        assert!(injected_retry_sidecar);
+
+        let sessions: Value =
+            serde_json::from_str(&fs::read_to_string(data_dir.join("sessions.json")).unwrap())
+                .unwrap();
+        let session_ids = session_ids_of(&sessions);
+        assert!(!session_ids.contains(&"sess-dead".to_string()));
+        assert!(!session_ids.contains(&"sess-retry-gap".to_string()));
+        assert!(session_ids.contains(&"sess-live".to_string()));
+        assert!(!data_dir.join("sessions-v2").join("sess-dead.jsonl").exists());
+        {
+            let mut manager = sidecars.lock().unwrap();
+            assert!(manager.get_session_sidecar("sess-dead").is_none());
+            assert!(!manager.has_session_sidecar("sess-dead"));
+            assert!(manager.get_session_sidecar("sess-live").is_some());
+        }
+        crate::sidecar::session_lifecycle::retire_session_writer_best_effort(
+            &sidecars, "sess-live",
         );
     }
 
