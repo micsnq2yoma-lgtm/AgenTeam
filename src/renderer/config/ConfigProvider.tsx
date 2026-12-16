@@ -64,6 +64,7 @@ import {
     removeOrHideProject as removeOrHideProjectService,
     touchProject as touchProjectService,
     type AddProjectExistingPolicy,
+    type RemoveOrHideProjectOptions,
 } from './services/projectService';
 import {
     configureMemoryAutoUpdateTaskForAgent,
@@ -252,7 +253,7 @@ export interface ConfigActionsValue {
     addProject: (path: string, options?: AddProjectOptions) => Promise<Project>;
     updateProject: (project: Project) => Promise<void>;
     patchProject: (projectId: string, updates: Partial<Omit<Project, 'id'>>) => Promise<void>;
-    removeProject: (projectId: string) => Promise<void>;
+    removeProject: (projectId: string, options?: RemoveOrHideProjectOptions) => Promise<void>;
     touchProject: (projectId: string) => Promise<void>;
     // Providers
     addCustomProvider: (provider: Provider) => Promise<void>;
@@ -1101,8 +1102,8 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         }
     }, [acceptLocalDiskWrite]);
 
-    const removeProject = useCallback(async (projectId: string) => {
-        const result = await removeOrHideProjectService(projectId);
+    const removeProject = useCallback(async (projectId: string, options?: RemoveOrHideProjectOptions) => {
+        const result = await removeOrHideProjectService(projectId, options);
         if (!result) return;
 
         if (acceptLocalDiskWrite()) {

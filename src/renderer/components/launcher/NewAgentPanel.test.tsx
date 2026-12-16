@@ -441,6 +441,21 @@ describe('NewAgentPanel new team', () => {
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(tl('newAgentPanel.errors.exists')));
     expect(onCreated).not.toHaveBeenCalled();
     expect(createButton()).toBeInTheDocument();
+    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
+  });
+
+  it('never cleans up an existing folder when preparing the team folder fails', async () => {
+    await openTeam('alpha');
+    await waitFor(() => expect(pathText()).toContain('.agenteam/projects/alpha'));
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'cmd_prepare_team_folder') throw new Error('destination already exists');
+    });
+
+    fireEvent.click(createButton());
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('destination already exists'));
+    expect(mocks.addProject).not.toHaveBeenCalled();
+    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
   });
 
   it('removes the freshly created folder when registration is rejected', async () => {
@@ -456,6 +471,7 @@ describe('NewAgentPanel new team', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(tl('newAgentPanel.errors.duplicateName')));
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', {
       workspacePath: '/Users/me/.agenteam/projects/alpha',
+      teamAgentId: null,
     });
   });
 

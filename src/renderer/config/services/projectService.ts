@@ -44,6 +44,83 @@ function isValidProjectsArray(data: unknown): data is Project[] {
     );
 }
 
+/**
+ * Recoverable directory -> original Project (id/agentId/display metadata)
+ * mapping for workspaces removed from the list WITHOUT deleting local data.
+ * Re-importing the same folder restores the original identity so existing
+ * AgentConfig, employees, sessions and tasks stay attached to the workspace.
+ * Managed folder deletion purges matching entries (both here and in Rust
+ * `managed_team_cleanup.rs`) so a fresh team never inherits a dead identity.
+ */
+export const REMOVED_PROJECT_IDENTITIES_FILE = 'removed-project-identities.json';
+
+interface RemovedProjectIdentityEntry {
+    path: string;
+    project: Project;
+}
+
+interface RemovedProjectIdentitiesArchive {
+    version: 1;
+    entries: RemovedProjectIdentityEntry[];
+}
+
+function isValidRemovedIdentityArchive(data: unknown): data is RemovedProjectIdentitiesArchive {
+    if (!data || typeof data !== 'object') return false;
+    const record = data as { version?: unknown; entries?: unknown };
+    if (record.version !== 1 || !Array.isArray(record.entries)) return false;
+    return record.entries.every((entry) => {
+        if (!entry || typeof entry !== 'object') return false;
+        const item = entry as { path?: unknown; project?: unknown };
+        const project = item.project as Record<string, unknown> | null | undefined;
+        return typeof item.path === 'string'
+            && !!project
+            && typeof project === 'object'
+            && typeof project.id === 'string'
+            && project.id.trim().length > 0
+            && typeof project.name === 'string'
+            && typeof project.path === 'string';
+    });
+}
+
+async function loadRemovedProjectIdentities(): Promise<RemovedProjectIdentitiesArchive> {
+    if (isBrowserDevMode()) return { version: 1, entries: [] };
+    try {
+        const dir = await getConfigDir();
+        const archivePath = await join(dir, REMOVED_PROJECT_IDENTITIES_FILE);
+        const archive = await safeLoadJson<RemovedProjectIdentitiesArchive>(archivePath, isValidRemovedIdentityArchive);
+        return archive ?? { version: 1, entries: [] };
+    } catch (error) {
+        console.warn('[configService] Failed to load removed project identities:', error);
+        return { version: 1, entries: [] };
+    }
+}
+
+async function saveRemovedProjectIdentities(archive: RemovedProjectIdentitiesArchive): Promise<void> {
+    if (isBrowserDevMode()) return;
+    await ensureConfigDir();
+    const dir = await getConfigDir();
+    const archivePath = await join(dir, REMOVED_PROJECT_IDENTITIES_FILE);
+    await safeWriteJson(archivePath, archive);
+}
+
+function archiveEntryMatchesProject(
+    entry: RemovedProjectIdentityEntry,
+    project: Pick<Project, 'id' | 'path' | 'agentId'>,
+): boolean {
+    const entryAgentId = typeof entry.project.agentId === 'string' ? entry.project.agentId.trim() : '';
+    const projectAgentId = typeof project.agentId === 'string' ? project.agentId.trim() : '';
+    return entry.project.id === project.id
+        || (!!projectAgentId && entryAgentId === projectAgentId)
+        || (!!projectAgentId && entry.project.id === projectAgentId)
+        || (!!entryAgentId && entryAgentId === project.id)
+        || workspacePathsEqual(entry.path, project.path)
+        || workspacePathsEqual(entry.project.path, project.path);
+}
+
+function archiveEntryMatchesPath(entry: RemovedProjectIdentityEntry, path: string): boolean {
+    return workspacePathsEqual(entry.path, path) || workspacePathsEqual(entry.project.path, path);
+}
+
 // ============= Existing-path policy =============
 
 /**
@@ -225,18 +302,63 @@ export async function addProject(
             assertUniqueProjectDisplayName(projects, intendedName);
         }
 
-        const newProject: Project = {
-            id: crypto.randomUUID(),
-            name,
-            path,
-            lastOpened: new Date().toISOString(),
-            providerId: null,
-            permissionMode: null,
-        };
+        // Re-importing a folder that was previously removed from the list
+        // without deleting local data restores its original Project/Agent
+        // identity instead of minting a new UUID that orphans old data.
+        const archive = await loadRemovedProjectIdentities();
+        let archivedEntry: RemovedProjectIdentityEntry | undefined;
+        let archiveRestorable = false;
+        for (const entry of archive.entries) {
+            if (!archiveEntryMatchesPath(entry, path)) continue;
+            const archivedAgentId = typeof entry.project.agentId === 'string' ? entry.project.agentId.trim() : '';
+            const idConflict = projects.some((p) =>
+                p.id === entry.project.id || (!!archivedAgentId && p.agentId === archivedAgentId));
+            if (!idConflict) {
+                archivedEntry = entry;
+                archiveRestorable = true;
+            } else if (archivedEntry === undefined) {
+                archivedEntry = entry;
+            }
+            break;
+        }
 
-        console.log('[configService] Creating new project:', newProject);
+        let newProject: Project;
+        if (archivedEntry && archiveRestorable) {
+            const recoverable: Project = { ...archivedEntry.project };
+            delete recoverable.hidden;
+            delete recoverable.hiddenAt;
+            newProject = {
+                ...recoverable,
+                id: archivedEntry.project.id,
+                path,
+                lastOpened: new Date().toISOString(),
+            };
+            if (!newProject.name || !newProject.name.trim()) {
+                newProject.name = name;
+            }
+        } else {
+            newProject = {
+                id: crypto.randomUUID(),
+                name,
+                path,
+                lastOpened: new Date().toISOString(),
+                providerId: null,
+                permissionMode: null,
+            };
+        }
+
+        console.log(
+            archivedEntry && archiveRestorable
+                ? '[configService] Restoring archived project identity:'
+                : '[configService] Creating new project:',
+            newProject,
+        );
         projects.push(newProject);
         await saveProjects(projects, options);
+        if (archivedEntry) {
+            const nextEntries = archive.entries.filter((entry) => entry !== archivedEntry);
+            await saveRemovedProjectIdentities({ version: 1, entries: nextEntries });
+        }
         return newProject;
     });
 }
@@ -405,12 +527,53 @@ export function applyProjectRemovalIntent(
  * are soft-deleted instead, preserving the registry row so startup self-healing
  * can distinguish "user hid this preset" from "registration was corrupted".
  */
-export async function removeOrHideProject(projectId: string): Promise<RemoveOrHideProjectResult | null> {
+export interface RemoveOrHideProjectOptions {
+    /**
+     * True when local workspace data is intentionally kept (e.g. "remove from
+     * list only" for external/managed folders) so re-importing the same path
+     * can restore the original Project/Agent identity. Default false purges any
+     * archived identity for this project/path (fresh-create semantics).
+     */
+    preserveIdentity?: boolean;
+}
+
+export async function removeOrHideProject(
+    projectId: string,
+    options: RemoveOrHideProjectOptions = {},
+): Promise<RemoveOrHideProjectResult | null> {
     return withProjectsLock(async () => {
         const projects = await loadProjects();
         const result = applyProjectRemovalIntent(projects, projectId);
         if (!result) return null;
+
+        const archive = await loadRemovedProjectIdentities();
+        if (result.action === 'removed' && options.preserveIdentity === true) {
+            const entries = archive.entries.filter((entry) => !archiveEntryMatchesProject(entry, result.project));
+            entries.push({ path: result.project.path, project: result.project });
+            const nextArchive: RemovedProjectIdentitiesArchive = { version: 1, entries };
+            // Persist the recoverable mapping BEFORE dropping the live row so a
+            // crash or projects.json failure can never lose the identity.
+            await saveRemovedProjectIdentities(nextArchive);
+            try {
+                await saveProjects(result.projects);
+            } catch (error) {
+                try {
+                    await saveRemovedProjectIdentities(archive);
+                } catch {
+                    // Best-effort rollback; original failure wins.
+                }
+                throw error;
+            }
+            return result;
+        }
+
         await saveProjects(result.projects);
+        if (result.action === 'removed') {
+            const entries = archive.entries.filter((entry) => !archiveEntryMatchesProject(entry, result.project));
+            if (entries.length !== archive.entries.length) {
+                await saveRemovedProjectIdentities({ version: 1, entries });
+            }
+        }
         return result;
     });
 }

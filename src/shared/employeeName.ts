@@ -3,11 +3,27 @@ export const DEFAULT_EMPLOYEE_DISPLAY_NAME = '未命名智能体';
 
 export interface EmployeeNameLike {
   id: string;
-  teamAgentId: string;
+  /** Missing/empty on legacy incomplete records; both live project aliases are accepted. */
+  teamAgentId?: string | null;
   name: string;
   activeSessionId?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+function normalizeTeamTargets(teamAgentId: string | readonly string[] | null | undefined): Set<string> {
+  const values = typeof teamAgentId === 'string' ? [teamAgentId] : (teamAgentId ?? []);
+  const targets = new Set<string>();
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (trimmed) targets.add(trimmed);
+  }
+  return targets;
+}
+
+function employeeTeamTarget(employee: Pick<EmployeeNameLike, 'teamAgentId'>): string {
+  return typeof employee.teamAgentId === 'string' ? employee.teamAgentId.trim() : '';
 }
 
 /**
@@ -26,16 +42,16 @@ export function formatDuplicateEmployeeNameError(name: string): string {
 
 export function findDuplicateEmployeeInTeam<T extends EmployeeNameLike>(
   employees: readonly T[],
-  teamAgentId: string,
+  teamAgentId: string | readonly string[] | null | undefined,
   candidateName: string,
   excludeEmployeeId?: string,
 ): T | undefined {
   const targetKey = normalizeEmployeeNameKey(candidateName);
-  const teamId = teamAgentId.trim();
-  if (!teamId || !targetKey) return undefined;
+  const targets = normalizeTeamTargets(teamAgentId);
+  if (targets.size === 0 || !targetKey) return undefined;
   return employees.find(
     (emp) =>
-      emp.teamAgentId === teamId
+      targets.has(employeeTeamTarget(emp))
       && emp.id !== excludeEmployeeId
       && normalizeEmployeeNameKey(emp.name) === targetKey,
   );
@@ -92,7 +108,10 @@ export function deduplicateTeamEmployeeNames<T extends EmployeeNameLike>(
 ): { employees: T[]; renamed: DeduplicatedEmployeeRename[] } {
   const teamIndices = new Map<string, number[]>();
   for (let i = 0; i < employees.length; i += 1) {
-    const teamId = employees[i]!.teamAgentId;
+    const teamId = employees[i]!.teamAgentId ?? '';
+    // Legacy incomplete records without a team identity never share a bucket:
+    // grouping them together would rename unrelated historical employees.
+    if (!teamId.trim()) continue;
     let bucket = teamIndices.get(teamId);
     if (!bucket) {
       bucket = [];

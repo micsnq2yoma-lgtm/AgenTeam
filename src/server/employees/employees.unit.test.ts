@@ -1538,3 +1538,41 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     expect(getEmployeeById('emp-real-01', { homeDir })?.roleTitle).toBe('原验收助理');
   });
 });
+
+describe('legacy employee records without teamAgentId', () => {
+  it('preserves missing and empty teamAgentId records instead of dropping or trimming-crashing', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-employees-legacy-'));
+    tempDirs.push(homeDir);
+    await mkdir(homeDir, { recursive: true });
+    await writeFile(
+      resolveEmployeesFilePath({ homeDir }),
+      JSON.stringify({
+        version: 1,
+        employees: [
+          {
+            id: 'emp-legacy-missing',
+            name: '缺字段旧员工',
+            activeSessionId: 'sess-legacy-missing',
+            archivedSessionIds: [],
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'emp-legacy-empty',
+            teamAgentId: '   ',
+            name: '空字段旧员工',
+            activeSessionId: 'sess-legacy-empty',
+            archivedSessionIds: [],
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+      }),
+      'utf8',
+    );
+
+    const employees = readEmployees({ homeDir, readOnly: true });
+    expect(employees.map((emp) => emp.id).sort()).toEqual(['emp-legacy-empty', 'emp-legacy-missing']);
+    expect(employees.every((emp) => emp.teamAgentId === '')).toBe(true);
+  });
+});

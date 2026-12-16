@@ -3057,9 +3057,10 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       fireEvent.click(screen.getByRole('button', { name: '移除' }));
     });
     expect(onBeforeRemoveProject).toHaveBeenCalledWith(expect.objectContaining({ id: 'proj-managed' }));
-    expect(mocks.removeProject).toHaveBeenCalledWith('proj-managed');
+    expect(mocks.removeProject).toHaveBeenCalledWith('proj-managed', { preserveIdentity: false });
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', {
       workspacePath: '/Users/me/.agenteam/projects/项目执行团队',
+      teamAgentId: 'agent-managed',
     });
 
     // 2. Managed team with checkbox unchecked: removes project but does NOT call cmd_remove_bot_workspace.
@@ -3073,7 +3074,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '移除' }));
     });
-    expect(mocks.removeProject).toHaveBeenCalledWith('proj-managed');
+    expect(mocks.removeProject).toHaveBeenCalledWith('proj-managed', { preserveIdentity: true });
     expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
 
     // 3. External imported folder: checkbox is NOT rendered and cmd_remove_bot_workspace is NEVER called.
@@ -3084,7 +3085,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '移除' }));
     });
-    expect(mocks.removeProject).toHaveBeenCalledWith('proj-external');
+    expect(mocks.removeProject).toHaveBeenCalledWith('proj-external', { preserveIdentity: true });
     expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
   });
 

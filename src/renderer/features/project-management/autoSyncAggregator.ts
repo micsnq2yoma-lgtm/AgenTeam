@@ -27,6 +27,11 @@ import {
 import type { Task } from '../../../shared/types/task';
 import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
+import {
+  createTeamOwnershipContext,
+  employeeTeamId,
+  isSessionOwnedByTeam,
+} from '../../../shared/teamOwnership';
 
 type TeamAgent = { id: string; name: string };
 
@@ -42,7 +47,14 @@ export function findItemProject(item: ProjectItem, projects: readonly Project[])
   const byId = item.teamId && projects.find((p) => p.id === item.teamId);
   if (byId) return byId;
   if (item.teamAgentId || item.teamId) {
-    return projects.find((p) => p.agentId === (item.teamAgentId || item.teamId));
+    // Both `project.agentId` and the durable `project.id` are legal team identities
+    // (parity with Rust live_agent_ids); a project stays live under either alias.
+    const aliases = [item.teamAgentId, item.teamId].filter(
+      (value): value is string => typeof value === 'string' && value.trim().length > 0,
+    );
+    return projects.find((p) =>
+      aliases.includes(p.agentId ?? '') || aliases.includes(p.id),
+    );
   }
   if (item.workspacePath) return projects.find((p) => workspacePathsEqual(p.path, item.workspacePath));
   return undefined;
@@ -181,6 +193,11 @@ export function aggregateProjectManagementItems({
   const hiddenSet = new Set(hiddenAutoKeys);
 
   const visibleProjects = projects.filter((p) => !p.hidden && !p.internal);
+  const ownershipContext = createTeamOwnershipContext(projects, employees);
+  const liveEmployees = employees.filter((emp) => {
+    const teamId = employeeTeamId(emp);
+    return !teamId || ownershipContext.liveTeamIds.has(teamId);
+  });
   const findProjectByPath = (path?: string | null): Project | undefined => {
     if (!path?.trim()) return undefined;
     return visibleProjects.find((p) => workspacePathsEqual(p.path, path));
@@ -188,7 +205,7 @@ export function aggregateProjectManagementItems({
 
   const employeeById = new Map<string, EmployeeRecord>();
   const activeEmployeeSessionIds = new Set<string>();
-  for (const emp of employees) {
+  for (const emp of liveEmployees) {
     employeeById.set(emp.id, emp);
     if (emp.activeSessionId) {
       activeEmployeeSessionIds.add(emp.activeSessionId);
@@ -219,8 +236,19 @@ export function aggregateProjectManagementItems({
     if (hiddenSet.has(autoKey) && !missing.length) continue;
 
     // The captured path may have been reused since the task was created.
-    const rawProject = projects.find((p) => p.id === task.workspaceId)
-      ?? (task.workspacePath ? projects.find((p) => workspacePathsEqual(p.path, task.workspacePath)) : undefined);
+    // Never fall back to path matching when the task names a workspace that
+    // no longer matches the project owning its captured path: that is a
+    // deleted team's leftover task. When the path belongs to no loaded project
+    // (e.g. an external workspace or project list not yet hydrated), keep the
+    // task visible as an unbound automation item instead of dropping it.
+    const byWorkspaceId = projects.find(
+      (p) => p.id === task.workspaceId || (Boolean(p.agentId) && p.agentId === task.workspaceId),
+    );
+    const byPath = task.workspacePath
+      ? projects.find((p) => workspacePathsEqual(p.path, task.workspacePath))
+      : undefined;
+    if (!byWorkspaceId && task.workspaceId?.trim() && byPath) continue;
+    const rawProject = byWorkspaceId ?? (!task.workspaceId?.trim() ? byPath : undefined);
     if (rawProject?.internal) continue;
     const matchedProject = rawProject?.hidden ? undefined : rawProject;
 
@@ -412,7 +440,7 @@ export function aggregateProjectManagementItems({
   // 2. Active / Recent Team Sessions -> auto-session
   const sessionVisibilityPolicy = {
     showAutomationSessions: false,
-    archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(employees),
+    archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(liveEmployees),
   };
 
   for (const session of sessions) {
@@ -422,6 +450,7 @@ export function aggregateProjectManagementItems({
 
     const matchedProject = findProjectByPath(session.agentDir);
     if (!matchedProject) continue;
+    if (!isSessionOwnedByTeam(session, matchedProject, ownershipContext)) continue;
 
     const autoKey = `session:${session.id}`;
     if (hiddenSet.has(autoKey)) continue;

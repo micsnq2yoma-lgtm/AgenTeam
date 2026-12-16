@@ -207,4 +207,53 @@ describe('teamLeaderService', () => {
     });
     expect(mocks.updateSession).toHaveBeenCalledWith('sess-old-leader', { pinned: false });
   });
+
+  it('demotes legacy leaders bound to project.id alias and ignores missing/dead team employees', async () => {
+    const legacyAliasLeader = makeEmployee({
+      id: 'emp-legacy-leader',
+      teamAgentId: 'project-id',
+      name: '项目负责人',
+      roleTitle: '负责人',
+      activeSessionId: 'sess-legacy-leader',
+    });
+    const newLeader = makeEmployee({
+      id: 'emp-new-leader',
+      teamAgentId: 'team-agent-id',
+      name: '技术总管',
+      roleTitle: '负责人',
+      activeSessionId: 'sess-new-leader',
+    });
+    const deadTeamLeader = makeEmployee({
+      id: 'emp-dead-leader',
+      teamAgentId: 'dead-team',
+      name: '旧负责人',
+      roleTitle: '负责人',
+      activeSessionId: 'sess-dead-leader',
+    });
+    const missingTeamLeader = makeEmployee({
+      id: 'emp-missing-team',
+      teamAgentId: undefined as unknown as string,
+      name: '无归属负责人',
+      roleTitle: '负责人',
+      activeSessionId: 'sess-missing-team',
+    });
+
+    const result = await syncTeamLeaderAfterEmployeeSave({
+      teamAgentId: 'team-agent-id',
+      teamAgentIds: ['project-id'],
+      savedEmployee: newLeader,
+      wasLeaderBefore: false,
+      isLeaderNow: true,
+      memberRoleTitle: '执行智能体',
+      teamEmployees: [legacyAliasLeader, newLeader, deadTeamLeader, missingTeamLeader],
+    });
+
+    expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-legacy-leader', {
+      roleTitle: '执行智能体',
+    });
+    expect(mocks.updateSession).toHaveBeenCalledWith('sess-legacy-leader', { pinned: false });
+    expect(mocks.updateEmployee).not.toHaveBeenCalledWith('emp-dead-leader', expect.anything());
+    expect(mocks.updateEmployee).not.toHaveBeenCalledWith('emp-missing-team', expect.anything());
+    expect(result.demotedEmployees.map((item) => item.id)).toEqual(['emp-legacy-leader']);
+  });
 });

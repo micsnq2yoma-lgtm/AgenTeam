@@ -55,6 +55,7 @@ import QueuedMessagesPanel from '../QueuedMessageBubble';
 import CronTaskStatusBar from '../cron/CronTaskStatusBar';
 import GoalStatusBar from '../goal/GoalStatusBar';
 import { useUndoStack } from '@/hooks/useUndoStack';
+import { useEmployees } from '@/hooks/useEmployees';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { IMAGE_UNDERSTANDING_TOOL_ID } from '../../../shared/official-tools';
 import { reasoningEffortChoices, REASONING_EFFORT_DESCRIPTIONS, REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
@@ -491,6 +492,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // via @/utils/chatSendKey. Mirrored to a ref so the big handleKeyDown callback
   // reads the latest value without re-binding (its deps are intentionally pinned).
   const { config, projects, managedCodexModelCatalogStatus } = useConfigData();
+  const mentionEmployees = useEmployees();
   const { localWorkspaceIcons, sessionWorkspaces } = useMemo(() => {
     const projections = resolveAgentWorkspaceProjections(projects, config.agents ?? []).agentProjections;
     const icons = Object.fromEntries(
@@ -504,6 +506,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const workspaces: SessionWorkspaceMeta[] = projects.map(project => {
       const resolvedAgentId = agentIdByProjectId.get(project.id) ?? project.agentId;
       return {
+        id: project.id,
         path: project.path,
         name: resolveTeamDisplayName({
           project,
@@ -778,6 +781,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     workspacePath,
     sessionId,
     sessionWorkspaces,
+    mentionEmployees,
   );
   const mentionAutoHidden =
     mentionPicker.hasNoMatches &&

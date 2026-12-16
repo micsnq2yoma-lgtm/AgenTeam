@@ -142,6 +142,12 @@ import { isSupportedLocale } from '../../../shared/i18n';
 import { isAutomationHistoryOrigin } from '../../../shared/session-origin';
 import { normalizeWorkspacePathIdentity, workspacePathsEqual } from '../../../shared/workspacePath';
 import {
+  createTeamOwnershipContext,
+  employeeTeamId,
+  isSessionOwnedByTeam,
+  projectIdentityIds,
+} from '../../../shared/teamOwnership';
+import {
   DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
   GLOBAL_SIDEBAR_BUTTON_TRANSITION_MS,
   GLOBAL_SIDEBAR_DRAG_TRANSITION_MS,
@@ -1213,10 +1219,16 @@ export default memo(function GlobalSidebar({
       if (onBeforeRemoveProject) {
         await onBeforeRemoveProject(target).catch(() => {});
       }
-      await removeProject(target.id);
+      // "Remove from list" keeps local data so a later re-import can restore
+      // the original Project/Agent identity; managed folder deletion starts
+      // fresh and must not reuse the dead team's identity.
+      await removeProject(target.id, { preserveIdentity: !shouldDeleteLocalFolder });
       if (shouldDeleteLocalFolder) {
         try {
-          await invoke('cmd_remove_bot_workspace', { workspacePath: target.path });
+          await invoke('cmd_remove_bot_workspace', {
+            workspacePath: target.path,
+            teamAgentId: target.agentId ?? target.id,
+          });
         } catch (error) {
           console.error('[GlobalSidebar] Failed to clean up managed team folder:', error);
           toastRef.current.warning(tLauncher('toasts.removeWorkspaceFolderFailed'));
@@ -1314,7 +1326,7 @@ export default memo(function GlobalSidebar({
     const teamAgentId = project.agentId ?? project.id;
     const trimmedName = payload.name.trim();
 
-    if (findDuplicateEmployeeInTeam(employees, teamAgentId, trimmedName)) {
+    if (findDuplicateEmployeeInTeam(employees, projectIdentityIds(project), trimmedName)) {
       throw new Error(formatDuplicateEmployeeNameError(trimmedName));
     }
 
@@ -1473,6 +1485,7 @@ export default memo(function GlobalSidebar({
           })
         : await setSessionAsTeamLeader({
             teamAgentId,
+            teamAgentIds: projectIdentityIds(project),
             session,
             existingEmployee: employee ?? null,
             teamEmployees: employees,
@@ -2412,23 +2425,45 @@ function WorkspaceTree({
   const viewMenuRef = useRef<HTMLButtonElement | null>(null);
   const workspaceRefs = useRef(new Map<string, HTMLDivElement>());
 
+  const ownershipContext = useMemo(
+    () => createTeamOwnershipContext(projects, employees),
+    [employees, projects],
+  );
+
+  const ownedSessions = useMemo(() => {
+    const projectByPath = new Map<string, typeof projects[number]>();
+    for (const project of projects) {
+      const pathKey = normalizeWorkspacePathIdentity(project.path);
+      if (pathKey && !projectByPath.has(pathKey)) projectByPath.set(pathKey, project);
+    }
+    return taskCenterData.sessions.filter((session) => {
+      const project = projectByPath.get(normalizeWorkspacePathIdentity(session.agentDir));
+      if (!project) return false;
+      return isSessionOwnedByTeam(session, project, ownershipContext);
+    });
+  }, [ownershipContext, projects, taskCenterData.sessions]);
+
   const { employeesByActiveSessionId, archivedEmployeeSessionIds } = useMemo(() => {
     const byActive = new Map<string, EmployeeRecord>();
-    for (const emp of employees) {
+    const liveEmployees = employees.filter((emp) => {
+      const teamId = employeeTeamId(emp);
+      return !teamId || ownershipContext.liveTeamIds.has(teamId);
+    });
+    for (const emp of liveEmployees) {
       if (emp.activeSessionId) {
         byActive.set(emp.activeSessionId, emp);
       }
     }
     return {
       employeesByActiveSessionId: byActive,
-      archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(employees),
+      archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(liveEmployees),
     };
-  }, [employees]);
+  }, [employees, ownershipContext]);
 
   const sessionsByWorkspace = useMemo(() => {
     const map = new Map<string, SessionMetadata[]>();
     const visibilityPolicy = { showAutomationSessions, archivedEmployeeSessionIds };
-    for (const session of taskCenterData.sessions) {
+    for (const session of ownedSessions) {
       if (!isSessionVisible(session, visibilityPolicy)) continue;
       if (sessionView === 'favorites' && !session.favorite) continue;
       const key = normalizeWorkspacePathIdentity(session.agentDir);
@@ -2440,14 +2475,14 @@ function WorkspaceTree({
       map.set(key, sortWorkspaceSessions(list));
     }
     return map;
-  }, [archivedEmployeeSessionIds, sessionView, showAutomationSessions, taskCenterData.sessions]);
+  }, [archivedEmployeeSessionIds, ownedSessions, sessionView, showAutomationSessions]);
 
   const activityByWorkspace = useMemo(() => {
     const workspaceBySession = new Map<string, string>();
     for (const tab of tabs) {
       if (tab.view === 'chat' && tab.sessionId) workspaceBySession.set(tab.sessionId, tab.agentDir);
     }
-    for (const session of taskCenterData.sessions) {
+    for (const session of ownedSessions) {
       workspaceBySession.set(session.id, session.agentDir);
     }
     const summary = new Map<string, { running: boolean; waiting: number; completed: boolean }>();
@@ -2462,7 +2497,7 @@ function WorkspaceTree({
       summary.set(key, current);
     }
     return summary;
-  }, [activity, tabs, taskCenterData.sessions]);
+  }, [activity, ownedSessions, tabs]);
 
   const activeWorkspaceKey = activeWorkspacePath
     ? normalizeWorkspacePathIdentity(activeWorkspacePath)

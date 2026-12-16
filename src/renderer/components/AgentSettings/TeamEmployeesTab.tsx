@@ -70,6 +70,12 @@ import { isRuntimeBackedProvider, type RuntimeBackedProviderIdentity } from '../
 import { mapPermissionModeAcrossRuntimes } from '../../../shared/runtimeBirthFields';
 import { CC_MODELS, type RuntimeSource, type RuntimeType } from '../../../shared/types/runtime';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
+import {
+  employeeTeamId,
+  filterTeamEmployeeSessions,
+  projectIdentityIds,
+  teamIdForProject,
+} from '../../../shared/teamOwnership';
 
 interface TeamEmployeesTabProps {
   agentDir: string;
@@ -314,10 +320,19 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     () => projects.find((item) => workspacePathsEqual(item.path, agentDir)),
     [projects, agentDir],
   );
-  const teamAgentId = project?.agentId ?? project?.id ?? '';
+  const projectAgentId = project?.agentId;
+  const projectId = project?.id;
+  const teamAgentId = project ? teamIdForProject(project) : '';
+  // Legacy employees may still carry the old `project.id` while new records use
+  // the reconciled `project.agentId`; both identify the same live team.
+  // Keyed on primitives so a refreshed config object cannot retrigger the loader.
+  const teamIdentityIds = useMemo(
+    () => projectIdentityIds({ agentId: projectAgentId, id: projectId }),
+    [projectAgentId, projectId],
+  );
   const teamAgent = useMemo(
-    () => config?.agents?.find((item) => item.id === teamAgentId) ?? null,
-    [config?.agents, teamAgentId],
+    () => config?.agents?.find((item) => teamIdentityIds.includes(item.id)) ?? null,
+    [config?.agents, teamIdentityIds],
   );
   const teamDefaultRuntime = useMemo<TeamDefaultRuntimeIdentity | null>(() => {
     if (!teamAgent) return null;
@@ -368,6 +383,26 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     });
   }, []);
 
+  const scopeTeamData = useCallback(
+    (list: EmployeeRecord[], sessions: SessionMetadata[]) => {
+      const pathSessionIds = new Set(sessions.map((item) => item.id));
+      const scopedEmployees = list.filter((emp) => {
+        const ownerTeamId = employeeTeamId(emp);
+        if (ownerTeamId) return teamIdentityIds.includes(ownerTeamId);
+        // Legacy incomplete record without teamAgentId stays with its bound sessions.
+        const bound = [emp.activeSessionId, ...(emp.archivedSessionIds ?? [])];
+        return bound.some((id) => typeof id === 'string' && pathSessionIds.has(id));
+      });
+      return {
+        employees: scopedEmployees,
+        sessions: filterTeamEmployeeSessions(sessions, scopedEmployees, teamIdentityIds, {
+          includeUnscopedLegacy: true,
+        }),
+      };
+    },
+    [teamIdentityIds],
+  );
+
   const refresh = useCallback(async () => {
     if (!teamAgentId) {
       setEmployees([]);
@@ -377,13 +412,16 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     }
     setLoading(true);
     try {
+      // Fetch the whole store and scope locally: a server-side filter by the
+      // single canonical id would hide legacy records bound to `project.id`.
       const [list, sessions] = await Promise.all([
-        listEmployees(teamAgentId),
+        listEmployees(),
         getSessions(agentDir, { includeContinued: true }).catch(() => [] as SessionMetadata[]),
       ]);
+      const scoped = scopeTeamData(list, sessions);
       if (isMountedRef.current) {
-        setEmployees(list);
-        setSessionsById(new Map(sessions.map((item) => [item.id, item])));
+        setEmployees(scoped.employees);
+        setSessionsById(new Map(scoped.sessions.map((item) => [item.id, item])));
       }
     } catch (err) {
       if (isMountedRef.current) {
@@ -392,7 +430,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setLoading(false);
     }
-  }, [agentDir, teamAgentId]);
+  }, [agentDir, scopeTeamData, teamAgentId]);
 
   useEffect(() => {
     void refresh();
@@ -404,13 +442,14 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       const detail = (event as CustomEvent<{ source?: string } | undefined>).detail;
       if (detail?.source === 'team-employees-tab') return;
       void Promise.all([
-        listEmployees(teamAgentId),
+        listEmployees(),
         getSessions(agentDir, { includeContinued: true }).catch(() => [] as SessionMetadata[]),
       ])
         .then(([list, sessions]) => {
           if (isMountedRef.current) {
-            setEmployees(list);
-            setSessionsById(new Map(sessions.map((item) => [item.id, item])));
+            const scoped = scopeTeamData(list, sessions);
+            setEmployees(scoped.employees);
+            setSessionsById(new Map(scoped.sessions.map((item) => [item.id, item])));
           }
         })
         .catch(() => {});
@@ -428,7 +467,18 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         void getSessions(agentDir, { includeContinued: true })
           .then((sessions) => {
             if (isMountedRef.current) {
-              setSessionsById(new Map(sessions.map((item) => [item.id, item])));
+              setSessionsById((prev) => {
+                const next = new Map(filterTeamEmployeeSessions(
+                  sessions,
+                  employees,
+                  teamIdentityIds,
+                  { includeUnscopedLegacy: true },
+                ).map((item) => [item.id, item]));
+                for (const prevSession of prev.values()) {
+                  if (!next.has(prevSession.id)) next.set(prevSession.id, prevSession);
+                }
+                return next;
+              });
             }
           })
           .catch(() => {});
@@ -440,7 +490,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleExternalRename);
       window.removeEventListener(CUSTOM_EVENTS.SESSION_CONFIG_CHANGED, handleExternalConfigChange);
     };
-  }, [agentDir, teamAgentId, upsertLocalSession]);
+  }, [agentDir, employees, scopeTeamData, teamAgentId, teamIdentityIds, upsertLocalSession]);
 
   const openCreateForm = useCallback(() => {
     setForm(EMPTY_FORM);
@@ -507,19 +557,19 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     if (!trimmedName || !teamAgentId) return null;
     const duplicate = findDuplicateEmployeeInTeam(
       employees,
-      teamAgentId,
+      teamIdentityIds,
       trimmedName,
       form.id || undefined,
     );
     return duplicate ? formatDuplicateEmployeeNameError(trimmedName) : null;
-  }, [employees, form.id, form.name, formOpen, saving, teamAgentId]);
+  }, [employees, form.id, form.name, formOpen, saving, teamAgentId, teamIdentityIds]);
 
   const handleSubmit = useCallback(async () => {
     const trimmedName = form.name.trim();
     if (!trimmedName || !teamAgentId || saving) return;
     const duplicate = findDuplicateEmployeeInTeam(
       employees,
-      teamAgentId,
+      teamIdentityIds,
       trimmedName,
       form.id || undefined,
     );
@@ -543,6 +593,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         const isLeaderNow = isLeaderEmployee(updated);
         const { demotedEmployees } = await syncTeamLeaderAfterEmployeeSave({
           teamAgentId,
+          teamAgentIds: teamIdentityIds,
           savedEmployee: updated,
           wasLeaderBefore,
           isLeaderNow,
@@ -635,6 +686,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         const isLeaderNow = isLeaderEmployee(created);
         const { demotedEmployees } = await syncTeamLeaderAfterEmployeeSave({
           teamAgentId,
+          teamAgentIds: teamIdentityIds,
           savedEmployee: created,
           wasLeaderBefore: false,
           isLeaderNow,
@@ -665,7 +717,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setSaving(false);
     }
-  }, [agentDir, employees, form, getEffectiveTarget, i18n.language, saving, teamAgentId, teamDefaultRuntime, upsertLocalSession]);
+  }, [agentDir, employees, form, getEffectiveTarget, i18n.language, saving, teamAgentId, teamIdentityIds, teamDefaultRuntime, upsertLocalSession]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;

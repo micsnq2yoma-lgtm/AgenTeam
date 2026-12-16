@@ -1801,13 +1801,11 @@ fn create_new_session_sidecar<'a, R: Runtime>(
     }
 }
 
-/// Notify Browser Host for truly-retiring sessions and drop their process
-/// trees outside the manager lock.
-pub(super) fn retire_detached_session_sidecars(
+fn notify_browser_host_session_retire(
     manager: &ManagedSidecarManager,
-    retired: Vec<SessionSidecar>,
+    session_ids: &[&str],
 ) {
-    if retired.is_empty() {
+    if session_ids.is_empty() {
         return;
     }
     let browser_host = {
@@ -1820,7 +1818,7 @@ pub(super) fn retire_detached_session_sidecars(
         browser_host,
         crate::local_http::shared_blocking_client(),
     ) {
-        for sidecar in &retired {
+        for session_id in session_ids {
             let retirement = client
                 .post(format!(
                     "http://127.0.0.1:{port}/api/browser/session/retire"
@@ -1828,24 +1826,40 @@ pub(super) fn retire_detached_session_sidecars(
                 .timeout(std::time::Duration::from_millis(5_500))
                 .header("x-agenteam-sidecar-generation", generation.to_string())
                 .json(&serde_json::json!({
-                    "productSessionId": &sidecar.session_id,
+                    "productSessionId": session_id,
                 }))
                 .send();
             match retirement {
                 Ok(response) if response.status().is_success() => {}
                 Ok(response) => ulog_warn!(
                     "[browser-profile] action=session-retire status=rejected session={} http_status={}",
-                    sidecar.session_id,
+                    session_id,
                     response.status()
                 ),
                 Err(error) => ulog_warn!(
                     "[browser-profile] action=session-retire status=unavailable session={} error={}",
-                    sidecar.session_id,
+                    session_id,
                     error
                 ),
             }
         }
     }
+}
+
+/// Notify Browser Host for truly-retiring sessions and drop their process
+/// trees outside the manager lock.
+pub(super) fn retire_detached_session_sidecars(
+    manager: &ManagedSidecarManager,
+    retired: Vec<SessionSidecar>,
+) {
+    if retired.is_empty() {
+        return;
+    }
+    let session_ids: Vec<&str> = retired
+        .iter()
+        .map(|sidecar| sidecar.session_id.as_str())
+        .collect();
+    notify_browser_host_session_retire(manager, &session_ids);
     // SessionSidecar::drop terminates the already-drained process trees outside
     // the manager mutex.
     drop(retired);
@@ -2261,6 +2275,84 @@ pub async fn cmd_session_deletion_blocker(
     .await
 }
 
+#[cfg(test)]
+static FAILED_LINGERING_TERMINATIONS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashSet<String>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(crate) fn fail_lingering_termination_for_test(session_id: &str) {
+    FAILED_LINGERING_TERMINATIONS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(session_id.to_string());
+}
+
+#[cfg(test)]
+fn take_lingering_termination_failure_for_test(session_id: &str) -> bool {
+    FAILED_LINGERING_TERMINATIONS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(session_id)
+}
+
+fn wait_for_stopped_process_exit(
+    process: &mut crate::process_cmd::ChildTree,
+    label: &str,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match process.try_wait() {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    return Err(format!(
+                        "{label} has not exited; lifecycle mutation was not committed"
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => return Err(format!("Cannot confirm {label} exit: {error}")),
+        }
+    }
+}
+
+fn stop_lingering_session_sidecar_strict(
+    manager: &ManagedSidecarManager,
+    mut lingering: SessionSidecar,
+) -> Result<(), String> {
+    notify_browser_host_session_retire(manager, &[lingering.session_id.as_str()]);
+    #[cfg(test)]
+    let terminate_result = if take_lingering_termination_failure_for_test(&lingering.session_id) {
+        Err(std::io::Error::other(
+            "injected lingering Sidecar termination failure",
+        ))
+    } else {
+        lingering.process.terminate()
+    };
+    #[cfg(not(test))]
+    let terminate_result = lingering.process.terminate();
+    terminate_result
+        .map_err(|error| format!("Cannot terminate lingering session writer: {error}"))?;
+    wait_for_stopped_process_exit(&mut lingering.process, "Lingering session writer")?;
+    drop(lingering);
+    Ok(())
+}
+
+fn stop_displaced_session_sidecar_strict(mut sidecar: SessionSidecar) -> Result<(), String> {
+    sidecar.process.kill().map_err(|error| {
+        format!(
+            "Cannot kill replaced session writer {}: {error}",
+            sidecar.session_id
+        )
+    })?;
+    wait_for_stopped_process_exit(&mut sidecar.process, "Replaced session writer")?;
+    drop(sidecar);
+    Ok(())
+}
+
 /// Retire a writer before storage deletion or recovery from an uncertain
 /// identity transition. Existing owner tokens stay in ordinary generation
 /// recovery, so mounted owners can resume the unchanged source identity.
@@ -2270,16 +2362,46 @@ fn retire_session_writer(sidecars: &ManagedSidecarManager, session_id: &str) -> 
         manager.evict_lingering_sidecar(session_id)
     };
     if let Some(lingering) = lingering {
-        retire_detached_session_sidecars(sidecars, vec![lingering]);
+        stop_lingering_session_sidecar_strict(sidecars, lingering)?;
     }
     let drain = {
         let mut manager = sidecars.lock().map_err(|error| error.to_string())?;
         manager.prepare_session_sidecar_replacement(session_id)
     };
+    let mut displaced_strict = None;
     if let Some(drain) = drain {
         drain.wait();
         let mut manager = sidecars.lock().map_err(|error| error.to_string())?;
-        manager.finish_session_sidecar_replacement(&drain);
+        let has_existing_recovery = manager.recovering_sidecars.contains_key(session_id);
+        if has_existing_recovery {
+            let active_matches = drain.active.as_ref().is_some_and(|active| {
+                manager
+                    .sidecars
+                    .get(session_id)
+                    .is_some_and(|sidecar| active.matches(&sidecar.dispatch_gate))
+            });
+            if !active_matches {
+                return Err(
+                    "Session writer generation changed during retirement; lifecycle mutation was not committed"
+                        .to_string(),
+                );
+            }
+            let mut displaced = manager.remove_sidecar(session_id).ok_or_else(|| {
+                "Session writer disappeared during retirement; lifecycle mutation was not committed"
+                    .to_string()
+            })?;
+            if let Some(recovery) = manager.recovering_sidecars.get_mut(session_id) {
+                recovery
+                    .owners
+                    .extend(std::mem::take(&mut displaced.owners));
+            }
+            displaced_strict = Some(displaced);
+        } else {
+            manager.finish_session_sidecar_replacement(&drain);
+        }
+    }
+    if let Some(displaced) = displaced_strict {
+        stop_displaced_session_sidecar_strict(displaced)?;
     }
     {
         let mut manager = sidecars.lock().map_err(|error| error.to_string())?;
@@ -2314,7 +2436,44 @@ fn retire_session_writer(sidecars: &ManagedSidecarManager, session_id: &str) -> 
                     .lock()
                     .map_err(|error| error.to_string())?
                     .finish_unowned_session_retirement(&unowned);
-                drop(retired);
+                for mut sidecar in retired {
+                    let already_exited = sidecar
+                        .process
+                        .try_wait()
+                        .map_err(|error| format!("Cannot confirm session writer exit: {error}"))?
+                        .is_some();
+                    if !already_exited {
+                        sidecar
+                            .process
+                            .kill()
+                            .map_err(|error| format!("Cannot retire session writer: {error}"))?;
+                        wait_for_stopped_process_exit(&mut sidecar.process, "Session writer")?;
+                    }
+                    drop(sidecar);
+                }
+            }
+            let mut manager = sidecars.lock().map_err(|error| error.to_string())?;
+            if manager.sidecars.contains_key(session_id)
+                || manager.lingering_sidecars.contains_key(session_id)
+            {
+                return Err(
+                    "Session writer remained after retirement; lifecycle mutation was not committed"
+                        .to_string(),
+                );
+            }
+            if let Some(previous) = manager.recovering_sidecars.get_mut(session_id) {
+                match previous.process.try_wait() {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        return Err(
+                            "Session writer has not exited; lifecycle mutation was not committed"
+                                .to_string(),
+                        );
+                    }
+                    Err(error) => {
+                        return Err(format!("Cannot confirm session writer exit: {error}"));
+                    }
+                }
             }
             return Ok(());
         }
@@ -2325,6 +2484,34 @@ fn retire_session_writer(sidecars: &ManagedSidecarManager, session_id: &str) -> 
         }
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+/// Strict retirement of a session writer for destructive cleanup transactions.
+/// Propagates lock, kill and exit-confirmation failures so callers can abort
+/// before rewriting session index rows or deleting transcripts. The activity
+/// marker is cleared only after retirement is confirmed.
+pub(crate) fn retire_session_writer_strict(
+    sidecars: &ManagedSidecarManager,
+    session_id: &str,
+) -> Result<(), String> {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    retire_session_writer(sidecars, trimmed).map_err(|err| {
+        format!(
+            "[managed-team-cleanup] Failed to retire session writer {}: {}",
+            trimmed, err
+        )
+    })?;
+    let mut manager = sidecars.lock().map_err(|error| {
+        format!(
+            "[managed-team-cleanup] Failed to clear activity marker for {}: {}",
+            trimmed, error
+        )
+    })?;
+    manager.session_activity.remove(trimmed);
+    Ok(())
 }
 
 /// Best-effort retirement of a session writer and its activity marker when an

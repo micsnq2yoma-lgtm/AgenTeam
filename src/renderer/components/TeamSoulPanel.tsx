@@ -292,10 +292,17 @@ const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
           }
         }
         let employees: EmployeeRecord[] = [];
-        const teamAgentId = resolvedProject?.agentId ?? resolvedProject?.id;
-        if (teamAgentId) {
+        const teamIdentityIds = resolvedProject
+          ? [resolvedProject.agentId, resolvedProject.id].filter(
+              (id): id is string => typeof id === 'string' && id.trim().length > 0,
+            )
+          : [];
+        if (teamIdentityIds.length > 0) {
           try {
-            employees = await listEmployees(teamAgentId);
+            const all = await listEmployees();
+            employees = all.filter((emp) =>
+              teamIdentityIds.includes(typeof emp.teamAgentId === 'string' ? emp.teamAgentId.trim() : ''),
+            );
           } catch {
             employees = [];
           }
