@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __resetEmployeeStoreForTest } from '@/config/services/employeeService';
 import {
   __resetShowAutomationSessionsForTest,
-  SIDEBAR_WORKSPACE_MODE_KEY,
 } from '@/utils/globalSidebarPreference';
 
 const mocks = vi.hoisted(() => ({
@@ -217,6 +216,12 @@ const launcherTab: Tab = {
   view: 'launcher',
   title: 'Launcher',
 };
+
+const meetingTab: Tab = {
+  id: 'meeting-tab',
+  view: 'meeting',
+  title: 'Meeting',
+} as Tab;
 
 type SidebarProps = ComponentProps<typeof GlobalSidebar>;
 
@@ -459,11 +464,10 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('opens the create team member modal from the + button and navigates to the team card fallback when clicked with no sessions', async () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     const onNewTaskInWorkspace = vi.fn(async () => true);
     const onOpenWorkspace = vi.fn(async () => true);
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
-    renderSidebar({ onNewTaskInWorkspace, onOpenWorkspace });
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab, onNewTaskInWorkspace, onOpenWorkspace });
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.newChatHere')) }));
@@ -538,7 +542,6 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('keeps the flyout open when collapsing a workspace removes the focused Session under a stationary pointer', () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     mocks.taskData.sessions.push({
       id: 'session-1',
@@ -555,7 +558,7 @@ describe('GlobalSidebar rail flyout', () => {
       showAutomationSessions: true,
       sessionView: 'all',
     }));
-    renderSidebar();
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab });
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
     const region = screen.getByRole('region', { name: '团队管理' });
     const flyout = region.closest('[data-global-sidebar-flyout]')!;
@@ -703,7 +706,7 @@ describe('GlobalSidebar rail flyout', () => {
     const onOpenTeamOffice = vi.fn();
 
     const { container, rerender } = renderSidebar({
-      activeTab: { id: 'meeting-tab', view: 'meeting', title: 'Meeting' } as Tab,
+      activeTab: meetingTab,
       onOpenMeeting,
       onOpenTaskCenter,
       onOpenKnowledge,
@@ -716,11 +719,25 @@ describe('GlobalSidebar rail flyout', () => {
     expect(primaryNav.querySelector('[data-global-sidebar-nav-tray]')).not.toBeNull();
     expect(within(primaryNav).queryByRole('button', { name: String(i18n.t('app:globalSidebar.teamOffice')) })).toBeNull();
 
+    // Active meeting tab syncs the top switch button directly to meeting mode (aria-current="page").
+    const modeBtnOnMeeting = within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.agentChat')) });
+    expect(modeBtnOnMeeting).toHaveClass('global-sidebar-mode-btn');
+    expect(modeBtnOnMeeting).toHaveAttribute('aria-current', 'page');
+
+    // Switching to launcher resets the button to "智能体会议", and clicking it triggers onOpenMeeting.
+    rerender(sidebar({
+      activeTab: launcherTab,
+      onOpenMeeting,
+      onOpenTaskCenter,
+      onOpenKnowledge,
+      onOpenProjectManagement,
+      projectManagementAlertCount: 3,
+      onOpenTeamOffice,
+    }));
     const meetingBtn = within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
-    expect(meetingBtn).toHaveClass('global-sidebar-mode-btn');
+    expect(meetingBtn).not.toHaveAttribute('aria-current');
     fireEvent.click(meetingBtn);
     expect(onOpenMeeting).toHaveBeenCalledTimes(1);
-    expect(meetingBtn).toHaveAttribute('aria-current', 'page');
 
     const cardsGrid = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-nav-cards]')!;
     expect(cardsGrid).toHaveClass('grid-cols-3');
@@ -815,7 +832,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(primaryNav).toHaveClass('global-sidebar-rail-stack');
     const railButtons = within(primaryNav).getAllByRole('button');
     expect(railButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
-      String(i18n.t('app:globalSidebar.agentChat')),
+      String(i18n.t('app:globalSidebar.meeting')),
       String(i18n.t('app:globalSidebar.tasks')),
       String(i18n.t('app:globalSidebar.knowledge')),
       String(i18n.t('app:globalSidebar.projectManagement')),
@@ -827,9 +844,8 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('uses instant portaled tooltips for workspace header and row actions', () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
-    renderSidebar();
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab });
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const addButton = screen.getByRole('button', { name: String(i18n.t('launcher:newAgentPanel.title')) });
@@ -1426,13 +1442,12 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('does not let an old workspace completion close a newly reopened flyout', async () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     let resolveOpen!: (opened: boolean) => void;
     const onNewTaskInWorkspace = vi.fn(() => new Promise<boolean>((resolve) => {
       resolveOpen = resolve;
     }));
-    const view = renderSidebar({ onNewTaskInWorkspace });
+    const view = renderSidebar({ tabs: [meetingTab], activeTab: meetingTab, onNewTaskInWorkspace });
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
     fireEvent.click(screen.getByText('Project one').closest('[data-global-sidebar-workspace-row]')!);
 
@@ -1583,7 +1598,6 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('keeps compact geometry and stable workspace weight across selection and menus', () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push(
       { id: 'project-1', name: 'Project one', path: '/work/project-one' },
@@ -1596,7 +1610,7 @@ describe('GlobalSidebar rail flyout', () => {
       showAutomationSessions: true,
       sessionView: 'all',
     }));
-    renderSidebar({ activeWorkspacePath: '/work/project-one' });
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab, activeWorkspacePath: '/work/project-one' });
 
     const meetingAction = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.agentChat')) });
     expect(meetingAction).toHaveClass('global-sidebar-mode-btn');
@@ -1658,7 +1672,6 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('animates workspace branches in the expanded sidebar and cancels a pending collapse when reopened', () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     mocks.taskData.sessions.push({
@@ -1675,7 +1688,7 @@ describe('GlobalSidebar rail flyout', () => {
       showAutomationSessions: true,
       sessionView: 'all',
     }));
-    renderSidebar();
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab });
 
     const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const workspaceToggle = workspaceRow.querySelector<HTMLButtonElement>('[data-global-sidebar-team-toggle]')!;
@@ -2021,7 +2034,6 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('projects five prioritized session states and keeps them after the active Tab is replaced', () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
@@ -2099,7 +2111,7 @@ describe('GlobalSidebar rail flyout', () => {
     const rowFor = (title: string) => screen.getByText(title).closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     const activeRow = rowFor('Active session');
     const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
-    expect(workspaceRow).toHaveAttribute('aria-current', 'page');
+    expect(workspaceRow).not.toHaveAttribute('aria-current');
     expect(workspaceRow).not.toHaveClass('bg-[var(--hover-bg)]');
     expect(workspaceRow.querySelector('[data-global-sidebar-workspace-title]')).toHaveClass('font-semibold');
     expect(activeRow).toHaveClass('global-sidebar-resource-row');
@@ -2118,7 +2130,6 @@ describe('GlobalSidebar rail flyout', () => {
     expect(rowFor('Failed session')).toHaveAttribute('data-session-activity', 'error');
     expect(rowFor('Failed session').querySelector('[data-session-status-dot="error"]')).not.toBeNull();
     expect(within(rowFor('Failed session')).getByRole('button', { name: /Failed session/ })).toHaveAccessibleDescription('上次运行出错');
-    expect(workspaceRow.querySelector('[data-team-card-status="running"]')).not.toBeNull();
 
     // Replacing the active Tab leaves the SessionEngine's waiting state and the rest
     // of the registry projection intact.
@@ -2126,10 +2137,16 @@ describe('GlobalSidebar rail flyout', () => {
     expect(rowFor('Active session')).toHaveAttribute('data-session-activity', 'waiting_for_user');
     expect(rowFor('Active session')).not.toHaveAttribute('aria-current');
     expect(rowFor('Generating session')).toHaveAttribute('data-session-activity', 'running');
+
+    // Switching to the meeting tab flips to team cards with the aggregated running status dot.
+    view.rerender(sidebar({ tabs: [launcherTab, meetingTab], activeTab: meetingTab, activeWorkspacePath: '/work/project-one' }));
+    const meetingFace = document.querySelector<HTMLElement>('[data-sidebar-face="meeting"]')!;
+    const meetingWorkspaceRow = within(meetingFace).getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    expect(meetingWorkspaceRow).toHaveAttribute('aria-current', 'page');
+    expect(meetingWorkspaceRow.querySelector('[data-team-card-status="running"]')).not.toBeNull();
   });
 
   it.each(['expanded', 'rail'] as const)('keeps collapsed workspace activity live without history in %s mode', (preferredMode) => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push(
       { id: 'project-a', name: 'Project A', path: 'C:\\Work\\Agent' },
@@ -2149,7 +2166,7 @@ describe('GlobalSidebar rail flyout', () => {
     };
     mocks.taskData.sessions.push(session);
     mocks.activity = new Map([['pending-session', 'running'], ['waiting-session', 'waiting_for_user']]);
-    const view = renderSidebar({ tabs: [launcherTab, running] });
+    const view = renderSidebar({ tabs: [meetingTab, running], activeTab: meetingTab });
     if (preferredMode === 'rail') fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const workspaceRow = (name: string) => screen.getByText(name).closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
@@ -2160,16 +2177,15 @@ describe('GlobalSidebar rail flyout', () => {
     expect(within(workspaceRow('Project B')).getByRole('img', { name: '1 个会话待确认' })).toBeInTheDocument();
     expect(statusDot('Empty project')).toBeNull();
 
-    view.rerender(sidebar({ tabs: [launcherTab] }));
+    view.rerender(sidebar({ tabs: [meetingTab], activeTab: meetingTab }));
     expect(within(workspaceRow('Project B')).getByRole('img', { name: '1 个会话待确认' })).toBeInTheDocument();
 
     mocks.activity = new Map([['waiting-session', 'running']]);
-    view.rerender(sidebar({ tabs: [launcherTab] }));
+    view.rerender(sidebar({ tabs: [meetingTab], activeTab: meetingTab }));
     expect(statusDot('Project B')).toHaveAttribute('data-team-card-status', 'running');
   });
 
   it('includes activity beyond the session page and behind favorites or automation filters', () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-a', name: 'Project A', path: '/work/a' });
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
@@ -2183,7 +2199,7 @@ describe('GlobalSidebar rail flyout', () => {
       });
     }
     mocks.activity.set('session-5', 'running');
-    renderSidebar({ tabs: [launcherTab] });
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab });
     expandAllTeamCards();
     const workspaceRow = screen.getByText('Project A').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const expectRunning = () => expect(workspaceRow.querySelector('[data-team-card-status]'))
@@ -2251,7 +2267,6 @@ describe('GlobalSidebar rail flyout', () => {
   });
 
   it('renders dedicated status dots for running/waiting/completed/error/idle, keeps a stable slot, and excludes completed from workspace running summary', () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     mocks.taskData.sessions.push(
@@ -2268,7 +2283,7 @@ describe('GlobalSidebar rail flyout', () => {
       ['s-err', 'error'],
     ]);
 
-    const view = renderSidebar();
+    const view = renderSidebar({ tabs: [meetingTab], activeTab: meetingTab });
     expandAllTeamCards();
     const rows = view.container.querySelectorAll('[data-global-sidebar-session-row]');
     expect(rows).toHaveLength(5);
@@ -2307,7 +2322,7 @@ describe('GlobalSidebar rail flyout', () => {
 
     // Workspace summary: completed-only activity renders green done dot, NOT running dot.
     mocks.activity = new Map([['s-done', 'completed']]);
-    view.rerender(sidebar());
+    view.rerender(sidebar({ tabs: [meetingTab], activeTab: meetingTab }));
     const workspaceRow = view.container.querySelector('[data-global-sidebar-workspace-row]') as HTMLElement;
     fireEvent.click(workspaceRow.querySelector<HTMLButtonElement>('[data-global-sidebar-team-toggle]')!);
     expect(workspaceRow.querySelector('[data-team-card-status="running"]')).toBeNull();
@@ -3074,7 +3089,6 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
   });
 
   it('promotes the team leader row above the member tree while keeping members inside the tree line', async () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.isTauri = true;
     const nowIso = new Date().toISOString();
@@ -3158,7 +3172,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const memberTree = branch.querySelector<HTMLElement>('[data-global-sidebar-member-tree]');
     expect(leaderSection).not.toBeNull();
     expect(memberTree).not.toBeNull();
-    expect(memberTree).toHaveClass('border-t', 'mt-1');
+    expect(memberTree).toHaveClass('border-l', 'mt-[5px]');
 
     const leaderRow = screen.getByText('项目负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(leaderSection!.contains(leaderRow)).toBe(true);
@@ -3174,9 +3188,9 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     // Leader: mr-0 (0px) + border-r (1px) + pr-[3px] (3px) = 4px;
     // Active leader: mr-0 (0px) + border-r (1.5px) + padding-right (2.5px) = 4px;
     // Member: mr-0 (0px) + border-r (0px) + pr-1 (4px) = 4px.
-    expect(leaderSection).toHaveClass('space-y-0.5');
+    expect(leaderSection).toHaveClass('ml-2', 'space-y-1', 'pt-0.5');
     expect(leaderSection).not.toHaveClass('mr-0.5');
-    expect(memberTree).toHaveClass('mt-1', 'border-t', 'pt-1');
+    expect(memberTree).toHaveClass('ml-6', 'mt-[5px]', 'border-l', 'pl-1.5');
     expect(leaderRow.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('w-4');
     const leaderCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
     expect(leaderCss).toMatch(/\.global-sidebar-leader-row\[aria-current='page'\][\s\S]*?border:\s*1\.5px[\s\S]*?padding-left:\s*6\.5px;[\s\S]*?padding-right:\s*2\.5px;/);
@@ -3597,7 +3611,6 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
   });
 
   it('defaults team cards to collapsed, opens leader session on card click, expands avatar-free members via count pill, and creates a real member via confirmation modal', async () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.isTauri = true;
     const onOpenSession = vi.fn(async () => true);
@@ -3679,7 +3692,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     mocks.createSession.mockResolvedValue(createdSession);
     mocks.updateSession.mockResolvedValue({ ...createdSession, title: '美杜莎' });
 
-    renderSidebar({ onOpenSession });
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab, onOpenSession });
 
     await waitFor(() => {
       expect(screen.getByText('ATM修改-Gemini')).toBeInTheDocument();
@@ -3759,7 +3772,6 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
   });
 
   it('propagates team external runtime & native permissionMode, rolls back orphan session on createEmployee failure, and auto-expands team on search hit without mutating persisted keys', async () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.isTauri = true;
     const onOpenSession = vi.fn(async () => true);
@@ -3806,7 +3818,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       return undefined;
     });
 
-    renderSidebar({ onOpenSession });
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab, onOpenSession });
 
     await waitFor(() => {
       expect(screen.getByText('Agy 团队')).toBeInTheDocument();
@@ -3857,7 +3869,6 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
   });
 
   it('preserves managed-provider identity when creating a member with global default on a managed Codex (codex-sub) team', async () => {
-    window.localStorage.setItem(SIDEBAR_WORKSPACE_MODE_KEY, 'meeting');
     mocks.forcedRail = false;
     mocks.isTauri = true;
     const onOpenSession = vi.fn(async () => true);
@@ -3908,7 +3919,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       return undefined;
     });
 
-    renderSidebar({ onOpenSession });
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab, onOpenSession });
 
     await waitFor(() => {
       expect(screen.getByText('Codex 托管团队')).toBeInTheDocument();

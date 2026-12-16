@@ -150,6 +150,7 @@ import {
   loadSidebarWorkspaceMode,
   pruneRemovedWorkspaceKeys,
   resolveGlobalSidebarMode,
+  resolveSidebarWorkspaceModeForView,
   saveGlobalSidebarPreference,
   saveSidebarWorkspaceMode,
   resolveExpandedTeamCardKeys,
@@ -294,7 +295,7 @@ interface GlobalSidebarProps {
   /** 智能体团队: the pixel office of every project. */
   onOpenTeamOffice?: () => void;
   /** 智能体会议: resident multi-agent group chat. */
-  onOpenMeeting?: () => void;
+  onOpenMeeting?: () => void | boolean | Promise<void | boolean>;
   /** Switch back to 智能体会话 mode (leaves meeting view when currently on it). */
   onSwitchToChatMode?: () => void;
   /** 知识库: Launcher knowledge manager surface. */
@@ -667,12 +668,49 @@ export default memo(function GlobalSidebar({
   const [pendingDeleteSession, setPendingDeleteSession] = useState<SessionMetadata | null>(null);
   const [statsSession, setStatsSession] = useState<SessionMetadata | null>(null);
   const [createMemberProject, setCreateMemberProject] = useState<Project | null>(null);
-  const [workspaceMode, setWorkspaceMode] = useState<SidebarWorkspaceMode>(() => loadSidebarWorkspaceMode());
+  const activeView = activeTab?.view;
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
+  const [workspaceMode, setWorkspaceMode] = useState<SidebarWorkspaceMode>(() => (
+    activeView !== undefined
+      ? resolveSidebarWorkspaceModeForView(activeView)
+      : loadSidebarWorkspaceMode()
+  ));
+  const workspaceModeRef = useRef(workspaceMode);
+  workspaceModeRef.current = workspaceMode;
+  const prevActiveViewRef = useRef<string | undefined>(activeView);
+  const modeToggleSeqRef = useRef(0);
   const [isModeFlipping, setIsModeFlipping] = useState(false);
   const modeFlipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const triggerModeFlip = useCallback(() => {
+    setIsModeFlipping(true);
+    if (modeFlipTimerRef.current !== null) clearTimeout(modeFlipTimerRef.current);
+    modeFlipTimerRef.current = setTimeout(() => {
+      setIsModeFlipping(false);
+      modeFlipTimerRef.current = null;
+    }, 620);
+  }, []);
   useEffect(() => () => {
     if (modeFlipTimerRef.current !== null) clearTimeout(modeFlipTimerRef.current);
   }, []);
+  useEffect(() => {
+    if (activeView === undefined) return;
+    const derivedMode = resolveSidebarWorkspaceModeForView(activeView);
+    if (prevActiveViewRef.current === activeView) {
+      // Reconcile stale persisted mode on startup when the real active tab disagrees.
+      if (loadSidebarWorkspaceMode() !== derivedMode) {
+        saveSidebarWorkspaceMode(derivedMode);
+      }
+      return;
+    }
+    prevActiveViewRef.current = activeView;
+    modeToggleSeqRef.current += 1;
+    if (workspaceModeRef.current === derivedMode) return;
+    workspaceModeRef.current = derivedMode;
+    setWorkspaceMode(derivedMode);
+    saveSidebarWorkspaceMode(derivedMode);
+    triggerModeFlip();
+  }, [activeView, triggerModeFlip]);
   const [searchExpandedWorkspaceKey, setSearchExpandedWorkspaceKey] = useState<string | null>(null);
   const pinInFlightRef = useRef(new Set<string>());
   const archiveInFlightRef = useRef(new Set<string>());
@@ -960,20 +998,38 @@ export default memo(function GlobalSidebar({
 
   const handleToggleWorkspaceMode = useCallback(() => {
     const nextMode: SidebarWorkspaceMode = workspaceMode === 'chat' ? 'meeting' : 'chat';
+    const toggleSeq = modeToggleSeqRef.current + 1;
+    modeToggleSeqRef.current = toggleSeq;
+    workspaceModeRef.current = nextMode;
     setWorkspaceMode(nextMode);
     saveSidebarWorkspaceMode(nextMode);
-    setIsModeFlipping(true);
-    if (modeFlipTimerRef.current !== null) clearTimeout(modeFlipTimerRef.current);
-    modeFlipTimerRef.current = setTimeout(() => {
-      setIsModeFlipping(false);
-      modeFlipTimerRef.current = null;
-    }, 620);
+    triggerModeFlip();
     if (nextMode === 'meeting') {
-      onOpenMeeting?.();
+      const rollbackIfStaleFailure = () => {
+        if (modeToggleSeqRef.current !== toggleSeq) return;
+        if (activeViewRef.current === 'meeting') return;
+        workspaceModeRef.current = 'chat';
+        setWorkspaceMode('chat');
+        saveSidebarWorkspaceMode('chat');
+        triggerModeFlip();
+      };
+      const outcome = onOpenMeeting?.();
+      if (outcome === false) {
+        rollbackIfStaleFailure();
+      } else if (outcome && typeof (outcome as Promise<void | boolean>).then === 'function') {
+        void (outcome as Promise<void | boolean>).then(
+          (opened) => {
+            if (opened === false) rollbackIfStaleFailure();
+          },
+          () => {
+            rollbackIfStaleFailure();
+          },
+        );
+      }
     } else {
       onSwitchToChatMode?.();
     }
-  }, [onOpenMeeting, onSwitchToChatMode, workspaceMode]);
+  }, [onOpenMeeting, onSwitchToChatMode, triggerModeFlip, workspaceMode]);
 
   const handleToggleWorkspace = useCallback((project: Project) => {
     const key = normalizeWorkspacePathIdentity(project.path);
@@ -1472,7 +1528,6 @@ export default memo(function GlobalSidebar({
     setSearchOpen(true);
   }, [closeFlyout, historyTagIntent]);
 
-  const activeView = activeTab?.view;
   const isKnowledgeActive = activeTab?.view === 'launcher'
     && (activeTab.launcherMode === 'knowledge' || activeTab.navigationIntent?.mode === 'knowledge');
   const isProjectManagementActive = activeView === 'projectmanagement';

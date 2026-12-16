@@ -4867,7 +4867,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   );
 
   const pendingMeetingOpen = useRef<AbortController | null>(null);
-  const handleOpenMeeting = useCallback(async () => {
+  const handleOpenMeeting = useCallback(async (): Promise<boolean> => {
     pendingMeetingOpen.current?.abort();
     const existing = tabWorkspaceController
       .getSnapshot()
@@ -4884,7 +4884,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         console.error('[App] Failed to attach Agent Meeting Sidecar:', error);
         toastRef.current.error(t('appChrome.meetingOpenFailed'));
       });
-      return;
+      return true;
     }
     const controller = new AbortController();
     pendingMeetingOpen.current = controller;
@@ -4896,12 +4896,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       reconcileTab: reconcileSessionTabActivation,
       fallbackTitle: t('tabs.meeting'),
     });
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted) return false;
     pendingMeetingOpen.current = null;
     if (!outcome.ok) {
       console.error('[App] Failed to open Agent Meeting:', outcome.error);
       toastRef.current.error(t('appChrome.meetingOpenFailed'));
+      return false;
     }
+    return true;
   }, [attachMeetingTab, ensureMeetingSidecar, t, tabWorkspaceController]);
 
   const handleSwitchToChatMode = useCallback(() => {
@@ -5429,7 +5431,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onNewTab={handleSidebarNewChat}
             onOpenTaskCenter={handleOpenTaskCenter}
             onOpenTeamOffice={() => tabWorkspaceController.open('teamoffice', { title: t('tabs.teamOffice') })}
-            onOpenMeeting={() => void handleOpenMeeting()}
+            onOpenMeeting={handleOpenMeeting}
             onSwitchToChatMode={handleSwitchToChatMode}
             onOpenKnowledge={handleOpenKnowledgeManager}
             onOpenProjectManagement={handleOpenProjectManagement}
