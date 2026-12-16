@@ -1,3 +1,4 @@
+import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +19,7 @@ import { ToastProvider } from '../Toast';
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  fetchUnifiedPlugins: vi.fn(),
   service: {
     isAvailable: true,
     importBase64Files: vi.fn(),
@@ -29,6 +31,8 @@ const mocks = vi.hoisted(() => ({
     listSlashCommands: vi.fn().mockResolvedValue([]),
   },
 }));
+
+vi.mock('@/api/unifiedPlugins', () => ({ fetchUnifiedPlugins: mocks.fetchUnifiedPlugins }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 
@@ -474,5 +478,112 @@ describe('Model trigger button display name consistency', () => {
     expect(within(enPanel).getByText('No plugins')).toBeVisible();
     expect(within(enPanel).getByRole('toolbar', { name: 'Plugin categories' })).toBeVisible();
     expect(within(enPanel).getByRole('button', { name: 'Manage plugins' })).toBeVisible();
+  });
+});
+
+describe('composer popovers', () => {
+  const onToggle = vi.fn(async () => ({ ok: true }));
+  const onReset = vi.fn(async () => ({ ok: true }));
+  const onKnowledgeToggle = vi.fn();
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('zh-CN');
+    vi.clearAllMocks();
+    mocks.fetchUnifiedPlugins.mockResolvedValue({ success: true, plugins: [{
+      id: 'office', name: 'Office', description: 'Office', category: 'official', origin: 'official',
+      enabled: true, effectiveEnabled: true, protected: false, status: 'ready',
+      capabilities: { skills: ['officecli'], commands: [], mcpServers: [], cliTools: [], hooks: [] },
+      developerMeta: { wrapperKind: 'bundle' },
+    }] });
+    renderChatInput({
+      pluginPicker: { mode: 'session', agentId: 'agent', workspacePath: '/work', onToggle, onReset },
+      knowledgeBases: [{ id: 'kb', name: '测试库' }],
+      onSessionKnowledgeBaseToggle: onKnowledgeToggle,
+      mode: 'chat', runtime: 'builtin', providerAvailable: true,
+      provider: builtinProvider, providers: [builtinProvider],
+      selectedModel: builtinProvider.primaryModel, onModelChange: vi.fn(),
+    });
+  });
+
+  it('keeps category and search clicks inside the plugin picker and dismisses outside or on manage', async () => {
+    const user = userEvent.setup();
+    const trigger = screen.getByTitle('使用插件');
+    await user.click(trigger);
+    const rail = screen.getByRole('toolbar', { name: '插件分类' });
+    await user.click(await screen.findByRole('switch', { name: 'Office' }));
+    expect(onToggle).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('switch', { name: '测试库' }));
+    expect(onKnowledgeToggle).toHaveBeenCalledWith('kb', true);
+    await user.click(screen.getByRole('button', { name: '恢复团队配置' }));
+    expect(onReset).toHaveBeenCalledOnce();
+    for (const name of [/官方插件/, /组织插件/, /MCP 工具/, /社区插件/]) {
+      const category = within(rail).getByRole('button', { name });
+      await user.click(category);
+      expect(rail).toBeVisible();
+      expect(category).toHaveAttribute('aria-pressed', 'true');
+    }
+    const search = screen.getByPlaceholderText('搜索插件');
+    await user.type(search, 'abc');
+    expect(search).toHaveValue('abc');
+    await user.click(rail);
+    expect(rail).toBeVisible();
+    await user.click(document.body);
+    expect(rail).not.toBeInTheDocument();
+    await user.click(trigger);
+    const manage = vi.fn();
+    window.addEventListener(CUSTOM_EVENTS.OPEN_SETTINGS, manage, { once: true });
+    await user.click(screen.getByRole('button', { name: '管理插件' }));
+    expect(manage).toHaveBeenCalledWith(expect.objectContaining({ detail: { section: 'plugins' } }));
+    expect(screen.queryByPlaceholderText('搜索插件')).toBeNull();
+  });
+
+  it('switches toolbar menus exclusively and dismisses each outside or with Escape', async () => {
+    const user = userEvent.setup();
+    const menus = [
+      [i18n.t('chat:input.addContext'), i18n.t('chat:input.uploadFile')],
+      [i18n.t('chat:input.permissionModeTitle'), i18n.t('chat:input.permissionModeHeader')],
+      ['切换模型', null],
+      ['使用插件', '管理插件'],
+    ] as const;
+    let previous: HTMLElement | undefined;
+    for (const [title, content] of menus) {
+      const button = screen.getByTitle(title);
+      await user.click(button);
+      if (previous) expect(previous).not.toBeInTheDocument();
+      const findItem = () => content ? screen.queryByText(content) : document.querySelector<HTMLElement>('[data-model-picker-panel]');
+      const item = findItem();
+      expect(item).toBeVisible();
+      await user.click(document.body);
+      expect(item).not.toBeInTheDocument();
+      await user.click(button);
+      await user.keyboard('{Escape}');
+      expect(findItem()).toBeNull();
+      await user.click(button);
+      previous = findItem() ?? undefined;
+      expect(previous).toBeVisible();
+    }
+  });
+
+  it('dismisses empty slash results and starts a fresh search at the next slash', async ({ onTestFinished }) => {
+    const user = userEvent.setup();
+    const input = screen.getByRole('textbox');
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    onTestFinished(() => {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    const empty = i18n.t('chat:input.slashCommands.noResults');
+    await user.type(input, '/zzzzzz');
+    expect(screen.getByText(empty)).toBeVisible();
+    await user.click(document.body);
+    expect(screen.queryByText(empty)).toBeNull();
+    await user.type(input, ' more');
+    expect(screen.queryByText(empty)).toBeNull();
+    await user.type(input, ' /zzzzzz');
+    expect(screen.getByText(empty)).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByText(empty)).toBeNull();
+    expect(input).toHaveValue('/zzzzzz more /zzzzzz');
   });
 });
