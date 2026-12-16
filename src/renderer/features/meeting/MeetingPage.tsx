@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { getSessions, updateSession, type SessionMetadata } from '@/api/sessionClient';
+import { getSessions, type SessionMetadata } from '@/api/sessionClient';
 import { isProviderAvailable } from '@/config/configService';
 import { getAgentById } from '@/config/services/agentConfigService';
 import {
@@ -20,7 +20,6 @@ import { resolveEffectiveEmployeeTarget } from '@/utils/employeeEffectiveTarget'
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import type { RuntimeType } from '../../../shared/types/runtime';
 import { isProjectArchived, isProjectVisibleToUser, type ModelAliases } from '../../../shared/config-types';
-import { executionTargetFromLegacyMetadata } from '../../../shared/executionTarget';
 import type { MeetingTeamDirectoryEntry } from '../../../shared/meetingMentions';
 import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 import type {
@@ -30,7 +29,6 @@ import type {
 } from '../../../shared/types/meeting';
 import type { MeetingTimelineMessage } from './MeetingMessageList';
 import { MeetingView } from './MeetingView';
-import type { MeetingModelOption } from './meetingHelpers';
 
 export interface MeetingPageProps {
   meetingSessionId: string;
@@ -98,15 +96,11 @@ export function buildMeetingProviderEnv(
  * Uses `useTabState().apiPost` (routed through Rust SidecarManager generation
  * proxy) for `POST /api/meeting/send`, consumes V2 transcript messages via
  * TabProvider REST + SSE (`chat:transcript-operation`), derives live
- * status from Rust `SessionActivityRegistry`, and binds the Eunuch model
- * selector + live `providerEnv` to the meeting session's active model (or global default).
+ * status from Rust `SessionActivityRegistry`, and binds live `providerEnv` to the meeting session's active model (or global default).
  */
 export default function MeetingPage({ meetingSessionId, title, onOpenSession }: MeetingPageProps) {
   const {
-    tabId,
-    sessionId,
     sessionMeta,
-    setSessionMeta,
     messages,
     streamingMessage,
     isLoading,
@@ -117,7 +111,6 @@ export default function MeetingPage({ meetingSessionId, title, onOpenSession }: 
   const employees = useEmployees();
   const { config, projects, providers, apiKeys, providerVerifyStatus } = useConfig();
   const activity = useSessionActivity();
-  const [manualModelId, setManualModelId] = useState<string | null>(null);
   const [sessionsById, setSessionsById] = useState<ReadonlyMap<string, SessionMetadata>>(() => new Map());
 
   useEffect(() => {
@@ -222,58 +215,22 @@ export default function MeetingPage({ meetingSessionId, title, onOpenSession }: 
     const globalModelId =
       config.defaultModelSelection?.model
       ?? globalProvider?.models[0]?.model;
-    const globalModelRecord = globalProvider?.models.find((m) => m.model === globalModelId);
     return {
       provider: globalProvider,
       providerId: globalProvider?.id,
       model: globalModelId,
-      label: globalModelRecord?.modelName || globalModelId || '跟随全局',
     };
   }, [config.defaultModelSelection, config.defaultProviderId, providers, visibleProviders]);
 
-  // Build Eunuch model options: first item is always "全局默认", followed by available configured models.
-  const modelOptions = useMemo<MeetingModelOption[]>(() => {
-    const list: MeetingModelOption[] = [
-      {
-        id: 'global',
-        label: globalDefaultTarget.label,
-        sub: '跟随全局默认模型',
-        isGlobal: true,
-        providerId: globalDefaultTarget.providerId,
-        model: globalDefaultTarget.model,
-      },
-    ];
-
-    for (const provider of visibleProviders) {
-      for (const m of provider.models) {
-        list.push({
-          id: `${provider.id}::${m.model}`,
-          label: m.modelName || m.model,
-          sub: provider.name,
-          isGlobal: false,
-          providerId: provider.id,
-          model: m.model,
-        });
-      }
-    }
-    return list;
-  }, [globalDefaultTarget, visibleProviders]);
-
-  const selectedModelId = useMemo(() => {
-    if (manualModelId && modelOptions.some((opt) => opt.id === manualModelId)) {
-      return manualModelId;
-    }
+  // Keep the session target only while its provider and model are still available.
+  const effectiveEunuchExecution = useMemo(() => {
     const explicitProvider = sessionMeta?.activeTarget?.providerId || sessionMeta?.providerId;
     const explicitModel = sessionMeta?.activeTarget?.modelId || sessionMeta?.model;
-    if (!explicitProvider || !explicitModel) return 'global';
-    const candidateId = `${explicitProvider}::${explicitModel}`;
-    return modelOptions.some((opt) => opt.id === candidateId) ? candidateId : 'global';
-  }, [manualModelId, modelOptions, sessionMeta?.activeTarget, sessionMeta?.model, sessionMeta?.providerId]);
-
-  const effectiveEunuchExecution = useMemo(() => {
-    const chosen = modelOptions.find((opt) => opt.id === selectedModelId) ?? modelOptions[0];
-    const providerId = chosen?.providerId ?? globalDefaultTarget.providerId;
-    const model = chosen?.model ?? globalDefaultTarget.model;
+    const available = visibleProviders.some((provider) =>
+      provider.id === explicitProvider && provider.models.some((entry) => entry.model === explicitModel),
+    );
+    const providerId = available ? explicitProvider : globalDefaultTarget.providerId;
+    const model = available ? explicitModel : globalDefaultTarget.model;
     const provider =
       visibleProviders.find((p) => p.id === providerId)
       ?? providers.find((p) => p.id === providerId)
@@ -284,7 +241,7 @@ export default function MeetingPage({ meetingSessionId, title, onOpenSession }: 
       config.providerModelAliases,
     );
     return { providerId: provider?.id ?? providerId, model, providerEnv };
-  }, [apiKeys, config.providerModelAliases, globalDefaultTarget, modelOptions, providers, selectedModelId, visibleProviders]);
+  }, [apiKeys, config.providerModelAliases, globalDefaultTarget, providers, sessionMeta?.activeTarget, sessionMeta?.model, sessionMeta?.providerId, visibleProviders]);
 
   // Per-team fallback model labels for MeetingRosterPanel when an employee has no explicit defaultTarget
   const teamFallbackMetaById = useMemo(() => {
@@ -303,44 +260,6 @@ export default function MeetingPage({ meetingSessionId, title, onOpenSession }: 
   const handleClearRuntimeError = useCallback(() => {
     setAgentError(null);
   }, [setAgentError]);
-
-  const handleSelectModel = useCallback(
-    async (option: MeetingModelOption) => {
-      setAgentError(null);
-      setManualModelId(option.id);
-      if (!sessionId) return;
-      try {
-        const owner = tabId ? { type: 'tab' as const, id: tabId } : undefined;
-        if (option.isGlobal) {
-          const updated = await updateSession(
-            sessionId,
-            { providerId: null, model: null, activeTarget: null },
-            owner,
-          );
-          if (updated) setSessionMeta(updated);
-          return;
-        }
-        if (!option.providerId || !option.model) return;
-        const activeTarget = executionTargetFromLegacyMetadata({
-          providerId: option.providerId,
-          model: option.model,
-        });
-        const updated = await updateSession(
-          sessionId,
-          {
-            providerId: option.providerId,
-            model: option.model,
-            activeTarget,
-          },
-          owner,
-        );
-        if (updated) setSessionMeta(updated);
-      } catch (err) {
-        console.error('[MeetingPage] Failed to switch Eunuch model:', err);
-      }
-    },
-    [sessionId, setAgentError, setSessionMeta, tabId],
-  );
 
   const handleSendRequest = useCallback(
     (request: MeetingSendRequest) => {
@@ -368,10 +287,7 @@ export default function MeetingPage({ meetingSessionId, title, onOpenSession }: 
       runtimeError={agentError}
       onClearRuntimeError={handleClearRuntimeError}
       draftKey={meetingSessionId}
-      modelOptions={modelOptions}
-      selectedModelId={selectedModelId}
       teamFallbackMetaById={teamFallbackMetaById}
-      onSelectModel={handleSelectModel}
       onSendRequest={handleSendRequest}
       onOpenSession={onOpenSession}
     />

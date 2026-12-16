@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { meetingDrafts } from './meetingDrafts';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -5,7 +6,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { buildMeetingAssistantContextReminder } from '../../../shared/systemReminder';
 import { createMeetingTabLifecycle } from './tabLifecycle';
 import { MeetingView } from './MeetingView';
-import type { MeetingModelOption } from './meetingHelpers';
 
 const openPreview = vi.hoisted(() => vi.fn());
 vi.mock('@/context/ImagePreviewContext', () => ({ useImagePreview: () => ({ openPreview }) }));
@@ -24,12 +24,40 @@ const EMPLOYEES = [
   { id: 'e6', teamAgentId: 'team-2', name: '安全负责人', roleTitle: '项目负责人', activeSessionId: 's6' },
 ];
 
-const MODEL_OPTIONS: MeetingModelOption[] = [
-  { id: 'global', label: 'Gemini 2.5 Pro', sub: '跟随全局默认模型', isGlobal: true },
-  { id: 'anthropic::claude-sonnet-4', label: 'Claude Sonnet 4', sub: 'Anthropic', isGlobal: false, providerId: 'anthropic', model: 'claude-sonnet-4' },
-];
-
 describe('MeetingView', () => {
+  it('does not constrain stage height by viewport and maps scaled canvas clicks to the scene', () => {
+    const styles = readFileSync('src/renderer/index.css', 'utf8');
+    for (const selector of ['.meeting-stage-frame', '.meeting-stage-shell', '.meeting-stage-canvas']) {
+      const rule = styles.split(selector + ' {')[1]?.split('}')[0];
+      expect(rule).toBeTruthy();
+      expect(rule).not.toMatch(/\d+vh/);
+    }
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={vi.fn()} />);
+    const canvas = screen.getByTestId('court-stage-canvas');
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(97, 59, 660, 226));
+    fireEvent.click(canvas, { clientX: 97 + 148 * 2, clientY: 59 + 56 * 2 });
+    expect(screen.getByTestId('meeting-input')).toHaveValue('@研发负责人 ');
+    fireEvent.click(canvas, { clientX: 97 + 62 * 2, clientY: 59 + 80 * 2 });
+    expect(screen.getByTestId('meeting-input')).toHaveValue('@研发负责人 @公公（会议助理） ');
+  });
+
+  it('aligns the stage with the composer and exposes only attach and send', () => {
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={vi.fn()} />);
+    const frame = screen.getByTestId('court-stage-canvas').parentElement!;
+    expect(frame).toHaveClass('w-full', 'max-w-3xl', 'mx-auto');
+    expect(screen.getByTestId('court-meeting-stage')).toHaveClass('px-4');
+    const inner = screen.getByTestId('meeting-composer-inner');
+    const add = within(inner).getByRole('button', { name: '添加图片' });
+    const send = screen.getByTestId('meeting-send-button');
+    expect(within(inner).getAllByRole('button')).toEqual([add, send]);
+    expect(send.parentElement).toHaveClass('justify-between');
+    const click = vi.spyOn(inner.querySelector<HTMLInputElement>('input[type=file]')!, 'click');
+    fireEvent.click(add);
+    expect(click).toHaveBeenCalledOnce();
+    expect(send).toBeDisabled();
+    expect(inner).not.toHaveTextContent('Enter 发送');
+  });
+
   it('previews clipboard images and submits an image alone into the optimistic timeline', async () => {
     const send = vi.fn().mockResolvedValue({ ok: true });
     render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={send} />);
@@ -46,7 +74,7 @@ describe('MeetingView', () => {
     const props = { messages: [], employees: EMPLOYEES, teams: TEAMS, onSendRequest: vi.fn(), draftKey: 'meeting-draft' };
     const first = render(<MeetingView {...props} />);
     const file = new File(['abc'], 'test.png', { type: 'image/png' });
-    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    fireEvent.click(screen.getByTestId('court-plaque-eunuch'));
     fireEvent.paste(screen.getByTestId('meeting-input'), { clipboardData: { files: [file] } });
     await screen.findByAltText('test.png');
     first.unmount();
@@ -86,13 +114,11 @@ describe('MeetingView', () => {
     expect(screen.getByLabelText('Remove draft.png')).toBeVisible();
   });
 
-  it('keeps picker keys separate from IME, newline and model selection', () => {
+  it('keeps picker keys separate from IME, newline', () => {
     const send = vi.fn();
-    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} modelOptions={MODEL_OPTIONS} onSelectModel={vi.fn()} onSendRequest={send} />);
+    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={send} />);
     const input = screen.getByTestId('meeting-input');
-    fireEvent.click(screen.getByTestId('eunuch-model-button'));
     fireEvent.change(input, { target: { value: '@研发' } });
-    expect(screen.queryByTestId('eunuch-model-menu')).toBeNull();
     const search = screen.getByTestId('meeting-picker-search');
     fireEvent.keyDown(search, { key: 'Enter', keyCode: 229 });
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
@@ -105,7 +131,7 @@ describe('MeetingView', () => {
     fireEvent.change(input, { target: { value: '@' } });
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.queryByTestId('meeting-mention-picker')).toBeNull();
-    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    fireEvent.change(screen.getByTestId('meeting-input'), { target: { value: '选人 @' } });
     fireEvent.mouseDown(document.body);
     expect(screen.queryByTestId('meeting-mention-picker')).toBeNull();
     expect(send).not.toHaveBeenCalled();
@@ -123,7 +149,7 @@ describe('MeetingView', () => {
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
     expect(send).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(input.style.height).toBe('24px'));
+    await waitFor(() => expect(input.style.height).toBe('78px'));
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: 'first\nsecond' }));
   });
 
@@ -154,7 +180,7 @@ describe('MeetingView', () => {
     );
     const first = mount(tab.id, tab.sessionId);
     const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
-    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    fireEvent.click(screen.getByTestId('court-plaque-eunuch'));
     const text = input.value + 'pending';
     fireEvent.change(input, { target: { value: text } });
     fireEvent.paste(input, { clipboardData: { files: [new File(['abc'], 'pending.png', { type: 'image/png' })] } });
@@ -304,7 +330,7 @@ describe('MeetingView', () => {
     expect(onOpenSession).toHaveBeenCalledWith('s1');
   });
 
-  it('shows @所有人 and @公公（会议助理） quick actions and confirms when targets >= 5', () => {
+  it('confirms typed @所有人 when targets >= 5', () => {
     const onSendRequest = vi.fn(
       async (_req: { clientRequestId: string; text: string }) => ({ ok: true, dispatches: [], assistantTriggered: false }),
     );
@@ -318,11 +344,8 @@ describe('MeetingView', () => {
       />,
     );
 
-    expect(screen.getByTestId('mention-option-all')).toBeTruthy();
-    expect(screen.getByTestId('mention-option-assistant')).toHaveTextContent('@公公（会议助理）');
-
     // Select @所有人 (5 leaders in EMPLOYEES -> triggers confirmation dialog).
-    fireEvent.click(screen.getByTestId('mention-option-all'));
+    fireEvent.change(screen.getByTestId('meeting-input'), { target: { value: '@所有人 ' } });
     fireEvent.click(screen.getByTestId('meeting-send-button'));
 
     expect(screen.getByText('将向 5 位智能体发送消息')).toBeTruthy();
@@ -346,7 +369,7 @@ describe('MeetingView', () => {
   it('does not move the caret on the next edit after a duplicate shortcut', () => {
     render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={vi.fn()} />);
     const input = screen.getByTestId('meeting-input') as HTMLTextAreaElement;
-    const button = screen.getByTestId('mention-option-assistant');
+    const button = screen.getByTestId('court-plaque-eunuch');
     fireEvent.click(button);
     fireEvent.click(button);
     const next = input.value + '继续';
@@ -359,13 +382,13 @@ describe('MeetingView', () => {
     const input = screen.getByTestId('meeting-input');
     fireEvent.change(input, { target: { value: 'a@example.com' } });
     expect(screen.queryByTestId('meeting-mention-picker')).toBeNull();
-    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    fireEvent.click(screen.getByTestId('court-plaque-eunuch'));
     expect(input).toHaveValue('a@example.com @公公（会议助理） ');
   });
 
   it('excludes orphan employees when no teams remain', () => {
     render(<MeetingView messages={[]} employees={EMPLOYEES} teams={[]} onSendRequest={vi.fn()} />);
-    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    fireEvent.change(screen.getByTestId('meeting-input'), { target: { value: '选人 @' } });
     expect(screen.queryByTestId('mention-option-employee-e1')).toBeNull();
   });
 
@@ -379,7 +402,7 @@ describe('MeetingView', () => {
     expect(input.selectionStart).toBe('且 @研发负责人 '.length);
     fireEvent.click(screen.getByTestId('court-plaque-team-1'));
     expect(input.value).toBe('且 @研发负责人 继续');
-    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    fireEvent.click(screen.getByTestId('court-plaque-eunuch'));
     expect(input.value).toBe('且 @研发负责人 @公公（会议助理） 继续');
     fireEvent.click(screen.getByTestId('meeting-send-button'));
     await waitFor(() => expect(send.mock.calls[0]?.[0].mentions).toHaveLength(2));
@@ -399,7 +422,7 @@ describe('MeetingView', () => {
     expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
 
     // 1. Add @公公（会议助理） -> compact chips row appears + text both appear
-    fireEvent.click(screen.getByTestId('mention-option-assistant'));
+    fireEvent.click(screen.getByTestId('court-plaque-eunuch'));
     expect(input.value).toBe('@公公（会议助理） ');
     const chipsBox = screen.getByTestId('meeting-selected-mentions');
     expect(within(chipsBox).getByText('@公公（会议助理）')).toBeTruthy();
@@ -425,14 +448,6 @@ describe('MeetingView', () => {
     expect(input.value).toBe('');
     expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
 
-    // 5. "清空 @" removes all mentions and tokens
-    fireEvent.click(screen.getByTestId('mention-option-all'));
-    fireEvent.click(screen.getByTestId('mention-option-assistant'));
-    expect(input.value).toContain('@所有人');
-    expect(input.value).toContain('@公公（会议助理）');
-    fireEvent.click(screen.getByTestId('meeting-clear-mentions'));
-    expect(input.value).toBe('');
-    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
   });
 
   it('renders court stage plaques dynamically, supports fold/expand toggle, and wires roster search + click-to-mention', () => {
@@ -489,29 +504,6 @@ describe('MeetingView', () => {
     expect(screen.getByTestId('meeting-roster-panel')).toBeTruthy();
   });
 
-  it('defaults Eunuch model selector to global default and invokes onSelectModel when switching', () => {
-    const onSelectModel = vi.fn();
-    render(
-      <MeetingView
-        messages={[]}
-        employees={EMPLOYEES}
-        teams={TEAMS}
-        modelOptions={MODEL_OPTIONS}
-        selectedModelId="global"
-        onSelectModel={onSelectModel}
-        onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
-      />,
-    );
-
-    const modelBtn = screen.getByTestId('eunuch-model-button');
-    expect(within(modelBtn).getByTestId('eunuch-model-global-badge')).toHaveTextContent('全局默认');
-    expect(modelBtn).toHaveTextContent('Gemini 2.5 Pro');
-
-    fireEvent.click(modelBtn);
-    const menu = screen.getByTestId('eunuch-model-menu');
-    fireEvent.click(within(menu).getByTestId('eunuch-model-option-anthropic::claude-sonnet-4'));
-    expect(onSelectModel).toHaveBeenCalledWith(MODEL_OPTIONS[1]);
-  });
 
   it('supports ArrowLeft/ArrowRight dual-pane keyboard navigation in @ picker', () => {
     render(
@@ -607,9 +599,8 @@ describe('MeetingView', () => {
     expect(input.value).toBe('@核心研发·项目负责人 @产品设计·项目负责人 ');
   });
 
-  it('clears runtimeError on resend or model switch, blocks mentioning empty teams without bogus sessionId, and strips unclosed <thinking> tags', async () => {
+  it('clears runtimeError on resend, blocks mentioning empty teams without bogus sessionId, and strips unclosed <thinking> tags', async () => {
     const onClearRuntimeError = vi.fn();
-    const onSelectModel = vi.fn();
     const onSendRequest = vi.fn(
       async (_req: { clientRequestId: string; text: string }) => ({ ok: true, dispatches: [], assistantTriggered: false }),
     );
@@ -637,9 +628,6 @@ describe('MeetingView', () => {
         ]}
         runtimeError="authentication_failed: 旧错误"
         onClearRuntimeError={onClearRuntimeError}
-        modelOptions={MODEL_OPTIONS}
-        selectedModelId="global"
-        onSelectModel={onSelectModel}
         onSendRequest={onSendRequest}
       />,
     );
@@ -657,16 +645,10 @@ describe('MeetingView', () => {
     expect(input.value).toBe('');
     expect(screen.getByTestId('meeting-error-banner')).toHaveTextContent('该团队暂无可 @ 的成员');
 
-    // P1-1: Switching Eunuch model clears runtimeError
-    fireEvent.click(screen.getByTestId('eunuch-model-button'));
-    fireEvent.click(screen.getByTestId('eunuch-model-option-anthropic::claude-sonnet-4'));
-    expect(onClearRuntimeError).toHaveBeenCalledTimes(1);
-    expect(onSelectModel).toHaveBeenCalledWith(MODEL_OPTIONS[1]);
-
     // P1-1: Resending a message calls onClearRuntimeError and removes banner when parent clears runtimeError
     fireEvent.change(input, { target: { value: '@公公（会议助理） 重试发送' } });
     fireEvent.click(screen.getByTestId('meeting-send-button'));
-    expect(onClearRuntimeError).toHaveBeenCalledTimes(2);
+    expect(onClearRuntimeError).toHaveBeenCalledTimes(1);
     expect(onSendRequest).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -949,7 +931,6 @@ describe('MeetingView', () => {
     expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
     expect(screen.queryByText(/未指定成员/)).toBeNull();
     expect(screen.queryByText(/本次发送给/)).toBeNull();
-    expect(screen.getByTestId('eunuch-model-button')).toBeTruthy();
   });
 
   it('measures MeetingComposer with ResizeObserver and dynamically updates message-list bottom padding with a 144px floor', () => {
@@ -1115,7 +1096,6 @@ describe('MeetingView', () => {
         messages={[]}
         employees={EMPLOYEES}
         teams={TEAMS}
-        modelOptions={MODEL_OPTIONS}
         onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
       />,
     );
@@ -1132,7 +1112,7 @@ describe('MeetingView', () => {
     vi.spyOn(view, 'getBoundingClientRect').mockImplementation(() => ({ top: 48 } as DOMRect));
     vi.spyOn(inner, 'getBoundingClientRect').mockImplementation(() => ({ top: innerTop } as DOMRect));
 
-    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    fireEvent.change(screen.getByTestId('meeting-input'), { target: { value: '选人 @' } });
     expect(screen.getByTestId('meeting-mention-picker')).toBeTruthy();
     expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('220px');
 
@@ -1140,11 +1120,9 @@ describe('MeetingView', () => {
     fireEvent(window, new Event('resize'));
     expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('60px');
 
-    fireEvent.click(screen.getByTestId('meeting-mention-button'));
     headerBottom = 120;
     innerTop = 400;
-    fireEvent.click(screen.getByTestId('eunuch-model-button'));
-    expect(screen.getByTestId('eunuch-model-menu')).toBeTruthy();
+    fireEvent(window, new Event('resize'));
     expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('260px');
 
     headerBottom = 300;
@@ -1162,7 +1140,6 @@ describe('MeetingView', () => {
         messages={[]}
         employees={EMPLOYEES}
         teams={TEAMS}
-        modelOptions={MODEL_OPTIONS}
         onSendRequest={vi.fn(async () => ({ ok: true, dispatches: [], assistantTriggered: false }))}
       />,
     );
@@ -1173,7 +1150,7 @@ describe('MeetingView', () => {
     vi.spyOn(view, 'getBoundingClientRect').mockImplementation(() => ({ top: 120 } as DOMRect));
     vi.spyOn(inner, 'getBoundingClientRect').mockImplementation(() => ({ top: 340 } as DOMRect));
 
-    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    fireEvent.change(screen.getByTestId('meeting-input'), { target: { value: '选人 @' } });
     expect(screen.getByTestId('meeting-mention-picker')).toBeTruthy();
     expect(overlay.style.getPropertyValue('--meeting-picker-max-height')).toBe('200px');
   });
@@ -1255,7 +1232,6 @@ describe('MeetingView', () => {
         messages={[]}
         employees={EMPLOYEES}
         teams={TEAMS}
-        modelOptions={MODEL_OPTIONS}
         onSendRequest={onSendRequest}
       />,
     );
@@ -1275,16 +1251,13 @@ describe('MeetingView', () => {
     expect(document.activeElement).toBe(input);
     fireEvent.change(input, { target: { value: '@研发负责人 请汇报' } });
 
-    // Both popovers stay inside the elevated composer stacking context above the drawer.
-    fireEvent.click(screen.getByTestId('meeting-mention-button'));
+    // Mention popovers stay inside the elevated composer stacking context above the drawer.
+    fireEvent.change(screen.getByTestId('meeting-input'), { target: { value: '选人 @' } });
     const picker = screen.getByTestId('meeting-mention-picker');
     expect(picker.closest('[data-testid="meeting-composer-overlay"]')).not.toBeNull();
     expect(picker).toHaveClass('meeting-at-picker');
 
-    fireEvent.click(screen.getByTestId('eunuch-model-button'));
-    const modelMenu = screen.getByTestId('eunuch-model-menu');
-    expect(modelMenu.closest('[data-testid="meeting-composer-overlay"]')).not.toBeNull();
-    expect(modelMenu).toHaveClass('meeting-model-menu');
+    fireEvent.change(input, { target: { value: '@研发负责人 请汇报' } });
     expect(screen.queryByTestId('meeting-mention-picker')).toBeNull();
 
     // Sending while the drawer is open still reaches the meeting send pipeline.
