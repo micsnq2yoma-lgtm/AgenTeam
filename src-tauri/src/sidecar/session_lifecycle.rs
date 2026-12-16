@@ -2327,6 +2327,34 @@ fn retire_session_writer(sidecars: &ManagedSidecarManager, session_id: &str) -> 
     }
 }
 
+/// Strict retirement of a session writer for destructive cleanup transactions.
+/// Propagates lock, kill and exit-confirmation failures so callers can abort
+/// before rewriting session index rows or deleting transcripts. The activity
+/// marker is cleared only after retirement is confirmed.
+pub(crate) fn retire_session_writer_strict(
+    sidecars: &ManagedSidecarManager,
+    session_id: &str,
+) -> Result<(), String> {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    retire_session_writer(sidecars, trimmed).map_err(|err| {
+        format!(
+            "[managed-team-cleanup] Failed to retire session writer {}: {}",
+            trimmed, err
+        )
+    })?;
+    let mut manager = sidecars.lock().map_err(|error| {
+        format!(
+            "[managed-team-cleanup] Failed to clear activity marker for {}: {}",
+            trimmed, error
+        )
+    })?;
+    manager.session_activity.remove(trimmed);
+    Ok(())
+}
+
 /// Best-effort retirement of a session writer and its activity marker when an
 /// employee is deleted via roster management or CLI.
 pub(crate) fn retire_session_writer_best_effort(

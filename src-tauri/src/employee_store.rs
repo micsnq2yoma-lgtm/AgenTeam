@@ -746,6 +746,82 @@ pub(crate) struct PurgedTeamEmployees {
     pub(crate) bound_session_ids: Vec<String>,
 }
 
+fn should_purge_dead_team_employee(
+    emp: &EmployeeRecord,
+    dead_team_ids: &HashSet<String>,
+    live_team_ids: &HashSet<String>,
+    target_session_ids: &HashSet<String>,
+) -> bool {
+    let team = emp.team_agent_id.trim();
+    let team_dead = !team.is_empty() && dead_team_ids.contains(team);
+    // Legacy incomplete records without a teamAgentId are never treated as
+    // dead here; only an explicit dead team or an explicit orphan binding
+    // at the managed target may remove an employee.
+    let is_target_bound = target_session_ids.contains(emp.id.trim())
+        || target_session_ids.contains(emp.active_session_id.trim())
+        || emp
+            .archived_session_ids
+            .iter()
+            .any(|sid| target_session_ids.contains(sid.trim()));
+    let orphan_at_target =
+        !team.is_empty() && !live_team_ids.contains(team) && is_target_bound;
+    team_dead || orphan_at_target
+}
+
+fn collect_dead_team_employee_purge_plan<'a, I>(
+    employees: I,
+    dead_team_ids: &HashSet<String>,
+    live_team_ids: &HashSet<String>,
+    target_session_ids: &HashSet<String>,
+) -> PurgedTeamEmployees
+where
+    I: IntoIterator<Item = &'a EmployeeRecord>,
+{
+    let mut removed_count = 0usize;
+    let mut removed_team_ids: Vec<String> = Vec::new();
+    let mut bound_session_ids: Vec<String> = Vec::new();
+    for emp in employees {
+        if !should_purge_dead_team_employee(emp, dead_team_ids, live_team_ids, target_session_ids) {
+            continue;
+        }
+        removed_count += 1;
+        push_unique_id(&mut removed_team_ids, &emp.team_agent_id);
+        if !emp.active_session_id.trim().is_empty() {
+            push_unique_id(&mut bound_session_ids, &emp.active_session_id);
+        } else if !emp.id.trim().is_empty() {
+            push_unique_id(&mut bound_session_ids, &emp.id);
+        }
+        for sid in &emp.archived_session_ids {
+            push_unique_id(&mut bound_session_ids, sid);
+        }
+    }
+    PurgedTeamEmployees {
+        removed_count,
+        removed_team_ids,
+        bound_session_ids,
+    }
+}
+
+/// Read-only planning view of the employee purge for task/identity planning
+/// before any destructive cleanup commits.
+pub(crate) fn plan_dead_team_employee_purge_in_dir(
+    data_dir: &Path,
+    dead_team_ids: &HashSet<String>,
+    live_team_ids: &HashSet<String>,
+    target_session_ids: &HashSet<String>,
+) -> Result<PurgedTeamEmployees, String> {
+    let _guard = store_lock()
+        .read()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let store = read_store_file_unlocked(data_dir);
+    Ok(collect_dead_team_employee_purge_plan(
+        store.employees.iter(),
+        dead_team_ids,
+        live_team_ids,
+        target_session_ids,
+    ))
+}
+
 pub(crate) fn purge_dead_team_employees_in_dir(
     data_dir: &Path,
     dead_team_ids: &HashSet<String>,
@@ -757,53 +833,26 @@ pub(crate) fn purge_dead_team_employees_in_dir(
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let mut store = read_store_file_unlocked(data_dir);
 
-    let is_target_bound = |emp: &EmployeeRecord| -> bool {
-        target_session_ids.contains(emp.id.trim())
-            || target_session_ids.contains(emp.active_session_id.trim())
-            || emp
-                .archived_session_ids
-                .iter()
-                .any(|sid| target_session_ids.contains(sid.trim()))
-    };
-
-    let mut removed_count = 0usize;
-    let mut removed_team_ids: Vec<String> = Vec::new();
-    let mut bound_session_ids: Vec<String> = Vec::new();
+    let plan = collect_dead_team_employee_purge_plan(
+        store.employees.iter(),
+        dead_team_ids,
+        live_team_ids,
+        target_session_ids,
+    );
     let mut kept = Vec::with_capacity(store.employees.len());
     for emp in store.employees.drain(..) {
-        let team = emp.team_agent_id.trim().to_string();
-        let team_dead = !team.is_empty() && dead_team_ids.contains(&team);
-        // Legacy incomplete records without a teamAgentId are never treated as
-        // dead here; only an explicit dead team or an explicit orphan binding
-        // at the managed target may remove an employee.
-        let orphan_at_target =
-            !team.is_empty() && !live_team_ids.contains(&team) && is_target_bound(&emp);
-        if team_dead || orphan_at_target {
-            removed_count += 1;
-            push_unique_id(&mut removed_team_ids, &team);
+        if should_purge_dead_team_employee(&emp, dead_team_ids, live_team_ids, target_session_ids) {
             push_unique_id(&mut store.deleted_employee_ids, &emp.id);
-            if !emp.active_session_id.trim().is_empty() {
-                push_unique_id(&mut bound_session_ids, emp.active_session_id.trim());
-            } else if !emp.id.trim().is_empty() {
-                push_unique_id(&mut bound_session_ids, emp.id.trim());
-            }
-            for sid in &emp.archived_session_ids {
-                push_unique_id(&mut bound_session_ids, sid.trim());
-            }
         } else {
             kept.push(emp);
         }
     }
     store.employees = kept;
 
-    if removed_count > 0 {
+    if plan.removed_count > 0 {
         write_store_file_unlocked(data_dir, &store)?;
     }
-    Ok(PurgedTeamEmployees {
-        removed_count,
-        removed_team_ids,
-        bound_session_ids,
-    })
+    Ok(plan)
 }
 
 /// Append session tombstones without removing unrelated employee records.

@@ -1651,6 +1651,8 @@ pub struct TaskStore {
     egress_replay_claims_path: PathBuf,
     #[cfg(test)]
     fail_next_acceptance_comment_persist: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    fail_next_delete_persist: std::sync::atomic::AtomicBool,
 }
 
 impl TaskStore {
@@ -1717,9 +1719,17 @@ impl TaskStore {
             egress_replay_claims_path,
             #[cfg(test)]
             fail_next_acceptance_comment_persist: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            fail_next_delete_persist: std::sync::atomic::AtomicBool::new(false),
         };
         store.cleanup_orphaned_trigger_state();
         store
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_delete_persist_for_test(&self) {
+        self.fail_next_delete_persist
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn load_egress_replay_claims(
@@ -4778,7 +4788,24 @@ impl TaskStore {
         updated.updated_at = now;
         let mut next = inner.clone();
         next.insert(updated.id.clone(), updated.clone());
-        if let Err(error) = Self::persist_locked(&self.jsonl_path, &next) {
+        let persist_result = {
+            #[cfg(test)]
+            {
+                if self
+                    .fail_next_delete_persist
+                    .swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    Err(format!("[task] injected delete persist failure for {id}"))
+                } else {
+                    Self::persist_locked(&self.jsonl_path, &next)
+                }
+            }
+            #[cfg(not(test))]
+            {
+                Self::persist_locked(&self.jsonl_path, &next)
+            }
+        };
+        if let Err(error) = persist_result {
             drop(inner);
             if before.status == TaskStatus::Running {
                 let _ = crate::task_scheduler::get_task_scheduler()
