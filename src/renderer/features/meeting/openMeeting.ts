@@ -1,6 +1,7 @@
 import type { OpenTabResult } from '@/tab-workspace/useTabWorkspaceController';
 
 import type { MeetingEnsureResponse } from '../../../shared/types/meeting';
+import { meetingDrafts } from './meetingDrafts';
 import type { MeetingTab } from './tabContract';
 import type { MeetingOpenIntent } from './tabModule';
 
@@ -56,6 +57,7 @@ export async function openAgentMeeting(
     const ensured = await deps.ensureMeeting();
     // Returning to chat can supersede the asynchronous first open.
     deps.signal?.throwIfAborted();
+    if (ensured.created) meetingDrafts.retirePreviousResident(ensured.sessionId);
     const opened = deps.openTab({
       sessionId: ensured.sessionId,
       agentDir: ensured.workspacePath,

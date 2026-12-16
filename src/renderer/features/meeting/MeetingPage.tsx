@@ -33,6 +33,7 @@ import { MeetingView } from './MeetingView';
 import type { MeetingModelOption } from './meetingHelpers';
 
 export interface MeetingPageProps {
+  meetingSessionId: string;
   title?: string;
   onOpenSession?: (sessionId: string) => void;
 }
@@ -100,7 +101,7 @@ export function buildMeetingProviderEnv(
  * status from Rust `SessionActivityRegistry`, and binds the Eunuch model
  * selector + live `providerEnv` to the meeting session's active model (or global default).
  */
-export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) {
+export default function MeetingPage({ meetingSessionId, title, onOpenSession }: MeetingPageProps) {
   const {
     tabId,
     sessionId,
@@ -366,7 +367,7 @@ export default function MeetingPage({ title, onOpenSession }: MeetingPageProps) 
       eunuchThinking={eunuchThinking}
       runtimeError={agentError}
       onClearRuntimeError={handleClearRuntimeError}
-      draftKey={sessionId ?? tabId}
+      draftKey={meetingSessionId}
       modelOptions={modelOptions}
       selectedModelId={selectedModelId}
       teamFallbackMetaById={teamFallbackMetaById}

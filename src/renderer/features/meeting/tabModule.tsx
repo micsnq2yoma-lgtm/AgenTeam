@@ -51,7 +51,7 @@ const Renderer = memo(function MeetingTabRenderer({
         PAGE_FALLBACK
       ) : (
         <Suspense fallback={PAGE_FALLBACK}>
-          <MeetingPage title={tab.title} onOpenSession={binding.onOpenSession} />
+          <MeetingPage key={tab.sessionId} meetingSessionId={tab.sessionId} title={tab.title} onOpenSession={binding.onOpenSession} />
         </Suspense>
       )}
     </TabProvider>

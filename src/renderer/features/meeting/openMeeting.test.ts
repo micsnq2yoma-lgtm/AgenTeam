@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { meetingDrafts } from './meetingDrafts';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { MeetingEnsureResponse } from '../../../shared/types/meeting';
@@ -49,6 +50,16 @@ function createDeps() {
 }
 
 describe('openAgentMeeting', () => {
+  it('retires drafts from the previous resident only when ensure creates a fresh meeting', async () => {
+    const { deps } = createDeps();
+    meetingDrafts.set('retired', { text: 'old', images: [], mentions: [] });
+    await openAgentMeeting(deps);
+    expect(meetingDrafts.get('retired')?.text).toBe('old');
+    deps.ensureMeeting.mockResolvedValueOnce({ ...ensured, sessionId: 'fresh', created: true });
+    await openAgentMeeting(deps);
+    expect(meetingDrafts.get('retired')).toBeUndefined();
+  });
+
   it('opens the meeting Tab and attaches its Session Sidecar before returning', async () => {
     const { deps, calls } = createDeps();
 

@@ -99,6 +99,7 @@ import {
   sameRecordingTabProjection,
 } from '@/features/record/tabProjection';
 import { createChatTabLifecycle, detachChatTabResources } from '@/features/chat/tabLifecycle';
+import { meetingDrafts } from '@/features/meeting/meetingDrafts';
 import { createMeetingTabLifecycle } from '@/features/meeting/tabLifecycle';
 import type { MeetingTab } from '@/features/meeting/tabContract';
 import {
@@ -4982,6 +4983,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             taskCenterActions.deleteSession(targetSessionId, releasableTabIds),
         });
         if (result.deleted) {
+          meetingDrafts.delete(sessionId);
           deleteComposerDraft(createSessionDraftKey(sessionId));
         }
         return result;
