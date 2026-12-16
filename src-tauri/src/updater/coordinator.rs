@@ -11,6 +11,9 @@
 //! - Logs and diagnostic output never contain presigned URL query strings,
 //!   `Authorization`/`Bearer`, PoP signatures, admin tokens or R2 secrets.
 
+#[cfg(windows)]
+pub(super) mod selfcheck;
+
 use super::cache::{
     self, CacheChannel, CacheMeta, ChannelPreference, StagedDownload, UpdatePreferences,
 };

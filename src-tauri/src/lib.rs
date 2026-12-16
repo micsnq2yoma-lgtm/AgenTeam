@@ -101,6 +101,8 @@ pub mod terminal;
 pub mod thought;
 mod tray;
 mod updater;
+#[cfg(windows)]
+pub use updater::run_updater_selfcheck;
 #[path = "updater/commands.rs"]
 mod updater_commands;
 pub mod utils;

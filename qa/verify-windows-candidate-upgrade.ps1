@@ -149,6 +149,7 @@ if ($BaselineMode -eq 'ActiveBeta' -and $ActiveBetaInstallerPath -ne 'N/A') {
     }
     $betaSignature = Get-Content -Raw -LiteralPath $betaSigPath
     Assert-Signature $betaItem.FullName $betaSignature 'active-beta-baseline'
+    $baselineSigPath = Join-Path $signatureDir 'active-beta-baseline.sig'
     if ([version]$betaVersion -ge [version]$version) {
         throw "ActiveBeta baseline $betaVersion must be strictly lower than candidate $version"
     }
@@ -183,6 +184,7 @@ if ($BaselineMode -eq 'ActiveBeta' -and $ActiveBetaInstallerPath -ne 'N/A') {
     $oldPackage = Join-Path $env:RUNNER_TEMP $baselineName
     Invoke-WebRequest -Uri $winPlatform.url -OutFile $oldPackage
     Assert-Signature $oldPackage $baselineSignature 'stable-baseline'
+    $baselineSigPath = Join-Path $signatureDir 'stable-baseline.sig'
     $baseline = $stableBaseline
     $baselinePackage = $oldPackage
 }
@@ -268,6 +270,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Installed SDK failed to start' }
 if ($LASTEXITCODE -ne 0) { throw 'Installed AgenTeam CLI failed to start' }
 
 $exe = Get-Item -LiteralPath (Join-Path $target 'AgenTeam.exe')
+. (Join-Path $PSScriptRoot 'release-updater-check.ps1')
+Invoke-ReleaseUpdaterCheck $exe.FullName $baselinePackage $baselineSigPath $baseline
+Assert-UserDataIntact 'post-updater-check' $fixture $fixtureHash $configFile $configMarker
+
 $lock = Join-Path $profileDir 'app.lock'
 $app = Start-Process -FilePath $exe.FullName -PassThru -WindowStyle Hidden
 try {

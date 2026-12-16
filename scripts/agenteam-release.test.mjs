@@ -382,3 +382,24 @@ test('release manifests inject validated release notes for Windows and macOS and
     /notes exceed/,
   );
 });
+
+test('installed candidate must pass the production Release updater gate before R2', async () => {
+  const load = path => readFile(resolve(import.meta.dirname, '..', path), 'utf8');
+  const qa = await load('qa/verify-windows-candidate-upgrade.ps1');
+  const workflow = await load('.github/workflows/release.yml');
+  const main = await load('src-tauri/src/main.rs');
+  assert.match(qa, /'in-app-update'[\s\S]*Invoke-ReleaseUpdaterCheck \$exe\.FullName \$baselinePackage \$baselineSigPath \$baseline[\s\S]*'post-launch'/);
+  assert.match(workflow, /upgrade:\s+needs: windows[\s\S]*verify-windows-candidate-upgrade\.ps1\s+publish_r2:[\s\S]*?needs: \[windows, upgrade\]/);
+  assert.match(workflow, /github\.event_name == 'workflow_dispatch' && !inputs\.publish_r2 && !inputs\.publish_macos_r2 && inputs\.qa_baseline/);
+  assert.match(main, /--release-updater-selfcheck[\s\S]+app_lib::run_updater_selfcheck[\s\S]+app_lib::is_cli_mode/);
+  const probe = await load('src-tauri/src/updater/coordinator/selfcheck.rs');
+  assert.match(probe, /build_plugin_update_from_manifest\([\s\S]*?\.await\?/);
+  assert.match(probe, /Error::InsecureTransportProtocol/);
+  assert.match(probe, /verify_with_key\(&bytes, &update\.signature/);
+  assert.doesNotMatch(probe, /\.(install|download|download_and_install|run)\(/);
+});
+
+test('Windows updater gate rejects nonzero, missing evidence and hung probes', { skip: process.platform !== 'win32' }, () => {
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    resolve(import.meta.dirname, '../qa/test-release-updater-check.ps1')], { stdio: 'inherit' });
+});
