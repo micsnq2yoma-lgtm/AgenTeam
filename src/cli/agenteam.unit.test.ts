@@ -2487,6 +2487,11 @@ describe('ISS-003 PR-4: unified agenteam plugin CLI, im-driver split & legacy co
     }
   });
 
+  it.each(['show', 'check', 'install'])('routes Freefall capability %s by id only', action => {
+    expect(validateCliCommand(['capability', action, 'freefall'])).toBeUndefined();
+    expect(buildRequestBody('capability', action, ['freefall'], { json: true })).toEqual({ id: 'freefall' });
+  });
+
   it('builds structured request payloads for plugin list/show/enable/disable/add/remove/doctor', () => {
     const parsedList = parseArgs(['plugin', 'list', '--agent', 'agent-1', '--scope', 'project', '--include-unsupported', '--json']);
     expect(parsedList.positional).toEqual(['plugin', 'list']);
