@@ -313,6 +313,35 @@ describe('GlobalSidebar rail flyout', () => {
     vi.unstubAllGlobals();
   });
 
+  it('opens only the live desk despite stale employee metadata and deleted session markers', async () => {
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    const agentDir = '/work/design';
+    const now = new Date().toISOString();
+    mocks.projects.push({ id: 'team', name: 'Design', displayName: 'Design', path: agentDir, agentId: 'agent' });
+    const onOpenSession = vi.fn();
+    for (const id of ['deleted', 'archive', 'shared', 'unbound']) {
+      mocks.taskData.sessions.push({
+        id, agentDir, title: id === 'unbound' ? 'Free' : 'Claude', createdAt: now,
+        lastActiveAt: now, pinnedAt: now,
+        ...(id === 'unbound' ? {} : { employeeId: 'old', agentId: 'agent' }),
+      });
+    }
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_list_employees') return [{
+        id: 'b', name: 'Claude', teamAgentId: 'team', activeSessionId: 'shared',
+        archivedSessionIds: ['archive'], createdAt: now, updatedAt: now,
+      }];
+      if (cmd === 'cmd_list_deleted_employee_sessions') return ['deleted', 'shared', 'archive'];
+    });
+    renderSidebar({ onOpenSession });
+    expandAllTeamCards();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText('Free')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Claude'));
+    expect(onOpenSession.mock.calls[0][0].id).toBe('shared');
+  });
+
   it('removes deleted desks from eight retained desks across refresh and restart', async () => {
     mocks.forcedRail = false;
     mocks.isTauri = true;

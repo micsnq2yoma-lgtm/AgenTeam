@@ -39,6 +39,8 @@ export interface TeamOwnershipSession {
 
 export interface TeamOwnershipContext {
   liveTeamIds: ReadonlySet<string>;
+  /** Null means competing active claims. Archives never establish an active claim. */
+  activeProjects: ReadonlyMap<string, TeamOwnershipProject | null>;
   employeeById: ReadonlyMap<string, TeamOwnershipEmployee>;
   /** Sessions owned by a live employee, mapped to that employee's live team. */
   liveSessionOwners: ReadonlyMap<string, string>;
@@ -100,8 +102,13 @@ export function createTeamOwnershipContext(
   employees: readonly TeamOwnershipEmployee[],
 ): TeamOwnershipContext {
   const liveTeamIds = new Set<string>();
+  const projectById = new Map<string, TeamOwnershipProject>();
+  const activeProjects = new Map<string, TeamOwnershipProject | null>();
   for (const project of projects) {
-    for (const id of projectIdentityIds(project)) liveTeamIds.add(id);
+    for (const id of projectIdentityIds(project)) {
+      liveTeamIds.add(id);
+      projectById.set(id, project);
+    }
   }
 
   const employeeById = new Map<string, TeamOwnershipEmployee>();
@@ -117,6 +124,8 @@ export function createTeamOwnershipContext(
       continue;
     }
     if (liveTeamIds.has(teamId)) {
+      const active = trimmed(employee.activeSessionId);
+      if (active) activeProjects.set(active, activeProjects.has(active) ? null : projectById.get(teamId)!);
       for (const sessionId of sessionIds) {
         if (sessionId === trimmed(employee.activeSessionId) || !liveSessionOwners.has(sessionId)) {
           liveSessionOwners.set(sessionId, teamId);
@@ -134,7 +143,7 @@ export function createTeamOwnershipContext(
     deadEmployeeSessionIds.delete(sessionId);
   }
 
-  return { liveTeamIds, employeeById, liveSessionOwners, deadEmployeeSessionIds };
+  return { liveTeamIds, activeProjects, employeeById, liveSessionOwners, deadEmployeeSessionIds };
 }
 
 /** True when the session carries or inherits an owner from a deleted team. */
@@ -146,9 +155,17 @@ export function isOrphanedTeamSession(
   if (explicitTeam && !context.liveTeamIds.has(explicitTeam)) return true;
 
   const employeeId = trimmed(session.employeeId);
+  const active = context.activeProjects.get(session.id);
+  if (active === null) return true;
+  if (active) {
+    const ids = projectIdentityIds(active);
+    if (!workspacePathsEqual(session.agentDir, active.path) || (explicitTeam && !ids.includes(explicitTeam))) return true;
+    const linked = context.employeeById.get(employeeId);
+    if (linked && employeeTeamId(linked) && !ids.includes(employeeTeamId(linked))) return true;
+  }
   if (employeeId) {
     const employee = context.employeeById.get(employeeId);
-    if (!employee) return true;
+    if (!employee) return !active;
     const employeeTeam = employeeTeamId(employee);
     // Explicit dead team is rejected; legacy empty teamAgentId is retained.
     if (employeeTeam && !context.liveTeamIds.has(employeeTeam)) return true;
@@ -164,7 +181,14 @@ export function isSessionOwnedByTeam(
   session: TeamOwnershipSession,
   project: TeamOwnershipProject,
   context: TeamOwnershipContext,
+  deletedSessionIds?: ReadonlySet<string>,
 ): boolean {
+  // The roster reader independently verifies reassignment on disk. A stale
+  // copy of the original desk or an archived reference must not override deletion.
+  if (deletedSessionIds?.has(session.id) && (!trimmed(session.employeeId) || !trimmed(session.agentId)
+    || context.employeeById.has(trimmed(session.employeeId)) || !context.activeProjects.get(session.id))) {
+    return false;
+  }
   const projectIds = projectIdentityIds(project);
   if (projectIds.length === 0 || !projectIds.some((id) => context.liveTeamIds.has(id))) {
     return false;
@@ -176,8 +200,7 @@ export function isSessionOwnedByTeam(
   const employeeId = trimmed(session.employeeId);
   if (employeeId) {
     const employee = context.employeeById.get(employeeId);
-    if (!employee) return false;
-    const employeeTeam = employeeTeamId(employee);
+    const employeeTeam = employee ? employeeTeamId(employee) : undefined;
     if (employeeTeam && !projectIds.includes(employeeTeam)) return false;
   }
 

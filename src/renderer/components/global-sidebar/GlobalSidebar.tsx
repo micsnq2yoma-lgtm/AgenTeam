@@ -2439,10 +2439,9 @@ function WorkspaceTree({
       if (pathKey && !projectByPath.has(pathKey)) projectByPath.set(pathKey, project);
     }
     return taskCenterData.sessions.filter((session) => {
-      if (deletedSessions.has(session.id)) return false;
       const project = projectByPath.get(normalizeWorkspacePathIdentity(session.agentDir));
       if (!project) return false;
-      return isSessionOwnedByTeam(session, project, ownershipContext);
+      return isSessionOwnedByTeam(session, project, ownershipContext, deletedSessions);
     });
   }, [deletedSessions, ownershipContext, projects, taskCenterData.sessions]);
 
