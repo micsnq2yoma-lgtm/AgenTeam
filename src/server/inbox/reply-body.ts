@@ -9,7 +9,9 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { isInboxResultMode, type InboxResultMode } from '../../shared/inboxResultMode';
-import { chmod, link, lstat, mkdir, open, readFile, unlink } from 'node:fs/promises';
+import { constants, type Stats } from 'node:fs';
+import { link, lstat, mkdir, open, unlink } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { resolveAgenteamDataPath } from '../utils/data-root';
 import { join, resolve } from 'node:path';
 
@@ -126,16 +128,46 @@ async function publishBody(path: string, dir: string, bytes: Buffer): Promise<vo
   await mkdir(dir, { recursive: true, mode: 0o700 });
   if (!(await lstat(dir)).isDirectory()) throw new Error('Unsafe result directory');
 
+  function checkProtection(entry: Stats): void {
+    // Windows exposes the read-only attribute, not POSIX ownership/mode.
+    const protectedMode = process.platform === 'win32'
+      ? (entry.mode & 0o222) === 0
+      : (entry.mode & 0o7777) === 0o400 && entry.uid === process.getuid?.();
+    if (!entry.isFile() || entry.nlink !== 1 || entry.size !== bytes.length || !protectedMode) {
+      throw new Error('Stored result failed verification');
+    }
+  }
+
   async function verified(): Promise<boolean> {
-    const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    let entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return undefined;
       throw error;
     });
     if (!entry) return false;
-    if (!entry.isFile() || entry.size !== bytes.length || !(await readFile(path)).equals(bytes)) {
-      throw new Error('Stored result failed verification');
+    // A competing publisher briefly owns both the private name and final name.
+    // Never read through an additional link, even if the bytes would match.
+    for (const ms of [2, 8, 32]) {
+      if (!entry.isFile() || entry.nlink !== 2) break;
+      await delay(ms);
+      entry = await lstat(path);
     }
-    return true;
+    checkProtection(entry);
+    const before = entry;
+    function checkIdentity(current: Stats): void {
+      checkProtection(current);
+      if (current.dev !== before.dev || current.ino !== before.ino) {
+        throw new Error('Stored result failed verification');
+      }
+    }
+    const reader = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      checkIdentity(await reader.stat());
+      if (!(await reader.readFile()).equals(bytes)) throw new Error('Stored result failed verification');
+      checkIdentity(await lstat(path));
+      return true;
+    } finally {
+      await reader.close();
+    }
   }
 
   if (await verified()) return;
@@ -144,6 +176,9 @@ async function publishBody(path: string, dir: string, bytes: Buffer): Promise<vo
   try {
     try {
       await file.writeFile(bytes);
+      // Only change permissions on our exclusive handle, never a discovered path.
+      await file.chmod(0o400);
+      checkProtection(await file.stat());
       await file.sync();
     } finally {
       await file.close();
@@ -152,12 +187,12 @@ async function publishBody(path: string, dir: string, bytes: Buffer): Promise<vo
     try {
       await link(temporary, path);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await verified())) throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
   } finally {
     await unlink(temporary);
   }
-  await chmod(path, 0o400);
+  if (!(await verified())) throw new Error('Stored result disappeared before verification');
 }
 
 export async function materializeReplyBody(
