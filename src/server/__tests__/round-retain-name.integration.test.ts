@@ -233,6 +233,29 @@ it.each(['closed', 'throw-after-admit'])('failed V2 publication has a complete d
   }
 });
 
+it('an admitted publisher throwing with an open writer must not expose a dangling disk binding', async () => {
+  let id = '';
+  await expect(handleEmployeeReset({ employeeId: owner.id }, {
+    ...deps, saveMetadata: async meta => {
+      id = meta.id;
+      await store.saveSessionMetadata(meta);
+      expect(store.getActiveSessionTranscript(id)).toBeDefined();
+      throw new Error('open writer after admission');
+    },
+  })).rejects.toThrow('open writer after admission');
+  const disk = JSON.parse(raw('sessions.json')) as Array<{ id: string; employeeId?: string }>;
+  const rows = roster.readEmployeesStoreStrict({ homeDir }).employees;
+  // Only drain after freezing the failure-time observations, before the next fixture.
+  await store.getActiveSessionTranscript(id)!.writer.flushForMutation();
+  const published = disk.filter(item => item.id === id);
+  if (!published.length) expect(rows).toEqual([owner]);
+  else {
+    expect(published).toEqual([expect.objectContaining({ employeeId: owner.id })]);
+    expect(rows).toEqual([{ ...owner, activeSessionId: id, archivedSessionIds: ['previous', sid],
+      updatedAt: expect.any(String) }]);
+  }
+});
+
 it('a failed publisher cannot undo a later successful rebind', async () => {
   await expect(handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async () => {

@@ -26,17 +26,17 @@ fn roster(root: &Path, conflict: bool, reverse: bool) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Case { Conflict, Unique, Missing, Group, DefaultOnly, DuringQuery, DuringRouter, DuringNumber, DuringMiss }
+enum Case { Conflict, Unique, Missing, Group, DefaultOnly, DefaultProbe, DuringQuery, DuringRouter, DuringNumber, DuringMiss }
 
 async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: &str, cached: bool) {
-    let conflict = matches!(case, Case::Conflict | Case::DefaultOnly | Case::Group);
+    let conflict = matches!(case, Case::Conflict | Case::DefaultOnly | Case::DefaultProbe | Case::Group);
     roster(root, conflict, reverse);
     let bound = match case {
         Case::Missing => Some("absent"),
-        Case::DefaultOnly => None,
+        Case::DefaultOnly | Case::DefaultProbe => None,
         _ => Some("a"),
     };
-    let fallback = if case == Case::DefaultOnly { Some("shared") } else { default.then_some("legacy") };
+    let fallback = if matches!(case, Case::DefaultOnly | Case::DefaultProbe) { Some("shared") } else { default.then_some("legacy") };
     let config = json!({"agentChannelIndependenceMigrationV1":true,"agents":[{
         "id":"team","name":"team","enabled":true,
         "channels":[{"id":"ch","enabled":true,"type":"telegram","boundEmployeeId":bound,"defaultSessionId":fallback}]
@@ -54,7 +54,7 @@ async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: 
     let initial = config_store::checked_channel_default("team", "ch");
     if conflict && bound == Some("a") {
         assert_eq!(initial.unwrap_err(), "SESSION_OWNERSHIP_AMBIGUOUS");
-    } else if case != Case::DefaultOnly {
+    } else if !matches!(case, Case::DefaultOnly | Case::DefaultProbe) {
         assert_eq!(initial.unwrap().as_deref(), if case != Case::Missing { Some("shared") } else { fallback });
     }
     let calls = Arc::new(SyncMutex::new(Vec::new()));
@@ -131,6 +131,7 @@ async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: 
     let has_menu = interaction_menus_for_loop.lock().await.model_menus.contains_key(&session_key);
     let replies = adapter_for_reply.lock().unwrap();
     let http = calls.lock().unwrap();
+    eprintln!("matrix {case:?} reverse={reverse} default={default} text={input} cached={cached} reads={reads} retained={has_menu} calls={http:?} replies={replies:?}");
     if !matches!(case, Case::DuringQuery | Case::DuringRouter | Case::DuringNumber | Case::DuringMiss) {
         assert_eq!(std::fs::read(root.join("employees.json")).unwrap(), before);
     }
@@ -177,18 +178,26 @@ fn isolated(name: &str, case: Case) {
     let root = home.join(".agenteam");
     assert_eq!(crate::app_dirs::agenteam_data_dir().as_ref(), Some(&root));
     std::fs::create_dir(&root).unwrap();
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-        for reverse in [false, true] {
-            for default in [false, true] {
-                for (text, cached) in [("/model", false), ("/model 1", false), ("/model 1", true)] {
-                    if matches!(case, Case::DuringQuery | Case::DuringRouter) && text != "/model" { continue; }
-                    if case == Case::DuringNumber && !cached { continue; }
-                    if case == Case::DuringMiss && (cached || text == "/model") { continue; }
-                    exercise(&root, case, reverse, default, text, cached).await;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let mut failures = Vec::new();
+    for reverse in [false, true] {
+        for default in [false, true] {
+            for (text, cached) in [("/model", false), ("/model 1", false), ("/model 1", true)] {
+                if matches!(case, Case::DuringQuery | Case::DuringRouter) && text != "/model" { continue; }
+                if case == Case::DuringNumber && !cached { continue; }
+                if case == Case::DuringMiss && (cached || text == "/model") { continue; }
+                if matches!(case, Case::DefaultOnly | Case::DefaultProbe) && !default { continue; }
+                // Preserve each assertion, but collect all matrix failures before failing the child.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    runtime.block_on(exercise(&root, case, reverse, default, text, cached));
+                }));
+                if result.is_err() {
+                    failures.push(format!("{case:?} reverse={reverse} default={default} text={text} cached={cached}"));
                 }
             }
         }
-    });
+    }
+    assert!(failures.is_empty(), "matrix failures: {failures:?}");
 }
 
 macro_rules! command_case {
@@ -206,3 +215,4 @@ command_case!(round_model_conflict_during_query, DuringQuery);
 command_case!(round_model_conflict_during_router_wait, DuringRouter);
 command_case!(round_model_conflict_before_cached_number, DuringNumber);
 command_case!(round_model_conflict_before_uncached_number, DuringMiss);
+command_case!(round_model_shared_default_observe_effects, DefaultProbe);
