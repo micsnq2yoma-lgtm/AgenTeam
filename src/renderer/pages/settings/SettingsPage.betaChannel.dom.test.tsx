@@ -7,6 +7,7 @@ import { DEFAULT_CONFIG, type AppConfig, type Project, type Provider } from '@/c
 import { accountActions, __resetAccountStoreForTest } from '@/features/account/accountStore';
 import type { UpdaterEligibilityResult } from '@/hooks/useUpdater';
 import { createInitialUpdaterSnapshot, useUpdater, type UpdaterSnapshot } from '@/hooks/useUpdater';
+import * as platform from '@/utils/desktopPlatform';
 import * as browser from '@/utils/browserMock';
 import * as events from '@/utils/tauriListen';
 import Settings from './SettingsPage';
@@ -147,7 +148,7 @@ describe('SettingsPage About beta channel controls', () => {
   });
 
   it('exposes zero beta-channel DOM and makes zero beta requests for normal users and signed-out About', async () => {
-    const onCheckUpdaterEligibility = vi.fn();
+    const onCheckUpdaterEligibility = vi.fn(async () => null);
     const { container } = renderSettings({ onCheckUpdaterEligibility });
 
     await waitFor(() => {
@@ -173,6 +174,7 @@ describe('SettingsPage About beta channel controls', () => {
       }
       return { unlisten: vi.fn(), isRegistered: () => true };
     });
+    const linux = vi.spyOn(platform, 'isLinuxDesktop').mockReturnValue(false);
     const desktop = vi.spyOn(browser, 'isTauriEnvironment').mockReturnValue(true);
     settingsMocks.invoke.mockImplementation(async (name: string) => {
       if (name === 'updater_get_state') return idle;
@@ -201,13 +203,14 @@ describe('SettingsPage About beta channel controls', () => {
       expect(settingsMocks.invoke.mock.calls.map(([name]) => name)).not.toContain('updater_download_available');
       expect(settingsMocks.invoke.mock.calls.map(([name]) => name)).not.toContain('check_and_download_update');
     } finally {
+      linux.mockRestore();
       desktop.mockRestore();
       listener.mockRestore();
     }
   });
 
   it('keeps signed-in checks independent of obsolete eligibility and control props', async () => {
-    const onCheckUpdaterEligibility = vi.fn();
+    const onCheckUpdaterEligibility = vi.fn(async () => null);
     const onCheckForUpdate = vi.fn(async () => 'up-to-date' as const);
     renderSettings({ updateBetaAllowed: true, onCheckUpdaterEligibility, onCheckForUpdate });
     signIn();
