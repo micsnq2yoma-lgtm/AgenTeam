@@ -331,7 +331,8 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
     expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
 
-    // Internal caller with explicit matching owner permission is authorized too.
+    // Internal cross-team caller cannot self-report expectedOwnerEmployeeId to
+    // expand authority; the expected owner field is validation only.
     result = await handleAdminInbox('sA', {
       toSessionId: 'sB',
       prompt: 'work',
@@ -339,12 +340,223 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
       messageId: 'cross-team-explicit',
       expectedOwnerEmployeeId: 'emp-b',
     }, 'internal-session');
-    expect(result.status).toBe(200);
+    expect(result.status).toBe(409);
+    expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
     expect(server.requests).toHaveLength(2);
-    expect(readInboxRequestRecord('cross-team-explicit', { homeDir: dir })).toMatchObject({
+    expect(readInboxRequestRecord('cross-team-explicit', { homeDir: dir })).toBeNull();
+
+    // Legitimate cross-team user-level delivery from a standalone desktop
+    // session (no employee ownership) remains authorized.
+    seedSessions(dir, [
+      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
+      sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+      sessionRow('sUser', '/workspace/user'),
+    ]);
+    result = await handleAdminInbox('sUser', {
+      toSessionId: 'sB',
+      prompt: 'work',
+      replyBack: true,
+      messageId: 'cross-team-standalone',
+    }, 'internal-session');
+    expect(result.status).toBe(200);
+    expect(server.requests).toHaveLength(3);
+    expect(readInboxRequestRecord('cross-team-standalone', { homeDir: dir })).toMatchObject({
+      state: 'awaiting_reply',
+      targetOwner: { employeeId: 'emp-b', activeSessionId: 'sB' },
+      callerOwner: null,
+    });
+  });
+
+  it('rejects same messageId source, target, reply option and seat changes with 409 before dispatch', async () => {
+    const dir = useIsolatedDataDir();
+    const server = await startLoopback((body, res) => {
+      const message = body.message as { messageId?: string } | undefined;
+      replyAck(res, message?.messageId ?? 'unexpected');
+    });
+    process.env.AGENTEAM_MANAGEMENT_PORT = String(server.port);
+    seedEmployees(dir, [
+      { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+      { id: 'emp-c', teamAgentId: 'team-1', activeSessionId: 'sC' },
+    ]);
+    seedSessions(dir, [
+      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
+      sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+      sessionRow('sC', '/workspace/c', { employeeId: 'emp-c' }),
+    ]);
+
+    const messageId = 'id-conflict-base';
+    const initial = await handleAdminInbox('sA', {
+      toSessionId: 'sB', prompt: 'work', replyBack: true, messageId,
+    }, 'internal-session');
+    expect(initial.status).toBe(200);
+    expect(server.requests).toHaveLength(1);
+    const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
+    const before = readFileSync(recordFile, 'utf8');
+
+    const expectConflict = async (
+      name: string,
+      callerSessionId: string,
+      body: Record<string, unknown>,
+      sourceKind: 'internal-session' | 'external-cli',
+    ) => {
+      const result = await handleAdminInbox(callerSessionId, body as never, sourceKind);
+      expect(result.status, name).toBe(409);
+      expect(result.response.error?.code, name).toBe('MESSAGE_ID_CONFLICT');
+      expect(server.requests, name).toHaveLength(1);
+      expect(readFileSync(recordFile, 'utf8'), name).toBe(before);
+    };
+
+    // Changed source session.
+    await expectConflict('source', 'sC', {
+      toSessionId: 'sB', prompt: 'work', replyBack: true, messageId,
+    }, 'internal-session');
+    // Changed source kind (external aliases replyBack to false too).
+    await expectConflict('source-kind', '', {
+      toSessionId: 'sB', prompt: 'work', replyBack: false, messageId,
+    }, 'external-cli');
+    // Changed target session.
+    await expectConflict('target', 'sA', {
+      toSessionId: 'sC', prompt: 'work', replyBack: true, messageId,
+    }, 'internal-session');
+    // Changed reply option.
+    await expectConflict('replyBack', 'sA', {
+      toSessionId: 'sB', prompt: 'work', replyBack: false, messageId,
+    }, 'internal-session');
+
+    // Changed target owner seat while reusing the same session id.
+    seedEmployees(dir, [
+      { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB-new', archivedSessionIds: ['sB'] },
+      { id: 'emp-c', teamAgentId: 'team-1', activeSessionId: 'sB' },
+    ]);
+    await expectConflict('target-owner', 'sA', {
+      toSessionId: 'sB', prompt: 'work', replyBack: true, messageId,
+    }, 'internal-session');
+
+    // Restore target owner and change caller seat (source session archived).
+    seedEmployees(dir, [
+      { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA-new', archivedSessionIds: ['sA'] },
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+      { id: 'emp-c', teamAgentId: 'team-1', activeSessionId: 'sC' },
+    ]);
+    await expectConflict('caller-owner', 'sA', {
+      toSessionId: 'sB', prompt: 'work', replyBack: true, messageId,
+    }, 'internal-session');
+
+    // Restore owner and confirm conflict detection applies even after terminal
+    // settlement (here rejected) and still never overwrites the record.
+    seedEmployees(dir, [
+      { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+      { id: 'emp-c', teamAgentId: 'team-1', activeSessionId: 'sC' },
+    ]);
+    expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
       state: 'awaiting_reply',
       targetOwner: { employeeId: 'emp-b', activeSessionId: 'sB' },
       callerOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+    });
+  });
+
+  it('replays identical requests without a second dispatch, wake or duplicate settlement', async () => {
+    const dir = useIsolatedDataDir();
+    const rejectId = 'replay-rejected';
+    const server = await startLoopback((body, res) => {
+      const message = body.message as { kind?: string; messageId?: string } | undefined;
+      if (message?.kind === 'reply') {
+        replyAck(res, message.messageId ?? 'reply');
+        return;
+      }
+      if (message?.messageId === rejectId) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          outcome: { status: 'rejected', reason: 'TARGET_PERMISSION_DENIED' },
+        }));
+        return;
+      }
+      replyAck(res, message?.messageId ?? 'request');
+    });
+    process.env.AGENTEAM_MANAGEMENT_PORT = String(server.port);
+    seedEmployees(dir, [
+      { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+    ]);
+    seedSessions(dir, [
+      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
+      sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+    ]);
+
+    const messageId = 'replay-live';
+    const payload = {
+      toSessionId: 'sB', prompt: 'do work', replyBack: true, messageId,
+    };
+    const first = await handleAdminInbox('sA', payload, 'internal-session');
+    expect(first.status).toBe(200);
+    expect(first.response).toMatchObject({ delivered: true, messageId });
+    expect(server.requests).toHaveLength(1);
+    const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
+    const afterFirst = readFileSync(recordFile, 'utf8');
+
+    // Live identical replay: no second HTTP/wake/registry mutation.
+    const liveReplay = await handleAdminInbox('sA', payload, 'internal-session');
+    expect(liveReplay.status).toBe(200);
+    expect(liveReplay.response).toMatchObject({ delivered: true, messageId, replyBack: true });
+    expect(server.requests).toHaveLength(1);
+    expect(readFileSync(recordFile, 'utf8')).toBe(afterFirst);
+
+    // Settle the reply, then replay the identical request after terminal state.
+    persistInboxTurnMeta(internalMeta(messageId), 'sB');
+    expect(await deliverInboxReply('sB', internalMeta(messageId), { text: 'done' })).toBe(true);
+    expect(server.requests).toHaveLength(2);
+    const afterReply = readFileSync(recordFile, 'utf8');
+    expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({ state: 'replied' });
+
+    const terminalReplay = await handleAdminInbox('sA', payload, 'internal-session');
+    expect(terminalReplay.status).toBe(200);
+    expect(terminalReplay.response).toMatchObject({ delivered: true, messageId, replyBack: true });
+    expect(server.requests).toHaveLength(2);
+    expect(readFileSync(recordFile, 'utf8')).toBe(afterReply);
+    expect(readInboxRequestRecord(messageId, { homeDir: dir })?.events.some(
+      (event) => event.state.startsWith('duplicate_settlement'),
+    )).toBe(false);
+
+    // Identical replay of a terminal rejection preserves the original outcome
+    // and performs no second dispatch or writes.
+    const rejectPayload = {
+      toSessionId: 'sB', prompt: 'reject me', replyBack: true, messageId: rejectId,
+    };
+    const rejected = await handleAdminInbox('sA', rejectPayload, 'internal-session');
+    expect(rejected.status).toBe(409);
+    expect(rejected.response.error?.code).toBe('rejected');
+    expect(server.requests).toHaveLength(3);
+    const rejectFile = join(dir, 'inbox-requests', `${rejectId}.json`);
+    const afterReject = readFileSync(rejectFile, 'utf8');
+    const rejectReplay = await handleAdminInbox('sA', rejectPayload, 'internal-session');
+    expect(rejectReplay.status).toBe(409);
+    expect(rejectReplay.response.error?.code).toBe('rejected');
+    expect(server.requests).toHaveLength(3);
+    expect(readFileSync(rejectFile, 'utf8')).toBe(afterReject);
+
+    // Concurrent identical requests: exactly one real dispatch; the duplicate
+    // observes the in-flight registration as unconfirmed without retrying.
+    const concurrentPayload = {
+      toSessionId: 'sB', prompt: 'concurrent', replyBack: true, messageId: 'replay-concurrent',
+    };
+    const [firstConcurrent, secondConcurrent] = await Promise.all([
+      handleAdminInbox('sA', concurrentPayload, 'internal-session'),
+      handleAdminInbox('sA', concurrentPayload, 'internal-session'),
+    ]);
+    expect(server.requests).toHaveLength(4);
+    expect([firstConcurrent.status, secondConcurrent.status].sort()).toEqual([200, 502]);
+    const inFlight = firstConcurrent.status === 502 ? firstConcurrent : secondConcurrent;
+    expect(inFlight.response).toMatchObject({
+      delivered: false,
+      unconfirmed: true,
+      messageId: 'replay-concurrent',
+    });
+    expect(readInboxRequestRecord('replay-concurrent', { homeDir: dir })).toMatchObject({
+      state: 'awaiting_reply',
     });
   });
 

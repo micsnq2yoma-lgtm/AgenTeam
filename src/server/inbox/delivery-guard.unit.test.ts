@@ -142,7 +142,8 @@ describe('delivery guard authorization and ownership', () => {
       expect(sameTeam.record.targetOwner).toMatchObject({ employeeId: 'emp-b', teamAgentId: 'team-b' });
     }
 
-    // Explicit employee send target binding authorizes cross-team delivery.
+    // Explicit employee send target binding is validation only: an internal
+    // cross-team caller cannot self-report it to expand authority.
     const explicit = registerInboxRequest({
       messageId: 'm-dual-explicit',
       fromSessionId: 'sC',
@@ -151,7 +152,19 @@ describe('delivery guard authorization and ownership', () => {
       replyBack: true,
       caller: { kind: 'internal-session', sessionId: 'sC', expectedOwnerEmployeeId: 'emp-b' },
     }, { homeDir: dir });
-    expect(explicit).toMatchObject({ ok: true });
+    expect(explicit).toMatchObject({ ok: false, code: 'TARGET_PERMISSION_DENIED' });
+
+    // External CLI is user-level authority; a matching expected target owner
+    // still validates and legitimate cross-team delivery stays allowed.
+    const external = registerInboxRequest({
+      messageId: 'm-dual-external',
+      fromSessionId: null,
+      toSessionId: 's-shared',
+      sourceKind: 'external-cli',
+      replyBack: false,
+      caller: { kind: 'external-cli', expectedOwnerEmployeeId: 'emp-b' },
+    }, { homeDir: dir });
+    expect(external).toMatchObject({ ok: true });
 
     // Cross-team direct session send stays denied.
     const crossTeam = registerInboxRequest({
@@ -208,8 +221,8 @@ describe('late reply receipts never cross rounds or owners', () => {
   function seedRequest(dir: string) {
     seedEmployees(dir, [
       { id: 'emp-a', teamAgentId: 'team-a', activeSessionId: 'sA', archivedSessionIds: ['sA-old'] },
-      { id: 'emp-b', teamAgentId: 'team-b', activeSessionId: 'sB', archivedSessionIds: ['sB-old'] },
-      { id: 'emp-c', teamAgentId: 'team-b', activeSessionId: 'sC' },
+      { id: 'emp-b', teamAgentId: 'team-a', activeSessionId: 'sB', archivedSessionIds: ['sB-old'] },
+      { id: 'emp-c', teamAgentId: 'team-a', activeSessionId: 'sC' },
     ]);
     const reg = registerInboxRequest({
       messageId: 'r1',

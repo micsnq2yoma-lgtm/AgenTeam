@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   acquireEmployeeResetLease,
+  markInboxRequestDispatched,
   markInboxRequestSettled,
   readInboxRequestRecord,
   registerInboxRequest,
@@ -85,6 +88,17 @@ if (mode === 'hold-until-killed') {
   writeSignal({ ok: gate.ok, code: gate.ok ? null : gate.code });
   if (!gate.ok) process.exit(2);
   setInterval(() => {}, 1000);
+} else if (mode === 'admin-replay') {
+  process.env.AGENTEAM_MANAGEMENT_PORT = process.env.D4_MGMT_PORT;
+  const admin = await import(pathToFileURL(process.env.D4_ADMIN_PATH).href);
+  const result = await admin.handleAdminInbox('', {
+    toSessionId: process.env.D4_TO_SESSION,
+    prompt: 'work',
+    replyBack: false,
+    messageId: process.env.D4_MESSAGE_ID,
+  }, 'external-cli');
+  writeSignal({ status: result.status, response: result.response });
+  process.exit(0);
 } else if (mode === 'try-register') {
   const result = guard.registerInboxRequest({
     messageId: process.env.D4_MESSAGE_ID,
@@ -135,6 +149,18 @@ function assertSyntheticSpawnIsolation(env: Record<string, string>): void {
   if (resolve(env.D4_GUARD_PATH ?? '') !== expectedGuard) {
     throw new Error(`unexpected guard module for child: ${env.D4_GUARD_PATH}`);
   }
+  if (env.AGENTEAM_DATA_DIR && resolve(env.AGENTEAM_DATA_DIR) !== dataDir) {
+    throw new Error('child AGENTEAM_DATA_DIR must equal the synthetic temp data dir');
+  }
+  if (env.D4_MGMT_PORT && !/^[1-9][0-9]{0,4}$/.test(env.D4_MGMT_PORT)) {
+    throw new Error(`invalid synthetic loopback management port: ${env.D4_MGMT_PORT}`);
+  }
+  if (env.D4_ADMIN_PATH) {
+    const expectedAdmin = resolve(process.cwd(), 'src', 'server', 'inbox', 'admin-handler.ts');
+    if (resolve(env.D4_ADMIN_PATH) !== expectedAdmin) {
+      throw new Error(`unexpected admin module for child: ${env.D4_ADMIN_PATH}`);
+    }
+  }
 }
 
 function spawnChild(env: Record<string, string>): {
@@ -145,9 +171,9 @@ function spawnChild(env: Record<string, string>): {
   assertSyntheticSpawnIsolation(env);
   const nodePath = process.execPath;
   const tsxCli = resolve(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
-  const childEnv: NodeJS.ProcessEnv = { ...process.env, ...env };
+  const childEnv: NodeJS.ProcessEnv = { ...process.env };
   // Never let the child inherit live product data/management endpoints; all
-  // guard calls use the explicit synthetic temp homeDir.
+  // guard/admin calls use the explicit synthetic temp homeDir.
   for (const key of [
     'AGENTEAM_DATA_DIR',
     'AGENTEAM_CONFIG_DIR',
@@ -158,6 +184,8 @@ function spawnChild(env: Record<string, string>): {
   ]) {
     delete childEnv[key];
   }
+  // Explicit synthetic values are applied only after inherited live env is stripped.
+  Object.assign(childEnv, env);
   const child = spawn(nodePath, [tsxCli, env.D4_CHILD_SCRIPT], {
     env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -390,4 +418,55 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
     expect(lease).toMatchObject({ ok: true, previousSessionId: 'sB' });
     if (lease.ok) await lease.lease.release();
   }, 20000);
+
+  it('replays a cold persisted request through admin-handler in a restarted process without HTTP wake or writes', async () => {
+    const dir = makeDir();
+    seedEmployee(dir, 'emp-b', 'sB');
+    const messageId = 'm-cold-admin-replay';
+    const reg = registerInboxRequest({
+      ...externalRequest(messageId, 'sB'),
+      replyBack: false,
+    }, { homeDir: dir });
+    expect(reg).toMatchObject({ ok: true });
+    expect(markInboxRequestDispatched(messageId, 'accepted', { homeDir: dir })).toMatchObject({
+      state: 'accepted_no_reply',
+    });
+    const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
+    const before = readFileSync(recordFile, 'utf8');
+
+    let deliveryHits = 0;
+    const server = createServer((_req, res) => {
+      deliveryHits += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, outcome: { status: 'accepted' } }));
+    });
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const env: Record<string, string> = {
+        ...baseChildEnv(dir),
+        AGENTEAM_DATA_DIR: dir,
+        D4_CHILD_MODE: 'admin-replay',
+        D4_ADMIN_PATH: resolve(process.cwd(), 'src', 'server', 'inbox', 'admin-handler.ts'),
+        D4_MGMT_PORT: String(port),
+        D4_TO_SESSION: 'sB',
+        D4_MESSAGE_ID: messageId,
+      };
+      const { child, stderr, exit } = spawnChild(env);
+      const signal = await waitForSignal(env.D4_CHILD_SIGNAL, child, stderr, 15000);
+      expect(signal).toMatchObject({
+        status: 200,
+        response: { delivered: true, messageId, replyBack: false },
+      });
+      expect(await exit).toBe(0);
+      expect(deliveryHits).toBe(0);
+      expect(readFileSync(recordFile, 'utf8')).toBe(before);
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'accepted_no_reply',
+        targetOwner: { employeeId: 'emp-b', activeSessionId: 'sB' },
+      });
+    } finally {
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    }
+  }, 25000);
 });
