@@ -921,6 +921,19 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     expect(written).toBe(fixture);
   });
 
+  it('keeps an archived session now active on a different desk', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-shared-'));
+    tempDirs.push(homeDir);
+    const now = new Date().toISOString();
+    const record = { teamAgentId: 'team', createdAt: now, updatedAt: now };
+    writeEmployees([
+      { ...record, id: 'a', name: 'A', activeSessionId: 'old', archivedSessionIds: ['shared', 'past'] },
+      { ...record, id: 'b', name: 'B', activeSessionId: 'shared', archivedSessionIds: [] },
+    ], { homeDir });
+    expect(removeEmployee('a', { homeDir })?.sessionIds).toEqual(['old', 'past']);
+    expect(readEmployeesStoreStrict({ homeDir }).deletedSessionIds).toEqual(['old', 'past']);
+  });
+
   it('refuses to overwrite corrupt employees.json on Node mutations (prevents roster wipe)', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-corrupt-guard-'));
     tempDirs.push(homeDir);

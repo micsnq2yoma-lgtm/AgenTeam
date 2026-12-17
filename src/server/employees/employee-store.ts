@@ -420,6 +420,10 @@ export function isSessionDeleted(
   return readEmployeesStore(options).deletedSessionIds.includes(sid);
 }
 
+export function isActiveOnAnotherDesk(remaining: readonly EmployeeRecord[], sessionId: string): boolean {
+  return remaining.some((employee) => employee.activeSessionId.trim() === sessionId.trim());
+}
+
 export function removeEmployee(
   employeeId: string,
   options?: EmployeeStoreOptions,
@@ -430,12 +434,13 @@ export function removeEmployee(
   const idx = store.employees.findIndex((item) => item.id === id);
   if (idx < 0) return null;
   const removed = store.employees[idx]!;
-  const sessionIds: string[] = [];
-  pushUniqueId(sessionIds, removed.activeSessionId);
+  const candidates: string[] = [];
+  pushUniqueId(candidates, removed.activeSessionId);
   for (const sid of removed.archivedSessionIds) {
-    pushUniqueId(sessionIds, sid);
+    pushUniqueId(candidates, sid);
   }
   const nextEmployees = store.employees.filter((item) => item.id !== id);
+  const sessionIds = candidates.filter((sid) => !isActiveOnAnotherDesk(nextEmployees, sid));
   const deletedEmployeeIds = [...store.deletedEmployeeIds];
   const deletedSessionIds = [...store.deletedSessionIds];
   pushUniqueId(deletedEmployeeIds, removed.id);

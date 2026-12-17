@@ -1721,6 +1721,12 @@ pub fn update_employee_in_dir(
     Ok(updated)
 }
 
+fn is_active_on_another_desk(remaining: &[EmployeeRecord], session_id: &str) -> bool {
+    remaining
+        .iter()
+        .any(|employee| employee.active_session_id.trim() == session_id.trim())
+}
+
 pub fn delete_employee_with_sessions_in_dir(
     data_dir: &Path,
     employee_id: &str,
@@ -1745,6 +1751,7 @@ pub fn delete_employee_with_sessions_in_dir(
         push_unique_id(&mut removed_sessions, sid);
     }
 
+    removed_sessions.retain(|sid| !is_active_on_another_desk(&store.employees, sid));
     push_unique_id(&mut store.deleted_employee_ids, &removed.id);
     for sid in &removed_sessions {
         push_unique_id(&mut store.deleted_session_ids, sid);
@@ -2763,6 +2770,22 @@ mod tests {
         let after = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].id, "sess-keep");
+    }
+
+    #[test]
+    fn deleting_desk_preserves_another_active_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = read_store_file_unlocked(dir.path());
+        store.employees = serde_json::from_value(json!([
+            {"id":"a","teamAgentId":"team","name":"A","activeSessionId":"old",
+             "archivedSessionIds":["shared","past"],"createdAt":"t","updatedAt":"t"},
+            {"id":"b","teamAgentId":"team","name":"B","activeSessionId":"shared",
+             "archivedSessionIds":[],"createdAt":"t","updatedAt":"t"}
+        ])).unwrap();
+        write_store_file_unlocked(dir.path(), &store).unwrap();
+        let removed = delete_employee_with_sessions_in_dir(dir.path(), "a").unwrap();
+        assert_eq!(removed, vec!["old", "past"]);
+        assert_eq!(read_store_file_unlocked(dir.path()).deleted_session_ids, removed);
     }
 
     #[test]
