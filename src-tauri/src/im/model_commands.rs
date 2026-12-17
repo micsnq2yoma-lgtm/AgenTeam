@@ -19,7 +19,20 @@ pub(super) fn management_command(text: &str) -> Option<&str> {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+tokio::task_local! {
+    pub(super) static MODEL_TEST_PORT: u16;
+}
+#[cfg(all(test, target_os = "linux"))]
+tokio::task_local! {
+    pub(super) static MODEL_OPTION_READS: std::cell::Cell<usize>;
+}
+
 pub(super) fn global_port(manager: &ManagedSidecarManager) -> Result<u16, String> {
+    #[cfg(all(test, target_os = "linux"))]
+    if let Ok(port) = MODEL_TEST_PORT.try_with(|p| *p) {
+        return Ok(port);
+    }
     manager
         .lock()
         .map_err(|_| "Sidecar manager unavailable".to_string())?
@@ -176,6 +189,8 @@ pub(super) fn resolve_menu_option(
     menu: &ModelMenu,
     arg: &str,
 ) -> Result<serde_json::Value, String> {
+    #[cfg(all(test, target_os = "linux"))]
+    let _ = MODEL_OPTION_READS.try_with(|count| count.set(count.get() + 1));
     if let Ok(index) = arg.parse::<usize>() {
         return index
             .checked_sub(1)

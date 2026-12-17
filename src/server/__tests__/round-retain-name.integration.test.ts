@@ -200,6 +200,39 @@ it('unconfirmed flush retains the binding while the original writer can finish',
   expect(raw('employees.json')).toBe(before);
 });
 
+it.each(['closed', 'throw-after-admit'])('failed V2 publication has a complete disk binding (%s)', async mode => {
+  const before = raw('sessions.json');
+  let id = '';
+  let admitted = false;
+  const reset = handleEmployeeReset({ employeeId: owner.id }, {
+    ...deps, saveMetadata: async meta => {
+      id = meta.id;
+      await store.saveSessionMetadata(meta);
+      const writer = store.getActiveSessionTranscript(id)!.writer;
+      admitted = true;
+      await writer.close();
+      if (mode === 'throw-after-admit') throw new Error('publisher threw after admission');
+    },
+  });
+  await expect(reset).rejects.toThrow(mode === 'closed'
+    ? 'publication unconfirmed' : 'publisher threw after admission');
+  expect(admitted).toBe(true);
+  expect(await store.getActiveSessionTranscript(id)!.writer.flushForMutation()).toBe(false);
+  // Re-open the files without the live transcript overlay or another save.
+  const sessions = JSON.parse(raw('sessions.json')) as Array<{ id: string; employeeId?: string }>;
+  const rows = roster.readEmployeesStoreStrict({ homeDir }).employees;
+  expect(rows).toHaveLength(1);
+  expect(sessions.filter(item => item.id !== id)).toEqual(JSON.parse(before));
+  const published = sessions.filter(item => item.id === id);
+  if (!published.length) {
+    expect(rows).toEqual([owner]);
+  } else {
+    expect(published).toEqual([expect.objectContaining({ employeeId: owner.id })]);
+    expect(rows[0]).toMatchObject({ ...owner, activeSessionId: id,
+      archivedSessionIds: ['previous', sid], updatedAt: expect.any(String) });
+  }
+});
+
 it('a failed publisher cannot undo a later successful rebind', async () => {
   await expect(handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async () => {

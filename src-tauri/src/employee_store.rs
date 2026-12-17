@@ -2181,6 +2181,22 @@ pub(crate) struct PublishedTurn {
 }
 
 impl PublishedTurn {
+    #[cfg(test)]
+    pub(crate) fn reserve_for_transition_test(dir: PathBuf) -> Self {
+        Self::reserve_in(dir, "desk".into(), "pending-tab", "target").unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_both_publications_for_test() {
+        FAIL_TURN_WRITE.with(|slot| {
+            slot.replace(Some(Box::new(|| {
+                FAIL_TURN_WRITE.with(|next| {
+                    next.replace(Some(Box::new(|| {})));
+                });
+            })));
+        });
+    }
+
     pub(crate) fn reserve(employee: String, source: &str, target: &str) -> Result<Self, String> {
         Self::reserve_in(default_data_dir()?, employee, source, target)
     }

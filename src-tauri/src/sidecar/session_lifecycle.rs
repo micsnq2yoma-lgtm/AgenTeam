@@ -3251,6 +3251,94 @@ mod session_lifecycle_tests {
     }
 
     #[tokio::test]
+    async fn desktop_committed_transition_and_roster_agree_after_persistent_failure() {
+        use axum::{
+            routing::{get, post},
+            Json, Router,
+        };
+        let runtime_source = "b90ee5d4-0923-4c35-921c-8a2f87135df7";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let service = Router::new()
+            .route(
+                "/api/session-state",
+                get(move || async move { Json(serde_json::json!({"sessionId":runtime_source})) }),
+            )
+            .route(
+                "/api/session/new-conversation",
+                post(move |Json(payload): Json<serde_json::Value>| async move {
+                    assert_eq!(payload["sourceSessionId"], runtime_source);
+                    Json(serde_json::json!({"sessionId":"target"}))
+                }),
+            );
+        let server =
+            tauri::async_runtime::spawn(
+                async move { axum::serve(listener, service).await.unwrap() },
+            );
+        let sidecars = std::sync::Arc::new(std::sync::Mutex::new(SidecarManager::new()));
+        sidecars.lock().unwrap().insert_test_ready_frontend_sidecar(
+            "pending-tab",
+            port,
+            SidecarOwner::Tab("tab".into()),
+        );
+        let client = crate::local_http::json_client(Duration::from_secs(1));
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("employees.json");
+        let initial = serde_json::json!({"version":1,"employees":[{
+            "id":"desk","name":"desk","activeSessionId":"pending-tab","teamAgentId":"team",
+            "archivedSessionIds":["older"],"createdAt":"a","updatedAt":"a"
+        }]});
+        std::fs::write(&file, initial.to_string()).unwrap();
+        let turn = crate::employee_store::PublishedTurn::reserve_for_transition_test(temp.path().into());
+        let dispatch = super::transition_desktop_runtime_with_client(
+            &sidecars,
+            "pending-tab",
+            "target",
+            port,
+            super::DesktopTransitionMetadata {
+                channel_bound: false,
+                metadata_birth_pending: false,
+                metadata_indexed: true,
+            },
+            &client,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        super::commit_desktop_runtime_transition(
+            &sidecars,
+            "pending-tab",
+            "target",
+            "tab",
+            None,
+            dispatch,
+        )
+        .await
+        .unwrap();
+        assert!(sidecars
+            .lock()
+            .unwrap()
+            .session_has_exact_owner("target", &SidecarOwner::Tab("tab".into())));
+        server.abort();
+        crate::employee_store::PublishedTurn::fail_both_publications_for_test();
+        let outcome = turn.commit("target");
+        drop(turn);
+        let disk: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let roster = &disk["employees"][0];
+        let manager = sidecars.lock().unwrap();
+        let tab = SidecarOwner::Tab("tab".into());
+        let moved = manager.session_has_exact_owner("target", &tab);
+        assert_ne!(moved, manager.session_has_exact_owner("pending-tab", &tab));
+        if moved {
+            assert_eq!(roster["activeSessionId"], "target", "commit: {outcome:?}");
+            assert_eq!(roster["archivedSessionIds"], serde_json::json!(["older", "pending-tab"]));
+        } else {
+            assert!(outcome.is_err());
+            assert_eq!(disk, initial);
+        }
+    }
+
+    #[tokio::test]
     async fn desktop_source_loss_before_reset_allows_separate_birth_without_retirement() {
         use axum::{routing::get, Router};
         // The identity probe is read-only. Failure must not issue a reset or
