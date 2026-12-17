@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmod, link, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdtemp, open, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -11,6 +11,10 @@ import {
   buildReplyRefSummary,
   materializeReplyBody,
 } from './reply-body';
+
+vi.hoisted(() => {
+  if (process.env.INBOX_CI_ROOT && process.env.INBOX_GUARD_PID !== String(process.pid)) process.exit(86);
+});
 
 const fault = vi.hoisted(() => ({ denyOnce: false, race: false, linkedModes: [] as number[] }));
 vi.mock('node:fs/promises', async importOriginal => {
@@ -108,12 +112,24 @@ describe('materializeReplyBody', () => {
     expect(Buffer.byteLength(result.text, 'utf8')).toBeLessThan(12 * 1024);
   });
 
-  it('marks the ref artifact read-only on POSIX', async () => {
-    if (process.platform === 'win32') return;
+  it('keeps the sole published file read-only on reuse', async () => {
     const body = 'z'.repeat(REPLY_INLINE_MAX_BYTES + 10);
     const result = await materializeReplyBody(body, { messageId: 'readonly', refDir });
-    const mode = (await stat(result.refPath!)).mode & 0o777;
-    expect(mode).toBe(0o400);
+    const target = result.refPath!;
+    const first = await stat(target);
+    expect(first.nlink).toBe(1);
+    if (process.platform === 'win32') {
+      expect(first.mode & 0o222).toBe(0);
+      // r+ asks the OS for write access without truncating the original.
+      const tryWrite = async () => (await open(target, 'r+')).close();
+      await expect(tryWrite()).rejects.toMatchObject({ code: expect.stringMatching(/^(EPERM|EACCES)$/) });
+    } else {
+      expect(first.mode & 0o777).toBe(0o400);
+    }
+    const replay = await materializeReplyBody(body, { messageId: 'replay', refDir });
+    expect(replay.refPath).toBe(target);
+    expect(await stat(target)).toMatchObject({ dev: first.dev, ino: first.ino, mode: first.mode, nlink: 1 });
+    expect(await readFile(target, 'utf8')).toBe(body);
   });
 
   it('records error status in the summary', async () => {

@@ -442,6 +442,10 @@ jobs:
           name: windows-workspace-test-loader
           path: src-tauri/target/debug/deps/app_lib-*.exe
           retention-days: 1
+      - name: Verify isolated Node inbox publication and recovery
+        env:
+          INBOX_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci/run-inbox-platform.mjs
 
   # Fail-closed path classifier with Verified Green Anchor on main pushes and
   # strict positive allowlist + include_str!/build.rs negative locklist (ISS-024 D-04A).
@@ -523,6 +527,10 @@ jobs:
           printf '%s\n' "$out" | grep -Eq 'test result: ok\. ([2-9]|[1-9][0-9]+) passed; 0 failed;'
       - name: Test macOS native suites (single compile + 4 isolated subprocesses)
         run: node scripts/ci/run-macos-native-tests.mjs
+      - name: Verify isolated Node inbox publication and recovery
+        env:
+          INBOX_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci/run-inbox-platform.mjs
 
   # Aggregate verdict gate (always runs) so skipped/cancelled macOS or classifier
   # anomalies can never silently pass branch protection.

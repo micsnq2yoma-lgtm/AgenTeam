@@ -12,6 +12,10 @@ import { deliverSessionWatchEvents } from './watch-deliver';
 import { handleAdminSessionWatch } from './watch-handler';
 import { clearPendingSessionWatchesForTest, pendingSessionWatchCount, registerPendingSessionWatch } from './watch-registry';
 
+vi.hoisted(() => {
+  if (process.env.INBOX_CI_ROOT && process.env.INBOX_GUARD_PID !== String(process.pid)) process.exit(86);
+});
+
 const io = vi.hoisted(() => ({ dir: '', fetch: vi.fn(), latest: vi.fn() }));
 vi.mock('../utils/data-root', () => ({ resolveAgenteamDataPath: () => io.dir }));
 vi.mock('../SessionStore', () => ({ getSessionMetadata: () => null, getSessionData: async () => null }));
@@ -200,6 +204,7 @@ function runIsolatedChild(action: string, scriptBody: string, input: unknown): s
     import { join, dirname } from 'node:path';
     import { tmpdir } from 'node:os';
     const [action, root] = process.argv.slice(1);
+    if (process.env.INBOX_CI_ROOT && process.env.INBOX_GUARD_PID !== String(process.pid)) process.exit(86);
     if (process.env.AGENTEAM_QA_SANDBOX !== '1' || !root ||
         dirname(realpathSync(root)) !== realpathSync(tmpdir()) ||
         join(root, 'data') !== process.env.AGENTEAM_DATA_DIR ||
@@ -212,6 +217,13 @@ function runIsolatedChild(action: string, scriptBody: string, input: unknown): s
     '--import', 'tsx/esm', '--input-type=module', '--eval', script, action, root,
   ], {
     env: {
+      ...(process.env.INBOX_CI_ROOT ? {
+        INBOX_CI_PARENT: process.env.INBOX_CI_PARENT,
+        INBOX_CI_ROOT: process.env.INBOX_CI_ROOT,
+        INBOX_CHILD_ROOT: root,
+        NODE_OPTIONS: process.env.INBOX_GUARD_OPTION,
+        TSX_TSCONFIG_PATH: process.env.TSX_TSCONFIG_PATH,
+      } : {}),
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TMPDIR: tmpdir(), TEMP: tmpdir(), TMP: tmpdir(),
       HOME: join(root, 'home'), USERPROFILE: join(root, 'home'), AGENTEAM_DATA_DIR: join(root, 'data'), AGENTEAM_QA_SANDBOX: '1', TSX_DISABLE_CACHE: '1',
     },
@@ -290,6 +302,7 @@ const publicationScript = `
   const { link, lstat } = fs;
   const observations = [];
   let contender;
+  let linkedIdentity;
   function peer(name) {
     // Re-enter the same --eval script with its sandbox checks and bounded env.
     return JSON.parse(execFileSync(process.execPath, [...process.execArgv, name, root], {
@@ -297,11 +310,11 @@ const publicationScript = `
     }));
   }
   async function identity(file) {
-    const s = await lstat(file);
+    const s = await lstat(file, { bigint: true });
     assert.ok(s.isFile());
-    assert.equal(s.mode & 0o222, 0);
-    if (process.platform !== 'win32') assert.equal(s.mode & 0o777, 0o400);
-    return [s.dev, s.ino, s.mode, s.size, s.nlink];
+    assert.equal(s.mode & 0o222n, 0n);
+    if (process.platform !== 'win32') assert.equal(s.mode & 0o777n, 0o400n);
+    return [String(s.dev), String(s.ino), Number(s.mode), Number(s.size), Number(s.nlink)];
   }
   fs.lstat = async (file, ...args) => {
     const s = await lstat(file, ...args);
@@ -314,6 +327,7 @@ const publicationScript = `
     await link(source, target);
     const initial = await identity(target);
     assert.equal(initial[4], 2);
+    linkedIdentity = initial.slice(0, 4);
     assert.deepEqual(await identity(source), initial);
     contender = peer('contend');
     assert.notEqual(contender.pid, process.pid);
@@ -332,6 +346,7 @@ const publicationScript = `
     assert.ok(contender);
     const winner = await identity(path);
     assert.equal(winner[4], 1);
+    assert.deepEqual(winner.slice(0, 4), linkedIdentity);
     const retry = peer('retry');
     assert.deepEqual(await identity(path), winner);
     assert.deepEqual(retry, result);
