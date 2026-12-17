@@ -100,9 +100,9 @@ import OverlayBackdrop from '@/components/OverlayBackdrop';
 import MessageList from '@/components/MessageList';
 import type { Message as MessageType } from '@/types/chat';
 import SessionHistoryDropdown from '@/components/SessionHistoryDropdown';
+import { uniqueActiveEmployee } from '../../shared/activeEmployee';
 import EmployeeTurnControls from '@/components/chat/EmployeeTurnControls';
 import {
-  resetEmployeeTurn,
   type EmployeeRecord,
 } from '@/config/services/employeeService';
 import {
@@ -7011,7 +7011,7 @@ export default function Chat({
   }, [sessionId]);
   const activeEmployee = useMemo<EmployeeRecord | null>(() => {
     if (!sessionId || isPendingSessionId(sessionId)) return null;
-    return employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
+    return uniqueActiveEmployee(employees, sessionId) ?? null;
   }, [employees, sessionId]);
   useLayoutEffect(() => {
     activeEmployeeNameRef.current = activeEmployee?.name;
@@ -7062,11 +7062,10 @@ export default function Chat({
   const handleResetEmployeeTurn = useCallback(
     async (employee: EmployeeRecord) => {
       try {
-        const created = await resetSession({ onNewSidecar: onNewSession });
+        if (employee.activeSessionId !== sessionIdRef.current) return;
+        const created = await resetSession({ employeeId: employee.id });
         if (!created) return;
-        const nextSessionId = sessionIdRef.current;
-        if (!nextSessionId || nextSessionId === employee.activeSessionId) return;
-        await resetEmployeeTurn(employee.id, nextSessionId);
+        await refreshEmployees({ force: true });
         taskCenterActions.refreshSessions();
         toastRef.current.success(t('shell.header.newTurnSuccess'));
       } catch (error) {
@@ -7074,7 +7073,7 @@ export default function Chat({
         toastRef.current.error(t('shell.header.newTurnFailed'));
       }
     },
-    [onNewSession, resetSession, t],
+    [resetSession, t],
   );
 
   // Continue in a fresh conversation (same workspace, provider and runtime

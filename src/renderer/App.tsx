@@ -146,6 +146,7 @@ import {
 import { recordGet } from '@/api/taskCenter';
 import { createSession, ensureMeetingSession, getSessionDetails, getSessions, updateSession } from '@/api/sessionClient';
 import { collectContinuationChainIds } from '../shared/sessionContinuation';
+import { uniqueActiveEmployee } from '../shared/activeEmployee';
 import { listEmployees, updateEmployee } from '@/config/services/employeeService';
 import { rebindEmployeeForContinuationSession } from '@/features/chat/providerSwitchContinuation';
 import { dismissTopmost } from '@/utils/closeLayer';
@@ -2621,9 +2622,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       // response cannot roll back a newer employee name.
       try {
         const currentEmployees = await listEmployees();
-        const boundEmployee = currentEmployees.find(
-          (emp) => emp.activeSessionId === sessionId,
-        );
+        const boundEmployee = uniqueActiveEmployee(currentEmployees, sessionId);
         if (boundEmployee && boundEmployee.name !== updated.title) {
           await updateEmployee(boundEmployee.id, { name: updated.title });
         }

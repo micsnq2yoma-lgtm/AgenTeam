@@ -1,3 +1,4 @@
+import { uniqueActiveEmployee } from '../../../shared/activeEmployee';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import {
   lazy,
@@ -5,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -249,7 +251,7 @@ export default function PopoutSessionApp({
     if (!matchedProject?.id || employeeState?.projectId !== matchedProject.id) {
       return null;
     }
-    const bound = employeeState.records.find((emp) => emp.activeSessionId === sessionId);
+    const bound = uniqueActiveEmployee(employeeState.records, sessionId);
     return bound?.name?.trim() || null;
   }, [employeeState, matchedProject?.id, sessionId]);
 
@@ -295,20 +297,27 @@ export default function PopoutSessionApp({
     }
   }, []);
 
+  const renameSequence = useRef(0);
+  useEffect(() => () => { renameSequence.current += 1; }, [sessionId]);
   const handleRenameSession = useCallback(
     (nextTitle: string) => {
       const trimmed = nextTitle.trim();
       if (!trimmed) return;
-      setLiveTitle(trimmed);
-      void updateSession(sessionId, { title: trimmed })
-        .then((updated) => {
-          if (updated) {
-            setSessionMeta(updated);
-          }
+      const sequence = ++renameSequence.current;
+      const projectId = matchedProject?.id;
+      void updateSession(sessionId, { title: trimmed, titleSource: 'user' })
+        .then(updated => updated ?? getSessionDetails(sessionId))
+        .catch(() => getSessionDetails(sessionId))
+        .then(async updated => {
+          const records = projectId ? await listEmployees(projectId) : [];
+          if (renameSequence.current !== sequence) return;
+          if (updated) setSessionMeta(updated);
+          setLiveTitle(updated?.title ?? null);
+          if (projectId) setEmployeeState({ projectId, records });
         })
-        .catch(() => {});
+        .catch(error => console.warn('[Popout] Failed to reload renamed session', error));
     },
-    [sessionId],
+    [sessionId, matchedProject?.id],
   );
 
   const handleSessionIdChange = useCallback(async (nextSessionId: string) => {

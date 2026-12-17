@@ -32,7 +32,7 @@ export interface NewDesktopSessionResult {
 }
 
 /** Rust resolves the binding and admits the exact Tab before any Runtime reset. */
-export async function newDesktopSession(args: { oldSessionId: string; tabId: string }): Promise<NewDesktopSessionResult> {
+export async function newDesktopSession(args: { oldSessionId: string; tabId: string; employeeId?: string }): Promise<NewDesktopSessionResult> {
     if (!isTauriEnvironment()) throw new Error('New conversations require the desktop Session lifecycle');
     const invoke = await getInvoke();
     return invoke<NewDesktopSessionResult>('cmd_new_desktop_session', args);

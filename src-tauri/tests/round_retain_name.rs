@@ -148,12 +148,20 @@ fn legacy_split_without_target_owner_cannot_be_resolved_by_order() {
 
 #[test]
 fn ambiguous_or_customized_desk_is_not_consumed_by_repair_or_reset() {
-    for variant in ["unproven", "custom", "foreign", "archive", "owner-changed"] {
+    for variant in [
+        "unproven",
+        "custom",
+        "foreign",
+        "archive",
+        "owner-changed",
+        "extension",
+    ] {
         let tmp = fixture("builtin");
         let dir = tmp.path();
         split(dir, false, variant != "unproven");
         let mut raw = read(dir, "employees.json");
         match variant {
+            "extension" => raw["employees"][1]["futureField"] = json!("preserve"),
             "custom" => raw["employees"][1]["permissionMode"] = json!("plan"),
             "foreign" => raw["employees"][1]["teamAgentId"] = json!("other"),
             "archive" => raw["employees"][1]["archivedSessionIds"] = json!(["valuable"]),

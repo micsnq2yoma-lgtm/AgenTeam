@@ -30,6 +30,8 @@ import {
   formatDuplicateEmployeeNameError,
   normalizeEmployeeNameKey,
 } from '../../shared/employeeName';
+import { isDeepStrictEqual } from 'node:util';
+import { uniqueActiveEmployee } from '../../shared/activeEmployee';
 import { collectContinuedSessionIds, normalizeContinuationOf } from '../../shared/sessionContinuation';
 
 export class DuplicateEmployeeNameError extends Error {
@@ -801,7 +803,7 @@ export function findEmployeeByActiveSessionId(
 ): EmployeeRecord | undefined {
   const sid = sessionId.trim();
   if (!sid) return undefined;
-  return readEmployees(options).find((employee) => employee.activeSessionId === sid);
+  return uniqueActiveEmployee(readEmployees({ ...options, readOnly: true }), sid);
 }
 
 export function assertUniqueEmployeeNameInTeam(
@@ -843,6 +845,49 @@ function readContinuedSessionIds(options?: EmployeeStoreOptions): Set<string> {
   }
 }
 
+// Resolve both sides of an old split before allowing a manual rename. Neither
+// array order nor a title/clock/id match is ownership evidence.
+function renameRoster(sid: string, options?: EmployeeStoreOptions) {
+  const employees = readEmployeesStrict({ ...options, readOnly: true });
+  const claims = employees.filter(item => item.activeSessionId === sid);
+  if (claims.length < 2) return { employees, repaired: false };
+  const conflict = () => {
+    throw Object.assign(new Error('Conflicting active session owners'), { code: 'EMPLOYEE_OWNER_CONFLICT' });
+  };
+  if (claims.length !== 2) return conflict();
+  const root = resolveAgenTeamHomeDir(options?.homeDir);
+  const load = (name: string): Record<string, unknown>[] => {
+    const parsed: unknown = JSON.parse(readFileSync(join(root, name), 'utf8').replace(/^\uFEFF/, ''));
+    if (!Array.isArray(parsed)) return conflict();
+    return parsed;
+  };
+  const sessions = load('sessions.json');
+  const targets = sessions.filter(row => row.id === sid);
+  const target = targets[0];
+  if (!target || targets.length !== 1 || !isNonEmptyString(target.employeeId)) return conflict();
+  const owner = claims.find(item => item.id === target.employeeId);
+  const duplicate = claims.find(item => item.id !== target.employeeId);
+  if (!owner || !duplicate || !owner.teamAgentId || duplicate.teamAgentId !== owner.teamAgentId
+    || duplicate.id !== sid || duplicate.archivedSessionIds.length || duplicate.roleTitle
+    || duplicate.defaultTarget || duplicate.permissionMode || duplicate.workdirId || duplicate.coordinatorGuardrails
+    || !isNonEmptyString(target.agentDir) || (target.agentId && target.agentId !== owner.teamAgentId)
+    || sessions.some(row => row.employeeId === duplicate.id)
+    || employees.some(item => item.archivedSessionIds.includes(sid))) return conflict();
+  if (duplicate.createdAt !== target.createdAt || duplicate.updatedAt !== target.lastActiveAt
+    || (duplicate.name !== 'New Chat' && duplicate.name !== target.title)
+    || existsSync(join(target.agentDir, 'employees', sid))) return conflict();
+  const disk = JSON.parse(readFileSync(resolveEmployeesFilePath(options), 'utf8')) as { employees?: unknown[] };
+  if (!Array.isArray(disk.employees) || disk.employees.length !== employees.length
+    || disk.employees.some((record, index) => !isDeepStrictEqual(record, employees[index]))) return conflict();
+  const projects = load('projects.json').filter(row => row.path === target.agentDir);
+  if (projects.length !== 1 || projects[0]?.agentId !== owner.teamAgentId) return conflict();
+  const prior = owner.archivedSessionIds.at(-1);
+  const history = sessions.filter(row => row.id === prior);
+  if (!prior || history.length !== 1 || history[0]?.employeeId !== owner.id
+    || history[0]?.agentDir !== target.agentDir) return conflict();
+  return { employees: employees.filter(item => item !== duplicate), repaired: true };
+}
+
 export function assertUniqueEmployeeNameForSessionRename(
   sessionId: string,
   candidateName: string,
@@ -851,8 +896,8 @@ export function assertUniqueEmployeeNameForSessionRename(
   const sid = sessionId.trim();
   const trimmedName = candidateName.trim();
   if (!sid || !trimmedName) return null;
-  const employees = readEmployees(options);
-  const current = employees.find((item) => item.activeSessionId === sid);
+  const { employees } = renameRoster(sid, options);
+  const current = uniqueActiveEmployee(employees, sid);
   if (!current) return null;
   const continuedSessionIds = readContinuedSessionIds(options);
   const visiblePeers = continuedSessionIds.size > 0
@@ -878,8 +923,8 @@ export function resolveUniqueAutoTitleForSession(
   const trimmed = candidateTitle.trim();
   const sid = sessionId.trim();
   if (!sid || !trimmed) return trimmed;
-  const employees = readEmployees(options);
-  const current = employees.find((item) => item.activeSessionId === sid);
+  const employees = readEmployees({ ...options, readOnly: true });
+  const current = uniqueActiveEmployee(employees, sid);
   if (!current) return trimmed;
   const usedKeys = new Set<string>();
   for (const emp of employees) {
@@ -1062,8 +1107,12 @@ export function syncEmployeeNameForSession(
   if (!sid || !trimmedName) return null;
 
   return withEmployeesStoreLockSync(options, () => {
+    const auto = options?.mode === 'auto' || options?.onlyIfDefaultOrMatches !== undefined;
     const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
-    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, options);
+    const { employees, repaired } = auto
+      ? { employees: filterAndDeduplicateEmployeesUnlocked(store, { ...options, readOnly: true }).employees, repaired: false }
+      : renameRoster(sid, options);
+    if (auto && !uniqueActiveEmployee(employees, sid)) return null;
     const idx = employees.findIndex((item) => item.activeSessionId === sid);
     if (idx < 0) return null;
 
@@ -1104,7 +1153,7 @@ export function syncEmployeeNameForSession(
       }
     }
 
-    if (current.name === resolvedName) return current;
+    if (!repaired && current.name === resolvedName) return current;
 
     const updated: EmployeeRecord = {
       ...current,
@@ -1418,6 +1467,11 @@ export function resetEmployeeActiveSession(
     if (idx < 0) return null;
     const current = employees[idx]!;
     const previousSessionId = current.activeSessionId;
+    if (!nextActiveSessionId.trim() || nextActiveSessionId.trim() !== nextActiveSessionId
+      || employees.some(item => (item !== current && item.activeSessionId === nextActiveSessionId)
+        || item.archivedSessionIds.includes(nextActiveSessionId))
+      || isSessionDeleted(nextActiveSessionId, options)) return null;
+    if (previousSessionId === nextActiveSessionId) return { employee: current, previousSessionId };
     const archived = current.archivedSessionIds.includes(previousSessionId)
       ? [...current.archivedSessionIds]
       : [...current.archivedSessionIds, previousSessionId];

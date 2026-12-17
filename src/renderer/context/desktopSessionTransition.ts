@@ -4,7 +4,8 @@ import { i18n } from '@/i18n';
 interface DesktopSessionTransitionOptions {
   sessionId: string;
   tabId: string;
-  newDesktopSession: (args: { oldSessionId: string; tabId: string }) => Promise<NewDesktopSessionResult>;
+  employeeId?: string;
+  newDesktopSession: (args: { oldSessionId: string; tabId: string; employeeId?: string }) => Promise<NewDesktopSessionResult>;
   onNewSidecar?: (sourceSessionId: string) => Promise<boolean>;
   adoptMigratedSession: (newSessionId: string, options: { sidecarAlreadyMigrated: true; newConversation: true }) => Promise<boolean>;
   releaseMigratedTabOwner: (sessionId: string, tabId: string) => Promise<unknown>;
@@ -31,7 +32,14 @@ export async function transitionDesktopSession(
   let migratedSessionId: string | null = null;
 
   try {
-    const result = await newDesktopSession({ oldSessionId: sessionId, tabId });
+    const result = await newDesktopSession({
+      oldSessionId: sessionId, tabId, ...(options.employeeId ? { employeeId: options.employeeId } : {}),
+    });
+    if (result.createNewSidecar && options.employeeId) {
+      // A parallel pending Tab is not a committed successor of this employee.
+      reportError(desktopTransitionError());
+      return false;
+    }
     if (result.createNewSidecar) return await onNewSidecar?.(sessionId) ?? false;
     migratedSessionId = result.newSessionId;
 

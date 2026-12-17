@@ -16,6 +16,7 @@ import {
     findDuplicateEmployeeInTeam,
     formatDuplicateEmployeeNameError,
 } from '../../shared/employeeName';
+import { uniqueActiveEmployee } from '../../shared/activeEmployee';
 import { useEmployees } from '@/hooks/useEmployees';
 
 import type { SessionMetadata } from '@/api/sessionClient';
@@ -80,7 +81,7 @@ export default function SessionContextMenu({
 
     const validateRenameTitle = useCallback(
         (candidateTitle: string): string | null => {
-            const currentEmployee = employees.find((emp) => emp.activeSessionId === session.id);
+            const currentEmployee = uniqueActiveEmployee(employees, session.id);
             if (!currentEmployee) return null;
             const duplicate = findDuplicateEmployeeInTeam(
                 employees,

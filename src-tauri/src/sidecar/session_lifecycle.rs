@@ -167,14 +167,19 @@ pub async fn cmd_new_desktop_session<R: Runtime>(
     state: tauri::State<'_, ManagedSidecarManager>,
     oldSessionId: String,
     tabId: String,
+    employeeId: Option<String>,
 ) -> Result<NewDesktopSessionResult, String> {
+    let target = uuid::Uuid::new_v4().to_string();
+    let turn = employeeId.map(|id| crate::employee_store::PublishedTurn::reserve(id, &oldSessionId, &target)).transpose()?;
     if let Some(result) =
-        crate::im::handover::new_channel_desktop_session(&app, state.inner(), &oldSessionId, &tabId)
+        crate::im::handover::new_channel_desktop_session(&app, state.inner(), &oldSessionId, &tabId, &target)
             .await?
     {
+        if let (Some(turn), Some(id)) = (&turn, &result.new_session_id) {
+            turn.commit(id)?;
+        }
         return Ok(result);
     }
-    let target = uuid::Uuid::new_v4().to_string();
     let Some(_lifecycle) = try_acquire_session_lifecycle(&[&oldSessionId, &target]).await else {
         return preserve_desktop_session(&app, state.inner(), &oldSessionId, &tabId).await;
     };
@@ -235,6 +240,7 @@ pub async fn cmd_new_desktop_session<R: Runtime>(
     {
         return Err("Session owners changed before new conversation committed".to_string());
     }
+    if let Some(turn) = turn { turn.commit(&target)?; }
     Ok(NewDesktopSessionResult::migrated(target))
 }
 
@@ -2989,6 +2995,7 @@ mod session_lifecycle_tests {
                     app.state(),
                     source.into(),
                     "recovering-tab".into(),
+                    None,
                 ),
             )
             .await
@@ -3047,6 +3054,7 @@ mod session_lifecycle_tests {
                     app.state(),
                     "discovery-source".into(),
                     "wrong-tab".into(),
+                    None,
                 )
             )
             .await
@@ -3059,6 +3067,7 @@ mod session_lifecycle_tests {
                     app.state(),
                     "discovery-source".into(),
                     "actual-tab".into(),
+                    None,
                 ),
             )
             .await

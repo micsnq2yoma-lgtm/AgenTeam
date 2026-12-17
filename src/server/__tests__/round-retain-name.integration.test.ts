@@ -176,7 +176,9 @@ it.each([false, true])('explicit recovery and rename survive a cold roster read 
   const desk = { ...owner, permissionMode: 'plan', roleTitle: '审校', workdirId: 'desk-workdir',
     defaultTarget: { runtime: 'builtin', model: 'fixture-model' } };
   seed(reverse ? [extra, desk] : [desk, extra]);
-  const previous = JSON.parse(raw('sessions.json'))[0];
+  // Seed the canonical runtime projection so a session index rewrite can be compared exactly.
+  const previous = store.getPersistedSessionMetadata('previous');
+  write('sessions.json', [previous, row]);
   const result = await patch({ title: '新的人工名称', titleSource: 'user' });
   expect(result.ok).toBe(true);
   const renamed = { ...desk, name: '新的人工名称', updatedAt: expect.any(String) };
