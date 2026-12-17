@@ -436,20 +436,31 @@ describe('builtin V2 execution independent of product storage', () => {
     await agent.initializeAgent(workspacePath, null, sessionId, { preWarmDisabled: true });
     const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
     const origin = { kind: 'agent-channel', surface: 'channel_message', imGroup: sourceType === 'group' } as const;
-    const beforeDispatch = vi.fn(async () => ({ accepted: true }));
+    const { createGoalOrchestrator } = await import('../session-engine/goal-orchestrator');
+    const goal = {
+      sessionId, workspacePath, id: 'synthetic-goal', objective: 'Synthetic objective', status: 'active',
+      turnCount: 2, revision: 7, controlRevision: 3, endConditions: { aiCanExit: true },
+    };
+    const claim = vi.fn();
+    const orchestrator = createGoalOrchestrator(async (path, _method, body) => {
+      if (path.startsWith('/api/goal/get?')) return { ok: true, goal: guarded ? goal : null };
+      if (path === '/api/goal/turn/claim') {
+        claim();
+        return { ok: true, goal: { ...goal, revision: 8 }, turn: { queueId: body?.queueId, turnNumber: 3 } };
+      }
+      if (path === '/api/goal/turn/finalize' || path === '/api/goal/turn/abort') return { ok: true, applied: true, goal };
+      throw new Error('Unexpected synthetic Goal request');
+    });
     const request: import('../session-engine/types').ImMessageRequest = {
       sessionId, workspacePath, message: 'IM', requestId: 'synthetic-first-im',
       scenario: { type: 'im', platform: 'feishu', sourceType },
       metadata: { source: sourceType === 'group' ? 'feishu_group' : 'feishu_private' },
       metadataBirthPending: true, analyticsOrigin: origin,
     };
-    const result = await engine.enqueueImMessage(guarded ? {
-      ...request, queueId: 'synthetic-queue', turnOwner: { kind: 'goal', id: 'synthetic-goal' },
-      turnBoundaryOnly: true, beforeDispatch,
-    } : request);
+    const result = await orchestrator.enqueueImMessage(engine, request);
     expect(result.success).toBe(true);
     await expect(engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    expect(beforeDispatch).toHaveBeenCalledTimes(guarded ? 1 : 0);
+    expect(claim).toHaveBeenCalledTimes(guarded ? 1 : 0);
     expect(await store.getActiveSessionTranscript(sessionId)?.writer.flush()).toBe(true);
     expect(store.getPersistedSessionMetadata(sessionId)).toMatchObject({ origin, source: `feishu_${sourceType}` });
   });
