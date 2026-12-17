@@ -2216,45 +2216,69 @@ it('keeps group tool grants scoped to the FIFO output owner across both SDK hook
 });
 
 it.each([
-  ['builtin', 'explicit-private', false],
-  ['builtin', 'legacy-private-source', false],
-  ['builtin', 'legacy-private-no-origin', false],
-  ['builtin', 'unknown-birth', true],
-  ['builtin', 'conflict-false-group', true],
-  ['external', 'explicit-private', false],
-  ['external', 'legacy-private-source', false],
-  ['external', 'legacy-private-no-origin', false],
-  ['external', 'unknown-birth', true],
-  ['external', 'conflict-false-group', true],
-] as const)('separates legacy birth and explicit private rows before %s Goal dispatch (%s)', async (kind, variant, restricted) => {
+  ['builtin', 'explicit-private', 'allow'],
+  ['builtin', 'legacy-private-source', 'allow'],
+  ['builtin', 'legacy-private-no-origin', 'allow'],
+  ['builtin', 'unknown-birth', 'reject-403'],
+  ['builtin', 'blank-source', 'reject-403'],
+  ['builtin', 'nonstandard-source', 'reject-403'],
+  ['builtin', 'desktop-source-on-channel', 'reject-403'],
+  ['builtin', 'conflict-false-group', 'group-restrict'],
+  ['external', 'explicit-private', 'allow'],
+  ['external', 'legacy-private-source', 'allow'],
+  ['external', 'legacy-private-no-origin', 'allow'],
+  ['external', 'unknown-birth', 'reject-403'],
+  ['external', 'blank-source', 'reject-403'],
+  ['external', 'nonstandard-source', 'reject-403'],
+  ['external', 'desktop-source-on-channel', 'reject-403'],
+  ['external', 'conflict-false-group', 'reject-403'],
+] as const)('separates legacy birth, nonstandard, and explicit private rows before %s Goal dispatch (%s)', async (kind, variant, expectedOutcome) => {
   const workspacePath = join(state.home, `goal-legacy-${kind}-${variant}`);
   await mkdir(workspacePath);
   const runtime = kind === 'builtin' ? 'builtin' : 'codex';
   let sessionId: string;
   if (variant === 'unknown-birth') {
-    // Mirrors main 594df8c31 birth_im_session + POST /sessions before /api/im/enqueue backfills source.
+    // Mirrors main 594df8c31 birth_im_session + POST /sessions + publishSessionForHandoff before /api/im/enqueue backfills source.
     const created = await store.createSession(workspacePath, {
       runtime,
       origin: { kind: 'agent-channel', surface: 'channel_message' },
     });
     sessionId = created.id;
+    expect(await store.publishSessionForHandoff(sessionId)).toBe(true);
     const persisted = store.getPersistedSessionMetadata(sessionId);
     expect(persisted?.origin).toEqual({ kind: 'agent-channel', surface: 'channel_message' });
     expect(persisted?.source).toBeUndefined();
   } else {
     sessionId = randomUUID();
+    const rawSource = variant === 'legacy-private-source'
+      ? 'wecom_private'
+      : variant === 'legacy-private-no-origin'
+        ? 'telegram_private'
+        : variant === 'conflict-false-group'
+          ? 'wecom_group'
+          : variant === 'blank-source'
+            ? '   '
+            : variant === 'nonstandard-source'
+              ? 'wecom'
+              : variant === 'desktop-source-on-channel'
+                ? 'desktop'
+                : undefined;
     await store.saveSessionMetadata({
       id: sessionId, agentDir: workspacePath, title: 'Synthetic', createdAt: 't', lastActiveAt: 't', runtime,
-      ...(variant === 'explicit-private'
-        ? { origin: { kind: 'agent-channel' as const, surface: 'channel_message' as const, imGroup: false } }
-        : variant === 'legacy-private-source'
-          ? { source: 'wecom_private' as const, origin: { kind: 'agent-channel' as const, surface: 'channel_message' as const } }
-          : variant === 'legacy-private-no-origin'
-            ? { source: 'telegram_private' as const }
-            : { source: 'wecom_group' as const, origin: { kind: 'agent-channel' as const, surface: 'channel_message' as const, imGroup: false } }),
+      ...(rawSource !== undefined ? { source: rawSource as import('../types/session').SessionSource } : {}),
+      ...(variant === 'legacy-private-no-origin'
+        ? {}
+        : {
+            origin: {
+              kind: 'agent-channel' as const,
+              surface: 'channel_message' as const,
+              ...(variant === 'explicit-private' || variant === 'conflict-false-group' ? { imGroup: false } : {}),
+            },
+          }),
     });
   }
 
+  const beforeMeta = store.getPersistedSessionMetadata(sessionId);
   const { createGoalOrchestrator } = await import('../session-engine/goal-orchestrator');
   const goal = {
     sessionId, workspacePath, id: 'synthetic', objective: 'Check', status: 'active' as const,
@@ -2267,17 +2291,19 @@ it.each([
   const prepareScheduledTurn = vi.fn(async () => ({ success: true, sessionId, permissionMode: 'custom' }));
   const getLiveSessionState = () => ({ sessionState: 'idle' as const, isBusy: false });
 
-  if (kind !== 'builtin') {
+  if (kind !== 'builtin' || expectedOutcome === 'reject-403') {
     const runInjectedTurn = vi.fn(async () => ({ success: true, enqueued: true }));
     const result = await orchestrator.runScheduledTurn(
       { kind, prepareScheduledTurn, getLiveSessionState, runInjectedTurn },
       request,
     );
-    if (restricted) {
+    if (expectedOutcome === 'reject-403') {
       expect(result).toMatchObject({ success: false, status: 403, enqueued: false });
       expect(prepareScheduledTurn).not.toHaveBeenCalled();
       expect(runInjectedTurn).not.toHaveBeenCalled();
       expect(management).not.toHaveBeenCalled();
+      // Rejected unknown/nonstandard rows must not be backfilled or mutated.
+      expect(store.getPersistedSessionMetadata(sessionId)).toEqual(beforeMeta);
     } else {
       expect(result.success).toBe(true);
       expect(runInjectedTurn).toHaveBeenCalledOnce();
@@ -2304,24 +2330,25 @@ it.each([
   const result = await orchestrator.runScheduledTurn({ ...engine, prepareScheduledTurn, getLiveSessionState }, request);
   expect(result.success).toBe(true);
   expect(checks.slice(0, 2)).toEqual(['goal', null]);
+  const restricted = expectedOutcome === 'group-restrict';
   expect.soft(checks[2]).toBe(restricted ? 'deny' : 'allow');
   const denial = { hookSpecificOutput: { permissionDecision: 'deny' } };
   if (restricted) expect(checks[3]).toMatchObject(denial);
   else expect(checks[3]).not.toMatchObject(denial);
-  if (variant === 'unknown-birth') {
-    // Unknown provenance must not be persisted or promoted as a proven group.
-    const after = store.getPersistedSessionMetadata(sessionId);
-    expect(after?.origin).toEqual({ kind: 'agent-channel', surface: 'channel_message' });
-    expect(after?.source).toBeUndefined();
-  }
 });
 
-it('isolates tool authority across busy queue interleaving, cancellation, and late agent-channel callbacks', async () => {
+it('separates busy 409 deferral from builtin queue interleaving, cancellation, and late agent-channel callbacks', async () => {
   const workspacePath = join(state.home, 'busy-queue-goal');
   await mkdir(workspacePath);
   const sessionId = randomUUID();
+  await store.saveSessionMetadata({
+    id: sessionId, agentDir: workspacePath, title: 'Busy Queue', createdAt: 't', lastActiveAt: 't',
+    runtime: 'builtin', source: 'wecom_group',
+    origin: { kind: 'agent-channel', surface: 'channel_message', imGroup: true },
+  });
   await agent.initializeAgent(workspacePath, null, sessionId, { preWarmDisabled: true });
   const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+  const { createGoalOrchestrator } = await import('../session-engine/goal-orchestrator');
   const { imRequestRegistry } = await import('../utils/im-request-registry');
   const { imGroupPolicy } = await import('../host-interaction');
   const turn = await import('../builtin-session/turn');
@@ -2396,6 +2423,19 @@ it('isolates tool authority across busy queue interleaving, cancellation, and la
     });
     expect(turn1.success).toBe(true);
     await turn1Entered;
+
+    // Scheduled Goal dispatch defers with 409 while the live session is busy.
+    const busyManagement = vi.fn();
+    const busyOrchestrator = createGoalOrchestrator(busyManagement);
+    const busyDeferral = await busyOrchestrator.runScheduledTurn(engine, {
+      goal: {
+        sessionId, workspacePath, id: 'busy-deferral', objective: 'Defer while busy', status: 'active',
+        turnCount: 1, revision: 1, controlRevision: 1, endConditions: { aiCanExit: true },
+      },
+      queueId: randomUUID(), expectedControlRevision: 1, turnNumber: 2,
+    });
+    expect(busyDeferral).toMatchObject({ success: false, enqueued: false, status: 409, code: 'goal_work_pending' });
+    expect(busyManagement).not.toHaveBeenCalled();
 
     // Queue a group Goal (no requestId), a cancelled group Goal, and a private turn while busy.
     const goalQueueId = randomUUID();
