@@ -5,7 +5,15 @@
 // Keep the suffix conventions in lock-step with renderer / SessionMetadata type
 // (`SessionSource = 'desktop' | `${string}_private` | `${string}_group`).
 
+import type { SessionOrigin } from '../../shared/session-origin';
+import type { InteractionScenario } from '../system-prompt';
 import type { SessionSource } from '../types/session';
+
+// Birth is a peer fact, independent of analytics attribution and any bound DM.
+export function imBirthOrigin(scenario: InteractionScenario): SessionOrigin | undefined {
+  if (scenario.type !== 'im' && scenario.type !== 'agent-channel') return undefined;
+  return { kind: 'agent-channel', surface: 'channel_message', imGroup: scenario.sourceType === 'group' };
+}
 
 export function isImSourcedSession(source: SessionSource | string | undefined | null): boolean {
   if (!source) return false;

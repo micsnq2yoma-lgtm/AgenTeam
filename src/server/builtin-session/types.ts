@@ -163,6 +163,7 @@ export type MessageQueueItem = {
   deferredSessionMetadata?: {
     scenario: SessionMaterializationScenario;
     origin?: SessionOrigin;
+    source?: SessionSource;
     allowLazyMaterialization: boolean;
   };
   /** Frozen at the runtime admission seam for terminal activity policy. */

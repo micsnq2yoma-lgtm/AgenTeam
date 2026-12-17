@@ -5802,6 +5802,7 @@ async function persistSessionMetadataForAdmittedMessage(
   params: {
     scenario: SessionMaterializationScenario;
     origin?: SessionOrigin;
+    source?: SessionSource;
     allowLazyMaterialization: boolean;
   },
 ): Promise<void> {
@@ -5837,6 +5838,7 @@ async function persistSessionMetadataForAdmittedMessage(
       params.scenario,
       params.origin,
     );
+    if (params.source) sessionMeta.source = params.source;
     Object.assign(sessionMeta, buildOwnedFreezeSnapshotPatch());
     try {
       await saveSessionMetadata(sessionMeta);
@@ -9909,19 +9911,17 @@ export async function enqueueUserMessage(
     }
   }
 
-  const deferredSessionMetadata = options?.beforeDispatch
-    ? {
-        scenario: currentScenario.type,
-        origin: options.sessionBirthOrigin,
-        allowLazyMaterialization: canLazyMaterializeForThisMessage(),
-      }
-    : undefined;
+  // Capture peer facts before a Goal guard defers the first metadata write.
+  const birth = {
+    scenario: currentScenario.type,
+    origin: options?.sessionBirthOrigin,
+    source: options?.sessionBirthOrigin?.kind === 'agent-channel'
+      && options.sessionBirthOrigin.imGroup !== undefined ? metadata?.source : undefined,
+    allowLazyMaterialization: canLazyMaterializeForThisMessage(),
+  };
+  const deferredSessionMetadata = options?.beforeDispatch ? birth : undefined;
   if (!deferredSessionMetadata) {
-    await persistSessionMetadataForAdmittedMessage(trimmed, {
-      scenario: currentScenario.type,
-      origin: options?.sessionBirthOrigin,
-      allowLazyMaterialization: canLazyMaterializeForThisMessage(),
-    });
+    await persistSessionMetadataForAdmittedMessage(trimmed, birth);
   }
 
   if (admissionTicket?.canceled) {

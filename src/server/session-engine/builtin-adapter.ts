@@ -118,6 +118,7 @@ import {
 } from '../SessionStore';
 import type { SessionMessage } from '../types/session';
 import { getLatestAssistantResultFromMessages, NO_TEXT_RESPONSE } from '../inbox/latest-result';
+import { imBirthOrigin } from '../utils/im-source';
 import { shrinkReplayContentForClient } from '../utils/session-message-preview';
 import {
   DESKTOP_CHANNEL_DELIVERY,
@@ -533,6 +534,7 @@ export function createBuiltinSessionEngine(): SessionEngine {
         request.analyticsOrigin,
         {
           allowLazySessionMaterialization: request.metadataBirthPending === true,
+          sessionBirthOrigin: imBirthOrigin(request.scenario),
           queueId: request.queueId,
           turnOwner: request.turnOwner,
           onTerminal: request.onTerminal,
