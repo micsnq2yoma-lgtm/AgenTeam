@@ -1294,3 +1294,60 @@ it('releases legacy progress after failure and ignores late progress after ready
     await act(async () => { expect(await result.current.checkForUpdate()).toBe('ready'); });
   } finally { unmount(); mocks.invoke.mockReset(); }
 });
+
+it.each(['malformed', 'transport'])('does not start a legacy download when detection fails (%s)', async kind => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') {
+      if (kind === 'transport') throw new Error('OFFLINE');
+      return { ...makeSnapshot(), phase: 'paused' };
+    }
+    if (command === 'updater_check_for_update') return makeSnapshot({ sequence: 2 });
+    return null;
+  });
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(31 * 60 * 1000); });
+    await act(async () => { await result.current.checkForUpdate(); });
+    const calls = mocks.invoke.mock.calls.map(([name]) => name);
+    expect(calls).not.toContain('check_and_download_update');
+    expect(calls).not.toContain('check_available_update_version');
+    expect(calls).toContain('updater_check_for_update');
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('does not let a delayed exception mask a confirmed ready event', async () => {
+  let reject!: (error: Error) => void;
+  const request = new Promise<UpdaterSnapshot>((_, fail) => { reject = fail; });
+  const coordinator = new UpdaterCoordinator(makePort(makeSnapshot(), { checkNow: () => request }));
+  await coordinator.start();
+  const check = coordinator.checkNow({ manual: true });
+  coordinator.handleSnapshot(makeSnapshot({ sequence: 3, phase: 'ready', generation: 0,
+    version: '0.8.20', releaseId: 'stable-20', operationId: null }));
+  reject(new Error('OFFLINE'));
+  await check;
+  expect(selectUpdaterSurface(coordinator.getState())).toMatchObject({
+    topbarUpdateVisible: true, errorCode: null, updateDownloading: false,
+  });
+});
+
+it('releases a legacy transfer with no progress and rejects tagged beta events', async () => {
+  mocks.platform = 'windows-x86_64';
+  const listeners = captureListeners();
+  mocks.invoke.mockResolvedValue(null);
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    act(() => listeners.get('updater:download-started')?.({ payload: { version: '0.8.20' } }));
+    expect(result.current.updateDownloading).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    expect(result.current.updateDownloading).toBe(false);
+    act(() => listeners.get('updater:ready-to-restart')?.({ payload: { version: '0.8.99', channel: 'beta' } }));
+    expect(result.current.updateReady).toBe(false);
+    await act(async () => { expect(await result.current.checkForUpdate()).toBe('up-to-date'); });
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
