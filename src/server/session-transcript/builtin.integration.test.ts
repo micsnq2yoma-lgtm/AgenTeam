@@ -424,6 +424,36 @@ describe('builtin V2 execution independent of product storage', () => {
     expect(delivery.mock.calls.find(call => call[1].text.includes('answer 2'))?.[2]).toEqual([]);
   });
 
+  it.each([
+    ['group', false],
+    ['private', false],
+    ['group', true],
+    ['private', true],
+  ] as const)('persists IM birth %s with Goal dispatch guard=%s', async (sourceType, guarded) => {
+    const workspacePath = join(state.home, 'workspace');
+    await mkdir(workspacePath);
+    const sessionId = randomUUID();
+    await agent.initializeAgent(workspacePath, null, sessionId, { preWarmDisabled: true });
+    const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+    const origin = { kind: 'agent-channel', surface: 'channel_message', imGroup: sourceType === 'group' } as const;
+    const beforeDispatch = vi.fn(async () => ({ accepted: true }));
+    const result = await engine.enqueueImMessage({
+      sessionId, workspacePath, message: 'IM', requestId: 'synthetic-first-im',
+      scenario: { type: 'im', platform: 'feishu', sourceType },
+      metadata: { source: sourceType === 'group' ? 'feishu_group' : 'feishu_private' },
+      metadataBirthPending: true, analyticsOrigin: origin,
+      ...(guarded ? {
+        queueId: 'synthetic-queue', turnOwner: { kind: 'goal' as const, id: 'synthetic-goal' },
+        turnBoundaryOnly: true as const, beforeDispatch,
+      } : {}),
+    });
+    expect(result.success).toBe(true);
+    await expect(engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    expect(beforeDispatch).toHaveBeenCalledTimes(guarded ? 1 : 0);
+    expect(await store.getActiveSessionTranscript(sessionId)?.writer.flush()).toBe(true);
+    expect(store.getPersistedSessionMetadata(sessionId)).toMatchObject({ origin, source: `feishu_${sourceType}` });
+  });
+
   it.each(['v1', 'v2'] as const)('keeps %s identity across real builtin IM, Inbox and injected-turn adapters', async format => {
     const workspace = join(state.home, 'workspace');
     await mkdir(workspace);
