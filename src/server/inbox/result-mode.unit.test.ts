@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import type { InboxTurnMeta } from './types';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -22,6 +24,7 @@ const body = '过程一🌲\n过程二'.repeat(2000) + '终稿';
 let root: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'result-mode-'));
+  vi.mocked(deliverNetworkReturn).mockReset();
   io.dir = join(root, 'refs');
   vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '8123');
   io.fetch.mockReset().mockImplementation(async () =>
@@ -184,14 +187,82 @@ it('projects long idle and running answers in every mode from the same original'
   expect(await readdir(io.dir)).toHaveLength(1);
 });
 
-it('never downgrades a recovered remote receipt to an inline return', async () => {
-  const networkReturn = { opId: '00000000-0000-4000-8000-000000000001', returnRouteId: '00000000-0000-4000-8000-000000000002' };
-  registerPendingSessionWatch({ ...watch, networkReturn });
+const remote = {
+  opId: '00000000-0000-4000-8000-000000000001',
+  returnRouteId: '00000000-0000-4000-8000-000000000002',
+};
+
+// Two independent Node processes use the production store. Only synthetic metadata
+// passes through stdin/stdout. No host identity, management port or credentials.
+function runStoreChild(action: 'write' | 'read', input: InboxTurnMeta[] = []): InboxTurnMeta[] {
+  const script = `
+    import { readFileSync, realpathSync } from 'node:fs';
+    import { join, dirname } from 'node:path';
+    import { tmpdir } from 'node:os';
+    const [action, root] = process.argv.slice(1);
+    if (process.env.AGENTEAM_QA_SANDBOX !== '1' || !root ||
+        dirname(realpathSync(root)) !== realpathSync(tmpdir()) ||
+        join(root, 'data') !== process.env.AGENTEAM_DATA_DIR ||
+        readFileSync(join(root, 'marker'), 'utf8') !== 'synthetic-04') process.exit(81);
+    const store = await import('./src/server/inbox/turn-meta-store.ts');
+    if (store.getInboxTurnMetaFilePath('target') !== join(root, 'data', 'inbox-turn-meta', 'target.json')) process.exit(82);
+    if (action === 'write') {
+      for (const meta of JSON.parse(readFileSync(0, 'utf8'))) store.persistInboxTurnMeta(meta, 'target');
+    } else if (action === 'read') {
+      process.stdout.write(JSON.stringify(store.loadPersistedInboxTurnMetas('target')));
+    } else process.exit(83);
+  `;
+  const stdout = execFileSync(process.execPath, [
+    '--import', 'tsx/esm', '--input-type=module', '--eval', script, action, root,
+  ], {
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TMPDIR: tmpdir(), TEMP: tmpdir(), TMP: tmpdir(),
+      HOME: join(root, 'home'), USERPROFILE: join(root, 'home'), AGENTEAM_DATA_DIR: join(root, 'data'), AGENTEAM_QA_SANDBOX: '1', TSX_DISABLE_CACHE: '1',
+    },
+    encoding: 'utf8', input: JSON.stringify(input), timeout: 10000,
+  });
+  return action === 'write' ? [] : JSON.parse(stdout);
+}
+
+it('keeps remote ref and receipt closed after a fresh process reloads turn metadata', async () => {
+  const entries = (['ref', 'receipt'] as const).map(resultMode => ({
+    fromSessionId: 'caller', fromLabel: 'caller', originalMessageId: 'request-' + resultMode,
+    originalSnippet: 'query', networkReturn: remote, resultMode, replyBack: true,
+  }));
+  await writeFile(join(root, 'marker'), 'synthetic-04', { flag: 'wx' });
+  runStoreChild('write', entries);
+  const persisted = await readFile(join(root, 'data', 'inbox-turn-meta', 'target.json'), 'utf8');
+  expect(JSON.parse(persisted).metas).toMatchObject(entries);
+  const recovered = runStoreChild('read');
+  expect(recovered).toMatchObject(entries);
+  for (const meta of recovered) {
+    // Watches are in-memory only. Recreate this boundary explicitly.
+    registerPendingSessionWatch({ ...watch, watchId: meta.originalMessageId, networkReturn: remote,
+      resultMode: meta.resultMode });
+    await deliverSessionWatchEvents('target', { text: body, turnId: 'turn' }, [meta]);
+    expect(deliverNetworkReturn).not.toHaveBeenCalled();
+    expect(io.fetch).not.toHaveBeenCalled();
+    expect(await readdir(root)).not.toContain('refs');
+    expect(await readdir(join(root, 'data'))).toEqual(['inbox-turn-meta']);
+  }
+}, 30000);
+
+it('returns full remote request and active watch bodies inline through distinct routes', async () => {
+  const watchRoute = { ...remote, returnRouteId: '00000000-0000-4000-8000-000000000003' };
+  registerPendingSessionWatch({ ...watch, networkReturn: watchRoute, resultMode: 'full' });
+  vi.mocked(deliverNetworkReturn).mockResolvedValue('delivered');
   await deliverSessionWatchEvents('target', { text: body, turnId: 'turn' }, [{
     fromSessionId: 'caller', fromLabel: 'caller', originalMessageId: 'r', originalSnippet: 'query',
-    networkReturn, resultMode: 'receipt', replyBack: true,
+    networkReturn: remote, resultMode: 'full', replyBack: true,
   }]);
-  expect(deliverNetworkReturn).not.toHaveBeenCalled();
+  expect(deliverNetworkReturn).toHaveBeenCalledTimes(2);
+  expect(deliverNetworkReturn).toHaveBeenCalledWith(remote, expect.objectContaining({
+    type: 'send.result', requestEventId: 'r', payload: body,
+  }));
+  expect(deliverNetworkReturn).toHaveBeenCalledWith(watchRoute, expect.objectContaining({
+    type: 'watch.completed', watchId: 'watch', latestResult: body,
+  }));
+  expect(pendingSessionWatchCount()).toBe(0);
   expect(io.fetch).not.toHaveBeenCalled();
   expect(await readdir(root)).toEqual([]);
 });
