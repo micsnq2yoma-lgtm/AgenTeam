@@ -168,7 +168,9 @@ describe('SettingsPage About beta channel controls', () => {
     expect(container.querySelector('[data-update-channel-control]')).toBeNull();
   });
 
-  it('retains verified Ready delivered during a real check and ignores its late response', async () => {
+  it.each(['event', 'reply', 'manual-download'] as const)('keeps About truthful through a real check (%s)', async path => {
+    const english = path === 'reply';
+    if (english) await i18n.changeLanguage('en-US');
     const idle = createInitialUpdaterSnapshot({ sequence: 1, runningVersion: '0.8.19' });
     let settle!: (snapshot: UpdaterSnapshot) => void;
     const response = new Promise<UpdaterSnapshot>(resolve => { settle = resolve; });
@@ -184,6 +186,10 @@ describe('SettingsPage About beta channel controls', () => {
     settingsMocks.invoke.mockImplementation(async (name: string) => {
       if (name === 'updater_get_state') return idle;
       if (name === 'updater_check_for_update') return response;
+      if (name === 'updater_download_available') return {
+        ...idle, sequence: 4, phase: 'downloading', version: '0.8.20',
+        progress: { downloadedBytes: 40, totalBytes: 100 },
+      };
       if (name === 'updater_install_ready') return { started: true };
       return null;
     });
@@ -191,22 +197,45 @@ describe('SettingsPage About beta channel controls', () => {
       const updater = useUpdater();
       return <Settings initialSection="about" updateVersion={updater.updateVersion}
         updateReady={updater.updateReady} updateNotes={updater.updateNotes}
+        updatePhase={updater.updatePhase} updateAvailable={updater.updateAvailable}
+        updateProgress={updater.updateProgress} onDownloadAvailable={updater.downloadAvailableUpdate}
         updateDownloading={updater.updateDownloading} updateChecking={updater.updateChecking}
         onCheckForUpdate={updater.checkForUpdate} onRestartAndUpdate={updater.restartAndUpdate} />;
     }
     try {
       render(<ThemeRuntimeProvider selection={null}><ToastProvider><About /></ToastProvider></ThemeRuntimeProvider>);
-      fireEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+      const button = await screen.findByRole('button', { name: english ? 'Check for Updates' : '检查更新' });
+      fireEvent.click(button);
       await waitFor(() => expect(settingsMocks.invoke).toHaveBeenCalledWith('updater_check_for_update', { auto: false }));
-      act(() => emit({ ...idle, sequence: 3, phase: 'ready', releaseId: 'stable-20', generation: 0,
-        version: '0.8.20', notes: 'Signed release notes' }));
-      await act(async () => { settle({ ...idle, sequence: 2, phase: 'checking' }); await response; });
-      expect(screen.queryByText(/发现新版本，正在下载/)).toBeNull();
+      const count = (command: string) => settingsMocks.invoke.mock.calls.filter(([name]) => name === command).length;
+      const ready: UpdaterSnapshot = { ...idle, sequence: 5, phase: 'ready', releaseId: 'stable-20',
+        generation: 0, version: '0.8.20', notes: 'Signed release notes' };
+      if (path === 'event') {
+        act(() => emit(ready));
+        await act(async () => { settle({ ...idle, sequence: 2, phase: 'checking' }); await response; });
+      } else if (path === 'reply') {
+        await act(async () => { settle(ready); await response; });
+      } else {
+        await act(async () => {
+          settle({ ...idle, sequence: 3, phase: 'available', version: ready.version, notes: ready.notes });
+          await response;
+        });
+        expect(count('updater_download_available')).toBe(0);
+        expect(screen.getByText('Signed release notes')).toBeInTheDocument();
+        const download = screen.getByRole('button', { name: '下载并更新' });
+        fireEvent.click(download);
+        fireEvent.click(download);
+        expect(await screen.findByText(/40%/)).toBeInTheDocument();
+        act(() => emit(ready));
+      }
+      expect(screen.queryByText(/发现新版本，正在下载|New version found. Downloading/)).toBeNull();
       expect(screen.getByText('Signed release notes')).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: '重启安装' }));
+      expect(screen.queryByText(/内测版|Beta/)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: english ? 'Restart to Install' : '重启安装' }));
       await waitFor(() => expect(settingsMocks.invoke).toHaveBeenCalledWith('updater_install_ready'));
-      expect(settingsMocks.invoke.mock.calls.map(([name]) => name)).not.toContain('updater_download_available');
-      expect(settingsMocks.invoke.mock.calls.map(([name]) => name)).not.toContain('check_and_download_update');
+      expect(count('updater_check_for_update')).toBe(1);
+      expect(count('updater_download_available')).toBe(path === 'manual-download' ? 1 : 0);
+      expect(count('check_and_download_update')).toBe(0);
     } finally {
       linux.mockRestore();
       desktop.mockRestore();
