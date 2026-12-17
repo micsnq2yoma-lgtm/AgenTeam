@@ -7,7 +7,6 @@ import { isProjectArchived, isProjectVisibleToUser, type WorkspaceTemplateSource
 import { buildProactiveAgentTogglePatch } from '../../shared/proactiveAgentPolicy';
 import {
   executionTargetFromLegacyMetadata,
-  legacyMetadataFromExecutionTarget,
   type ExecutionTarget,
 } from '../../shared/executionTarget';
 import type { AgentConfig } from '../../shared/types/agent';
@@ -52,13 +51,15 @@ import {
   removeEmployeeById,
   removeEmployeeIdentityFile,
   renameEmployee,
-  resetEmployeeActiveSession,
   resolveAgenTeamHomeDir,
   upsertEmployee,
   writeEmployeeIdentityFile,
   type EmployeeRecord,
   type EmployeeStoreOptions,
 } from './employee-store';
+
+import { currentEmployee, persistReset, readResetRoster, readResetSession, type ResetDependencies } from './reset-persistence';
+import { resolveResetTarget } from './reset-target';
 
 export interface EmployeeAdminResult extends Record<string, unknown> {
   success: boolean;
@@ -72,13 +73,12 @@ export interface TeamAdminDeps extends EmployeeStoreOptions {
   handleAgentShow: (payload: { agentId?: string }) => Promise<EmployeeAdminResult>;
 }
 
-export interface EmployeeAdminDeps extends EmployeeStoreOptions {
+export interface EmployeeAdminDeps extends ResetDependencies {
   callerSessionId: string;
   sourceKind: 'internal-session' | 'external-cli';
   resolveRegistry?: typeof resolvePersistedAgentWorkspaceRegistry;
   startSession?: typeof handleAdminSessionStart;
   sendInbox?: typeof handleAdminInbox;
-  saveMetadata?: typeof saveSessionMetadata;
   deleteSession?: typeof deleteSession;
 }
 
@@ -1005,126 +1005,94 @@ export async function handleEmployeeSend(
 }
 
 export async function handleEmployeeReset(
-  payload: { employeeId?: string; id?: string },
+  payload: { employeeId?: string; id?: string; teamAgentId?: string; previousSessionId?: string },
   deps: EmployeeAdminDeps,
 ): Promise<EmployeeAdminResult> {
   const employeeId = (payload.employeeId ?? payload.id ?? '').trim();
-  if (!employeeId) {
-    return {
-      success: false,
-      code: 'ARGUMENT_REQUIRED',
-      error: 'employee reset requires <employeeId>.',
-    };
+  if (!isSafeEmployeeIdentifier(employeeId)) {
+    return { success: false, code: 'ARGUMENT_REQUIRED', error: 'employee reset requires <employeeId>.' };
   }
-  if (isEmployeeDeleted(employeeId, { homeDir: deps.homeDir })) {
-    return {
-      success: false,
-      code: 'EMPLOYEE_DELETED',
-      error: `Employee '${employeeId}' has been deleted.`,
-    };
-  }
-  const employee = getEmployeeById(employeeId, { homeDir: deps.homeDir });
-  if (!employee) {
-    return {
-      success: false,
-      code: 'employee_not_found',
-      error: `Employee '${employeeId}' not found.`,
-    };
-  }
-
-  let registry: Awaited<ReturnType<typeof resolvePersistedAgentWorkspaceRegistry>>;
+  const options = { homeDir: deps.homeDir };
   try {
-    registry = await (deps.resolveRegistry ?? resolvePersistedAgentWorkspaceRegistry)();
-  } catch (error) {
-    const failure = agentWorkspaceIdentityFailure(error);
-    return {
-      success: false,
-      code: failure.code ?? 'agent_identity_conflict',
-      error: failure.error,
-    };
-  }
-
-  const identity = registry.agentProjections.find((item) => item.agentId === employee.teamAgentId);
-  if (!identity || (identity.project && !isProjectVisibleToUser(identity.project))) {
-    return {
-      success: false,
-      code: 'team_not_found',
-      error: `Team '${employee.teamAgentId}' not found for employee '${employeeId}'.`,
-    };
-  }
-
-  const nextSessionId = randomUUID();
-  const agent = identity.agent as unknown as AgentConfig;
-  const legacyProjection = employee.defaultTarget
-    ? legacyMetadataFromExecutionTarget(employee.defaultTarget)
-    : undefined;
-  const effectiveRuntime: RuntimeType = legacyProjection?.runtime ?? ((agent.runtime ?? 'builtin') as RuntimeType);
-  const config = registry.config ?? loadConfig();
-  const metadata = createMaterializedSessionMetadata({
-    agentDir: identity.workspacePath,
-    sessionId: nextSessionId,
-    scenario: 'desktop',
-    agent,
-    runtimeOverride: effectiveRuntime,
-    runtimeSourceOverride: legacyProjection?.runtimeSource,
-    managedCodexProviderReady: isManagedCodexProviderReady(config),
-    permissionPolicy: resolveSessionBirthPermissionPolicy(
-      identity.workspacePath,
-      config,
-      identity.project,
-    ),
-    title: employee.name,
-    titleSource: 'user',
-  });
-  metadata.employeeId = employee.id;
-  if (employee.defaultTarget) {
-    metadata.activeTarget = employee.defaultTarget;
-  }
-  if (legacyProjection?.providerId) {
-    metadata.providerId = legacyProjection.providerId;
-  }
-  if (legacyProjection?.model) {
-    metadata.model = legacyProjection.model;
-  }
-  if (legacyProjection?.reasoningEffort) {
-    metadata.reasoningEffort = legacyProjection.reasoningEffort;
-  }
-  if (employee.permissionMode) {
-    metadata.permissionMode = employee.permissionMode;
-  }
-  // Persist the rotated active/archived session IDs into employees.json BEFORE
-  // writing the new session into sessions.json so concurrent Rust migration
-  // (`ensure_migrated_in_dir`) can never promote the new session as a split
-  // duplicate employee. Roll back employees.json if metadata persistence fails.
-  const resetResult = resetEmployeeActiveSession(employee.id, nextSessionId, {
-    homeDir: deps.homeDir,
-  });
-  if (!resetResult) {
-    return {
-      success: false,
-      code: 'employee_not_found',
-      error: `Employee '${employeeId}' not found.`,
-    };
-  }
-
-  try {
-    await (deps.saveMetadata ?? saveSessionMetadata)(metadata);
-  } catch (error) {
-    try {
-      upsertEmployee(employee, { homeDir: deps.homeDir });
-    } catch {
-      // Best-effort rollback.
+    const initial = readResetRoster(options);
+    if (initial.deletedEmployeeIds.includes(employeeId)) {
+      return { success: false, code: 'EMPLOYEE_DELETED', error: 'Employee has been deleted.' };
     }
-    throw error;
+    if (!initial.employees.some(row => row.id === employeeId)) {
+      return { success: false, code: 'employee_not_found', error: 'Employee not found.' };
+    }
+    const expected = currentEmployee(initial, employeeId);
+    if (!deps.acquireResetLease) {
+      return { success: false, code: 'RESET_GUARD_UNAVAILABLE', error: 'Reset guard unavailable.' };
+    }
+    const gate = await deps.acquireResetLease(employeeId, options);
+    if (!gate.ok) return { ...gate, success: false };
+    try {
+      const employee = currentEmployee(readResetRoster(options), employeeId);
+      const { activeSessionId: previousSessionId, teamAgentId } = employee;
+      if (gate.lease.employeeId !== employeeId || gate.lease.previousSessionId !== previousSessionId
+        || gate.previousSessionId !== previousSessionId || gate.activeSessionId !== previousSessionId
+        || expected.activeSessionId !== previousSessionId || expected.teamAgentId !== teamAgentId
+        || (payload.teamAgentId !== undefined && payload.teamAgentId !== teamAgentId)
+        || (payload.previousSessionId !== undefined && payload.previousSessionId !== previousSessionId)) {
+        return { success: false, code: 'RESET_CONFLICT', error: 'Employee changed during reset.' };
+      }
+      const registry = await (deps.resolveRegistry ?? resolvePersistedAgentWorkspaceRegistry)();
+      const teams = registry.agentProjections.filter(item => item.agentId === teamAgentId);
+      const identity = teams[0];
+      if (teams.length !== 1 || (identity.project &&
+        (!isProjectVisibleToUser(identity.project) || isProjectArchived(identity.project)))) {
+        return { success: false, code: 'team_not_found', error: 'Employee team unavailable.' };
+      }
+      const old = readResetSession(employee, identity.workspacePath, options);
+      const target = resolveResetTarget(employee, old);
+      const managed = target.activeTarget.executor === 'managed-codex';
+      if (managed && (!registry.config || !isManagedCodexProviderReady(registry.config))) {
+        return { success: false, code: 'invalid_provider_id', error: 'Managed Codex is unavailable.' };
+      }
+      // Project the target BEFORE snapshotting to keep the provider route and
+      // runtime binding consistent even when the team uses another provider.
+      const metadata = createMaterializedSessionMetadata({
+        agentDir: identity.workspacePath,
+        sessionId: randomUUID(),
+        scenario: 'desktop',
+        agent: {
+          ...(identity.agent as unknown as AgentConfig),
+          runtime: target.runtime, providerId: target.providerId, model: target.model,
+        },
+        runtimeOverride: target.runtime,
+        runtimeSourceOverride: target.runtimeSource,
+        managedCodexProviderReady: managed,
+        title: employee.name,
+        titleSource: 'user',
+      });
+      Object.assign(metadata, target, { employeeId });
+      const updated = await persistReset(employee, metadata, deps);
+      const activeSessionId = updated.activeSessionId;
+      const event = {
+        teamAgentId, employeeId, previousSessionId, activeSessionId,
+        eventId: JSON.stringify([teamAgentId, employeeId, previousSessionId, activeSessionId]),
+        occurredAt: new Date().toISOString(),
+      };
+      try {
+        await deps.emitReset?.(event);
+      } catch {
+        console.warn('[employee] Reset committed but notification failed.');
+      }
+      return { success: true, employee: updated, data: updated, previousSessionId, activeSessionId, event };
+    } finally {
+      try {
+        await gate.lease.release();
+      } catch {
+        console.warn('[employee] Reset lease release failed.');
+      }
+    }
+  } catch (error) {
+    return {
+      success: false, code: 'RESET_FAILED',
+      error: error instanceof Error ? error.message : 'Employee reset failed.',
+    };
   }
-
-  return {
-    success: true,
-    employee: resetResult.employee,
-    data: resetResult.employee,
-    previousSessionId: resetResult.previousSessionId,
-    activeSessionId: nextSessionId,
-  };
 }
 
 export async function handleEmployeeRename(
