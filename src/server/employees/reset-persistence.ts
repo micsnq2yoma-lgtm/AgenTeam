@@ -2,7 +2,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { workspacePathsEqual } from '../../shared/workspacePath';
-import { publishSessionForHandoff, saveSessionMetadata } from '../SessionStore';
+import { getActiveSessionTranscript, publishSessionForHandoff, saveSessionMetadata } from '../SessionStore';
 import type { SessionMetadata } from '../types/session';
 import {
   readEmployeesStoreStrict, resolveAgenTeamHomeDir, resolveEmployeesFilePath, writeEmployeesStore,
@@ -58,11 +58,16 @@ export function currentEmployee(store: EmployeesStoreState, id: string) {
 }
 
 // Read the index without recovery, deduplication or a live transcript overlay.
-export function readResetSession(employee: EmployeeRecord, workspace: string, options: EmployeeStoreOptions) {
+export function readResetSession(
+  employee: EmployeeRecord, workspace: string, options: EmployeeStoreOptions, mustBeAbsent?: string,
+) {
   const path = join(resolveAgenTeamHomeDir(options.homeDir), 'sessions.json');
   if (!lstatSync(path).isFile()) throw new Error('Invalid sessions index.');
   const rows: unknown = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
   if (!Array.isArray(rows) || rows.some(row => typeof row?.id !== 'string')) throw new Error('Invalid sessions index.');
+  if (mustBeAbsent && rows.some(row => row.id === mustBeAbsent)) {
+    throw new Error('Reset target already present in the session index.');
+  }
   const matches = rows.filter(row => row.id === employee.activeSessionId);
   const session = matches[0] as SessionMetadata & { agentId?: string };
   if (matches.length !== 1 || !workspace || !workspacePathsEqual(session.agentDir, workspace)
@@ -109,9 +114,11 @@ export async function persistReset(
     throw new Error('New session ID already in use.');
   }
   replace(store, next, deps);
+  let publicationStarted = false;
   try {
     await (deps.saveMetadata ?? saveSessionMetadata)(metadata);
-    if (!deps.saveMetadata && metadata.transcriptFormat === 2 && !(await publishSessionForHandoff(metadata.id))) {
+    publicationStarted = !deps.saveMetadata && metadata.transcriptFormat === 2;
+    if (publicationStarted && !(await publishSessionForHandoff(metadata.id))) {
       throw new Error('Session publication failed.');
     }
     const published = readResetSession(next, metadata.agentDir, deps);
@@ -129,15 +136,25 @@ export async function persistReset(
   } catch (error) {
     // Never overwrite a winning reset, recreate a deleted employee or revert
     // an unrelated concurrent edit. Restore only our own pointer and archive.
-    const latest = readEmployeesStoreStrict(deps);
+    // A timed-out V2 flush can still publish. Only compensate a reservation
+    // while the old session is verifiable and the new ID is absent on disk.
+    if (publicationStarted || getActiveSessionTranscript(next.activeSessionId)) throw error;
+    readResetSession(employee, metadata.agentDir, deps, next.activeSessionId);
+    const latest = readResetRoster(deps);
     const owner = currentEmployee(latest, employee.id);
+    // The reservation appended exactly one ID. Later appends belong to other
+    // writers; never restore the entire pre-reset array over them.
+    const archives = owner.archivedSessionIds;
+    const appendedAt = employee.archivedSessionIds.length;
     if (owner.activeSessionId === next.activeSessionId && owner.teamAgentId === employee.teamAgentId
-      && isDeepStrictEqual(owner.archivedSessionIds, next.archivedSessionIds)
+      && isDeepStrictEqual(archives.slice(0, appendedAt + 1), next.archivedSessionIds)
+      && archives.lastIndexOf(previousSessionId) === appendedAt
       && !latest.deletedSessionIds.includes(previousSessionId)
       && !latest.employees.some(row => row.id !== owner.id && (row.activeSessionId === previousSessionId
         || row.archivedSessionIds.includes(previousSessionId)))) {
       replace(latest, {
-        ...owner, activeSessionId: previousSessionId, archivedSessionIds: employee.archivedSessionIds,
+        ...owner, activeSessionId: previousSessionId,
+        archivedSessionIds: [...archives.slice(0, appendedAt), ...archives.slice(appendedAt + 1)],
         updatedAt: owner.updatedAt === next.updatedAt ? employee.updatedAt : owner.updatedAt,
       }, deps);
     }
