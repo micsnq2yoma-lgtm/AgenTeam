@@ -1187,3 +1187,66 @@ it('marks the 30-minute poll as automatic and the settings action as manual afte
     mocks.invoke.mockReset();
   }
 });
+
+it.each(['darwin-aarch64', 'windows-x86_64'])('distinguishes cold and freshly verified ready on %s', async platform => {
+  mocks.platform = platform;
+  for (const cold of [true, false]) {
+    captureListeners();
+    const ready = makeSnapshot({ phase: 'ready', sequence: 3, version: '0.8.20', releaseId: 'stable-20',
+      generation: 0, operationId: null, notes: 'Stable notes' });
+    mocks.invoke.mockImplementation(async (name: string) =>
+      name === 'updater_get_state' && !cold ? makeSnapshot() : ready);
+    const { result, unmount } = renderHook(() => useUpdater());
+    try {
+      await flush();
+      for (let i = 0; i < 2; i++) {
+        await act(async () => { expect(await result.current.checkForUpdate()).toBe('ready'); });
+        expect(result.current.updateReady).toBe(true);
+        expect(result.current.surface.updateNotes).toBe('Stable notes');
+      }
+      expect(mocks.invoke.mock.calls.filter(([name]) => name === 'updater_check_for_update')).toHaveLength(cold ? 0 : 1);
+      expect(mocks.invoke).not.toHaveBeenCalledWith('updater_download_available');
+    } finally { unmount(); mocks.invoke.mockReset(); }
+  }
+});
+
+it.each(['checking', 'authorizing', 'idle', 'downloading'] as const)('reports transfer only for an actual downloading phase (%s)', async phase => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const snapshot = makeSnapshot({ phase, version: '0.8.20' });
+  mocks.invoke.mockResolvedValue(snapshot);
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    await act(async () => {
+      const outcome = await result.current.checkForUpdate();
+      expect(outcome === 'downloading').toBe(phase === 'downloading');
+    });
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('ignores high-sequence beta residue and never invokes the obsolete switch', async () => {
+  const port = makePort(makeSnapshot({ eligible: true }));
+  const coordinator = new UpdaterCoordinator(port);
+  await coordinator.start();
+  await coordinator.switchChannel('beta');
+  expect(port.setChannel).not.toHaveBeenCalled();
+  coordinator.handleSnapshot(makeSnapshot({ channel: 'beta', selectedChannel: 'beta', sequence: 900,
+    phase: 'downloading', version: '0.8.99', progress: { downloadedBytes: 4, totalBytes: 100 } }));
+  coordinator.handleSnapshot(makeSnapshot({ sequence: 2, phase: 'available', version: '0.8.20' }));
+  expect(coordinator.getState().snapshot.version).toBe('0.8.20');
+});
+
+it('coalesces same-tick checks and downloads and releases the lock after failure', async () => {
+  const available = makeSnapshot({ sequence: 2, phase: 'available', version: '0.8.20' });
+  const checkNow = vi.fn(async () => available);
+  const downloadAvailable = vi.fn(async () => { throw new Error('OFFLINE'); });
+  const coordinator = new UpdaterCoordinator(makePort(makeSnapshot(), { checkNow, downloadAvailable }));
+  await coordinator.start();
+  await Promise.all([coordinator.checkNow(), coordinator.checkNow()]);
+  expect(checkNow).toHaveBeenCalledTimes(1);
+  await Promise.all([coordinator.downloadAvailable(), coordinator.downloadAvailable()]);
+  expect(downloadAvailable).toHaveBeenCalledTimes(1);
+  await coordinator.downloadAvailable();
+  expect(downloadAvailable).toHaveBeenCalledTimes(2);
+});

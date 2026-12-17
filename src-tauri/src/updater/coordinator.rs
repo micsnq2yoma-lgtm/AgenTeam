@@ -6771,6 +6771,34 @@ mod tests {
     }
 
     #[test]
+    fn stable_desktop_ignores_matching_beta_preference_on_both_targets() {
+        let identity = signed_in_identity();
+        for target in ["windows-x86_64", "darwin-aarch64"] {
+            let preference = beta_preference(CacheChannel::Beta);
+            assert!(matches!(
+                resolve_startup_channel(Some(preference), Some(&identity), target),
+                StartupChannelPlan::Stable { preference: None, clear_preference: true }
+            ));
+        }
+    }
+
+    #[test]
+    fn cold_desktop_discards_beta_skip_without_resetting_stable_preferences() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(root.path().into());
+        state.update_preferences.auto_check_enabled = false;
+        state.update_preferences.skipped_stable_version = Some("0.8.20".into());
+        state.update_preferences.skipped_beta_version = Some("0.8.99-beta.1".into());
+        persist_update_preferences_locked(&mut state);
+        load_and_prune_update_preferences_locked(&mut state, "0.8.19");
+        let prefs = cache::read_update_preferences(root.path()).unwrap().unwrap();
+        assert!(!prefs.auto_check_enabled);
+        assert_eq!(prefs.skipped_stable_version.as_deref(), Some("0.8.20"));
+        assert!(prefs.skipped_beta_version.is_none());
+    }
+
+    #[test]
     fn startup_preference_requires_matching_signed_in_official_identity() {
         let target = "windows-x86_64";
         let identity = signed_in_identity();
