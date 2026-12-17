@@ -808,6 +808,8 @@ export function createBuiltinSessionEngine(): SessionEngine {
         {
           allowLazySessionMaterialization: request.metadataBirthPending === true,
           queueId,
+          groupGoal: request.turnOwner?.kind === 'goal'
+            && request.scenario.type === 'agent-channel' && request.scenario.sourceType === 'group',
           turnOwner: request.turnOwner,
           onTerminal: async (outcome) => {
             observedOutcome = outcome;

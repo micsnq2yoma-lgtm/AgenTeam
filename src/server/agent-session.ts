@@ -4099,7 +4099,8 @@ function currentGroupToolDenied(tool: string, server?: unknown): boolean {
   const request = owner?.requestId ? imRequestRegistry.get(owner.requestId) : undefined;
   if (request?.groupPolicy) return denyGroupTool(request.groupPolicy, tool, server);
   // Missing request facts must not silently authorize a group tool call.
-  return !!owner?.sourceItem?.metadata?.source?.endsWith('_group')
+  return owner?.sourceItem?.groupGoal === true
+    || !!owner?.sourceItem?.metadata?.source?.endsWith('_group')
     || !!request?.source?.endsWith('_group')
     || (!owner && currentScenario.type === 'im' && currentScenario.sourceType === 'group');
 }
@@ -9470,6 +9471,7 @@ export async function enqueueUserMessage(
     onTerminal?: TurnTerminalObserver;
     allowLazySessionMaterialization?: boolean;
     sessionBirthOrigin?: SessionOrigin;
+    groupGoal?: boolean;
     queueResponseModeOverride?: 'realtime' | 'turn';
     inputSource?: 'inbox';
     /** Infrastructure-only gate after Query-changing config, before user/session persistence. */
@@ -10223,6 +10225,7 @@ export async function enqueueUserMessage(
       providerAnalytics: turnProviderAnalytics,
       inboxMeta,
       inputSource: options?.inputSource,
+      groupGoal: options?.groupGoal,
       turnOwner: options?.turnOwner,
       onTerminal: admissionCallbacks.onTerminal,
       beforeDispatch: options?.beforeDispatch,
@@ -10427,6 +10430,7 @@ export async function enqueueUserMessage(
     providerAnalytics: turnProviderAnalytics,
     inboxMeta,
     inputSource: options?.inputSource,
+    groupGoal: options?.groupGoal,
     turnOwner: options?.turnOwner,
     onTerminal: admissionCallbacks.onTerminal,
     beforeDispatch: options?.beforeDispatch,

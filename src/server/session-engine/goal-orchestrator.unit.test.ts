@@ -284,7 +284,7 @@ describe('Goal orchestrator', () => {
     });
 
     const result = await createGoalOrchestrator(client).runScheduledTurn(
-      { prepareScheduledTurn, runInjectedTurn, getLiveSessionState: () => ({ sessionState: 'idle', isBusy: false }) },
+      { kind: 'builtin', prepareScheduledTurn, runInjectedTurn, getLiveSessionState: () => ({ sessionState: 'idle', isBusy: false }) },
       {
         goal: goal(),
         queueId: 'goal-queue-3',
@@ -319,7 +319,7 @@ describe('Goal orchestrator', () => {
     }));
     const orchestrator = createGoalOrchestrator(client);
     for (let i = 0; i < 470; i++) {
-      expect(await orchestrator.runScheduledTurn({ prepareScheduledTurn, runInjectedTurn, getLiveSessionState }, {
+      expect(await orchestrator.runScheduledTurn({ kind: 'builtin', prepareScheduledTurn, runInjectedTurn, getLiveSessionState }, {
         goal: goal(), queueId: `wait-${i}`, expectedControlRevision: 3, turnNumber: 3,
       })).toMatchObject({ success: false, code: 'goal_work_pending' });
     }
@@ -327,7 +327,7 @@ describe('Goal orchestrator', () => {
     expect(runInjectedTurn).not.toHaveBeenCalled();
     expect(client).not.toHaveBeenCalled();
     getLiveSessionState.mockReturnValue({ sessionState: 'idle', isBusy: false, hasBackgroundWork: false });
-    expect(await orchestrator.runScheduledTurn({ prepareScheduledTurn, runInjectedTurn, getLiveSessionState }, {
+    expect(await orchestrator.runScheduledTurn({ kind: 'builtin', prepareScheduledTurn, runInjectedTurn, getLiveSessionState }, {
       goal: goal(), queueId: 'resumed', expectedControlRevision: 3, turnNumber: 3,
     })).toMatchObject({ success: true });
     expect(runInjectedTurn).toHaveBeenCalledOnce();
@@ -361,7 +361,7 @@ describe('Goal orchestrator', () => {
       return { success: false, enqueued: false };
     });
     const result = await createGoalOrchestrator(client).runScheduledTurn({
-      prepareScheduledTurn, runInjectedTurn,
+      kind: 'builtin', prepareScheduledTurn, runInjectedTurn,
       getLiveSessionState: () => ({ sessionState: 'idle', isBusy: false, hasBackgroundWork }),
     }, { goal: goal(), queueId: 'deferred', expectedControlRevision: 3, turnNumber: 3 });
     expect(result).toMatchObject({ success: false, code: 'goal_work_pending' });
@@ -393,7 +393,7 @@ describe('Goal orchestrator', () => {
     });
 
     const result = await createGoalOrchestrator(client).runScheduledTurn(
-      { prepareScheduledTurn, runInjectedTurn, getLiveSessionState: () => ({ sessionState: 'idle', isBusy: false }) },
+      { kind: 'builtin', prepareScheduledTurn, runInjectedTurn, getLiveSessionState: () => ({ sessionState: 'idle', isBusy: false }) },
       {
         goal: goal(),
         queueId: 'goal-orphan-turn',
