@@ -921,6 +921,28 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     expect(written).toBe(fixture);
   });
 
+  it('requires proof of a different deleted owner before retaining a tombstoned desk', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-reassigned-'));
+    tempDirs.push(homeDir);
+    const now = new Date().toISOString();
+    const dir = dirname(resolveEmployeesFilePath({ homeDir }));
+    const employees = ['shared', 'direct', 'unknown', 'foreign', 'retired'].map((id) => ({
+      id: 'desk-' + id, teamAgentId: 'project', name: id, activeSessionId: id,
+      archivedSessionIds: [], createdAt: now, updatedAt: now,
+    }));
+    writeEmployeesStore({
+      version: 1, employees, deletedEmployeeIds: ['old', 'desk-retired'],
+      deletedSessionIds: employees.map((item) => item.activeSessionId),
+    }, { homeDir });
+    writeFileSync(join(dir, 'projects.json'), JSON.stringify([{ id: 'project', agentId: 'team', path: '/work' }]));
+    writeFileSync(join(dir, 'sessions.json'), JSON.stringify(employees.map((item) => ({
+      id: item.activeSessionId, agentDir: '/work', agentId: item.name === 'foreign' ? 'other' : 'team',
+      employeeId: item.name === 'direct' ? item.id : item.name === 'unknown' ? undefined : 'old',
+    }))));
+    expect(readEmployees({ homeDir }).map((item) => item.id)).toEqual(['desk-shared']);
+    expect(readEmployeesStoreStrict({ homeDir }).deletedSessionIds).toHaveLength(5);
+  });
+
   it('keeps an archived session now active on a different desk', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-emp-shared-'));
     tempDirs.push(homeDir);

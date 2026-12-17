@@ -1184,8 +1184,10 @@ fn ensure_migrated_in_dir_excluding(
     let deleted_sess_set: HashSet<String> = store.deleted_session_ids.iter().cloned().collect();
     let before_prune = store.employees.len();
     if !deleted_emp_set.is_empty() || !deleted_sess_set.is_empty() {
+        let protected = reassigned_desks(data_dir, &store);
         store.employees.retain(|emp| {
-            !deleted_emp_set.contains(&emp.id) && !deleted_sess_set.contains(&emp.active_session_id)
+            !deleted_emp_set.contains(&emp.id)
+                && (!deleted_sess_set.contains(&emp.active_session_id) || protected.contains(&emp.id))
         });
     }
     let pruned = before_prune.saturating_sub(store.employees.len());
@@ -1498,6 +1500,57 @@ pub fn ensure_migrated() -> Result<usize, String> {
     ensure_migrated_in_dir(&dir)
 }
 
+// Older releases tombstoned A's entire archive, including sessions reassigned
+// to B. Keep the marker intact. Only a unique, independently corroborated
+// active assignment can override it for the roster, never a stale copy of A.
+fn reassigned_desks(data_dir: &Path, store: &EmployeeStoreFile) -> HashSet<String> {
+    let mut result = HashSet::new();
+    if store.deleted_employee_ids.is_empty() || store.deleted_session_ids.is_empty() {
+        return result;
+    }
+    let candidates: Vec<_> = store.employees.iter().filter(|emp| {
+        !store.deleted_employee_ids.contains(&emp.id)
+            && store.deleted_session_ids.contains(&emp.active_session_id)
+    }).collect();
+    if candidates.is_empty() {
+        return result;
+    }
+    let Ok(raw) = fs::read_to_string(data_dir.join("projects.json")) else {
+        return result;
+    };
+    let Ok(projects) = serde_json::from_str::<Vec<Value>>(strip_bom(&raw)) else {
+        return result;
+    };
+    let sessions = read_sessions_array(data_dir);
+    for emp in &candidates {
+        let sid = &emp.active_session_id;
+        if sid.is_empty() || candidates.iter().filter(|other| other.active_session_id == *sid).count() != 1 {
+            continue;
+        }
+        let mut matches = sessions.iter().filter(|s| s["id"].as_str() == Some(sid.as_str()));
+        let Some(session) = matches.next() else { continue };
+        let (Some(old), Some(team), Some(path)) = (
+            session["employeeId"].as_str(), session["agentId"].as_str(), session["agentDir"].as_str(),
+        ) else { continue };
+        if matches.next().is_some() || old.trim().is_empty() || old == emp.id
+            || !store.deleted_employee_ids.iter().any(|id| id == old)
+            || path.trim().is_empty() || team.trim().is_empty() || emp.team_agent_id.trim().is_empty()
+        {
+            continue;
+        }
+        if projects.iter().any(|p| {
+            let ids = [p["id"].as_str(), p["agentId"].as_str()];
+            ids.contains(&Some(team)) && ids.contains(&Some(emp.team_agent_id.as_str()))
+                && p["path"].as_str().is_some_and(|root| {
+                    crate::cron_task::normalize_path(root) == crate::cron_task::normalize_path(path)
+                })
+        }) {
+            result.insert(emp.id.clone());
+        }
+    }
+    result
+}
+
 pub fn list_employees_in_dir(
     data_dir: &Path,
     team_agent_id: Option<&str>,
@@ -1517,13 +1570,14 @@ pub fn list_employees_in_dir(
         .iter()
         .map(String::as_str)
         .collect();
+    let protected = reassigned_desks(data_dir, &store);
     let filter = team_agent_id.map(str::trim).filter(|s| !s.is_empty());
     Ok(store
         .employees
         .into_iter()
         .filter(|emp| {
             !deleted_emp_set.contains(emp.id.as_str())
-                && !deleted_sess_set.contains(emp.active_session_id.as_str())
+                && (!deleted_sess_set.contains(emp.active_session_id.as_str()) || protected.contains(&emp.id))
         })
         .filter(|emp| match filter {
             Some(target_team) => emp.team_agent_id == target_team,
@@ -2790,6 +2844,34 @@ mod tests {
         let after = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].id, "sess-keep");
+    }
+
+    #[test]
+    fn existing_marker_requires_proof_of_another_deleted_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = ["shared", "direct", "foreign", "unknown", "retired"];
+        let employees: Vec<_> = cases.iter().map(|id| json!({
+            "id":format!("desk-{id}"),"teamAgentId":"project","name":id,
+            "activeSessionId":id,"createdAt":"t","updatedAt":"t"
+        })).collect();
+        let sessions: Vec<_> = cases.iter().map(|id| json!({
+            "id":id,"agentDir":"/work","agentId":if *id=="foreign" {"other"} else {"team"},
+            "employeeId":match *id {"direct"=>"desk-direct","unknown"=>"",_=>"old"}
+        })).collect();
+        for (file, value) in [
+            ("projects.json", json!([{"id":"project","agentId":"team","path":"/work"}])),
+            ("sessions.json", json!(sessions)),
+            (EMPLOYEES_FILENAME, json!({"employees":employees, "deletedSessionIds":cases,
+                "deletedEmployeeIds":["old","desk-retired"]})),
+        ] {
+            std::fs::write(dir.path().join(file), value.to_string()).unwrap();
+        }
+        for _ in 0..2 {
+            let visible = list_employees_in_dir(dir.path(), None).unwrap();
+            assert_eq!(visible.len(), 1);
+            assert_eq!(visible[0].id, "desk-shared");
+        }
+        assert_eq!(deleted_employee_sessions_in_dir(dir.path()).unwrap().len(), 5);
     }
 
     #[test]

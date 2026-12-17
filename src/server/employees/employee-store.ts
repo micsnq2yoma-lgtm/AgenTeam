@@ -1,4 +1,5 @@
 import { normalizeCoordinatorGuardrails, type CoordinatorGuardrails } from '../../shared/types/employee';
+import { workspacePathsEqual } from '../../shared/workspacePath';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -355,6 +356,44 @@ export function writeEmployeesStore(
   renameWithWindowsRetry(tmpPath, filePath);
 }
 
+// Mirror Rust reassigned_desks. This exception only affects roster visibility.
+function reassignedDesks(store: EmployeesStoreState, options?: EmployeeStoreOptions): Set<string> {
+  const protectedIds = new Set<string>();
+  if (!store.deletedEmployeeIds.length || !store.deletedSessionIds.length) return protectedIds;
+  const candidates = store.employees.filter((emp) =>
+    !store.deletedEmployeeIds.includes(emp.id) && store.deletedSessionIds.includes(emp.activeSessionId));
+  if (!candidates.length) return protectedIds;
+  const readRows = (name: string): Record<string, unknown>[] => {
+    const path = join(resolveAgenTeamHomeDir(options?.homeDir), name);
+    const rows: unknown = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+    return Array.isArray(rows) ? rows.filter((row) => row && typeof row === 'object') : [];
+  };
+  try {
+    const projects = readRows('projects.json');
+    const sessions = readRows('sessions.json');
+    for (const emp of candidates) {
+      const sid = emp.activeSessionId;
+      if (!sid || candidates.filter((item) => item.activeSessionId === sid).length !== 1) continue;
+      const matches = sessions.filter((item) => item.id === sid);
+      if (matches.length !== 1) continue;
+      const { employeeId, agentId, agentDir } = matches[0];
+      if (typeof employeeId !== 'string' || !employeeId.trim() || employeeId === emp.id
+        || !store.deletedEmployeeIds.includes(employeeId) || !emp.teamAgentId?.trim()
+        || typeof agentId !== 'string' || !agentId.trim()
+        || typeof agentDir !== 'string' || !agentDir.trim()) continue;
+      if (projects.some((project) => {
+        const ids = [project.id, project.agentId];
+        return ids.includes(agentId) && ids.includes(emp.teamAgentId)
+          && typeof project.path === 'string' && workspacePathsEqual(project.path, agentDir);
+      })) protectedIds.add(emp.id);
+    }
+  } catch {
+    // Missing or unreadable evidence cannot override a deletion.
+    return new Set();
+  }
+  return protectedIds;
+}
+
 function readVisibleEmployeesFromStore(
   store: EmployeesStoreState,
   options?: EmployeeStoreOptions,
@@ -363,8 +402,9 @@ function readVisibleEmployeesFromStore(
   if (store.deletedEmployeeIds.length > 0 || store.deletedSessionIds.length > 0) {
     const deletedEmpSet = new Set(store.deletedEmployeeIds);
     const deletedSessSet = new Set(store.deletedSessionIds);
+    const protectedIds = reassignedDesks(store, options);
     visible = store.employees.filter(
-      (emp) => !deletedEmpSet.has(emp.id) && !deletedSessSet.has(emp.activeSessionId),
+      (emp) => !deletedEmpSet.has(emp.id) && (!deletedSessSet.has(emp.activeSessionId) || protectedIds.has(emp.id)),
     );
   }
   const { employees: deduplicated, renamed } = deduplicateTeamEmployeeNames(visible);
