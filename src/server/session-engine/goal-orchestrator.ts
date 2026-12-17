@@ -226,7 +226,7 @@ function goalContinuationScenario(sessionId: string): import('../system-prompt')
   return {
     type: 'agent-channel',
     platform: parts.length > 1 ? parts.slice(0, -1).join('_') : (parts[0] || 'unknown'),
-    sourceType: tail === 'group' ? 'group' : 'private',
+    sourceType: origin.imGroup === true || tail === 'group' ? 'group' : 'private',
   };
 }
 

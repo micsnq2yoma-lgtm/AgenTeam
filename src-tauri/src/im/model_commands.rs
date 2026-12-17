@@ -303,7 +303,11 @@ pub(super) async fn select_model<R: Runtime>(
             &client,
             global_port(context.manager)?,
             "/api/im/model-options",
-            Some(&json!({ "agentId": context.agent_id, "selection": option["selection"] })),
+            Some(&json!({
+                "agentId": context.agent_id,
+                "selection": option["selection"],
+                "imGroup": router::parse_session_key(context.session_key).0 == ImSourceType::Group,
+            })),
         )
         .await?;
         json!({ "requiresNewSession": true, "birth": plan["birth"] })
