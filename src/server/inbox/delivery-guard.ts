@@ -43,6 +43,10 @@ export interface InboxGuardOptions {
 
 let registrationReadMissingTestHook: ((messageId: string) => void) | null = null;
 let registrationPreLockTestHook: ((messageId: string) => void) | null = null;
+let registrationAfterLockAcquiredTestHook: ((messageId: string) => void) | null = null;
+let initialRecordPublishTestHook:
+  | ((info: { messageId: string; filePath: string; tmpPath: string }) => void)
+  | null = null;
 
 /** Deterministic test-only pause seam after a registration read found no record. */
 export function __setInboxRegistrationReadMissingHookForTest(
@@ -62,6 +66,26 @@ export function __setInboxRegistrationPreLockHookForTest(
     throw new Error('__setInboxRegistrationPreLockHookForTest is only available in tests');
   }
   registrationPreLockTestHook = hook;
+}
+
+/** Deterministic test-only pause seam after an employee lock is acquired and before the second read. */
+export function __setInboxRegistrationAfterLockAcquiredHookForTest(
+  hook: ((messageId: string) => void) | null,
+): void {
+  if (!process.env.VITEST) {
+    throw new Error('__setInboxRegistrationAfterLockAcquiredHookForTest is only available in tests');
+  }
+  registrationAfterLockAcquiredTestHook = hook;
+}
+
+/** Deterministic test-only fault seam after temp write and before exclusive publication. */
+export function __setInboxInitialRecordPublishHookForTest(
+  hook: ((info: { messageId: string; filePath: string; tmpPath: string }) => void) | null,
+): void {
+  if (!process.env.VITEST) {
+    throw new Error('__setInboxInitialRecordPublishHookForTest is only available in tests');
+  }
+  initialRecordPublishTestHook = hook;
 }
 
 export interface PendingInboxRequest {
@@ -705,6 +729,11 @@ function writeInitialRecord(root: string, record: InboxRequestRecord): boolean {
   const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
     writeFileSync(tmp, data, 'utf8');
+    initialRecordPublishTestHook?.({
+      messageId: record.messageId,
+      filePath,
+      tmpPath: tmp,
+    });
     try {
       linkSync(tmp, filePath);
       return true;
@@ -1100,6 +1129,7 @@ export function registerInboxRequest(input: {
   try {
     // Re-read ownership and registry under the cross-process lock. A reset that
     // completed while we waited must not let this request merge into a new round.
+    if (lock) registrationAfterLockAcquiredTestHook?.(messageId);
     const existing = readInboxRequestRecord(messageId, options);
     if (existing) {
       return evaluateExistingInboxRequest(root, existing, {
