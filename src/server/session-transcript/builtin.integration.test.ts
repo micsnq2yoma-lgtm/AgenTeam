@@ -2220,6 +2220,9 @@ it.each([
   ['builtin', 'legacy-private-source', 'allow'],
   ['builtin', 'legacy-private-no-origin', 'allow'],
   ['builtin', 'unknown-birth', 'reject-403'],
+  ['builtin', 'bare-private', 'reject-403'],
+  ['builtin', 'blank-prefix', 'reject-403'],
+  ['builtin', 'underscore-private', 'allow'],
   ['builtin', 'blank-source', 'reject-403'],
   ['builtin', 'nonstandard-source', 'reject-403'],
   ['builtin', 'desktop-source-on-channel', 'reject-403'],
@@ -2228,6 +2231,9 @@ it.each([
   ['external', 'legacy-private-source', 'allow'],
   ['external', 'legacy-private-no-origin', 'allow'],
   ['external', 'unknown-birth', 'reject-403'],
+  ['external', 'bare-private', 'reject-403'],
+  ['external', 'blank-prefix', 'reject-403'],
+  ['external', 'underscore-private', 'allow'],
   ['external', 'blank-source', 'reject-403'],
   ['external', 'nonstandard-source', 'reject-403'],
   ['external', 'desktop-source-on-channel', 'reject-403'],
@@ -2250,7 +2256,10 @@ it.each([
     expect(persisted?.source).toBeUndefined();
   } else {
     sessionId = randomUUID();
-    const rawSource = variant === 'legacy-private-source'
+    const rawSource = variant === 'bare-private' ? '_private'
+      : variant === 'blank-prefix' ? '   _private'
+      : variant === 'underscore-private' ? 'open_claw_wecom_private'
+      : variant === 'legacy-private-source'
       ? 'wecom_private'
       : variant === 'legacy-private-no-origin'
         ? 'telegram_private'
@@ -2291,6 +2300,9 @@ it.each([
   const prepareScheduledTurn = vi.fn(async () => ({ success: true, sessionId, permissionMode: 'custom' }));
   const getLiveSessionState = () => ({ sessionState: 'idle' as const, isBusy: false });
 
+  if (variant === 'underscore-private') {
+    expect(beforeMeta?.source).toBe('open_claw_wecom_private');
+  }
   if (kind !== 'builtin' || expectedOutcome === 'reject-403') {
     const runInjectedTurn = vi.fn(async () => ({ success: true, enqueued: true }));
     const result = await orchestrator.runScheduledTurn(
@@ -2337,7 +2349,8 @@ it.each([
   else expect(checks[3]).not.toMatchObject(denial);
 });
 
-it('separates busy 409 deferral from builtin queue interleaving, cancellation, and late agent-channel callbacks', async () => {
+it.each(['busy-409', 'fifo-cancel', 'drained-group', 'manual-group'] as const)(
+  'checks builtin Goal interleaving (%s)', async mode => {
   const workspacePath = join(state.home, 'busy-queue-goal');
   await mkdir(workspacePath);
   const sessionId = randomUUID();
@@ -2424,23 +2437,46 @@ it('separates busy 409 deferral from builtin queue interleaving, cancellation, a
     expect(turn1.success).toBe(true);
     await turn1Entered;
 
-    // Scheduled Goal dispatch defers with 409 while the live session is busy.
-    const busyManagement = vi.fn();
-    const busyOrchestrator = createGoalOrchestrator(busyManagement);
-    const busyDeferral = await busyOrchestrator.runScheduledTurn(engine, {
-      goal: {
-        sessionId, workspacePath, id: 'busy-deferral', objective: 'Defer while busy', status: 'active',
-        turnCount: 1, revision: 1, controlRevision: 1, endConditions: { aiCanExit: true },
-      },
-      queueId: randomUUID(), expectedControlRevision: 1, turnNumber: 2,
-    });
-    expect(busyDeferral).toMatchObject({ success: false, enqueued: false, status: 409, code: 'goal_work_pending' });
-    expect(busyManagement).not.toHaveBeenCalled();
+    if (mode === 'drained-group' || mode === 'manual-group') {
+      releaseTurn1();
+      await expect(engine.waitIdle(2_000, 10)).resolves.toBe(true);
+      expect(turn.peekPendingOutputOwner()).toBeNull();
+      // Probe the captured SDK hooks. Neither probe represents an SDK-originated late event.
+      if (mode === 'manual-group') await agent.setInteractionScenario(groupScenario);
+      const late = await checkHooks(mode);
+      const denial = { hookSpecificOutput: { permissionDecision: 'deny' } };
+      console.info('[B3] synthetic late hook probe', mode, late.behavior,
+        JSON.stringify(late.pre ?? {}).includes('"permissionDecision":"deny"'));
+      expect.soft(late.behavior).toBe('deny');
+      expect(late.pre).toMatchObject(denial);
+      return;
+    }
+
+    if (mode === 'busy-409') {
+      const busyManagement = vi.fn();
+      const busyOrchestrator = createGoalOrchestrator(busyManagement);
+      const busyDeferral = await busyOrchestrator.runScheduledTurn(engine, {
+        goal: {
+          sessionId, workspacePath, id: 'busy-deferral', objective: 'Defer while busy', status: 'active',
+          turnCount: 1, revision: 1, controlRevision: 1, endConditions: { aiCanExit: true },
+        },
+        queueId: randomUUID(), expectedControlRevision: 1, turnNumber: 2,
+      });
+      expect(busyDeferral).toMatchObject({ success: false, enqueued: false, status: 409, code: 'goal_work_pending' });
+      expect(busyManagement).not.toHaveBeenCalled();
+      releaseTurn1();
+      await expect(engine.waitIdle(2_000, 10)).resolves.toBe(true);
+      expect(observed).toHaveLength(1);
+      return;
+    }
 
     // Queue a group Goal (no requestId), a cancelled group Goal, and a private turn while busy.
     const goalQueueId = randomUUID();
     const cancelledGoalQueueId = randomUUID();
+    const completed = vi.fn();
+    const stopped = vi.fn();
     const goalTurnPromise = engine.runInjectedTurn({
+      onTerminal: completed,
       prompt: 'queued group goal',
       sessionId, workspacePath, queueId: goalQueueId,
       scenario: groupScenario,
@@ -2448,9 +2484,11 @@ it('separates busy 409 deferral from builtin queue interleaving, cancellation, a
       assistantChannelDelivery: 'caller-owned',
       timeoutMs: 5_000, pollMs: 10,
     });
-    await vi.waitFor(() => expect(agent.getQueueStatus().length).toBeGreaterThanOrEqual(1));
+    const pendingIds = () => agent.getQueueStatus().map(item => item.id);
+    await vi.waitFor(() => expect(pendingIds()).toContain(goalQueueId));
 
     const cancelledGoalPromise = engine.runInjectedTurn({
+      onTerminal: stopped,
       prompt: 'cancelled group goal',
       sessionId, workspacePath, queueId: cancelledGoalQueueId,
       scenario: groupScenario,
@@ -2458,14 +2496,20 @@ it('separates busy 409 deferral from builtin queue interleaving, cancellation, a
       assistantChannelDelivery: 'caller-owned',
       timeoutMs: 5_000, pollMs: 10,
     });
-    await vi.waitFor(() => expect(agent.getQueueStatus().length).toBeGreaterThanOrEqual(2));
+    await vi.waitFor(() => expect(pendingIds()).toContain(cancelledGoalQueueId));
 
     const turn3 = await engine.enqueueImMessage({
       sessionId, workspacePath, message: 'private followup', requestId: privateReqId,
       scenario: privateScenario, metadata: { source: 'wecom_private' }, turnBoundaryOnly: true,
     });
     expect(turn3.success).toBe(true);
-    await expect(agent.cancelQueueItem(cancelledGoalQueueId)).resolves.toBe(true);
+    await expect(agent.cancelQueueItem(cancelledGoalQueueId)).resolves.toMatchObject({
+      status: 'cancelled', cancelledText: 'cancelled group goal',
+    });
+    expect.soft(pendingIds()).not.toContain(cancelledGoalQueueId);
+    expect.soft(pendingIds()).toContain(goalQueueId);
+    expect.soft(stopped).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'stopped' }));
+    expect.soft(completed).not.toHaveBeenCalled();
 
     releaseTurn1();
     await turn2Entered;
@@ -2490,12 +2534,9 @@ it('separates busy 409 deferral from builtin queue interleaving, cancellation, a
     expect(observed[2]).toMatchObject({ turn: 3, requestId: privateReqId, behavior: 'allow' });
     expect(observed[2].pre).not.toMatchObject(denial);
 
-    // Late callback after owner dequeued while currentScenario is agent-channel/group must fail closed.
-    await agent.setInteractionScenario(groupScenario);
+    expect(completed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'complete' }));
+    expect(stopped).toHaveBeenCalledOnce();
     expect(turn.peekPendingOutputOwner()).toBeNull();
-    const late = await checkHooks('late-agent-channel-group');
-    expect.soft(late.behavior).toBe('deny');
-    expect(late.pre).toMatchObject(denial);
   } finally {
     releaseTurn1();
     releaseTurn2();
