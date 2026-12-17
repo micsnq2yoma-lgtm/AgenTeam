@@ -20,9 +20,14 @@ const settingsMocks = vi.hoisted(() => ({
 
 const stableProviders: Provider[] = [];
 const stableProjects: Project[] = [];
+const stableApiKeys = {};
+const stableVerification = {};
 const configNoop = vi.fn();
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: settingsMocks.invoke }));
+vi.mock('@/hooks/useAutostart', () => ({
+  useAutostart: () => ({ isEnabled: false, isLoading: false, setAutostart: vi.fn() }),
+}));
 vi.mock('@/components/MonacoEditor', () => ({ default: () => null }));
 vi.mock('@/components/SettingsHelperInbox', () => ({ default: () => null }));
 vi.mock('@/components/UnifiedLogsPanel', () => ({ UnifiedLogsPanel: () => null }));
@@ -40,10 +45,10 @@ vi.mock('@/utils/debug', async () => {
 });
 vi.mock('@/hooks/useConfig', () => ({
   useConfig: () => ({
-    apiKeys: {},
+    apiKeys: stableApiKeys,
     saveApiKey: configNoop,
     deleteApiKey: configNoop,
-    providerVerifyStatus: {},
+    providerVerifyStatus: stableVerification,
     saveProviderVerifyStatus: configNoop,
     config: settingsMocks.config,
     updateConfig: settingsMocks.updateConfig,
@@ -78,7 +83,7 @@ vi.mock('@/config/configService', async () => {
 vi.mock('@/api/apiFetch', () => ({
   apiFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }),
   apiGetJson: vi.fn().mockResolvedValue({ success: true, data: {} }),
-  apiPostJson: vi.fn().mockResolvedValue({ success: true }),
+  apiPostJson: vi.fn().mockResolvedValue({ success: true, data: { models: [] } }),
 }));
 
 type ExtraSettingsProps = {
