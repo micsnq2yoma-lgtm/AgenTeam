@@ -6187,6 +6187,8 @@ describe('external SessionEngine with fake runtime', () => {
     const request: import('../session-engine/types').ImMessageRequest = {
       sessionId, workspacePath, message: 'IM', requestId: 'synthetic-first-im',
       scenario: { type: 'agent-channel', platform: 'feishu', sourceType },
+      // A resolved snapshot supplies the model in production. Avoid unrelated ACP catalog discovery.
+      model: runtimeType === 'antigravity' ? 'agy-test-model' : undefined,
       metadata: { source: sourceType === 'group' ? 'feishu_group' : 'feishu_private' },
       metadataBirthPending: true, analyticsOrigin: origin,
     };
