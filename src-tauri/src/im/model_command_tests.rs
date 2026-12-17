@@ -26,7 +26,7 @@ fn roster(root: &Path, conflict: bool, reverse: bool) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Case { Conflict, Unique, Missing, Group, DefaultOnly, DuringQuery, DuringRouter }
+enum Case { Conflict, Unique, Missing, Group, DefaultOnly, DuringQuery, DuringRouter, DuringNumber, DuringMiss }
 
 async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: &str, cached: bool) {
     let conflict = matches!(case, Case::Conflict | Case::DefaultOnly | Case::Group);
@@ -42,6 +42,14 @@ async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: 
         "channels":[{"id":"ch","enabled":true,"type":"telegram","boundEmployeeId":bound,"defaultSessionId":fallback}]
     }]});
     std::fs::write(root.join("config.json"), config.to_string()).unwrap();
+    std::fs::write(root.join("projects.json"), json!([{
+        "id":"project", "agentId":"team", "path":root
+    }]).to_string()).unwrap();
+    let loaded = config_store::read_agent_configs_from_disk();
+    let channel = loaded.iter().find(|a| a.id == "team").unwrap().channels
+        .iter().find(|c| c.id == "ch").unwrap();
+    assert_eq!(channel.bound_employee_id.as_deref(), bound);
+    assert_eq!(channel.default_session_id.as_deref(), fallback);
     let before = std::fs::read(root.join("employees.json")).unwrap();
     let initial = config_store::checked_channel_default("team", "ch");
     if conflict && bound == Some("a") {
@@ -100,7 +108,7 @@ async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: 
     let reads = model_commands::MODEL_OPTION_READS.scope(Cell::new(0), async {
         let dispatch = model_commands::MODEL_TEST_PORT.scope(port, dispatch);
         tokio::pin!(dispatch);
-        if case == Case::DuringRouter {
+        if matches!(case, Case::DuringRouter | Case::DuringNumber | Case::DuringMiss) {
             let guard = router_clone.lock().await;
             tokio::select! {
                 biased;
@@ -123,7 +131,7 @@ async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: 
     let has_menu = interaction_menus_for_loop.lock().await.model_menus.contains_key(&session_key);
     let replies = adapter_for_reply.lock().unwrap();
     let http = calls.lock().unwrap();
-    if !matches!(case, Case::DuringQuery | Case::DuringRouter) {
+    if !matches!(case, Case::DuringQuery | Case::DuringRouter | Case::DuringNumber | Case::DuringMiss) {
         assert_eq!(std::fs::read(root.join("employees.json")).unwrap(), before);
     }
     match case {
@@ -173,7 +181,9 @@ fn isolated(name: &str, case: Case) {
         for reverse in [false, true] {
             for default in [false, true] {
                 for (text, cached) in [("/model", false), ("/model 1", false), ("/model 1", true)] {
-                    if case == Case::DuringQuery && text != "/model" { continue; }
+                    if matches!(case, Case::DuringQuery | Case::DuringRouter) && text != "/model" { continue; }
+                    if case == Case::DuringNumber && !cached { continue; }
+                    if case == Case::DuringMiss && (cached || text == "/model") { continue; }
                     exercise(&root, case, reverse, default, text, cached).await;
                 }
             }
@@ -194,3 +204,5 @@ command_case!(round_model_group_silent, Group);
 command_case!(round_model_shared_default_only, DefaultOnly);
 command_case!(round_model_conflict_during_query, DuringQuery);
 command_case!(round_model_conflict_during_router_wait, DuringRouter);
+command_case!(round_model_conflict_before_cached_number, DuringNumber);
+command_case!(round_model_conflict_before_uncached_number, DuringMiss);
