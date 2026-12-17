@@ -206,7 +206,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(result.response.suggestedCommand).toContain('emp-b');
     expect(result.response.employeeId).toBe('emp-b');
     expect(server.requests).toHaveLength(0);
-    expect(readInboxRequestRecord('reject-archived', { homeDir: dir })).toBeUndefined();
+    expect(readInboxRequestRecord('reject-archived', { homeDir: dir })).toBeNull();
     expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
     expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
 
@@ -224,7 +224,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(result.status).toBe(410);
     expect(result.response.error?.code).toBe('SESSION_DELETED');
     expect(server.requests).toHaveLength(0);
-    expect(readInboxRequestRecord('reject-tombstone', { homeDir: dir })).toBeUndefined();
+    expect(readInboxRequestRecord('reject-tombstone', { homeDir: dir })).toBeNull();
     expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
     expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
 
@@ -243,7 +243,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(result.status).toBe(409);
     expect(result.response.error?.code).toBe('SESSION_OWNERSHIP_AMBIGUOUS');
     expect(server.requests).toHaveLength(0);
-    expect(readInboxRequestRecord('reject-dual', { homeDir: dir })).toBeUndefined();
+    expect(readInboxRequestRecord('reject-dual', { homeDir: dir })).toBeNull();
     expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
     expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
 
@@ -266,7 +266,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
       }, 'external-cli');
       expect(result.status, JSON.stringify(extra)).toBe(409);
       expect(result.response.error?.code, JSON.stringify(extra)).toBe('SESSION_OWNERSHIP_AMBIGUOUS');
-      expect(readInboxRequestRecord(id, { homeDir: dir })).toBeUndefined();
+      expect(readInboxRequestRecord(id, { homeDir: dir })).toBeNull();
       expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
       expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
     }
@@ -299,7 +299,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(result.status).toBe(409);
     expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
     expect(server.requests).toHaveLength(0);
-    expect(readInboxRequestRecord('cross-team-denied', { homeDir: dir })).toBeUndefined();
+    expect(readInboxRequestRecord('cross-team-denied', { homeDir: dir })).toBeNull();
 
     // External/cli explicit expectedOwnerEmployeeId mismatch is also denied.
     result = await handleAdminInbox('', {

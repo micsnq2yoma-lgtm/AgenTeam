@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   acquireEmployeeResetLease,
   markInboxRequestSettled,
@@ -99,15 +99,67 @@ if (mode === 'hold-until-killed') {
 }
 `;
 
+function isInside(parent: string, child: string): boolean {
+  const rel = relative(resolve(parent), resolve(child));
+  return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+function assertSyntheticSpawnIsolation(env: Record<string, string>): void {
+  const dataDir = resolve(env.D4_DATA_DIR ?? '');
+  const tempRoot = resolve(tmpdir());
+  const realHome = resolve(homedir());
+  const realDataRoots = [
+    join(realHome, '.agenteam'),
+    process.env.AGENTEAM_DATA_DIR,
+    process.env.AGENTEAM_CONFIG_DIR,
+    process.env.AGENTEAM_HOME,
+  ].filter((value): value is string => Boolean(value?.trim())).map((value) => resolve(value));
+  if (!isInside(tempRoot, dataDir) || !basename(dataDir).startsWith('agenteam-d4-process-')) {
+    throw new Error(`refusing to spawn child outside synthetic temp dir: ${dataDir}`);
+  }
+  for (const realRoot of realDataRoots) {
+    if (dataDir === realRoot || isInside(realRoot, dataDir)) {
+      throw new Error(`refusing to spawn child inside real data root: ${realRoot}`);
+    }
+  }
+  if (!isInside(dataDir, env.D4_CHILD_SCRIPT ?? '')) {
+    throw new Error('refusing to spawn child script outside synthetic temp dir');
+  }
+  if (!isInside(dataDir, env.D4_CHILD_SIGNAL ?? '')) {
+    throw new Error('refusing to spawn child signal outside synthetic temp dir');
+  }
+  if (env.D4_CHILD_RELEASE && !isInside(dataDir, env.D4_CHILD_RELEASE)) {
+    throw new Error('refusing to spawn child release path outside synthetic temp dir');
+  }
+  const expectedGuard = resolve(process.cwd(), 'src', 'server', 'inbox', 'delivery-guard.ts');
+  if (resolve(env.D4_GUARD_PATH ?? '') !== expectedGuard) {
+    throw new Error(`unexpected guard module for child: ${env.D4_GUARD_PATH}`);
+  }
+}
+
 function spawnChild(env: Record<string, string>): {
   child: ChildProcess;
   stderr: () => string;
   exit: Promise<number | null>;
 } {
+  assertSyntheticSpawnIsolation(env);
   const nodePath = process.execPath;
   const tsxCli = resolve(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, ...env };
+  // Never let the child inherit live product data/management endpoints; all
+  // guard calls use the explicit synthetic temp homeDir.
+  for (const key of [
+    'AGENTEAM_DATA_DIR',
+    'AGENTEAM_CONFIG_DIR',
+    'AGENTEAM_HOME',
+    'AGENTEAM_MANAGEMENT_PORT',
+    'AGENTEAM_SESSION_ID',
+    'AGENTEAM_QA_SANDBOX',
+  ]) {
+    delete childEnv[key];
+  }
   const child = spawn(nodePath, [tsxCli, env.D4_CHILD_SCRIPT], {
-    env: { ...process.env, ...env },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -214,7 +266,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       lockTimeoutMs: 300,
     });
     expect(blocked).toMatchObject({ ok: false, code: 'EMPLOYEE_RESET_IN_PROGRESS' });
-    expect(readInboxRequestRecord('m-cross-1', { homeDir: dir })).toBeUndefined();
+    expect(readInboxRequestRecord('m-cross-1', { homeDir: dir })).toBeNull();
 
     writeFileSync(env.D4_CHILD_RELEASE, 'release', 'utf8');
     const code = await exit;
