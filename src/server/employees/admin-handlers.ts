@@ -946,7 +946,9 @@ export function resolveEmployeeActiveTarget(
       error: `Employee '${employeeId}' has been deleted and cannot receive messages.`,
     };
   }
-  const employee = getEmployeeById(employeeId, options);
+  // Resolve and check competing claims on one snapshot without triggering name repair.
+  const roster = listEmployees(undefined, { ...options, readOnly: true });
+  const employee = roster.find(item => item.id === employeeId);
   if (!employee) {
     return {
       ok: false,
@@ -969,7 +971,6 @@ export function resolveEmployeeActiveTarget(
       error: `Employee '${employeeId}' active session '${activeSessionId}' has been deleted.`,
     };
   }
-  const roster = listEmployees(undefined, { ...options, readOnly: true });
   if (roster.filter(item => item.activeSessionId === activeSessionId).length > 1) {
     return {
       ok: false,
