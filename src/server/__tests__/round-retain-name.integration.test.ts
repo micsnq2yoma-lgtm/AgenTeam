@@ -42,8 +42,8 @@ afterAll(async () => {
 });
 
 // Synthetic request fields. The fields of the reported production PATCHes are unknown.
-function patch(payload: Record<string, unknown>, overrides: Partial<PatchSessionRouteDeps> = {}) {
-  return handlePatchSessionRoute(sid, new Request('http://localhost/sessions/' + sid, {
+function patch(payload: Record<string, unknown>, overrides: Partial<PatchSessionRouteDeps> = {}, target = sid) {
+  return handlePatchSessionRoute(target, new Request('http://localhost/sessions/' + target, {
     method: 'PATCH', body: JSON.stringify(payload),
   }), {
     sidecarMode: 'production', sidecarRole: 'global', getRuntimeSessionIdForRequest: () => null,
@@ -184,26 +184,50 @@ it.each([false, true])('legacy split without a target employeeId stays untouched
   expect([raw('sessions.json'), raw('employees.json')]).toEqual(before);
 });
 
-it.each([false, true])('explicit recovery and rename survive a cold roster read (reverse=%s)', async reverse => {
+it.each([false, true])('explicit recovery and rename survive a cold roster read only with proof; preserve both without it (reverse=%s)', async reverse => {
   const desk = { ...owner, permissionMode: 'plan', roleTitle: '审校', workdirId: 'desk-workdir',
     defaultTarget: { runtime: 'builtin', model: 'fixture-model' } };
   seed(reverse ? [extra, desk] : [desk, extra]);
-  // Seed the canonical runtime projection so a session index rewrite can be compared exactly.
-  const previous = store.getPersistedSessionMetadata('previous');
-  write('sessions.json', [previous, row]);
+  const before = [raw('sessions.json'), raw('employees.json')];
   const result = await patch({ title: '新的人工名称', titleSource: 'user' });
+  expect(result.status).toBe(409);
+  vi.resetModules();
+  for (const reader of [roster, await import('../employees/employee-store')]) {
+    expect(reader.listEmployees(undefined, { homeDir })).toEqual(reverse ? [extra, desk] : [desk, extra]);
+    expect(reader.findEmployeeByActiveSessionId(sid, { homeDir })).toBeUndefined();
+    expect([raw('sessions.json'), raw('employees.json')]).toEqual(before);
+  }
+});
+
+it.each([false, true])('new turn binds before publication and rename survives a cold roster read (reverse=%s)', async reverse => {
+  const desk = { ...owner, permissionMode: 'plan', roleTitle: '审校', workdirId: 'desk-workdir',
+    defaultTarget: { runtime: 'builtin', model: 'fixture-model' } };
+  const peer = { ...owner, id: 'peer', name: '观察员', activeSessionId: 'peer-session', archivedSessionIds: [] };
+  seed(reverse ? [peer, desk] : [desk, peer]);
+  const resultReset = await handleEmployeeReset({ employeeId: owner.id }, deps);
+  expect(resultReset.success).toBe(true);
+  const nextId = resultReset.activeSessionId;
+  if (typeof nextId !== 'string') throw new Error('Reset did not publish a session');
+  expect(nextId).not.toBe(sid);
+  expect(roster.findEmployeeByActiveSessionId(nextId, { homeDir })?.id).toBe(owner.id);
+  expect(store.getPersistedSessionMetadata(nextId)?.employeeId).toBe(owner.id);
+  // Compare the previous row through the canonical Runtime projection.
+  const previous = store.getPersistedSessionMetadata('previous');
+  const result = await patch({ title: '新的人工名称', titleSource: 'user' }, {}, nextId);
   expect(result.ok).toBe(true);
-  const renamed = { ...desk, name: '新的人工名称', updatedAt: expect.any(String) };
-  expect.soft(roster.listEmployees(undefined, { homeDir })).toEqual([renamed]);
-  expect.soft(store.getPersistedSessionMetadata(sid)).toMatchObject({ employeeId: owner.id, title: renamed.name });
-  expect(JSON.parse(raw('sessions.json'))[0]).toEqual(previous);
+  const renamed = { ...desk, activeSessionId: nextId, archivedSessionIds: ['previous', sid],
+    name: '新的人工名称', updatedAt: expect.any(String) };
+  const expected = reverse ? [peer, renamed] : [renamed, peer];
+  expect.soft(roster.listEmployees(undefined, { homeDir })).toEqual(expected);
+  expect.soft(store.getPersistedSessionMetadata(nextId)).toMatchObject({ employeeId: owner.id, title: renamed.name });
+  expect(store.getPersistedSessionMetadata('previous')).toEqual(previous);
   expect(JSON.parse(raw('employees.json'))).toMatchObject({
-    employees: [renamed], deletedEmployeeIds: ['past'], deletedSessionIds: ['retired'],
+    employees: expected, deletedEmployeeIds: ['past'], deletedSessionIds: ['retired'],
   });
   vi.resetModules();
   const cold = await import('../employees/employee-store');
-  expect(cold.listEmployees(undefined, { homeDir })).toEqual([renamed]);
-  expect(cold.findEmployeeByActiveSessionId(sid, { homeDir })?.id).toBe(owner.id);
+  expect(cold.listEmployees(undefined, { homeDir })).toEqual(expected);
+  expect(cold.findEmployeeByActiveSessionId(nextId, { homeDir })?.id).toBe(owner.id);
 });
 
 it('rollback removes only its own archive append after concurrent desk edits', async () => {

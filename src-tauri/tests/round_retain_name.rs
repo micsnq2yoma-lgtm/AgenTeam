@@ -123,10 +123,28 @@ fn split(dir: &Path, reverse: bool, explicit: bool) {
 
 #[test]
 fn cold_recovery_of_confirmed_promotion_is_order_independent_and_lossless() {
+    // The test knows how the split arose. A cold reader has no such evidence.
     for reverse in [false, true] {
         let tmp = fixture("builtin");
         split(tmp.path(), reverse, true);
-        assert_single_owner(tmp.path());
+        let dir = tmp.path();
+        let before = read(dir, "employees.json");
+        let index = read(dir, "sessions.json");
+        for _ in 0..2 {
+            assert_eq!(list_employees_in_dir(dir, None).unwrap().len(), 2);
+            for id in ["emp-a", "next"] {
+                assert_eq!(resolve_employee_active_session_in_dir(dir, id), None);
+            }
+            assert!(reset_employee_turn_in_dir(dir, "emp-a", "next").is_err());
+            assert_eq!(read(dir, "employees.json"), before);
+            assert_eq!(read(dir, "sessions.json"), index);
+            for id in ["previous", "history", "next"] {
+                assert_eq!(
+                    fs::read_to_string(dir.join(format!("sessions-v2/{id}.jsonl"))).unwrap(),
+                    id
+                );
+            }
+        }
     }
 }
 
@@ -270,8 +288,17 @@ fn external_refresh_before_bind_cannot_leave_two_routes() {
     let mut sessions = read(dir, "sessions.json");
     sessions[1]["employeeId"] = json!("emp-a");
     put(dir, "sessions.json", &sessions);
-    reset_employee_turn_in_dir(dir, "emp-a", "next").unwrap();
-    assert_single_owner(dir);
+    let before = read(dir, "employees.json");
+    let index = read(dir, "sessions.json");
+    assert!(reset_employee_turn_in_dir(dir, "emp-a", "next").is_err());
+    assert_eq!(list_employees_in_dir(dir, None).unwrap().len(), 2);
+    assert_eq!(read(dir, "employees.json"), before);
+    assert_eq!(read(dir, "sessions.json"), index);
+    assert_eq!(
+        resolve_employee_active_session_in_dir(dir, "emp-a").as_deref(),
+        Some("previous")
+    );
+    assert_eq!(resolve_employee_active_session_in_dir(dir, "next"), None);
 }
 
 #[test]

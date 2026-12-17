@@ -2536,7 +2536,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ensure_migrated_in_dir(dir).unwrap(), 0);
-        let before = list_employees_in_dir(dir, None).unwrap();
+        let before = std::thread::scope(|scope| {
+            let reader = scope.spawn(|| list_employees_in_dir(dir, None).unwrap());
+            assert!(reserve().is_err());
+            reader.join().unwrap()
+        });
         assert_eq!(before.len(), 1);
         assert_eq!(before[0].active_session_id, "old");
         pending.commit("next").unwrap();
