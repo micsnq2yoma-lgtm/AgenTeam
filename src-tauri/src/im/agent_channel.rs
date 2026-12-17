@@ -3232,9 +3232,22 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     continue;
                                 }
                             }
+                            if let Err(error) = config_store::check_private_turn(&session_key, &link.agent_id, &link.channel_id) {
+                                let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
+                                continue;
+                            }
                             match model_commands::read_menu(&client, &manager_clone, &link.agent_id, session_id.as_deref()).await {
                                 Ok((menu, reply)) => {
+                                    // The roster can change during the asynchronous menu request.
+                                    if let Err(error) = config_store::check_private_turn(&session_key, &link.agent_id, &link.channel_id) {
+                                        let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
+                                        continue;
+                                    }
                                     if send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply).await.is_ok() {
+                                        if let Err(error) = config_store::check_private_turn(&session_key, &link.agent_id, &link.channel_id) {
+                                            let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
+                                            continue;
+                                        }
                                         interaction_menus_for_loop.lock().await.model_menus.insert(session_key.clone(), menu);
                                     }
                                 }

@@ -183,6 +183,23 @@ it.each(['late', 'ack', 'successor'])('V2 admitted birth survives flush failure 
   }]);
 });
 
+it('unconfirmed flush retains the binding while the original writer can finish', async () => {
+  let id = '';
+  await expect(handleEmployeeReset({ employeeId: owner.id }, {
+    ...deps, saveMetadata: async meta => {
+      id = meta.id;
+      await store.saveSessionMetadata(meta);
+      const writer = store.getActiveSessionTranscript(id)!.writer;
+      vi.spyOn(writer, 'flushForMutation').mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    },
+  })).rejects.toThrow('publication unconfirmed');
+  const before = raw('employees.json');
+  expect(roster.findEmployeeByActiveSessionId(id, { homeDir })?.id).toBe(owner.id);
+  expect(await store.getActiveSessionTranscript(id)!.writer.flushForMutation()).toBe(true);
+  expect(store.getPersistedSessionMetadata(id)?.employeeId).toBe(owner.id);
+  expect(raw('employees.json')).toBe(before);
+});
+
 it('a failed publisher cannot undo a later successful rebind', async () => {
   await expect(handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async () => {

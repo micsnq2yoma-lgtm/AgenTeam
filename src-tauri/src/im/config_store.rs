@@ -490,10 +490,17 @@ pub(crate) fn load_employee_active_session_map() -> HashMap<String, String> {
 
 pub(super) fn model_argument<'a>(
     text: &'a str,
-    _key: &str,
-    _lookup: impl FnOnce() -> Result<Option<String>, String>,
+    key: &str,
+    lookup: impl FnOnce() -> Result<Option<String>, String>,
 ) -> Result<&'a str, String> {
-    Ok(text.split_once(char::is_whitespace).map(|(_, arg)| arg.trim()).unwrap_or(""))
+    // Admission precedes even a peerless query or a cache miss.
+    if router::parse_session_key(key).0 == ImSourceType::Private {
+        lookup()?;
+    }
+    Ok(text
+        .split_once(char::is_whitespace)
+        .map(|(_, arg)| arg.trim())
+        .unwrap_or(""))
 }
 
 pub(super) fn check_private_turn(key: &str, agent: &str, channel: &str) -> Result<(), String> {
