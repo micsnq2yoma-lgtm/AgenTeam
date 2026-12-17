@@ -154,6 +154,9 @@ describe('ComposerPluginPickerPopover', () => {
     expect(within(rail).getByRole('button', { name: /MCP 工具/ })).toHaveTextContent('2');
     expect(within(rail).getByRole('button', { name: /社区插件/ })).toHaveTextContent('0');
 
+    const official = within(rail).getByRole('button', { name: /官方插件/ });
+    expect(within(official).getByText('2')).toHaveClass('text-[var(--ink-muted)]');
+
     // System plugin is protected and never listed.
     expect(within(panel).queryByText('AgenTeam')).not.toBeInTheDocument();
     // Session snapshot disables GitHub (team enabled it by default).
