@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 import { ToastProvider } from '@/components/Toast';
@@ -104,7 +104,7 @@ type ExtraSettingsProps = {
   onUpdateChannelChange?: (channel: 'stable' | 'beta') => void;
   onCheckUpdaterEligibility?: () => Promise<UpdaterEligibilityResult | null>;
   onCheckForUpdate?: () => Promise<
-    'up-to-date' | 'available' | 'downloading' | 'error' | 'revoked' | 'integrity' | 'transient' | 'silent' | 'ahead'
+    'up-to-date' | 'ready' | 'available' | 'downloading' | 'error' | 'revoked' | 'integrity' | 'transient' | 'silent' | 'ahead'
   >;
 };
 
@@ -266,135 +266,10 @@ describe('SettingsPage About beta channel controls', () => {
     expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
   });
 
-  it('queries eligibility on demand when a signed-in user opens About and renders capsule only after eligible', async () => {
-    const onCheckUpdaterEligibility = vi.fn(async () => ({
-      eligible: true,
-      orgSlug: 'agenteam-dev',
-      defaultChannel: 'stable' as const,
-    }));
-    const props = {
-      updateBetaAllowed: false,
-      onCheckUpdaterEligibility,
-    };
-    const view = renderSettings(props);
-    await waitFor(() => expect(screen.getByText(/Version\s+dev/i)).toBeInTheDocument());
-    expect(onCheckUpdaterEligibility).not.toHaveBeenCalled();
-
-    signIn();
-    await waitFor(() => expect(onCheckUpdaterEligibility).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
-
-    view.rerender(
-      <ThemeRuntimeProvider selection={null}>
-        <ToastProvider>
-          <Settings initialSection="about" {...props} updateBetaAllowed />
-        </ToastProvider>
-      </ThemeRuntimeProvider>,
-    );
-    expect(screen.getByRole('radiogroup', { name: '更新通道' })).toBeInTheDocument();
-    expect(onCheckUpdaterEligibility).toHaveBeenCalledTimes(1);
-  });
-
-  it('stays empty for signed-in ineligible users with zero beta DOM and silent eligibility error codes', async () => {
-    const onCheckUpdaterEligibility = vi.fn(async () => ({
-      eligible: false,
-      orgSlug: 'agenteam-dev',
-      defaultChannel: 'stable' as const,
-    }));
-    const view = renderSettings({ onCheckUpdaterEligibility });
-    signIn();
-    await waitFor(() => expect(onCheckUpdaterEligibility).toHaveBeenCalled());
-    expect(onCheckUpdaterEligibility).toHaveBeenCalledTimes(1);
-
-    view.rerender(
-      <ThemeRuntimeProvider selection={null}>
-        <ToastProvider>
-          <Settings
-            initialSection="about"
-            updateBetaAllowed
-            updateErrorCode="BETA_NOT_ELIGIBLE"
-            onCheckUpdaterEligibility={onCheckUpdaterEligibility}
-          />
-        </ToastProvider>
-      </ThemeRuntimeProvider>,
-    );
-    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(screen.queryByText('此版本已撤回')).not.toBeInTheDocument();
-
-    view.rerender(
-      <ThemeRuntimeProvider selection={null}>
-        <ToastProvider>
-          <Settings
-            initialSection="about"
-            updateBetaAllowed
-            updateErrorCode="UNAUTHORIZED"
-            onCheckUpdaterEligibility={onCheckUpdaterEligibility}
-          />
-        </ToastProvider>
-      </ThemeRuntimeProvider>,
-    );
-    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  });
-
-  it('lets eligible developers switch channels by click and keyboard without a confirmation modal', async () => {
-    const onChange = vi.fn();
-    const { container } = renderSettings({
+  it('shows stable progress without a channel switch', async () => {
+    renderSettings({
       updateBetaAllowed: true,
       updateChannel: 'stable',
-      updateSelectedChannel: 'stable',
-      onUpdateChannelChange: onChange,
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText(/Version\s+dev/i)).toBeInTheDocument();
-    });
-    const group = screen.getByRole('radiogroup', { name: '更新通道' });
-    expect(container.querySelector('[data-update-channel-control]')).not.toBeNull();
-    const stable = within(group).getByRole('radio', { name: '稳定版' });
-    const beta = within(group).getByRole('radio', { name: '内测版' });
-    expect(stable).toBeChecked();
-    expect(beta).not.toBeChecked();
-
-    fireEvent.click(beta);
-    expect(onChange).toHaveBeenCalledWith('beta');
-    onChange.mockClear();
-
-    fireEvent.keyDown(stable, { key: 'ArrowRight' });
-    expect(onChange).toHaveBeenCalledWith('beta');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-
-  it('keeps the channel capsule switchable while beta update is ready and requires no confirmation to return to stable', async () => {
-    const onChange = vi.fn();
-    renderSettings({
-      updateBetaAllowed: true,
-      updateChannel: 'beta',
-      updateSelectedChannel: 'beta',
-      updateReady: true,
-      updateVersion: '0.8.16',
-      onUpdateChannelChange: onChange,
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText('内测版 v0.8.16')).toBeInTheDocument();
-    });
-    expect(screen.getByRole('button', { name: '重启安装' })).toBeInTheDocument();
-    const group = screen.getByRole('radiogroup', { name: '更新通道' });
-    const beta = within(group).getByRole('radio', { name: '内测版' });
-    expect(beta).toBeChecked();
-
-    fireEvent.click(within(group).getByRole('radio', { name: '稳定版' }));
-    expect(onChange).toHaveBeenCalledWith('stable');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-
-  it('shows progress from the snapshot while downloading and still allows channel switch', async () => {
-    renderSettings({
-      updateBetaAllowed: true,
-      updateChannel: 'beta',
-      updateSelectedChannel: 'beta',
       updateDownloading: true,
       updateVersion: '0.8.16',
       updateProgress: 42,
@@ -403,8 +278,8 @@ describe('SettingsPage About beta channel controls', () => {
     await waitFor(() => {
       expect(screen.getByText(/42%/)).toBeInTheDocument();
     });
-    expect(screen.getByText(/内测版 v0\.8\.16/)).toBeInTheDocument();
-    expect(screen.getByRole('radiogroup', { name: '更新通道' })).toBeInTheDocument();
+    expect(screen.queryByText(/内测版/)).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: '更新通道' })).toBeNull();
     expect(screen.queryByRole('button', { name: '检查更新' })).not.toBeInTheDocument();
   });
 
@@ -428,62 +303,4 @@ describe('SettingsPage About beta channel controls', () => {
     expect(screen.getByText(copy)).toBeInTheDocument();
   });
 
-  it('queries eligibility before a manual check for signed-in users and uses short toast copy only', async () => {
-    const order: string[] = [];
-    const onCheckUpdaterEligibility = vi.fn(async () => {
-      order.push('eligibility');
-      return { eligible: true, orgSlug: 'agenteam-dev', defaultChannel: 'stable' as const };
-    });
-    const onCheckForUpdate = vi.fn(async () => {
-      order.push('check');
-      return 'revoked' as const;
-    });
-    renderSettings({ onCheckUpdaterEligibility, onCheckForUpdate });
-    signIn();
-    await waitFor(() => expect(onCheckUpdaterEligibility).toHaveBeenCalled());
-    order.length = 0;
-    onCheckUpdaterEligibility.mockClear();
-
-    fireEvent.click(screen.getByRole('button', { name: '检查更新' }));
-    await waitFor(() => expect(onCheckForUpdate).toHaveBeenCalled());
-    expect(order).toEqual(['eligibility', 'check']);
-    expect(screen.queryByText(/REVOKED/)).not.toBeInTheDocument();
-  });
-
-  it('keeps the installed version row truthful after switching back to stable', async () => {
-    const { rerender } = render(
-      <ThemeRuntimeProvider selection={null}>
-        <ToastProvider>
-          <Settings
-            initialSection="about"
-            updateBetaAllowed
-            updateChannel="beta"
-            updateSelectedChannel="beta"
-            updateErrorCode={null}
-          />
-        </ToastProvider>
-      </ThemeRuntimeProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/Version\s+dev/i)).toBeInTheDocument();
-    });
-    rerender(
-      <ThemeRuntimeProvider selection={null}>
-        <ToastProvider>
-          <Settings
-            initialSection="about"
-            updateBetaAllowed
-            updateChannel="stable"
-            updateSelectedChannel="stable"
-            updateErrorCode={null}
-          />
-        </ToastProvider>
-      </ThemeRuntimeProvider>,
-    );
-
-    expect(screen.getByText(/Version\s+dev/i)).toBeInTheDocument();
-    expect(screen.queryByText(/内测版 v/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/已是最新稳定版/)).not.toBeInTheDocument();
-  });
 });

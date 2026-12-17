@@ -123,6 +123,7 @@ export default function CustomTitleBar({
         : Boolean(updateReady && !updatePreparing);
 
     const showUpdatePill =
+        updateChannel === 'stable' && Boolean(updateVersion) &&
         pillAllowedByPhase &&
         !(updateVersion && sessionDismissedVersion === updateVersion);
 
@@ -301,9 +302,7 @@ export default function CustomTitleBar({
                                     effectivePhase === 'installing'
                                         ? t('titlebar.installingUpdate')
                                         : updateVersion
-                                          ? updateChannel === 'beta'
-                                              ? t('titlebar.updateToBetaVersion', { version: updateVersion })
-                                              : t('titlebar.updateToVersion', { version: updateVersion })
+                                          ? t('titlebar.updateToVersion', { version: updateVersion })
                                           : t('titlebar.restartAndUpdate')
                                 }
                                 data-no-drag
@@ -326,11 +325,7 @@ export default function CustomTitleBar({
                                                 })
                                               : t('titlebar.downloading')
                                           : updateVersion
-                                            ? updateChannel === 'beta'
-                                                ? t('titlebar.updateToBetaVersion', {
-                                                      version: updateVersion,
-                                                  })
-                                                : t('titlebar.newVersionPill', {
+                                            ? t('titlebar.newVersionPill', {
                                                       version: updateVersion,
                                                   })
                                             : t('titlebar.restartUpdate')}

@@ -116,7 +116,7 @@ describe('UpdatePopover', () => {
           open
           phase="ready"
           version="0.8.20"
-          channel="beta"
+          channel="stable"
           notes="- 修复已知问题"
           progress={null}
           onRestartAndUpdate={onRestartAndUpdate}
