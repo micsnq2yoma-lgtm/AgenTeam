@@ -1,5 +1,5 @@
 //! Exercise the same command expressions as the inbound loop. Only the IM
-//! reply sink and the global sidecar endpoint are replaced by local fixtures.
+//! reply sink and Sidecar endpoints are replaced by local fixtures.
 use crate::im::{
     config_store, health::HealthManager, model_commands, router::SessionRouter,
     state::{AgentChannelLink, InteractionMenus, PeerLocks}, team_commands, types::ImSourceType,
@@ -26,7 +26,7 @@ fn roster(root: &Path, conflict: bool, reverse: bool) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Case { Conflict, Unique, Missing, Group, DefaultOnly, DefaultProbe, DuringQuery, DuringRouter, DuringNumber, DuringMiss, DuringCache, Unbound }
+enum Case { Conflict, Unique, Missing, Group, DefaultOnly, DefaultProbe, DuringQuery, DuringRouter, DuringNumber, DuringMiss, DuringCache, Unbound, Indexed(Indexed) }
 
 async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: &str, cached: bool) {
     let conflict = matches!(case, Case::Conflict | Case::DefaultOnly | Case::DefaultProbe | Case::Group);
@@ -195,6 +195,18 @@ fn isolated(name: &str, case: Case) {
     let mut failures = Vec::new();
     for reverse in [false, true] {
         for default in [false, true] {
+            if let Case::Indexed(scenario) = case {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    runtime.block_on(async {
+                        tokio::time::timeout(std::time::Duration::from_secs(15), indexed_peer(&root, scenario, reverse, default))
+                            .await.expect("indexed peer command timed out");
+                    });
+                }));
+                if result.is_err() {
+                    failures.push(format!("{scenario:?} reverse={reverse} default={default}"));
+                }
+                continue;
+            }
             for (text, cached) in [("/model", false), ("/model 1", false), ("/model 1", true)] {
                 if matches!(case, Case::DuringQuery | Case::DuringRouter) && text != "/model" { continue; }
                 if case == Case::DuringCache && text == "/model" { continue; }
@@ -232,3 +244,214 @@ command_case!(round_model_conflict_during_router_wait, DuringRouter);
 command_case!(round_model_conflict_before_cached_number, DuringNumber);
 command_case!(round_model_conflict_before_uncached_number, DuringMiss);
 command_case!(round_model_shared_default_observe_effects, DefaultProbe);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Indexed {
+    Success, PeerMenu, PeerNumber, DefaultConflict, StaleMenu, StaleConflict,
+    CacheWait, FenceWait, MenuWait, InsertWait, AfterPost,
+}
+
+fn indexed_roster(root: &Path, reverse: bool, duplicate: Option<&str>) {
+    let mut rows = Vec::new();
+    for (id, sid) in [("p", "peer"), ("d", "default"), ("c", "cached"), ("x", duplicate.unwrap_or("other"))] {
+        rows.push(json!({"id":id,"name":id,"teamAgentId":"team","activeSessionId":sid,
+            "createdAt":"a","updatedAt":"a"}));
+    }
+    if reverse { rows.reverse(); }
+    std::fs::write(root.join("employees.json"), json!({"version":1,"employees":rows}).to_string()).unwrap();
+}
+
+async fn indexed_peer(root: &Path, case: Indexed, reverse: bool, default: bool) {
+    use axum::{http::StatusCode, Json};
+    use Indexed::*;
+    let duplicate = match case {
+        PeerMenu | PeerNumber => Some("peer"),
+        DefaultConflict => Some("default"),
+        StaleConflict => Some("cached"),
+        _ => None,
+    };
+    indexed_roster(root, reverse, duplicate);
+    let fallback = default.then_some("default");
+    std::fs::write(root.join("config.json"), json!({
+        "agentChannelIndependenceMigrationV1":true,
+        "agents":[{"id":"team","name":"team","enabled":true,
+            "channels":[{"id":"ch","type":"telegram","enabled":true,"defaultSessionId":fallback}]}]
+    }).to_string()).unwrap();
+    std::fs::write(root.join("projects.json"), json!([{"id":"project","agentId":"team","path":root}]).to_string()).unwrap();
+    let agents = config_store::read_agent_configs_from_disk();
+    assert_eq!(agents[0].channels[0].default_session_id.as_deref(), fallback);
+    assert!(agents[0].channels[0].bound_employee_id.is_none());
+
+    let calls = Arc::new(SyncMutex::new(Vec::<String>::new()));
+    let applied = Arc::new(SyncMutex::new(Vec::<serde_json::Value>::new()));
+    let paths = calls.clone();
+    let changes = applied.clone();
+    let dir = root.to_owned();
+    let service = axum::Router::new().fallback(move |req: axum::extract::Request| {
+        let paths = paths.clone();
+        let changes = changes.clone();
+        let dir = dir.clone();
+        async move {
+            let route = format!("{} {}", req.method(), req.uri().path());
+            paths.lock().unwrap().push(route.clone());
+            let ok = StatusCode::OK;
+            match route.as_str() {
+                "GET /sessions/peer" => (ok, Json(json!({"session":{"configSnapshotAt":"snap"}}))),
+                "GET /api/im/model-options" => {
+                    assert_eq!(req.uri().query(), Some("agentId=team&sessionId=peer"));
+                    (ok, Json(json!({"sessionId":"peer","configSnapshotAt":"snap","snapshotObservation":"obs",
+                        "options":[{"name":"Fixture","selection":{"model":"fixture"}}]})))
+                }
+                "POST /api/im/model-selection" => {
+                    let bytes = axum::body::to_bytes(req.into_body(), 8192).await.unwrap();
+                    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(body, json!({"agentId":"team","sessionId":"peer","selection":{"model":"fixture"},
+                        "configSnapshotAt":"snap","snapshotObservation":"obs","allowNewSession":false}));
+                    changes.lock().unwrap().push(body);
+                    // Receipt and synthetic application precede this change in ownership.
+                    if case == AfterPost { indexed_roster(&dir, reverse, Some("peer")); }
+                    (ok, Json(json!({"success":true,"agentDefault":"unchanged","sessionConfig":"saved"})))
+                }
+                _ => (StatusCode::CONFLICT, Json(json!({"error":"unexpected fixture route"}))),
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tauri::async_runtime::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    let session_key = "agent:team:telegram:private:p".to_owned();
+    let msg = Input { source_type: ImSourceType::Private };
+    let adapter_for_reply = Arc::new(Replies::default());
+    let agent_link_for_loop = RwLock::new(Some(AgentChannelLink {
+        agent_id: "team".into(), channel_id: "ch".into(),
+        last_active_channel: Default::default(), last_active_private_target: Default::default(),
+    }));
+    let mut router = SessionRouter::new_for_agent(root.to_owned(), "team".into()).with_channel_id("ch".into());
+    let _binding = router.stage_materialized_session_binding(&session_key, "peer");
+    let mut peer = router.peer_session_snapshot(&session_key).unwrap();
+    assert!(peer.metadata_indexed && !peer.metadata_birth_pending);
+    peer.sidecar_port = port;
+    router.upsert_peer_session(peer);
+    let router_clone = Arc::new(Mutex::new(router));
+    let health_clone = Arc::new(HealthManager::new(root.join("health.json")));
+    let manager_clone = Arc::new(SyncMutex::new(crate::sidecar::SidecarManager::new()));
+    let peer_locks_for_loop = PeerLocks::default();
+    let interaction_menus_for_loop = Mutex::new(InteractionMenus::default());
+    let app = tauri::test::mock_app();
+    let app_clone = app.handle().clone();
+    let cache_id = if matches!(case, StaleMenu | StaleConflict) { "cached" } else { "peer" };
+    if !matches!(case, Success | PeerMenu | MenuWait | InsertWait) {
+        interaction_menus_for_loop.lock().await.model_menus.insert(session_key.clone(), model_commands::ModelMenu {
+            session_id: Some(cache_id.to_string()), snapshot_at: Some("snap".into()), observation: Some("obs".into()),
+            options: vec![json!({"name":"Fixture","selection":{"model":"fixture"}})],
+        });
+    }
+    let commands: &[&str] = match case {
+        Success => &["/model", "/model 1"],
+        PeerMenu | MenuWait | InsertWait => &["/model"],
+        _ => &["/model 1"],
+    };
+    let dispatch = async {
+        for input in commands {
+            let text = (*input).to_owned();
+            let command = model_commands::management_command(&text);
+            include!("management_group_gate.inc.rs");
+            include!("model_command.inc.rs");
+        }
+    };
+    let reads = model_commands::MODEL_OPTION_READS.scope(Cell::new(0), async {
+        let dispatch = model_commands::MODEL_TEST_PORT.scope(port, dispatch);
+        tokio::pin!(dispatch);
+        if matches!(case, CacheWait | InsertWait | FenceWait | MenuWait) {
+            let fence = Arc::new(Mutex::new(()));
+            peer_locks_for_loop.lock().await.insert(session_key.clone(), fence.clone());
+            let _peer = if matches!(case, MenuWait | FenceWait) { Some(fence.lock().await) } else { None };
+            let _cache = if matches!(case, CacheWait | InsertWait) { Some(interaction_menus_for_loop.lock().await) } else { None };
+            tokio::select! {
+                biased;
+                _ = &mut dispatch => panic!("command bypassed the held lock"),
+                _ = async {
+                    if case == InsertWait {
+                        while adapter_for_reply.lock().unwrap().is_empty() { tokio::task::yield_now().await; }
+                    } else { tokio::task::yield_now().await; }
+                } => {}
+            }
+            assert_eq!(model_commands::MODEL_OPTION_READS.with(Cell::get), usize::from(case == FenceWait));
+            assert_eq!(calls.lock().unwrap().len(), if case == InsertWait { 2 } else { 0 });
+            assert!(applied.lock().unwrap().is_empty());
+            indexed_roster(root, reverse, Some("peer"));
+        }
+        dispatch.await;
+        model_commands::MODEL_OPTION_READS.with(Cell::get)
+    }).await;
+    server.abort();
+    let menus = interaction_menus_for_loop.lock().await;
+    let retained = menus.model_menus.get(&session_key);
+    let replies = adapter_for_reply.lock().unwrap();
+    let http = calls.lock().unwrap();
+    let mutations = applied.lock().unwrap().len();
+    let conflict = "SESSION_OWNERSHIP_AMBIGUOUS";
+    let snapshot = "GET /sessions/peer";
+    let menu = "GET /api/im/model-options";
+    let selection = "POST /api/im/model-selection";
+    eprintln!("indexed {case:?} reverse={reverse} default={default} reads={reads} retained={} HTTP={http:?} applied={mutations} replies={replies:?}", retained.is_some());
+    match case {
+        Success | DefaultConflict if case == Success || !default => {
+            if case == Success {
+                assert_eq!(*http, [snapshot, menu, selection]);
+                assert_eq!(replies.len(), 2);
+                assert!(replies[0].contains("Fixture"));
+            } else {
+                assert_eq!(*http, [selection]);
+            }
+            assert_eq!(replies.last().unwrap(), "当前会话模型已更新：Fixture");
+            assert_eq!((reads, mutations), (1, 1));
+            assert!(retained.is_none());
+        }
+        StaleMenu => {
+            assert!(http.is_empty() && retained.is_none());
+            assert_eq!((reads, mutations), (1, 0));
+            assert!(replies[0].contains("会话已变化"));
+        }
+        InsertWait => {
+            assert_eq!(*http, [snapshot, menu]);
+            assert_eq!((reads, mutations), (0, 0));
+            assert!(retained.is_none());
+            assert_eq!(replies.len(), 2);
+            assert!(replies[0].contains("Fixture"));
+            assert_eq!(replies[1], conflict);
+        }
+        AfterPost => {
+            assert_eq!(*http, [selection]);
+            assert_eq!((reads, mutations), (1, 1));
+            assert_eq!(*replies, [conflict]);
+            assert_eq!(retained.unwrap().session_id.as_deref(), Some("peer"));
+        }
+        _ => {
+            assert!(http.is_empty());
+            assert_eq!(mutations, 0);
+            assert_eq!(*replies, [conflict]);
+            if matches!(case, PeerMenu | MenuWait) { assert!(retained.is_none()); }
+            else { assert_eq!(retained.unwrap().session_id.as_deref(), Some(cache_id)); }
+            assert_eq!(reads, usize::from(case == FenceWait), "only pre-conflict reads are allowed");
+        }
+    }
+}
+
+macro_rules! indexed_case {
+    ($name:ident, $case:ident) => {
+        #[test]
+        fn $name() { isolated(stringify!($name), Case::Indexed(Indexed::$case)); }
+    };
+}
+indexed_case!(indexed_model_success, Success);
+indexed_case!(indexed_model_peer_menu_conflict, PeerMenu);
+indexed_case!(indexed_model_peer_number_conflict, PeerNumber);
+indexed_case!(indexed_model_other_default_conflict, DefaultConflict);
+indexed_case!(indexed_model_stale_cache, StaleMenu);
+indexed_case!(indexed_model_ambiguous_cache, StaleConflict);
+indexed_case!(indexed_model_wait_before_snapshot, MenuWait);
+indexed_case!(indexed_model_wait_before_cache_read, CacheWait);
+indexed_case!(indexed_model_wait_before_selection, FenceWait);
+indexed_case!(indexed_model_wait_before_cache_write, InsertWait);
+indexed_case!(indexed_model_conflict_after_selection, AfterPost);

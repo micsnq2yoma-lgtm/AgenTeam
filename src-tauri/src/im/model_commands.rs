@@ -28,6 +28,26 @@ tokio::task_local! {
     pub(super) static MODEL_OPTION_READS: std::cell::Cell<usize>;
 }
 
+// In the scoped Linux command fixture only, use its loopback endpoint for
+// the indexed peer too. Never let a failed health check launch a Sidecar.
+#[cfg(all(test, target_os = "linux"))]
+async fn ensure_sidecar_port_for_command<R: Runtime>(
+    router: &Arc<Mutex<SessionRouter>>,
+    key: &str,
+    runtime: &str,
+    source: Option<&str>,
+    app: &AppHandle<R>,
+    manager: &ManagedSidecarManager,
+    health: &Arc<HealthManager>,
+) -> Result<u16, String> {
+    if let Ok(port) = MODEL_TEST_PORT.try_with(|p| *p) {
+        assert_eq!(router.lock().await.get_peer_session(key).unwrap().sidecar_port, port);
+        return Ok(port);
+    }
+    assert!(std::env::var_os("AT_MODEL_TEST_CHILD").is_none());
+    super::ensure_sidecar_port_for_command(router, key, runtime, source, app, manager, health).await
+}
+
 pub(super) fn global_port(manager: &ManagedSidecarManager) -> Result<u16, String> {
     #[cfg(all(test, target_os = "linux"))]
     if let Ok(port) = MODEL_TEST_PORT.try_with(|p| *p) {
