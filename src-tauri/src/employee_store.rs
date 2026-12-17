@@ -2174,6 +2174,23 @@ mod tests {
     }
 
     #[test]
+    fn im_group_history_is_not_an_employee() {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = json!({"kind":"agent-channel","surface":"channel_message"});
+        let sessions = json!([
+            {"id":"dm","agentId":"t","source":"wecom_private","origin":origin},
+            {"id":"g","agentId":"t","source":"wecom_group","origin":origin},
+            {"id":"g2","agentId":"t","origin":{"kind":"agent-channel","surface":"channel_message","imGroup":true}}
+        ]);
+        fs::write(dir.path().join("sessions.json"), sessions.to_string()).unwrap();
+        assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 1);
+        let employees = list_employees_in_dir(dir.path(), None).unwrap();
+        assert_eq!(employees.len(), 1);
+        assert_eq!(employees[0].id, "dm");
+        assert_eq!(read_sessions_array(dir.path()), sessions.as_array().unwrap().clone());
+    }
+
+    #[test]
     fn ensure_migrated_promotes_active_sessions_idempotently_and_skips_automation() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
