@@ -192,9 +192,9 @@ const remote = {
   returnRouteId: '00000000-0000-4000-8000-000000000002',
 };
 
-// Two independent Node processes use the production store. Only synthetic metadata
-// passes through stdin/stdout. No host identity, management port or credentials.
-function runStoreChild(action: 'write' | 'read', input: InboxTurnMeta[] = []): InboxTurnMeta[] {
+// Both metadata recovery and result publication use this isolated Node entry.
+// The child exits before importing storage if the synthetic root is not its own.
+function runIsolatedChild(action: string, scriptBody: string, input: unknown): string {
   const script = `
     import { readFileSync, realpathSync } from 'node:fs';
     import { join, dirname } from 'node:path';
@@ -204,6 +204,23 @@ function runStoreChild(action: 'write' | 'read', input: InboxTurnMeta[] = []): I
         dirname(realpathSync(root)) !== realpathSync(tmpdir()) ||
         join(root, 'data') !== process.env.AGENTEAM_DATA_DIR ||
         readFileSync(join(root, 'marker'), 'utf8') !== 'synthetic-04') process.exit(81);
+    const { resolveAgenteamDataPath } = await import('./src/server/utils/data-root.ts');
+    if (resolveAgenteamDataPath('inbox-refs') !== join(root, 'data', 'inbox-refs')) process.exit(84);
+    ${scriptBody}
+  `;
+  return execFileSync(process.execPath, [
+    '--import', 'tsx/esm', '--input-type=module', '--eval', script, action, root,
+  ], {
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TMPDIR: tmpdir(), TEMP: tmpdir(), TMP: tmpdir(),
+      HOME: join(root, 'home'), USERPROFILE: join(root, 'home'), AGENTEAM_DATA_DIR: join(root, 'data'), AGENTEAM_QA_SANDBOX: '1', TSX_DISABLE_CACHE: '1',
+    },
+    encoding: 'utf8', input: JSON.stringify(input), timeout: action === 'publish' ? 40000 : 10000,
+  });
+}
+
+function runStoreChild(action: 'write' | 'read', input: InboxTurnMeta[] = []): InboxTurnMeta[] {
+  const stdout = runIsolatedChild(action, `
     const store = await import('./src/server/inbox/turn-meta-store.ts');
     if (store.getInboxTurnMetaFilePath('target') !== join(root, 'data', 'inbox-turn-meta', 'target.json')) process.exit(82);
     if (action === 'write') {
@@ -211,16 +228,7 @@ function runStoreChild(action: 'write' | 'read', input: InboxTurnMeta[] = []): I
     } else if (action === 'read') {
       process.stdout.write(JSON.stringify(store.loadPersistedInboxTurnMetas('target')));
     } else process.exit(83);
-  `;
-  const stdout = execFileSync(process.execPath, [
-    '--import', 'tsx/esm', '--input-type=module', '--eval', script, action, root,
-  ], {
-    env: {
-      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TMPDIR: tmpdir(), TEMP: tmpdir(), TMP: tmpdir(),
-      HOME: join(root, 'home'), USERPROFILE: join(root, 'home'), AGENTEAM_DATA_DIR: join(root, 'data'), AGENTEAM_QA_SANDBOX: '1', TSX_DISABLE_CACHE: '1',
-    },
-    encoding: 'utf8', input: JSON.stringify(input), timeout: 10000,
-  });
+  `, input);
   return action === 'write' ? [] : JSON.parse(stdout);
 }
 
@@ -266,3 +274,100 @@ it('returns full remote request and active watch bodies inline through distinct 
   expect(io.fetch).not.toHaveBeenCalled();
   expect(await readdir(root)).toEqual([]);
 });
+
+// Hold the real link() promise open until another Node process has actually
+// attempted publication. The barrier is the peer's exit, not a timer.
+const publicationScript = `
+  import fs from 'node:fs/promises';
+  import assert from 'node:assert/strict';
+  import { execFileSync } from 'node:child_process';
+  import { createHash } from 'node:crypto';
+  import { syncBuiltinESMExports } from 'node:module';
+  const text = JSON.parse(readFileSync(0, 'utf8'));
+  const dir = resolveAgenteamDataPath('inbox-refs');
+  const digest = createHash('sha256').update(text).digest('hex');
+  const path = join(dir, digest + '.md');
+  const { link, lstat } = fs;
+  const observations = [];
+  let contender;
+  function peer(name) {
+    // Re-enter the same --eval script with its sandbox checks and bounded env.
+    return JSON.parse(execFileSync(process.execPath, [...process.execArgv, name, root], {
+      encoding: 'utf8', input: JSON.stringify(text), timeout: 10000,
+    }));
+  }
+  async function identity(file) {
+    const s = await lstat(file);
+    assert.ok(s.isFile());
+    assert.equal(s.mode & 0o222, 0);
+    if (process.platform !== 'win32') assert.equal(s.mode & 0o777, 0o400);
+    return [s.dev, s.ino, s.mode, s.size, s.nlink];
+  }
+  fs.lstat = async (file, ...args) => {
+    const s = await lstat(file, ...args);
+    if (file === path) observations.push(s.nlink);
+    return s;
+  };
+  fs.link = async (source, target) => {
+    assert.equal(action, 'publish');
+    assert.equal(target, path);
+    await link(source, target);
+    const initial = await identity(target);
+    assert.equal(initial[4], 2);
+    assert.deepEqual(await identity(source), initial);
+    contender = peer('contend');
+    assert.notEqual(contender.pid, process.pid);
+    assert.deepEqual(await identity(target), initial);
+    assert.deepEqual(await identity(source), initial);
+  };
+  syncBuiltinESMExports();
+  const { materializeReplyBody } = await import('./src/server/inbox/reply-body.ts');
+  const attempt = () => materializeReplyBody(text, { messageId: action, resultMode: 'receipt' });
+  if (action === 'contend') {
+    await assert.rejects(attempt(), { message: 'Stored result failed verification' });
+    assert.ok(observations.length > 1 && observations.every(n => n === 2));
+    process.stdout.write(JSON.stringify({ pid: process.pid, observations }));
+  } else if (action === 'publish') {
+    const result = await attempt();
+    assert.ok(contender);
+    const winner = await identity(path);
+    assert.equal(winner[4], 1);
+    const retry = peer('retry');
+    assert.deepEqual(await identity(path), winner);
+    assert.deepEqual(retry, result);
+    assert.equal(result.refPath, path);
+    assert.equal(await fs.readFile(path, 'utf8'), text);
+    assert.deepEqual(JSON.parse(result.text), { status: 'ok', refPath: path, bytes: Buffer.byteLength(text), sha256: digest });
+    // A lasting second name outside the ref directory must not be "repaired".
+    const other = join(root, 'other-owner');
+    await link(path, other);
+    const shared = await identity(other);
+    assert.equal(shared[4], 2);
+    const denied = peer('contend');
+    assert.deepEqual(await identity(other), shared);
+    assert.deepEqual(await identity(path), shared);
+    assert.equal(await fs.readFile(other, 'utf8'), text);
+    process.stdout.write(JSON.stringify({ result, contender, denied }));
+  } else if (action === 'retry') {
+    const result = await attempt();
+    assert.ok(observations.length > 0 && observations.every(n => n === 1));
+    process.stdout.write(JSON.stringify(result));
+  } else process.exit(85);
+`;
+
+it('rejects a live two-name publisher, reuses its protected winner and refuses a lasting alias', async () => {
+  await writeFile(join(root, 'marker'), 'synthetic-04', { flag: 'wx' });
+  const raw = runIsolatedChild('publish', publicationScript, body);
+  expect(raw).not.toContain('过程一');
+  const { result, contender, denied } = JSON.parse(raw);
+  for (const peer of [contender, denied]) {
+    expect(peer.observations.length).toBeGreaterThan(1);
+    expect(new Set(peer.observations)).toEqual(new Set([2]));
+  }
+  const dir = join(root, 'data', 'inbox-refs');
+  const name = createHash('sha256').update(body).digest('hex') + '.md';
+  expect(result.refPath).toBe(join(dir, name));
+  expect(JSON.parse(result.text).refPath).toBe(result.refPath);
+  await checkReceipt(result.text);
+  expect(await readdir(dir)).toEqual([name]);
+}, 45000);
