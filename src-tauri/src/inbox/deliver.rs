@@ -750,6 +750,9 @@ impl PreparedDelivery {
         if crate::employee_store::is_session_deleted(&to_sid) {
             return DeliverOutcome::Rejected {reason:"SESSION_DELETED".into()};
         }
+        if let Err(reason)=super::archive_guard::check_delivery(&self.message) {
+            return DeliverOutcome::Rejected {reason};
+        }
         // Re-read durable identity after a network wait; an owner token keeps
         // a process alive but cannot authorize recreating a deleted Session.
         if self.birth_policy==SessionBirthPolicy::ExistingOnly
@@ -791,6 +794,9 @@ async fn prepare_delivery<F:FnOnce(&str)->bool>(app:&AppHandle,manager:&ManagedS
     let lifecycle=std::sync::Arc::new(crate::sidecar::acquire_session_lifecycle(&[&to_sid]).await);
     if crate::employee_store::is_session_deleted(&to_sid) {
         return Err(DeliverOutcome::Rejected {reason:"SESSION_DELETED".into()});
+    }
+    if let Err(reason)=super::archive_guard::check_delivery(&message) {
+        return Err(DeliverOutcome::Rejected {reason});
     }
     if !session_target_is_eligible(birth_policy,||manager.lock().is_ok_and(|state|state.session_has_owners(&to_sid))||metadata_exists(&to_sid)) {
         return Err(DeliverOutcome::SessionNotFound);

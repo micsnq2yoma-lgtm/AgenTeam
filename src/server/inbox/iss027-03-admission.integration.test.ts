@@ -1,0 +1,718 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { handleAdminInbox } from './admin-handler';
+import {
+  acquireEmployeeResetLease,
+  listInboxRequestRecords,
+  markInboxRequestSettled,
+  readInboxRequestRecord,
+} from './delivery-guard';
+import { deliverInboxReply } from './reply-deliver';
+import {
+  loadPersistedInboxTurnMetas,
+  persistInboxTurnMeta,
+} from './turn-meta-store';
+import type { InboxTurnMeta } from './types';
+
+interface TestEmployee {
+  id: string;
+  teamAgentId: string;
+  name?: string;
+  activeSessionId: string;
+  archivedSessionIds?: string[];
+}
+
+interface TestServer {
+  port: number;
+  close: () => Promise<void>;
+  requests: Array<Record<string, unknown>>;
+}
+
+const tempDirs: string[] = [];
+const servers: TestServer[] = [];
+const savedEnv: Record<string, string | undefined> = {};
+const ENV_KEYS = [
+  'AGENTEAM_DATA_DIR',
+  'AGENTEAM_CONFIG_DIR',
+  'AGENTEAM_HOME',
+  'AGENTEAM_MANAGEMENT_PORT',
+  'AGENTEAM_SESSION_ID',
+  'AGENTEAM_QA_SANDBOX',
+];
+
+function saveEnv(): void {
+  for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
+}
+
+function restoreEnv(): void {
+  for (const key of ENV_KEYS) {
+    if (savedEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = savedEnv[key];
+  }
+}
+
+function makeDataDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'agenteam-d4-admission-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function useIsolatedDataDir(): string {
+  const dir = makeDataDir();
+  process.env.AGENTEAM_DATA_DIR = dir;
+  delete process.env.AGENTEAM_CONFIG_DIR;
+  delete process.env.AGENTEAM_HOME;
+  delete process.env.AGENTEAM_QA_SANDBOX;
+  return dir;
+}
+
+function seedEmployees(
+  dir: string,
+  employees: TestEmployee[],
+  deletedSessionIds: string[] = [],
+): string {
+  const raw = JSON.stringify({
+    version: 1,
+    employees: employees.map((e) => ({
+      id: e.id,
+      teamAgentId: e.teamAgentId,
+      name: e.name ?? e.id,
+      activeSessionId: e.activeSessionId,
+      archivedSessionIds: e.archivedSessionIds ?? [],
+      createdAt: '2026-12-17T00:00:00.000Z',
+      updatedAt: '2026-12-17T00:00:00.000Z',
+    })),
+    deletedEmployeeIds: [],
+    deletedSessionIds,
+  }, null, 2);
+  writeFileSync(join(dir, 'employees.json'), raw, 'utf8');
+  return raw;
+}
+
+function sessionRow(
+  id: string,
+  agentDir: string,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id,
+    agentDir,
+    title: id,
+    createdAt: '2026-12-17T00:00:00.000Z',
+    lastActiveAt: '2026-12-17T00:00:00.000Z',
+    ...extra,
+  };
+}
+
+function seedSessions(dir: string, rows: Array<Record<string, unknown>>): string {
+  const raw = JSON.stringify(rows, null, 2);
+  writeFileSync(join(dir, 'sessions.json'), raw, 'utf8');
+  return raw;
+}
+
+function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += String(chunk); });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(raw || '{}') as Record<string, unknown>);
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
+async function startLoopback(
+  handler: (body: Record<string, unknown>, res: ServerResponse) => void,
+): Promise<TestServer> {
+  const requests: Array<Record<string, unknown>> = [];
+  const server: Server = createServer(async (req, res) => {
+    const body = await readJsonBody(req);
+    requests.push(body);
+    handler(body, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  const handle: TestServer = {
+    port,
+    requests,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+  servers.push(handle);
+  return handle;
+}
+
+function replyAck(res: ServerResponse, messageId: string): void {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({
+    ok: true,
+    outcome: { status: 'delivered', message_id: messageId },
+  }));
+}
+
+function internalMeta(requestId: string, snippet = 'snippet-not-id'): InboxTurnMeta {
+  return {
+    fromSessionId: 'sA',
+    fromLabel: 'A',
+    replyBack: true,
+    originalMessageId: requestId,
+    originalSnippet: snippet,
+  };
+}
+
+beforeEach(() => {
+  saveEnv();
+});
+
+afterEach(async () => {
+  for (const server of servers.splice(0)) {
+    await server.close();
+  }
+  restoreEnv();
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
+  it('rejects archived, raw-tombstoned, dual-active and metadata-conflicting targets without HTTP or writes', async () => {
+    const dir = useIsolatedDataDir();
+    const server = await startLoopback((body, res) => {
+      const message = body.message as { messageId?: string } | undefined;
+      replyAck(res, message?.messageId ?? 'unexpected');
+    });
+    process.env.AGENTEAM_MANAGEMENT_PORT = String(server.port);
+
+    // Archived target with valid normal metadata (agentDir + employeeId, no agentId).
+    let employeesBefore = seedEmployees(dir, [
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB-new', archivedSessionIds: ['sB-old'] },
+    ]);
+    let sessionsBefore = seedSessions(dir, [sessionRow('sB-old', '/workspace/b', { employeeId: 'emp-b' })]);
+    let result = await handleAdminInbox('', {
+      toSessionId: 'sB-old',
+      prompt: 'work',
+      replyBack: false,
+      messageId: 'reject-archived',
+    }, 'external-cli');
+    expect(result.status).toBe(409);
+    expect(result.response.error?.code).toBe('SESSION_ARCHIVED');
+    expect(result.response.suggestedCommand).toContain('emp-b');
+    expect(result.response.employeeId).toBe('emp-b');
+    expect(server.requests).toHaveLength(0);
+    expect(readInboxRequestRecord('reject-archived', { homeDir: dir })).toBeUndefined();
+    expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
+    expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
+
+    // Raw tombstone remains authoritative even though roster + metadata still reference sB.
+    employeesBefore = seedEmployees(dir, [
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+    ], ['sB']);
+    sessionsBefore = seedSessions(dir, [sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' })]);
+    result = await handleAdminInbox('', {
+      toSessionId: 'sB',
+      prompt: 'work',
+      replyBack: false,
+      messageId: 'reject-tombstone',
+    }, 'external-cli');
+    expect(result.status).toBe(410);
+    expect(result.response.error?.code).toBe('SESSION_DELETED');
+    expect(server.requests).toHaveLength(0);
+    expect(readInboxRequestRecord('reject-tombstone', { homeDir: dir })).toBeUndefined();
+    expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
+    expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
+
+    // Dual active owners must reject instead of picking one.
+    employeesBefore = seedEmployees(dir, [
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+      { id: 'emp-c', teamAgentId: 'team-1', activeSessionId: 'sB' },
+    ]);
+    sessionsBefore = seedSessions(dir, [sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' })]);
+    result = await handleAdminInbox('', {
+      toSessionId: 'sB',
+      prompt: 'work',
+      replyBack: false,
+      messageId: 'reject-dual',
+    }, 'external-cli');
+    expect(result.status).toBe(409);
+    expect(result.response.error?.code).toBe('SESSION_OWNERSHIP_AMBIGUOUS');
+    expect(server.requests).toHaveLength(0);
+    expect(readInboxRequestRecord('reject-dual', { homeDir: dir })).toBeUndefined();
+    expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
+    expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
+
+    // Explicit wrong/invalid metadata ID rejects without clearing or repairing it.
+    for (const [index, extra] of [
+      { employeeId: 'emp-other' },
+      { employeeId: 'emp-b', agentId: 'team-other' },
+      { employeeId: 42 },
+    ].entries()) {
+      employeesBefore = seedEmployees(dir, [
+        { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+      ]);
+      sessionsBefore = seedSessions(dir, [sessionRow('sB', '/workspace/b', extra)]);
+      const id = `reject-metadata-${index}`;
+      result = await handleAdminInbox('', {
+        toSessionId: 'sB',
+        prompt: 'work',
+        replyBack: false,
+        messageId: id,
+      }, 'external-cli');
+      expect(result.status, JSON.stringify(extra)).toBe(409);
+      expect(result.response.error?.code, JSON.stringify(extra)).toBe('SESSION_OWNERSHIP_AMBIGUOUS');
+      expect(readInboxRequestRecord(id, { homeDir: dir })).toBeUndefined();
+      expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
+      expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
+    }
+    expect(server.requests).toHaveLength(0);
+  });
+
+  it('enforces cross-team internal target permission and explicit expectedOwnerEmployeeId', async () => {
+    const dir = useIsolatedDataDir();
+    const server = await startLoopback((body, res) => {
+      const message = body.message as { messageId?: string } | undefined;
+      replyAck(res, message?.messageId ?? 'unexpected');
+    });
+    process.env.AGENTEAM_MANAGEMENT_PORT = String(server.port);
+    const employeesBefore = seedEmployees(dir, [
+      { id: 'emp-a', teamAgentId: 'team-a', activeSessionId: 'sA' },
+      { id: 'emp-b', teamAgentId: 'team-b', activeSessionId: 'sB' },
+    ]);
+    const sessionsBefore = seedSessions(dir, [
+      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
+      sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+    ]);
+
+    // send -> B from A's team: denied by target permission.
+    let result = await handleAdminInbox('sA', {
+      toSessionId: 'sB',
+      prompt: 'work',
+      replyBack: true,
+      messageId: 'cross-team-denied',
+    }, 'internal-session');
+    expect(result.status).toBe(409);
+    expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
+    expect(server.requests).toHaveLength(0);
+    expect(readInboxRequestRecord('cross-team-denied', { homeDir: dir })).toBeUndefined();
+
+    // External/cli explicit expectedOwnerEmployeeId mismatch is also denied.
+    result = await handleAdminInbox('', {
+      toSessionId: 'sB',
+      prompt: 'work',
+      replyBack: false,
+      messageId: 'expected-mismatch',
+      expectedOwnerEmployeeId: 'emp-a',
+    }, 'external-cli');
+    expect(result.status).toBe(409);
+    expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
+    expect(server.requests).toHaveLength(0);
+
+    // Explicit expected owner matching the unique active owner is authorized.
+    result = await handleAdminInbox('', {
+      toSessionId: 'sB',
+      prompt: 'work',
+      replyBack: false,
+      messageId: 'expected-match',
+      expectedOwnerEmployeeId: 'emp-b',
+    }, 'external-cli');
+    expect(result.status).toBe(200);
+    expect(result.response).toMatchObject({ delivered: true, messageId: 'expected-match' });
+    expect(server.requests).toHaveLength(1);
+    expect(readInboxRequestRecord('expected-match', { homeDir: dir })).toMatchObject({
+      state: 'accepted_no_reply',
+      targetOwner: { employeeId: 'emp-b', teamAgentId: 'team-b', activeSessionId: 'sB' },
+    });
+    expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
+    expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
+
+    // Internal caller with explicit matching owner permission is authorized too.
+    result = await handleAdminInbox('sA', {
+      toSessionId: 'sB',
+      prompt: 'work',
+      replyBack: true,
+      messageId: 'cross-team-explicit',
+      expectedOwnerEmployeeId: 'emp-b',
+    }, 'internal-session');
+    expect(result.status).toBe(200);
+    expect(server.requests).toHaveLength(2);
+    expect(readInboxRequestRecord('cross-team-explicit', { homeDir: dir })).toMatchObject({
+      state: 'awaiting_reply',
+      targetOwner: { employeeId: 'emp-b', activeSessionId: 'sB' },
+      callerOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+    });
+  });
+
+  it('records per-request accepted/no-reply/unconfirmed outcomes and blocks reset only on pending ones', async () => {
+    const dir = useIsolatedDataDir();
+    const server = await startLoopback((body, res) => {
+      const message = body.message as { messageId?: string } | undefined;
+      const id = message?.messageId ?? '';
+      if (id === 'm-unconf-true') {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('upstream failed');
+        return;
+      }
+      if (id === 'm-unconf-false') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('not-json');
+        return;
+      }
+      replyAck(res, id);
+    });
+    process.env.AGENTEAM_MANAGEMENT_PORT = String(server.port);
+    seedEmployees(dir, [
+      { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+    ]);
+    seedSessions(dir, [
+      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
+      sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+    ]);
+
+    const accept = await handleAdminInbox('sA', {
+      toSessionId: 'sB', prompt: 'accept', replyBack: true, messageId: 'm-accept',
+    }, 'internal-session');
+    expect(accept.status).toBe(200);
+    expect(accept.response.delivered).toBe(true);
+
+    const noreply = await handleAdminInbox('sA', {
+      toSessionId: 'sB', prompt: 'no reply', replyBack: false, messageId: 'm-noreply',
+    }, 'internal-session');
+    expect(noreply.status).toBe(200);
+    expect(noreply.response.delivered).toBe(true);
+
+    const unconfTrue = await handleAdminInbox('sA', {
+      toSessionId: 'sB', prompt: 'unconfirmed waiting', replyBack: true, messageId: 'm-unconf-true',
+    }, 'internal-session');
+    expect(unconfTrue.status).toBe(502);
+    expect(unconfTrue.response.unconfirmed).toBe(true);
+
+    const unconfFalse = await handleAdminInbox('sA', {
+      toSessionId: 'sB', prompt: 'unconfirmed no reply', replyBack: false, messageId: 'm-unconf-false',
+    }, 'internal-session');
+    expect(unconfFalse.status).toBe(502);
+    expect(unconfFalse.response.unconfirmed).toBe(true);
+
+    expect(server.requests).toHaveLength(4);
+    const records = new Map(
+      listInboxRequestRecords({ homeDir: dir }).map((record) => [record.messageId, record]),
+    );
+    expect(records.get('m-accept')).toMatchObject({
+      state: 'awaiting_reply',
+      targetOwner: { employeeId: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+      callerOwner: { employeeId: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+    });
+    expect(records.get('m-noreply')).toMatchObject({ state: 'accepted_no_reply' });
+    expect(records.get('m-unconf-true')).toMatchObject({ state: 'awaiting_reply' });
+    expect(records.get('m-unconf-false')).toMatchObject({ state: 'pending_dispatch' });
+
+    // Reset gate sees durable registry pending inbound requests only.
+    const blocked = await acquireEmployeeResetLease('emp-b', { homeDir: dir });
+    expect(blocked).toMatchObject({ ok: false, code: 'INBOX_IN_FLIGHT' });
+    if (!blocked.ok) {
+      const pendingIds = (blocked.pendingRequests ?? []).map((item) => item.messageId).sort();
+      expect(pendingIds).toEqual(['m-accept', 'm-unconf-false', 'm-unconf-true']);
+    }
+
+    markInboxRequestSettled('m-accept', 'replied', { homeDir: dir });
+    markInboxRequestSettled('m-unconf-true', 'late_dropped', { homeDir: dir, reason: 'reset_timeout' });
+    markInboxRequestSettled('m-unconf-false', 'replied', { homeDir: dir });
+    const lease = await acquireEmployeeResetLease('emp-b', { homeDir: dir });
+    expect(lease).toMatchObject({ ok: true, previousSessionId: 'sB' });
+    if (lease.ok) await lease.lease.release();
+  });
+});
+
+describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
+  async function setupRegisteredReply(
+    dir: string,
+    replyBehavior: (res: ServerResponse, message: Record<string, unknown>) => void,
+  ): Promise<{
+    server: TestServer;
+    replyCalls: () => number;
+    replyBodies: Array<Record<string, unknown>>;
+  }> {
+    let replyCount = 0;
+    const replyBodies: Array<Record<string, unknown>> = [];
+    const server = await startLoopback((body, res) => {
+      const message = body.message as Record<string, unknown> | undefined;
+      const kind = message?.kind;
+      if (kind === 'reply') {
+        replyCount += 1;
+        replyBodies.push(body);
+        replyBehavior(res, body);
+        return;
+      }
+      replyAck(res, String(message?.messageId ?? 'request'));
+    });
+    process.env.AGENTEAM_MANAGEMENT_PORT = String(server.port);
+    seedEmployees(dir, [
+      { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+    ]);
+    seedSessions(dir, [
+      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
+      sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+    ]);
+    const registered = await handleAdminInbox('sA', {
+      toSessionId: 'sB',
+      prompt: 'do work',
+      replyBack: true,
+      messageId: 'req-1',
+    }, 'internal-session');
+    expect(registered.status).toBe(200);
+    persistInboxTurnMeta(internalMeta('req-1'), 'sB');
+    expect(loadPersistedInboxTurnMetas('sB').map((m) => m.originalMessageId)).toEqual(['req-1']);
+    return {
+      server,
+      replyCalls: () => replyCount,
+      replyBodies,
+    };
+  }
+
+  it('drops late replies with zero HTTP when source is archived, owner changed, target archived, or metadata conflicts', async () => {
+    const dir = useIsolatedDataDir();
+    const { replyCalls } = await setupRegisteredReply(dir, (_res, body) => {
+      const message = body.message as { messageId?: string };
+      // Should never run in this test.
+      throw new Error(`unexpected reply HTTP ${message?.messageId}`);
+    });
+
+    const cases: Array<{
+      name: string;
+      mutate: () => void;
+      reason: string;
+    }> = [
+      {
+        name: 'source archived',
+        reason: 'SOURCE_SESSION_ARCHIVED',
+        mutate: () => {
+          seedEmployees(dir, [
+            { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+            { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB-new', archivedSessionIds: ['sB'] },
+          ]);
+        },
+      },
+      {
+        name: 'target archived',
+        reason: 'SESSION_ARCHIVED',
+        mutate: () => {
+          seedEmployees(dir, [
+            { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA-new', archivedSessionIds: ['sA'] },
+            { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+          ]);
+        },
+      },
+      {
+        name: 'target owner changed',
+        reason: 'SESSION_OWNERSHIP_CHANGED',
+        mutate: () => {
+          seedEmployees(dir, [
+            { id: 'emp-c', teamAgentId: 'team-1', activeSessionId: 'sA' },
+            { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+          ]);
+          seedSessions(dir, [
+            sessionRow('sA', '/workspace/a', { employeeId: 'emp-c' }),
+            sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+          ]);
+        },
+      },
+      {
+        name: 'target metadata conflict',
+        reason: 'SESSION_OWNERSHIP_AMBIGUOUS',
+        mutate: () => {
+          seedSessions(dir, [
+            sessionRow('sA', '/workspace/a', { employeeId: 'emp-a', agentId: 'team-other' }),
+            sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+          ]);
+        },
+      },
+      {
+        name: 'source metadata conflict',
+        reason: 'SESSION_OWNERSHIP_AMBIGUOUS',
+        mutate: () => {
+          seedSessions(dir, [
+            sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
+            sessionRow('sB', '/workspace/b', { employeeId: 'emp-old' }),
+          ]);
+        },
+      },
+    ];
+
+    for (const item of cases) {
+      // Restore clean baseline for each case using the same request id would be
+      // terminal already, so register a fresh request per case.
+      const messageId = `req-${item.name.replace(/\s+/g, '-')}`;
+      seedEmployees(dir, [
+        { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+        { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+      ]);
+      seedSessions(dir, [
+        sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
+        sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+      ]);
+      const registered = await handleAdminInbox('sA', {
+        toSessionId: 'sB', prompt: 'work', replyBack: true, messageId,
+      }, 'internal-session');
+      expect(registered.status, item.name).toBe(200);
+      const meta = internalMeta(messageId);
+      persistInboxTurnMeta(meta, 'sB');
+      item.mutate();
+      const delivered = await deliverInboxReply('sB', meta, { text: 'late result' });
+      expect(delivered, item.name).toBe(false);
+      expect(replyCalls(), item.name).toBe(0);
+      expect(readInboxRequestRecord(messageId, { homeDir: dir }), item.name).toMatchObject({
+        state: 'late_dropped',
+        reason: item.reason,
+      });
+      expect(loadPersistedInboxTurnMetas('sB'), item.name).toEqual([]);
+    }
+    expect(replyCalls()).toBe(0);
+  });
+
+  it('delivers a live reply with snippet inReplyTo and request id in requestEventId', async () => {
+    const dir = useIsolatedDataDir();
+    const { replyCalls, replyBodies } = await setupRegisteredReply(dir, (res, body) => {
+      const message = body.message as { messageId?: string };
+      replyAck(res, message.messageId ?? 'reply');
+    });
+    const delivered = await deliverInboxReply('sB', internalMeta('req-1', 'snippet-not-id'), {
+      text: 'real result',
+    });
+    expect(delivered).toBe(true);
+    expect(replyCalls()).toBe(1);
+    const message = replyBodies[0].message as {
+      kind: string;
+      fromSessionId: string;
+      toSessionId: string;
+      inReplyTo: string;
+      sessionEvent: { requestEventId: string; requestEventIds: string[] };
+    };
+    expect(message).toMatchObject({
+      kind: 'reply',
+      fromSessionId: 'sB',
+      toSessionId: 'sA',
+      inReplyTo: 'snippet-not-id',
+    });
+    expect(message.sessionEvent.requestEventId).toBe('req-1');
+    expect(message.sessionEvent.requestEventIds).toEqual(['req-1']);
+    expect(readInboxRequestRecord('req-1', { homeDir: dir })).toMatchObject({ state: 'replied' });
+    expect(loadPersistedInboxTurnMetas('sB')).toEqual([]);
+
+    // Crash-replay after terminal settlement: persist the same meta again and
+    // verify no duplicate HTTP is sent; terminal state is preserved with trace.
+    persistInboxTurnMeta(internalMeta('req-1', 'snippet-not-id'), 'sB');
+    const replayed = await deliverInboxReply('sB', internalMeta('req-1', 'snippet-not-id'), {
+      text: 'real result',
+    });
+    expect(replayed).toBe(false);
+    expect(replyCalls()).toBe(1);
+    expect(loadPersistedInboxTurnMetas('sB')).toEqual([]);
+    const record = readInboxRequestRecord('req-1', { homeDir: dir });
+    expect(record).toMatchObject({ state: 'replied' });
+    expect(record?.events.some((e) => e.state === 'duplicate_settlement:replied')).toBe(true);
+  });
+
+  it('keeps registry pending and turn meta on transient rejected, and settles only terminal guard rejection', async () => {
+    const dir = useIsolatedDataDir();
+    let mode: 'busy' | 'delivered' | 'guard' = 'busy';
+    const { replyCalls } = await setupRegisteredReply(dir, (res, body) => {
+      const message = body.message as { messageId?: string };
+      if (mode === 'busy') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          outcome: { status: 'rejected', reason: 'runtime busy' },
+        }));
+        return;
+      }
+      if (mode === 'guard') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          outcome: { status: 'rejected', reason: 'SOURCE_SESSION_ARCHIVED' },
+        }));
+        return;
+      }
+      replyAck(res, message.messageId ?? 'reply');
+    });
+
+    // Transient rejection: retryable, must not settle late_dropped or drop meta.
+    let delivered = await deliverInboxReply('sB', internalMeta('req-1'), { text: 'result' });
+    expect(delivered).toBe(false);
+    expect(replyCalls()).toBe(1);
+    expect(readInboxRequestRecord('req-1', { homeDir: dir })).toMatchObject({
+      state: 'awaiting_reply',
+    });
+    expect(loadPersistedInboxTurnMetas('sB').map((m) => m.originalMessageId)).toEqual(['req-1']);
+
+    // Retry succeeds on the same still-awaiting request.
+    mode = 'delivered';
+    delivered = await deliverInboxReply('sB', internalMeta('req-1'), { text: 'result' });
+    expect(delivered).toBe(true);
+    expect(replyCalls()).toBe(2);
+    expect(readInboxRequestRecord('req-1', { homeDir: dir })).toMatchObject({ state: 'replied' });
+    expect(loadPersistedInboxTurnMetas('sB')).toEqual([]);
+
+    // Terminal guard rejection settles late_dropped and clears persisted meta.
+    const guardId = 'req-guard';
+    const registered = await handleAdminInbox('sA', {
+      toSessionId: 'sB', prompt: 'work', replyBack: true, messageId: guardId,
+    }, 'internal-session');
+    expect(registered.status).toBe(200);
+    persistInboxTurnMeta(internalMeta(guardId), 'sB');
+    mode = 'guard';
+    delivered = await deliverInboxReply('sB', internalMeta(guardId), { text: 'result' });
+    expect(delivered).toBe(false);
+    expect(replyCalls()).toBe(3);
+    expect(readInboxRequestRecord(guardId, { homeDir: dir })).toMatchObject({
+      state: 'late_dropped',
+      reason: 'SOURCE_SESSION_ARCHIVED',
+    });
+    expect(loadPersistedInboxTurnMetas('sB')).toEqual([]);
+  });
+
+  it('tracks same-turn r1/r2/r3 with out-of-order replies and blocks reset until last settles', async () => {
+    const dir = useIsolatedDataDir();
+    const { replyCalls } = await setupRegisteredReply(dir, (res, body) => {
+      const message = body.message as { messageId?: string };
+      replyAck(res, message.messageId ?? 'reply');
+    });
+    // Register r2/r3 outside setupRegisteredReply's req-1, then persist all metas.
+    for (const id of ['req-2', 'req-3']) {
+      const result = await handleAdminInbox('sA', {
+        toSessionId: 'sB', prompt: `work ${id}`, replyBack: true, messageId: id,
+      }, 'internal-session');
+      expect(result.status).toBe(200);
+      persistInboxTurnMeta(internalMeta(id), 'sB');
+    }
+
+    const blocked = await acquireEmployeeResetLease('emp-b', { homeDir: dir });
+    expect(blocked).toMatchObject({ ok: false, code: 'INBOX_IN_FLIGHT' });
+    if (!blocked.ok) {
+      expect((blocked.pendingRequests ?? []).map((r) => r.messageId).sort())
+        .toEqual(['req-1', 'req-2', 'req-3']);
+    }
+
+    // Reverse/partial settlement: r3 then r2, leaving r1 pending.
+    expect(await deliverInboxReply('sB', internalMeta('req-3'), { text: 'r3' })).toBe(true);
+    expect(await deliverInboxReply('sB', internalMeta('req-2'), { text: 'r2' })).toBe(true);
+    const stillBlocked = await acquireEmployeeResetLease('emp-b', { homeDir: dir });
+    expect(stillBlocked).toMatchObject({ ok: false, code: 'INBOX_IN_FLIGHT' });
+    if (!stillBlocked.ok) {
+      expect((stillBlocked.pendingRequests ?? []).map((r) => r.messageId)).toEqual(['req-1']);
+    }
+
+    expect(await deliverInboxReply('sB', internalMeta('req-1'), { text: 'r1' })).toBe(true);
+    expect(replyCalls()).toBe(3);
+    const lease = await acquireEmployeeResetLease('emp-b', { homeDir: dir });
+    expect(lease).toMatchObject({ ok: true });
+    if (lease.ok) await lease.lease.release();
+    expect(loadPersistedInboxTurnMetas('sB')).toEqual([]);
+  });
+});

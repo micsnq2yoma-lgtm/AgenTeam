@@ -25,6 +25,7 @@ import { deliverNetworkReturn } from '../agent-network/return';
 import { listPendingSessionWatches } from './watch-registry';
 import { buildReplyBody, materializeReplyBody, type MaterializedReply, type ReplyPayload } from './reply-body';
 import { settlePersistedInboxTurnMetas } from './turn-meta-store';
+import { checkReplyDelivery, markInboxRequestSettled } from './delivery-guard';
 
 export { buildReplyBody };
 export type { ReplyPayload };
@@ -58,6 +59,23 @@ export async function deliverInboxReply(
   inboxMeta: InboxTurnMeta,
   payload: ReplyPayload,
 ): Promise<boolean> {
+  // ISS-027-03: late receipts must never cross into a rotated round or a new
+  // owner. Drop before materializing refs or calling /api/inbox/deliver.
+  const replyGuard = checkReplyDelivery({
+    requestMessageId: inboxMeta.originalMessageId,
+    fromSessionId: currentSessionId,
+    toSessionId: inboxMeta.fromSessionId,
+  });
+  if (!replyGuard.ok) {
+    console.warn(
+      `[inbox/reply] dropped late reply for request ${inboxMeta.originalMessageId}: ${replyGuard.code} (${replyGuard.error ?? ''})`,
+    );
+    markInboxRequestSettled(inboxMeta.originalMessageId, 'late_dropped', {
+      reason: replyGuard.code,
+    });
+    settlePersistedInboxTurnMetas([inboxMeta], currentSessionId);
+    return false;
+  }
   const watchIds = payload.turnId ? listPendingSessionWatches().filter(watch =>
     watch.turnId === payload.turnId && watch.targetSessionId === currentSessionId &&
     watch.watcherSessionId === inboxMeta.fromSessionId && !watch.networkReturn && !inboxMeta.networkReturn &&
@@ -133,6 +151,7 @@ export async function deliverInboxReply(
         (await deliverNetworkReturn(inboxMeta.networkReturn, message.sessionEvent!)) === 'delivered';
       if (delivered) {
         shouldSettle = true;
+        markInboxRequestSettled(inboxMeta.originalMessageId, 'replied', { reason: 'network_return' });
       }
       return delivered;
     }
@@ -169,6 +188,9 @@ export async function deliverInboxReply(
         );
         if (resp.status === 404 || resp.status === 410) {
           shouldSettle = true;
+          markInboxRequestSettled(inboxMeta.originalMessageId, 'session_gone', {
+            reason: `http_${resp.status}`,
+          });
         }
         return false;
       }
@@ -183,6 +205,7 @@ export async function deliverInboxReply(
       const outcome = json.outcome;
       if (outcome?.status === 'delivered') {
         shouldSettle = true;
+        markInboxRequestSettled(inboxMeta.originalMessageId, 'replied', { reason: 'delivered' });
         console.log(
           `[inbox/reply] reply delivered to ${inboxMeta.fromSessionId} msg_id=${message.messageId} (in_reply_to msg ${inboxMeta.originalMessageId})`,
         );
@@ -190,6 +213,17 @@ export async function deliverInboxReply(
       }
       if (outcome?.status === 'session_not_found') {
         shouldSettle = true;
+        markInboxRequestSettled(inboxMeta.originalMessageId, 'session_gone', {
+          reason: 'session_not_found',
+        });
+      }
+      if (outcome?.status === 'rejected') {
+        // Rust archive/ownership fallback rejections are terminal: settle the
+        // turn meta + registry so a dead receipt cannot block rotation forever.
+        shouldSettle = true;
+        markInboxRequestSettled(inboxMeta.originalMessageId, 'late_dropped', {
+          reason: outcome.reason,
+        });
       }
       console.warn(
         `[inbox/reply] reply to ${inboxMeta.fromSessionId} not delivered: ${JSON.stringify(outcome)}`,
