@@ -5,7 +5,6 @@ import { ToastProvider } from '@/components/Toast';
 import { ThemeRuntimeProvider } from '@/theme/ThemeRuntime';
 import { DEFAULT_CONFIG, type AppConfig, type Project, type Provider } from '@/config/types';
 import { accountActions, __resetAccountStoreForTest } from '@/features/account/accountStore';
-import type { UpdaterEligibilityResult } from '@/hooks/useUpdater';
 import { createInitialUpdaterSnapshot, useUpdater, type UpdaterSnapshot } from '@/hooks/useUpdater';
 import * as platform from '@/utils/desktopPlatform';
 import * as browser from '@/utils/browserMock';
@@ -86,29 +85,13 @@ vi.mock('@/api/apiFetch', () => ({
   apiPostJson: vi.fn().mockResolvedValue({ success: true, data: { models: [] } }),
 }));
 
-type ExtraSettingsProps = {
-  updateChannel?: 'stable' | 'beta';
-  updateSelectedChannel?: 'stable' | 'beta';
-  updateBetaAllowed?: boolean;
-  updateErrorCode?:
-    | 'REVOKED'
-    | 'INTEGRITY_ERROR'
-    | 'OFFLINE'
-    | 'SERVER_ERROR'
-    | 'BETA_NOT_ELIGIBLE'
-    | 'UNAUTHORIZED'
-    | 'EGRESS_BLOCKED'
-    | 'VERSION_MISMATCH'
-    | null;
-  updateProgress?: number | null;
-  onUpdateChannelChange?: (channel: 'stable' | 'beta') => void;
-  onCheckUpdaterEligibility?: () => Promise<UpdaterEligibilityResult | null>;
-  onCheckForUpdate?: () => Promise<
-    'up-to-date' | 'ready' | 'available' | 'downloading' | 'error' | 'revoked' | 'integrity' | 'transient' | 'silent' | 'ahead'
-  >;
-};
+type RenderSettingsProps = React.ComponentProps<typeof Settings>;
 
-type RenderSettingsProps = React.ComponentProps<typeof Settings> & ExtraSettingsProps;
+function expectNoChannelRequests() {
+  const commands = settingsMocks.invoke.mock.calls.map(([name]) => name);
+  expect(commands).not.toContain('updater_check_eligibility');
+  expect(commands).not.toContain('updater_set_channel');
+}
 
 function renderSettings(props: RenderSettingsProps = {}) {
   return render(
@@ -153,13 +136,12 @@ describe('SettingsPage About beta channel controls', () => {
   });
 
   it('exposes zero beta-channel DOM and makes zero beta requests for normal users and signed-out About', async () => {
-    const onCheckUpdaterEligibility = vi.fn(async () => null);
-    const { container } = renderSettings({ onCheckUpdaterEligibility });
+    const { container } = renderSettings();
 
     await waitFor(() => {
       expect(screen.getByText(/Version\s+dev/i)).toBeInTheDocument();
     });
-    expect(onCheckUpdaterEligibility).not.toHaveBeenCalled();
+    expectNoChannelRequests();
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.queryByText('稳定版')).not.toBeInTheDocument();
@@ -233,6 +215,7 @@ describe('SettingsPage About beta channel controls', () => {
       expect(screen.queryByText(/内测版|Beta/)).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: english ? 'Restart to Install' : '重启安装' }));
       await waitFor(() => expect(settingsMocks.invoke).toHaveBeenCalledWith('updater_install_ready'));
+      expectNoChannelRequests();
       expect(count('updater_check_for_update')).toBe(1);
       expect(count('updater_download_available')).toBe(path === 'manual-download' ? 1 : 0);
       expect(count('check_and_download_update')).toBe(0);
@@ -244,13 +227,12 @@ describe('SettingsPage About beta channel controls', () => {
   });
 
   it('keeps signed-in checks independent of obsolete eligibility and control props', async () => {
-    const onCheckUpdaterEligibility = vi.fn(async () => null);
     const onCheckForUpdate = vi.fn(async () => 'up-to-date' as const);
-    renderSettings({ updateBetaAllowed: true, onCheckUpdaterEligibility, onCheckForUpdate });
+    renderSettings({ onCheckForUpdate });
     signIn();
     fireEvent.click(await screen.findByRole('button', { name: '检查更新' }));
     await waitFor(() => expect(onCheckForUpdate).toHaveBeenCalledTimes(1));
-    expect(onCheckUpdaterEligibility).not.toHaveBeenCalled();
+    expectNoChannelRequests();
     expect(screen.queryByRole('radiogroup', { name: '更新通道' })).toBeNull();
   });
 
@@ -268,12 +250,9 @@ describe('SettingsPage About beta channel controls', () => {
 
   it('shows stable progress without a channel switch', async () => {
     renderSettings({
-      updateBetaAllowed: true,
-      updateChannel: 'stable',
       updateDownloading: true,
       updateVersion: '0.8.16',
       updateProgress: 42,
-      onUpdateChannelChange: vi.fn(),
     });
     await waitFor(() => {
       expect(screen.getByText(/42%/)).toBeInTheDocument();
@@ -292,8 +271,6 @@ describe('SettingsPage About beta channel controls', () => {
     ['VERSION_MISMATCH', '稍后重试'],
   ] as const)('renders single-line short copy for %s', async (updateErrorCode, copy) => {
     renderSettings({
-      updateBetaAllowed: true,
-      updateChannel: 'stable',
       updateErrorCode,
     });
 

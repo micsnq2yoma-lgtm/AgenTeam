@@ -183,7 +183,7 @@ describe('Ubuntu settings availability', () => {
     settingsMocks.linux = true;
     const onCheckForUpdate = vi.fn();
     const { container } = render(<ToastProvider><Settings mode="settings" initialSection="desktop-pet" isActive
-      updateBetaAllowed updateSelectedChannel="beta" updateErrorCode={null}
+      updateErrorCode={null}
       onCheckForUpdate={onCheckForUpdate} /></ToastProvider>);
     // Team skins work everywhere; only the native desktop pet is unsupported on Linux.
     await waitFor(() => expect(container.querySelector('[data-team-appearance]')).toBeInTheDocument());
