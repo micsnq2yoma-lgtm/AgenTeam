@@ -1664,6 +1664,41 @@ mod workspace_projection_tests {
     use super::*;
     use crate::mcp_selection::normalize_mcp_selection_field;
 
+    fn shared_turn_dir() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        let rows = serde_json::json!({"version":1,"employees":[
+            {"id":"a","name":"A","teamAgentId":"team","activeSessionId":"shared","createdAt":"x","updatedAt":"x"},
+            {"id":"b","name":"B","teamAgentId":"team","activeSessionId":"shared","createdAt":"x","updatedAt":"x"},
+            {"id":"c","name":"C","teamAgentId":"team","activeSessionId":"unique","archivedSessionIds":["shared"],"createdAt":"x","updatedAt":"x"}
+        ]});
+        std::fs::write(root.path().join("employees.json"),rows.to_string()).unwrap();
+        root
+    }
+
+    fn check_shared_turn(resolve: impl Fn(&str) -> Option<String>) {
+        assert_eq!(resolve("absent").as_deref(),Some("legacy-private"));
+        assert_eq!(resolve("c").as_deref(),Some("unique"));
+        assert_eq!(resolve("a"),None);
+        assert_eq!(resolve("b"),None);
+    }
+
+    #[test]
+    fn ambiguous_binding_cannot_fall_back_to_previous_private_session() {
+        let root = shared_turn_dir();
+        check_shared_turn(|id| resolve_channel_target_session_id_with_store(
+            root.path(),Some(id),Some("legacy-private")
+        ));
+    }
+
+    #[test]
+    fn ambiguous_binding_map_cannot_fall_back_to_previous_private_session() {
+        let root = shared_turn_dir();
+        let map = load_employee_active_session_map_in_dir(root.path());
+        check_shared_turn(|id| resolve_channel_default_session_with_employees(
+            &map,Some(id),Some("legacy-private")
+        ));
+    }
+
     #[test]
     fn unbound_channel_scope_uses_project_agent_not_legacy_workspace_aliases() {
         let projects: Vec<PartialProjectEntry> = serde_json::from_value(serde_json::json!([

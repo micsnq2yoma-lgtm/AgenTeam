@@ -14,7 +14,7 @@ if (resolveAgenteamDataDir() !== homeDir) throw new Error('Refusing to use an un
 const { handlePatchSessionRoute } = await import('../routes/session-patch');
 const store = await import('../SessionStore');
 const roster = await import('../employees/employee-store');
-const { handleEmployeeReset, handleEmployeeRename } = await import('../employees/admin-handlers');
+const { handleEmployeeReset, handleEmployeeRename, resolveEmployeeActiveTarget } = await import('../employees/admin-handlers');
 const workspace = join(scratch, 'workspace');
 mkdirSync(workspace);
 const time = '2026-01-02T00:00:00.000Z';
@@ -112,6 +112,20 @@ it.each([false, true])('CLI rename refuses to rename a shared target (reverse=%s
   const result = await handleEmployeeRename({ employeeId: owner.id, name: '不可串写' }, { homeDir });
   expect(result.success).toBe(false);
   expect([raw('sessions.json'), raw('employees.json')]).toEqual(before);
+});
+
+it.each([true, false])('only active claimants block employee dispatch (reverse=%s)', reverse => {
+  const archived = { ...extra, id: 'former', activeSessionId: 'other', archivedSessionIds: [sid] };
+  seed([owner, archived]);
+  expect(resolveEmployeeActiveTarget(owner.id, { homeDir })).toMatchObject({ ok: true, activeSessionId: sid });
+  seed(reverse ? [archived, owner, extra] : [extra, owner, archived]);
+  const before = raw('employees.json');
+  for (const id of [owner.id, extra.id]) {
+    expect(resolveEmployeeActiveTarget(id, { homeDir })).toMatchObject({
+      ok: false, code: 'SESSION_OWNERSHIP_AMBIGUOUS',
+    });
+  }
+  expect(raw('employees.json')).toBe(before);
 });
 
 it('CLI rename reaches the active session and leaves history intact', async () => {
