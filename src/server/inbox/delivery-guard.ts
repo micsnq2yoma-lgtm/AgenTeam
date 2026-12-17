@@ -40,6 +40,18 @@ export interface InboxGuardOptions {
   historyRetentionMs?: number;
 }
 
+let registrationReadMissingTestHook: ((messageId: string) => void) | null = null;
+
+/** Deterministic test-only pause seam after a registration read found no record. */
+export function __setInboxRegistrationReadMissingHookForTest(
+  hook: ((messageId: string) => void) | null,
+): void {
+  if (!process.env.VITEST) {
+    throw new Error('__setInboxRegistrationReadMissingHookForTest is only available in tests');
+  }
+  registrationReadMissingTestHook = hook;
+}
+
 export interface PendingInboxRequest {
   messageId: string;
   fromSessionId: string | null;
@@ -989,6 +1001,7 @@ export function registerInboxRequest(input: {
         replyBack: input.replyBack,
       });
     }
+    registrationReadMissingTestHook?.(messageId);
     if (input.sourceKind === 'internal-session' && fromSessionId) {
       const sourceFailure = checkSourceSessionForRequest(root, fromSessionId);
       if (sourceFailure) return { ok: false, ...sourceFailure };

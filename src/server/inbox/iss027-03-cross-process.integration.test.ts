@@ -22,29 +22,47 @@ function makeDir(): string {
   return dir;
 }
 
-function seedEmployee(dir: string, employeeId: string, sessionId: string): void {
+function seedEmployees(
+  dir: string,
+  employees: Array<{ employeeId: string; sessionId: string }>,
+  standaloneSessions: string[] = [],
+): void {
+  const now = '2026-12-17T00:00:00.000Z';
   writeFileSync(join(dir, 'employees.json'), JSON.stringify({
     version: 1,
-    employees: [{
+    employees: employees.map(({ employeeId, sessionId }) => ({
       id: employeeId,
       teamAgentId: 'team-1',
       name: employeeId,
       activeSessionId: sessionId,
       archivedSessionIds: [],
-      createdAt: '2026-12-17T00:00:00.000Z',
-      updatedAt: '2026-12-17T00:00:00.000Z',
-    }],
+      createdAt: now,
+      updatedAt: now,
+    })),
     deletedEmployeeIds: [],
     deletedSessionIds: [],
   }, null, 2), 'utf8');
-  writeFileSync(join(dir, 'sessions.json'), JSON.stringify([{
-    id: sessionId,
-    agentDir: join(dir, 'workspace'),
-    title: sessionId,
-    createdAt: '2026-12-17T00:00:00.000Z',
-    lastActiveAt: '2026-12-17T00:00:00.000Z',
-    employeeId,
-  }], null, 2), 'utf8');
+  writeFileSync(join(dir, 'sessions.json'), JSON.stringify([
+    ...employees.map(({ employeeId, sessionId }) => ({
+      id: sessionId,
+      agentDir: join(dir, 'workspace'),
+      title: sessionId,
+      createdAt: now,
+      lastActiveAt: now,
+      employeeId,
+    })),
+    ...standaloneSessions.map((sessionId) => ({
+      id: sessionId,
+      agentDir: join(dir, 'workspace'),
+      title: sessionId,
+      createdAt: now,
+      lastActiveAt: now,
+    })),
+  ], null, 2), 'utf8');
+}
+
+function seedEmployee(dir: string, employeeId: string, sessionId: string): void {
+  seedEmployees(dir, [{ employeeId, sessionId }]);
 }
 
 const CHILD_SCRIPT = `
@@ -58,6 +76,15 @@ const mode = process.env.D4_CHILD_MODE;
 
 function writeSignal(value) {
   writeFileSync(signal, JSON.stringify(value), 'utf8');
+}
+
+const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
+function waitForFileSync(filePath, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!existsSync(filePath) && Date.now() < deadline) {
+    Atomics.wait(sleepBuffer, 0, 0, 10);
+  }
+  if (!existsSync(filePath)) throw new Error('timed out waiting for ' + filePath);
 }
 
 if (mode === 'hold-lease') {
@@ -97,6 +124,35 @@ if (mode === 'hold-until-killed') {
     replyBack: false,
     messageId: process.env.D4_MESSAGE_ID,
   }, 'external-cli');
+  writeSignal({ status: result.status, response: result.response });
+  process.exit(0);
+} else if (mode === 'admin-send') {
+  process.env.AGENTEAM_MANAGEMENT_PORT = process.env.D4_MGMT_PORT;
+  if (process.env.D4_PAUSE_ON_MISSING === '1') {
+    process.env.VITEST = '1';
+    const pauseSignal = process.env.D4_PAUSE_SIGNAL;
+    const continueFile = process.env.D4_CONTINUE_FILE;
+    guard.__setInboxRegistrationReadMissingHookForTest((messageId) => {
+      writeFileSync(pauseSignal, JSON.stringify({ paused: true, messageId }), 'utf8');
+      waitForFileSync(continueFile);
+    });
+  }
+  const admin = await import(pathToFileURL(process.env.D4_ADMIN_PATH).href);
+  const sourceKind = process.env.D4_SOURCE_KIND || 'external-cli';
+  const body = {
+    toSessionId: process.env.D4_TO_SESSION,
+    prompt: process.env.D4_PROMPT || 'work',
+    replyBack: process.env.D4_REPLY_BACK === '0' ? false : true,
+    messageId: process.env.D4_MESSAGE_ID,
+    ...(process.env.D4_EXPECTED_OWNER
+      ? { expectedOwnerEmployeeId: process.env.D4_EXPECTED_OWNER }
+      : {}),
+  };
+  const result = await admin.handleAdminInbox(
+    process.env.D4_CALLER_SESSION || '',
+    body,
+    sourceKind,
+  );
   writeSignal({ status: result.status, response: result.response });
   process.exit(0);
 } else if (mode === 'try-register') {
@@ -144,6 +200,15 @@ function assertSyntheticSpawnIsolation(env: Record<string, string>): void {
   }
   if (env.D4_CHILD_RELEASE && !isInside(dataDir, env.D4_CHILD_RELEASE)) {
     throw new Error('refusing to spawn child release path outside synthetic temp dir');
+  }
+  for (const key of ['D4_PAUSE_SIGNAL', 'D4_CONTINUE_FILE'] as const) {
+    const value = env[key];
+    if (value && !isInside(dataDir, value)) {
+      throw new Error(`refusing to spawn child ${key} path outside synthetic temp dir`);
+    }
+  }
+  if (env.D4_PAUSE_ON_MISSING && env.D4_PAUSE_ON_MISSING !== '1') {
+    throw new Error('invalid D4_PAUSE_ON_MISSING flag');
   }
   const expectedGuard = resolve(process.cwd(), 'src', 'server', 'inbox', 'delivery-guard.ts');
   if (resolve(env.D4_GUARD_PATH ?? '') !== expectedGuard) {
@@ -255,6 +320,120 @@ function externalRequest(messageId: string, toSessionId: string) {
     sourceKind: 'external-cli' as const,
     replyBack: true,
     caller: { kind: 'external-cli' as const },
+  };
+}
+
+interface DeliveryRecord {
+  messageId: string;
+  toSessionId: string;
+  text: string;
+  replyBack: boolean;
+}
+
+async function startDeliveryServer(): Promise<{
+  port: number;
+  deliveries: DeliveryRecord[];
+  close: () => Promise<void>;
+}> {
+  const deliveries: DeliveryRecord[] = [];
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    req.on('end', () => {
+      let parsed: {
+        message?: {
+          messageId?: unknown;
+          toSessionId?: unknown;
+          text?: unknown;
+          replyBack?: unknown;
+        };
+      } = {};
+      try {
+        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as typeof parsed;
+      } catch {
+        // Record the empty delivery below so assertion failures show a hit.
+      }
+      const message = parsed.message ?? {};
+      deliveries.push({
+        messageId: typeof message.messageId === 'string' ? message.messageId : '',
+        toSessionId: typeof message.toSessionId === 'string' ? message.toSessionId : '',
+        text: typeof message.text === 'string' ? message.text : '',
+        replyBack: message.replyBack === true,
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        outcome: {
+          status: 'delivered',
+          message_id: typeof message.messageId === 'string' ? message.messageId : '',
+        },
+      }));
+    });
+  });
+  await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    port,
+    deliveries,
+    close: () => new Promise<void>((resolveClose) => server.close(() => resolveClose())),
+  };
+}
+
+function adminSendEnv(
+  dir: string,
+  port: number,
+  options: {
+    toSessionId: string;
+    messageId: string;
+    prompt?: string;
+    sourceKind?: 'external-cli' | 'internal-session';
+    callerSession?: string;
+    expectedOwner?: string;
+    signalName: string;
+    pause?: { signal: string; continueFile: string };
+  },
+): Record<string, string> {
+  return {
+    ...baseChildEnv(dir),
+    AGENTEAM_DATA_DIR: dir,
+    D4_CHILD_MODE: 'admin-send',
+    D4_ADMIN_PATH: resolve(process.cwd(), 'src', 'server', 'inbox', 'admin-handler.ts'),
+    D4_MGMT_PORT: String(port),
+    D4_TO_SESSION: options.toSessionId,
+    D4_MESSAGE_ID: options.messageId,
+    D4_PROMPT: options.prompt ?? 'work',
+    D4_SOURCE_KIND: options.sourceKind ?? 'external-cli',
+    D4_CHILD_SIGNAL: join(dir, options.signalName),
+    ...(options.callerSession ? { D4_CALLER_SESSION: options.callerSession } : {}),
+    ...(options.expectedOwner ? { D4_EXPECTED_OWNER: options.expectedOwner } : {}),
+    ...(options.pause
+      ? {
+          D4_PAUSE_ON_MISSING: '1',
+          D4_PAUSE_SIGNAL: options.pause.signal,
+          D4_CONTINUE_FILE: options.pause.continueFile,
+        }
+      : {}),
+  };
+}
+
+function adminReplayEnv(
+  dir: string,
+  port: number,
+  toSessionId: string,
+  messageId: string,
+  signalName: string,
+): Record<string, string> {
+  return {
+    ...baseChildEnv(dir),
+    AGENTEAM_DATA_DIR: dir,
+    D4_CHILD_MODE: 'admin-replay',
+    D4_ADMIN_PATH: resolve(process.cwd(), 'src', 'server', 'inbox', 'admin-handler.ts'),
+    D4_MGMT_PORT: String(port),
+    D4_TO_SESSION: toSessionId,
+    D4_MESSAGE_ID: messageId,
+    D4_CHILD_SIGNAL: join(dir, signalName),
   };
 }
 
@@ -469,4 +648,337 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     }
   }, 25000);
+
+  it('serializes cross-process first registration of one messageId to two legal targets without overwrite or misdelivery', async () => {
+    const dir = makeDir();
+    seedEmployees(dir, [
+      { employeeId: 'emp-a', sessionId: 'sA' },
+      { employeeId: 'emp-b', sessionId: 'sB' },
+    ]);
+    const delivery = await startDeliveryServer();
+    try {
+      const messageId = 'm-race-targets';
+      const continueFile = join(dir, 'race-continue');
+      const pauseA = join(dir, 'pause-a.json');
+      const pauseB = join(dir, 'pause-b.json');
+      const envA = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sA',
+        messageId,
+        prompt: 'work-to-a',
+        signalName: 'child-a.json',
+        pause: { signal: pauseA, continueFile },
+      });
+      const envB = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sB',
+        messageId,
+        prompt: 'work-to-b',
+        signalName: 'child-b.json',
+        pause: { signal: pauseB, continueFile },
+      });
+      const first = spawnChild(envA);
+      const pauseSignalA = await waitForSignal(pauseA, first.child, first.stderr);
+      expect(pauseSignalA).toMatchObject({ paused: true, messageId });
+      // Only spawn the second independent process after the first has read a
+      // missing record and paused, so both are inside the write window together.
+      const second = spawnChild(envB);
+      const pauseSignalB = await waitForSignal(pauseB, second.child, second.stderr);
+      expect(pauseSignalB).toMatchObject({ paused: true, messageId });
+
+      // Both processes observed no registry record; release them together.
+      writeFileSync(continueFile, 'go', 'utf8');
+
+      const signalA = await waitForSignal(envA.D4_CHILD_SIGNAL, first.child, first.stderr);
+      const signalB = await waitForSignal(envB.D4_CHILD_SIGNAL, second.child, second.stderr);
+      expect(await first.exit).toBe(0);
+      expect(await second.exit).toBe(0);
+
+      const aWon = signalA.status === 200;
+      const winnerSignal = aWon ? signalA : signalB;
+      const loserSignal = aWon ? signalB : signalA;
+      const winnerTarget = aWon ? 'sA' : 'sB';
+      const winnerEmployee = aWon ? 'emp-a' : 'emp-b';
+      const winnerPrompt = aWon ? 'work-to-a' : 'work-to-b';
+
+      expect(winnerSignal).toMatchObject({
+        status: 200,
+        response: { delivered: true, messageId, replyBack: false },
+      });
+      expect(loserSignal.status).toBe(409);
+      expect(loserSignal.response).toMatchObject({
+        delivered: false,
+        messageId,
+        error: { code: 'MESSAGE_ID_CONFLICT' },
+      });
+
+      expect(delivery.deliveries).toHaveLength(1);
+      expect(delivery.deliveries[0]).toMatchObject({
+        messageId,
+        toSessionId: winnerTarget,
+        text: winnerPrompt,
+        replyBack: false,
+      });
+
+      const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
+      const persistedBeforeRestart = readFileSync(recordFile, 'utf8');
+      expect(persistedBeforeRestart).not.toContain('work-to-a');
+      expect(persistedBeforeRestart).not.toContain('work-to-b');
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'accepted_no_reply',
+        toSessionId: winnerTarget,
+        targetOwner: { employeeId: winnerEmployee, activeSessionId: winnerTarget },
+        replyBack: false,
+      });
+
+      // Cold replay in fresh processes returns the winner receipt once and
+      // rejects the losing target without overwriting the record or delivering.
+      const winnerReplayEnv = adminReplayEnv(dir, delivery.port, winnerTarget, messageId, 'winner-replay.json');
+      const winnerReplay = spawnChild(winnerReplayEnv);
+      const winnerReplaySignal = await waitForSignal(
+        winnerReplayEnv.D4_CHILD_SIGNAL,
+        winnerReplay.child,
+        winnerReplay.stderr,
+      );
+      expect(winnerReplaySignal).toMatchObject({
+        status: 200,
+        response: { delivered: true, messageId, replyBack: false },
+      });
+      expect(await winnerReplay.exit).toBe(0);
+
+      const loserReplayEnv = adminReplayEnv(dir, delivery.port, aWon ? 'sB' : 'sA', messageId, 'loser-replay.json');
+      const loserReplay = spawnChild(loserReplayEnv);
+      const loserReplaySignal = await waitForSignal(
+        loserReplayEnv.D4_CHILD_SIGNAL,
+        loserReplay.child,
+        loserReplay.stderr,
+      );
+      expect(loserReplaySignal.status).toBe(409);
+      expect(loserReplaySignal.response).toMatchObject({
+        delivered: false,
+        messageId,
+        error: { code: 'MESSAGE_ID_CONFLICT' },
+      });
+      expect(await loserReplay.exit).toBe(0);
+
+      expect(delivery.deliveries).toHaveLength(1);
+      expect(readFileSync(recordFile, 'utf8')).toBe(persistedBeforeRestart);
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'accepted_no_reply',
+        toSessionId: winnerTarget,
+        targetOwner: { employeeId: winnerEmployee, activeSessionId: winnerTarget },
+      });
+    } finally {
+      await delivery.close();
+    }
+  }, 40000);
+
+  it('serializes concurrent identical requests to a non-employee target into one admission and delivery', async () => {
+    const dir = makeDir();
+    seedEmployees(dir, [{ employeeId: 'emp-a', sessionId: 'sA' }], ['sC']);
+    const delivery = await startDeliveryServer();
+    try {
+      const messageId = 'm-race-standalone';
+      const continueFile = join(dir, 'race-continue');
+      const pauseA = join(dir, 'pause-a.json');
+      const pauseB = join(dir, 'pause-b.json');
+      const envA = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sC',
+        messageId,
+        prompt: 'same-standalone-request',
+        signalName: 'child-a.json',
+        pause: { signal: pauseA, continueFile },
+      });
+      const envB = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sC',
+        messageId,
+        prompt: 'same-standalone-request',
+        signalName: 'child-b.json',
+        pause: { signal: pauseB, continueFile },
+      });
+      const first = spawnChild(envA);
+      const pauseSignalA = await waitForSignal(pauseA, first.child, first.stderr);
+      expect(pauseSignalA).toMatchObject({ paused: true, messageId });
+      const second = spawnChild(envB);
+      const pauseSignalB = await waitForSignal(pauseB, second.child, second.stderr);
+      expect(pauseSignalB).toMatchObject({ paused: true, messageId });
+
+      writeFileSync(continueFile, 'go', 'utf8');
+
+      const signalA = await waitForSignal(envA.D4_CHILD_SIGNAL, first.child, first.stderr);
+      const signalB = await waitForSignal(envB.D4_CHILD_SIGNAL, second.child, second.stderr);
+      expect(await first.exit).toBe(0);
+      expect(await second.exit).toBe(0);
+
+      for (const signal of [signalA, signalB]) {
+        if (signal.status === 200) {
+          expect(signal.response).toMatchObject({
+            delivered: true,
+            messageId,
+            replyBack: false,
+          });
+        } else {
+          expect(signal.status).toBe(502);
+          expect(signal.response).toMatchObject({
+            delivered: false,
+            unconfirmed: true,
+            messageId,
+            error: { code: 'admission_unconfirmed' },
+          });
+        }
+      }
+      expect([signalA.status, signalB.status]).toContain(200);
+      expect(delivery.deliveries).toHaveLength(1);
+      expect(delivery.deliveries[0]).toMatchObject({
+        messageId,
+        toSessionId: 'sC',
+        text: 'same-standalone-request',
+        replyBack: false,
+      });
+
+      const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
+      const persistedBeforeRestart = readFileSync(recordFile, 'utf8');
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'accepted_no_reply',
+        toSessionId: 'sC',
+        targetOwner: null,
+        replyBack: false,
+      });
+
+      const replayEnv = adminReplayEnv(dir, delivery.port, 'sC', messageId, 'replay.json');
+      const replay = spawnChild(replayEnv);
+      const replaySignal = await waitForSignal(replayEnv.D4_CHILD_SIGNAL, replay.child, replay.stderr);
+      expect(replaySignal).toMatchObject({
+        status: 200,
+        response: { delivered: true, messageId, replyBack: false },
+      });
+      expect(await replay.exit).toBe(0);
+      expect(delivery.deliveries).toHaveLength(1);
+      expect(readFileSync(recordFile, 'utf8')).toBe(persistedBeforeRestart);
+    } finally {
+      await delivery.close();
+    }
+  }, 40000);
+
+  it('rejects duplicate replay in a restarted process when expectedOwnerEmployeeId mismatches the admitted owner', async () => {
+    const dir = makeDir();
+    seedEmployees(dir, [
+      { employeeId: 'emp-a', sessionId: 'sA' },
+      { employeeId: 'emp-b', sessionId: 'sB' },
+    ]);
+    const delivery = await startDeliveryServer();
+    try {
+      const messageId = 'm-dup-wrong-owner';
+      const firstEnv = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sA',
+        messageId,
+        prompt: 'original-request',
+        signalName: 'first.json',
+      });
+      const first = spawnChild(firstEnv);
+      const firstSignal = await waitForSignal(firstEnv.D4_CHILD_SIGNAL, first.child, first.stderr);
+      expect(firstSignal).toMatchObject({
+        status: 200,
+        response: { delivered: true, messageId, replyBack: false },
+      });
+      expect(await first.exit).toBe(0);
+      expect(delivery.deliveries).toHaveLength(1);
+
+      const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
+      const persistedBefore = readFileSync(recordFile, 'utf8');
+
+      const wrongEnv = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sA',
+        messageId,
+        prompt: 'original-request',
+        expectedOwner: 'emp-b',
+        signalName: 'wrong.json',
+      });
+      const wrong = spawnChild(wrongEnv);
+      const wrongSignal = await waitForSignal(wrongEnv.D4_CHILD_SIGNAL, wrong.child, wrong.stderr);
+      expect(wrongSignal.status).toBe(409);
+      expect(wrongSignal.response).toMatchObject({
+        delivered: false,
+        messageId,
+        error: { code: 'TARGET_PERMISSION_DENIED' },
+      });
+      expect(await wrong.exit).toBe(0);
+      expect(delivery.deliveries).toHaveLength(1);
+      expect(readFileSync(recordFile, 'utf8')).toBe(persistedBefore);
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'accepted_no_reply',
+        targetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+      });
+
+      const rightEnv = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sA',
+        messageId,
+        prompt: 'original-request',
+        expectedOwner: 'emp-a',
+        signalName: 'right.json',
+      });
+      const right = spawnChild(rightEnv);
+      const rightSignal = await waitForSignal(rightEnv.D4_CHILD_SIGNAL, right.child, right.stderr);
+      expect(rightSignal).toMatchObject({
+        status: 200,
+        response: { delivered: true, messageId, replyBack: false },
+      });
+      expect(await right.exit).toBe(0);
+      expect(delivery.deliveries).toHaveLength(1);
+      expect(readFileSync(recordFile, 'utf8')).toBe(persistedBefore);
+    } finally {
+      await delivery.close();
+    }
+  }, 40000);
+
+  it('keeps the existing same-messageId changed-prompt duplicate convention without storing request bodies', async () => {
+    const dir = makeDir();
+    seedEmployee(dir, 'emp-a', 'sA');
+    const delivery = await startDeliveryServer();
+    try {
+      const messageId = 'm-same-id-changed-body';
+      const firstEnv = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sA',
+        messageId,
+        prompt: 'original-private-body',
+        signalName: 'first.json',
+      });
+      const first = spawnChild(firstEnv);
+      const firstSignal = await waitForSignal(firstEnv.D4_CHILD_SIGNAL, first.child, first.stderr);
+      expect(firstSignal).toMatchObject({
+        status: 200,
+        response: { delivered: true, messageId, replyBack: false },
+      });
+      expect(await first.exit).toBe(0);
+      expect(delivery.deliveries).toHaveLength(1);
+
+      const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
+      const persistedBefore = readFileSync(recordFile, 'utf8');
+      expect(persistedBefore).not.toContain('original-private-body');
+      const stored = JSON.parse(persistedBefore) as Record<string, unknown>;
+      expect(stored).not.toHaveProperty('prompt');
+      expect(stored).not.toHaveProperty('text');
+      expect(stored).not.toHaveProperty('body');
+
+      const secondEnv = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sA',
+        messageId,
+        prompt: 'changed-private-body',
+        signalName: 'second.json',
+      });
+      const second = spawnChild(secondEnv);
+      const secondSignal = await waitForSignal(secondEnv.D4_CHILD_SIGNAL, second.child, second.stderr);
+      expect(secondSignal).toMatchObject({
+        status: 200,
+        response: { delivered: true, messageId, replyBack: false },
+      });
+      expect(await second.exit).toBe(0);
+      expect(delivery.deliveries).toHaveLength(1);
+      expect(readFileSync(recordFile, 'utf8')).toBe(persistedBefore);
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'accepted_no_reply',
+        targetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+      });
+    } finally {
+      await delivery.close();
+    }
+  }, 40000);
 });
