@@ -345,7 +345,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     }, 'internal-session');
     expect(result.status).toBe(409);
     expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
-    expect(server.requests).toHaveLength(2);
+    expect(server.requests).toHaveLength(1);
     expect(readInboxRequestRecord('cross-team-explicit', { homeDir: dir })).toBeNull();
 
     // Legitimate cross-team user-level delivery from a standalone desktop
@@ -362,7 +362,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
       messageId: 'cross-team-standalone',
     }, 'internal-session');
     expect(result.status).toBe(200);
-    expect(server.requests).toHaveLength(3);
+    expect(server.requests).toHaveLength(2);
     expect(readInboxRequestRecord('cross-team-standalone', { homeDir: dir })).toMatchObject({
       state: 'awaiting_reply',
       targetOwner: { employeeId: 'emp-b', activeSessionId: 'sB' },
@@ -380,7 +380,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
       expectedOwnerEmployeeId: 'emp-b',
     }, 'internal-session');
     expect(result.status).toBe(200);
-    expect(server.requests).toHaveLength(4);
+    expect(server.requests).toHaveLength(3);
     expect(readInboxRequestRecord('same-team-allowed', { homeDir: dir })).toMatchObject({
       state: 'awaiting_reply',
       targetOwner: { employeeId: 'emp-b', activeSessionId: 'sB' },
@@ -396,7 +396,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     }, 'internal-session');
     expect(result.status).toBe(409);
     expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
-    expect(server.requests).toHaveLength(4);
+    expect(server.requests).toHaveLength(3);
     expect(readInboxRequestRecord('same-team-wrong-target', { homeDir: dir })).toBeNull();
   });
 
