@@ -141,6 +141,13 @@ fn parse_timestamp_millis(raw: &str) -> i64 {
 /// renames older duplicates to `原名 (2)`, `原名 (3)`, ...
 /// Returns `(active_session_id, new_name)` pairs for renamed records.
 fn deduplicate_team_employee_names(employees: &mut [EmployeeRecord]) -> Vec<(String, String)> {
+    let mut seen = HashSet::new();
+    let mut disputed = HashSet::new();
+    for item in employees.iter() {
+        if !seen.insert(&item.active_session_id) {
+            disputed.insert(item.active_session_id.clone());
+        }
+    }
     let mut team_indices: HashMap<String, Vec<usize>> = HashMap::new();
     for (idx, emp) in employees.iter().enumerate() {
         team_indices
@@ -169,6 +176,9 @@ fn deduplicate_team_employee_names(employees: &mut [EmployeeRecord]) -> Vec<(Str
         duplicate_groups.sort_by_key(|group| group[0]);
 
         for mut group in duplicate_groups {
+            if group.iter().any(|&i| disputed.contains(&employees[i].active_session_id)) {
+                continue;
+            }
             group.sort_by(|&a, &b| {
                 let updated_cmp = parse_timestamp_millis(&employees[b].updated_at)
                     .cmp(&parse_timestamp_millis(&employees[a].updated_at));
@@ -1213,6 +1223,13 @@ fn rebind_continuation_employees<'a>(
             continue;
         };
 
+        if store.employees.iter().any(|candidate| {
+            (candidate.active_session_id == tail_id || predecessors.contains(&candidate.active_session_id))
+                && store.employees.iter().any(|other| other.id != candidate.id
+                    && other.active_session_id == candidate.active_session_id)
+        }) {
+            continue;
+        }
         let owner_id = store.employees[owner_idx].id.clone();
         let owner_team_id = store.employees[owner_idx].team_agent_id.clone();
         let orig_name = store.employees[owner_idx].name.clone();
@@ -1387,7 +1404,7 @@ fn ensure_migrated_in_dir_excluding_locked(
 
     let group_ids = group_peer_ids(data_dir, &sessions);
     let mut healed = 0usize;
-    let mut repaired = repair_explicit_rounds(data_dir, &mut store, &sessions, None);
+    let mut repaired = 0usize;
     let mut promoted = 0usize;
     let mut session_title_renames: Vec<(String, String)> = Vec::new();
 
@@ -1491,7 +1508,7 @@ fn ensure_migrated_in_dir_excluding_locked(
             }
         }
 
-        repaired += rebind_continuation_employees(
+        repaired = rebind_continuation_employees(
             &mut store,
             sessions.iter().filter(|s| !s["id"].as_str().is_some_and(|id| group_ids.contains(id))),
             &sessions_by_id,
@@ -1949,6 +1966,18 @@ pub fn update_employee_in_dir(
             };
 
             if let Some(ref name) = patch.name {
+                let target = store
+                    .employees
+                    .iter()
+                    .find(|item| item.id == employee_id)
+                    .ok_or_else(|| "Employee not found".to_owned())?;
+                if store
+                    .employees
+                    .iter()
+                    .any(|item| item.id != target.id && item.active_session_id == target.active_session_id)
+                {
+                    return Err("Conflicting active session owners".into());
+                }
                 let trimmed = name.trim();
                 if trimmed.is_empty() {
                     return Err("智能体名称不能为空".to_string());
@@ -2208,111 +2237,7 @@ fn has_desk_data(emp: &EmployeeRecord) -> bool {
         || !emp.archived_session_ids.is_empty()
 }
 
-// Require both the explicit target owner and an independently back-linked
-// predecessor. A matching display name, timestamp or session id alone proves nothing.
-fn repair_explicit_rounds(
-    dir: &Path,
-    store: &mut EmployeeStoreFile,
-    sessions: &[Value],
-    reset: Option<(&str, &str)>,
-) -> usize {
-    let mut remove = HashSet::new();
-    let by_id: HashMap<&str, _> = store.employees.iter().map(|e| (e.id.as_str(), e)).collect();
-    if by_id.len() != store.employees.len() {
-        return 0;
-    }
-    for target in sessions {
-        let (Some(sid), Some(owner_id), Some(path)) = (
-            target["id"].as_str(),
-            target["employeeId"].as_str(),
-            target["agentDir"].as_str(),
-        ) else {
-            continue;
-        };
-        if sid == owner_id || owner_id.is_empty() || sid.is_empty() {
-            continue;
-        }
-        let Some(&extra) = by_id.get(sid) else {
-            continue;
-        };
-        if extra.active_session_id != sid
-            || (extra.name != "New Chat" && target["title"] != extra.name)
-        {
-            continue;
-        }
-        let Some(&owner) = by_id.get(owner_id) else {
-            continue;
-        };
-        if has_desk_data(extra)
-            || extra.team_agent_id != owner.team_agent_id
-            || owner.team_agent_id.is_empty()
-            || target["agentId"]
-                .as_str()
-                .is_some_and(|id| id != owner.team_agent_id)
-            || sessions.iter().any(|row| row["employeeId"] == sid)
-            || sessions.iter().filter(|row| row["id"] == sid).count() != 1
-            || store.employees.iter().any(|e| {
-                (e.active_session_id == sid && e.id != owner_id && e.id != sid)
-                    || e.archived_session_ids.iter().any(|s| s == sid)
-            })
-            || target["createdAt"] != extra.created_at
-            || target["lastActiveAt"] != extra.updated_at
-        {
-            continue;
-        }
-        let prior = if owner.active_session_id == sid {
-            let Some(last) = owner.archived_session_ids.last() else {
-                continue;
-            };
-            last
-        } else if reset == Some((owner_id, sid)) {
-            &owner.active_session_id
-        } else {
-            continue;
-        };
-        let mut history = sessions.iter().filter(|row| row["id"] == *prior);
-        let Some(previous) = history.next() else {
-            continue;
-        };
-        if history.next().is_some()
-            || previous["employeeId"] != owner_id
-            || previous["agentDir"] != path
-        {
-            continue;
-        }
-        let Ok(text) = fs::read_to_string(dir.join("projects.json")) else {
-            continue;
-        };
-        let Ok(projects) = serde_json::from_str::<Vec<Value>>(strip_bom(&text)) else {
-            continue;
-        };
-        let mut matches = projects.iter().filter(|p| p["path"] == path);
-        if !matches
-            .next()
-            .is_some_and(|p| p["agentId"] == owner.team_agent_id)
-            || matches.next().is_some()
-        {
-            continue;
-        }
-        // An older reader must not discard extension fields or persona data.
-        if Path::new(path).join("employees").join(sid).exists() {
-            continue;
-        }
-        let Ok(raw) = fs::read_to_string(dir.join(EMPLOYEES_FILENAME)) else {
-            continue;
-        };
-        let Ok(original) = serde_json::from_str::<Value>(strip_bom(&raw)) else {
-            continue;
-        };
-        if serde_json::to_value(&*store).ok().as_ref() != Some(&original) {
-            continue;
-        }
-        remove.insert(sid.to_owned());
-    }
-    store.employees.retain(|e| !remove.contains(&e.id));
-    remove.len()
-}
-
+// An employeeId on the session cannot prove that another desk is disposable.
 pub fn reset_employee_turn_in_dir(
     data_dir: &Path,
     employee_id: &str,
@@ -2361,16 +2286,15 @@ fn commit_turn(
         {
             return Err("Employee turn ownership changed".into());
         }
-        repair_explicit_rounds(
-            data_dir,
-            store,
-            &sessions,
-            Some((employee_id, new_session_id)),
-        );
+        let source = store
+            .employees
+            .iter()
+            .find(|item| item.id == employee_id)
+            .map(|item| item.active_session_id.as_str());
         if store.employees.iter().any(|item| {
             (item.id != employee_id
                 && (item.active_session_id == new_session_id
-                    || expected == Some(item.active_session_id.as_str())))
+                    || source == Some(item.active_session_id.as_str())))
                 || item
                     .archived_session_ids
                     .iter()
@@ -2398,34 +2322,66 @@ fn commit_turn(
     })
 }
 
-/// Resolve the current `activeSessionId` for a bound `employeeId`.
-pub fn resolve_employee_active_session_in_dir(data_dir: &Path, employee_id: &str) -> Option<String> {
+pub(crate) const AMBIGUOUS_SESSION: &str = "SESSION_OWNERSHIP_AMBIGUOUS";
+
+/// Missing bindings may use a historical fallback. Conflicts must stop dispatch.
+pub(crate) fn checked_employee_session(
+    data_dir: &Path,
+    employee_id: &str,
+) -> Result<Option<String>, String> {
     let employee_id = employee_id.trim();
     if employee_id.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let _ = ensure_migrated_in_dir(data_dir);
-    let _guard = store_lock().read().ok()?;
-    let store = read_store_file_unlocked(data_dir);
-    if store
-        .deleted_employee_ids
-        .iter()
-        .any(|id| id == employee_id)
+    // Reject a pre-existing conflict before migration can perform incidental repairs.
     {
-        return None;
+        let _guard = store_lock().read().map_err(|e| e.to_string())?;
+        let store = read_store_file_unlocked(data_dir);
+        let live = |row: &&EmployeeRecord| {
+            !store.deleted_employee_ids.contains(&row.id)
+                && !store.deleted_session_ids.contains(&row.active_session_id)
+        };
+        if let Some(owner) = store
+            .employees
+            .iter()
+            .filter(live)
+            .find(|row| row.id == employee_id)
+        {
+            if store.employees.iter().filter(live).any(|other| {
+                other.id != owner.id
+                    && other.active_session_id.trim() == owner.active_session_id.trim()
+            }) {
+                return Err(AMBIGUOUS_SESSION.into());
+            }
+        }
     }
-    let deleted_sessions: HashSet<&str> = store
-        .deleted_session_ids
+    let rows = list_employees_in_dir(data_dir, None)?;
+    let Some(employee) = rows.iter().find(|item| item.id == employee_id) else {
+        return Ok(None);
+    };
+    let sid = employee.active_session_id.trim();
+    if sid.is_empty() {
+        return Ok(None);
+    }
+    if rows
         .iter()
-        .map(String::as_str)
-        .collect();
-    store
-        .employees
-        .into_iter()
-        .find(|emp| emp.id == employee_id)
-        .map(|emp| emp.active_session_id)
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty() && !deleted_sessions.contains(id.as_str()))
+        .filter(|row| row.active_session_id.trim() == sid)
+        .nth(1)
+        .is_some()
+    {
+        return Err(AMBIGUOUS_SESSION.into());
+    }
+    Ok(Some(sid.to_owned()))
+}
+
+/// Display-only callers have no fallback. Routing must use checked_employee_session.
+pub fn resolve_employee_active_session_in_dir(
+    data_dir: &Path,
+    employee_id: &str,
+) -> Option<String> {
+    checked_employee_session(data_dir, employee_id)
+        .ok()
+        .flatten()
 }
 
 pub fn resolve_employee_active_session_id(employee_id: &str) -> Option<String> {
@@ -2549,7 +2505,10 @@ mod tests {
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].active_session_id, "next");
         assert_eq!(after[0].archived_session_ids, ["old"]);
-        let patch = UpdateEmployeePatch { name: Some("manual".into()), ..Default::default() };
+        let patch = UpdateEmployeePatch {
+            name: Some("manual".into()),
+            ..Default::default()
+        };
         update_employee_in_dir(dir, "a", patch).unwrap();
         for _ in 0..2 {
             let fresh = list_employees_in_dir(dir, None).unwrap();
@@ -2557,7 +2516,10 @@ mod tests {
             assert_eq!(fresh[0].id, "a");
             assert_eq!(fresh[0].name, "manual");
             assert_eq!(fresh[0].archived_session_ids, ["old"]);
-            assert_eq!(resolve_employee_active_session_in_dir(dir, "a").as_deref(), Some("next"));
+            assert_eq!(
+                resolve_employee_active_session_in_dir(dir, "a").as_deref(),
+                Some("next")
+            );
             assert_eq!(resolve_employee_active_session_in_dir(dir, "next"), None);
         }
     }

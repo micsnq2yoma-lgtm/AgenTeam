@@ -269,6 +269,7 @@ pub(super) async fn select_model<R: Runtime>(
             .clone()
     };
     let mut fence = lock.lock_owned().await;
+    config_store::check_private_turn(context.session_key, context.agent_id, context.channel_id)?;
     let selection_path = "/api/im/model-selection";
     let (client, prior) = {
         let router = context.router.lock().await;
@@ -769,7 +770,7 @@ pub(super) async fn ensure_peer_snapshot(
                     session_key,
                     router,
                 )
-                .await
+                .await?
             {
                 if employee_active_id != peer.session_id {
                     let check = client
@@ -841,7 +842,7 @@ pub(super) async fn ensure_peer_snapshot(
                 session_key,
                 router,
             )
-            .await
+            .await?
             {
                 let check = client
                     .get(format!(

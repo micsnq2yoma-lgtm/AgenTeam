@@ -566,7 +566,18 @@ function filterAndDeduplicateEmployeesUnlocked(
       (emp) => !deletedEmpSet.has(emp.id) && (!deletedSessSet.has(emp.activeSessionId) || protectedIds.has(emp.id)),
     );
   }
+  // Do not let an unrelated read persist a name change on disputed records.
+  const seen = new Set<string>();
+  const disputed = new Set<string>();
+  for (const item of visible) {
+    if (seen.has(item.activeSessionId)) disputed.add(item.activeSessionId);
+    seen.add(item.activeSessionId);
+  }
   const { employees: deduplicated, renamed } = deduplicateTeamEmployeeNames(visible);
+  if (disputed.size && visible.some((item, index) =>
+    disputed.has(item.activeSessionId) && deduplicated[index]?.name !== item.name)) {
+    return { employees: visible, renamedCount: 0 };
+  }
   return { employees: deduplicated, renamedCount: renamed.length };
 }
 
@@ -583,6 +594,10 @@ function readVisibleEmployeesFromStore(
     }
   }
   return deduplicated;
+}
+
+function readEmployeesStrict(options?: EmployeeStoreOptions): EmployeeRecord[] {
+  return readVisibleEmployeesFromStore(readEmployeesStoreStrict(options), options);
 }
 
 export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] {
@@ -845,47 +860,13 @@ function readContinuedSessionIds(options?: EmployeeStoreOptions): Set<string> {
   }
 }
 
-// Resolve both sides of an old split before allowing a manual rename. Neither
-// array order nor a title/clock/id match is ownership evidence.
+// An explicit owner is not permission to remove another claimant.
 function renameRoster(sid: string, options?: EmployeeStoreOptions) {
   const employees = readEmployeesStrict({ ...options, readOnly: true });
-  const claims = employees.filter(item => item.activeSessionId === sid);
-  if (claims.length < 2) return { employees, repaired: false };
-  const conflict = () => {
+  if (employees.filter(item => item.activeSessionId === sid).length > 1) {
     throw Object.assign(new Error('Conflicting active session owners'), { code: 'EMPLOYEE_OWNER_CONFLICT' });
-  };
-  if (claims.length !== 2) return conflict();
-  const root = resolveAgenTeamHomeDir(options?.homeDir);
-  const load = (name: string): Record<string, unknown>[] => {
-    const parsed: unknown = JSON.parse(readFileSync(join(root, name), 'utf8').replace(/^\uFEFF/, ''));
-    if (!Array.isArray(parsed)) return conflict();
-    return parsed;
-  };
-  const sessions = load('sessions.json');
-  const targets = sessions.filter(row => row.id === sid);
-  const target = targets[0];
-  if (!target || targets.length !== 1 || !isNonEmptyString(target.employeeId)) return conflict();
-  const owner = claims.find(item => item.id === target.employeeId);
-  const duplicate = claims.find(item => item.id !== target.employeeId);
-  if (!owner || !duplicate || !owner.teamAgentId || duplicate.teamAgentId !== owner.teamAgentId
-    || duplicate.id !== sid || duplicate.archivedSessionIds.length || duplicate.roleTitle
-    || duplicate.defaultTarget || duplicate.permissionMode || duplicate.workdirId || duplicate.coordinatorGuardrails
-    || !isNonEmptyString(target.agentDir) || (target.agentId && target.agentId !== owner.teamAgentId)
-    || sessions.some(row => row.employeeId === duplicate.id)
-    || employees.some(item => item.archivedSessionIds.includes(sid))) return conflict();
-  if (duplicate.createdAt !== target.createdAt || duplicate.updatedAt !== target.lastActiveAt
-    || (duplicate.name !== 'New Chat' && duplicate.name !== target.title)
-    || existsSync(join(target.agentDir, 'employees', sid))) return conflict();
-  const disk = JSON.parse(readFileSync(resolveEmployeesFilePath(options), 'utf8')) as { employees?: unknown[] };
-  if (!Array.isArray(disk.employees) || disk.employees.length !== employees.length
-    || disk.employees.some((record, index) => !isDeepStrictEqual(record, employees[index]))) return conflict();
-  const projects = load('projects.json').filter(row => row.path === target.agentDir);
-  if (projects.length !== 1 || projects[0]?.agentId !== owner.teamAgentId) return conflict();
-  const prior = owner.archivedSessionIds.at(-1);
-  const history = sessions.filter(row => row.id === prior);
-  if (!prior || history.length !== 1 || history[0]?.employeeId !== owner.id
-    || history[0]?.agentDir !== target.agentDir) return conflict();
-  return { employees: employees.filter(item => item !== duplicate), repaired: true };
+  }
+  return employees;
 }
 
 export function assertUniqueEmployeeNameForSessionRename(
@@ -896,7 +877,7 @@ export function assertUniqueEmployeeNameForSessionRename(
   const sid = sessionId.trim();
   const trimmedName = candidateName.trim();
   if (!sid || !trimmedName) return null;
-  const { employees } = renameRoster(sid, options);
+  const employees = renameRoster(sid, options);
   const current = uniqueActiveEmployee(employees, sid);
   if (!current) return null;
   const continuedSessionIds = readContinuedSessionIds(options);
@@ -1109,8 +1090,8 @@ export function syncEmployeeNameForSession(
   return withEmployeesStoreLockSync(options, () => {
     const auto = options?.mode === 'auto' || options?.onlyIfDefaultOrMatches !== undefined;
     const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
-    const { employees, repaired } = auto
-      ? { employees: filterAndDeduplicateEmployeesUnlocked(store, { ...options, readOnly: true }).employees, repaired: false }
+    const employees = auto
+      ? filterAndDeduplicateEmployeesUnlocked(store, { ...options, readOnly: true }).employees
       : renameRoster(sid, options);
     if (auto && !uniqueActiveEmployee(employees, sid)) return null;
     const idx = employees.findIndex((item) => item.activeSessionId === sid);
@@ -1153,7 +1134,7 @@ export function syncEmployeeNameForSession(
       }
     }
 
-    if (!repaired && current.name === resolvedName) return current;
+    if (current.name === resolvedName) return current;
 
     const updated: EmployeeRecord = {
       ...current,
@@ -1458,15 +1439,17 @@ export async function rebindEmployeeForContinuationSession(
 export function resetEmployeeActiveSession(
   employeeId: string,
   nextActiveSessionId: string,
-  options?: EmployeeStoreOptions,
+  options?: EmployeeStoreOptions & { expected?: EmployeeRecord },
 ): { employee: EmployeeRecord; previousSessionId: string } | null {
   return withEmployeesStoreLockSync(options, () => {
     const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
-    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, options);
+    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, { ...options, readOnly: true });
     const idx = employees.findIndex((item) => item.id === employeeId);
     if (idx < 0) return null;
     const current = employees[idx]!;
     const previousSessionId = current.activeSessionId;
+    if (options?.expected && !isDeepStrictEqual(options.expected, current)) return null;
+    if (!uniqueActiveEmployee(employees, previousSessionId)) return null;
     if (!nextActiveSessionId.trim() || nextActiveSessionId.trim() !== nextActiveSessionId
       || employees.some(item => (item !== current && item.activeSessionId === nextActiveSessionId)
         || item.archivedSessionIds.includes(nextActiveSessionId))
@@ -1829,6 +1812,34 @@ export async function updateEmployeeDefaultsInStore(
   };
   return { ok: true, employee: updatedRecord };
   }
+}
+
+/** Revert just this publication's binding, preserving any intervening desk edit. */
+export function rollbackEmployeeTurn(
+  previous: EmployeeRecord,
+  published: EmployeeRecord,
+  options?: EmployeeStoreOptions,
+): void {
+  withEmployeesStoreLockSync(options, () => {
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
+    const current = uniqueActiveEmployee(store.employees, published.activeSessionId);
+    if (!current || current.id !== previous.id || current.teamAgentId !== previous.teamAgentId
+      || store.deletedEmployeeIds.includes(current.id)
+      || store.deletedSessionIds.includes(previous.activeSessionId)
+      || store.deletedSessionIds.includes(current.activeSessionId)
+      || store.employees.some(item => item.activeSessionId === previous.activeSessionId)) return;
+    if (isDeepStrictEqual(current, published)) {
+      store.employees[store.employees.indexOf(current)] = previous;
+    } else {
+      // A later rename, policy edit or archive append owns its timestamp.
+      current.activeSessionId = previous.activeSessionId;
+      if (!previous.archivedSessionIds.includes(previous.activeSessionId)) {
+        const added = current.archivedSessionIds.indexOf(previous.activeSessionId);
+        if (added >= 0) current.archivedSessionIds.splice(added, 1);
+      }
+    }
+    writeEmployeesStoreUnlocked(store, options, initialRaw);
+  });
 }
 
 function assertNotSymlinkChain(root: string, segments: readonly string[]): void {

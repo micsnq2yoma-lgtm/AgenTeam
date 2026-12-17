@@ -1,3 +1,4 @@
+import { uniqueActiveEmployee } from '../../../shared/activeEmployee';
 import type { TFunction } from 'i18next';
 import {
   listEmployees,
@@ -37,7 +38,7 @@ export async function rebindEmployeeForContinuationSession(
   const resetFn = deps.resetEmployeeTurnFn ?? resetEmployeeTurn;
   try {
     const employees = await listFn();
-    const bound = employees.find((emp) => emp.activeSessionId === sourceSessionId);
+    const bound = uniqueActiveEmployee(employees, sourceSessionId);
     if (!bound) return false;
     await resetFn(bound.id, targetSessionId);
     return true;

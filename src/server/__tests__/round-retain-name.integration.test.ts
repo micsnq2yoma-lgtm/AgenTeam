@@ -200,7 +200,7 @@ it.each([false, true])('legacy split without a target employeeId stays untouched
 
 it.each([false, true])('explicit recovery and rename survive a cold roster read only with proof; preserve both without it (reverse=%s)', async reverse => {
   const desk = { ...owner, permissionMode: 'plan', roleTitle: '审校', workdirId: 'desk-workdir',
-    defaultTarget: { runtime: 'builtin', model: 'fixture-model' } };
+    defaultTarget: { executor: 'claude-sdk', providerId: 'fixture-provider', modelId: 'fixture-model' } };
   seed(reverse ? [extra, desk] : [desk, extra]);
   const before = [raw('sessions.json'), raw('employees.json')];
   const result = await patch({ title: '新的人工名称', titleSource: 'user' });
@@ -215,7 +215,7 @@ it.each([false, true])('explicit recovery and rename survive a cold roster read 
 
 it.each([false, true])('new turn binds before publication and rename survives a cold roster read (reverse=%s)', async reverse => {
   const desk = { ...owner, permissionMode: 'plan', roleTitle: '审校', workdirId: 'desk-workdir',
-    defaultTarget: { runtime: 'builtin', model: 'fixture-model' } };
+    defaultTarget: { executor: 'claude-sdk', providerId: 'fixture-provider', modelId: 'fixture-model' } };
   const peer = { ...owner, id: 'peer', name: '观察员', activeSessionId: 'peer-session', archivedSessionIds: [] };
   seed(reverse ? [peer, desk] : [desk, peer]);
   const resultReset = await handleEmployeeReset({ employeeId: owner.id }, deps);

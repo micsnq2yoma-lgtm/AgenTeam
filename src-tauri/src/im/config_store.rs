@@ -415,42 +415,60 @@ pub(crate) fn read_channel_bound_employee_id(agent_id: &str, channel_id: &str) -
         .filter(|id| !id.is_empty())
 }
 
+fn checked_channel_target(
+    data_dir: &Path,
+    bound_employee_id: Option<&str>,
+    default_session_id: Option<&str>,
+) -> Result<Option<String>, String> {
+    if let Some(id) = bound_employee_id {
+        if let Some(active) = crate::employee_store::checked_employee_session(data_dir, id)? {
+            return Ok(Some(active));
+        }
+    }
+    Ok(default_session_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned))
+}
+
+#[cfg(test)]
 pub(crate) fn resolve_channel_target_session_id_with_store(
     data_dir: &Path,
     bound_employee_id: Option<&str>,
     default_session_id: Option<&str>,
 ) -> Option<String> {
-    if let Some(employee_id) = bound_employee_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(active_session_id) =
-            crate::employee_store::resolve_employee_active_session_in_dir(data_dir, employee_id)
-        {
-            return Some(active_session_id);
-        }
-    }
-    default_session_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    checked_channel_target(data_dir, bound_employee_id, default_session_id)
+        .ok()
+        .flatten()
 }
 
+// ChannelStatus is display-only. Never substitute a stale default for a conflict.
 pub(crate) fn resolve_channel_default_session_with_employees(
     employee_active_sessions: &HashMap<String, String>,
     bound_employee_id: Option<&str>,
     default_session_id: Option<&str>,
 ) -> Option<String> {
-    if let Some(active_session_id) = bound_employee_id
+    if let Some(sid) = bound_employee_id
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|employee_id| employee_active_sessions.get(employee_id))
+        .filter(|id| !id.is_empty())
+        .and_then(|id| employee_active_sessions.get(id))
         .map(|id| id.trim())
         .filter(|id| !id.is_empty())
     {
-        return Some(active_session_id.to_string());
+        if employee_active_sessions
+            .values()
+            .filter(|value| value.trim() == sid)
+            .nth(1)
+            .is_some()
+        {
+            return None;
+        }
+        return Some(sid.to_owned());
     }
     default_session_id
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
 }
 
 pub(crate) fn load_employee_active_session_map_in_dir(data_dir: &Path) -> HashMap<String, String> {
@@ -470,26 +488,43 @@ pub(crate) fn load_employee_active_session_map() -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
-pub(crate) fn read_channel_effective_default_session_id(
+pub(super) fn check_private_turn(key: &str, agent: &str, channel: &str) -> Result<(), String> {
+    if router::parse_session_key(key).0 == ImSourceType::Private {
+        checked_channel_default(agent, channel)?;
+    }
+    Ok(())
+}
+
+pub(super) fn checked_channel_default(
     agent_id: &str,
     channel_id: &str,
-) -> Option<String> {
-    let channel = read_agent_configs_from_disk()
+) -> Result<Option<String>, String> {
+    let Some(channel) = read_agent_configs_from_disk()
         .into_iter()
         .find(|agent| agent.id == agent_id)
-        .and_then(|agent| agent.channels.into_iter().find(|ch| ch.id == channel_id))?;
-    if let Some(data_dir) = crate::app_dirs::agenteam_data_dir() {
-        resolve_channel_target_session_id_with_store(
-            &data_dir,
+        .and_then(|agent| agent.channels.into_iter().find(|ch| ch.id == channel_id))
+    else {
+        return Ok(None);
+    };
+    if let Some(dir) = crate::app_dirs::agenteam_data_dir() {
+        checked_channel_target(
+            &dir,
             channel.bound_employee_id.as_deref(),
             channel.default_session_id.as_deref(),
         )
     } else {
-        channel
+        Ok(channel
             .default_session_id
-            .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty())
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty()))
     }
+}
+
+pub(crate) fn read_channel_effective_default_session_id(
+    agent_id: &str,
+    channel_id: &str,
+) -> Option<String> {
+    checked_channel_default(agent_id, channel_id).ok().flatten()
 }
 
 pub(crate) fn set_channel_default_session_id_in_value(
@@ -1669,34 +1704,82 @@ mod workspace_projection_tests {
         let rows = serde_json::json!({"version":1,"employees":[
             {"id":"a","name":"A","teamAgentId":"team","activeSessionId":"shared","createdAt":"x","updatedAt":"x"},
             {"id":"b","name":"B","teamAgentId":"team","activeSessionId":"shared","createdAt":"x","updatedAt":"x"},
-            {"id":"c","name":"C","teamAgentId":"team","activeSessionId":"unique","archivedSessionIds":["shared"],"createdAt":"x","updatedAt":"x"}
+            {"id":"c","name":"C","teamAgentId":"team","activeSessionId":"unique","archivedSessionIds":["shared"],"createdAt":"x","updatedAt":"x"},
+            {"id":"d","name":"D","teamAgentId":"team","activeSessionId":"solo","archivedSessionIds":["unique"],"createdAt":"x","updatedAt":"x"}
         ]});
-        std::fs::write(root.path().join("employees.json"),rows.to_string()).unwrap();
+        std::fs::write(root.path().join("employees.json"), rows.to_string()).unwrap();
         root
     }
 
     fn check_shared_turn(resolve: impl Fn(&str) -> Option<String>) {
-        assert_eq!(resolve("absent").as_deref(),Some("legacy-private"));
-        assert_eq!(resolve("c").as_deref(),Some("unique"));
-        assert_eq!(resolve("a"),None);
-        assert_eq!(resolve("b"),None);
+        assert_eq!(resolve("absent").as_deref(), Some("legacy-private"));
+        assert_eq!(resolve("d").as_deref(), Some("solo"));
+        assert_eq!(resolve("c").as_deref(), Some("unique"));
+        assert_eq!(resolve("a"), None);
+        assert_eq!(resolve("b"), None);
+    }
+
+    #[test]
+    fn private_target_conflict_stops_before_fallback_in_both_orders() {
+        for reverse in [false, true] {
+            let tmp = shared_turn_dir();
+            let file = tmp.path().join("employees.json");
+            let mut value: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            if reverse {
+                value["employees"].as_array_mut().unwrap().reverse();
+            }
+            std::fs::write(&file, value.to_string()).unwrap();
+            let before = std::fs::read(&file).unwrap();
+            let map = load_employee_active_session_map_in_dir(tmp.path());
+            for default in [None, Some("legacy-private")] {
+                for id in ["a", "b"] {
+                    assert_eq!(
+                        checked_channel_target(tmp.path(), Some(id), default),
+                        Err("SESSION_OWNERSHIP_AMBIGUOUS".to_owned())
+                    );
+                    assert_eq!(
+                        resolve_channel_default_session_with_employees(&map, Some(id), default),
+                        None
+                    );
+                }
+                assert_eq!(
+                    checked_channel_target(tmp.path(), Some("absent"), default)
+                        .unwrap()
+                        .as_deref(),
+                    default
+                );
+                assert_eq!(
+                    checked_channel_target(tmp.path(), Some("c"), default)
+                        .unwrap()
+                        .as_deref(),
+                    Some("unique")
+                );
+            }
+            assert_eq!(std::fs::read(&file).unwrap(), before);
+            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+        }
     }
 
     #[test]
     fn ambiguous_binding_cannot_fall_back_to_previous_private_session() {
         let root = shared_turn_dir();
-        check_shared_turn(|id| resolve_channel_target_session_id_with_store(
-            root.path(),Some(id),Some("legacy-private")
-        ));
+        check_shared_turn(|id| {
+            resolve_channel_target_session_id_with_store(
+                root.path(),
+                Some(id),
+                Some("legacy-private"),
+            )
+        });
     }
 
     #[test]
     fn ambiguous_binding_map_cannot_fall_back_to_previous_private_session() {
         let root = shared_turn_dir();
         let map = load_employee_active_session_map_in_dir(root.path());
-        check_shared_turn(|id| resolve_channel_default_session_with_employees(
-            &map,Some(id),Some("legacy-private")
-        ));
+        check_shared_turn(|id| {
+            resolve_channel_default_session_with_employees(&map, Some(id), Some("legacy-private"))
+        });
     }
 
     #[test]

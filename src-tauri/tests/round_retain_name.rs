@@ -298,7 +298,12 @@ fn external_refresh_before_bind_cannot_leave_two_routes() {
         resolve_employee_active_session_in_dir(dir, "emp-a").as_deref(),
         Some("previous")
     );
-    assert_eq!(resolve_employee_active_session_in_dir(dir, "next"), None);
+    // These two desks still have distinct active sessions. Refusing the attempted
+    // collision must not disable an existing single active binding.
+    assert_eq!(
+        resolve_employee_active_session_in_dir(dir, "next").as_deref(),
+        Some("next")
+    );
 }
 
 #[test]
