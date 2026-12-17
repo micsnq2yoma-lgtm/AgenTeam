@@ -1596,6 +1596,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
     const delivery = await startDeliveryServer();
     try {
       const messageId = 'm-publish-link-retry';
+      const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
       const failEnv = adminSendEnv(dir, delivery.port, {
         toSessionId: 'sA',
         messageId,
@@ -1604,8 +1605,27 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
         publishFail: 'link-unsupported',
       });
       const fail = spawnChild(failEnv);
-      await waitForSignal(failEnv.D4_CHILD_SIGNAL, fail.child, fail.stderr);
+      const failSignal = await waitForSignal(failEnv.D4_CHILD_SIGNAL, fail.child, fail.stderr);
+      expect.soft(
+        failSignal.threw,
+        `admin entry threw instead of returning a response: ${JSON.stringify(failSignal)}`,
+      ).toBeUndefined();
+      expect.soft(failSignal.publishHookInvocations).toBe(1);
+      expect.soft(failSignal.exclusiveWriteInvocations).toBe(0);
+      expect.soft(failSignal.status).toBe(500);
+      expect.soft(failSignal.response).toMatchObject({
+        delivered: false,
+        messageId,
+        error: { code: 'delivery_failed' },
+      });
       expect(await fail.exit).toBe(0);
+      expect.soft(existsSync(recordFile)).toBe(false);
+      expect.soft(readInboxRequestRecord(messageId, { homeDir: dir })).toBeNull();
+      expect.soft(delivery.deliveries).toHaveLength(0);
+      const dirEntries = existsSync(join(dir, 'inbox-requests'))
+        ? readdirSync(join(dir, 'inbox-requests'))
+        : [];
+      expect.soft(dirEntries.filter((name) => name.endsWith('.tmp'))).toEqual([]);
 
       const retryEnv = adminSendEnv(dir, delivery.port, {
         toSessionId: 'sA',
@@ -1642,6 +1662,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
     const delivery = await startDeliveryServer();
     try {
       const messageId = 'm-publish-write-interrupt-retry';
+      const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
       const failEnv = adminSendEnv(dir, delivery.port, {
         toSessionId: 'sA',
         messageId,
@@ -1650,8 +1671,27 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
         publishFail: 'write-interrupt',
       });
       const fail = spawnChild(failEnv);
-      await waitForSignal(failEnv.D4_CHILD_SIGNAL, fail.child, fail.stderr);
+      const failSignal = await waitForSignal(failEnv.D4_CHILD_SIGNAL, fail.child, fail.stderr);
+      expect.soft(
+        failSignal.threw,
+        `admin entry threw instead of returning a response: ${JSON.stringify(failSignal)}`,
+      ).toBeUndefined();
+      expect.soft(failSignal.publishHookInvocations).toBe(1);
+      expect.soft(failSignal.exclusiveWriteInvocations).toBe(0);
+      expect.soft(failSignal.status).toBe(500);
+      expect.soft(failSignal.response).toMatchObject({
+        delivered: false,
+        messageId,
+        error: { code: 'delivery_failed' },
+      });
       expect(await fail.exit).toBe(0);
+      expect.soft(existsSync(recordFile)).toBe(false);
+      expect.soft(readInboxRequestRecord(messageId, { homeDir: dir })).toBeNull();
+      expect.soft(delivery.deliveries).toHaveLength(0);
+      const dirEntries = existsSync(join(dir, 'inbox-requests'))
+        ? readdirSync(join(dir, 'inbox-requests'))
+        : [];
+      expect.soft(dirEntries.filter((name) => name.endsWith('.tmp'))).toEqual([]);
 
       const retryEnv = adminSendEnv(dir, delivery.port, {
         toSessionId: 'sA',

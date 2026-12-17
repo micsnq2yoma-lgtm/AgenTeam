@@ -321,14 +321,30 @@ export async function handleAdminInbox(
 
   // Archive/deleted/ownership guard + durable request registration happens
   // before envelope construction, wake-up or any success write.
-  const registered = registerInboxRequest({
-    messageId: requestMessageId,
-    fromSessionId: sourceKind === 'internal-session' ? callerSessionId : null,
-    toSessionId: body.toSessionId,
-    sourceKind,
-    replyBack: effectiveReplyBack,
-    caller: callerIdentity,
-  });
+  let registered: ReturnType<typeof registerInboxRequest>;
+  try {
+    registered = registerInboxRequest({
+      messageId: requestMessageId,
+      fromSessionId: sourceKind === 'internal-session' ? callerSessionId : null,
+      toSessionId: body.toSessionId,
+      sourceKind,
+      replyBack: effectiveReplyBack,
+      caller: callerIdentity,
+    });
+  } catch {
+    return {
+      status: 500,
+      response: {
+        delivered: false,
+        fromLabel: sourceKind === 'external-cli' ? 'External CLI' : undefined,
+        messageId: requestMessageId,
+        error: {
+          code: 'delivery_failed',
+          message: 'Failed to persist inbox request registration.',
+        },
+      },
+    };
+  }
   if (!registered.ok) {
     const status = registered.code === 'SESSION_DELETED' || registered.code === 'SOURCE_SESSION_DELETED'
       ? 410

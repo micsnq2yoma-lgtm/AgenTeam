@@ -47,7 +47,6 @@ let registrationAfterLockAcquiredTestHook: ((messageId: string) => void) | null 
 let initialRecordPublishTestHook:
   | ((info: { messageId: string; filePath: string; tmpPath: string }) => void)
   | null = null;
-let initialRecordExclusiveWriteTestHook: ((filePath: string, data: string) => void) | null = null;
 
 /** Deterministic test-only pause seam after a registration read found no record. */
 export function __setInboxRegistrationReadMissingHookForTest(
@@ -87,16 +86,6 @@ export function __setInboxInitialRecordPublishHookForTest(
     throw new Error('__setInboxInitialRecordPublishHookForTest is only available in tests');
   }
   initialRecordPublishTestHook = hook;
-}
-
-/** Deterministic test-only fault seam for the exclusive-write fallback path. */
-export function __setInboxInitialRecordExclusiveWriteHookForTest(
-  hook: ((filePath: string, data: string) => void) | null,
-): void {
-  if (!process.env.VITEST) {
-    throw new Error('__setInboxInitialRecordExclusiveWriteHookForTest is only available in tests');
-  }
-  initialRecordExclusiveWriteTestHook = hook;
 }
 
 export interface PendingInboxRequest {
@@ -732,7 +721,9 @@ function writeRecord(root: string, record: InboxRequestRecord): void {
 // when two legal targets have no shared employee lock (cross-target or
 // standalone). Publish the fully written temp file with a no-overwrite hard
 // link; EEXIST means another process already won and must keep its record.
-// Later state updates keep using atomic replacement.
+// Any other publication failure must fail closed without writing the final
+// path directly, so an uncertain or missing-source link cannot leave a
+// partial record behind. Later state updates keep using atomic replacement.
 function writeInitialRecord(root: string, record: InboxRequestRecord): boolean {
   const filePath = requestFilePath(root, record.messageId);
   mkdirSync(requestsDir(root), { recursive: true });
@@ -750,17 +741,7 @@ function writeInitialRecord(root: string, record: InboxRequestRecord): boolean {
       return true;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
-      if (initialRecordExclusiveWriteTestHook) {
-        initialRecordExclusiveWriteTestHook(filePath, data);
-        return true;
-      }
-      try {
-        writeFileSync(filePath, data, { flag: 'wx' });
-        return true;
-      } catch (fallbackErr) {
-        if ((fallbackErr as NodeJS.ErrnoException).code === 'EEXIST') return false;
-        throw fallbackErr;
-      }
+      throw err;
     }
   } finally {
     try { unlinkSync(tmp); } catch { /* noop */ }
@@ -1129,6 +1110,14 @@ export function registerInboxRequest(input: {
       suggestedCommand,
     };
   }
+  if (before.activeOwners.length === 0 && caller.expectedOwnerEmployeeId !== undefined) {
+    return {
+      ok: false,
+      code: 'TARGET_PERMISSION_DENIED',
+      error: `Target session '${toSessionId}' has no active owner matching expectedOwnerEmployeeId.`,
+      ownership: before,
+    };
+  }
 
   const lockEmployeeId = before.activeOwners.length === 1 ? before.activeOwner!.employeeId : '';
   let lock: LockHandle | null = null;
@@ -1182,6 +1171,14 @@ export function registerInboxRequest(input: {
       // The employee rotated while we waited: old session is now archived and
       // must not be merged into the new round.
       return { ok: false, code: 'SESSION_ARCHIVED', error: `Target session '${toSessionId}' is no longer active.`, ownership: after };
+    }
+    if (after.activeOwners.length === 0 && caller.expectedOwnerEmployeeId !== undefined) {
+      return {
+        ok: false,
+        code: 'TARGET_PERMISSION_DENIED',
+        error: `Target session '${toSessionId}' has no active owner matching expectedOwnerEmployeeId.`,
+        ownership: after,
+      };
     }
     if (after.metadataConflict) {
       return { ok: false, code: 'SESSION_OWNERSHIP_AMBIGUOUS', error: `Session metadata for '${toSessionId}' explicitly conflicts with the active employee ownership.`, ownership: after };
