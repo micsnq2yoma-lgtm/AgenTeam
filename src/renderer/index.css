@@ -1493,19 +1493,6 @@ body {
 }
 
 
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background-image: var(--theme-body-texture);
-  background-size: 3px 3px;
-  opacity: var(--theme-body-texture-opacity);
-  mix-blend-mode: var(--theme-body-texture-blend);
-  z-index: 0;
-}
-
-
 #root {
   min-height: 100vh;
   position: relative;

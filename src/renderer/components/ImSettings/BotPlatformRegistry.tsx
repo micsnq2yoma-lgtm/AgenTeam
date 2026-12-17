@@ -387,11 +387,11 @@ export default function BotPlatformRegistry({
                       handleConfigure();
                     }
                   }}
-                  className="group relative flex h-[68px] cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-3.5 shadow-[0_1px_2px_rgba(28,22,18,0.03)] transition-all hover:border-[var(--line-strong)] hover:shadow-sm"
+                  className="group relative flex h-16 cursor-pointer items-center justify-between gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 shadow-xs transition-colors hover:border-[var(--line-strong)]"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
                     {item.icon ? (
-                      <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-white ring-1 ring-black/8 dark:ring-white/10">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[var(--paper-elevated)] ring-1 ring-[var(--line)]">
                         <img
                           src={item.icon}
                           alt={item.name}
@@ -400,8 +400,8 @@ export default function BotPlatformRegistry({
                         />
                       </span>
                     ) : (
-                      <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[10px] border border-[var(--line)] bg-[var(--accent-warm-subtle)] text-[var(--accent-warm)]">
-                        <PluginIcon className="h-[18px] w-[18px]" />
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--accent-warm-subtle)] text-[var(--accent-warm)]">
+                        <PluginIcon className="h-5 w-5" />
                       </span>
                     )}
                     <div className="min-w-0 flex-1">
@@ -525,7 +525,7 @@ export default function BotPlatformRegistry({
                 type="button"
                 onClick={() => setPendingUninstall(platform.plugin!)}
                 title={t('agentSettings.botRegistry.uninstallPlugin')}
-                className="absolute right-2 top-2 rounded-md p-1.5 text-[var(--ink-muted)] opacity-0 transition-all hover:bg-[var(--error-bg)] hover:text-[var(--error)] group-hover:opacity-100"
+                className="absolute right-2 top-2 rounded-md p-1.5 text-[var(--ink-muted)] opacity-0 transition-[color,background-color,opacity] hover:bg-[var(--error-bg)] hover:text-[var(--error)] group-hover:opacity-100"
               >
                 <TrashIcon className="h-3.5 w-3.5" />
               </button>

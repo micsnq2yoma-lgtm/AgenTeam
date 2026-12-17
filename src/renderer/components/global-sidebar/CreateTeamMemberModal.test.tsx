@@ -57,7 +57,13 @@ describe('CreateTeamMemberModal', () => {
       />,
     );
 
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('form')).toHaveClass('rounded-xl');
+    expect(screen.getByRole('heading')).toHaveClass('text-lg','font-semibold');
+    expect(dialog.querySelector('input')).toHaveClass('rounded-lg');
+    for (const name of ['取消','创建并对话']) {
+      expect(screen.getByRole('button', { name })).toHaveClass('h-9','rounded-lg');
+    }
     expect(screen.getByText('所属团队：ATM修改-Gemini')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '创建并对话' }));

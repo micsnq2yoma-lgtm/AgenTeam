@@ -497,6 +497,8 @@ describe('PluginsHubPage (Scheme B)', () => {
     expect(coreCard.querySelector('[data-official-stamp]')).not.toBeInTheDocument();
 
     const browserCard = document.querySelector('[data-plugin-card="browser"]') as HTMLElement;
+    expect(browserCard).toHaveClass('h-16', 'rounded-lg', 'shadow-xs');
+    expect(browserCard).not.toHaveClass('transition-all');
     expect(browserCard.querySelector('[data-official-plugin-icon="browser"]')).toBeInTheDocument();
     expect(browserCard.querySelector('[data-official-stamp]')).toBeInTheDocument();
     expect(within(browserCard).getByRole('button', { name: /配置/ })).toBeInTheDocument();
