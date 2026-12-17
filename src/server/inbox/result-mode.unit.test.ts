@@ -1,0 +1,115 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { materializeReplyBody } from './reply-body';
+import { deliverSessionWatchEvents } from './watch-deliver';
+import { handleAdminSessionWatch } from './watch-handler';
+import { clearPendingSessionWatchesForTest, pendingSessionWatchCount, registerPendingSessionWatch } from './watch-registry';
+
+const io = vi.hoisted(() => ({ dir: '', fetch: vi.fn(), latest: vi.fn() }));
+vi.mock('../utils/data-root', () => ({ resolveAgenteamDataPath: () => io.dir }));
+vi.mock('../SessionStore', () => ({ getSessionMetadata: () => null, getSessionData: async () => null }));
+vi.mock('../utils/cancellation', () => ({ cancellableFetch: io.fetch }));
+vi.mock('../session-observation', () => ({ readLatestSessionResult: io.latest }));
+vi.mock('./turn-meta-store', () => ({ settlePersistedInboxTurnMetas: vi.fn() }));
+vi.mock('../agent-network/return', () => ({ deliverNetworkReturn: vi.fn() }));
+
+const body = '过程一🌲\n过程二'.repeat(2000) + '终稿';
+let root: string;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'result-mode-'));
+  io.dir = join(root, 'refs');
+  vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '8123');
+  io.fetch.mockReset().mockImplementation(async () =>
+    Response.json({ ok: true, outcome: { status: 'delivered' } }));
+});
+afterEach(async () => {
+  clearPendingSessionWatchesForTest();
+  vi.unstubAllEnvs();
+  if (root) await rm(root, { recursive: true, force: true });
+});
+
+async function checkReceipt(text: string, original = body) {
+  expect(Buffer.byteLength(text)).toBeLessThan(512);
+  const receipt = JSON.parse(text);
+  expect(receipt).toEqual({
+    status: 'ok', refPath: expect.any(String), bytes: Buffer.byteLength(original),
+    sha256: createHash('sha256').update(original).digest('hex'),
+  });
+  expect(await readFile(receipt.refPath, 'utf8')).toBe(original);
+  return receipt.refPath;
+}
+
+it('forces small receipts and references but keeps ordinary short answers inline', async () => {
+  const context = { messageId: 'short', refDir: io.dir };
+  expect(await materializeReplyBody('secret', context)).toEqual({ text: 'secret' });
+  for (const resultMode of ['receipt', 'ref'] as const) {
+    const options = { ...context, resultMode };
+    const result = await materializeReplyBody('secret', options);
+    expect(result.text).not.toContain('secret');
+    if (resultMode === 'receipt') await checkReceipt(result.text, 'secret');
+    expect(await readFile(result.refPath!, 'utf8')).toBe('secret');
+  }
+});
+
+it('deduplicates concurrent and replayed bodies and never derives filenames from request IDs', async () => {
+  const write = (messageId: string) => {
+    const context = { messageId, resultMode: 'receipt' as const, refDir: io.dir };
+    return materializeReplyBody(body, context);
+  };
+  const replies = await Promise.all(['r1', 'r2', 'r3'].map(write));
+  const path = await checkReceipt(replies[0].text);
+  expect((await write('../escaped')).refPath).toBe(path);
+  expect(await readdir(io.dir)).toHaveLength(1);
+  expect(await readdir(root)).toEqual(['refs']);
+});
+
+it('fails closed for an unrepresentable UTF-8 path or unwritable destination', async () => {
+  const context = { messageId: 'r', resultMode: 'receipt' as const, refDir: join(root, '路'.repeat(65), '径'.repeat(65)) };
+  await expect(materializeReplyBody('secret', context)).rejects.toThrow();
+  await writeFile(io.dir, 'blocked');
+  await expect(materializeReplyBody('secret', { ...context, refDir: io.dir })).rejects.toThrow();
+});
+
+const watch = {
+  watchId: 'watch', watcherSessionId: 'caller', targetSessionId: 'target', turnId: 'turn',
+  registeredAt: 'now', targetLabel: 'Target', targetStateAtRegistration: 'running', resultMode: 'receipt' as const,
+};
+
+it('protects watch.completed and already_idle including raw CLI data', async () => {
+  registerPendingSessionWatch(watch);
+  await deliverSessionWatchEvents('target', { text: body, turnId: 'turn' });
+  const message = JSON.parse(io.fetch.mock.calls[0][1].body).message;
+  expect(message.sessionEvent.type).toBe('watch.completed');
+  const ref = await checkReceipt(message.text);
+  expect(message.sessionEvent.latestResult).toBe(message.text);
+  io.latest.mockResolvedValue({ text: body, source: 'live' });
+  io.fetch.mockResolvedValueOnce(Response.json({ ok: true, result: {
+    delivery: 'already_idle', watchId: 'w', targetSessionId: 'target', targetStateAtRegistration: 'idle',
+  } }));
+  const response = await handleAdminSessionWatch('caller', watch);
+  expect(response.status).toBe(200);
+  expect(JSON.stringify(response)).not.toContain('过程一');
+  expect(await checkReceipt(response.response.latestResult!.text!)).toBe(ref);
+});
+
+it('correlates three receipts separately and does not ack the watch after partial success', async () => {
+  registerPendingSessionWatch(watch);
+  const metas = ['r1', 'r2', 'r3'].map(originalMessageId => ({
+    fromSessionId: 'caller', fromLabel: 'caller', originalMessageId, replyBack: true,
+    originalSnippet: 'query', resultMode: 'receipt' as const,
+  }));
+  io.fetch.mockImplementation(async (_, init) => {
+    const id = JSON.parse(init.body).message.sessionEvent.requestEventId;
+    return Response.json({ ok: id !== 'r2', outcome: { status: 'delivered' } });
+  });
+  await deliverSessionWatchEvents('target', { text: body, turnId: 'turn' }, metas);
+  const events = io.fetch.mock.calls.map(call => JSON.parse(call[1].body).message.sessionEvent);
+  expect(events.map(event => event.requestEventId).sort()).toEqual(['r1', 'r2', 'r3']);
+  for (const event of events) await checkReceipt(event.payload);
+  expect(await readdir(io.dir)).toHaveLength(1);
+  expect(pendingSessionWatchCount()).toBe(1);
+});
