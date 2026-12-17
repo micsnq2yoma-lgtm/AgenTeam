@@ -113,3 +113,39 @@ it('correlates three receipts separately and does not ack the watch after partia
   expect(await readdir(io.dir)).toHaveLength(1);
   expect(pendingSessionWatchCount()).toBe(1);
 });
+
+it('does not notify or acknowledge after failed storage and retries without leaking content', async () => {
+  registerPendingSessionWatch(watch);
+  await writeFile(io.dir, 'blocked');
+  const payload = { text: body, turnId: 'turn', terminalStatus: 'error' as const };
+  await deliverSessionWatchEvents('target', payload);
+  expect(io.fetch).not.toHaveBeenCalled();
+  expect(pendingSessionWatchCount()).toBe(1);
+  io.dir = join(root, 'recovered');
+  await deliverSessionWatchEvents('target', payload);
+  const message = JSON.parse(io.fetch.mock.calls[0][1].body).message;
+  expect(message.sessionEvent.type).toBe('watch.error');
+  expect(JSON.parse(message.text).status).toBe('error');
+  expect(pendingSessionWatchCount()).toBe(0);
+});
+
+it('rejects a conflicting pre-existing file without overwriting it', async () => {
+  const path = join(root, createHash('sha256').update(body).digest('hex') + '.md');
+  await writeFile(path, 'unrelated');
+  await expect(materializeReplyBody(body, { messageId: 'r', refDir: root, resultMode: 'receipt' }))
+    .rejects.toThrow('verification');
+  expect(await readFile(path, 'utf8')).toBe('unrelated');
+});
+
+it('keeps mixed watch formats independent while sharing one original', async () => {
+  registerPendingSessionWatch(watch);
+  registerPendingSessionWatch({ ...watch, watchId: 'other', resultMode: 'ref' });
+  await deliverSessionWatchEvents('target', { text: body, turnId: 'turn' });
+  const texts = new Map<string, string>(io.fetch.mock.calls.map(call => {
+    const event = JSON.parse(call[1].body).message.sessionEvent;
+    return [event.watchId, event.latestResult] as const;
+  }));
+  const path = await checkReceipt(texts.get('watch')!);
+  expect(texts.get('other')).toContain('ref: ' + path);
+  expect(await readdir(io.dir)).toHaveLength(1);
+});

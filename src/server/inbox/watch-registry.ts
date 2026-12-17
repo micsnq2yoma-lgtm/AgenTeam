@@ -1,6 +1,7 @@
 import type { NetworkReturnReference } from '../../shared/agentNetworkReturn';
 
 export interface PendingSessionWatch {
+  resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
   watchId: string;
   watcherSessionId: string;
   watcherResumeWorkspacePath?: string;
@@ -20,7 +21,8 @@ export function registerPendingSessionWatch(watch: PendingSessionWatch): Pending
   if (watch.turnId) {
     const existing = [...pendingWatches.values()].find(item =>
       item.turnId === watch.turnId && item.targetSessionId === watch.targetSessionId &&
-      item.watcherSessionId === watch.watcherSessionId && item.observerScope === watch.observerScope);
+      item.watcherSessionId === watch.watcherSessionId &&
+      (item.resultMode ?? 'full') === (watch.resultMode ?? 'full') && item.observerScope === watch.observerScope);
     if (existing) return existing;
   }
   pendingWatches.set(watch.watchId, watch);

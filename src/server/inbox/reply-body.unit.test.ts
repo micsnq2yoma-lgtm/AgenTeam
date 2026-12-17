@@ -79,7 +79,7 @@ describe('materializeReplyBody', () => {
     const body = 'z'.repeat(REPLY_INLINE_MAX_BYTES + 10);
     const result = await materializeReplyBody(body, { messageId: 'readonly', refDir });
     const mode = (await stat(result.refPath!)).mode & 0o777;
-    expect(mode).toBe(0o444);
+    expect(mode).toBe(0o400);
   });
 
   it('records error status in the summary', async () => {

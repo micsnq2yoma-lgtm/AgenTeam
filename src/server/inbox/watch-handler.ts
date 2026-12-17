@@ -5,12 +5,14 @@ import type { SessionMetadata } from '../types/session';
 import { cancellableFetch } from '../utils/cancellation';
 import { managementRequestHeaders } from '../utils/management-api-client';
 import { deriveSessionLabel } from './derive-label';
+import { materializeReplyBody } from './reply-body';
 import { readLatestSessionResult, type LatestSessionResult } from '../session-observation';
 import { renderSessionEventPrompt } from './session-event';
 import { sanitizeInboxLabel } from './sanitize-label';
 import type { SessionEvent } from './session-event';
 
 export interface AdminSessionWatchRequest {
+  resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
   targetSessionId: string;
 }
 
@@ -186,6 +188,7 @@ export async function handleAdminSessionWatch(
         body: JSON.stringify({
           watchId,
           watcherSessionId,
+          ...(body.resultMode ? { resultMode: body.resultMode } : {}),
           watcherResumeWorkspacePath: watcherMeta?.agentDir,
           targetSessionId,
           targetLabel,
@@ -227,7 +230,21 @@ export async function handleAdminSessionWatch(
       error: { code: 'session_not_found', message: `target session ${targetSessionId} not found` } } };
   }
   if (result.delivery === 'already_idle' || result.delivery === 'error') {
-    const latestResult = await readLatestSessionResult(targetSessionId, result);
+    const original = await readLatestSessionResult(targetSessionId, result);
+    let latestResult = original;
+    if (original.text != null || body.resultMode === 'receipt' || body.resultMode === 'ref') {
+      try {
+        if (original.source === 'unavailable') throw new Error('Result unavailable');
+        const materialized = await materializeReplyBody(original.text ?? '', {
+          messageId: result.watchId, turnId: original.turnId, resultMode: body.resultMode,
+          status: result.delivery === 'error' || original.terminalStatus === 'error' || original.terminalStatus === 'stopped' ? 'error' : 'ok',
+        });
+        latestResult = { ...original, text: materialized.text };
+      } catch {
+        return { status: 500, response: { watched: false, watchId: result.watchId, targetSessionId,
+          error: { code: 'watch_failed', message: 'Unable to materialize watch result.' } } };
+      }
+    }
     const eventPrompt = renderSessionEventPrompt(buildWatchEvent({
       type: result.delivery === 'already_idle' ? 'watch.already_idle' : 'watch.error',
       watchId: result.watchId,

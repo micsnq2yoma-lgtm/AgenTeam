@@ -7,9 +7,11 @@
 // replaced with a compact structured summary (head + tail + absolute path), so
 // the parent can pull any detail with `read_file` without losing content.
 
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import type { InboxResultMode } from '../../shared/inboxResultMode';
+import { chmod, link, lstat, mkdir, open, readFile, unlink } from 'node:fs/promises';
 import { resolveAgenteamDataPath } from '../utils/data-root';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 /// Optional payload pieces to combine into reply text. Caller (turn-end hook)
 /// passes what it has; this builder formats them into a single text blob.
@@ -52,6 +54,7 @@ const SUMMARY_HEAD_BYTES = 2 * 1024;
 const SUMMARY_TAIL_BYTES = 2 * 1024;
 
 export interface ReplyRefContext {
+  resultMode?: InboxResultMode;
   messageId: string;
   /// Explicit directory override (tests, non-standard layouts).
   refDir?: string;
@@ -117,29 +120,69 @@ export function resolveReplyRefDir(context: ReplyRefContext): string {
 
 /// Inline small replies; externalize oversized ones into a read-only ref file.
 /// Never truncates the persisted content — only the summary is shortened.
+// A request or watch ID belongs to the event envelope, never the file name.
+// Replays and simultaneous Sidecars share immutable, content-addressed UTF-8.
+const publishing = new Map<string, Promise<void>>();
+
+async function publishBody(path: string, dir: string, bytes: Buffer): Promise<void> {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (!(await lstat(dir)).isDirectory()) throw new Error('Unsafe result directory');
+
+  async function verified(): Promise<boolean> {
+    const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (!entry) return false;
+    if (!entry.isFile() || entry.size !== bytes.length || !(await readFile(path)).equals(bytes)) {
+      throw new Error('Stored result failed verification');
+    }
+    return true;
+  }
+
+  if (await verified()) return;
+  const temporary = join(dir, randomUUID() + '.tmp');
+  const file = await open(temporary, 'wx', 0o600);
+  try {
+    try {
+      await file.writeFile(bytes);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    // A link publishes a complete file without ever replacing a concurrent winner.
+    try {
+      await link(temporary, path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await verified())) throw error;
+    }
+  } finally {
+    await unlink(temporary).catch(() => undefined);
+  }
+  await chmod(path, 0o400);
+}
+
 export async function materializeReplyBody(
   fullText: string,
   context: ReplyRefContext,
 ): Promise<MaterializedReply> {
-  const byteLength = Buffer.byteLength(fullText, 'utf8');
-  if (byteLength <= REPLY_INLINE_MAX_BYTES) {
-    return { text: fullText };
+  const bytes = Buffer.from(fullText, 'utf8');
+  const mode = context.resultMode ?? 'full';
+  if (mode === 'full' && bytes.length <= REPLY_INLINE_MAX_BYTES) return { text: fullText };
+  const dir = resolveReplyRefDir(context);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const refPath = join(dir, sha256 + '.md');
+  const receipt = JSON.stringify({ status: context.status ?? 'ok', refPath, bytes: bytes.length, sha256 });
+  if (mode === 'receipt' && Buffer.byteLength(receipt) >= 512) {
+    throw new Error('Result path exceeds receipt limit');
   }
-
-  const refDir = resolveReplyRefDir(context);
-  await mkdir(refDir, { recursive: true });
-  const refPath = resolve(join(refDir, `${context.messageId}.md`));
-  await mkdir(dirname(refPath), { recursive: true });
-  await writeFile(refPath, fullText, 'utf8');
-  try {
-    await chmod(refPath, 0o444);
-  } catch {
-    // Windows and some mounts do not honour POSIX modes; the artifact is still
-    // treated as read-only by convention.
+  let pending = publishing.get(refPath);
+  if (!pending) {
+    pending = publishBody(refPath, dir, bytes).finally(() => publishing.delete(refPath));
+    publishing.set(refPath, pending);
   }
-
-  return {
-    text: buildReplyRefSummary(fullText, refPath, byteLength, context),
-    refPath,
-  };
+  await pending;
+  if (mode === 'receipt') return { text: receipt, refPath };
+  if (mode === 'ref') return { text: ['ref: ' + refPath, 'bytes: ' + bytes.length, 'sha256: ' + sha256].join('\n'), refPath };
+  return { text: buildReplyRefSummary(fullText, refPath, bytes.length, context), refPath };
 }
