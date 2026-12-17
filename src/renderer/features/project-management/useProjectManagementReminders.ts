@@ -1,3 +1,4 @@
+import { i18n } from '@/i18n';
 /**
  * App-level resident Project Management state + anti-forgetting desktop reminder scheduler.
  *
@@ -37,6 +38,8 @@ import { aggregateProjectManagementItems } from './autoSyncAggregator';
 
 const REMINDER_POLL_INTERVAL_MS = 60_000;
 const LOCAL_DEDUP_COOLDOWN_MS = 30 * 60 * 1000;
+
+const t = i18n.getFixedT(null, 'task');
 
 export interface DispatchProjectRemindersOptions {
   items: readonly ProjectItem[];
@@ -98,13 +101,13 @@ export async function dispatchProjectManagementReminders({
 
     const overdue = isProjectItemOverdue(item, new Date(nowMs));
     const title = overdue
-      ? `项目管理 · 已超期：${item.title}`
+      ? t('projectManagement.lateTitle', { title: item.title })
       : item.status === 'waiting_user'
-        ? `项目管理 · 待你确认：${item.title}`
-        : `项目管理 · 临期提醒：${item.title}`;
+        ? t('projectManagement.waitTitle', { title: item.title })
+        : t('projectManagement.soonTitle', { title: item.title });
     const body = item.blockerNote?.trim()
       ? `${item.teamName}｜${item.blockerNote.trim()}`
-      : `${item.teamName}｜截止日期 ${item.dueDate}，点击前往处理`;
+      : t('projectManagement.notify', { team: item.teamName, date: item.dueDate });
 
     // Record local dedup before awaiting IPC to prevent overlapping poll sweeps.
     inMemoryLastFired?.set(item.id, nowMs);

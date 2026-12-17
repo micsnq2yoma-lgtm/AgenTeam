@@ -1,3 +1,4 @@
+import { i18n } from '@/i18n';
 /**
  * Pure real-time aggregator that derives live Project Management items from
  * active team sessions, session activity states, and Task Center tasks, then
@@ -34,6 +35,8 @@ import {
 } from '../../../shared/teamOwnership';
 
 type TeamAgent = { id: string; name: string };
+
+const defaultTranslate = i18n.getFixedT(null, 'task');
 
 export function projectTeamName(project: Project, agents?: readonly TeamAgent[]): string {
   return resolveTeamDisplayName({
@@ -187,7 +190,7 @@ export function aggregateProjectManagementItems({
   hiddenAutoKeys = [],
   nowMs = Date.now(),
   recentCompletedWindowDays = 7,
-}: AutoSyncAggregateInput): ProjectItem[] {
+}: AutoSyncAggregateInput, t = defaultTranslate): ProjectItem[] {
   const nowDate = new Date(nowMs);
   const todayIso = formatLocalDateIso(nowDate);
   const hiddenSet = new Set(hiddenAutoKeys);
@@ -262,15 +265,15 @@ export function aggregateProjectManagementItems({
       status = 'waiting_user';
       progressPercent = 85;
       const labels = missing.map((id) => task.completionEvidence?.find((entry) => entry.id === id)?.label ?? id);
-      blockerNote = '缺 ' + missing.length + ' 项完成证据：' + labels.join('、');
+      blockerNote = t('projectManagement.missing', { total: missing.length, labels: labels.join(t('projectManagement.separator')) });
     } else if (task.dormant && task.status === 'done') {
       status = 'done';
       progressPercent = 100;
-      blockerNote = '休眠';
+      blockerNote = t('projectManagement.sleep');
     } else if (task.status === 'blocked') {
       status = 'waiting_user';
       progressPercent = 75;
-      blockerNote = task.lastExecution?.error?.trim() || '任务处于阻塞状态，需要你处理';
+      blockerNote = task.lastExecution?.error?.trim() || t('projectManagement.blocked');
     } else if (task.status === 'running') {
       status = 'in_progress';
       progressPercent = 55;
@@ -300,10 +303,10 @@ export function aggregateProjectManagementItems({
     const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
     if (!task.dormant && liveSessionAct === 'waiting_for_user' && status !== 'done') {
       status = 'waiting_user';
-      blockerNote = blockerNote ?? '任务会话正在等待你确认';
+      blockerNote = blockerNote ?? t('projectManagement.taskWait');
     } else if (!task.dormant && liveSessionAct === 'error' && status !== 'done') {
       status = 'waiting_user';
-      blockerNote = blockerNote ?? '任务最近一次执行出错';
+      blockerNote = blockerNote ?? t('projectManagement.taskError');
     }
 
     const rawStart = toLocalDateOrFallback(task.lastExecutedAt ?? task.createdAt, todayIso);
@@ -318,10 +321,10 @@ export function aggregateProjectManagementItems({
       id: autoKey,
       autoKey,
       source: 'auto-task',
-      title: task.name?.trim() || '未命名自动化任务',
+      title: task.name?.trim() || t('projectManagement.unnamed'),
       ...(matchedProject?.agentId ? { teamAgentId: matchedProject.agentId } : {}),
       teamId: matchedProject?.id,
-      teamName: matchedProject ? projectTeamName(matchedProject, agents) : '自动化任务',
+      teamName: matchedProject ? projectTeamName(matchedProject, agents) : t('projectManagement.automation'),
       ...(matchedProject?.path
         ? { workspacePath: matchedProject.path }
         : task.workspacePath
@@ -346,7 +349,7 @@ export function aggregateProjectManagementItems({
     if (missing.length || task.dormant) {
       Object.assign(projected, { status, progressPercent, blockerNote });
     }
-    if (task.dormant) projected.title += ' · 休眠';
+    if (task.dormant) projected.title += ' · ' + t('projectManagement.sleep');
     if (sources) projected.blockerNote = [projected.blockerNote, sources].filter(Boolean).join(' · ');
     autoItems.push(projected);
   }
@@ -389,10 +392,10 @@ export function aggregateProjectManagementItems({
     const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
     if (liveSessionAct === 'waiting_for_user' && status !== 'done') {
       status = 'waiting_user';
-      blockerNote = blockerNote ?? '定时任务会话正在等待你确认';
+      blockerNote = blockerNote ?? t('projectManagement.cronWait');
     } else if (liveSessionAct === 'error' && status !== 'done') {
       status = 'waiting_user';
-      blockerNote = cron.lastError?.trim() || '定时任务最近一次执行出错';
+      blockerNote = cron.lastError?.trim() || t('projectManagement.cronError');
     }
 
     const rawStart = toLocalDateOrFallback(cron.lastExecutedAt ?? cron.createdAt, todayIso);
@@ -407,10 +410,10 @@ export function aggregateProjectManagementItems({
       id: autoKey,
       autoKey,
       source: 'auto-cron',
-      title: cron.name?.trim() || cron.prompt?.trim().slice(0, 60) || '未命名定时任务',
+      title: cron.name?.trim() || cron.prompt?.trim().slice(0, 60) || t('projectManagement.untitledCron'),
       ...(matchedProject?.agentId ? { teamAgentId: matchedProject.agentId } : {}),
       teamId: matchedProject?.id,
-      teamName: matchedProject ? projectTeamName(matchedProject, agents) : '定时任务',
+      teamName: matchedProject ? projectTeamName(matchedProject, agents) : t('projectManagement.cron'),
       ...(matchedProject?.path
         ? { workspacePath: matchedProject.path }
         : cron.workspacePath
@@ -469,11 +472,11 @@ export function aggregateProjectManagementItems({
     } else if (activity === 'waiting_for_user') {
       status = 'waiting_user';
       progressPercent = 80;
-      blockerNote = '该会话正在等待你确认或输入';
+      blockerNote = t('projectManagement.sessionWait');
     } else if (activity === 'error') {
       status = 'waiting_user';
       progressPercent = 70;
-      blockerNote = '该会话上次运行出错，请查看处理';
+      blockerNote = t('projectManagement.sessionError');
     } else if (activity === 'completed' && isRecent) {
       status = 'done';
       progressPercent = 100;
@@ -490,7 +493,7 @@ export function aggregateProjectManagementItems({
       session.title?.trim()
       || session.lastMessagePreview?.trim()
       || emp?.name
-      || '未命名会话';
+      || t('projectManagement.unnamedChat');
 
     const rawStart = toLocalDateOrFallback(session.createdAt ?? session.lastActiveAt, todayIso);
     const startDate = status === 'done'

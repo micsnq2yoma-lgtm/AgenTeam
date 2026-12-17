@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { i18n } from '@/i18n';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { SessionMetadata } from '@/api/sessionClient';
 import type { SessionActivity } from '@/hooks/useSessionActivity';
@@ -137,6 +138,8 @@ function makeItem(overrides: Partial<ProjectItem> = {}): ProjectItem {
   };
 }
 
+beforeAll(async () => { await i18n.changeLanguage('zh-CN'); });
+
 describe('ProjectManagementPage', () => {
   const originalGetContext = HTMLCanvasElement.prototype.getContext;
 
@@ -246,6 +249,47 @@ describe('ProjectManagementPage', () => {
       mocks.items = mocks.items.map((i) => (i.id === id ? updated : i));
       return updated;
     });
+  });
+
+  it('keeps only nonzero attention accented and dims completed work', async () => {
+    mocks.items.push(makeItem({ id: 'closed', status: 'done', title: 'Closed' }));
+    const { container } = render(<ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />);
+    await screen.findByText('需立即处理 / 逾期');
+    const css = (selector: string) => container.querySelector(selector)!.className;
+    expect(css('[data-project-today-line]')).toContain('w-0.5 bg-[var(--accent)]');
+    expect(css('h1')).toContain('text-xl font-semibold');
+    expect(css('[data-pm-kpi="attention"] > span')).toContain('text-[var(--accent)]');
+    expect(css('[data-pm-kpi="attention"] [aria-hidden]')).toContain('h-2 w-2');
+    expect(css('[data-pm-kpi="in_progress"] > span')).toContain('font-medium tabular-nums');
+    expect(css('[data-project-gantt-bar="pm-progress"]')).toContain('bg-[var(--paper-inset)]');
+    expect(css('[data-project-gantt-bar="pm-waiting"]')).toContain('var(--accent-warm-subtle)');
+    fireEvent.click(container.querySelector('[data-project-gantt-done-toggle]')!);
+    expect(css('[data-project-gantt-bar="closed"]')).toContain('border-dashed');
+  });
+
+  it('switches language in place in both views and dialogs, preserving column emoji', async () => {
+    mocks.displayName = 'Design';
+    mocks.items = [makeItem({ title: 'Review', teamName: 'Team', teamAgentId: '', workspacePath: '', blockerNote: '', dueDate: '2099-12-30', status: 'in_progress' })];
+    const { container } = render(<ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />);
+    await screen.findByText('项目管理');
+    await waitFor(() => expect(container.querySelector('[data-project-gantt-bar]')).not.toBeNull());
+    expect(container.querySelector('[data-pm-kpi="attention"] [aria-hidden]')).toBeNull();
+    expect(container.querySelector('[data-pm-kpi="attention"] > span')!.className).not.toContain('var(--accent)');
+    try {
+      await act(() => i18n.changeLanguage('en-US').then(() => {}));
+      expect(screen.getByText('Project management')).toBeTruthy();
+      fireEvent.click(container.querySelector('[data-project-gantt-bar]')!);
+      expect(screen.getByLabelText('Item details')).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/\p{Script=Han}/u);
+      fireEvent.click(screen.getByLabelText('Close details'));
+      fireEvent.click(screen.getByText('Board'));
+      for (const title of ['⏳ Needs me', '🔥 In progress', '⏸ Paused', '✅ Done']) expect(screen.getByText(title)).toBeTruthy();
+      fireEvent.click(screen.getByText('+ New item'));
+      expect(screen.getByLabelText('New project item')).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/\p{Script=Han}/u);
+    } finally {
+      await act(() => i18n.changeLanguage('zh-CN').then(() => {}));
+    }
   });
 
   it('defaults to Gantt view, pins focus items first, filters via KPI cards, and switches to Kanban board', async () => {
@@ -747,7 +791,7 @@ describe('ProjectManagementPage', () => {
     const style = document.createElement('style');
     style.textContent = `
       .text-xs { font-size: 12px; }
-      .font-semibold { font-weight: 600; }
+      .font-medium { font-weight: 500; }
       .px-2 { padding-left: 8px; padding-right: 8px; }
       .border { border-left-width: 1px; border-right-width: 1px; border-style: solid; }
       html[data-font-size='xl'] .text-xs { font-size: 14px; }
@@ -859,7 +903,6 @@ describe('ProjectManagementPage', () => {
     const style = document.createElement('style');
     style.textContent = `
       .text-xs { font-size: 12px; }
-      .font-semibold { font-weight: 600; }
       .font-medium { font-weight: 500; }
       .px-2 { padding-left: 8px; padding-right: 8px; }
       .border { border-left-width: 1px; border-right-width: 1px; border-style: solid; }

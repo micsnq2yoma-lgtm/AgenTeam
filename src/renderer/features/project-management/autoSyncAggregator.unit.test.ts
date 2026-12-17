@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { i18n } from '@/i18n';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import type { SessionMetadata } from '@/api/sessionClient';
 import type { EmployeeRecord } from '@/config/services/employeeService';
@@ -63,6 +64,8 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     ...overrides,
   } as Task;
 }
+
+beforeAll(async () => { await i18n.changeLanguage('zh-CN'); });
 
 describe('aggregateProjectManagementItems', () => {
   it('surfaces missing proof and distinguishes dormant threads', () => {

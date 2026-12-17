@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { memo, useState } from 'react';
 import CustomSelect from '@/components/CustomSelect';
 import {
@@ -21,14 +22,6 @@ export interface ProjectDetailDrawerProps {
   onDelete: (item: ProjectItem) => void;
 }
 
-const STATUS_OPTIONS: readonly { value: ProjectItemStatus; label: string }[] = [
-  { value: 'waiting_user', label: '待我处理' },
-  { value: 'in_progress', label: '进行中' },
-  { value: 'due_soon', label: '临期' },
-  { value: 'paused', label: '暂缓' },
-  { value: 'done', label: '已完成' },
-];
-
 export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
   item,
   busy,
@@ -41,27 +34,35 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
   onToggleReminder,
   onDelete,
 }: ProjectDetailDrawerProps) {
+  const { t } = useTranslation('task');
+  const STATUS_OPTIONS: readonly { value: ProjectItemStatus; label: string }[] = [
+    { value: 'waiting_user', label: t('projectManagement.waiting') },
+    { value: 'in_progress', label: t('projectManagement.progress') },
+    { value: 'due_soon', label: t('projectManagement.soon') },
+    { value: 'paused', label: t('projectManagement.paused') },
+    { value: 'done', label: t('projectManagement.done') },
+  ];
   const [renderedAtMs] = useState(() => Date.now());
   const overdue = isProjectItemOverdue(item);
-  const meta = getStatusMeta(item.status, overdue);
+  const meta = getStatusMeta(item.status, overdue, t);
   const needsAck = isProjectItemAlertable(item);
   const isAutoSynced = Boolean(item.autoKey && item.source && item.source !== 'manual');
 
   return (
     <aside
       data-project-detail-drawer={item.id}
-      aria-label="项目事项详情"
+      aria-label={t('projectManagement.details')}
       className="flex h-full w-[356px] shrink-0 flex-col border-l border-[var(--line)] bg-[var(--paper-elevated)] shadow-lg"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-3 border-b border-[var(--line-subtle)] px-5 py-4">
         <div className="min-w-0 flex-1">
           <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-            <span className="truncate rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
+            <span className="truncate rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
               {item.teamName}
             </span>
             <span
-              className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+              className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium ${meta.badgeClass}`}
             >
               {meta.label}
             </span>
@@ -70,18 +71,18 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
                 data-pm-auto-badge
                 className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--paper)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]"
               >
-                自动同步
+                {t('projectManagement.synced')}
               </span>
             )}
           </div>
-          <h2 className="text-sm font-bold leading-snug text-[var(--ink)]">
+          <h2 className="text-sm font-medium leading-snug text-[var(--ink)]">
             {item.title}
           </h2>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭详情"
+          aria-label={t('projectManagement.closeDetails')}
           className="rounded-lg p-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
         >
           ✕
@@ -93,8 +94,8 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
         {/* Blocker callout */}
         {item.blockerNote && (
           <div className="rounded-xl border border-[color-mix(in_srgb,var(--accent)_35%,var(--line))] bg-[var(--accent-warm-subtle)] p-3">
-            <div className="mb-1 text-xs font-bold text-[var(--accent)]">
-              {item.source === 'auto-task' && item.status !== 'waiting_user' ? '任务状态与来源' : '当前卡点 / 待确认说明'}
+            <div className="mb-1 text-xs font-medium text-[var(--accent)]">
+              {item.source === 'auto-task' && item.status !== 'waiting_user' ? t('projectManagement.source') : t('projectManagement.blocker')}
             </div>
             <p className="leading-relaxed text-[var(--ink)]">{item.blockerNote}</p>
           </div>
@@ -103,7 +104,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
         {/* Quick Status + Schedule Grid */}
         <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--line-subtle)] bg-[var(--paper)] p-3">
           <div>
-            <div className="mb-1 text-xs text-[var(--ink-muted)]">当前状态</div>
+            <div className="mb-1 text-xs text-[var(--ink-muted)]">{t('projectManagement.status')}</div>
             <CustomSelect
               value={item.status}
               options={STATUS_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
@@ -113,7 +114,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
             />
           </div>
           <div>
-            <div className="mb-1 text-xs text-[var(--ink-muted)]">完成进度</div>
+            <div className="mb-1 text-xs text-[var(--ink-muted)]">{t('projectManagement.completion')}</div>
             <div className="flex h-[28px] items-center gap-2">
               <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--paper-inset)]">
                 <div
@@ -121,18 +122,18 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
                   style={{ width: `${item.progressPercent}%` }}
                 />
               </div>
-              <span className="font-semibold text-[var(--ink)]">{item.progressPercent}%</span>
+              <span className="font-medium text-[var(--ink)]">{item.progressPercent}%</span>
             </div>
           </div>
           <div>
-            <div className="mb-0.5 text-xs text-[var(--ink-muted)]">开始日期</div>
+            <div className="mb-0.5 text-xs text-[var(--ink-muted)]">{t('projectManagement.start')}</div>
             <div className="font-medium text-[var(--ink)]">{item.startDate}</div>
           </div>
           <div>
-            <div className="mb-0.5 text-xs text-[var(--ink-muted)]">截止日期</div>
-            <div className={`font-semibold ${overdue ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>
+            <div className="mb-0.5 text-xs text-[var(--ink-muted)]">{t('projectManagement.deadline')}</div>
+            <div className={`font-medium ${overdue ? 'text-[var(--accent)]' : 'text-[var(--ink)]'}`}>
               {item.dueDate}
-              {overdue ? '（已超期）' : ''}
+              {overdue ? t('projectManagement.lateMark') : ''}
             </div>
           </div>
         </div>
@@ -140,19 +141,19 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
         {/* Desktop Reminder Switch */}
         <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--line-subtle)] bg-[var(--paper)] px-3.5 py-2.5">
           <div>
-            <div className="font-semibold text-[var(--ink)]">自动桌面弹窗提醒</div>
+            <div className="font-medium text-[var(--ink)]">{t('projectManagement.notifications')}</div>
             <div className="text-xs text-[var(--ink-muted)]">
-              待处理超 {item.remindAfterHours} 小时或临期时系统弹窗提醒
+              {t('projectManagement.threshold', { hours: item.remindAfterHours })}
             </div>
             {item.snoozedUntil && Date.parse(item.snoozedUntil) > renderedAtMs && (
               <div className="mt-1 text-xs font-medium text-[var(--accent)]">
-                已延后至 {new Date(item.snoozedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                {t('projectManagement.snoozed', { time: new Date(item.snoozedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}
               </div>
             )}
           </div>
           <input
             type="checkbox"
-            aria-label="自动桌面弹窗提醒"
+            aria-label={t('projectManagement.notifications')}
             checked={item.reminderEnabled}
             disabled={busy}
             onChange={(e) => onToggleReminder(item, e.target.checked)}
@@ -163,7 +164,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
         {/* Artifact Path */}
         {item.artifactPath && (
           <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--paper)] p-3">
-            <div className="mb-1 text-xs text-[var(--ink-muted)]">关联产物</div>
+            <div className="mb-1 text-xs text-[var(--ink-muted)]">{t('projectManagement.artifacts')}</div>
             <div className="break-all font-mono text-xs text-[var(--ink-secondary)]">
               {item.artifactPath}
             </div>
@@ -172,12 +173,12 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
 
         {/* Recent Updates */}
         <div className="flex flex-col gap-2">
-          <div className="text-xs font-semibold text-[var(--ink-secondary)]">
-            最近进展（{item.updates.length}）
+          <div className="text-xs font-medium text-[var(--ink-secondary)]">
+            {t('projectManagement.updates', { total: item.updates.length })}
           </div>
           {item.updates.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[var(--line)] p-3 text-center text-xs text-[var(--ink-muted)]">
-              暂无进展记录
+              {t('projectManagement.noUpdates')}
             </div>
           ) : (
             <ul className="flex flex-col gap-2">
@@ -204,9 +205,9 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
           type="button"
           disabled={busy || !canJumpToLeader}
           onClick={() => onJumpToLeader(item)}
-          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ink)] px-3 text-xs font-semibold text-[var(--paper)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ink)] px-3 text-xs font-medium text-[var(--paper)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
         >
-          <span>{isAutoSynced ? '跳去对应对话 →' : '跳去负责人对话 →'}</span>
+          <span>{isAutoSynced ? t('projectManagement.chat') : t('projectManagement.ownerChat')}</span>
         </button>
 
         <div className="grid grid-cols-2 gap-2">
@@ -215,9 +216,9 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
               type="button"
               disabled={busy}
               onClick={() => onAcknowledge(item)}
-              className="flex h-8 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--accent)_40%,var(--line))] bg-[var(--accent-warm-subtle)] px-2.5 text-xs font-semibold text-[var(--accent)] hover:brightness-97 disabled:opacity-45"
+              className="flex h-8 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--accent)_40%,var(--line))] bg-[var(--accent-warm-subtle)] px-2.5 text-xs font-medium text-[var(--accent)] hover:brightness-97 disabled:opacity-45"
             >
-              标记已确认
+              {t('projectManagement.confirm')}
             </button>
           )}
           <button
@@ -228,7 +229,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
               needsAck ? '' : 'col-span-2'
             }`}
           >
-            延后提醒（30 分钟）
+            {t('projectManagement.snooze')}
           </button>
         </div>
 
@@ -238,7 +239,7 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
           onClick={() => onDelete(item)}
           className="mt-0.5 text-center text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--error)] disabled:opacity-45"
         >
-          {isAutoSynced ? '隐藏此自动项' : '删除事项'}
+          {isAutoSynced ? t('projectManagement.hide') : t('projectManagement.delete')}
         </button>
       </div>
     </aside>

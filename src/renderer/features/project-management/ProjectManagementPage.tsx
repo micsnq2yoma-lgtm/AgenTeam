@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -44,16 +45,6 @@ export interface ProjectManagementPageProps extends ProjectManagementBinding {
 type ProjectViewMode = 'gantt' | 'board';
 type FocusFilter = 'attention' | 'in_progress' | 'pending' | 'done';
 
-const FOCUS_KPI_DEFS: readonly {
-  key: FocusFilter;
-  label: string;
-}[] = [
-  { key: 'attention', label: '待我/逾期' },
-  { key: 'in_progress', label: '进行中' },
-  { key: 'pending', label: '待开始/暂停' },
-  { key: 'done', label: '已完成' },
-];
-
 /** Hide noisy completed auto-synced chat sessions while keeping every active/waiting auto item and all manual items. */
 function isDenoisedAutoHistoryItem(item: ProjectItem): boolean {
   return item.source === 'auto-session' && item.status === 'done';
@@ -71,6 +62,16 @@ export default function ProjectManagementPage({
   onOpenSession,
   onOpenWorkspace,
 }: ProjectManagementPageProps) {
+  const { t } = useTranslation('task');
+  const FOCUS_KPI_DEFS: readonly {
+    key: FocusFilter;
+    label: string;
+  }[] = [
+    { key: 'attention', label: t('projectManagement.attention') },
+    { key: 'in_progress', label: t('projectManagement.progress') },
+    { key: 'pending', label: t('projectManagement.pending') },
+    { key: 'done', label: t('projectManagement.done') },
+  ];
   const { projects, config } = useConfig();
   const agents = config?.agents;
   const employees = useEmployees();
@@ -124,7 +125,7 @@ export default function ProjectManagementPage({
         setLoadError(null);
       } else {
         const err = docResult.reason;
-        setLoadError(err instanceof Error ? err.message : '加载项目事项失败');
+        setLoadError(err instanceof Error ? err.message : t('projectManagement.loadError'));
       }
       if (tasksResult.status === 'fulfilled' && Array.isArray(tasksResult.value)) {
         setLiveTasks(tasksResult.value);
@@ -134,13 +135,13 @@ export default function ProjectManagementPage({
       }
     } catch (err) {
       if (!mountedRef.current) return;
-      setLoadError(err instanceof Error ? err.message : '加载项目事项失败');
+      setLoadError(err instanceof Error ? err.message : t('projectManagement.loadError'));
     } finally {
       if (mountedRef.current) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [t]);
 
   const items = useMemo(
     () =>
@@ -155,8 +156,8 @@ export default function ProjectManagementPage({
         manualItems,
         autoOverrides,
         hiddenAutoKeys,
-      }),
-    [agents, autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
+      }, t),
+    [t, agents, autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
   );
 
   useEffect(() => {
@@ -332,12 +333,12 @@ export default function ProjectManagementPage({
       }
     } catch (err) {
       if (mountedRef.current) {
-        setActionError(err instanceof Error ? err.message : '标记已确认失败');
+        setActionError(err instanceof Error ? err.message : t('projectManagement.confirmError'));
       }
     } finally {
       if (mountedRef.current) setBusy(false);
     }
-  }, []);
+  }, [t]);
 
   const handleSnooze = useCallback(async (item: ProjectItem, minutes: number) => {
     setBusy(true);
@@ -361,12 +362,12 @@ export default function ProjectManagementPage({
       }
     } catch (err) {
       if (mountedRef.current) {
-        setActionError(err instanceof Error ? err.message : '延后提醒失败');
+        setActionError(err instanceof Error ? err.message : t('projectManagement.snoozeError'));
       }
     } finally {
       if (mountedRef.current) setBusy(false);
     }
-  }, []);
+  }, [t]);
 
   const handleChangeStatus = useCallback(
     async (item: ProjectItem, nextStatus: ProjectItemStatus) => {
@@ -393,13 +394,13 @@ export default function ProjectManagementPage({
         }
       } catch (err) {
         if (mountedRef.current) {
-          setActionError(err instanceof Error ? err.message : '更新状态失败');
+          setActionError(err instanceof Error ? err.message : t('projectManagement.statusError'));
         }
       } finally {
         if (mountedRef.current) setBusy(false);
       }
     },
-    [],
+    [t],
   );
 
   const handleToggleReminder = useCallback(async (item: ProjectItem, enabled: boolean) => {
@@ -417,12 +418,12 @@ export default function ProjectManagementPage({
       }
     } catch (err) {
       if (mountedRef.current) {
-        setActionError(err instanceof Error ? err.message : '更新提醒开关失败');
+        setActionError(err instanceof Error ? err.message : t('projectManagement.reminderError'));
       }
     } finally {
       if (mountedRef.current) setBusy(false);
     }
-  }, []);
+  }, [t]);
 
   const handleDelete = useCallback(async (item: ProjectItem) => {
     setBusy(true);
@@ -440,12 +441,12 @@ export default function ProjectManagementPage({
       setSelectedItemId((prev) => (prev === item.id ? null : prev));
     } catch (err) {
       if (mountedRef.current) {
-        setActionError(err instanceof Error ? err.message : item.autoKey ? '隐藏自动项失败' : '删除事项失败');
+        setActionError(err instanceof Error ? err.message : item.autoKey ? t('projectManagement.hideError') : t('projectManagement.deleteError'));
       }
     } finally {
       if (mountedRef.current) setBusy(false);
     }
-  }, []);
+  }, [t]);
 
   const selectedLeaderTarget = selectedItem ? resolveLeaderTarget(selectedItem) : null;
   const canJumpToSelectedLeader = Boolean(
@@ -460,12 +461,12 @@ export default function ProjectManagementPage({
       {/* Top Toolbar */}
       <header className="flex min-h-[60px] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--line-subtle)] px-5 py-2.5">
         <div className="flex items-center gap-3">
-          <h1 className="text-lg font-bold tracking-tight text-[var(--ink)]">项目管理</h1>
+          <h1 className="text-xl font-semibold text-[var(--ink)]">{t('projectManagement.title')}</h1>
 
           {/* View Mode Segmented Switch (Default: Gantt) */}
           <div
             role="tablist"
-            aria-label="视图切换"
+            aria-label={t('projectManagement.switch')}
             className="inline-flex items-center gap-0.5 rounded-xl border border-[var(--line-subtle)] bg-[var(--paper-inset)] p-0.5"
           >
             <button
@@ -473,26 +474,26 @@ export default function ProjectManagementPage({
               role="tab"
               aria-selected={viewMode === 'gantt'}
               onClick={() => setViewMode('gantt')}
-              className={`h-7 rounded-lg px-3 text-xs font-semibold transition-colors ${
+              className={`h-7 rounded-lg px-3 text-xs font-medium transition-colors ${
                 viewMode === 'gantt'
                   ? 'bg-[var(--ink)] text-[var(--paper)]'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
               }`}
             >
-              甘特图
+              {t('projectManagement.gantt')}
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={viewMode === 'board'}
               onClick={() => setViewMode('board')}
-              className={`h-7 rounded-lg px-3 text-xs font-semibold transition-colors ${
+              className={`h-7 rounded-lg px-3 text-xs font-medium transition-colors ${
                 viewMode === 'board'
                   ? 'bg-[var(--ink)] text-[var(--paper)]'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
               }`}
             >
-              状态看板
+              {t('projectManagement.board')}
             </button>
           </div>
         </div>
@@ -501,14 +502,14 @@ export default function ProjectManagementPage({
           {viewMode === 'gantt' && (
             <div
               role="group"
-              aria-label="时间尺度"
+              aria-label={t('projectManagement.scale')}
               className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-inset)] p-0.5"
             >
               {(
                 [
-                  { id: 'day', label: '日' },
-                  { id: 'week', label: '周' },
-                  { id: 'month', label: '月' },
+                  { id: 'day', label: t('projectManagement.day') },
+                  { id: 'week', label: t('projectManagement.week') },
+                  { id: 'month', label: t('projectManagement.month') },
                 ] as const
               ).map((opt) => (
                 <button
@@ -518,7 +519,7 @@ export default function ProjectManagementPage({
                   onClick={() => setTimeScale(opt.id)}
                   className={`h-6 rounded-md px-2.5 text-xs font-medium transition-colors ${
                     timeScale === opt.id
-                      ? 'bg-[var(--paper-elevated)] font-semibold text-[var(--ink)] shadow-xs'
+                      ? 'bg-[var(--paper-elevated)] font-medium text-[var(--ink)] shadow-xs'
                       : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -530,8 +531,8 @@ export default function ProjectManagementPage({
 
           <input
             type="search"
-            aria-label="搜索项目事项"
-            placeholder="搜索事项或团队…"
+            aria-label={t('projectManagement.search')}
+            placeholder={t('projectManagement.searchHint')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="h-8 w-44 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
@@ -540,9 +541,9 @@ export default function ProjectManagementPage({
           <button
             type="button"
             onClick={() => setCreateModalOpen(true)}
-            className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--ink)] px-3.5 text-xs font-semibold text-[var(--paper)] transition-opacity hover:opacity-90"
+            className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--ink)] px-3.5 text-xs font-medium text-[var(--paper)] transition-opacity hover:opacity-90"
           >
-            <span>+ 新建事项</span>
+            <span>{t('projectManagement.add')}</span>
           </button>
         </div>
       </header>
@@ -554,24 +555,8 @@ export default function ProjectManagementPage({
             {FOCUS_KPI_DEFS.map(({ key, label }) => {
               const isActive = focusFilter === key;
               const count = focusCounts[key];
-              const activeClass =
-                key === 'attention'
-                  ? 'border-[color-mix(in_srgb,var(--error)_45%,var(--line))] bg-[var(--error-bg)]'
-                  : key === 'in_progress'
-                    ? 'border-[color-mix(in_srgb,var(--info)_45%,var(--line))] bg-[var(--info-bg)]'
-                    : key === 'pending'
-                      ? 'border-[color-mix(in_srgb,var(--warning)_45%,var(--line))] bg-[var(--warning-bg)]'
-                      : 'border-[color-mix(in_srgb,var(--success)_45%,var(--line))] bg-[var(--success-bg)]';
-              const countColor =
-                count === 0
-                  ? 'text-[var(--ink-muted)]'
-                  : key === 'attention'
-                    ? 'text-[var(--error)]'
-                    : key === 'in_progress'
-                      ? 'text-[var(--info)]'
-                      : key === 'pending'
-                        ? 'text-[var(--warning)]'
-                        : 'text-[var(--success)]';
+              const highlight = key === 'attention' && count > 0;
+              const countColor = highlight ? 'text-[var(--accent)]' : 'text-[var(--ink)]';
               return (
                 <button
                   key={key}
@@ -581,18 +566,19 @@ export default function ProjectManagementPage({
                   onClick={() => handleKpiClick(key)}
                   className={`flex min-w-0 flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left transition-colors ${
                     isActive
-                      ? activeClass
+                      ? 'border-[var(--ink-secondary)] bg-[var(--paper-elevated)]'
                       : 'border-[var(--line-subtle)] bg-[var(--paper-elevated)] hover:border-[var(--line)]'
                   }`}
                 >
-                  <span className={`text-lg font-bold tabular-nums ${countColor}`}>
+                  <span className={`text-[length:1.5rem] font-medium tabular-nums ${countColor}`}>
                     {key === 'attention' ? (
                       <span data-pm-waiting-count>{count}</span>
                     ) : (
                       count
                     )}
                   </span>
-                  <span className="text-xs font-semibold text-[var(--ink-secondary)]">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
+                    {highlight && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[var(--accent)]" />}
                     {label}
                   </span>
                 </button>
@@ -601,14 +587,14 @@ export default function ProjectManagementPage({
           </div>
           <div className="mt-2 flex items-center justify-between gap-2">
             <span className="text-xs tabular-nums text-[var(--ink-muted)]">
-              显示 {filteredItems.length} / {items.length} 项
+              {t('projectManagement.showing', { visible: filteredItems.length, total: items.length })}
             </span>
             <button
               type="button"
               data-pm-core-only-toggle
               aria-pressed={coreOnly}
               onClick={() => setCoreOnly((prev) => !prev)}
-              className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${
                 coreOnly
                   ? 'border-[color-mix(in_srgb,var(--accent)_35%,var(--line))] bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
                   : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -620,7 +606,7 @@ export default function ProjectManagementPage({
                 }`}
                 aria-hidden="true"
               />
-              仅活跃与核心事项
+              {t('projectManagement.core')}
             </button>
           </div>
         </div>
@@ -636,9 +622,9 @@ export default function ProjectManagementPage({
               setActionError(null);
               void loadItems();
             }}
-            className="font-semibold underline"
+            className="font-medium underline"
           >
-            重试
+            {t('projectManagement.retry')}
           </button>
         </div>
       )}
@@ -648,25 +634,25 @@ export default function ProjectManagementPage({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {loading ? (
             <div className="flex flex-1 items-center justify-center text-xs text-[var(--ink-muted)]">
-              正在加载项目进度…
+              {t('projectManagement.loading')}
             </div>
           ) : filteredItems.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-              <div className="text-sm font-semibold text-[var(--ink)]">
-                {items.length === 0 ? '还没有项目事项' : '当前筛选条件下没有匹配事项'}
+              <div className="text-sm font-medium text-[var(--ink)]">
+                {items.length === 0 ? t('projectManagement.none') : t('projectManagement.noMatch')}
               </div>
               <p className="max-w-sm text-xs text-[var(--ink-muted)]">
                 {items.length === 0
-                  ? '把各团队的关键里程碑、待你拍板的卡点与截止日期集中到甘特图里，到点自动桌面弹窗提醒，不再遗忘。'
-                  : '试试切换状态聚焦或清空搜索关键词。'}
+                  ? t('projectManagement.intro')
+                  : t('projectManagement.clear')}
               </p>
               {items.length === 0 && (
                 <button
                   type="button"
                   onClick={() => setCreateModalOpen(true)}
-                  className="mt-1 h-8 rounded-lg bg-[var(--ink)] px-4 text-xs font-semibold text-[var(--paper)] hover:opacity-90"
+                  className="mt-1 h-8 rounded-lg bg-[var(--ink)] px-4 text-xs font-medium text-[var(--paper)] hover:opacity-90"
                 >
-                  + 新建首个项目事项
+                  {t('projectManagement.first')}
                 </button>
               )}
             </div>
