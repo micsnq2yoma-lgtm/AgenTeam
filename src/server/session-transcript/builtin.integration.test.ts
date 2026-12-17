@@ -2107,17 +2107,21 @@ it.each([
   ['builtin', 'group'], ['builtin', 'private'], ['builtin', 'desktop'],
   ['external', 'group'], ['integrated', 'legacy-group'], ['external', 'private'],
   ['external', 'desktop'], ['external', 'legacy-group'], ['builtin', 'legacy-group'],
+  ['external', 'source-group'], ['builtin', 'source-group'],
+  ['external', 'conflict-group'], ['builtin', 'conflict-group'],
 ] as const)('checks cold scheduled Goal authority before %s dispatch (%s)', async (kind, peer) => {
   const workspacePath = join(state.home, 'goal-policy');
   await mkdir(workspacePath);
   const sessionId = randomUUID();
-  const group = peer === 'group' || peer === 'legacy-group';
+  const group = peer.endsWith('group');
   await store.saveSessionMetadata({
     id: sessionId, agentDir: workspacePath, title: 'Synthetic', createdAt: 't', lastActiveAt: 't',
     runtime: kind === 'builtin' ? 'builtin' : 'codex',
     ...(peer === 'legacy-group' ? { source: 'telegram_group' as const } : {
+      source: peer === 'source-group' ? 'wecom_group' as const
+        : peer === 'conflict-group' ? 'wecom_private' as const : undefined,
       origin: peer === 'desktop' ? { kind: 'desktop' as const, surface: 'unknown' as const }
-        : { kind: 'agent-channel' as const, surface: 'channel_message' as const, imGroup: group },
+        : { kind: 'agent-channel' as const, surface: 'channel_message' as const, imGroup: peer === 'source-group' ? undefined : group },
     }),
   });
   const { createGoalOrchestrator } = await import('../session-engine/goal-orchestrator');
