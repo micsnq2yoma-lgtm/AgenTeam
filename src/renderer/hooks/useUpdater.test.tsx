@@ -1351,3 +1351,39 @@ it('releases a legacy transfer with no progress and rejects tagged beta events',
     await act(async () => { expect(await result.current.checkForUpdate()).toBe('up-to-date'); });
   } finally { unmount(); mocks.invoke.mockReset(); }
 });
+
+it.each(['download-failed', 'ready-to-restart'])('releases legacy state independently on %s', async terminal => {
+  mocks.platform = 'windows-x86_64';
+  const listeners = captureListeners();
+  mocks.invoke.mockImplementation(async (name: string) => name === 'check_and_download_update' ? false : null);
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(31 * 60 * 1000); });
+    expect(mocks.invoke).toHaveBeenCalledWith('check_and_download_update');
+    expect(result.current.updateDownloading).toBe(false);
+    act(() => {
+      const payload = { version: '0.8.20' };
+      listeners.get('updater:download-started')?.({ payload });
+      listeners.get('updater:download-progress')?.({ payload: 17 });
+      listeners.get('updater:' + terminal)?.({ payload });
+      listeners.get('updater:download-progress')?.({ payload: 88 });
+    });
+    expect(result.current.updateProgress).toBeNull();
+    expect(result.current.updateDownloading).toBe(false);
+    expect(result.current.updateReady).toBe(terminal === 'ready-to-restart');
+    await act(async () => {
+      expect(await result.current.checkForUpdate()).toBe(terminal === 'ready-to-restart' ? 'ready' : 'up-to-date');
+    });
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('ignores withdrawn or corrupt ready snapshots even when version and generation match', () => {
+  for (const errorCode of ['REVOKED', 'INTEGRITY_ERROR', 'VERSION_MISMATCH'] as const) {
+    const state = applyUpdaterSnapshot(createInitialUpdateCoordinatorState(), makeSnapshot({
+      phase: 'ready', generation: 0, version: '0.8.20', releaseId: 'stable-20', errorCode,
+    }), { startup: true });
+    expect(selectUpdaterSurface(state).topbarUpdateVisible).toBe(false);
+  }
+});
