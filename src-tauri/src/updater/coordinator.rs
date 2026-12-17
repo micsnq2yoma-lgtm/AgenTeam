@@ -2421,6 +2421,32 @@ async fn next_download_chunk<F: Future>(
     }
 }
 
+fn check_download_length(expected: Option<u64>, actual: Option<u64>) -> Result<(), StreamOutcome> {
+    if matches!((expected, actual), (Some(a), Some(b)) if a != b) {
+        return Err(StreamOutcome::Integrity);
+    }
+    Ok(())
+}
+
+fn check_download_eof(expected: Option<u64>, written: u64) -> Result<(), StreamOutcome> {
+    if written == 0 {
+        return Err(StreamOutcome::Integrity);
+    }
+    check_download_length(expected, Some(written))
+}
+
+fn stage_download_chunk(
+    stage: &mut StagedDownload,
+    chunk: &[u8],
+    deadline: &mut tokio::time::Instant,
+) -> Result<Option<u64>, StreamOutcome> {
+    if chunk.is_empty() {
+        return Ok(None);
+    }
+    *deadline = tokio::time::Instant::now() + DOWNLOAD_IDLE_TIMEOUT;
+    stage.write_chunk(chunk).map(Some).map_err(|_| StreamOutcome::Integrity)
+}
+
 async fn stream_download(
     app: &AppHandle,
     stage: &mut StagedDownload,
@@ -2490,10 +2516,8 @@ async fn stream_download(
             .get(CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<u64>().ok());
-        if let (Some(expected), Some(header_length)) = (spec.expected_size, content_length) {
-            if expected != header_length {
-                return StreamOutcome::Integrity;
-            }
+        if let Err(outcome) = check_download_length(spec.expected_size, content_length) {
+            return outcome;
         }
         let total = spec
             .expected_size
@@ -2516,13 +2540,10 @@ async fn stream_download(
                     if !egress_restriction::is_allowed() {
                         return StreamOutcome::Gate(GateError::Blocked);
                     }
-                    if chunk.is_empty() {
-                        continue;
-                    }
-                    deadline = tokio::time::Instant::now() + DOWNLOAD_IDLE_TIMEOUT;
-                    let written = match stage.write_chunk(&chunk) {
-                        Ok(written) => written,
-                        Err(_) => return StreamOutcome::Integrity,
+                    let written = match stage_download_chunk(stage, &chunk, &mut deadline) {
+                        Ok(Some(written)) => written,
+                        Ok(None) => continue,
+                        Err(outcome) => return outcome,
                     };
                     let now = Instant::now();
                     let at_end = total.is_some_and(|total| written >= total);
@@ -2560,15 +2581,10 @@ async fn stream_download(
         if !egress_restriction::is_allowed() {
             return StreamOutcome::Gate(GateError::Blocked);
         }
-        if let Some(expected) = spec.expected_size {
-            if stage.bytes_written() != expected {
-                return StreamOutcome::Integrity;
-            }
-        }
-        if stage.bytes_written() == 0 {
-            return StreamOutcome::Integrity;
-        }
         let written = stage.bytes_written();
+        if let Err(outcome) = check_download_eof(spec.expected_size, written) {
+            return outcome;
+        }
         {
             let mut state = lock_runtime();
             if !state.core.is_current(spec.ticket) {
@@ -3137,6 +3153,32 @@ fn resolve_stable_endpoint(app: &AppHandle, target: &str, running_version: &str)
     Ok(url.to_string())
 }
 
+// Called with the runtime locked, after verifying the active package and its manifest binding.
+fn restore_verified_stable(
+    state: &mut RuntimeState,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    root: &Path,
+    meta: CacheMeta,
+    notes: Option<String>,
+) -> Option<UpdaterSnapshot> {
+    if !state.core.is_current(ticket) {
+        return None;
+    }
+    let resolved_notes = if let Some(fresh) = notes {
+        let _ = cache::write_release_notes_atomic(
+            root, "stable", &meta.target, &meta.release_id, Some(&fresh),
+        );
+        Some(fresh)
+    } else {
+        cache::read_release_notes(root, "stable", &meta.target, &meta.release_id)
+    };
+    state.pending_available = None;
+    let _ = state.core.apply_ready_with_notes(ticket, meta, resolved_notes);
+    clear_active_cancel_if_same(state, cancel);
+    Some(state.core.snapshot())
+}
+
 async fn run_stable_check(
     app: &AppHandle,
     ticket: &OperationTicket,
@@ -3242,27 +3284,11 @@ async fn run_stable_check(
                 && version::is_strict_newer(&disk_meta.version, &running_version)
             {
                 let mut state = lock_runtime();
-                if !state.core.is_current(ticket) {
+                let Some(snapshot) = restore_verified_stable(
+                    &mut state, ticket, cancel, &root_dir, disk_meta, manifest.notes.clone(),
+                ) else {
                     return state.core.snapshot();
-                }
-                let resolved_notes = if let Some(fresh_notes) = manifest.notes.clone() {
-                    let _ = cache::write_release_notes_atomic(
-                        &root_dir,
-                        "stable",
-                        &target,
-                        &disk_meta.release_id,
-                        Some(&fresh_notes),
-                    );
-                    Some(fresh_notes)
-                } else {
-                    cache::read_release_notes(&root_dir, "stable", &target, &disk_meta.release_id)
                 };
-                state.pending_available = None;
-                let _ = state
-                    .core
-                    .apply_ready_with_notes(ticket, disk_meta, resolved_notes);
-                clear_active_cancel_if_same(&mut state, cancel);
-                let snapshot = state.core.snapshot();
                 drop(state);
                 emit_snapshot(app, &snapshot);
                 emit_legacy_ready(app, &manifest.version);
@@ -4004,8 +4030,9 @@ fn should_skip_auto_check_locked(state: &RuntimeState, mode: CheckMode) -> bool 
 
 // Covers dropped futures and early exits. Completed and superseded tickets
 // are never current, even if the caller receives their reply out of order.
-struct TransferGuard<'a> {
-    app: &'a AppHandle,
+struct TransferGuard<'a, F: Fn(&UpdaterSnapshot)> {
+    runtime: &'a Mutex<RuntimeState>,
+    emit: F,
     ticket: &'a OperationTicket,
     cancel: &'a Arc<AtomicBool>,
 }
@@ -4025,11 +4052,14 @@ fn interrupt_transfer(
     Some(state.core.snapshot())
 }
 
-impl Drop for TransferGuard<'_> {
+impl<F: Fn(&UpdaterSnapshot)> Drop for TransferGuard<'_, F> {
     fn drop(&mut self) {
-        let snapshot = interrupt_transfer(&mut lock_runtime(), self.ticket, self.cancel);
+        let snapshot = {
+            let mut state = self.runtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            interrupt_transfer(&mut state, self.ticket, self.cancel)
+        };
         if let Some(snapshot) = snapshot {
-            emit_snapshot(self.app, &snapshot);
+            (self.emit)(&snapshot);
         }
     }
 }
@@ -4078,7 +4108,12 @@ async fn check_for_update_inner(app: AppHandle, mode: CheckMode) -> UpdaterSnaps
         (snapshot, ticket, cancel, beta_flow, cleanup_scheduled)
     };
     let (snapshot, ticket, cancel, beta_flow, cleanup_scheduled) = setup;
-    let guard = TransferGuard { app: &app, ticket: &ticket, cancel: &cancel };
+    let guard = TransferGuard {
+        runtime: runtime(),
+        emit: |snapshot| emit_snapshot(&app, snapshot),
+        ticket: &ticket,
+        cancel: &cancel,
+    };
     emit_snapshot(&app, &snapshot);
     if cleanup_scheduled {
         spawn_cleanup_flush();
@@ -4187,7 +4222,12 @@ pub(crate) async fn download_available(app: AppHandle) -> UpdaterSnapshot {
         }
     };
     let (snapshot, ticket, cancel, candidate) = setup;
-    let guard = TransferGuard { app: &app, ticket: &ticket, cancel: &cancel };
+    let guard = TransferGuard {
+        runtime: runtime(),
+        emit: |snapshot| emit_snapshot(&app, snapshot),
+        ticket: &ticket,
+        cancel: &cancel,
+    };
     emit_snapshot(&app, &snapshot);
     match candidate {
         PendingAvailableCandidate::Stable { manifest, target } => {
@@ -6854,6 +6894,126 @@ mod tests {
         assert!(!stable_ready(&state));
         assert!(!stable_runtime(&state));
         assert!(!desktop_channel_supported(UpdaterChannel::Beta));
+    }
+
+    fn synthetic_stable_meta() -> CacheMeta {
+        let manifest = StableManifest {
+            version: "0.8.20".into(),
+            notes: None,
+            url: "https://example.invalid/fixture".into(),
+            signature: "synthetic".into(),
+        };
+        stable_template_meta(&manifest, "windows-x86_64", "2026-12-14T12:00:00Z".into())
+    }
+
+    #[test]
+    fn empty_frames_do_not_renew_the_deadline_or_turn_zero_byte_eof_into_success() {
+        let root = tempfile::tempdir().unwrap();
+        let meta = synthetic_stable_meta();
+        let mut stage = StagedDownload::begin_dynamic(
+            root.path(), "stable", &meta.target, meta.clone(),
+        ).unwrap();
+        let initial = tokio::time::Instant::now();
+        let mut deadline = initial;
+        for _ in 0..2 {
+            assert_eq!(stage_download_chunk(&mut stage, &[], &mut deadline), Ok(None));
+            assert_eq!(deadline, initial);
+            assert_eq!(stage.bytes_written(), 0);
+        }
+        assert_eq!(check_download_eof(None, stage.bytes_written()), Err(StreamOutcome::Integrity));
+        assert_eq!(check_download_eof(Some(0), 0), Err(StreamOutcome::Integrity));
+        assert_eq!(stage_download_chunk(&mut stage, b"abc", &mut deadline), Ok(Some(3)));
+        assert!(deadline > initial);
+        let renewed = deadline;
+        assert_eq!(stage_download_chunk(&mut stage, &[], &mut deadline), Ok(None));
+        assert_eq!(deadline, renewed);
+        assert_eq!(check_download_eof(None, stage.bytes_written()), Ok(()));
+    }
+
+    #[test]
+    fn declared_length_rejects_short_and_long_headers_and_eof() {
+        for actual in [2, 4] {
+            assert_eq!(check_download_length(Some(3), Some(actual)), Err(StreamOutcome::Integrity));
+            assert_eq!(check_download_eof(Some(3), actual), Err(StreamOutcome::Integrity));
+        }
+        assert_eq!(check_download_length(Some(3), None), Ok(()));
+        assert_eq!(check_download_length(None, Some(3)), Ok(()));
+        assert_eq!(check_download_length(Some(3), Some(3)), Ok(()));
+        assert_eq!(check_download_eof(Some(3), 3), Ok(()));
+    }
+
+    #[test]
+    fn dropping_transfer_guard_releases_current_download_but_not_its_retry() {
+        let mut state = RuntimeState::new();
+        state.core = CoordinatorCore::new("0.8.19");
+        let check = state.core.begin_check();
+        assert!(state.core.apply_available(&check, "0.8.20", None, None, None));
+        let download = state.core.begin_download_from_available(Some(100)).unwrap();
+        assert!(state.core.apply_progress(&download, 23, Some(100)));
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.active_cancel = Some(cancel.clone());
+        let local = Mutex::new(state);
+        let emitted = Mutex::new(Vec::new());
+        let guard = || TransferGuard {
+            runtime: &local,
+            emit: |snapshot: &UpdaterSnapshot| {
+                assert_eq!(local.try_lock().unwrap().core.snapshot(), *snapshot);
+                emitted.lock().unwrap().push(snapshot.clone());
+            },
+            ticket: &download,
+            cancel: &cancel,
+        };
+        drop(guard());
+        let failed = local.lock().unwrap().core.snapshot();
+        assert_eq!(failed.phase, UpdaterPhase::Error);
+        assert!(failed.progress.is_none());
+        assert!(cancel.load(Ordering::SeqCst));
+        let next_cancel = Arc::new(AtomicBool::new(false));
+        let retry = {
+            let mut state = local.lock().unwrap();
+            assert!(!state.core.is_busy());
+            assert!(state.active_cancel.is_none());
+            state.active_cancel = Some(next_cancel.clone());
+            state.core.begin_check()
+        };
+        drop(guard());
+        let state = local.lock().unwrap();
+        assert!(state.core.is_current(&retry));
+        assert!(Arc::ptr_eq(state.active_cancel.as_ref().unwrap(), &next_cancel));
+        assert!(!next_cancel.load(Ordering::SeqCst));
+        assert_eq!(*emitted.lock().unwrap(), vec![failed]);
+    }
+
+    #[test]
+    fn obsolete_verified_ticket_cannot_overwrite_newer_stable_notes_on_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let meta = synthetic_stable_meta();
+        let mut state = RuntimeState::new();
+        state.core = CoordinatorCore::new("0.8.19");
+        let old = state.core.begin_check();
+        let old_cancel = Arc::new(AtomicBool::new(false));
+        let current = state.core.begin_check();
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.active_cancel = Some(cancel.clone());
+        let ready = restore_verified_stable(
+            &mut state, &current, &cancel, root.path(), meta.clone(), Some("winner".into()),
+        ).unwrap();
+        assert_eq!(ready.phase, UpdaterPhase::Ready);
+        assert_eq!(ready.notes.as_deref(), Some("winner"));
+        assert!(state.active_cancel.is_none());
+        assert!(restore_verified_stable(
+            &mut state, &old, &old_cancel, root.path(), meta.clone(), Some("late".into()),
+        ).is_none());
+        assert_eq!(state.core.snapshot(), ready);
+        assert_eq!(
+            cache::read_release_notes(root.path(), "stable", &meta.target, &meta.release_id).as_deref(),
+            Some("winner"),
+        );
+        let recheck = state.core.begin_check();
+        let restored = restore_verified_stable(
+            &mut state, &recheck, &cancel, root.path(), meta, None,
+        ).unwrap();
+        assert_eq!(restored.notes, ready.notes);
     }
 
     #[tokio::test]
