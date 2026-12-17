@@ -1250,3 +1250,47 @@ it('coalesces same-tick checks and downloads and releases the lock after failure
   await coordinator.downloadAvailable();
   expect(downloadAvailable).toHaveBeenCalledTimes(2);
 });
+
+it('legacy Ready query never starts a second transfer, even when the obsolete downloader would return false', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'check_available_update_version') return '0.8.20';
+    if (command === 'check_and_download_update') return false;
+    return null;
+  });
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    await act(async () => {
+      expect(await result.current.checkForUpdate()).toBe('ready');
+      expect(await result.current.checkForUpdate()).toBe('ready');
+    });
+    expect(result.current.updateReady).toBe(true);
+    expect(result.current.updateDownloading).toBe(false);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('releases legacy progress after failure and ignores late progress after ready', async () => {
+  mocks.platform = 'darwin-aarch64';
+  const listeners = captureListeners();
+  mocks.invoke.mockResolvedValue(null);
+  const { result, unmount } = renderHook(() => useUpdater());
+  const emit = (name: string, payload: unknown = { version: '0.8.20' }) =>
+    act(() => { listeners.get('updater:' + name)?.({ payload }); });
+  try {
+    await flush();
+    emit('download-started');
+    emit('download-progress', 18);
+    await act(async () => { expect(await result.current.checkForUpdate()).toBe('downloading'); });
+    emit('download-failed');
+    await act(async () => { expect(await result.current.checkForUpdate()).toBe('up-to-date'); });
+    emit('download-started');
+    emit('ready-to-restart');
+    emit('download-progress', 1);
+    expect(result.current.updateReady).toBe(true);
+    expect(result.current.updateProgress).toBeNull();
+    await act(async () => { expect(await result.current.checkForUpdate()).toBe('ready'); });
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
