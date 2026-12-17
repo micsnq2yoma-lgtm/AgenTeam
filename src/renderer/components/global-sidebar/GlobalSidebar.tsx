@@ -165,6 +165,7 @@ import {
   type GlobalSidebarPreferenceV1,
   type SidebarWorkspaceMode,
 } from '@/utils/globalSidebarPreference';
+import { isGroupPeer } from '../../../shared/imGroupPeer';
 import { collectArchivedEmployeeSessionIds, isSessionVisible } from '@/utils/sessionVisibility';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { openSessionPopoutWindow } from '@/utils/popoutWindow';
@@ -2470,6 +2471,8 @@ function WorkspaceTree({
     const visibilityPolicy = { showAutomationSessions, archivedEmployeeSessionIds };
     for (const session of ownedSessions) {
       if (!isSessionVisible(session, visibilityPolicy)) continue;
+      const owner = employeesByActiveSessionId.get(session.id);
+      if (isGroupPeer(session) && !owner) continue;
       if (sessionView === 'favorites' && !session.favorite) continue;
       const key = normalizeWorkspacePathIdentity(session.agentDir);
       const list = map.get(key) ?? [];
@@ -2480,7 +2483,7 @@ function WorkspaceTree({
       map.set(key, sortWorkspaceSessions(list));
     }
     return map;
-  }, [archivedEmployeeSessionIds, ownedSessions, sessionView, showAutomationSessions]);
+  }, [employeesByActiveSessionId, archivedEmployeeSessionIds, ownedSessions, sessionView, showAutomationSessions]);
 
   const activityByWorkspace = useMemo(() => {
     const workspaceBySession = new Map<string, string>();

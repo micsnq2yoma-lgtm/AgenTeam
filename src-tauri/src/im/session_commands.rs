@@ -520,6 +520,7 @@ pub(super) async fn rebind_live_peer_session_locked<R: Runtime>(
             &client,
             manager,
             &workspace.to_string_lossy(),
+            session_key,
         )
         .await?
     };

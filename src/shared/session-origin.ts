@@ -38,6 +38,7 @@ export type RegisteredAgentSessionOrigin = {
 };
 
 export type SessionOrigin = RegisteredAgentSessionOrigin | {
+  imGroup?: boolean;
   kind: Exclude<OriginKind, 'registered-agent'>;
   surface: Exclude<OriginSurface, 'space_issue_delivery'>;
 };
@@ -104,7 +105,7 @@ export function isOriginSurface(value: unknown): value is OriginSurface {
 
 export function normalizeSessionOrigin(value: unknown): SessionOrigin | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  const candidate = value as { kind?: unknown; surface?: unknown; context?: unknown };
+  const candidate = value as { kind?: unknown; surface?: unknown; context?: unknown; imGroup?: unknown };
   if (!isOriginKind(candidate.kind) || !isOriginSurface(candidate.surface)) {
     return undefined;
   }
@@ -138,6 +139,9 @@ export function normalizeSessionOrigin(value: unknown): SessionOrigin | undefine
     };
   }
   return {
+    ...(candidate.kind === 'agent-channel' && candidate.surface === 'channel_message'
+      && typeof candidate.imGroup === 'boolean'
+      ? { imGroup: candidate.imGroup } : {}),
     kind: candidate.kind as Exclude<OriginKind, 'registered-agent'>,
     surface: candidate.surface as Exclude<OriginSurface, 'space_issue_delivery'>,
   };

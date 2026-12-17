@@ -126,6 +126,7 @@ use types::{
 /// Consume Sidecar SSE stream, managing draft message lifecycle for any IM platform.
 /// Group context passed to `stream_to_im` for group chat sessions (v0.1.28).
 pub(crate) struct GroupStreamContext {
+    pub(crate) employee_label: Option<String>,
     pub(crate) group_name: String,
     pub(crate) platform: ImPlatform,
     pub(crate) activation: GroupActivation,

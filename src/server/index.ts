@@ -10497,6 +10497,7 @@ async function main() {
             const imTurnOrigin: SessionOrigin = {
               kind: 'agent-channel',
               surface: 'channel_message',
+              imGroup: imSourceType === 'group',
             };
 
             // Source facts are stored per request; execution/mode is added by

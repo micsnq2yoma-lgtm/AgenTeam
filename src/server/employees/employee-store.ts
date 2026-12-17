@@ -1,3 +1,4 @@
+import { isGroupPeer } from '../../shared/imGroupPeer';
 import { normalizeCoordinatorGuardrails, type CoordinatorGuardrails } from '../../shared/types/employee';
 import { workspacePathsEqual } from '../../shared/workspacePath';
 import { randomUUID } from 'node:crypto';
@@ -548,11 +549,48 @@ export function tombstoneDeletedSession(
   return { removedEmployee };
 }
 
+// Keep the write model intact. A roster projection must never feed a store rewrite.
+function groupRosterExclusions(all: EmployeeRecord[], homeDir?: string): Set<string> {
+  const root = resolveAgenTeamHomeDir(homeDir);
+  const load = (path: string) => {
+    try { return JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')); }
+    catch { return undefined; }
+  };
+  const candidates = new Set(all.filter(e => e.id === e.activeSessionId && !e.archivedSessionIds.length
+    && !e.roleTitle && !e.defaultTarget && !e.permissionMode && !e.workdirId && !e.coordinatorGuardrails).map(e => e.id));
+  if (!candidates.size) return new Set();
+  const sessions = load(join(root, 'sessions.json'));
+  if (!Array.isArray(sessions)) return new Set();
+  const peers = new Set<string>();
+  const agents = load(join(root, 'config.json'))?.agents;
+  for (const agent of Array.isArray(agents) ? agents : []) {
+    if (!Array.isArray(agent?.channels) || !isSafeEmployeeIdentifier(agent.id)) continue;
+    for (const channel of agent.channels) {
+      if (!isSafeEmployeeIdentifier(channel?.id)) continue;
+      candidates.delete(channel.boundEmployeeId);
+      candidates.delete(channel.defaultSessionId);
+      const state = load(join(root, 'agents', agent.id, 'channels', channel.id, 'state.json'));
+      for (const rows of [state?.activeSessions, state?.peerSessionHistory]) {
+        if (!Array.isArray(rows)) continue;
+        for (const row of rows) {
+          if (row?.sourceType !== 'group') continue;
+          if (row.sessionId) peers.add(row.sessionId);
+          if (Array.isArray(row.sessionIds)) for (const id of row.sessionIds) peers.add(id);
+        }
+      }
+    }
+  }
+  return new Set(sessions.filter(row => candidates.has(row?.id)
+    && isGroupPeer(row, peers.has(row.id))).map(row => row.id));
+}
+
 export function listEmployees(
   filter?: { teamAgentId?: string },
   options?: EmployeeStoreOptions,
 ): EmployeeRecord[] {
-  const all = readEmployees({ ...options, readOnly: options?.readOnly ?? true });
+  const records = readEmployees({ ...options, readOnly: options?.readOnly ?? true });
+  const excluded = groupRosterExclusions(records, options?.homeDir);
+  const all = records.filter(e => !excluded.has(e.id));
   const teamAgentId = filter?.teamAgentId?.trim();
   if (!teamAgentId) return all;
   return all.filter((employee) => employee.teamAgentId === teamAgentId);
