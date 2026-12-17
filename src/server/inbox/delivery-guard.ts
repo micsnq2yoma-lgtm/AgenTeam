@@ -47,6 +47,7 @@ let registrationAfterLockAcquiredTestHook: ((messageId: string) => void) | null 
 let initialRecordPublishTestHook:
   | ((info: { messageId: string; filePath: string; tmpPath: string }) => void)
   | null = null;
+let initialRecordExclusiveWriteTestHook: ((filePath: string, data: string) => void) | null = null;
 
 /** Deterministic test-only pause seam after a registration read found no record. */
 export function __setInboxRegistrationReadMissingHookForTest(
@@ -78,7 +79,7 @@ export function __setInboxRegistrationAfterLockAcquiredHookForTest(
   registrationAfterLockAcquiredTestHook = hook;
 }
 
-/** Deterministic test-only fault seam after temp write and before exclusive publication. */
+/** Deterministic test-only fault seam after temp write and before link publication. */
 export function __setInboxInitialRecordPublishHookForTest(
   hook: ((info: { messageId: string; filePath: string; tmpPath: string }) => void) | null,
 ): void {
@@ -86,6 +87,16 @@ export function __setInboxInitialRecordPublishHookForTest(
     throw new Error('__setInboxInitialRecordPublishHookForTest is only available in tests');
   }
   initialRecordPublishTestHook = hook;
+}
+
+/** Deterministic test-only fault seam for the exclusive-write fallback path. */
+export function __setInboxInitialRecordExclusiveWriteHookForTest(
+  hook: ((filePath: string, data: string) => void) | null,
+): void {
+  if (!process.env.VITEST) {
+    throw new Error('__setInboxInitialRecordExclusiveWriteHookForTest is only available in tests');
+  }
+  initialRecordExclusiveWriteTestHook = hook;
 }
 
 export interface PendingInboxRequest {
@@ -739,6 +750,10 @@ function writeInitialRecord(root: string, record: InboxRequestRecord): boolean {
       return true;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      if (initialRecordExclusiveWriteTestHook) {
+        initialRecordExclusiveWriteTestHook(filePath, data);
+        return true;
+      }
       try {
         writeFileSync(filePath, data, { flag: 'wx' });
         return true;
