@@ -127,6 +127,7 @@ describe('delivery guard authorization and ownership', () => {
       caller: { kind: 'internal-session', sessionId: 'sC' },
     }, { homeDir: dir });
     expect(denied).toMatchObject({ ok: false, code: 'TARGET_PERMISSION_DENIED' });
+    expect(readInboxRequestRecord('m-dual-denied', { homeDir: dir })).toBeNull();
 
     // Same-team caller has explicit permission.
     const sameTeam = registerInboxRequest({
@@ -142,7 +143,8 @@ describe('delivery guard authorization and ownership', () => {
       expect(sameTeam.record.targetOwner).toMatchObject({ employeeId: 'emp-b', teamAgentId: 'team-b' });
     }
 
-    // Explicit employee send target binding authorizes cross-team delivery.
+    // Explicit employee send target binding is validation only: an internal
+    // cross-team caller cannot self-report it to expand authority.
     const explicit = registerInboxRequest({
       messageId: 'm-dual-explicit',
       fromSessionId: 'sC',
@@ -151,7 +153,8 @@ describe('delivery guard authorization and ownership', () => {
       replyBack: true,
       caller: { kind: 'internal-session', sessionId: 'sC', expectedOwnerEmployeeId: 'emp-b' },
     }, { homeDir: dir });
-    expect(explicit).toMatchObject({ ok: true });
+    expect(explicit).toMatchObject({ ok: false, code: 'TARGET_PERMISSION_DENIED' });
+    expect(readInboxRequestRecord('m-dual-explicit', { homeDir: dir })).toBeNull();
 
     // External CLI is user-level authority; a matching expected target owner
     // still validates and legitimate cross-team delivery stays allowed.
@@ -175,6 +178,7 @@ describe('delivery guard authorization and ownership', () => {
       caller: { kind: 'internal-session', sessionId: 'sC' },
     }, { homeDir: dir });
     expect(crossTeam).toMatchObject({ ok: false, code: 'TARGET_PERMISSION_DENIED' });
+    expect(readInboxRequestRecord('m-cross-team', { homeDir: dir })).toBeNull();
   });
 
   it('rejects ambiguous duplicate active owners instead of picking one', () => {

@@ -48,10 +48,12 @@ const CHILD_PROCESS_ALLOWLIST = new Set([
   // OpenClaw fixture and a loopback-only fake Rust ingress. It uses no secrets
   // and cannot reach an external service.
   'src/server/plugin-bridge/reply-transport.integration.test.ts',
-  // Verifies the cross-process inbox reset lease with real Node children
-  // because the lock/heartbeat durability boundary is the OS filesystem. The
-  // child script and all data live only in a fresh mkdtemp directory under the
-  // OS temp root, with AgenTeam env vars removed and no network input.
+  // Verifies the cross-process inbox reset lease and cold admin-handler replay
+  // with real Node children because the lock/heartbeat and durable-registry
+  // boundaries are the OS filesystem. The child script and all data live only
+  // in a fresh mkdtemp directory under the OS temp root; inherited AgenTeam env
+  // vars are stripped and only the synthetic temp data dir plus a loopback-only
+  // management port are injected, with no external network input.
   'src/server/inbox/iss027-03-cross-process.integration.test.ts',
 ]);
 const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g');

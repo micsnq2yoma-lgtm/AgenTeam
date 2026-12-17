@@ -20,6 +20,7 @@ import {
   markInboxRequestSettled,
   registerInboxRequest,
 } from './delivery-guard';
+import type { InboxRequestRecord } from './delivery-guard';
 import { getSessionMetadata, getSessionData } from '../SessionStore';
 import type {
   PendingInboxMessage,
@@ -144,6 +145,82 @@ async function buildRequestMessage(
       payload: prompt,
     },
   };
+}
+
+// Identical request replay must not build an envelope, wake the target, write
+// the registry or record a duplicate settlement. Report the durable outcome of
+// the original admission; an in-flight duplicate stays explicitly unconfirmed.
+function replayInboxResponse(
+  record: InboxRequestRecord,
+  sourceKind: InboxSourceKind,
+): { status: number; response: AdminInboxResponse } {
+  const base = {
+    messageId: record.messageId,
+    ...(sourceKind === 'external-cli' ? { fromLabel: 'External CLI' } : {}),
+  };
+  switch (record.state) {
+    case 'awaiting_reply':
+    case 'replied':
+    case 'accepted_no_reply':
+    case 'late_dropped':
+      return {
+        status: 200,
+        response: { delivered: true, ...base, replyBack: record.replyBack },
+      };
+    case 'rejected':
+      return {
+        status: 409,
+        response: {
+          delivered: false,
+          ...base,
+          error: { code: 'rejected', message: record.reason ?? 'rejected' },
+        },
+      };
+    case 'session_gone':
+      return {
+        status: 404,
+        response: {
+          delivered: false,
+          ...base,
+          error: {
+            code: 'session_not_found',
+            message: `target session ${record.toSessionId} not found or not deliverable`,
+          },
+        },
+      };
+    case 'failed':
+      return {
+        status: 502,
+        response: {
+          delivered: false,
+          ...base,
+          error: { code: 'delivery_failed', message: record.reason ?? 'delivery_failed' },
+        },
+      };
+    case 'expired':
+      return {
+        status: 409,
+        response: {
+          delivered: false,
+          ...base,
+          error: { code: 'REQUEST_EXPIRED', message: record.reason ?? 'request expired' },
+        },
+      };
+    case 'pending_dispatch':
+    default:
+      return {
+        status: 502,
+        response: {
+          delivered: false,
+          unconfirmed: true,
+          ...base,
+          error: {
+            code: 'admission_unconfirmed',
+            message: 'identical request is already in flight; delivery remains unconfirmed',
+          },
+        },
+      };
+  }
 }
 
 /// Resolve target session workspace path for dead-session resume.
@@ -275,6 +352,9 @@ export async function handleAdminInbox(
           : {}),
       },
     };
+  }
+  if (registered.duplicate) {
+    return replayInboxResponse(registered.record, sourceKind);
   }
 
   // Build envelope

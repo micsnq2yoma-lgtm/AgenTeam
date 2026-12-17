@@ -283,10 +283,12 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     const employeesBefore = seedEmployees(dir, [
       { id: 'emp-a', teamAgentId: 'team-a', activeSessionId: 'sA' },
       { id: 'emp-b', teamAgentId: 'team-b', activeSessionId: 'sB' },
+      { id: 'emp-c', teamAgentId: 'team-b', activeSessionId: 'sC' },
     ]);
     const sessionsBefore = seedSessions(dir, [
       sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
       sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+      sessionRow('sC', '/workspace/c', { employeeId: 'emp-c' }),
     ]);
 
     // send -> B from A's team: denied by target permission.
@@ -312,6 +314,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(result.status).toBe(409);
     expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
     expect(server.requests).toHaveLength(0);
+    expect(readInboxRequestRecord('expected-mismatch', { homeDir: dir })).toBeNull();
 
     // Explicit expected owner matching the unique active owner is authorized.
     result = await handleAdminInbox('', {
@@ -365,6 +368,36 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
       targetOwner: { employeeId: 'emp-b', activeSessionId: 'sB' },
       callerOwner: null,
     });
+
+    // Same-team internal caller remains authorized (with or without a
+    // matching expectedOwner), while a wrong expected target is denied without
+    // registering or dispatching anything.
+    result = await handleAdminInbox('sC', {
+      toSessionId: 'sB',
+      prompt: 'work',
+      replyBack: true,
+      messageId: 'same-team-allowed',
+      expectedOwnerEmployeeId: 'emp-b',
+    }, 'internal-session');
+    expect(result.status).toBe(200);
+    expect(server.requests).toHaveLength(4);
+    expect(readInboxRequestRecord('same-team-allowed', { homeDir: dir })).toMatchObject({
+      state: 'awaiting_reply',
+      targetOwner: { employeeId: 'emp-b', activeSessionId: 'sB' },
+      callerOwner: { employeeId: 'emp-c', activeSessionId: 'sC' },
+    });
+
+    result = await handleAdminInbox('sC', {
+      toSessionId: 'sB',
+      prompt: 'work',
+      replyBack: true,
+      messageId: 'same-team-wrong-target',
+      expectedOwnerEmployeeId: 'emp-a',
+    }, 'internal-session');
+    expect(result.status).toBe(409);
+    expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
+    expect(server.requests).toHaveLength(4);
+    expect(readInboxRequestRecord('same-team-wrong-target', { homeDir: dir })).toBeNull();
   });
 
   it('rejects same messageId source, target, reply option and seat changes with 409 before dispatch', async () => {
@@ -444,8 +477,8 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
       toSessionId: 'sB', prompt: 'work', replyBack: true, messageId,
     }, 'internal-session');
 
-    // Restore owner and confirm conflict detection applies even after terminal
-    // settlement (here rejected) and still never overwrites the record.
+    // Restore owner and confirm the record was never overwritten by any of the
+    // rejected conflict attempts.
     seedEmployees(dir, [
       { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
       { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
@@ -521,6 +554,16 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
       (event) => event.state.startsWith('duplicate_settlement'),
     )).toBe(false);
 
+    // Same ID with changed fields after terminal settlement is still a 409
+    // conflict: no overwrite, no new dispatch and no settlement mutation.
+    const terminalConflict = await handleAdminInbox('sA', {
+      ...payload, replyBack: false,
+    }, 'internal-session');
+    expect(terminalConflict.status).toBe(409);
+    expect(terminalConflict.response.error?.code).toBe('MESSAGE_ID_CONFLICT');
+    expect(server.requests).toHaveLength(2);
+    expect(readFileSync(recordFile, 'utf8')).toBe(afterReply);
+
     // Identical replay of a terminal rejection preserves the original outcome
     // and performs no second dispatch or writes.
     const rejectPayload = {
@@ -556,6 +599,50 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
       messageId: 'replay-concurrent',
     });
     expect(readInboxRequestRecord('replay-concurrent', { homeDir: dir })).toMatchObject({
+      state: 'awaiting_reply',
+    });
+  });
+
+  it('returns reset-lease busy as explicit retryable without auto-retry or dispatch', async () => {
+    const dir = useIsolatedDataDir();
+    const server = await startLoopback((body, res) => {
+      const message = body.message as { messageId?: string } | undefined;
+      replyAck(res, message?.messageId ?? 'request');
+    });
+    process.env.AGENTEAM_MANAGEMENT_PORT = String(server.port);
+    seedEmployees(dir, [
+      { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+    ]);
+    seedSessions(dir, [
+      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
+      sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+    ]);
+    const gate = await acquireEmployeeResetLease('emp-b', {
+      homeDir: dir,
+      leaseMs: 5000,
+      heartbeatMs: 1000,
+      lockTimeoutMs: 800,
+    });
+    expect(gate).toMatchObject({ ok: true, previousSessionId: 'sB' });
+    if (!gate.ok) return;
+    const payload = {
+      toSessionId: 'sB', prompt: 'while resetting', replyBack: true, messageId: 'm-lock-busy',
+    };
+    try {
+      const busy = await handleAdminInbox('sA', payload, 'internal-session');
+      expect(busy.status).toBe(409);
+      expect(busy.response.error?.code).toBe('EMPLOYEE_RESET_IN_PROGRESS');
+      expect(server.requests).toHaveLength(0);
+      expect(readInboxRequestRecord('m-lock-busy', { homeDir: dir })).toBeNull();
+    } finally {
+      await gate.lease.release();
+    }
+    // Caller retries explicitly after release; the handler itself never retries.
+    const retried = await handleAdminInbox('sA', payload, 'internal-session');
+    expect(retried.status).toBe(200);
+    expect(server.requests).toHaveLength(1);
+    expect(readInboxRequestRecord('m-lock-busy', { homeDir: dir })).toMatchObject({
       state: 'awaiting_reply',
     });
   });

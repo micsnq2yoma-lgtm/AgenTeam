@@ -7,8 +7,10 @@
 // - Never read the real ~/.agenteam directory from unit tests unless an
 //   explicit data-root env var or options.homeDir is provided.
 // - Visibility in the roster/sidebar is never authorization. Authorization is
-//   derived from explicit caller/target ownership, team membership or the
-//   explicit expectedOwnerEmployeeId passed by employee send.
+//   derived from the caller's own authority (external user-level, same
+//   employee/team internal session, or non-employee desktop session).
+//   expectedOwnerEmployeeId is a validation-only constraint and can never
+//   authorize an internal cross-team caller by self-report.
 // - A tombstoned session stays rejected (SESSION_DELETED) even when a roster
 //   rescue keeps it visible; this module never clears tombstones or history.
 
@@ -129,7 +131,7 @@ export type EmployeeResetGateResult =
     };
 
 export type RegisterInboxResult =
-  | { ok: true; record: InboxRequestRecord }
+  | { ok: true; record: InboxRequestRecord; duplicate?: boolean }
   | {
       ok: false;
       code:
@@ -140,7 +142,8 @@ export type RegisterInboxResult =
         | 'SOURCE_SESSION_ARCHIVED'
         | 'SOURCE_SESSION_DELETED'
         | 'EMPLOYEE_RESET_IN_PROGRESS'
-        | 'RESET_LOCK_TIMEOUT';
+        | 'RESET_LOCK_TIMEOUT'
+        | 'MESSAGE_ID_CONFLICT';
       error: string;
       ownership?: SessionOwnership;
       suggestedCommand?: string;
@@ -274,6 +277,65 @@ function ownerSnapshot(owner: SessionArchivedOwner | undefined) {
   };
 }
 
+function sameOwnerSnapshot(
+  a: InboxRequestRecord['targetOwner'],
+  b: InboxRequestRecord['targetOwner'],
+): boolean {
+  if (!a || !b) return a === b;
+  return a.employeeId === b.employeeId
+    && a.teamAgentId === b.teamAgentId
+    && a.activeSessionId === b.activeSessionId;
+}
+
+function currentSeatSnapshot(
+  store: RawStore,
+  sessionId: string,
+): { ambiguous: boolean; owner: InboxRequestRecord['targetOwner'] } {
+  const live = store.employees.filter((emp) => !store.deletedEmployeeIds.includes(emp.id));
+  const active = live.filter((emp) => emp.activeSessionId === sessionId);
+  if (active.length > 1) return { ambiguous: true, owner: null };
+  return { ambiguous: false, owner: active[0] ? ownerSnapshot(toOwner(active[0])) : null };
+}
+
+// Same messageId is only a replay when the request identity and the seats it
+// was admitted for are unchanged. Seat changes are checked before any reset/
+// archive/permission precheck so a rotated or archived seat cannot hide behind
+// a fresh admission failure or fall through to a second dispatch.
+function evaluateExistingInboxRequest(
+  root: string,
+  existing: InboxRequestRecord,
+  input: {
+    fromSessionId: string | null;
+    toSessionId: string;
+    sourceKind: 'internal-session' | 'external-cli';
+    replyBack: boolean;
+  },
+): RegisterInboxResult {
+  const conflict = (detail: string): RegisterInboxResult => ({
+    ok: false,
+    code: 'MESSAGE_ID_CONFLICT',
+    error: `messageId '${existing.messageId}' was already used by a different request (${detail}).`,
+  });
+  if (existing.fromSessionId !== input.fromSessionId
+    || existing.toSessionId !== input.toSessionId
+    || existing.sourceKind !== input.sourceKind
+    || existing.replyBack !== input.replyBack) {
+    return conflict('source, target or reply option changed');
+  }
+  const store = readRawStore(root);
+  const target = currentSeatSnapshot(store, input.toSessionId);
+  if (target.ambiguous || !sameOwnerSnapshot(existing.targetOwner, target.owner)) {
+    return conflict('target seat owner changed');
+  }
+  const caller = input.fromSessionId
+    ? currentSeatSnapshot(store, input.fromSessionId)
+    : { ambiguous: false, owner: null };
+  if (caller.ambiguous || !sameOwnerSnapshot(existing.callerOwner, caller.owner)) {
+    return conflict('caller seat owner changed');
+  }
+  return { ok: true, record: existing, duplicate: true };
+}
+
 function findEmployeeForSession(store: RawStore, sessionId: string): RawEmployee | undefined {
   return store.employees.find((emp) => emp.activeSessionId === sessionId)
     ?? store.employees.find((emp) => emp.archivedSessionIds.includes(sessionId));
@@ -367,8 +429,13 @@ function hasTargetPermission(
   caller: InboxCallerIdentity | undefined,
 ): boolean {
   if (!caller) return true;
-  if (caller.expectedOwnerEmployeeId?.trim()) {
-    return caller.expectedOwnerEmployeeId.trim() === activeOwner.employeeId;
+  // expectedOwnerEmployeeId is validation only: a mismatch denies, and a match
+  // never substitutes for the caller's own authority below.
+  if (caller.expectedOwnerEmployeeId !== undefined) {
+    const expected = typeof caller.expectedOwnerEmployeeId === 'string'
+      ? caller.expectedOwnerEmployeeId.trim()
+      : '';
+    if (!expected || expected !== activeOwner.employeeId) return false;
   }
   if (caller.kind === 'external-cli') return true;
   if (caller.kind !== 'internal-session') return false;
@@ -861,6 +928,15 @@ export function registerInboxRequest(input: {
     kind: input.sourceKind,
     ...(input.sourceKind === 'internal-session' && fromSessionId ? { sessionId: fromSessionId } : {}),
   };
+  const earlyExisting = readInboxRequestRecord(messageId, options);
+  if (earlyExisting) {
+    return evaluateExistingInboxRequest(root, earlyExisting, {
+      fromSessionId,
+      toSessionId,
+      sourceKind: input.sourceKind,
+      replyBack: input.replyBack,
+    });
+  }
   const before = resolveSessionOwnership(toSessionId, { ...options, caller });
   if (before.deleted) {
     return { ok: false, code: 'SESSION_DELETED', error: `Target session '${toSessionId}' has been deleted and cannot receive messages.`, ownership: before };
@@ -904,6 +980,15 @@ export function registerInboxRequest(input: {
   try {
     // Re-read ownership and registry under the cross-process lock. A reset that
     // completed while we waited must not let this request merge into a new round.
+    const existing = readInboxRequestRecord(messageId, options);
+    if (existing) {
+      return evaluateExistingInboxRequest(root, existing, {
+        fromSessionId,
+        toSessionId,
+        sourceKind: input.sourceKind,
+        replyBack: input.replyBack,
+      });
+    }
     if (input.sourceKind === 'internal-session' && fromSessionId) {
       const sourceFailure = checkSourceSessionForRequest(root, fromSessionId);
       if (sourceFailure) return { ok: false, ...sourceFailure };
@@ -940,9 +1025,6 @@ export function registerInboxRequest(input: {
     if (before.activeOwner && after.activeOwner && before.activeOwner.employeeId !== after.activeOwner.employeeId) {
       return { ok: false, code: 'TARGET_PERMISSION_DENIED', error: `Target session '${toSessionId}' changed owner during registration.`, ownership: after };
     }
-    const existing = readInboxRequestRecord(messageId, options);
-    if (existing) return { ok: true, record: existing };
-
     const store = readRawStore(root);
     const targetOwner = ownerSnapshot(after.activeOwner);
     const callerEmp = fromSessionId ? findEmployeeForSession(store, fromSessionId) : undefined;
