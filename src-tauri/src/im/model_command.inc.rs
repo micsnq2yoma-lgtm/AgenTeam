@@ -71,7 +71,17 @@ if command == Some("/model") {
                 let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
                 continue;
             }
-            menus.model_menus.get(&session_key).cloned()
+            let menu = menus.model_menus.get(&session_key);
+            // A stale menu can point to a different session. Check it before copying any options.
+            let cached_id = menu.and_then(|menu| menu.session_id.as_deref());
+            if let Some(id) = cached_id.filter(|id| Some(*id) != session_id.as_deref()) {
+                if let Err(error) = check(Some(id)) {
+                    drop(menus);
+                    let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
+                    continue;
+                }
+            }
+            menu.cloned()
         };
         let result = match existing_model_menu {
             Some(menu) => match model_commands::resolve_menu_option(&menu, arg) {
