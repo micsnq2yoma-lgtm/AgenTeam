@@ -252,11 +252,15 @@ describe('Goal orchestrator', () => {
     expect(client.mock.calls.some(([path]) => path === '/api/goal/turn/claim')).toBe(false);
   });
 
-  it('uses the Rust-provided queue id for an automatic continuation', async () => {
+  it.each([
+    { source: 'telegram_group', imGroup: undefined, sourceType: 'group' },
+    { source: undefined, imGroup: true, sourceType: 'group' },
+    { source: undefined, imGroup: false, sourceType: 'private' },
+  ])('uses the Rust-provided queue id and peer kind for an automatic continuation ($source, $imGroup)', async ({ source, imGroup, sourceType }) => {
     const client = clientWithGoal();
     scheduledMocks.metadata = {
-      origin: { kind: 'agent-channel', surface: 'channel_message' },
-      source: 'telegram_group',
+      origin: { kind: 'agent-channel', surface: 'channel_message', imGroup },
+      source,
     };
     const prepareScheduledTurn = vi.fn(async () => ({
       success: true,
@@ -291,6 +295,9 @@ describe('Goal orchestrator', () => {
     );
 
     expect(result.success).toBe(true);
+    expect(prepareScheduledTurn).toHaveBeenCalledWith(expect.objectContaining({
+      scenario: expect.objectContaining({ type: 'agent-channel', sourceType }),
+    }));
     expect(runInjectedTurn.mock.calls[0][0]).toMatchObject({
       queueId: 'goal-queue-3',
       turnOwner: { kind: 'goal', id: 'goal-1' },
