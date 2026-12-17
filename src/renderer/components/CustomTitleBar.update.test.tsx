@@ -14,6 +14,12 @@ describe('CustomTitleBar update pill and popover', () => {
     await i18n.changeLanguage('zh-CN');
   });
 
+  it('never offers a stale beta package for restart', () => {
+    render(<CustomTitleBar updateReady updatePhase="ready" updateVersion="0.8.22"
+      updateChannel="beta" onRestartAndUpdate={vi.fn()} />);
+    expect(screen.queryByText(/0[.]8[.]22/)).toBeNull();
+  });
+
   it('shows beta pill and opens popover instead of restarting directly on click', () => {
     const onRestartAndUpdate = vi.fn();
     render(

@@ -159,6 +159,29 @@ describe('SettingsPage About beta channel controls', () => {
     expect(container.querySelector('[data-update-channel-control]')).toBeNull();
   });
 
+  it('keeps signed-in checks independent of obsolete eligibility and control props', async () => {
+    const onCheckUpdaterEligibility = vi.fn();
+    const onCheckForUpdate = vi.fn(async () => 'up-to-date' as const);
+    renderSettings({ updateBetaAllowed: true, onCheckUpdaterEligibility, onCheckForUpdate });
+    signIn();
+    fireEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+    await waitFor(() => expect(onCheckForUpdate).toHaveBeenCalledTimes(1));
+    expect(onCheckUpdaterEligibility).not.toHaveBeenCalled();
+    expect(screen.queryByRole('radiogroup', { name: '更新通道' })).toBeNull();
+  });
+
+  it('only offers installation for a restored ready package and retains its notes', async () => {
+    const onRestartAndUpdate = vi.fn();
+    const onDownloadAvailable = vi.fn();
+    renderSettings({ updateReady: true, updateVersion: '0.8.20', updateNotes: 'Ready notes',
+      onRestartAndUpdate, onDownloadAvailable });
+    fireEvent.click(await screen.findByRole('button', { name: '重启安装' }));
+    expect(screen.getByText('Ready notes')).toBeInTheDocument();
+    expect(onRestartAndUpdate).toHaveBeenCalledTimes(1);
+    expect(onDownloadAvailable).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
+  });
+
   it('queries eligibility on demand when a signed-in user opens About and renders capsule only after eligible', async () => {
     const onCheckUpdaterEligibility = vi.fn(async () => ({
       eligible: true,
