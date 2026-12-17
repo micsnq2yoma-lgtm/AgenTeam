@@ -945,10 +945,8 @@ impl CoordinatorCore {
         self.touch();
     }
 
-    /// Startup restore of a persisted beta preference that still matches the
-    /// signed-in official Hub identity. Keeps the local subscription active
-    /// without auto-triggering a beta check; install still requires live
-    /// `authorize-install` revalidation.
+    /// Construct a legacy subscription solely for compatibility regression tests.
+    #[cfg(test)]
     pub fn restore_beta_preference(&mut self, org_slug: String) {
         self.selected_channel = UpdaterChannel::Beta;
         self.channel = UpdaterChannel::Beta;
