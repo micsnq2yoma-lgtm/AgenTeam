@@ -67,19 +67,137 @@ function seedEmployee(dir: string, employeeId: string, sessionId: string): void 
 }
 
 const CHILD_SCRIPT = `
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const guard = await import(pathToFileURL(process.env.D4_GUARD_PATH).href);
 const dataDir = process.env.D4_DATA_DIR;
 const signal = process.env.D4_CHILD_SIGNAL;
 const mode = process.env.D4_CHILD_MODE;
 const childTag = process.env.D4_CHILD_TAG || null;
 let publishHookInvocations = 0;
 let exclusiveWriteInvocations = 0;
+let linkFaultInvocations = 0;
+let settlementRenameFaults = 0;
+let settlementWriteFaults = 0;
+let linkAfterCommitObservation = null;
+let syntheticRoot = null;
+
+function childInside(parent, child) {
+  const rel = relative(resolve(parent), resolve(child));
+  return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+function assertExplicitSyntheticRoot() {
+  const root = resolve(dataDir || '');
+  const tmpRoot = resolve(tmpdir());
+  if (!childInside(tmpRoot, root)) {
+    throw new Error('child data root is not under the system temp root');
+  }
+  if (!basename(root).startsWith('agenteam-d4-process-')) {
+    throw new Error('child data root lacks the synthetic test prefix');
+  }
+  if (process.env.D4_FS_FAULT) {
+    const target = resolve(process.env.D4_FAULT_TARGET_FILE || '');
+    const inboxDir = resolve(root, 'inbox-requests');
+    if (!childInside(inboxDir, target)) {
+      throw new Error('child fault target is outside the synthetic inbox-requests dir');
+    }
+    const expected = resolve(inboxDir, String(process.env.D4_MESSAGE_ID || '') + '.json');
+    if (target !== expected) {
+      throw new Error('child fault target does not match the explicit message record path');
+    }
+  }
+  return root;
+}
+
+function prepareChildIsolation() {
+  if (process.env.D4_VERIFY_SYNTHETIC_ROOT === '1' || process.env.D4_FS_FAULT) {
+    syntheticRoot = assertExplicitSyntheticRoot();
+  }
+  const faultMode = process.env.D4_FS_FAULT || '';
+  if (!faultMode) return;
+  const target = resolve(process.env.D4_FAULT_TARGET_FILE || '');
+  const require = createRequire(import.meta.url);
+  const fsCjs = require('node:fs');
+  if (faultMode === 'link-after-commit-error') {
+    const realLinkSync = fsCjs.linkSync;
+    fsCjs.linkSync = function (existingPath, newPath) {
+      if (resolve(String(newPath)) !== target) {
+        return realLinkSync.apply(this, arguments);
+      }
+      linkFaultInvocations += 1;
+      const existingResolved = resolve(String(existingPath));
+      const newResolved = resolve(String(newPath));
+      if (
+        dirname(existingResolved) !== dirname(newResolved)
+        || dirname(newResolved) !== resolve(dataDir, 'inbox-requests')
+      ) {
+        throw new Error('refusing injected link fault outside the same synthetic inbox-requests dir');
+      }
+      realLinkSync.apply(this, arguments);
+      const finalBytes = readFileSync(newResolved, 'utf8');
+      const tmpBytes = readFileSync(existingResolved, 'utf8');
+      const parsed = JSON.parse(finalBytes);
+      linkAfterCommitObservation = {
+        linkSucceeded: true,
+        sameDirectory: true,
+        bytesMatchTmp: finalBytes === tmpBytes,
+        finalReadable: true,
+        finalBytesLength: Buffer.byteLength(finalBytes, 'utf8'),
+        finalMessageId: parsed && parsed.messageId,
+        finalState: parsed && parsed.state,
+        finalVersion: parsed && parsed.version,
+        finalTargetOwner: parsed && parsed.targetOwner,
+      };
+      const err = new Error('simulated post-commit link publication error');
+      err.code = 'EIO';
+      throw err;
+    };
+  } else if (faultMode === 'settlement-write-fail') {
+    const realRenameSync = fsCjs.renameSync;
+    const realWriteFileSync = fsCjs.writeFileSync;
+    fsCjs.renameSync = function (oldPath, newPath) {
+      if (resolve(String(newPath)) === target) {
+        settlementRenameFaults += 1;
+        const err = new Error('simulated settlement rename writeback failure');
+        err.code = 'EIO';
+        throw err;
+      }
+      return realRenameSync.apply(this, arguments);
+    };
+    fsCjs.writeFileSync = function (filePath) {
+      if (typeof filePath === 'string' && resolve(filePath) === target) {
+        settlementWriteFaults += 1;
+        const err = new Error('simulated settlement fallback writeback failure');
+        err.code = 'EIO';
+        throw err;
+      }
+      return realWriteFileSync.apply(this, arguments);
+    };
+  } else {
+    throw new Error('invalid D4_FS_FAULT value');
+  }
+  syncBuiltinESMExports();
+}
+
+prepareChildIsolation();
+
+const guard = await import(pathToFileURL(process.env.D4_GUARD_PATH).href);
 
 function writeSignal(value) {
-  writeFileSync(signal, JSON.stringify({ ...value, pid: process.pid, tag: childTag }), 'utf8');
+  writeFileSync(signal, JSON.stringify({
+    ...value,
+    pid: process.pid,
+    tag: childTag,
+    syntheticRoot,
+    linkFaultInvocations,
+    settlementRenameFaults,
+    settlementWriteFaults,
+    linkAfterCommitObservation,
+  }), 'utf8');
 }
 
 const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
@@ -228,6 +346,13 @@ function isInside(parent: string, child: string): boolean {
   return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel);
 }
 
+function assertSyntheticTestDir(dir: string): void {
+  const resolved = resolve(dir);
+  if (!isInside(resolve(tmpdir()), resolved) || !basename(resolved).startsWith('agenteam-d4-process-')) {
+    throw new Error(`refusing test write outside explicit synthetic temp dir: ${resolved}`);
+  }
+}
+
 function assertSyntheticSpawnIsolation(env: Record<string, string>): void {
   const dataDir = resolve(env.D4_DATA_DIR ?? '');
   const tempRoot = resolve(tmpdir());
@@ -269,6 +394,24 @@ function assertSyntheticSpawnIsolation(env: Record<string, string>): void {
   }
   if (env.D4_PUBLISH_FAIL && env.D4_PUBLISH_FAIL !== 'link-unsupported' && env.D4_PUBLISH_FAIL !== 'write-interrupt') {
     throw new Error('invalid D4_PUBLISH_FAIL value');
+  }
+  if (env.D4_VERIFY_SYNTHETIC_ROOT && env.D4_VERIFY_SYNTHETIC_ROOT !== '1') {
+    throw new Error('invalid D4_VERIFY_SYNTHETIC_ROOT flag');
+  }
+  if (env.D4_FS_FAULT && env.D4_FS_FAULT !== 'link-after-commit-error' && env.D4_FS_FAULT !== 'settlement-write-fail') {
+    throw new Error('invalid D4_FS_FAULT value');
+  }
+  if (env.D4_FAULT_TARGET_FILE) {
+    if (!env.D4_FS_FAULT) {
+      throw new Error('D4_FAULT_TARGET_FILE requires D4_FS_FAULT');
+    }
+    const target = resolve(env.D4_FAULT_TARGET_FILE);
+    const inboxDir = join(dataDir, 'inbox-requests');
+    if (!isInside(inboxDir, target) || target !== resolve(inboxDir, `${env.D4_MESSAGE_ID}.json`)) {
+      throw new Error('child fault target must be the explicit synthetic inbox-requests record path');
+    }
+  } else if (env.D4_FS_FAULT) {
+    throw new Error('D4_FS_FAULT requires D4_FAULT_TARGET_FILE');
   }
   const expectedGuard = resolve(process.cwd(), 'src', 'server', 'inbox', 'delivery-guard.ts');
   if (resolve(env.D4_GUARD_PATH ?? '') !== expectedGuard) {
@@ -435,7 +578,9 @@ function expectExternalDelivery(
   });
 }
 
-async function startDeliveryServer(): Promise<{
+async function startDeliveryServer(options?: {
+  beforeAck?: (messageId: string) => void;
+}): Promise<{
   port: number;
   deliveries: DeliveryRecord[];
   close: () => Promise<void>;
@@ -489,6 +634,9 @@ async function startDeliveryServer(): Promise<{
         eventNotification: typeof event.sourceNotification === 'string' ? event.sourceNotification : '',
       });
       res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (options?.beforeAck) {
+        options.beforeAck(typeof message.messageId === 'string' ? message.messageId : '');
+      }
       res.end(JSON.stringify({
         ok: true,
         outcome: {
@@ -520,6 +668,7 @@ function adminSendEnv(
     signalName: string;
     pause?: { signal: string; continueFile: string; point?: 'read-missing' | 'pre-lock' | 'after-lock' };
     publishFail?: 'link-unsupported' | 'write-interrupt';
+    fsFault?: 'link-after-commit-error' | 'settlement-write-fail';
     tag?: string;
   },
 ): Record<string, string> {
@@ -546,6 +695,12 @@ function adminSendEnv(
         }
       : {}),
     ...(options.publishFail ? { D4_PUBLISH_FAIL: options.publishFail } : {}),
+    ...(options.fsFault
+      ? {
+          D4_FS_FAULT: options.fsFault,
+          D4_FAULT_TARGET_FILE: join(dir, 'inbox-requests', `${options.messageId}.json`),
+        }
+      : {}),
   };
 }
 
@@ -1895,4 +2050,315 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       await delivery.close();
     }
   }, 40000);
+
+  it('reports a structured failure only after a real same-directory link committed a readable complete record, then reconciles restarted same-id replay without dispatch or overwrite', async () => {
+    const dir = makeDir();
+    assertSyntheticTestDir(dir);
+    seedEmployee(dir, 'emp-a', 'sA');
+    const delivery = await startDeliveryServer();
+    try {
+      const messageId = 'm-link-after-commit-error';
+      const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
+      const failEnv: Record<string, string> = {
+        ...adminSendEnv(dir, delivery.port, {
+          toSessionId: 'sA',
+          messageId,
+          prompt: 'committed-link-work',
+          signalName: `${messageId}-fail.json`,
+          fsFault: 'link-after-commit-error',
+        }),
+        D4_VERIFY_SYNTHETIC_ROOT: '1',
+      };
+      expect(resolve(failEnv.D4_DATA_DIR ?? '')).toBe(resolve(dir));
+      expect(resolve(failEnv.D4_FAULT_TARGET_FILE ?? '')).toBe(resolve(recordFile));
+      const fail = spawnChild(failEnv);
+      const failSignal = await waitForSignal(failEnv.D4_CHILD_SIGNAL, fail.child, fail.stderr);
+      expect(failSignal.syntheticRoot).toBe(resolve(dir));
+      expect(failSignal).toMatchObject({
+        tag: failEnv.D4_CHILD_TAG,
+        linkFaultInvocations: 1,
+        linkAfterCommitObservation: {
+          linkSucceeded: true,
+          sameDirectory: true,
+          bytesMatchTmp: true,
+          finalReadable: true,
+          finalMessageId: messageId,
+          finalState: 'pending_dispatch',
+          finalVersion: 1,
+          finalTargetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+        },
+        status: 500,
+        response: {
+          delivered: false,
+          messageId,
+          error: { code: 'delivery_failed' },
+        },
+      });
+      expect(failSignal.threw, `admin entry threw instead of returning a response: ${JSON.stringify(failSignal)}`).toBeUndefined();
+      expect(typeof failSignal.pid).toBe('number');
+      expect(await fail.exit).toBe(0);
+
+      expect(existsSync(recordFile)).toBe(true);
+      const committedBytes = readFileSync(recordFile, 'utf8');
+      const committedRecord = JSON.parse(committedBytes) as Record<string, unknown>;
+      expect(committedBytes).not.toContain('committed-link-work');
+      expect(committedRecord).toMatchObject({
+        version: 1,
+        messageId,
+        toSessionId: 'sA',
+        sourceKind: 'external-cli',
+        replyBack: false,
+        state: 'pending_dispatch',
+        targetOwner: { employeeId: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+      });
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        version: 1,
+        messageId,
+        toSessionId: 'sA',
+        state: 'pending_dispatch',
+        targetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+      });
+      expect(readdirSync(join(dir, 'inbox-requests')).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+      expect(delivery.deliveries.filter((item) => item.messageId === messageId)).toHaveLength(0);
+
+      const replayEnv: Record<string, string> = {
+        ...adminReplayEnv(dir, delivery.port, 'sA', messageId, `${messageId}-replay.json`),
+        D4_VERIFY_SYNTHETIC_ROOT: '1',
+      };
+      const replay = spawnChild(replayEnv);
+      const replaySignal = await waitForSignal(replayEnv.D4_CHILD_SIGNAL, replay.child, replay.stderr);
+      expect(replaySignal).toMatchObject({
+        tag: replayEnv.D4_CHILD_TAG,
+        syntheticRoot: resolve(dir),
+        status: 502,
+        response: {
+          delivered: false,
+          unconfirmed: true,
+          messageId,
+          error: { code: 'admission_unconfirmed' },
+        },
+      });
+      expect(await replay.exit).toBe(0);
+      expect(delivery.deliveries.filter((item) => item.messageId === messageId)).toHaveLength(0);
+      expect(readFileSync(recordFile, 'utf8')).toBe(committedBytes);
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'pending_dispatch',
+        targetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+      });
+
+      const controlId = 'm-link-after-commit-control';
+      const controlFile = join(dir, 'inbox-requests', `${controlId}.json`);
+      const controlEnv: Record<string, string> = {
+        ...adminSendEnv(dir, delivery.port, {
+          toSessionId: 'sA',
+          messageId: controlId,
+          prompt: 'control-work',
+          signalName: `${controlId}-send.json`,
+        }),
+        D4_VERIFY_SYNTHETIC_ROOT: '1',
+      };
+      const control = spawnChild(controlEnv);
+      const controlSignal = await waitForSignal(controlEnv.D4_CHILD_SIGNAL, control.child, control.stderr);
+      expect(controlSignal).toMatchObject({
+        tag: controlEnv.D4_CHILD_TAG,
+        syntheticRoot: resolve(dir),
+        linkFaultInvocations: 0,
+        linkAfterCommitObservation: null,
+        status: 200,
+        response: { delivered: true, messageId: controlId, replyBack: false },
+      });
+      expect(controlSignal.threw).toBeUndefined();
+      expect(await control.exit).toBe(0);
+      expect(delivery.deliveries.filter((item) => item.messageId === controlId)).toHaveLength(1);
+      expectExternalDelivery(
+        delivery.deliveries.find((item) => item.messageId === controlId),
+        { messageId: controlId, toSessionId: 'sA', text: 'control-work', replyBack: false },
+      );
+      const controlBytes = readFileSync(controlFile, 'utf8');
+      expect(readInboxRequestRecord(controlId, { homeDir: dir })).toMatchObject({
+        state: 'accepted_no_reply',
+        targetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+      });
+
+      const controlReplayEnv: Record<string, string> = {
+        ...adminReplayEnv(dir, delivery.port, 'sA', controlId, `${controlId}-replay.json`),
+        D4_VERIFY_SYNTHETIC_ROOT: '1',
+      };
+      const controlReplay = spawnChild(controlReplayEnv);
+      const controlReplaySignal = await waitForSignal(
+        controlReplayEnv.D4_CHILD_SIGNAL,
+        controlReplay.child,
+        controlReplay.stderr,
+      );
+      expect(controlReplaySignal).toMatchObject({
+        syntheticRoot: resolve(dir),
+        status: 200,
+        response: { delivered: true, messageId: controlId, replyBack: false },
+      });
+      expect(await controlReplay.exit).toBe(0);
+      expect(delivery.deliveries.filter((item) => item.messageId === controlId)).toHaveLength(1);
+      expect(delivery.deliveries.filter((item) => item.messageId === messageId)).toHaveLength(0);
+      expect(readFileSync(controlFile, 'utf8')).toBe(controlBytes);
+      expect(readFileSync(recordFile, 'utf8')).toBe(committedBytes);
+    } finally {
+      await delivery.close();
+    }
+  }, 60000);
+
+  it('fails closed after a synthetic delivery acknowledgement when settlement writeback fails, preserving the pending record and refusing success or redispatch on restart', async () => {
+    const dir = makeDir();
+    assertSyntheticTestDir(dir);
+    seedEmployee(dir, 'emp-a', 'sA');
+    const messageId = 'm-settlement-writeback-fail';
+    const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
+    let syntheticAckCount = 0;
+    let bytesAtSyntheticAck = '';
+    const delivery = await startDeliveryServer({
+      beforeAck: (deliveredId) => {
+        if (deliveredId === messageId) {
+          syntheticAckCount += 1;
+          bytesAtSyntheticAck = existsSync(recordFile) ? readFileSync(recordFile, 'utf8') : '';
+        }
+      },
+    });
+    try {
+      const failEnv: Record<string, string> = {
+        ...adminSendEnv(dir, delivery.port, {
+          toSessionId: 'sA',
+          messageId,
+          prompt: 'settlement-work',
+          signalName: `${messageId}-fail.json`,
+          fsFault: 'settlement-write-fail',
+        }),
+        D4_VERIFY_SYNTHETIC_ROOT: '1',
+      };
+      expect(resolve(failEnv.D4_DATA_DIR ?? '')).toBe(resolve(dir));
+      expect(resolve(failEnv.D4_FAULT_TARGET_FILE ?? '')).toBe(resolve(recordFile));
+      const fail = spawnChild(failEnv);
+      const failSignal = await waitForSignal(failEnv.D4_CHILD_SIGNAL, fail.child, fail.stderr);
+      expect(failSignal).toMatchObject({
+        tag: failEnv.D4_CHILD_TAG,
+        syntheticRoot: resolve(dir),
+        phase: 'admin-send-threw',
+        threw: true,
+        error: 'simulated settlement fallback writeback failure',
+        code: 'EIO',
+        settlementRenameFaults: 1,
+        settlementWriteFaults: 1,
+      });
+      expect(failSignal.status).toBeUndefined();
+      expect(failSignal.response).toBeUndefined();
+      expect(await fail.exit).toBe(0);
+
+      expect(syntheticAckCount).toBe(1);
+      expect(bytesAtSyntheticAck).not.toBe('');
+      const ackedRecord = JSON.parse(bytesAtSyntheticAck) as Record<string, unknown>;
+      expect(bytesAtSyntheticAck).not.toContain('settlement-work');
+      expect(ackedRecord).toMatchObject({
+        version: 1,
+        messageId,
+        toSessionId: 'sA',
+        sourceKind: 'external-cli',
+        replyBack: false,
+        state: 'pending_dispatch',
+        targetOwner: { employeeId: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+      });
+      const faultDeliveries = delivery.deliveries.filter((item) => item.messageId === messageId);
+      expect(faultDeliveries).toHaveLength(1);
+      expectExternalDelivery(faultDeliveries[0], {
+        messageId,
+        toSessionId: 'sA',
+        text: 'settlement-work',
+        replyBack: false,
+      });
+      expect(readFileSync(recordFile, 'utf8')).toBe(bytesAtSyntheticAck);
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'pending_dispatch',
+        targetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+      });
+      expect(readdirSync(join(dir, 'inbox-requests')).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+
+      const replayEnv: Record<string, string> = {
+        ...adminReplayEnv(dir, delivery.port, 'sA', messageId, `${messageId}-replay.json`),
+        D4_VERIFY_SYNTHETIC_ROOT: '1',
+      };
+      const replay = spawnChild(replayEnv);
+      const replaySignal = await waitForSignal(replayEnv.D4_CHILD_SIGNAL, replay.child, replay.stderr);
+      expect(replaySignal).toMatchObject({
+        tag: replayEnv.D4_CHILD_TAG,
+        syntheticRoot: resolve(dir),
+        status: 502,
+        response: {
+          delivered: false,
+          unconfirmed: true,
+          messageId,
+          error: { code: 'admission_unconfirmed' },
+        },
+      });
+      expect(await replay.exit).toBe(0);
+      expect(delivery.deliveries.filter((item) => item.messageId === messageId)).toHaveLength(1);
+      expect(readFileSync(recordFile, 'utf8')).toBe(bytesAtSyntheticAck);
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'pending_dispatch',
+        targetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+      });
+
+      const controlId = 'm-settlement-writeback-control';
+      const controlFile = join(dir, 'inbox-requests', `${controlId}.json`);
+      const controlEnv: Record<string, string> = {
+        ...adminSendEnv(dir, delivery.port, {
+          toSessionId: 'sA',
+          messageId: controlId,
+          prompt: 'control-settlement-work',
+          signalName: `${controlId}-send.json`,
+        }),
+        D4_VERIFY_SYNTHETIC_ROOT: '1',
+      };
+      const control = spawnChild(controlEnv);
+      const controlSignal = await waitForSignal(controlEnv.D4_CHILD_SIGNAL, control.child, control.stderr);
+      expect(controlSignal).toMatchObject({
+        tag: controlEnv.D4_CHILD_TAG,
+        syntheticRoot: resolve(dir),
+        settlementRenameFaults: 0,
+        settlementWriteFaults: 0,
+        status: 200,
+        response: { delivered: true, messageId: controlId, replyBack: false },
+      });
+      expect(controlSignal.threw).toBeUndefined();
+      expect(await control.exit).toBe(0);
+      expect(delivery.deliveries.filter((item) => item.messageId === controlId)).toHaveLength(1);
+      expectExternalDelivery(
+        delivery.deliveries.find((item) => item.messageId === controlId),
+        { messageId: controlId, toSessionId: 'sA', text: 'control-settlement-work', replyBack: false },
+      );
+      const controlBytes = readFileSync(controlFile, 'utf8');
+      expect(readInboxRequestRecord(controlId, { homeDir: dir })).toMatchObject({
+        state: 'accepted_no_reply',
+        targetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+      });
+
+      const controlReplayEnv: Record<string, string> = {
+        ...adminReplayEnv(dir, delivery.port, 'sA', controlId, `${controlId}-replay.json`),
+        D4_VERIFY_SYNTHETIC_ROOT: '1',
+      };
+      const controlReplay = spawnChild(controlReplayEnv);
+      const controlReplaySignal = await waitForSignal(
+        controlReplayEnv.D4_CHILD_SIGNAL,
+        controlReplay.child,
+        controlReplay.stderr,
+      );
+      expect(controlReplaySignal).toMatchObject({
+        syntheticRoot: resolve(dir),
+        status: 200,
+        response: { delivered: true, messageId: controlId, replyBack: false },
+      });
+      expect(await controlReplay.exit).toBe(0);
+      expect(delivery.deliveries.filter((item) => item.messageId === controlId)).toHaveLength(1);
+      expect(delivery.deliveries.filter((item) => item.messageId === messageId)).toHaveLength(1);
+      expect(readFileSync(controlFile, 'utf8')).toBe(controlBytes);
+      expect(readFileSync(recordFile, 'utf8')).toBe(bytesAtSyntheticAck);
+    } finally {
+      await delivery.close();
+    }
+  }, 60000);
 });
