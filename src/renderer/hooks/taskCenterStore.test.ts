@@ -671,6 +671,11 @@ describe('store snapshot', () => {
             }>;
             expect(event.type).toBe(CUSTOM_EVENTS.SESSION_TITLE_CHANGED);
             expect(event.detail).toEqual({ sessionId: 'session-1', title: 'CLI Rename' });
+            dispatchEvent.mockClear();
+            for (const handler of tauriListenMocks.handlers.get('session:metadata-changed') ?? []) {
+                handler({ payload: { employeesChanged: true, agentDirs: [] } });
+            }
+            expect(dispatchEvent.mock.calls.at(-1)?.[0].type).toBe(CUSTOM_EVENTS.SESSION_TITLE_CHANGED);
         } finally {
             unsubscribe();
             vi.unstubAllGlobals();

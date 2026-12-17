@@ -65,6 +65,14 @@ describe('sessionVisibility', () => {
     sessionKind: 'meeting',
   };
 
+  it('keeps an active desk visible despite an older archive reference', () => {
+    const ids = collectArchivedEmployeeSessionIds([
+      { archivedSessionIds: ['past', 'shared'] },
+      { activeSessionId: 'shared' },
+    ]);
+    expect([...ids]).toEqual(['past']);
+  });
+
   it('collects archived employee session ids cleanly', () => {
     const ids = collectArchivedEmployeeSessionIds([
       { archivedSessionIds: ['a1', 'a2'] },

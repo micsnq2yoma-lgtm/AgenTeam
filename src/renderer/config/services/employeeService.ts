@@ -55,6 +55,22 @@ let fallbackSequence = 0;
 // Shared app-level employee projection store (non-React so services never import hooks/).
 const EMPTY_EMPLOYEES: readonly EmployeeRecord[] = [];
 let cachedEmployees: readonly EmployeeRecord[] = EMPTY_EMPLOYEES;
+let deletedSessions: ReadonlySet<string> = new Set();
+let sidebarSubscribers = 0;
+
+export function getDeletedSessionsSnapshot(): ReadonlySet<string> {
+  return deletedSessions;
+}
+
+export function subscribeDeletedSessions(listener: () => void): () => void {
+  employeeListeners.add(listener);
+  if (++sidebarSubscribers === 1) void refreshEmployees({ force: true });
+  return () => {
+    sidebarSubscribers--;
+    employeeListeners.delete(listener);
+  };
+}
+
 let hasLoadedFullList = false;
 let employeeStoreGeneration = 0;
 let inFlightRefresh: Promise<readonly EmployeeRecord[]> | null = null;
@@ -92,9 +108,14 @@ function upsertCachedEmployee(record: EmployeeRecord): void {
 
 function removeCachedEmployee(employeeId: string): void {
   employeeStoreGeneration += 1;
-  if (cachedEmployees.some((item) => item.id === employeeId)) {
-    setCachedEmployees(cachedEmployees.filter((item) => item.id !== employeeId));
+  const removed = cachedEmployees.find((item) => item.id === employeeId);
+  const remaining = cachedEmployees.filter((item) => item.id !== employeeId);
+  if (removed) {
+    const retired = [removed.activeSessionId, ...(removed.archivedSessionIds ?? [])]
+      .filter((id) => !remaining.some((employee) => employee.activeSessionId === id));
+    deletedSessions = new Set([...deletedSessions, ...retired]);
   }
+  setCachedEmployees(remaining);
   scheduleFullReloadIfIncomplete();
 }
 
@@ -136,6 +157,7 @@ function cleanDefaultTarget(target?: EmployeeDefaultTarget | null): EmployeeDefa
 }
 
 export function __resetEmployeeStoreForTest(): void {
+  deletedSessions = new Set();
   cachedEmployees = EMPTY_EMPLOYEES;
   hasLoadedFullList = false;
   employeeStoreGeneration = 0;
@@ -159,9 +181,16 @@ export function refreshEmployees(options?: { force?: boolean }): Promise<readonl
   }
   const generation = ++employeeStoreGeneration;
   const request = listEmployees()
-    .then((records) => {
+    .then(async (records) => {
+      // Read after listEmployees has completed any startup migration. Publish
+      // both projections together, discarding late reads after local mutations.
+      if (generation !== employeeStoreGeneration) return cachedEmployees;
+      const ids = sidebarSubscribers && isTauriEnvironment()
+        ? await invoke<string[]>('cmd_list_deleted_employee_sessions')
+        : undefined;
       if (generation !== employeeStoreGeneration) return cachedEmployees;
       if (!Array.isArray(records)) return cachedEmployees;
+      if (Array.isArray(ids)) deletedSessions = new Set(ids);
       hasLoadedFullList = true;
       setCachedEmployees(records);
       return cachedEmployees;
@@ -311,9 +340,10 @@ export async function updateEmployee(employeeId: string, patch: UpdateEmployeePa
 
 export async function deleteEmployee(employeeId: string): Promise<boolean> {
   if (isTauriEnvironment()) {
-    const result = await invoke<boolean>('cmd_delete_employee', { employeeId });
+    const result = await invoke<boolean | null>('cmd_delete_employee', { employeeId });
+    if (result === false) return false;
     removeCachedEmployee(employeeId);
-    return result;
+    return true; // Rust Result<(), String> resolves to null on success.
   }
   const removed = fallbackEmployees.delete(employeeId);
   if (removed) {

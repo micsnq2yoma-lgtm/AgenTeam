@@ -118,7 +118,7 @@ export function createTeamOwnershipContext(
     }
     if (liveTeamIds.has(teamId)) {
       for (const sessionId of sessionIds) {
-        if (!liveSessionOwners.has(sessionId)) {
+        if (sessionId === trimmed(employee.activeSessionId) || !liveSessionOwners.has(sessionId)) {
           liveSessionOwners.set(sessionId, teamId);
         }
       }

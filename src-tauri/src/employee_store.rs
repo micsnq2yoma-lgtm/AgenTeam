@@ -1927,6 +1927,26 @@ pub fn resolve_employee_active_session_id(employee_id: &str) -> Option<String> {
     resolve_employee_active_session_in_dir(&dir, employee_id)
 }
 
+// Unlike the migration reader, a projection must never repair or back up files.
+fn deleted_employee_sessions_in_dir(data_dir: &Path) -> Result<Vec<String>, String> {
+    let _guard = store_lock()
+        .read()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let content = match read_file_with_retry(&data_dir.join(EMPLOYEES_FILENAME)) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err.to_string()),
+    };
+    parse_store_file_lenient(strip_bom(&content).trim())
+        .map(|store| store.deleted_session_ids)
+        .ok_or_else(|| "[employee-store] Invalid roster".to_string())
+}
+
+#[tauri::command]
+pub fn cmd_list_deleted_employee_sessions() -> Result<Vec<String>, String> {
+    deleted_employee_sessions_in_dir(&default_data_dir()?)
+}
+
 #[tauri::command]
 pub fn cmd_list_employees(team_agent_id: Option<String>) -> Result<Vec<EmployeeRecord>, String> {
     let dir = default_data_dir()?;
@@ -2770,6 +2790,21 @@ mod tests {
         let after = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].id, "sess-keep");
+    }
+
+    #[test]
+    fn deleted_sessions_projection_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(EMPLOYEES_FILENAME);
+        assert!(deleted_employee_sessions_in_dir(dir.path()).unwrap().is_empty());
+        assert!(!file.exists());
+        let raw = r#"{"employees":[],"deletedSessionIds":["old"],"deletedEmployeeIds":["desk"]}"#;
+        std::fs::write(&file, raw).unwrap();
+        assert_eq!(deleted_employee_sessions_in_dir(dir.path()).unwrap(), vec!["old"]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), raw);
+        std::fs::write(&file, "{").unwrap();
+        assert!(deleted_employee_sessions_in_dir(dir.path()).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
