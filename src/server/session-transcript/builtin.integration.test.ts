@@ -2215,6 +2215,256 @@ it('keeps group tool grants scoped to the FIFO output owner across both SDK hook
   }
 });
 
+it.each([
+  ['builtin', 'explicit-private', false],
+  ['builtin', 'legacy-private-source', false],
+  ['builtin', 'legacy-private-no-origin', false],
+  ['builtin', 'unknown-birth', true],
+  ['builtin', 'conflict-false-group', true],
+  ['external', 'explicit-private', false],
+  ['external', 'legacy-private-source', false],
+  ['external', 'legacy-private-no-origin', false],
+  ['external', 'unknown-birth', true],
+  ['external', 'conflict-false-group', true],
+] as const)('separates legacy birth and explicit private rows before %s Goal dispatch (%s)', async (kind, variant, restricted) => {
+  const workspacePath = join(state.home, `goal-legacy-${kind}-${variant}`);
+  await mkdir(workspacePath);
+  const runtime = kind === 'builtin' ? 'builtin' : 'codex';
+  let sessionId: string;
+  if (variant === 'unknown-birth') {
+    // Mirrors main 594df8c31 birth_im_session + POST /sessions before /api/im/enqueue backfills source.
+    const created = await store.createSession(workspacePath, {
+      runtime,
+      origin: { kind: 'agent-channel', surface: 'channel_message' },
+    });
+    sessionId = created.id;
+    const persisted = store.getPersistedSessionMetadata(sessionId);
+    expect(persisted?.origin).toEqual({ kind: 'agent-channel', surface: 'channel_message' });
+    expect(persisted?.source).toBeUndefined();
+  } else {
+    sessionId = randomUUID();
+    await store.saveSessionMetadata({
+      id: sessionId, agentDir: workspacePath, title: 'Synthetic', createdAt: 't', lastActiveAt: 't', runtime,
+      ...(variant === 'explicit-private'
+        ? { origin: { kind: 'agent-channel' as const, surface: 'channel_message' as const, imGroup: false } }
+        : variant === 'legacy-private-source'
+          ? { source: 'wecom_private' as const, origin: { kind: 'agent-channel' as const, surface: 'channel_message' as const } }
+          : variant === 'legacy-private-no-origin'
+            ? { source: 'telegram_private' as const }
+            : { source: 'wecom_group' as const, origin: { kind: 'agent-channel' as const, surface: 'channel_message' as const, imGroup: false } }),
+    });
+  }
+
+  const { createGoalOrchestrator } = await import('../session-engine/goal-orchestrator');
+  const goal = {
+    sessionId, workspacePath, id: 'synthetic', objective: 'Check', status: 'active' as const,
+    turnCount: 1, revision: 1, controlRevision: 1, endConditions: { aiCanExit: true },
+  };
+  const management = vi.fn(async (_path: string, _method?: string, body?: Record<string, unknown>) =>
+    ({ ok: true, applied: true, goal, turn: { queueId: body?.queueId, turnNumber: 2 } }));
+  const orchestrator = createGoalOrchestrator(management);
+  const request = { goal, queueId: randomUUID(), expectedControlRevision: 1, turnNumber: 2 };
+  const prepareScheduledTurn = vi.fn(async () => ({ success: true, sessionId, permissionMode: 'custom' }));
+  const getLiveSessionState = () => ({ sessionState: 'idle' as const, isBusy: false });
+
+  if (kind !== 'builtin') {
+    const runInjectedTurn = vi.fn(async () => ({ success: true, enqueued: true }));
+    const result = await orchestrator.runScheduledTurn(
+      { kind, prepareScheduledTurn, getLiveSessionState, runInjectedTurn },
+      request,
+    );
+    if (restricted) {
+      expect(result).toMatchObject({ success: false, status: 403, enqueued: false });
+      expect(prepareScheduledTurn).not.toHaveBeenCalled();
+      expect(runInjectedTurn).not.toHaveBeenCalled();
+      expect(management).not.toHaveBeenCalled();
+    } else {
+      expect(result.success).toBe(true);
+      expect(runInjectedTurn).toHaveBeenCalledOnce();
+    }
+    return;
+  }
+
+  await agent.initializeAgent(workspacePath, null, sessionId, { preWarmDisabled: true });
+  const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+  const turn = await import('../builtin-session/turn');
+  const checks: unknown[] = [];
+  state.beforeResult.mockImplementationOnce(async () => {
+    const owner = turn.peekPendingOutputOwner();
+    const options = state.query.mock.calls.at(-1)![0].options as Options;
+    const signal = new AbortController().signal;
+    const input = { command: "agenteam record create 'synthetic'" };
+    const ask = await options.canUseTool!('Bash', input, { signal, toolUseID: 'check', requestId: 'check' });
+    const pre = await options.hooks!.PreToolUse![0].hooks[0]({
+      hook_event_name: 'PreToolUse', session_id: sessionId, transcript_path: '', cwd: '',
+      tool_name: 'Bash', tool_input: input, tool_use_id: 'check', permission_mode: 'bypassPermissions',
+    }, undefined, { signal });
+    checks.push(owner?.sourceItem?.turnOwner?.kind, owner?.requestId, ask?.behavior, pre);
+  });
+  const result = await orchestrator.runScheduledTurn({ ...engine, prepareScheduledTurn, getLiveSessionState }, request);
+  expect(result.success).toBe(true);
+  expect(checks.slice(0, 2)).toEqual(['goal', null]);
+  expect.soft(checks[2]).toBe(restricted ? 'deny' : 'allow');
+  const denial = { hookSpecificOutput: { permissionDecision: 'deny' } };
+  if (restricted) expect(checks[3]).toMatchObject(denial);
+  else expect(checks[3]).not.toMatchObject(denial);
+  if (variant === 'unknown-birth') {
+    // Unknown provenance must not be persisted or promoted as a proven group.
+    const after = store.getPersistedSessionMetadata(sessionId);
+    expect(after?.origin).toEqual({ kind: 'agent-channel', surface: 'channel_message' });
+    expect(after?.source).toBeUndefined();
+  }
+});
+
+it('isolates tool authority across busy queue interleaving, cancellation, and late agent-channel callbacks', async () => {
+  const workspacePath = join(state.home, 'busy-queue-goal');
+  await mkdir(workspacePath);
+  const sessionId = randomUUID();
+  await agent.initializeAgent(workspacePath, null, sessionId, { preWarmDisabled: true });
+  const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+  const { imRequestRegistry } = await import('../utils/im-request-registry');
+  const { imGroupPolicy } = await import('../host-interaction');
+  const turn = await import('../builtin-session/turn');
+  (await import('../builtin-session/config')).configState.currentPermissionMode = 'custom';
+
+  const ownerReqId = 'busy-im-owner';
+  const privateReqId = 'busy-im-private';
+  const groupScenario = { type: 'agent-channel' as const, platform: 'wecom', sourceType: 'group' as const };
+  const privateScenario = { type: 'agent-channel' as const, platform: 'wecom', sourceType: 'private' as const };
+  const checkHooks = async (id: string) => {
+    const options = state.query.mock.calls.at(-1)![0].options as Options;
+    const signal = new AbortController().signal;
+    const input = { command: "agenteam record create 'busy'" };
+    const ask = await options.canUseTool!('Bash', input, { signal, toolUseID: id, requestId: id });
+    const pre = await options.hooks!.PreToolUse![0].hooks[0]({
+      hook_event_name: 'PreToolUse', session_id: sessionId, transcript_path: '', cwd: '',
+      tool_name: 'Bash', tool_input: input, tool_use_id: id, permission_mode: 'bypassPermissions',
+    }, undefined, { signal });
+    return { behavior: ask?.behavior, pre };
+  };
+
+  let releaseTurn1!: () => void;
+  const turn1Gate = new Promise<void>(resolve => { releaseTurn1 = resolve; });
+  let releaseTurn2!: () => void;
+  const turn2Gate = new Promise<void>(resolve => { releaseTurn2 = resolve; });
+  let releaseTurn3!: () => void;
+  const turn3Gate = new Promise<void>(resolve => { releaseTurn3 = resolve; });
+  let enteredTurn1!: () => void;
+  const turn1Entered = new Promise<void>(resolve => { enteredTurn1 = resolve; });
+  let enteredTurn2!: () => void;
+  const turn2Entered = new Promise<void>(resolve => { enteredTurn2 = resolve; });
+  let enteredTurn3!: () => void;
+  const turn3Entered = new Promise<void>(resolve => { enteredTurn3 = resolve; });
+
+  const observed: Array<{
+    turn: number;
+    requestId: string | null | undefined;
+    ownerKind: string | undefined;
+    groupGoal: boolean | undefined;
+    behavior: string | undefined;
+    pre: unknown;
+  }> = [];
+  let turnIndex = 0;
+
+  state.beforeResult.mockImplementation(async () => {
+    turnIndex++;
+    const idx = turnIndex;
+    const owner = turn.peekPendingOutputOwner();
+    const verdict = await checkHooks(`turn-${idx}`);
+    observed.push({
+      turn: idx,
+      requestId: owner?.requestId,
+      ownerKind: owner?.sourceItem?.turnOwner?.kind,
+      groupGoal: owner?.sourceItem?.groupGoal,
+      behavior: verdict.behavior,
+      pre: verdict.pre,
+    });
+    if (idx === 1) { enteredTurn1(); await turn1Gate; }
+    else if (idx === 2) { enteredTurn2(); await turn2Gate; }
+    else if (idx === 3) { enteredTurn3(); await turn3Gate; }
+  });
+
+  try {
+    imRequestRegistry.register(ownerReqId, sessionId, 'wecom_group').groupPolicy = imGroupPolicy({
+      source: 'wecom_group', senderIsOwner: true, groupToolsDeny: [],
+    });
+    imRequestRegistry.register(privateReqId, sessionId, 'wecom_private');
+
+    const turn1 = await engine.enqueueImMessage({
+      sessionId, workspacePath, message: 'owner turn', requestId: ownerReqId,
+      scenario: groupScenario, metadata: { source: 'wecom_group' }, turnBoundaryOnly: true,
+    });
+    expect(turn1.success).toBe(true);
+    await turn1Entered;
+
+    // Queue a group Goal (no requestId), a cancelled group Goal, and a private turn while busy.
+    const goalQueueId = randomUUID();
+    const cancelledGoalQueueId = randomUUID();
+    const goalTurnPromise = engine.runInjectedTurn({
+      prompt: 'queued group goal',
+      sessionId, workspacePath, queueId: goalQueueId,
+      scenario: groupScenario,
+      turnOwner: { kind: 'goal', id: 'goal-queued' },
+      assistantChannelDelivery: 'caller-owned',
+      timeoutMs: 5_000, pollMs: 10,
+    });
+    await vi.waitFor(() => expect(agent.getQueueStatus().length).toBeGreaterThanOrEqual(1));
+
+    const cancelledGoalPromise = engine.runInjectedTurn({
+      prompt: 'cancelled group goal',
+      sessionId, workspacePath, queueId: cancelledGoalQueueId,
+      scenario: groupScenario,
+      turnOwner: { kind: 'goal', id: 'goal-cancelled' },
+      assistantChannelDelivery: 'caller-owned',
+      timeoutMs: 5_000, pollMs: 10,
+    });
+    await vi.waitFor(() => expect(agent.getQueueStatus().length).toBeGreaterThanOrEqual(2));
+
+    const turn3 = await engine.enqueueImMessage({
+      sessionId, workspacePath, message: 'private followup', requestId: privateReqId,
+      scenario: privateScenario, metadata: { source: 'wecom_private' }, turnBoundaryOnly: true,
+    });
+    expect(turn3.success).toBe(true);
+    await expect(agent.cancelQueueItem(cancelledGoalQueueId)).resolves.toBe(true);
+
+    releaseTurn1();
+    await turn2Entered;
+    releaseTurn2();
+    await turn3Entered;
+    releaseTurn3();
+
+    const [goalResult, cancelledResult] = await Promise.all([goalTurnPromise, cancelledGoalPromise]);
+    expect(goalResult.success).toBe(true);
+    expect(cancelledResult.success).toBe(false);
+    await expect(engine.waitIdle(2_000, 10)).resolves.toBe(true);
+
+    const denial = { hookSpecificOutput: { permissionDecision: 'deny' } };
+    expect(observed).toHaveLength(3);
+    // Turn 1: registered IM group owner -> allowed
+    expect(observed[0]).toMatchObject({ turn: 1, requestId: ownerReqId, behavior: 'allow' });
+    expect(observed[0].pre).not.toMatchObject(denial);
+    // Turn 2: queued Goal with no requestId -> groupGoal=true -> denied on both hooks
+    expect(observed[1]).toMatchObject({ turn: 2, requestId: null, ownerKind: 'goal', groupGoal: true, behavior: 'deny' });
+    expect(observed[1].pre).toMatchObject(denial);
+    // Turn 3: private turn after cancelled Goal -> allowed, no leaked groupGoal restriction
+    expect(observed[2]).toMatchObject({ turn: 3, requestId: privateReqId, behavior: 'allow' });
+    expect(observed[2].pre).not.toMatchObject(denial);
+
+    // Late callback after owner dequeued while currentScenario is agent-channel/group must fail closed.
+    await agent.setInteractionScenario(groupScenario);
+    expect(turn.peekPendingOutputOwner()).toBeNull();
+    const late = await checkHooks('late-agent-channel-group');
+    expect.soft(late.behavior).toBe('deny');
+    expect(late.pre).toMatchObject(denial);
+  } finally {
+    releaseTurn1();
+    releaseTurn2();
+    releaseTurn3();
+    imRequestRegistry.unregister(ownerReqId);
+    imRequestRegistry.unregister(privateReqId);
+  }
+});
+
 it('checks context MCP provenance in foreground, bypass hooks and background grants', async () => {
   const options = await startSdkContractSession();
   const { configState } = await import('../builtin-session/config');
