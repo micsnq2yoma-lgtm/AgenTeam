@@ -9,6 +9,8 @@ use crate::{ulog_info, ulog_warn};
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionWatchRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_mode: Option<super::types::InboxResultMode>,
     pub watch_id: String,
     pub watcher_session_id: String,
     #[serde(default)]
@@ -103,6 +105,7 @@ async fn register_on_target_sidecar(
             )
             .json(&serde_json::json!({
                 "watchId": req.watch_id.clone(),
+                "resultMode": req.result_mode,
                 "watcherSessionId": req.watcher_session_id.clone(),
                 "watcherResumeWorkspacePath": req.watcher_resume_workspace_path.clone(),
                 "targetSessionId": req.target_session_id.clone(),

@@ -2775,3 +2775,26 @@ it('coordinator dispatch is async without dropping replyBack', () => {
     employeeId: 'id', coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: false },
   });
 });
+
+describe('internal result modes', () => {
+  it('passes the requested mode through all result-bearing commands', () => {
+    for (const argv of [
+      ['session', 'start', '--agent', 'team', '-p', 'work'],
+      ['session', 'send', 'target', '-p', 'work'],
+      ['session', 'watch', 'target'],
+      ['employee', 'hire', '--team', 'team', '--name', 'test', '-p', 'work'],
+      ['employee', 'send', 'emp-123', '-p', 'work'],
+    ]) {
+      const { positional, flags } = parseArgs([...argv, '--result-mode', 'receipt']);
+      expect(validateInternalCliInvocation(positional, flags)).toBeUndefined();
+      expect(buildRequestBody(positional[0], positional[1], positional.slice(2), flags))
+        .toMatchObject({ resultMode: 'receipt' });
+    }
+  });
+  it('rejects invalid modes and one-way sends', () => {
+    for (const args of [[], ['bad'], ['ref', '--no-reply']]) {
+      const { positional, flags } = parseArgs(['session', 'send', 'target', '-p', 'work', '--result-mode', ...args]);
+      expect(validateInternalCliInvocation(positional, flags)?.code).toBe('ARGUMENT_INVALID');
+    }
+  });
+});

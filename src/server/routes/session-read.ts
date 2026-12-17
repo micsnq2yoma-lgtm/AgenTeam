@@ -1,3 +1,4 @@
+import { isInboxResultMode } from '../../shared/inboxResultMode';
 import { emitPerfTrace, nowMs, elapsedMs } from '../utils/perf-trace';
 import { messagePageRequest, projectMessagePage, selectMessagePage } from '../session-transcript/message-page';
 import type { SessionEngineLiveOverlay } from '../session-engine/types';
@@ -50,6 +51,7 @@ async function handleSessionWatchRegister(request: Request): Promise<Response> {
   const body = (await request.json().catch(() => null)) as {
     watchId?: string;
     watcherSessionId?: string;
+    resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
     watcherResumeWorkspacePath?: string;
     targetSessionId?: string;
     targetLabel?: string;
@@ -59,6 +61,9 @@ async function handleSessionWatchRegister(request: Request): Promise<Response> {
   } | null;
   if (!body?.watchId || !body.watcherSessionId || !body.targetSessionId) {
     return jsonResponse({ accepted: false, reason: 'invalid body' }, 400);
+  }
+  if (body.resultMode != null && (!isInboxResultMode(body.resultMode) || (body.networkReturn && body.resultMode !== 'full'))) {
+    return jsonResponse({ accepted: false, reason: 'invalid result mode' }, 400);
   }
   const networkReturn = body.networkReturn == null ? undefined : parseNetworkReturnReference(body.networkReturn);
   if (networkReturn === null || networkReturn && (!body.observerScope || !hasValidInternalCliCredential(request))) {
@@ -93,6 +98,7 @@ async function handleSessionWatchRegister(request: Request): Promise<Response> {
   const watch = registerPendingSessionWatch({
     watchId: body.watchId,
     watcherSessionId: body.watcherSessionId,
+    ...(body.resultMode ? { resultMode: body.resultMode } : {}),
     watcherResumeWorkspacePath: body.watcherResumeWorkspacePath,
     targetSessionId: body.targetSessionId,
     targetLabel: deriveSessionLabel(getSessionMetadata(body.targetSessionId) ?? null),

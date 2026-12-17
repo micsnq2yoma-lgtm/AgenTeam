@@ -26,7 +26,12 @@ export function networkRequest(
   const address = networkAddress(route, payload);
   if (!address) return null;
   const { key, selector: ref, method } = address;
+  const resultRoute = ["session.send", "session.start", "session.watch"].includes(method);
+  if (resultRoute && payload.resultMode !== undefined && payload.resultMode !== "full") {
+    throw new NetworkProtocolError("NETWORK_ARGUMENT_INVALID", "Remote sessions support full results only. Local references cannot cross devices.");
+  }
   const allowed = new Set<string>([
+    ...(resultRoute && payload.resultMode === "full" ? ["resultMode"] : []),
     key,
     ...(route === "agent/show" ? ["id"] : []),
     ...(method === "session.list" ? ["limit"] : []),
@@ -257,7 +262,8 @@ export async function routeNetworkRequest(
     return {
       success: false,
       code,
-      error: code,
+      error: !request && error instanceof NetworkProtocolError && payload.resultMode !== undefined
+        ? error.message : code,
       ...(code === "NETWORK_QUERY_FAILED" ? { retryable: true } : {}),
       ...(request
         ? {

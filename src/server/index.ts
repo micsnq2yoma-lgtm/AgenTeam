@@ -1321,6 +1321,13 @@ async function routeAdminApi(
   // Strip the prefix for matching
   const route = pathname.replace('/api/admin/', '');
   const sourceKind = caller.kind === 'external-cli' ? 'external-cli' : 'internal-session';
+  if (payload.resultMode !== undefined && ['employee/hire', 'employee/send', 'session/start', 'session/send', 'session/watch'].includes(route)) {
+    const { isInboxResultMode } = await import('../shared/inboxResultMode');
+    if (!isInboxResultMode(payload.resultMode) || sourceKind === 'external-cli' || payload.replyBack === false
+      || (route === 'employee/hire' && !(typeof payload.prompt === 'string' && payload.prompt.trim()))) {
+      return { success: false, code: 'ARGUMENT_INVALID', error: 'resultMode requires an internal result-bearing request.' };
+    }
+  }
   if (['agent/show', 'session/list', 'session/get', 'session/start', 'session/send', 'session/watch', 'session/state'].includes(route)) {
     const { routeNetworkRequest } = await import('./agent-network/source');
     const networkResult = await routeNetworkRequest(route, payload, sourceKind, signal);
@@ -2121,6 +2128,7 @@ async function routeAdminApi(
   if (route === 'session/send') {
     const { handleAdminInbox } = await import('./inbox/admin-handler');
     const sessionRequest = {
+      resultMode: payload.resultMode as import('../shared/inboxResultMode').InboxResultMode | undefined,
       toSessionId:
         typeof payload.toSessionId === 'string' ? payload.toSessionId : '',
       prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
@@ -2186,6 +2194,7 @@ async function routeAdminApi(
     const result = await handleAdminSessionWatch(
       getRuntimeSessionIdForRequest(),
       {
+        resultMode: payload.resultMode as import('../shared/inboxResultMode').InboxResultMode | undefined,
         targetSessionId:
           typeof payload.targetSessionId === 'string'
             ? payload.targetSessionId

@@ -22,6 +22,23 @@ describe("unified source routing", () => {
     vi.clearAllMocks();
     vi.stubEnv("AGENTEAM_SIDECAR_ID", "source-process");
   });
+  it("rejects remote references before dispatch and preserves full transport", async () => {
+    for (const [route, fields] of [
+      ["session/start", { agentId: agent, prompt: "work" }],
+      ["session/send", { toSessionId: session, prompt: "work" }],
+      ["session/watch", { targetSessionId: session }],
+    ] as const) {
+      for (const resultMode of ["receipt", "ref"]) {
+        expect(await routeNetworkRequest(route, { ...fields, resultMode }, "internal-session"))
+          .toMatchObject({ success: false, code: "NETWORK_ARGUMENT_INVALID",
+            error: expect.stringContaining("full results only") });
+      }
+      const request = networkRequest(route, { ...fields, resultMode: "full" }, "internal-session");
+      expect(request).not.toBeNull();
+      expect(request?.operation.params).not.toHaveProperty("resultMode");
+    }
+    expect(management).not.toHaveBeenCalled();
+  });
   it("leaves all local operations independent of the network", async () => {
     expect(
       await routeNetworkRequest(

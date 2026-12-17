@@ -3758,6 +3758,10 @@ export function validateInternalCliInvocation(positional: string[], flags: Recor
   const groupHelp = flags.help === true && positional.length === 1;
   const action = positional[1] ?? 'list';
   const route = group ? buildRoute(group, action, positional.slice(2)) : '';
+  if (flags.resultMode !== undefined && (!['full', 'ref', 'receipt'].includes(String(flags.resultMode))
+    || flags.noReply || (route === 'employee/hire' && !flags.prompt && !flags.promptFile))) {
+    return { code: 'ARGUMENT_INVALID', error: '--result-mode requires full, ref or receipt and a reply-bearing request.' };
+  }
   if ((route === 'employee/send' || route === 'session/send') && flags.noWait !== undefined
     && (flags.noWait !== true || flags.noWaitInvalidValue !== undefined || positional.length > 3)) {
     return { code: 'ARGUMENT_INVALID', error: '--no-wait is a presence-only flag. Results return asynchronously.' };
@@ -5317,6 +5321,7 @@ export function buildRequestBody(
         ...(overrides.employeeId ? { employeeId: overrides.employeeId } : {}),
         ...(Object.keys(coordinatorGuardrails).length ? { coordinatorGuardrails } : {}),
         ...(persona ? { persona } : {}),
+        ...(flags.resultMode ? { resultMode: flags.resultMode } : {}),
         ...(prompt ? { prompt, replyBack: !flags.noReply } : {}),
       };
     }
@@ -5330,6 +5335,7 @@ export function buildRequestBody(
       return {
         employeeId,
         prompt: resolveSessionPromptText(flags, 'send'),
+        ...(flags.resultMode ? { resultMode: flags.resultMode } : {}),
         replyBack: !flags.noReply,
       };
     }
@@ -6256,6 +6262,7 @@ export function buildRequestBody(
       return {
         agentId,
         prompt: resolveSessionPromptText(flags, 'start'),
+        ...(flags.resultMode ? { resultMode: flags.resultMode } : {}),
         replyBack: !flags.noReply,
         ...overrides,
       };
@@ -6292,6 +6299,7 @@ export function buildRequestBody(
       return {
         toSessionId,
         prompt: resolveSessionPromptText(flags, 'send'),
+        ...(flags.resultMode ? { resultMode: flags.resultMode } : {}),
         replyBack: !flags.noReply,
       };
     }
@@ -6355,7 +6363,7 @@ export function buildRequestBody(
       if (unsupportedFlag) {
         return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'session watch does not accept prompt/then flags. Use `agenteam session send` to ask the target session to do new work.' });
       }
-      return { targetSessionId: targetSessionId.trim() };
+      return { targetSessionId: targetSessionId.trim(), ...(flags.resultMode ? { resultMode: flags.resultMode } : {}) };
     }
     return {};
   }

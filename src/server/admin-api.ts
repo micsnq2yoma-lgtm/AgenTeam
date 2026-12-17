@@ -4751,6 +4751,7 @@ OPTIONS
   --persona-file <path>      Optional file containing IDENTITY.md persona
   -p, --prompt <text>        Optional initial prompt to start immediately
   --prompt-file <path>       Optional file containing initial prompt
+  --result-mode <full|ref|receipt>  Local replies only. Default full protects long results. ref returns a path, receipt returns JSON under 512 UTF-8 bytes.
   --no-reply                 Do not push the initial turn result back
   --json                     Machine-readable record and bound sessionId`,
 
@@ -4761,6 +4762,7 @@ OPTIONS
   <id>                Required Agent ID (employeeId)
   -p, --prompt TEXT   Short single-line prompt; exclusive with --prompt-file
   --prompt-file PATH  Prompt file for multiline/long text (maximum 1 MB)
+  --result-mode <full|ref|receipt>  Local replies only. Default full protects long results. ref returns a path, receipt returns JSON under 512 UTF-8 bytes.
   --no-reply          Do not push the turn result back
   --json              Machine-readable delivery receipt`,
 
@@ -4892,7 +4894,7 @@ the target device's original Session and configuration; no cloud execution.
 Choose by context intent:
   Fresh context:       session start --agent <agentId> -p "<prompt>"
   Reuse known context: session send <sessionId> -p "<prompt>"
-  Observe only:        session watch <sessionId>
+  Observe only:        session watch <sessionId> [--result-mode full|ref|receipt]
 
 Discover before choosing:
   agenteam agent list
@@ -4997,6 +4999,7 @@ OPTIONS
   --title TEXT               Optional initial Session title (<= 120 chars; locks auto-title)
   --model MODEL_ID           Optional initial model override (e.g. gemini-4-neon or gemini-4-neon-high)
   --reasoning-effort LEVEL   Optional thinking/reasoning effort (alias: --effort; default|minimal|low|medium|high|xhigh|max)
+  --result-mode <full|ref|receipt>  Local replies only. Default full protects long results. ref returns a path, receipt returns JSON under 512 UTF-8 bytes.
   --no-reply                 Do not push the target turn result back
   --json                     Machine-readable receipt
 
@@ -5073,6 +5076,7 @@ OPTIONS
   <sessionId>           Required target Session ID
   -p, --prompt TEXT     Short single-line prompt; exclusive with --prompt-file
   --prompt-file PATH    Prompt file for multiline/long text (maximum 1 MB)
+  --result-mode <full|ref|receipt>  Local replies only. Default full protects long results. ref returns a path, receipt returns JSON under 512 UTF-8 bytes.
   --no-reply            One-way delivery; suppress automatic result push
   --json                Machine-readable receipt
 
@@ -5115,7 +5119,7 @@ A return already being delivered remains pending until its settlement.`,
 Read network protocol/capabilities and paginated device appVersion and identity
 metadata on demand. Correlate deviceId with agent list; errors contain stage,
 code and requestId without task contents. Both devices need this dev protocol.`,
-  'session/watch': `agenteam session watch <sessionId> — Observe without assigning work
+  'session/watch': `agenteam session watch <sessionId> [--result-mode full|ref|receipt] — Observe without assigning work
 
 WHEN TO CALL
   When current work depends on another Session's current/latest result and no
@@ -5123,7 +5127,7 @@ WHEN TO CALL
 
 EFFECT
   Registers the actual executing turn. Equivalent caller/target/turn watches
-  reuse one watchId. start/send already return results automatically; an
+  reuse one watchId per result mode. start/send already return results automatically; an
   additional watch of that same turn produces one notification.
   A running target later pushes watch.completed;
   an already-idle target returns watch.already_idle with its recent result.

@@ -123,6 +123,7 @@ pub(crate) async fn prepare(
             ),
         };
         let request = crate::inbox::deliver::FreshSessionStartRequest {
+            result_mode: None,
             agent_id: identity.local_agent_id.clone(),
             workspace_path: identity.workspace_path.clone(),
             source_kind,
@@ -480,6 +481,7 @@ pub(crate) async fn watch<G: Fn() -> Result<(), String> + Send + 'static>(
             app,
             owned_manager.clone(),
             crate::inbox::watch::SessionWatchRequest {
+                result_mode: None,
                 watch_id: watch_id.clone(),
                 watcher_session_id: watcher,
                 watcher_resume_workspace_path: None,
