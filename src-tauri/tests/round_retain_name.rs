@@ -131,6 +131,22 @@ fn cold_recovery_of_confirmed_promotion_is_order_independent_and_lossless() {
 }
 
 #[test]
+fn legacy_split_without_target_owner_cannot_be_resolved_by_order() {
+    for reverse in [false, true] {
+        let tmp = fixture("builtin");
+        let dir = tmp.path();
+        split(dir, reverse, false);
+        assert!(read(dir, "sessions.json")[1].get("employeeId").is_none());
+        let before = fs::read(dir.join("employees.json")).unwrap();
+        let index = fs::read(dir.join("sessions.json")).unwrap();
+        ensure_migrated_in_dir(dir).unwrap();
+        assert_eq!(fs::read(dir.join("employees.json")).unwrap(), before);
+        assert_eq!(fs::read(dir.join("sessions.json")).unwrap(), index);
+        assert_eq!(list_employees_in_dir(dir, None).unwrap().len(), 2);
+    }
+}
+
+#[test]
 fn ambiguous_or_customized_desk_is_not_consumed_by_repair_or_reset() {
     for variant in ["unproven", "custom", "foreign", "archive", "owner-changed"] {
         let tmp = fixture("builtin");

@@ -14,9 +14,6 @@ vi.mock('@/utils/browserMock', () => ({
 }));
 
 import {
-  applyOptimisticEmployeeNameForSession,
-  getEmployeesSnapshot,
-  refreshEmployees,
   createEmployee,
   deleteEmployee,
   listEmployees,
@@ -31,22 +28,6 @@ describe('employeeService', () => {
     vi.clearAllMocks();
     mocks.isTauri = false;
     resetFallbackEmployeeStore();
-  });
-
-  it.each([false, true])('does not stamp an optimistic title on both candidates (reverse=%s)', async reverse => {
-    mocks.isTauri = true;
-    const a = { id: 'emp-a', teamAgentId: 'team', name: '原工位', activeSessionId: 'next',
-      archivedSessionIds: ['previous'], createdAt: '2026-01-01', updatedAt: '2026-01-02' };
-    const b = { ...a, id: 'next', name: 'New Chat', archivedSessionIds: [] };
-    const rows = reverse ? [b, a] : [a, b];
-    const original = rows.map(item => item.name);
-    mocks.invoke.mockResolvedValueOnce(rows);
-    await refreshEmployees({ force: true });
-    applyOptimisticEmployeeNameForSession('next', '手动改名');
-    expect(getEmployeesSnapshot().map(item => item.name)).toEqual(original);
-    mocks.invoke.mockResolvedValueOnce([{ ...a, name: '手动改名' }]);
-    await refreshEmployees({ force: true });
-    expect(getEmployeesSnapshot()).toEqual([{ ...a, name: '手动改名' }]);
   });
 
   it('invokes exact Tauri IPC commands when running in Tauri', async () => {

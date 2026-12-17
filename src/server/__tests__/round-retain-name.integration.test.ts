@@ -160,3 +160,34 @@ it.each([true, false])('does not route through the first ambiguous active bindin
   seed(reverse ? [extra, owner] : [owner, extra]);
   expect(roster.findEmployeeByActiveSessionId(sid, { homeDir })).toBeUndefined();
 });
+
+it.each([false, true])('legacy split without a target employeeId stays untouched (reverse=%s)', async reverse => {
+  seed(reverse ? [extra, owner] : [owner, extra]);
+  const published = { ...row, employeeId: undefined };
+  write('sessions.json', [{ ...row, id: 'previous', title: '历史' }, published]);
+  expect(JSON.parse(raw('sessions.json'))[1]).not.toHaveProperty('employeeId');
+  const before = [raw('sessions.json'), raw('employees.json')];
+  expect.soft(roster.findEmployeeByActiveSessionId(sid, { homeDir })).toBeUndefined();
+  expect.soft((await patch({ title: '不可串写', titleSource: 'user' })).status).toBe(409);
+  expect([raw('sessions.json'), raw('employees.json')]).toEqual(before);
+});
+
+it.each([false, true])('explicit recovery and rename survive a cold roster read (reverse=%s)', async reverse => {
+  const desk = { ...owner, permissionMode: 'plan', roleTitle: '审校', workdirId: 'desk-workdir',
+    defaultTarget: { runtime: 'builtin', model: 'fixture-model' } };
+  seed(reverse ? [extra, desk] : [desk, extra]);
+  const previous = JSON.parse(raw('sessions.json'))[0];
+  const result = await patch({ title: '新的人工名称', titleSource: 'user' });
+  expect(result.ok).toBe(true);
+  const renamed = { ...desk, name: '新的人工名称', updatedAt: expect.any(String) };
+  expect.soft(roster.listEmployees(undefined, { homeDir })).toEqual([renamed]);
+  expect.soft(store.getPersistedSessionMetadata(sid)).toMatchObject({ employeeId: owner.id, title: renamed.name });
+  expect(JSON.parse(raw('sessions.json'))[0]).toEqual(previous);
+  expect(JSON.parse(raw('employees.json'))).toMatchObject({
+    employees: [renamed], deletedEmployeeIds: ['past'], deletedSessionIds: ['retired'],
+  });
+  vi.resetModules();
+  const cold = await import('../employees/employee-store');
+  expect(cold.listEmployees(undefined, { homeDir })).toEqual([renamed]);
+  expect(cold.findEmployeeByActiveSessionId(sid, { homeDir })?.id).toBe(owner.id);
+});
