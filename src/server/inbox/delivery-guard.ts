@@ -17,6 +17,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -332,6 +333,7 @@ function evaluateExistingInboxRequest(
     toSessionId: string;
     sourceKind: 'internal-session' | 'external-cli';
     replyBack: boolean;
+    caller?: InboxCallerIdentity;
   },
 ): RegisterInboxResult {
   const conflict = (detail: string): RegisterInboxResult => ({
@@ -355,6 +357,69 @@ function evaluateExistingInboxRequest(
     : { ambiguous: false, owner: null };
   if (caller.ambiguous || !sameOwnerSnapshot(existing.callerOwner, caller.owner)) {
     return conflict('caller seat owner changed');
+  }
+  // A duplicate must still satisfy the same real source/target and explicit
+  // expectedOwner constraints as a fresh admission. Only tightening is allowed:
+  // a mismatched expectedOwner (including one supplied for a standalone target
+  // with no admitted owner) must never reuse the original success receipt.
+  const ownership = resolveSessionOwnership(input.toSessionId, {
+    homeDir: root,
+    caller: input.caller,
+  });
+  if (ownership.deleted) {
+    return {
+      ok: false,
+      code: 'SESSION_DELETED',
+      error: `Target session '${input.toSessionId}' has been deleted and cannot receive messages.`,
+      ownership,
+    };
+  }
+  if (input.sourceKind === 'internal-session' && input.fromSessionId) {
+    const sourceFailure = checkSourceSessionForRequest(root, input.fromSessionId);
+    if (sourceFailure) return { ok: false, ...sourceFailure };
+  }
+  if (ownership.activeOwners.length > 1) {
+    return {
+      ok: false,
+      code: 'SESSION_OWNERSHIP_AMBIGUOUS',
+      error: `Target session '${input.toSessionId}' has multiple active owners.`,
+      ownership,
+    };
+  }
+  if (ownership.metadataConflict) {
+    return {
+      ok: false,
+      code: 'SESSION_OWNERSHIP_AMBIGUOUS',
+      error: `Session metadata for '${input.toSessionId}' explicitly conflicts with the active employee ownership.`,
+      ownership,
+    };
+  }
+  if (ownership.activeOwners.length === 1 && !ownership.authorized) {
+    return {
+      ok: false,
+      code: 'TARGET_PERMISSION_DENIED',
+      error: `Caller is not authorized to deliver to active session '${input.toSessionId}'.`,
+      ownership,
+    };
+  }
+  if (ownership.activeOwners.length === 0 && ownership.archivedOwners.length > 0) {
+    const owner = ownership.archivedOwners[0]!;
+    const suggestedCommand = `agenteam employee send ${owner.employeeId} --prompt-file <path>`;
+    return {
+      ok: false,
+      code: 'SESSION_ARCHIVED',
+      error: `Target session '${input.toSessionId}' is archived. Use \`${suggestedCommand}\` to deliver to ${owner.employeeName}'s active session instead.`,
+      ownership,
+      suggestedCommand,
+    };
+  }
+  if (ownership.activeOwners.length === 0 && input.caller?.expectedOwnerEmployeeId !== undefined) {
+    return {
+      ok: false,
+      code: 'TARGET_PERMISSION_DENIED',
+      error: `Target session '${input.toSessionId}' has no active owner matching expectedOwnerEmployeeId.`,
+      ownership,
+    };
   }
   return { ok: true, record: existing, duplicate: true };
 }
@@ -626,6 +691,36 @@ export function listInboxRequestRecords(options?: InboxGuardOptions): InboxReque
 
 function writeRecord(root: string, record: InboxRequestRecord): void {
   writeJsonAtomic(requestFilePath(root, record.messageId), record);
+}
+
+// First registration for a messageId must be exclusive across processes even
+// when two legal targets have no shared employee lock (cross-target or
+// standalone). Publish the fully written temp file with a no-overwrite hard
+// link; EEXIST means another process already won and must keep its record.
+// Later state updates keep using atomic replacement.
+function writeInitialRecord(root: string, record: InboxRequestRecord): boolean {
+  const filePath = requestFilePath(root, record.messageId);
+  mkdirSync(requestsDir(root), { recursive: true });
+  const data = JSON.stringify(record, null, 2);
+  const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, data, 'utf8');
+    try {
+      linkSync(tmp, filePath);
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      try {
+        writeFileSync(filePath, data, { flag: 'wx' });
+        return true;
+      } catch (fallbackErr) {
+        if ((fallbackErr as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        throw fallbackErr;
+      }
+    }
+  } finally {
+    try { unlinkSync(tmp); } catch { /* noop */ }
+  }
 }
 
 function appendEvent(record: InboxRequestRecord, state: string, atMs: number, reason?: string): void {
@@ -958,6 +1053,7 @@ export function registerInboxRequest(input: {
       toSessionId,
       sourceKind: input.sourceKind,
       replyBack: input.replyBack,
+      caller,
     });
   }
   registrationPreLockTestHook?.(messageId);
@@ -1011,6 +1107,7 @@ export function registerInboxRequest(input: {
         toSessionId,
         sourceKind: input.sourceKind,
         replyBack: input.replyBack,
+        caller,
       });
     }
     registrationReadMissingTestHook?.(messageId);
@@ -1071,7 +1168,23 @@ export function registerInboxRequest(input: {
       callerOwner,
       events: [{ state: 'pending_dispatch', atMs: now }],
     };
-    writeRecord(root, record);
+    if (!writeInitialRecord(root, record)) {
+      const winner = readInboxRequestRecord(messageId, options);
+      if (!winner) {
+        return {
+          ok: false,
+          code: 'MESSAGE_ID_CONFLICT',
+          error: `messageId '${messageId}' already has an unreadable registry record; refusing to overwrite it.`,
+        };
+      }
+      return evaluateExistingInboxRequest(root, winner, {
+        fromSessionId,
+        toSessionId,
+        sourceKind: input.sourceKind,
+        replyBack: input.replyBack,
+        caller,
+      });
+    }
     return { ok: true, record };
   } finally {
     if (lock) releaseLock(lock);
