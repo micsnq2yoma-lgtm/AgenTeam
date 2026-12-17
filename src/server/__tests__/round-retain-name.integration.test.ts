@@ -1,0 +1,162 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeEach, expect, it, vi } from 'vitest';
+import { resolveAgenteamDataDir } from '../utils/data-root';
+import type { PatchSessionRouteDeps } from '../routes/session-patch';
+
+// Resolve and verify the actual product root before loading stores or registering cases.
+const scratch = mkdtempSync(join(tmpdir(), 'round-retain-'));
+const homeDir = join(scratch, 'data');
+mkdirSync(homeDir);
+for (const key of ['AGENTEAM_DATA_DIR', 'AGENTEAM_CONFIG_DIR', 'AGENTEAM_HOME']) vi.stubEnv(key, homeDir);
+if (resolveAgenteamDataDir() !== homeDir) throw new Error('Refusing to use an unisolated session store');
+const { handlePatchSessionRoute } = await import('../routes/session-patch');
+const store = await import('../SessionStore');
+const roster = await import('../employees/employee-store');
+const { handleEmployeeReset, handleEmployeeRename } = await import('../employees/admin-handlers');
+const workspace = join(scratch, 'workspace');
+mkdirSync(workspace);
+const time = '2026-01-02T00:00:00.000Z';
+const sid = 'fixture-next';
+const owner = { id: 'emp-a', name: '原工位', teamAgentId: 'team', activeSessionId: sid,
+  archivedSessionIds: ['previous'], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: time };
+const extra = { ...owner, id: sid, name: 'New Chat', archivedSessionIds: [], createdAt: time };
+const project = { id: 'project', name: '合成团队', agentId: 'team', path: workspace };
+const row = { id: sid, agentDir: workspace, title: owner.name, titleSource: 'user', employeeId: owner.id,
+  createdAt: time, lastActiveAt: time, runtime: 'builtin', unifiedSession: true };
+const write = (file: string, value: unknown) => writeFileSync(join(homeDir, file), JSON.stringify(value));
+const raw = (file: string) => readFileSync(join(homeDir, file), 'utf8');
+function seed(employees = [owner]) {
+  write('employees.json', { version: 1, employees, deletedEmployeeIds: ['past'], deletedSessionIds: ['retired'] });
+}
+beforeEach(() => {
+  seed();
+  write('projects.json', [project]);
+  write('sessions.json', [{ ...row, id: 'previous', title: '历史' }, row]);
+});
+afterAll(async () => {
+  await store.drainSessionTranscripts();
+  vi.unstubAllEnvs();
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+// Synthetic request fields. The fields of the reported production PATCHes are unknown.
+function patch(payload: Record<string, unknown>, overrides: Partial<PatchSessionRouteDeps> = {}) {
+  return handlePatchSessionRoute(sid, new Request('http://localhost/sessions/' + sid, {
+    method: 'PATCH', body: JSON.stringify(payload),
+  }), {
+    sidecarMode: 'production', sidecarRole: 'global', getRuntimeSessionIdForRequest: () => null,
+    jsonResponse: (body, status) => Response.json(body, { status }),
+    validateKnowledgeBindings: async ids => ({ ok: true, ids: ids ?? [] }),
+    shouldBumpSessionRecency: () => false,
+    getSessionMetadata: store.getSessionMetadata, getPersistedSessionMetadata: store.getPersistedSessionMetadata,
+    updateSessionMetadata: store.updateSessionMetadata, buildLegacyBaseSnapshot: () => undefined,
+    toClientSessionMetadata: meta => meta, ...overrides,
+  });
+}
+
+it.each([true, false])('refuses ambiguous user rename without changing either file (reverse=%s)', async reverse => {
+  const customized = { ...extra, roleTitle: '保留的定制' };
+  seed(reverse ? [customized, owner] : [owner, customized]);
+  const before = [raw('sessions.json'), raw('employees.json')];
+  const result = await patch({ title: '手动改名', titleSource: 'user' });
+  expect.soft(result.status).toBe(409);
+  expect([raw('sessions.json'), raw('employees.json')]).toEqual(before);
+});
+
+it('reports a failed name sync and allows a retry after re-reading both stores', async () => {
+  const request = { title: '校对', titleSource: 'user' };
+  const failed = await patch(request, { syncEmployeeNameForSession() { throw new Error('write failed'); } });
+  expect.soft(failed.ok).toBe(false);
+  expect(roster.readEmployeesStoreStrict({ homeDir }).employees[0].name).toBe(owner.name);
+  expect((await patch(request)).ok).toBe(true);
+  expect(store.getPersistedSessionMetadata(sid)?.title).toBe('校对');
+  expect(roster.readEmployeesStoreStrict({ homeDir }).employees[0]).toMatchObject({ id: owner.id, name: '校对' });
+  expect(store.getPersistedSessionMetadata('previous')?.title).toBe('历史');
+});
+
+it('does not treat config, auto title or an archived turn as a manual rename', async () => {
+  const before = raw('employees.json');
+  expect((await patch({ favorite: true })).ok).toBe(true);
+  expect((await patch({ title: '自动生成', titleSource: 'auto' })).ok).toBe(true);
+  expect(roster.syncEmployeeNameForSession('previous', '不可串写', { homeDir })).toBeNull();
+  expect(raw('employees.json')).toBe(before);
+  expect((await patch({ title: '新名字', titleSource: 'user' })).ok).toBe(true);
+  roster.syncEmployeeNameForSession(sid, '迟到标题', { mode: 'auto', onlyIfDefaultOrMatches: '自动生成', homeDir });
+  expect(roster.readEmployeesStoreStrict({ homeDir }).employees[0].name).toBe('新名字');
+});
+
+it('does not archive the live turn when a reset is retried', () => {
+  roster.resetEmployeeActiveSession(owner.id, sid, { homeDir });
+  expect(roster.readEmployeesStoreStrict({ homeDir }).employees).toEqual([owner]);
+});
+
+it('rejects rebinding to a session held by a different desk', () => {
+  seed([owner, { ...extra, id: 'emp-b', activeSessionId: 'other', name: '另一个工位' }]);
+  const before = raw('employees.json');
+  try {
+    expect(roster.resetEmployeeActiveSession(owner.id, 'other', { homeDir })).toBeNull();
+  } finally {
+    expect(raw('employees.json')).toBe(before);
+  }
+});
+
+it('CLI rename reaches the active session and leaves history intact', async () => {
+  const result = await handleEmployeeRename({ employeeId: owner.id, name: '校对' }, { homeDir });
+  expect(result.success).toBe(true);
+  expect(store.getPersistedSessionMetadata(sid)?.title).toBe('校对');
+  expect(store.getPersistedSessionMetadata('previous')?.title).toBe('历史');
+  expect(roster.findEmployeeByActiveSessionId(sid, { homeDir })?.name).toBe('校对');
+});
+
+const deps = {
+  homeDir, callerSessionId: 'synthetic', sourceKind: 'internal-session' as const,
+  resolveRegistry: async () => {
+    const identity = { agentId: 'team', workspacePath: workspace, project, projectId: project.id,
+      agent: { id: 'team', name: '合成团队', runtime: 'builtin' }, association: 'project-linked' };
+    return { identities: [identity], agentProjections: [identity], projects: [project],
+      diagnostics: [], config: { providers: [] } } as unknown as Awaited<ReturnType<
+      typeof import('../utils/agent-workspace-identity').resolvePersistedAgentWorkspaceRegistry>>;
+  },
+};
+
+it('CLI reset binds before publishing and rolls back a failed publication', async () => {
+  await expect(handleEmployeeReset({ employeeId: owner.id }, {
+    ...deps, saveMetadata: async meta => {
+      expect(meta.employeeId).toBe(owner.id);
+      expect(meta.title).toBe(owner.name);
+      expect(roster.findEmployeeByActiveSessionId(meta.id, { homeDir })?.id).toBe(owner.id);
+      throw new Error('publication failed');
+    },
+  })).rejects.toThrow('publication failed');
+  expect(roster.readEmployeesStoreStrict({ homeDir }).employees).toEqual([owner]);
+});
+
+it('a failed publisher cannot undo a later successful rebind', async () => {
+  await expect(handleEmployeeReset({ employeeId: owner.id }, {
+    ...deps, saveMetadata: async () => {
+      roster.resetEmployeeActiveSession(owner.id, 'newer-turn', { homeDir });
+      throw new Error('late failure');
+    },
+  })).rejects.toThrow('late failure');
+  expect(roster.findEmployeeByActiveSessionId('newer-turn', { homeDir })?.id).toBe(owner.id);
+});
+
+it('re-reads a title-only edit on a user-owned title from both stores', async () => {
+  expect((await patch({ title: '手动标题' })).ok).toBe(true);
+  expect(store.getPersistedSessionMetadata(sid)?.title).toBe('手动标题');
+  expect(roster.readEmployeesStoreStrict({ homeDir }).employees[0].name).toBe('手动标题');
+});
+
+it('same-team duplicate name fails before either store changes', async () => {
+  seed([owner, { ...extra, id: 'emp-other', name: '已有名称', activeSessionId: 'another' }]);
+  const before = [raw('sessions.json'), raw('employees.json')];
+  expect((await patch({ title: '已有名称', titleSource: 'user' })).status).toBe(409);
+  expect([raw('sessions.json'), raw('employees.json')]).toEqual(before);
+});
+
+it.each([true, false])('does not route through the first ambiguous active binding (reverse=%s)', reverse => {
+  seed(reverse ? [extra, owner] : [owner, extra]);
+  expect(roster.findEmployeeByActiveSessionId(sid, { homeDir })).toBeUndefined();
+});

@@ -1095,6 +1095,41 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it.each([false, true])('shows the persisted user title with duplicate active bindings (reverse=%s)', async reverse => {
+    mocks.isTauri = true;
+    const time = '2026-01-01T00:00:00.000Z';
+    const current = {
+      id: 'round-next', agentDir: '/work/round', title: '校对组长', titleSource: 'user' as const,
+      createdAt: time, lastActiveAt: time,
+    };
+    const formal = {
+      id: 'emp-a', teamAgentId: 'round-team', name: current.title, activeSessionId: current.id,
+      archivedSessionIds: ['round-old'], createdAt: time, updatedAt: time,
+    };
+    const other = { ...formal, id: current.id, name: 'New Chat', archivedSessionIds: [] };
+    const rows = reverse ? [other, formal] : [formal, other];
+    mocks.invoke.mockImplementation(async (cmd: string): Promise<unknown> =>
+      cmd === 'cmd_list_employees' ? rows : undefined);
+    mocks.projects.push({ id: 'round-team', agentId: 'round-team', name: '校对团队', path: current.agentDir });
+    mocks.taskData.sessions.push(current);
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1, preferredMode: 'rail', collapsedWorkspaceKeys: [], showAutomationSessions: true, sessionView: 'all',
+    }));
+    renderSidebar();
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    expandAllTeamCards();
+    await act(async () => {
+      await Promise.resolve();
+      window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+        detail: { sessionId: current.id, title: current.title },
+      }));
+      await Promise.resolve();
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_list_employees', expect.anything());
+    expect(screen.getByText(current.title).closest('[data-global-sidebar-session-row]')).toBeTruthy();
+    expect(screen.queryByText(other.name)).not.toBeInTheDocument();
+  });
+
   it('renames an employee-bound sidebar row immediately with displayed employee name prefilled and survives listEmployees reload', async () => {
     mocks.isTauri = true;
     const storedEmployee = {
