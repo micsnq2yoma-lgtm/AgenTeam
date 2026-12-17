@@ -2580,7 +2580,11 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         };
                         let _peer_guard = peer_lock.lock().await;
                         let link = agent_link_for_loop.read().await.clone();
-                        if let Err(error) = config_store::check_private_turn(&session_key, &link.agent_id, &link.channel_id) {
+                        let ownership = match link {
+                            Some(link) => config_store::check_private_turn(&session_key, &link.agent_id, &link.channel_id),
+                            None => Ok(()),
+                        };
+                        if let Err(error) = ownership {
                             drop(_peer_guard);
                             adapter_for_reply.ack_clear(&chat_id, &message_id).await;
                             let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
