@@ -2103,6 +2103,75 @@ it('auto-approves builtin cron tool calls without a card but keeps interactive a
   await expect(interactive).resolves.toMatchObject({ behavior: 'deny' });
 });
 
+it.each([
+  ['builtin', 'group'], ['builtin', 'private'], ['builtin', 'desktop'],
+  ['external', 'group'], ['integrated', 'legacy-group'], ['external', 'private'],
+  ['external', 'desktop'], ['external', 'legacy-group'], ['builtin', 'legacy-group'],
+] as const)('checks cold scheduled Goal authority before %s dispatch (%s)', async (kind, peer) => {
+  const workspacePath = join(state.home, 'goal-policy');
+  await mkdir(workspacePath);
+  const sessionId = randomUUID();
+  const group = peer === 'group' || peer === 'legacy-group';
+  await store.saveSessionMetadata({
+    id: sessionId, agentDir: workspacePath, title: 'Synthetic', createdAt: 't', lastActiveAt: 't',
+    runtime: kind === 'builtin' ? 'builtin' : 'codex',
+    ...(peer === 'legacy-group' ? { source: 'telegram_group' as const } : {
+      origin: peer === 'desktop' ? { kind: 'desktop' as const, surface: 'unknown' as const }
+        : { kind: 'agent-channel' as const, surface: 'channel_message' as const, imGroup: group },
+    }),
+  });
+  const { createGoalOrchestrator } = await import('../session-engine/goal-orchestrator');
+  const goal = {
+    sessionId, workspacePath, id: 'synthetic', objective: 'Check', status: 'active' as const,
+    turnCount: 1, revision: 1, controlRevision: 1, endConditions: { aiCanExit: true },
+  };
+  const management = vi.fn(async (_path: string, _method?: string, body?: Record<string, unknown>) =>
+    ({ ok: true, applied: true, goal, turn: { queueId: body?.queueId, turnNumber: 2 } }));
+  const orchestrator = createGoalOrchestrator(management);
+  const request = { goal, queueId: randomUUID(), expectedControlRevision: 1, turnNumber: 2 };
+  const prepareScheduledTurn = vi.fn(async () => ({ success: true, sessionId, permissionMode: 'custom' }));
+  const getLiveSessionState = () => ({ sessionState: 'idle' as const, isBusy: false });
+  if (kind !== 'builtin') {
+    const runInjectedTurn = vi.fn(async () => ({ success: true, enqueued: true }));
+    const engine = { kind, prepareScheduledTurn, getLiveSessionState, runInjectedTurn };
+    const result = await orchestrator.runScheduledTurn(engine, request);
+    if (group) {
+      expect(result).toMatchObject({ success: false, status: 403, enqueued: false });
+      expect(prepareScheduledTurn).not.toHaveBeenCalled();
+      expect(runInjectedTurn).not.toHaveBeenCalled();
+      expect(management).not.toHaveBeenCalled();
+    } else {
+      expect(result.success).toBe(true);
+      expect(runInjectedTurn).toHaveBeenCalledOnce();
+    }
+    return;
+  }
+
+  await agent.initializeAgent(workspacePath, null, sessionId, { preWarmDisabled: true });
+  const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+  const turn = await import('../builtin-session/turn');
+  const checks: unknown[] = [];
+  state.beforeResult.mockImplementationOnce(async () => {
+    const owner = turn.peekPendingOutputOwner();
+    const options = state.query.mock.calls.at(-1)![0].options as Options;
+    const signal = new AbortController().signal;
+    const input = { command: "agenteam record create 'synthetic'" };
+    const ask = await options.canUseTool!('Bash', input, { signal, toolUseID: 'check', requestId: 'check' });
+    const pre = await options.hooks!.PreToolUse![0].hooks[0]({
+      hook_event_name: 'PreToolUse', session_id: sessionId, transcript_path: '', cwd: '',
+      tool_name: 'Bash', tool_input: input, tool_use_id: 'check', permission_mode: 'bypassPermissions',
+    }, undefined, { signal });
+    checks.push(owner?.sourceItem?.turnOwner?.kind, owner?.requestId, ask?.behavior, pre);
+  });
+  const result = await orchestrator.runScheduledTurn({ ...engine, prepareScheduledTurn, getLiveSessionState }, request);
+  expect(result.success).toBe(true);
+  expect(checks.slice(0, 2)).toEqual(['goal', null]);
+  expect.soft(checks[2]).toBe(group ? 'deny' : 'allow');
+  const denial = { hookSpecificOutput: { permissionDecision: 'deny' } };
+  if (group) expect(checks[3]).toMatchObject(denial);
+  else expect(checks[3]).not.toMatchObject(denial);
+});
+
 it('keeps group tool grants scoped to the FIFO output owner across both SDK hooks', async () => {
   const options = await startSdkContractSession();
   const { imRequestRegistry } = await import('../utils/im-request-registry');
@@ -2111,11 +2180,11 @@ it('keeps group tool grants scoped to the FIFO output owner across both SDK hook
   (await import('../builtin-session/config')).configState.currentPermissionMode = 'custom';
   const source = 'telegram_group';
   const sessionId = agent.getSessionId();
-  const requests = ['owner-1', 'guest', 'owner-2'];
+  const requests = ['owner-1', 'guest', 'configured-deny', 'owner-2'];
   try {
     for (const id of requests) {
       imRequestRegistry.register(id, sessionId, source).groupPolicy = imGroupPolicy({
-        source, senderIsOwner: id !== 'guest',
+        source, senderIsOwner: id !== 'guest', groupToolsDeny: id === 'configured-deny' ? ['Bash'] : [],
       });
       turn.pushPendingOutputOwner({ queueId: id, requestId: id, channelSessionId: sessionId,
         assistantChannelDelivery: 'reply-router' });
@@ -2125,13 +2194,14 @@ it('keeps group tool grants scoped to the FIFO output owner across both SDK hook
       const signal = new AbortController().signal;
       const input = { command: "agenteam record create 'note'" };
       const ask = await options.canUseTool!('Bash', input, { signal, toolUseID: id, requestId: id });
-      expect(ask?.behavior).toBe(id === 'guest' ? 'deny' : 'allow');
+      const denied = id === 'guest' || id === 'configured-deny';
+      expect(ask?.behavior).toBe(denied ? 'deny' : 'allow');
       const pre = await options.hooks!.PreToolUse![0].hooks[0]({
         hook_event_name: 'PreToolUse', session_id: sessionId, transcript_path: '', cwd: '',
         tool_name: 'Bash', tool_input: input, tool_use_id: id, permission_mode: 'bypassPermissions',
       }, undefined, { signal });
       const denial = { hookSpecificOutput: { permissionDecision: 'deny' } };
-      if (id === 'guest') expect(pre).toMatchObject(denial);
+      if (denied) expect(pre).toMatchObject(denial);
       else expect(pre).not.toMatchObject(denial);
       turn.popPendingOutputOwner();
     }
