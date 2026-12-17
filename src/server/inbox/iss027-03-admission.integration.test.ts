@@ -157,6 +157,54 @@ function replyAck(res: ServerResponse, messageId: string): void {
   }));
 }
 
+function expectRequestEnvelope(
+  request: Record<string, unknown> | undefined,
+  expected: {
+    messageId: string;
+    toSessionId: string;
+    sourceKind: 'internal-session' | 'external-cli';
+    fromSessionId: string | null;
+    text: string;
+    replyBack: boolean;
+    fromLabel?: string;
+  },
+): void {
+  const message = request?.message as Record<string, unknown> | undefined;
+  expect(message).toBeDefined();
+  expect(message).toMatchObject({
+    kind: 'request',
+    messageId: expected.messageId,
+    toSessionId: expected.toSessionId,
+    sourceKind: expected.sourceKind,
+    text: expected.text,
+    replyBack: expected.replyBack,
+  });
+  if (expected.fromSessionId) {
+    expect(message?.fromSessionId).toBe(expected.fromSessionId);
+  } else {
+    expect(message).not.toHaveProperty('fromSessionId');
+  }
+  if (expected.fromLabel) {
+    expect(message?.fromLabel).toBe(expected.fromLabel);
+  } else {
+    expect(typeof message?.fromLabel).toBe('string');
+    expect((message?.fromLabel as string).length).toBeGreaterThan(0);
+  }
+  const event = message?.sessionEvent as Record<string, unknown> | undefined;
+  expect(event).toMatchObject({
+    sourceKind: expected.sourceKind,
+    sourceLabel: message?.fromLabel,
+    targetSessionId: expected.toSessionId,
+    payload: expected.text,
+    sourceNotification: expected.replyBack ? 'auto' : 'none',
+  });
+  if (expected.fromSessionId) {
+    expect(event?.sourceSessionId).toBe(expected.fromSessionId);
+  } else {
+    expect(event).not.toHaveProperty('sourceSessionId');
+  }
+}
+
 function internalMeta(requestId: string, snippet = 'snippet-not-id'): InboxTurnMeta {
   return {
     fromSessionId: 'sA',
@@ -327,6 +375,15 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(result.status).toBe(200);
     expect(result.response).toMatchObject({ delivered: true, messageId: 'expected-match' });
     expect(server.requests).toHaveLength(1);
+    expectRequestEnvelope(server.requests[0], {
+      messageId: 'expected-match',
+      toSessionId: 'sB',
+      sourceKind: 'external-cli',
+      fromSessionId: null,
+      text: 'work',
+      replyBack: false,
+      fromLabel: 'External CLI',
+    });
     expect(readInboxRequestRecord('expected-match', { homeDir: dir })).toMatchObject({
       state: 'accepted_no_reply',
       targetOwner: { employeeId: 'emp-b', teamAgentId: 'team-b', activeSessionId: 'sB' },
@@ -363,6 +420,14 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     }, 'internal-session');
     expect(result.status).toBe(200);
     expect(server.requests).toHaveLength(2);
+    expectRequestEnvelope(server.requests[1], {
+      messageId: 'cross-team-standalone',
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sUser',
+      text: 'work',
+      replyBack: true,
+    });
     expect(readInboxRequestRecord('cross-team-standalone', { homeDir: dir })).toMatchObject({
       state: 'awaiting_reply',
       targetOwner: { employeeId: 'emp-b', activeSessionId: 'sB' },
@@ -381,6 +446,14 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     }, 'internal-session');
     expect(result.status).toBe(200);
     expect(server.requests).toHaveLength(3);
+    expectRequestEnvelope(server.requests[2], {
+      messageId: 'same-team-allowed',
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sC',
+      text: 'work',
+      replyBack: true,
+    });
     expect(readInboxRequestRecord('same-team-allowed', { homeDir: dir })).toMatchObject({
       state: 'awaiting_reply',
       targetOwner: { employeeId: 'emp-b', activeSessionId: 'sB' },
@@ -424,6 +497,14 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     }, 'internal-session');
     expect(initial.status).toBe(200);
     expect(server.requests).toHaveLength(1);
+    expectRequestEnvelope(server.requests[0], {
+      messageId,
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'work',
+      replyBack: true,
+    });
     const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
     const before = readFileSync(recordFile, 'utf8');
 
@@ -528,6 +609,14 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(first.status).toBe(200);
     expect(first.response).toMatchObject({ delivered: true, messageId });
     expect(server.requests).toHaveLength(1);
+    expectRequestEnvelope(server.requests[0], {
+      messageId,
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'do work',
+      replyBack: true,
+    });
     const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
     const afterFirst = readFileSync(recordFile, 'utf8');
 
@@ -573,6 +662,14 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(rejected.status).toBe(409);
     expect(rejected.response.error?.code).toBe('rejected');
     expect(server.requests).toHaveLength(3);
+    expectRequestEnvelope(server.requests[2], {
+      messageId: rejectId,
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'reject me',
+      replyBack: true,
+    });
     const rejectFile = join(dir, 'inbox-requests', `${rejectId}.json`);
     const afterReject = readFileSync(rejectFile, 'utf8');
     const rejectReplay = await handleAdminInbox('sA', rejectPayload, 'internal-session');
@@ -591,6 +688,14 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
       handleAdminInbox('sA', concurrentPayload, 'internal-session'),
     ]);
     expect(server.requests).toHaveLength(4);
+    expectRequestEnvelope(server.requests[3], {
+      messageId: 'replay-concurrent',
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'concurrent',
+      replyBack: true,
+    });
     expect([firstConcurrent.status, secondConcurrent.status].sort()).toEqual([200, 502]);
     const inFlight = firstConcurrent.status === 502 ? firstConcurrent : secondConcurrent;
     expect(inFlight.response).toMatchObject({

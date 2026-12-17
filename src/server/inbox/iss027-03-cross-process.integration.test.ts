@@ -132,10 +132,15 @@ if (mode === 'hold-until-killed') {
     process.env.VITEST = '1';
     const pauseSignal = process.env.D4_PAUSE_SIGNAL;
     const continueFile = process.env.D4_CONTINUE_FILE;
-    guard.__setInboxRegistrationReadMissingHookForTest((messageId) => {
+    const pauseHook = (messageId) => {
       writeFileSync(pauseSignal, JSON.stringify({ paused: true, messageId }), 'utf8');
       waitForFileSync(continueFile);
-    });
+    };
+    if (process.env.D4_PAUSE_POINT === 'pre-lock') {
+      guard.__setInboxRegistrationPreLockHookForTest(pauseHook);
+    } else {
+      guard.__setInboxRegistrationReadMissingHookForTest(pauseHook);
+    }
   }
   const admin = await import(pathToFileURL(process.env.D4_ADMIN_PATH).href);
   const sourceKind = process.env.D4_SOURCE_KIND || 'external-cli';
@@ -209,6 +214,9 @@ function assertSyntheticSpawnIsolation(env: Record<string, string>): void {
   }
   if (env.D4_PAUSE_ON_MISSING && env.D4_PAUSE_ON_MISSING !== '1') {
     throw new Error('invalid D4_PAUSE_ON_MISSING flag');
+  }
+  if (env.D4_PAUSE_POINT && env.D4_PAUSE_POINT !== 'read-missing' && env.D4_PAUSE_POINT !== 'pre-lock') {
+    throw new Error('invalid D4_PAUSE_POINT value');
   }
   const expectedGuard = resolve(process.cwd(), 'src', 'server', 'inbox', 'delivery-guard.ts');
   if (resolve(env.D4_GUARD_PATH ?? '') !== expectedGuard) {
@@ -328,6 +336,36 @@ interface DeliveryRecord {
   toSessionId: string;
   text: string;
   replyBack: boolean;
+  sourceKind: string;
+  fromSessionId: string | null;
+  fromLabel: string;
+  eventSourceKind: string;
+  eventSourceSessionId: string | null;
+  eventSourceLabel: string;
+  eventTargetSessionId: string;
+  eventPayload: string;
+  eventNotification: string;
+}
+
+function expectExternalDelivery(
+  record: DeliveryRecord | undefined,
+  expected: { messageId: string; toSessionId: string; text: string; replyBack: boolean },
+): void {
+  expect(record).toMatchObject({
+    messageId: expected.messageId,
+    toSessionId: expected.toSessionId,
+    text: expected.text,
+    replyBack: expected.replyBack,
+    sourceKind: 'external-cli',
+    fromSessionId: null,
+    fromLabel: 'External CLI',
+    eventSourceKind: 'external-cli',
+    eventSourceSessionId: null,
+    eventSourceLabel: 'External CLI',
+    eventTargetSessionId: expected.toSessionId,
+    eventPayload: expected.text,
+    eventNotification: expected.replyBack ? 'auto' : 'none',
+  });
 }
 
 async function startDeliveryServer(): Promise<{
@@ -348,6 +386,17 @@ async function startDeliveryServer(): Promise<{
           toSessionId?: unknown;
           text?: unknown;
           replyBack?: unknown;
+          sourceKind?: unknown;
+          fromSessionId?: unknown;
+          fromLabel?: unknown;
+          sessionEvent?: {
+            sourceKind?: unknown;
+            sourceSessionId?: unknown;
+            sourceLabel?: unknown;
+            targetSessionId?: unknown;
+            payload?: unknown;
+            sourceNotification?: unknown;
+          };
         };
       } = {};
       try {
@@ -356,11 +405,21 @@ async function startDeliveryServer(): Promise<{
         // Record the empty delivery below so assertion failures show a hit.
       }
       const message = parsed.message ?? {};
+      const event = message.sessionEvent ?? {};
       deliveries.push({
         messageId: typeof message.messageId === 'string' ? message.messageId : '',
         toSessionId: typeof message.toSessionId === 'string' ? message.toSessionId : '',
         text: typeof message.text === 'string' ? message.text : '',
         replyBack: message.replyBack === true,
+        sourceKind: typeof message.sourceKind === 'string' ? message.sourceKind : '',
+        fromSessionId: typeof message.fromSessionId === 'string' ? message.fromSessionId : null,
+        fromLabel: typeof message.fromLabel === 'string' ? message.fromLabel : '',
+        eventSourceKind: typeof event.sourceKind === 'string' ? event.sourceKind : '',
+        eventSourceSessionId: typeof event.sourceSessionId === 'string' ? event.sourceSessionId : null,
+        eventSourceLabel: typeof event.sourceLabel === 'string' ? event.sourceLabel : '',
+        eventTargetSessionId: typeof event.targetSessionId === 'string' ? event.targetSessionId : '',
+        eventPayload: typeof event.payload === 'string' ? event.payload : '',
+        eventNotification: typeof event.sourceNotification === 'string' ? event.sourceNotification : '',
       });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
@@ -392,7 +451,7 @@ function adminSendEnv(
     callerSession?: string;
     expectedOwner?: string;
     signalName: string;
-    pause?: { signal: string; continueFile: string };
+    pause?: { signal: string; continueFile: string; point?: 'read-missing' | 'pre-lock' };
   },
 ): Record<string, string> {
   return {
@@ -411,6 +470,7 @@ function adminSendEnv(
     ...(options.pause
       ? {
           D4_PAUSE_ON_MISSING: '1',
+          D4_PAUSE_POINT: options.pause.point ?? 'read-missing',
           D4_PAUSE_SIGNAL: options.pause.signal,
           D4_CONTINUE_FILE: options.pause.continueFile,
         }
@@ -711,7 +771,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       });
 
       expect(delivery.deliveries).toHaveLength(1);
-      expect(delivery.deliveries[0]).toMatchObject({
+      expectExternalDelivery(delivery.deliveries[0], {
         messageId,
         toSessionId: winnerTarget,
         text: winnerPrompt,
@@ -827,7 +887,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       }
       expect([signalA.status, signalB.status]).toContain(200);
       expect(delivery.deliveries).toHaveLength(1);
-      expect(delivery.deliveries[0]).toMatchObject({
+      expectExternalDelivery(delivery.deliveries[0], {
         messageId,
         toSessionId: 'sC',
         text: 'same-standalone-request',
@@ -881,6 +941,12 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       });
       expect(await first.exit).toBe(0);
       expect(delivery.deliveries).toHaveLength(1);
+      expectExternalDelivery(delivery.deliveries[0], {
+        messageId,
+        toSessionId: 'sA',
+        text: 'original-request',
+        replyBack: false,
+      });
 
       const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
       const persistedBefore = readFileSync(recordFile, 'utf8');
@@ -929,6 +995,82 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
     }
   }, 40000);
 
+  it('rejects an under-lock duplicate when expectedOwnerEmployeeId mismatches the admitted owner', async () => {
+    const dir = makeDir();
+    seedEmployees(dir, [
+      { employeeId: 'emp-a', sessionId: 'sA' },
+      { employeeId: 'emp-b', sessionId: 'sB' },
+    ]);
+    const delivery = await startDeliveryServer();
+    try {
+      const messageId = 'm-dup-owner-under-lock';
+      const continueFile = join(dir, 'under-lock-continue');
+      const pauseA = join(dir, 'under-lock-pause-a.json');
+      const duplicateEnv = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sA',
+        messageId,
+        prompt: 'under-lock-original',
+        expectedOwner: 'emp-b',
+        signalName: 'under-lock-duplicate.json',
+        pause: { signal: pauseA, continueFile, point: 'pre-lock' },
+      });
+      const duplicate = spawnChild(duplicateEnv);
+      const pauseSignal = await waitForSignal(pauseA, duplicate.child, duplicate.stderr);
+      expect(pauseSignal).toMatchObject({ paused: true, messageId });
+
+      // The first process has read a missing record and paused before taking
+      // the lock. A second independent process now admits and delivers the id.
+      const winnerEnv = adminSendEnv(dir, delivery.port, {
+        toSessionId: 'sA',
+        messageId,
+        prompt: 'under-lock-original',
+        signalName: 'under-lock-winner.json',
+      });
+      const winner = spawnChild(winnerEnv);
+      const winnerSignal = await waitForSignal(
+        winnerEnv.D4_CHILD_SIGNAL,
+        winner.child,
+        winner.stderr,
+      );
+      expect(winnerSignal).toMatchObject({
+        status: 200,
+        response: { delivered: true, messageId, replyBack: false },
+      });
+      expect(await winner.exit).toBe(0);
+      expect(delivery.deliveries).toHaveLength(1);
+      expectExternalDelivery(delivery.deliveries[0], {
+        messageId,
+        toSessionId: 'sA',
+        text: 'under-lock-original',
+        replyBack: false,
+      });
+
+      const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
+      const persistedBefore = readFileSync(recordFile, 'utf8');
+      writeFileSync(continueFile, 'go', 'utf8');
+      const duplicateSignal = await waitForSignal(
+        duplicateEnv.D4_CHILD_SIGNAL,
+        duplicate.child,
+        duplicate.stderr,
+      );
+      expect(duplicateSignal.status).toBe(409);
+      expect(duplicateSignal.response).toMatchObject({
+        delivered: false,
+        messageId,
+        error: { code: 'TARGET_PERMISSION_DENIED' },
+      });
+      expect(await duplicate.exit).toBe(0);
+      expect(delivery.deliveries).toHaveLength(1);
+      expect(readFileSync(recordFile, 'utf8')).toBe(persistedBefore);
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'accepted_no_reply',
+        targetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+      });
+    } finally {
+      await delivery.close();
+    }
+  }, 40000);
+
   it('keeps the existing same-messageId changed-prompt duplicate convention without storing request bodies', async () => {
     const dir = makeDir();
     seedEmployee(dir, 'emp-a', 'sA');
@@ -949,6 +1091,12 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       });
       expect(await first.exit).toBe(0);
       expect(delivery.deliveries).toHaveLength(1);
+      expectExternalDelivery(delivery.deliveries[0], {
+        messageId,
+        toSessionId: 'sA',
+        text: 'original-private-body',
+        replyBack: false,
+      });
 
       const recordFile = join(dir, 'inbox-requests', `${messageId}.json`);
       const persistedBefore = readFileSync(recordFile, 'utf8');

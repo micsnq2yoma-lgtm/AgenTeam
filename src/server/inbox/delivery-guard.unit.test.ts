@@ -519,4 +519,41 @@ describe('reset gate: same-turn per-message settlement, restart and retention', 
     if (reclaimed.ok) await reclaimed.lease.release();
     expect(existsSync(join(dir, 'inbox-locks', 'employee-emp-b.lock'))).toBe(false);
   });
+
+  it('isolates sourceKind in duplicate conflict with all other identity fields fixed', () => {
+    const dir = makeDir();
+    seedEmployees(dir, [
+      { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
+      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+    ]);
+    const original = {
+      messageId: 'm-source-kind-single-variable',
+      fromSessionId: 'sA',
+      toSessionId: 'sB',
+      sourceKind: 'internal-session' as const,
+      replyBack: true,
+      caller: { kind: 'internal-session' as const, sessionId: 'sA' },
+    };
+    expect(registerInboxRequest(original, { homeDir: dir })).toMatchObject({ ok: true });
+    const recordFile = join(dir, 'inbox-requests', 'm-source-kind-single-variable.json');
+    const before = readFileSync(recordFile, 'utf8');
+
+    // Flip only sourceKind; fromSessionId, toSessionId, replyBack and caller
+    // stay identical. The real admin route cannot reach this pair because
+    // external-cli forces fromSessionId=null/replyBack=false and internal-
+    // session requires a non-empty callerSessionId. This directly isolates the
+    // guard's sourceKind comparison without inventing authorization.
+    const changed = registerInboxRequest({
+      ...original,
+      sourceKind: 'external-cli',
+    }, { homeDir: dir });
+    expect(changed).toMatchObject({ ok: false, code: 'MESSAGE_ID_CONFLICT' });
+    expect(readFileSync(recordFile, 'utf8')).toBe(before);
+    expect(readInboxRequestRecord(original.messageId, { homeDir: dir })).toMatchObject({
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      toSessionId: 'sB',
+      replyBack: true,
+    });
+  });
 });

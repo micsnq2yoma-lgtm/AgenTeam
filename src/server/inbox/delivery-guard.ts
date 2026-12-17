@@ -41,6 +41,7 @@ export interface InboxGuardOptions {
 }
 
 let registrationReadMissingTestHook: ((messageId: string) => void) | null = null;
+let registrationPreLockTestHook: ((messageId: string) => void) | null = null;
 
 /** Deterministic test-only pause seam after a registration read found no record. */
 export function __setInboxRegistrationReadMissingHookForTest(
@@ -50,6 +51,16 @@ export function __setInboxRegistrationReadMissingHookForTest(
     throw new Error('__setInboxRegistrationReadMissingHookForTest is only available in tests');
   }
   registrationReadMissingTestHook = hook;
+}
+
+/** Deterministic test-only pause seam after the early read missed and before lock acquisition. */
+export function __setInboxRegistrationPreLockHookForTest(
+  hook: ((messageId: string) => void) | null,
+): void {
+  if (!process.env.VITEST) {
+    throw new Error('__setInboxRegistrationPreLockHookForTest is only available in tests');
+  }
+  registrationPreLockTestHook = hook;
 }
 
 export interface PendingInboxRequest {
@@ -949,6 +960,7 @@ export function registerInboxRequest(input: {
       replyBack: input.replyBack,
     });
   }
+  registrationPreLockTestHook?.(messageId);
   const before = resolveSessionOwnership(toSessionId, { ...options, caller });
   if (before.deleted) {
     return { ok: false, code: 'SESSION_DELETED', error: `Target session '${toSessionId}' has been deleted and cannot receive messages.`, ownership: before };
