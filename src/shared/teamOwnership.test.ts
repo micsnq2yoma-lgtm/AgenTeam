@@ -280,6 +280,16 @@ it('rescues stale employee metadata only for a verified active desk in its own t
   expect(isOrphanedTeamSession(session, context)).toBe(false);
   expect(isSessionOwnedByTeam(session, newTeam, context)).toBe(true);
   const deleted = new Set(['shared']);
+  const persisted = { id: 'shared', employeeId: 'deleted-a', agentDir: WIN_TARGET };
+  expect(isSessionOwnedByTeam(persisted, newTeam, context, deleted)).toBe(true);
+  for (const agentId of [null, '', 'other']) {
+    expect(isSessionOwnedByTeam({ ...persisted, agentId }, newTeam, context, deleted)).toBe(false);
+  }
+  const ambiguous = createTeamOwnershipContext([newTeam, { ...other, path: WIN_TARGET }], [
+    { id: 'b', teamAgentId: 'team-new', activeSessionId: 'shared' },
+  ]);
+  expect(isSessionOwnedByTeam(persisted, newTeam, ambiguous, deleted)).toBe(false);
+  expect(isSessionOwnedByTeam(session, newTeam, ambiguous, deleted)).toBe(false);
   expect(isSessionOwnedByTeam(session, newTeam, context, deleted)).toBe(true);
   for (const employeeId of ['b', undefined]) {
     expect(isSessionOwnedByTeam({ ...session, employeeId }, newTeam, context, deleted)).toBe(false);

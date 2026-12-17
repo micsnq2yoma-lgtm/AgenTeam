@@ -15,7 +15,7 @@
  * - Legacy EmployeeRecords with missing/empty `teamAgentId` are incomplete
  *   records, not dead ones: they never throw and never poison their sessions.
  */
-import { workspacePathsEqual } from './workspacePath';
+import { normalizeWorkspacePathIdentity, workspacePathsEqual } from './workspacePath';
 
 export interface TeamOwnershipProject {
   id?: string | null;
@@ -41,6 +41,7 @@ export interface TeamOwnershipContext {
   liveTeamIds: ReadonlySet<string>;
   /** Null means competing active claims. Archives never establish an active claim. */
   activeProjects: ReadonlyMap<string, TeamOwnershipProject | null>;
+  ambiguousPaths: ReadonlySet<string>;
   employeeById: ReadonlyMap<string, TeamOwnershipEmployee>;
   /** Sessions owned by a live employee, mapped to that employee's live team. */
   liveSessionOwners: ReadonlyMap<string, string>;
@@ -103,8 +104,13 @@ export function createTeamOwnershipContext(
 ): TeamOwnershipContext {
   const liveTeamIds = new Set<string>();
   const projectById = new Map<string, TeamOwnershipProject>();
+  const paths = new Set<string>();
+  const ambiguousPaths = new Set<string>();
   const activeProjects = new Map<string, TeamOwnershipProject | null>();
   for (const project of projects) {
+    const path = normalizeWorkspacePathIdentity(project.path ?? '');
+    if (paths.has(path)) ambiguousPaths.add(path);
+    paths.add(path);
     for (const id of projectIdentityIds(project)) {
       liveTeamIds.add(id);
       projectById.set(id, project);
@@ -143,7 +149,7 @@ export function createTeamOwnershipContext(
     deadEmployeeSessionIds.delete(sessionId);
   }
 
-  return { liveTeamIds, activeProjects, employeeById, liveSessionOwners, deadEmployeeSessionIds };
+  return { liveTeamIds, activeProjects, ambiguousPaths, employeeById, liveSessionOwners, deadEmployeeSessionIds };
 }
 
 /** True when the session carries or inherits an owner from a deleted team. */
@@ -165,7 +171,11 @@ export function isOrphanedTeamSession(
   }
   if (employeeId) {
     const employee = context.employeeById.get(employeeId);
-    if (!employee) return !active;
+    if (!employee) {
+      const path = normalizeWorkspacePathIdentity(session.agentDir ?? '');
+      return !active || !path || context.ambiguousPaths.has(path)
+        || (session.agentId !== undefined && !explicitTeam);
+    }
     const employeeTeam = employeeTeamId(employee);
     // Explicit dead team is rejected; legacy empty teamAgentId is retained.
     if (employeeTeam && !context.liveTeamIds.has(employeeTeam)) return true;
@@ -185,7 +195,7 @@ export function isSessionOwnedByTeam(
 ): boolean {
   // The roster reader independently verifies reassignment on disk. A stale
   // copy of the original desk or an archived reference must not override deletion.
-  if (deletedSessionIds?.has(session.id) && (!trimmed(session.employeeId) || !trimmed(session.agentId)
+  if (deletedSessionIds?.has(session.id) && (!trimmed(session.employeeId)
     || context.employeeById.has(trimmed(session.employeeId)) || !context.activeProjects.get(session.id))) {
     return false;
   }

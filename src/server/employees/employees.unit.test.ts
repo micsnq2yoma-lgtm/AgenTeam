@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createSessionMetadata } from '../types/session';
 import type { AgentConfig } from '../../shared/types/agent';
 import { resolveSessionConfig } from '../utils/resolve-session-config';
 import {
@@ -919,6 +920,41 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     const fixturePath = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__', 'node_written_employees.json');
     const fixture = readFileSync(fixturePath, 'utf8').replace(/\r\n/g, '\n');
     expect(written).toBe(fixture);
+  });
+
+  it('retains reassignment without agentId only with unique persisted project evidence', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'agenteam-reassigned-'));
+    tempDirs.push(homeDir);
+    const dir = dirname(resolveEmployeesFilePath({ homeDir }));
+    const session = createSessionMetadata('/work/', { employeeId: 'a' });
+    expect(session).not.toHaveProperty('agentId');
+    const employee = {
+      id: 'b', name: 'B', teamAgentId: 'project', activeSessionId: session.id,
+      archivedSessionIds: [], createdAt: session.createdAt, updatedAt: session.createdAt,
+    };
+    writeEmployeesStore({
+      version: 1, employees: [employee], deletedEmployeeIds: ['a'], deletedSessionIds: [session.id],
+    }, { homeDir });
+    const project = { id: 'project', agentId: 'team', path: '/work' };
+    const conflict = { id: 'new', agentId: 'other', path: '/work' };
+    const read = (sessions: unknown[], projects = [project]) => {
+      writeFileSync(join(dir, 'projects.json'), JSON.stringify(projects));
+      writeFileSync(join(dir, 'sessions.json'), JSON.stringify(sessions));
+      return readEmployees({ homeDir }).map((item) => item.id);
+    };
+    expect(read([session])).toEqual(['b']);
+    expect(read([session])).toEqual(['b']);
+    const explicit = { ...session, agentId: 'team' };
+    expect(read([explicit])).toEqual(['b']);
+    expect(read([explicit], [project, conflict])).toEqual([]);
+    expect(read([session], [project, conflict])).toEqual([]);
+    writeEmployees(readEmployees({ homeDir }), { homeDir });
+    expect(read([session])).toEqual(['b']);
+    expect(read([session], [conflict])).toEqual([]);
+    expect(read([session, session])).toEqual([]);
+    for (const agentId of [null, '', 42, 'other']) expect(read([{ ...session, agentId }])).toEqual([]);
+    expect(readEmployeesStoreStrict({ homeDir }).employees[0].id).toBe('b');
+    expect(readEmployeesStoreStrict({ homeDir }).deletedSessionIds).toEqual([session.id]);
   });
 
   it('requires proof of a different deleted owner before retaining a tombstoned desk', async () => {

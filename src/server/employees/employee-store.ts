@@ -379,13 +379,14 @@ function reassignedDesks(store: EmployeesStoreState, options?: EmployeeStoreOpti
       const { employeeId, agentId, agentDir } = matches[0];
       if (typeof employeeId !== 'string' || !employeeId.trim() || employeeId === emp.id
         || !store.deletedEmployeeIds.includes(employeeId) || !emp.teamAgentId?.trim()
-        || typeof agentId !== 'string' || !agentId.trim()
         || typeof agentDir !== 'string' || !agentDir.trim()) continue;
-      if (projects.some((project) => {
-        const ids = [project.id, project.agentId];
-        return ids.includes(agentId) && ids.includes(emp.teamAgentId)
-          && typeof project.path === 'string' && workspacePathsEqual(project.path, agentDir);
-      })) protectedIds.add(emp.id);
+      const roots = projects.filter((project) =>
+        typeof project.path === 'string' && workspacePathsEqual(project.path, agentDir));
+      if (roots.length !== 1) continue;
+      const ids = [roots[0].id, roots[0].agentId];
+      if (!ids.includes(emp.teamAgentId)) continue;
+      if (agentId !== undefined && (typeof agentId !== 'string' || !agentId.trim() || !ids.includes(agentId))) continue;
+      protectedIds.add(emp.id);
     }
   } catch {
     // Missing or unreadable evidence cannot override a deletion.
@@ -431,10 +432,16 @@ export function writeEmployees(
   options?: EmployeeStoreOptions,
 ): void {
   const existing = readEmployeesStoreStrict(options);
+  // A roster write must not turn an unresolved session marker into a desk
+  // deletion. Explicit removals go through removeEmployee/tombstoneDeletedSession.
+  const verified = reassignedDesks(existing, options);
+  const retained = existing.employees.filter((emp) =>
+    !existing.deletedEmployeeIds.includes(emp.id) && existing.deletedSessionIds.includes(emp.activeSessionId)
+    && !verified.has(emp.id) && !employees.some((next) => next.id === emp.id));
   writeEmployeesStore(
     {
       version: existing.version,
-      employees: [...employees],
+      employees: [...employees, ...retained],
       deletedEmployeeIds: existing.deletedEmployeeIds,
       deletedSessionIds: existing.deletedSessionIds,
     },
