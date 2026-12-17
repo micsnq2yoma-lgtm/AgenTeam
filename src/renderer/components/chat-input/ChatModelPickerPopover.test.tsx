@@ -169,6 +169,10 @@ describe('ChatModelPickerPopover', () => {
     // Favorites button and star buttons are completely absent
     expect(screen.queryByRole('button', { name: /收藏/ })).not.toBeInTheDocument();
 
+    expect(screen.getByText('Claude')).toHaveClass('text-[var(--ink-muted)]');
+    const selected = screen.getByRole('button', { name: 'Claude Opus 4.6' });
+    expect(selected.querySelector('svg[class*="--accent"]')).not.toBeNull();
+
     // Default shows first 5 models and hides the 6th behind "展开更多"
     await waitFor(() => expect(screen.getByRole('button', { name: 'Claude Opus 4.6' })).toBeVisible());
     expect(screen.queryByRole('button', { name: 'Claude 3.5 Haiku' })).not.toBeInTheDocument();

@@ -284,7 +284,7 @@ export default memo(function AgentCapabilitiesPanel({
                         className="flex min-w-0 flex-1 items-center gap-2 text-sm text-[var(--ink)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
                         {isExpanded ? <ChevronDownIcon className="h-3 w-3 shrink-0" /> : <ChevronRightIcon className="h-3 w-3 shrink-0" />}
-                        <HelperIcon className="h-3.5 w-3.5 shrink-0 text-violet-500" />
+                        <HelperIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
                         <span className="truncate font-semibold">{t('agentSettings.capabilities.title')}</span>
                     </button>
                     <button
@@ -321,7 +321,7 @@ export default memo(function AgentCapabilitiesPanel({
                     className="flex min-w-0 flex-1 items-center gap-2 text-sm text-[var(--ink)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
                     {isExpanded ? <ChevronDownIcon className="h-3 w-3 shrink-0" /> : <ChevronRightIcon className="h-3 w-3 shrink-0" />}
-                    <HelperIcon className="h-3.5 w-3.5 shrink-0 text-violet-500" />
+                    <HelperIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
                     <span className="truncate font-semibold">{t('agentSettings.capabilities.titleWithCount', { count: totalCount })}</span>
                 </button>
                 <button
@@ -382,7 +382,7 @@ export default memo(function AgentCapabilitiesPanel({
                                             onMouseDown={retainFocusOnMouseDown}
                                             className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-[var(--hover-bg)] transition-colors"
                                         >
-                                            <CapabilitiesIcon className="h-3 w-3 shrink-0 text-amber-500" />
+                                            <CapabilitiesIcon className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
                                             <p className="min-w-0 flex-1 truncate text-sm text-[var(--ink)]">{item.name}</p>
                                         </button>
                                     </ItemTooltip>
@@ -405,7 +405,7 @@ export default memo(function AgentCapabilitiesPanel({
                                             onContextMenu={e => handleAgentContextMenu(e, item.scope, item.folderName)}
                                             className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-[var(--hover-bg)] transition-colors"
                                         >
-                                            <HelperIcon className="h-3 w-3 shrink-0 text-violet-500" />
+                                            <HelperIcon className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
                                             <p className="min-w-0 flex-1 truncate text-sm text-[var(--ink)]">{item.name}</p>
                                             {item.model && (
                                                 <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1 py-0.5 text-xs text-[var(--ink-muted)]">

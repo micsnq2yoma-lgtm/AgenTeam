@@ -548,7 +548,7 @@ function ChatModelPickerContent({
             className={`min-w-0 truncate text-xs ${
               isEffortStaged && rightEffortChoices !== null
                 ? 'font-semibold text-[var(--accent)]'
-                : 'font-medium text-[var(--ink-subtle)]'
+                : 'font-medium text-[var(--ink-muted)]'
             }`}
           >
             {rightModelShortName}
@@ -597,12 +597,12 @@ function ChatModelPickerContent({
                   <span className="min-w-0 truncate">{label}</span>
                   <span className="flex shrink-0 items-center gap-1.5">
                     {defaultSubLabel && (
-                      <span className={`text-xs font-normal ${isLevelSelected ? 'text-[var(--accent)]/80' : 'text-[var(--ink-subtle)]'}`}>
+                      <span className={`text-xs font-normal ${isLevelSelected ? 'text-[var(--accent)]/80' : 'text-[var(--ink-muted)]'}`}>
                         {defaultSubLabel}
                       </span>
                     )}
                     {isModelDefaultTier && !isLevelSelected && (
-                      <span className="text-xs font-normal text-[var(--ink-subtle)]">
+                      <span className="text-xs font-normal text-[var(--ink-muted)]">
                         {t('input.reasoningDefault')}
                       </span>
                     )}
@@ -616,7 +616,7 @@ function ChatModelPickerContent({
           </div>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-center text-xs text-[var(--ink-subtle)]">
+        <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-center text-xs text-[var(--ink-muted)]">
           {t('input.reasoningUnavailable')}
         </div>
       )}
@@ -822,7 +822,7 @@ function ChatModelPickerContent({
           {/* Minimal group kicker for provider clarity */}
           {activeGroup && (
             <div className="flex items-center justify-between gap-2 px-2.5 pb-1 pt-0.5">
-              <span className="truncate text-xs font-semibold text-[var(--ink-subtle)]">
+              <span className="truncate text-xs font-semibold text-[var(--ink-muted)]">
                 {activeGroup.name}
               </span>
               {activeGroup.badge}

@@ -382,12 +382,12 @@ export function ComposerPluginPickerPopover({
       ? {
           label: t('input.pluginPicker.statusEnabled'),
           dotClass: 'bg-[var(--success)]',
-          textClass: 'text-[var(--ink-subtle)]',
+          textClass: 'text-[var(--ink-muted)]',
         }
       : {
           label: t('input.pluginPicker.statusDisabled'),
           dotClass: 'bg-[var(--ink-faint)]',
-          textClass: 'text-[var(--ink-subtle)]',
+          textClass: 'text-[var(--ink-muted)]',
         };
   };
 
@@ -453,7 +453,7 @@ export function ComposerPluginPickerPopover({
                     className={`h-4 w-4 shrink-0 ${active ? 'text-[var(--ink)]' : 'text-[var(--ink-subtle)]'}`}
                   />
                   <span className="min-w-0 truncate">{t(labelKey)}</span>
-                  <span className={`text-xs tabular-nums ${active ? 'text-[var(--accent)]' : 'text-[var(--ink-subtle)]'}`}>
+                  <span className={`text-xs tabular-nums ${active ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`}>
                     {count}
                   </span>
                   {active && (
@@ -489,7 +489,7 @@ export function ComposerPluginPickerPopover({
             </span>
           </div>
 
-          <div className="flex h-[38px] shrink-0 items-center gap-1.5 border-b border-[var(--line)] px-4 text-[var(--ink-subtle)]">
+          <div className="flex h-[38px] shrink-0 items-center gap-1.5 border-b border-[var(--line)] px-4 text-[var(--ink-muted)]">
             <SearchIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
             <input
               ref={searchRef}
@@ -497,7 +497,7 @@ export function ComposerPluginPickerPopover({
               aria-label={t('input.pluginPicker.search')}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={t('input.pluginPicker.search')}
-              className="min-w-0 flex-1 bg-transparent text-xs text-[var(--ink)] outline-none placeholder:text-[var(--ink-subtle)]"
+              className="min-w-0 flex-1 bg-transparent text-xs text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)]"
             />
           </div>
 
@@ -507,14 +507,14 @@ export function ComposerPluginPickerPopover({
                 ? t('input.pluginPicker.allPlugins')
                 : activeLabel}
             </span>
-            <span className="text-xs tabular-nums text-[var(--ink-subtle)]">
+            <span className="text-xs tabular-nums text-[var(--ink-muted)]">
               {t('input.pluginPicker.itemCount', { count: activePlugins.length })}
             </span>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
             {loading ? (
-              <div className="flex h-full items-center justify-center gap-2 text-xs text-[var(--ink-subtle)]">
+              <div className="flex h-full items-center justify-center gap-2 text-xs text-[var(--ink-muted)]">
                 <LoaderIcon aria-hidden="true" className="h-4 w-4 animate-spin" />
                 {t('input.pluginPicker.loading')}
               </div>
@@ -530,7 +530,7 @@ export function ComposerPluginPickerPopover({
                 </button>
               </div>
             ) : activePlugins.length === 0 ? (
-              <div className="flex h-full items-center justify-center text-xs text-[var(--ink-subtle)]">
+              <div className="flex h-full items-center justify-center text-xs text-[var(--ink-muted)]">
                 {t('input.pluginPicker.empty')}
               </div>
             ) : (
@@ -577,7 +577,7 @@ export function ComposerPluginPickerPopover({
                   <span className="text-xs font-semibold tracking-[0.02em] text-[var(--ink-muted)]">
                     {t('input.knowledgeHeader')}
                   </span>
-                  <span className="text-xs tabular-nums text-[var(--ink-subtle)]">
+                  <span className="text-xs tabular-nums text-[var(--ink-muted)]">
                     {knowledgeBases.length}
                   </span>
                 </div>
@@ -604,7 +604,7 @@ export function ComposerPluginPickerPopover({
             )}
           </div>
 
-          <div className="flex h-[34px] shrink-0 items-center justify-between gap-3 border-t border-[var(--line)] px-4 text-xs text-[var(--ink-subtle)]">
+          <div className="flex h-[34px] shrink-0 items-center justify-between gap-3 border-t border-[var(--line)] px-4 text-xs text-[var(--ink-muted)]">
             <span className="min-w-0 truncate">
               {!canManageExtensions
                 ? t('input.pluginPicker.readOnly')

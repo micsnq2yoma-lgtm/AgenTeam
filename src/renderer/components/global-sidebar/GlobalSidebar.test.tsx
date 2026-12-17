@@ -3089,6 +3089,15 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
   });
 
+  it('keeps empty team copy at full muted contrast', async () => {
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'empty', name: '默认项目', path: '/work/empty' });
+    renderSidebar();
+    expandAllTeamCards();
+    const empty = await screen.findByText(String(i18n.t('app:globalSidebar.emptyWorkspaceSessions')));
+    expect(empty).toHaveClass('text-[var(--ink-muted)]');
+  });
+
   it('promotes the team leader row above the member tree while keeping members inside the tree line', async () => {
     mocks.forcedRail = false;
     mocks.isTauri = true;
@@ -3173,33 +3182,19 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const memberTree = branch.querySelector<HTMLElement>('[data-global-sidebar-member-tree]');
     expect(leaderSection).not.toBeNull();
     expect(memberTree).not.toBeNull();
-    expect(memberTree).toHaveClass('border-l', 'mt-[5px]');
+    expect(memberTree).toHaveClass('border-l', 'mt-0.5');
 
     const leaderRow = screen.getByText('项目负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(leaderSection!.contains(leaderRow)).toBe(true);
     expect(memberTree!.contains(leaderRow)).toBe(false);
     expect(leaderRow).toHaveAttribute('data-global-sidebar-leader-row', 'true');
     expect(leaderRow).toHaveAttribute('aria-current', 'page');
-    expect(leaderRow).toHaveClass('global-sidebar-leader-row', 'pl-[7px]', 'pr-[3px]');
-    // Pixel-exact status dot center alignment (24px):
-    // Leader: ml-2 (8px) + border-l (1px) + pl-[7px] (7px) = 16px (+ w-4/2 = 24px);
-    // Active leader: 8px + border-l (1.5px) + padding-left (6.5px) = 16px (+ w-4/2 = 24px).
-    // Member: ml-6 (24px) + border-l (1px) + pl-1.5 (6px) - left-[15px] = 16px (+ w-4/2 = 24px).
-    // Pixel-exact right-edge alignment (4px inset) for running spinner & timestamp:
-    // Leader: mr-0 (0px) + border-r (1px) + pr-[3px] (3px) = 4px;
-    // Active leader: mr-0 (0px) + border-r (1.5px) + padding-right (2.5px) = 4px;
-    // Member: mr-0 (0px) + border-r (0px) + pr-1 (4px) = 4px.
-    expect(leaderSection).toHaveClass('ml-2', 'space-y-1', 'pt-0.5');
-    expect(leaderSection).not.toHaveClass('mr-0.5');
-    expect(memberTree).toHaveClass('ml-6', 'mt-[5px]', 'border-l', 'pl-1.5');
+    expect(leaderRow).toHaveClass('global-sidebar-resource-row', 'h-8', 'pl-2', 'pr-1');
+    expect(leaderRow).not.toHaveClass('global-sidebar-leader-row');
+    expect(leaderRow.querySelector('.tabular-nums')).toHaveClass('text-[var(--ink-muted)]');
+    expect(leaderSection).toHaveClass('ml-2', 'gap-0.5', 'pt-0.5');
+    expect(memberTree).toHaveClass('ml-6', 'gap-0.5', 'border-l', 'pl-1.5');
     expect(leaderRow.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('w-4');
-    const leaderCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
-    expect(leaderCss).toMatch(/\.global-sidebar-leader-row\[aria-current='page'\][\s\S]*?border:\s*1\.5px[\s\S]*?padding-left:\s*6\.5px;[\s\S]*?padding-right:\s*2\.5px;/);
-    // Unlayered action-overlay right compensation keeps all rows on the 16px action axis:
-    // Member: 8px + 0px + 8px = 16px; Leader: 8px + 1px + 7px = 16px; Active leader: 8px + 1.5px + 6.5px = 16px.
-    expect(leaderCss).toMatch(
-      /\[data-global-sidebar-session-action-overlay\]\s*\{\s*right:\s*calc\(var\(--global-sidebar-action-inset\)\s*-\s*var\(--space-2\)\);\s*\}[\s\S]*?\.global-sidebar-leader-row\s+\[data-global-sidebar-session-action-overlay\]\s*\{\s*right:\s*calc\(var\(--global-sidebar-action-inset\)\s*-\s*var\(--space-2\)\s*-\s*1px\);\s*\}[\s\S]*?\.global-sidebar-leader-row\[aria-current='page'\]\s+\[data-global-sidebar-session-action-overlay\]\s*\{\s*right:\s*calc\(var\(--global-sidebar-action-inset\)\s*-\s*var\(--space-2\)\s*-\s*1\.5px\);\s*\}/,
-    );
     expect(leaderRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-semibold');
     expect(leaderRow.querySelector('[data-global-sidebar-session-pinned]')).not.toBeNull();
     // Idle status dot stays unchanged (gray dot) even when leader row is active.
@@ -3211,7 +3206,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(memberTree!.contains(memberRow)).toBe(true);
     expect(memberTree!.contains(pinnedPlainRow)).toBe(true);
     expect(memberRow).not.toHaveAttribute('data-global-sidebar-leader-row');
-    expect(memberRow).toHaveClass('global-sidebar-resource-row', 'gap-1.5', 'pl-2', 'pr-1');
+    expect(memberRow).toHaveClass('h-8', 'global-sidebar-resource-row', 'gap-1.5', 'pl-2', 'pr-1');
     const memberStatusSlot = memberRow.querySelector('[data-global-sidebar-session-status-slot]');
     expect(memberStatusSlot).toHaveClass('flex', 'w-4', 'shrink-0');
     expect(memberStatusSlot).not.toHaveClass('absolute', '-left-[15px]');
@@ -3227,6 +3222,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     );
     const updatedLeaderRow = screen.getByText('项目负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(updatedLeaderRow).not.toHaveAttribute('aria-current');
+    expect(updatedLeaderRow).toHaveClass('h-8', 'global-sidebar-leader-row');
     expect(updatedLeaderRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-medium');
     expect(updatedLeaderRow.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('font-semibold');
     expect(updatedLeaderRow).toHaveAttribute('data-session-activity', 'running');

@@ -2320,17 +2320,17 @@ function WorkspaceSessionBranch({
           classicLayout ? (
             leaderContent ? (
               <>
-                <div className="ml-2 space-y-1 pt-0.5" data-global-sidebar-leader-section>
+                <div className="ml-2 flex flex-col gap-0.5 pt-0.5" data-global-sidebar-leader-section>
                   {leaderContent}
                 </div>
                 {hasTreeContent && (
-                  <div className="ml-6 mt-[5px] border-l border-[var(--line-subtle)] pl-1.5" data-global-sidebar-member-tree>
+                  <div className="ml-6 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--line-subtle)] pl-1.5" data-global-sidebar-member-tree>
                     {children}
                   </div>
                 )}
               </>
             ) : (
-              <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
+              <div className="ml-6 flex flex-col gap-0.5 border-l border-[var(--line-subtle)] pl-1.5">
                 {children}
               </div>
             )
@@ -2338,17 +2338,17 @@ function WorkspaceSessionBranch({
             <div className="global-sidebar-team-sublist" data-global-sidebar-team-sublist>
               {leaderContent ? (
                 <>
-                  <div className="space-y-0.5" data-global-sidebar-leader-section>
+                  <div className="flex flex-col gap-0.5" data-global-sidebar-leader-section>
                     {leaderContent}
                   </div>
                   {hasTreeContent && (
-                    <div className="mt-1 border-t border-[var(--line-subtle)] pt-1" data-global-sidebar-member-tree>
+                    <div className="flex flex-col gap-0.5 mt-0.5 border-t border-[var(--line-subtle)]" data-global-sidebar-member-tree>
                       {children}
                     </div>
                   )}
                 </>
               ) : (
-                <div>
+                <div className="flex flex-col gap-0.5">
                   {children}
                 </div>
               )}
@@ -2702,7 +2702,7 @@ function WorkspaceTree({
               hasTreeContent={hasTreeContent}
             >
               {isLoadingEmpty ? (
-                <div className="space-y-1 py-1" data-global-sidebar-session-placeholder>
+                <div className="flex flex-col gap-0.5 py-1" data-global-sidebar-session-placeholder>
                   {[0, 1, 2].map((item) => (
                     <div key={item} className="h-8" aria-hidden="true" />
                   ))}
@@ -2726,7 +2726,7 @@ function WorkspaceTree({
                     </div>
                   )}
                   {sessions.length === 0 && !workspaceSessionState?.error ? (
-                    <p className="px-3 py-2 text-xs text-[var(--ink-muted)]/70">
+                    <p className="px-3 py-2 text-xs text-[var(--ink-muted)]">
                       {sessionView === 'favorites'
                         ? tLauncher('rightRail.emptyFavorites')
                         : t('globalSidebar.emptyWorkspaceSessions')}
@@ -2772,7 +2772,7 @@ function WorkspaceTree({
                             </span>
                           </button>
                           {earlierExpanded && (
-                            <div data-global-sidebar-earlier-list>
+                            <div className="flex flex-col gap-0.5" data-global-sidebar-earlier-list>
                               {memberEarlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
                               {earlierLimit < memberEarlier.length && (
                                 <button
@@ -2814,7 +2814,7 @@ function WorkspaceTree({
               <ArchiveIcon className="h-4 w-4" />
             </SidebarDisclosureSlot>
             <span className="global-sidebar-label min-w-0 flex-1 truncate text-left">{t('globalSidebar.archived')}</span>
-            <span className="text-xs tabular-nums text-[var(--ink-subtle)]">{archivedProjects.length}</span>
+            <span className="text-xs tabular-nums text-[var(--ink-muted)]">{archivedProjects.length}</span>
           </button>
           {archivedExpanded && (
             <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
@@ -3616,8 +3616,8 @@ function SessionRow({
       role="treeitem"
       aria-current={active ? 'page' : undefined}
       className={
-        isLeader
-          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-[33px] select-none items-center gap-1.5 pl-[7px] pr-[3px] text-[var(--ink)]'
+        isLeader && !active
+          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-8 select-none items-center gap-1.5 pl-[7px] pr-[3px] text-[var(--ink)]'
           : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center gap-1.5 pl-2 pr-1 transition-colors ${
               active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
             }`

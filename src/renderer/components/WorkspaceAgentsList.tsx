@@ -387,7 +387,7 @@ function AgentRow({
             onClick={onClick}
         >
             <div className="flex items-center gap-2">
-                <HelperIcon data-capability-type-icon="agent" className="h-3.5 w-3.5 shrink-0 text-violet-500" />
+                <HelperIcon data-capability-type-icon="agent" className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
                 <h4 className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">
                     {agent.name}
                 </h4>
