@@ -215,7 +215,7 @@ function goalContext(goal: SessionGoal, text: string, firstUserTurn: boolean): s
   });
 }
 
-function goalContinuationScenario(metadata: ReturnType<typeof getSessionMetadata>): import('../system-prompt').InteractionScenario {
+function goalContinuationScenario(metadata: ReturnType<typeof getSessionMetadata>): import('../system-prompt').InteractionScenario | null {
   const origin = normalizeSessionOrigin(metadata?.origin);
   const source = typeof metadata?.source === 'string' ? metadata.source : '';
   // Legacy group rows may predate origin. This signal restricts execution only.
@@ -224,10 +224,14 @@ function goalContinuationScenario(metadata: ReturnType<typeof getSessionMetadata
     .split('_')
     .filter(Boolean);
   const tail = parts[parts.length - 1];
+  const group = (origin?.kind === 'agent-channel' && origin.imGroup === true) || tail === 'group';
+  // Channel birth alone says nothing about privacy. Require a platform before the suffix.
+  const privateSource = source.endsWith('_private') && parts.length > 1 && !/\s/.test(source);
+  if (!group && origin?.kind === 'agent-channel' && origin.imGroup !== false && !privateSource) return null;
   return {
     type: 'agent-channel',
     platform: parts.length > 1 ? parts.slice(0, -1).join('_') : (parts[0] || 'unknown'),
-    sourceType: (origin?.kind === 'agent-channel' && origin.imGroup === true) || tail === 'group' ? 'group' : 'private',
+    sourceType: group ? 'group' : 'private',
   };
 }
 
@@ -552,6 +556,12 @@ export function createGoalOrchestrator(client: ManagementClient = managementApi)
         clearCronTaskContext();
         const metadata = getSessionMetadata(request.goal.sessionId);
         const scenario = goalContinuationScenario(metadata);
+        if (!scenario) {
+          return {
+            success: false, enqueued: false, status: 403, sessionId: request.goal.sessionId,
+            error: 'Cannot determine whether this channel Goal belongs to a group or a private chat.',
+          };
+        }
         // Scheduled turns have neither an authenticated sender nor a current deny list.
         // External engines cannot enforce the missing-policy denial at tool execution.
         if (scenario.type === 'agent-channel' && scenario.sourceType === 'group' && engine.kind !== 'builtin') {

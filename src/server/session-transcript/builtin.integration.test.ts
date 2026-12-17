@@ -2449,6 +2449,30 @@ it.each(['busy-409', 'fifo-cancel', 'drained-group', 'manual-group'] as const)(
         JSON.stringify(late.pre ?? {}).includes('"permissionDecision":"deny"'));
       expect.soft(late.behavior).toBe('deny');
       expect(late.pre).toMatchObject(denial);
+      if (mode === 'manual-group') {
+        // A stale scenario cannot overrule the next owner, even without a registry entry.
+        for (const requestId of [null, 'unregistered-next-owner']) {
+          const queueId = requestId ?? 'next-without-request';
+          if (requestId) expect(imRequestRegistry.get(requestId)).toBeUndefined();
+          turn.pushPendingOutputOwner({ queueId, requestId, channelSessionId: sessionId,
+            assistantChannelDelivery: 'reply-router' });
+          try {
+            expect(turn.peekPendingOutputOwner()?.queueId).toBe(queueId);
+            const next = await checkHooks(queueId);
+            expect(next.behavior).toBe('allow');
+            expect(next.pre).not.toMatchObject(denial);
+          } finally {
+            turn.popPendingOutputOwner();
+          }
+        }
+        for (const scenario of [privateScenario, { type: 'desktop' as const }]) {
+          await agent.setInteractionScenario(scenario);
+          expect(turn.peekPendingOutputOwner()).toBeNull();
+          const next = await checkHooks(scenario.type);
+          expect(next.behavior).toBe('allow');
+          expect(next.pre).not.toMatchObject(denial);
+        }
+      }
       return;
     }
 

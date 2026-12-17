@@ -4102,7 +4102,8 @@ function currentGroupToolDenied(tool: string, server?: unknown): boolean {
   return owner?.sourceItem?.groupGoal === true
     || !!owner?.sourceItem?.metadata?.source?.endsWith('_group')
     || !!request?.source?.endsWith('_group')
-    || (!owner && currentScenario.type === 'im' && currentScenario.sourceType === 'group');
+    || (!owner && (currentScenario.type === 'im' || currentScenario.type === 'agent-channel')
+      && currentScenario.sourceType === 'group');
 }
 
 /** Resolve Bridge caller identity from the request currently owning SDK output. */
