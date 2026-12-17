@@ -26,17 +26,21 @@ fn roster(root: &Path, conflict: bool, reverse: bool) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Case { Conflict, Unique, Missing, Group, DefaultOnly, DefaultProbe, DuringQuery, DuringRouter, DuringNumber, DuringMiss }
+enum Case { Conflict, Unique, Missing, Group, DefaultOnly, DefaultProbe, DuringQuery, DuringRouter, DuringNumber, DuringMiss, DuringCache, Unbound }
 
 async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: &str, cached: bool) {
     let conflict = matches!(case, Case::Conflict | Case::DefaultOnly | Case::DefaultProbe | Case::Group);
     roster(root, conflict, reverse);
     let bound = match case {
         Case::Missing => Some("absent"),
-        Case::DefaultOnly | Case::DefaultProbe => None,
+        Case::DefaultOnly | Case::DefaultProbe | Case::Unbound => None,
         _ => Some("a"),
     };
-    let fallback = if matches!(case, Case::DefaultOnly | Case::DefaultProbe) { Some("shared") } else { default.then_some("legacy") };
+    let fallback = match case {
+        Case::DefaultOnly | Case::DefaultProbe => Some("shared"),
+        Case::Unbound => default.then_some("shared"),
+        _ => default.then_some("legacy"),
+    };
     let config = json!({"agentChannelIndependenceMigrationV1":true,"agents":[{
         "id":"team","name":"team","enabled":true,
         "channels":[{"id":"ch","enabled":true,"type":"telegram","boundEmployeeId":bound,"defaultSessionId":fallback}]
@@ -55,7 +59,7 @@ async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: 
     if conflict && bound == Some("a") {
         assert_eq!(initial.unwrap_err(), "SESSION_OWNERSHIP_AMBIGUOUS");
     } else if !matches!(case, Case::DefaultOnly | Case::DefaultProbe) {
-        assert_eq!(initial.unwrap().as_deref(), if case != Case::Missing { Some("shared") } else { fallback });
+        assert_eq!(initial.unwrap().as_deref(), if matches!(case, Case::Missing | Case::Unbound) { fallback } else { Some("shared") });
     }
     let calls = Arc::new(SyncMutex::new(Vec::new()));
     let capture = calls.clone();
@@ -117,6 +121,15 @@ async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: 
             }
             drop(guard);
         }
+        if case == Case::DuringCache {
+            let guard = interaction_menus_for_loop.lock().await;
+            tokio::select! {
+                biased;
+                _ = &mut dispatch => panic!("expected the command to wait for the menu"),
+                _ = tokio::task::yield_now() => roster(root, true, reverse),
+            }
+            drop(guard);
+        }
         if matches!(case, Case::Conflict | Case::Group | Case::DefaultOnly) {
             // Any peer/cache lookup would block behind these guards.
             let _router = router_clone.lock().await;
@@ -132,20 +145,20 @@ async fn exercise(root: &Path, case: Case, reverse: bool, default: bool, input: 
     let replies = adapter_for_reply.lock().unwrap();
     let http = calls.lock().unwrap();
     eprintln!("matrix {case:?} reverse={reverse} default={default} text={input} cached={cached} reads={reads} retained={has_menu} calls={http:?} replies={replies:?}");
-    if !matches!(case, Case::DuringQuery | Case::DuringRouter | Case::DuringNumber | Case::DuringMiss) {
+    if !matches!(case, Case::DuringQuery | Case::DuringRouter | Case::DuringNumber | Case::DuringMiss | Case::DuringCache) {
         assert_eq!(std::fs::read(root.join("employees.json")).unwrap(), before);
     }
     match case {
-        Case::Unique | Case::Missing if input == "/model" => {
+        Case::Unique | Case::Missing | Case::Unbound if input == "/model" => {
             assert_eq!(*http, ["GET /api/im/model-options"]);
             assert!(has_menu && replies[0].contains("Fixture"));
         }
-        Case::Unique | Case::Missing if cached => {
+        Case::Unique | Case::Missing | Case::Unbound if cached => {
             assert_eq!(reads, 1);
             assert_eq!(*http, ["POST /api/im/model-options"]);
             assert!(!has_menu && replies[0].contains("fixture-stop"));
         }
-        Case::Unique | Case::Missing => {
+        Case::Unique | Case::Missing | Case::Unbound => {
             assert!(http.is_empty() && replies[0].contains("请先发送"));
         }
         _ => {
@@ -184,6 +197,7 @@ fn isolated(name: &str, case: Case) {
         for default in [false, true] {
             for (text, cached) in [("/model", false), ("/model 1", false), ("/model 1", true)] {
                 if matches!(case, Case::DuringQuery | Case::DuringRouter) && text != "/model" { continue; }
+                if case == Case::DuringCache && text == "/model" { continue; }
                 if case == Case::DuringNumber && !cached { continue; }
                 if case == Case::DuringMiss && (cached || text == "/model") { continue; }
                 if matches!(case, Case::DefaultOnly | Case::DefaultProbe) && !default { continue; }
@@ -210,6 +224,8 @@ command_case!(round_model_bound_conflict, Conflict);
 command_case!(round_model_unique_owner, Unique);
 command_case!(round_model_missing_owner, Missing);
 command_case!(round_model_group_silent, Group);
+command_case!(round_model_unbound_unique_or_missing_default, Unbound);
+command_case!(round_model_conflict_while_waiting_for_menu, DuringCache);
 command_case!(round_model_shared_default_only, DefaultOnly);
 command_case!(round_model_conflict_during_query, DuringQuery);
 command_case!(round_model_conflict_during_router_wait, DuringRouter);

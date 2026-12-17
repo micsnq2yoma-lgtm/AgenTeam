@@ -503,6 +503,29 @@ pub(super) fn model_argument<'a>(
         .unwrap_or(""))
 }
 
+/// Model commands also need to check a raw fallback with no employee binding.
+/// Resolve the effective default first: a shadowed default is not a target.
+pub(super) fn check_private_model_turn(
+    key: &str,
+    agent: &str,
+    channel: &str,
+    peer: Option<&str>,
+) -> Result<Option<String>, String> {
+    if router::parse_session_key(key).0 != ImSourceType::Private {
+        return Ok(None);
+    }
+    let target = checked_channel_default(agent, channel)?;
+    if let Some(dir) = crate::app_dirs::agenteam_data_dir() {
+        let fallback = target.as_deref().filter(|sid| Some(*sid) != peer);
+        if peer.into_iter().chain(fallback).any(|sid| {
+            crate::employee_store::has_multiple_active_owners(&dir, sid)
+        }) {
+            return Err(crate::employee_store::AMBIGUOUS_SESSION.into());
+        }
+    }
+    Ok(target)
+}
+
 pub(super) fn check_private_turn(key: &str, agent: &str, channel: &str) -> Result<(), String> {
     if router::parse_session_key(key).0 == ImSourceType::Private {
         checked_channel_default(agent, channel)?;

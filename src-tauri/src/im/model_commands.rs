@@ -284,7 +284,12 @@ pub(super) async fn select_model<R: Runtime>(
             .clone()
     };
     let mut fence = lock.lock_owned().await;
-    config_store::check_private_turn(context.session_key, context.agent_id, context.channel_id)?;
+    let check = |peer: Option<&str>| {
+        config_store::check_private_model_turn(
+            context.session_key, context.agent_id, context.channel_id, peer,
+        )
+    };
+    check(menu.session_id.as_deref())?;
     let selection_path = "/api/im/model-selection";
     let (client, prior) = {
         let router = context.router.lock().await;
@@ -297,6 +302,7 @@ pub(super) async fn select_model<R: Runtime>(
         .as_ref()
         .filter(|peer| peer.metadata_indexed)
         .map(|peer| peer.session_id.as_str());
+    check(current_id)?;
     if current_id != menu.session_id.as_deref() {
         return Err("会话已变化，请重新发送 /model".to_string());
     }
@@ -313,6 +319,7 @@ pub(super) async fn select_model<R: Runtime>(
             context.health,
         )
         .await?;
+        check(Some(session_id))?;
         call(&client, port, selection_path, Some(&json!({ "agentId": context.agent_id, "sessionId": session_id, "configSnapshotAt": menu.snapshot_at, "snapshotObservation": menu.observation, "selection": option["selection"], "allowNewSession": option["requiresNewSession"].as_bool().unwrap_or(false) }))).await?
     } else {
         let plan = call(
@@ -329,6 +336,7 @@ pub(super) async fn select_model<R: Runtime>(
         json!({ "requiresNewSession": true, "birth": plan["birth"] })
     };
     let result = if result["requiresNewSession"].as_bool().unwrap_or(false) {
+        check(current_id)?;
         let target_id = create_birth(&client, context.manager, &result["birth"]).await?;
         let expected_source = if let Some(prior) = prior {
             prior.session_id
@@ -337,6 +345,7 @@ pub(super) async fn select_model<R: Runtime>(
             let transition = router.stage_new_session_binding(context.session_key);
             transition.target_session_id().to_string()
         };
+        check(Some(&target_id))?;
         let (handover, returned_fence, _, _) = handover::handover_session_to_channel(
             context.app.clone(),
             target_id.clone(),
@@ -353,6 +362,7 @@ pub(super) async fn select_model<R: Runtime>(
             return Err("当前会话已接管，但绑定保存失败，请查看当前状态".to_string());
         }
         transferred = true;
+        check(Some(&target_id))?;
         let (target_menu, _) =
             read_menu(&client, context.manager, context.agent_id, Some(&target_id)).await?;
         let port = context
@@ -362,6 +372,7 @@ pub(super) async fn select_model<R: Runtime>(
             .get_peer_session(context.session_key)
             .map(|peer| peer.sidecar_port)
             .ok_or_else(|| "绑定结果未确认".to_string())?;
+        check(Some(&target_id))?;
         let selected = call(&client, port, selection_path, Some(&json!({ "agentId": context.agent_id, "sessionId": target_id, "configSnapshotAt": target_menu.snapshot_at, "snapshotObservation": target_menu.observation, "selection": option["selection"] }))).await?;
         final_session = Some(target_id);
         selected

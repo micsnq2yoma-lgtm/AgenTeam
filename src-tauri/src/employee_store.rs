@@ -2365,6 +2365,27 @@ fn commit_turn(
 
 pub(crate) const AMBIGUOUS_SESSION: &str = "SESSION_OWNERSHIP_AMBIGUOUS";
 
+/// Check only explicit live claims, without promoting sessions or repairing the roster.
+pub(crate) fn has_multiple_active_owners(data_dir: &Path, session_id: &str) -> bool {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return false;
+    }
+    let Ok(_guard) = store_lock().read() else { return false };
+    let Ok(raw) = read_file_with_retry(&data_dir.join(EMPLOYEES_FILENAME)) else { return false };
+    let Some(store) = parse_store_file_lenient(strip_bom(&raw).trim()) else { return false };
+    if store.deleted_session_ids.iter().any(|id| id == sid) {
+        return false;
+    }
+    let mut owners = store.employees.iter().filter(|row| {
+        row.active_session_id.trim() == sid
+            && !row.id.trim().is_empty()
+            && !store.deleted_employee_ids.contains(&row.id)
+    });
+    let Some(first) = owners.next() else { return false };
+    owners.any(|row| row.id != first.id)
+}
+
 /// Missing bindings may use a historical fallback. Conflicts must stop dispatch.
 pub(crate) fn checked_employee_session(
     data_dir: &Path,
