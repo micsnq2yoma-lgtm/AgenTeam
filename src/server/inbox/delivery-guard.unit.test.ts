@@ -35,7 +35,7 @@ function seedEmployees(dir: string, employees: TestEmployee[], deletedSessionIds
     join(dir, 'employees.json'),
     JSON.stringify({
       version: 1,
-      employees: employees.map((e, i) => ({
+      employees: employees.map((e) => ({
         id: e.id,
         teamAgentId: e.teamAgentId,
         name: e.name ?? e.id,

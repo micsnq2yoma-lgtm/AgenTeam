@@ -225,7 +225,7 @@ function readRawStore(root: string): RawStore {
     return { employees: [], deletedEmployeeIds: [], deletedSessionIds: [] };
   }
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, '')) as unknown;
+    const parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as unknown;
     const obj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? parsed as Record<string, unknown>
       : {};
@@ -279,6 +279,19 @@ function findEmployeeForSession(store: RawStore, sessionId: string): RawEmployee
     ?? store.employees.find((emp) => emp.archivedSessionIds.includes(sessionId));
 }
 
+function explicitSessionIdFieldConflicts(
+  row: Record<string, unknown>,
+  key: 'employeeId' | 'agentId',
+  expected: string,
+): boolean {
+  if (!Object.prototype.hasOwnProperty.call(row, key)) return false;
+  const value = row[key];
+  if (typeof value !== 'string') return true;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  return !expected || trimmed !== expected;
+}
+
 function hasSessionMetadataConflict(
   root: string,
   sessionId: string,
@@ -287,28 +300,65 @@ function hasSessionMetadataConflict(
   const file = join(root, 'sessions.json');
   if (!existsSync(file)) return false;
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, '')) as unknown;
+    const parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as unknown;
     const entries = Array.isArray(parsed)
       ? parsed
       : parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>).sessions)
         ? ((parsed as Record<string, unknown>).sessions as unknown[])
         : [];
-    const entry = entries.find((item) => {
-      if (!item || typeof item !== 'object') return false;
-      const rec = item as Record<string, unknown>;
-      return (asString(rec.id) || asString(rec.sessionId)) === sessionId;
-    }) as Record<string, unknown> | undefined;
-    if (!entry) return false;
     // Normal persisted metadata often has agentDir + employeeId and no agentId.
-    // Absent fields are neutral; only explicit conflicting IDs are rejected.
-    const explicitEmployeeId = asString(entry.employeeId);
-    if (explicitEmployeeId && explicitEmployeeId !== activeOwner.employeeId) return true;
-    const explicitAgentId = asString(entry.agentId);
-    if (explicitAgentId && activeOwner.teamAgentId && explicitAgentId !== activeOwner.teamAgentId) return true;
+    // Absent fields are neutral; any present employeeId/agentId must be a
+    // non-empty string matching the unique active owner. Inspect every matching
+    // row so a conflicting duplicate cannot hide behind a valid first row.
+    for (const item of entries) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (asString(rec.id) !== sessionId && asString(rec.sessionId) !== sessionId) continue;
+      if (explicitSessionIdFieldConflicts(rec, 'employeeId', activeOwner.employeeId)) return true;
+      if (explicitSessionIdFieldConflicts(rec, 'agentId', activeOwner.teamAgentId)) return true;
+    }
     return false;
   } catch {
     return false;
   }
+}
+
+function checkSourceSessionForRequest(
+  root: string,
+  fromSessionId: string,
+): { code: 'SOURCE_SESSION_DELETED' | 'SOURCE_SESSION_ARCHIVED' | 'SESSION_OWNERSHIP_AMBIGUOUS'; error: string } | null {
+  const store = readRawStore(root);
+  if (store.deletedSessionIds.includes(fromSessionId)) {
+    return {
+      code: 'SOURCE_SESSION_DELETED',
+      error: `Source session '${fromSessionId}' has been deleted.`,
+    };
+  }
+  const live = store.employees.filter((emp) => !store.deletedEmployeeIds.includes(emp.id));
+  const sourceActive = live.filter((emp) => emp.activeSessionId === fromSessionId);
+  if (sourceActive.length > 1) {
+    return {
+      code: 'SESSION_OWNERSHIP_AMBIGUOUS',
+      error: `Source session '${fromSessionId}' has multiple active owners.`,
+    };
+  }
+  if (sourceActive.length === 1
+    && hasSessionMetadataConflict(root, fromSessionId, toOwner(sourceActive[0]!))) {
+    return {
+      code: 'SESSION_OWNERSHIP_AMBIGUOUS',
+      error: `Source session metadata for '${fromSessionId}' explicitly conflicts with the active employee ownership.`,
+    };
+  }
+  if (sourceActive.length === 0) {
+    const sourceArchived = live.filter((emp) => emp.archivedSessionIds.includes(fromSessionId));
+    if (sourceArchived.length > 0) {
+      return {
+        code: 'SOURCE_SESSION_ARCHIVED',
+        error: `Source session '${fromSessionId}' is archived and cannot start new requests.`,
+      };
+    }
+  }
+  return null;
 }
 
 function hasTargetPermission(
@@ -584,14 +634,46 @@ function writeLockOwner(lockDir: string, owner: LockOwnerFile): void {
   }
 }
 
-function sleepSync(ms: number): void {
-  const buffer = new SharedArrayBuffer(4);
-  Atomics.wait(new Int32Array(buffer), 0, 0, ms);
+function delay(ms: number): Promise<void> {
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
 }
 
 type LockAcquireResult =
   | { ok: true; handle: LockHandle }
   | { ok: false; reason: 'reset-live' | 'timeout' };
+
+function writeFreshOwner(
+  lockDir: string,
+  token: string,
+  employeeId: string,
+  kind: 'reset' | 'request',
+  options?: InboxGuardOptions,
+): void {
+  const leaseMs = options?.leaseMs ?? DEFAULT_LEASE_MS;
+  const owner: LockOwnerFile = {
+    token,
+    pid: process.pid,
+    employeeId,
+    kind,
+    createdAtMs: nowMs(options),
+    expiresAtMs: nowMs(options) + leaseMs,
+  };
+  writeLockOwner(lockDir, owner);
+}
+
+function reclaimStaleLock(lockDir: string): boolean {
+  // Expired/corrupt lock: atomically move it aside, then remove the stale dir.
+  // A concurrent reclaimer either wins the rename or gets ENOENT.
+  const stale = `${lockDir}.stale-${process.pid}-${randomUUID()}`;
+  try {
+    renameSync(lockDir, stale);
+  } catch {
+    // Lost the reclaim race; the next attempt re-reads the lock directory.
+    return false;
+  }
+  try { rmSync(stale, { recursive: true, force: true }); } catch { /* noop */ }
+  return true;
+}
 
 function acquireLockSync(
   root: string,
@@ -601,36 +683,73 @@ function acquireLockSync(
 ): LockAcquireResult {
   const lockDir = lockDirFor(root, employeeId);
   mkdirSync(join(root, 'inbox-locks'), { recursive: true });
-  const timeout = options?.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
-  const leaseMs = options?.leaseMs ?? DEFAULT_LEASE_MS;
-  const started = Date.now();
   const token = randomUUID();
-  for (;;) {
+  // Synchronous callers (request registration) must not block the sidecar
+  // event loop. Only immediate acquisition and stale-lock reclaim happen here;
+  // live contention is surfaced to the caller as a retryable failure.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       mkdirSync(lockDir);
-      const owner: LockOwnerFile = {
-        token,
-        pid: process.pid,
-        employeeId,
-        kind,
-        createdAtMs: nowMs(options),
-        expiresAtMs: nowMs(options) + leaseMs,
-      };
-      writeLockOwner(lockDir, owner);
+      writeFreshOwner(lockDir, token, employeeId, kind, options);
       return { ok: true, handle: { token, lockDir } };
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code !== 'EEXIST' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw err;
     }
     const owner = readLockOwner(lockDir);
-    const live = owner && owner.expiresAtMs > nowMs(options);
+    if (!owner) {
+      // Lock directory exists but owner.json is not yet visible. Recheck a few
+      // times inline; reset acquisition polls asynchronously below.
+      let ageMs = 0;
+      try { ageMs = Date.now() - statSync(lockDir).mtimeMs; } catch { /* gone */ }
+      if (ageMs < 500) {
+        if (attempt < 3) continue;
+        return { ok: false, reason: 'timeout' };
+      }
+      reclaimStaleLock(lockDir);
+      continue;
+    }
+    const live = owner.expiresAtMs > nowMs(options);
+    if (live) {
+      if (kind === 'request' && owner.kind === 'reset') {
+        return { ok: false, reason: 'reset-live' };
+      }
+      return { ok: false, reason: owner.kind === 'reset' ? 'reset-live' : 'timeout' };
+    }
+    reclaimStaleLock(lockDir);
+  }
+  return { ok: false, reason: 'timeout' };
+}
+
+async function acquireLockAsync(
+  root: string,
+  employeeId: string,
+  kind: 'reset' | 'request',
+  options?: InboxGuardOptions,
+): Promise<LockAcquireResult> {
+  const lockDir = lockDirFor(root, employeeId);
+  mkdirSync(join(root, 'inbox-locks'), { recursive: true });
+  const timeout = options?.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
+  const started = Date.now();
+  const token = randomUUID();
+  for (;;) {
+    try {
+      mkdirSync(lockDir);
+      writeFreshOwner(lockDir, token, employeeId, kind, options);
+      return { ok: true, handle: { token, lockDir } };
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== 'EEXIST' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw err;
+    }
+    const owner = readLockOwner(lockDir);
+    const live = owner !== null && owner.expiresAtMs > nowMs(options);
     if (!owner) {
       // Lock directory exists but owner.json is not yet visible. Allow a short
       // initialization grace window before treating it as a crashed lock.
       let ageMs = 0;
       try { ageMs = Date.now() - statSync(lockDir).mtimeMs; } catch { /* gone */ }
       if (ageMs < 500 && Date.now() - started < timeout) {
-        sleepSync(20);
+        await delay(20);
         continue;
       }
     }
@@ -641,27 +760,14 @@ function acquireLockSync(
       if (Date.now() - started >= timeout) {
         return { ok: false, reason: owner.kind === 'reset' ? 'reset-live' : 'timeout' };
       }
-      sleepSync(20);
+      await delay(20);
       continue;
     }
-    // Expired/corrupt lock: atomically move it aside, then remove the stale dir.
-    // A concurrent reclaimer either wins the rename or gets ENOENT.
-    const stale = `${lockDir}.stale-${process.pid}-${randomUUID()}`;
-    try {
-      renameSync(lockDir, stale);
-      rmSync(stale, { recursive: true, force: true });
-    } catch {
-      if (Date.now() - started >= timeout && !existsSync(lockDir)) {
-        // retry mkdir on next loop
-      } else if (Date.now() - started >= timeout) {
-        return { ok: false, reason: owner?.kind === 'reset' ? 'reset-live' : 'timeout' };
-      } else {
-        sleepSync(20);
-      }
-    }
+    const reclaimed = reclaimStaleLock(lockDir);
     if (Date.now() - started > timeout + 50) {
       return { ok: false, reason: owner?.kind === 'reset' ? 'reset-live' : 'timeout' };
     }
+    if (!reclaimed) await delay(20);
   }
 }
 
@@ -691,10 +797,17 @@ function startHeartbeat(
       clearInterval(timer);
       return;
     }
+    const currentNow = nowMs(options);
+    if (current.expiresAtMs <= currentNow) {
+      // A suspended process must not revive a lease that already expired and
+      // may have been reclaimed by another process.
+      clearInterval(timer);
+      return;
+    }
     try {
       writeLockOwner(handle.lockDir, {
         ...current,
-        expiresAtMs: nowMs(options) + leaseMs,
+        expiresAtMs: currentNow + leaseMs,
       });
     } catch { /* next tick retries */ }
   }, intervalMs);
@@ -753,17 +866,8 @@ export function registerInboxRequest(input: {
     return { ok: false, code: 'SESSION_DELETED', error: `Target session '${toSessionId}' has been deleted and cannot receive messages.`, ownership: before };
   }
   if (input.sourceKind === 'internal-session' && fromSessionId) {
-    const sourceStore = readRawStore(root);
-    if (sourceStore.deletedSessionIds.includes(fromSessionId)) {
-      return { ok: false, code: 'SOURCE_SESSION_DELETED', error: `Source session '${fromSessionId}' has been deleted.` };
-    }
-    const sourceActive = sourceStore.employees.filter((e) => !sourceStore.deletedEmployeeIds.includes(e.id) && e.activeSessionId === fromSessionId);
-    if (sourceActive.length === 0) {
-      const sourceArchived = sourceStore.employees.filter((e) => !sourceStore.deletedEmployeeIds.includes(e.id) && e.archivedSessionIds.includes(fromSessionId));
-      if (sourceArchived.length > 0) {
-        return { ok: false, code: 'SOURCE_SESSION_ARCHIVED', error: `Source session '${fromSessionId}' is archived and cannot start new requests.` };
-      }
-    }
+    const sourceFailure = checkSourceSessionForRequest(root, fromSessionId);
+    if (sourceFailure) return { ok: false, ...sourceFailure };
   }
   if (before.activeOwners.length > 1) {
     return { ok: false, code: 'SESSION_OWNERSHIP_AMBIGUOUS', error: `Target session '${toSessionId}' has multiple active owners.`, ownership: before };
@@ -800,6 +904,10 @@ export function registerInboxRequest(input: {
   try {
     // Re-read ownership and registry under the cross-process lock. A reset that
     // completed while we waited must not let this request merge into a new round.
+    if (input.sourceKind === 'internal-session' && fromSessionId) {
+      const sourceFailure = checkSourceSessionForRequest(root, fromSessionId);
+      if (sourceFailure) return { ok: false, ...sourceFailure };
+    }
     const after = resolveSessionOwnership(toSessionId, { ...options, caller });
     if (after.deleted) {
       return { ok: false, code: 'SESSION_DELETED', error: `Target session '${toSessionId}' has been deleted.`, ownership: after };
@@ -1043,7 +1151,7 @@ export async function acquireEmployeeResetLease(
       activeSessionId: '',
     };
   }
-  const acquired = acquireLockSync(root, id, 'reset', options);
+  const acquired = await acquireLockAsync(root, id, 'reset', options);
   if (!acquired.ok) {
     return acquired.reason === 'reset-live'
       ? { ok: false, code: 'RESET_IN_PROGRESS', error: `Another reset is already in progress for employee '${id}'.` }
@@ -1132,6 +1240,14 @@ export function checkReplyDelivery(input: {
   }
   if (source.active.length > 1) {
     return { ok: false, code: 'SESSION_OWNERSHIP_AMBIGUOUS', error: `Reply source session '${fromSid}' has multiple active owners.` };
+  }
+  if (target.active.length === 1
+    && hasSessionMetadataConflict(root, toSid, target.active[0]!)) {
+    return { ok: false, code: 'SESSION_OWNERSHIP_AMBIGUOUS', error: `Reply target session metadata for '${toSid}' explicitly conflicts with the active employee ownership.` };
+  }
+  if (source.active.length === 1
+    && hasSessionMetadataConflict(root, fromSid, source.active[0]!)) {
+    return { ok: false, code: 'SESSION_OWNERSHIP_AMBIGUOUS', error: `Reply source session metadata for '${fromSid}' explicitly conflicts with the active employee ownership.` };
   }
 
   const record = requestId ? readInboxRequestRecord(requestId, options) : null;

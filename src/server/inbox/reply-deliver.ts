@@ -25,10 +25,34 @@ import { deliverNetworkReturn } from '../agent-network/return';
 import { listPendingSessionWatches } from './watch-registry';
 import { buildReplyBody, materializeReplyBody, type MaterializedReply, type ReplyPayload } from './reply-body';
 import { settlePersistedInboxTurnMetas } from './turn-meta-store';
-import { checkReplyDelivery, markInboxRequestSettled } from './delivery-guard';
+import {
+  checkReplyDelivery,
+  markInboxRequestSettled,
+  readInboxRequestRecord,
+  type InboxRequestState,
+} from './delivery-guard';
 
 export { buildReplyBody };
 export type { ReplyPayload };
+
+const TERMINAL_REPLY_STATES: ReadonlySet<InboxRequestState> = new Set([
+  'replied',
+  'accepted_no_reply',
+  'late_dropped',
+  'session_gone',
+  'failed',
+  'rejected',
+  'expired',
+]);
+
+const TERMINAL_REPLY_REJECT_REASONS: ReadonlySet<string> = new Set([
+  'SESSION_DELETED',
+  'SESSION_ARCHIVED',
+  'SOURCE_SESSION_ARCHIVED',
+  'SOURCE_SESSION_DELETED',
+  'SESSION_OWNERSHIP_CHANGED',
+  'SESSION_OWNERSHIP_AMBIGUOUS',
+]);
 
 async function getFirstUserMessageText(sessionId: string): Promise<string> {
   try {
@@ -74,6 +98,22 @@ export async function deliverInboxReply(
       reason: replyGuard.code,
     });
     settlePersistedInboxTurnMetas([inboxMeta], currentSessionId);
+    return false;
+  }
+  // A crash between HTTP delivery and turn-meta settlement can replay the same
+  // reply after restart. Terminal registry state suppresses duplicate delivery
+  // while recording the durable duplicate-settlement trace.
+  const existingRecord = readInboxRequestRecord(inboxMeta.originalMessageId);
+  if (existingRecord && TERMINAL_REPLY_STATES.has(existingRecord.state)) {
+    markInboxRequestSettled(
+      inboxMeta.originalMessageId,
+      existingRecord.state as Parameters<typeof markInboxRequestSettled>[1],
+      { reason: 'duplicate_terminal_replay' },
+    );
+    settlePersistedInboxTurnMetas([inboxMeta], currentSessionId);
+    console.warn(
+      `[inbox/reply] suppressed duplicate reply for terminal request ${inboxMeta.originalMessageId} (${existingRecord.state})`,
+    );
     return false;
   }
   const watchIds = payload.turnId ? listPendingSessionWatches().filter(watch =>
@@ -218,12 +258,16 @@ export async function deliverInboxReply(
         });
       }
       if (outcome?.status === 'rejected') {
-        // Rust archive/ownership fallback rejections are terminal: settle the
-        // turn meta + registry so a dead receipt cannot block rotation forever.
-        shouldSettle = true;
-        markInboxRequestSettled(inboxMeta.originalMessageId, 'late_dropped', {
-          reason: outcome.reason,
-        });
+        // Only archive/ownership guard rejections are terminal. Transient
+        // runtime/queue rejections must keep both registry and turn meta so a
+        // retry or restart can still deliver the reply.
+        const reason = (outcome.reason ?? '').trim();
+        if (TERMINAL_REPLY_REJECT_REASONS.has(reason)) {
+          shouldSettle = true;
+          markInboxRequestSettled(inboxMeta.originalMessageId, 'late_dropped', {
+            reason,
+          });
+        }
       }
       console.warn(
         `[inbox/reply] reply to ${inboxMeta.fromSessionId} not delivered: ${JSON.stringify(outcome)}`,

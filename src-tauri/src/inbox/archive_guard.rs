@@ -181,6 +181,19 @@ fn reply_request_id(message: &PendingInboxMessage) -> String {
         .unwrap_or_else(|| message.in_reply_to.clone().unwrap_or_default())
 }
 
+fn explicit_id_field_conflicts(entry: &Value, key: &str, expected: &str) -> bool {
+    match entry.get(key) {
+        None => false,
+        Some(value) => match value.as_str() {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                trimmed.is_empty() || expected.is_empty() || trimmed != expected
+            }
+            None => true,
+        },
+    }
+}
+
 fn metadata_conflict(data_dir: &Path, session_id: &str, owner: &Owner) -> bool {
     let Ok(raw) = std::fs::read_to_string(data_dir.join("sessions.json")) else {
         return false;
@@ -203,18 +216,14 @@ fn metadata_conflict(data_dir: &Path, session_id: &str, owner: &Owner) -> bool {
             continue;
         }
         // Missing id fields are neutral (normal metadata often has only agentDir + employeeId).
-        let explicit_employee = string_field(entry, "employeeId");
-        if !explicit_employee.is_empty() && explicit_employee != owner.employee_id {
+        // Any present employeeId/agentId must be a non-empty string matching the unique
+        // active owner; inspect every matching row so a conflicting duplicate cannot hide.
+        if explicit_id_field_conflicts(entry, "employeeId", &owner.employee_id) {
             return true;
         }
-        let explicit_agent = string_field(entry, "agentId");
-        if !explicit_agent.is_empty()
-            && !owner.team_agent_id.is_empty()
-            && explicit_agent != owner.team_agent_id
-        {
+        if explicit_id_field_conflicts(entry, "agentId", &owner.team_agent_id) {
             return true;
         }
-        return false;
     }
     false
 }
@@ -255,6 +264,11 @@ fn check_with_store(
         if source_active.len() > 1 {
             return Err("SESSION_OWNERSHIP_AMBIGUOUS".to_string());
         }
+        if source_active.len() == 1
+            && metadata_conflict(data_dir, &from_sid, &source_active[0])
+        {
+            return Err("SESSION_OWNERSHIP_AMBIGUOUS".to_string());
+        }
         let request_id = reply_request_id(message);
         if let Some(record) = load_request_record(data_dir, &request_id) {
             if let Some(recorded_target) = owner_snapshot(&record, "targetOwner") {
@@ -285,6 +299,31 @@ fn check_with_store(
             return Err("SESSION_OWNERSHIP_AMBIGUOUS".to_string());
         }
         return Ok(());
+    }
+
+    if message.kind == InboxMessageKind::Request {
+        if let Some(from_sid) = message
+            .from_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|sid| !sid.is_empty())
+        {
+            if store.is_session_deleted(from_sid) {
+                return Err("SOURCE_SESSION_DELETED".to_string());
+            }
+            let source_active = store.active_owners(from_sid);
+            if source_active.len() > 1 {
+                return Err("SESSION_OWNERSHIP_AMBIGUOUS".to_string());
+            }
+            if source_active.len() == 1
+                && metadata_conflict(data_dir, from_sid, &source_active[0])
+            {
+                return Err("SESSION_OWNERSHIP_AMBIGUOUS".to_string());
+            }
+            if source_active.is_empty() && !store.archived_owners(from_sid).is_empty() {
+                return Err("SOURCE_SESSION_ARCHIVED".to_string());
+            }
+        }
     }
 
     let active = store.active_owners(to_sid);

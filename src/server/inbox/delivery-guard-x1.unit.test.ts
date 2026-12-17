@@ -338,10 +338,15 @@ describe('ISS-027-03 late reply metadata conflicts', () => {
       { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
     ]);
     seedSessions(targetConflict, [
-      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a', agentId: 'team-other' }),
+      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
       sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
     ]);
     registerAccepted(targetConflict, 'x1-reply-target-conflict');
+    // Metadata changes after the request was accepted: the late reply must drop.
+    seedSessions(targetConflict, [
+      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a', agentId: 'team-other' }),
+      sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
+    ]);
     expect(checkReplyDelivery({
       requestMessageId: 'x1-reply-target-conflict',
       fromSessionId: 'sB',
@@ -358,9 +363,13 @@ describe('ISS-027-03 late reply metadata conflicts', () => {
     ]);
     seedSessions(sourceConflict, [
       sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
-      sessionRow('sB', '/workspace/b', { employeeId: 'emp-old' }),
+      sessionRow('sB', '/workspace/b', { employeeId: 'emp-b' }),
     ]);
     registerAccepted(sourceConflict, 'x1-reply-source-conflict');
+    seedSessions(sourceConflict, [
+      sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
+      sessionRow('sB', '/workspace/b', { employeeId: 'emp-old' }),
+    ]);
     expect(checkReplyDelivery({
       requestMessageId: 'x1-reply-source-conflict',
       fromSessionId: 'sB',

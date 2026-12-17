@@ -13,6 +13,7 @@ import {
 } from './delivery-guard';
 import { deliverInboxReply } from './reply-deliver';
 import {
+  clearPersistedInboxTurnMetas,
   loadPersistedInboxTurnMetas,
   persistInboxTurnMeta,
 } from './turn-meta-store';
@@ -477,11 +478,12 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
 
   it('drops late replies with zero HTTP when source is archived, owner changed, target archived, or metadata conflicts', async () => {
     const dir = useIsolatedDataDir();
-    const { replyCalls } = await setupRegisteredReply(dir, (_res, body) => {
-      const message = body.message as { messageId?: string };
-      // Should never run in this test.
-      throw new Error(`unexpected reply HTTP ${message?.messageId}`);
+    const { replyCalls } = await setupRegisteredReply(dir, (res) => {
+      // Should never run in this test; fail fast instead of hanging.
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end('unexpected reply');
     });
+    clearPersistedInboxTurnMetas('sB');
 
     const cases: Array<{
       name: string;
