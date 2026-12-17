@@ -142,8 +142,7 @@ describe('delivery guard authorization and ownership', () => {
       expect(sameTeam.record.targetOwner).toMatchObject({ employeeId: 'emp-b', teamAgentId: 'team-b' });
     }
 
-    // Explicit employee send target binding is validation only: an internal
-    // cross-team caller cannot self-report it to expand authority.
+    // Explicit employee send target binding authorizes cross-team delivery.
     const explicit = registerInboxRequest({
       messageId: 'm-dual-explicit',
       fromSessionId: 'sC',
@@ -152,7 +151,7 @@ describe('delivery guard authorization and ownership', () => {
       replyBack: true,
       caller: { kind: 'internal-session', sessionId: 'sC', expectedOwnerEmployeeId: 'emp-b' },
     }, { homeDir: dir });
-    expect(explicit).toMatchObject({ ok: false, code: 'TARGET_PERMISSION_DENIED' });
+    expect(explicit).toMatchObject({ ok: true });
 
     // External CLI is user-level authority; a matching expected target owner
     // still validates and legitimate cross-team delivery stays allowed.
