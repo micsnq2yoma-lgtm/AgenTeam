@@ -6,6 +6,9 @@ import { ThemeRuntimeProvider } from '@/theme/ThemeRuntime';
 import { DEFAULT_CONFIG, type AppConfig, type Project, type Provider } from '@/config/types';
 import { accountActions, __resetAccountStoreForTest } from '@/features/account/accountStore';
 import type { UpdaterEligibilityResult } from '@/hooks/useUpdater';
+import { createInitialUpdaterSnapshot, useUpdater, type UpdaterSnapshot } from '@/hooks/useUpdater';
+import * as browser from '@/utils/browserMock';
+import * as events from '@/utils/tauriListen';
 import Settings from './SettingsPage';
 
 const settingsMocks = vi.hoisted(() => ({
@@ -157,6 +160,50 @@ describe('SettingsPage About beta channel controls', () => {
     expect(screen.queryByText('内测版')).not.toBeInTheDocument();
     expect(screen.queryByText('此版本已撤回')).not.toBeInTheDocument();
     expect(container.querySelector('[data-update-channel-control]')).toBeNull();
+  });
+
+  it('retains verified Ready delivered during a real check and ignores its late response', async () => {
+    const idle = createInitialUpdaterSnapshot({ sequence: 1, runningVersion: '0.8.19' });
+    let settle!: (snapshot: UpdaterSnapshot) => void;
+    const response = new Promise<UpdaterSnapshot>(resolve => { settle = resolve; });
+    let emit!: (snapshot: UpdaterSnapshot) => void;
+    const listener = vi.spyOn(events, 'listenWithCleanup').mockImplementation(async (name, callback) => {
+      if (name === 'updater:state-changed') {
+        emit = payload => callback({ payload });
+      }
+      return { unlisten: vi.fn(), isRegistered: () => true };
+    });
+    const desktop = vi.spyOn(browser, 'isTauriEnvironment').mockReturnValue(true);
+    settingsMocks.invoke.mockImplementation(async (name: string) => {
+      if (name === 'updater_get_state') return idle;
+      if (name === 'updater_check_for_update') return response;
+      if (name === 'updater_install_ready') return { started: true };
+      return null;
+    });
+    function About() {
+      const updater = useUpdater();
+      return <Settings initialSection="about" updateVersion={updater.updateVersion}
+        updateReady={updater.updateReady} updateNotes={updater.updateNotes}
+        updateDownloading={updater.updateDownloading} updateChecking={updater.updateChecking}
+        onCheckForUpdate={updater.checkForUpdate} onRestartAndUpdate={updater.restartAndUpdate} />;
+    }
+    try {
+      render(<ThemeRuntimeProvider selection={null}><ToastProvider><About /></ToastProvider></ThemeRuntimeProvider>);
+      fireEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+      await waitFor(() => expect(settingsMocks.invoke).toHaveBeenCalledWith('updater_check_for_update', { auto: false }));
+      act(() => emit({ ...idle, sequence: 3, phase: 'ready', releaseId: 'stable-20', generation: 0,
+        version: '0.8.20', notes: 'Signed release notes' }));
+      await act(async () => { settle({ ...idle, sequence: 2, phase: 'checking' }); await response; });
+      expect(screen.queryByText(/发现新版本，正在下载/)).toBeNull();
+      expect(screen.getByText('Signed release notes')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '重启安装' }));
+      await waitFor(() => expect(settingsMocks.invoke).toHaveBeenCalledWith('updater_install_ready'));
+      expect(settingsMocks.invoke.mock.calls.map(([name]) => name)).not.toContain('updater_download_available');
+      expect(settingsMocks.invoke.mock.calls.map(([name]) => name)).not.toContain('check_and_download_update');
+    } finally {
+      desktop.mockRestore();
+      listener.mockRestore();
+    }
   });
 
   it('keeps signed-in checks independent of obsolete eligibility and control props', async () => {
