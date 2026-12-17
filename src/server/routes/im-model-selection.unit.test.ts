@@ -337,6 +337,21 @@ describe('private IM Session unified model owner (Phase 3B)', () => {
     expect(metadata.sdkSessionId).toBe('sdk-legacy-1');
   });
 
+  it.each([true, false])('preserves the trusted peer kind for /model without a current session (group=%s)', async imGroup => {
+    const response = await handleImModelRoute('/api/im/model-options', new Request('http://localhost/api/im/model-options', {
+      method: 'POST',
+      body: JSON.stringify({ agentId: 'a', imGroup, selection: agySelection('gemini-4-neon') }),
+    }));
+    expect(response!.status).toBe(200);
+    const { birth } = await response!.json();
+    expect(birth).toMatchObject({
+      runtime: 'antigravity',
+      origin: { kind: 'agent-channel', surface: 'channel_message', imGroup },
+    });
+    expect(birth).not.toHaveProperty('sdkSessionId');
+    expect(birth).not.toHaveProperty('permissionMode');
+  });
+
   it('builds a clean Antigravity birth for a brand-new IM chat even when Agent default is builtin', async () => {
     const response = await handleImModelRoute('/api/im/model-options', new Request('http://localhost/api/im/model-options', {
       method: 'POST',
