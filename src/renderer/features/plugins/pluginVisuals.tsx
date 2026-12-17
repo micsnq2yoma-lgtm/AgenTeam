@@ -130,13 +130,7 @@ export function resolveCommunityBrandLogo(
   return null;
 }
 
-/**
- * Scheme 1 AgenTeam Official Plugin Icon Language ("Family Stamp Corner Badge"):
- * - Warm porcelain gradient tile with soft terracotta border (light & dark themes)
- * - `agenteam` core renders the official 3-node AgenTeam brand mark centered
- * - Standalone official plugins render a crisp two-tone capability glyph centered
- *   plus a circular micro AgenTeam 3-node family stamp in the bottom-right corner.
- */
+/** Core uses the brand mark. Other official plugins carry a corner stamp. */
 export function OfficialPluginIcon({
   pluginId,
   size = 'sm',
@@ -146,52 +140,26 @@ export function OfficialPluginIcon({
 }) {
   const isCore = pluginId === AGENTEAM_SYSTEM_PLUGIN_ID;
   const isPlaudTextTile = pluginId === OFFICIAL_PLAUD_PLUGIN_ID;
-  const tileClass = size === 'lg'
-    ? 'h-12 w-12 rounded-xl'
-    : size === 'xs'
-      ? 'h-7 w-7 rounded-[8px]'
-      : 'h-[38px] w-[38px] rounded-[10px]';
-  const glyphClass = size === 'lg'
-    ? 'h-6 w-6'
-    : size === 'xs'
-      ? 'h-[17px] w-[17px]'
-      : 'h-[19px] w-[19px]';
-  const markClass = size === 'lg'
-    ? 'h-7 w-7'
-    : size === 'xs'
-      ? 'h-4 w-4'
-      : 'h-[21px] w-[21px]';
-  const stampWrapClass = size === 'lg'
-    ? '-bottom-1 -right-1 h-[18px] w-[18px]'
-    : size === 'xs'
-      ? '-bottom-[3px] -right-[3px] h-[13px] w-[13px]'
-      : '-bottom-[3px] -right-[3px] h-4 w-4';
-  const stampIconClass = size === 'lg'
-    ? 'h-[11px] w-[11px]'
-    : size === 'xs'
-      ? 'h-[8px] w-[8px]'
-      : 'h-[9.5px] w-[9.5px]';
+  const tileClass = size === 'lg' ? 'h-12 w-12 rounded-lg'
+    : size === 'xs' ? 'h-7 w-7 rounded-md' : 'h-9 w-9 rounded-md';
+  const glyphClass = size === 'lg' ? 'h-6 w-6' : size === 'xs' ? 'h-4 w-4' : 'h-5 w-5';
+  const markClass = size === 'lg' ? 'h-7 w-7' : glyphClass;
+  const stampWrapClass = size === 'lg' ? 'h-5 w-5' : size === 'xs' ? 'h-3 w-3' : 'h-4 w-4';
+  const stampIconClass = size === 'xs' ? 'h-2 w-2' : 'h-3 w-3';
 
   let Glyph = PluginIcon;
-  let fallbackColor = 'text-[#C26D3A] dark:text-[#E3876A]';
   if (pluginId === OFFICIAL_MAIL_PLUGIN_ID) {
     Glyph = OfficialMailGlyphIcon;
-    fallbackColor = '';
   } else if (pluginId === OFFICIAL_BROWSER_PLUGIN_ID) {
     Glyph = OfficialBrowserGlyphIcon;
-    fallbackColor = '';
   } else if (pluginId === OFFICIAL_CUSE_PLUGIN_ID) {
     Glyph = OfficialCuseGlyphIcon;
-    fallbackColor = '';
   } else if (pluginId === OFFICIAL_OFFICE_PLUGIN_ID) {
     Glyph = OfficialOfficeGlyphIcon;
-    fallbackColor = '';
   } else if (pluginId === OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID) {
     Glyph = OfficialMediaGlyphIcon;
-    fallbackColor = '';
   } else if (pluginId === OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID) {
     Glyph = OfficialBriefGlyphIcon;
-    fallbackColor = '';
   } else if (isLiteraturePluginId(pluginId)) {
     Glyph = BookIcon;
   }
@@ -200,7 +168,7 @@ export function OfficialPluginIcon({
     <span
       data-official-plugin-icon={pluginId}
       aria-hidden="true"
-      className={`relative flex shrink-0 items-center justify-center border border-[#C26D3A]/25 bg-gradient-to-br from-[#FFFDF9] to-[#F4E6DA] shadow-[0_2px_5px_rgba(28,22,18,0.05),inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-[#E3876A]/30 dark:from-[#2C231D] dark:to-[#1E1713] dark:shadow-[0_2px_6px_rgba(0,0,0,0.3)] ${tileClass}`}
+      className={`relative flex shrink-0 items-center justify-center border border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--accent)] ${tileClass}`}
     >
       {isCore ? (
         <AgenTeamBrandMarkIcon className={markClass} />
@@ -209,18 +177,18 @@ export function OfficialPluginIcon({
           {isPlaudTextTile ? (
             <span
               data-plaud-text-tile="PL"
-              className={`font-semibold tracking-tight text-[#C26D3A] dark:text-[#E3876A] ${
+              className={`font-semibold tracking-tight ${
                 size === 'lg' ? 'text-base' : size === 'xs' ? 'text-xs' : 'text-sm'
               }`}
             >
               PL
             </span>
           ) : (
-            <Glyph className={`${glyphClass}${fallbackColor ? ` ${fallbackColor}` : ''}`} />
+            <Glyph className={glyphClass} />
           )}
           <span
             data-official-stamp=""
-            className={`absolute flex items-center justify-center rounded-full border-[1.5px] border-[#C26D3A]/30 bg-[#FFFCF8] shadow-[0_1px_3px_rgba(28,22,18,0.14)] dark:border-[#E3876A]/40 dark:bg-[#231C18] ${stampWrapClass}`}
+            className={`absolute flex items-center justify-center -bottom-1 -right-1 rounded border border-[var(--line)] bg-[var(--paper-elevated)] ${stampWrapClass}`}
           >
             <AgenTeamMiniStampIcon className={stampIconClass} />
           </span>
@@ -231,7 +199,7 @@ export function OfficialPluginIcon({
 }
 
 /**
- * Unified rounded icon tile (`38×38` on Scheme B compact cards, `48×48` in detail drawer):
+ * Unified rounded icon tile (`36×36` on Scheme B compact cards, `48×48` in detail drawer):
  * - Official & core plugins, and public official Hub Skills, use the Scheme 1
  *   AgenTeam Family Stamp icon language
  * - Community plugins resolve official brand logos (marketplace + common community brands)
@@ -259,12 +227,12 @@ export function PluginAvatar({
 
   const brandLogo = resolveCommunityBrandLogo(plugin);
   const box = size === 'lg'
-    ? 'h-12 w-12 rounded-xl'
+    ? 'h-12 w-12 rounded-lg'
     : size === 'xs'
-      ? 'h-7 w-7 rounded-[8px]'
-      : 'h-[38px] w-[38px] rounded-[10px]';
+      ? 'h-7 w-7 rounded-md'
+      : 'h-9 w-9 rounded-md';
   const pad = size === 'lg' ? 'p-2' : size === 'xs' ? 'p-1' : 'p-1.5';
-  const iconSize = size === 'lg' ? 'h-6 w-6' : size === 'xs' ? 'h-[17px] w-[17px]' : 'h-[18px] w-[18px]';
+  const iconSize = size === 'lg' ? 'h-6 w-6' : size === 'xs' ? 'h-4 w-4' : 'h-5 w-5';
 
   if (brandLogo) {
     return (

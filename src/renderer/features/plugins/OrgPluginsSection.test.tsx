@@ -456,6 +456,8 @@ describe('OrgPluginsSection', () => {
     // 1. displayName is rendered instead of slug, and safe iconUrl renders an <img>
     expect(await screen.findByText('麻醉科排班系统')).toBeInTheDocument();
     const pbsCard = document.querySelector('[data-org-plugin-card="eentmzk-pbs"]') as HTMLElement;
+    expect(pbsCard).toHaveClass('h-16', 'rounded-lg', 'shadow-xs');
+    expect(pbsCard).not.toHaveClass('transition-all');
     const pbsImg = within(pbsCard).getByRole('img', { name: '麻醉科排班系统' });
     expect(pbsImg).toHaveAttribute('src', expect.stringMatching(/^data:image\/png;base64,/));
 
@@ -484,7 +486,7 @@ describe('OrgPluginsSection', () => {
     expect(screen.queryByText('legacy-slug-skill')).not.toBeInTheDocument();
   });
 
-  it('uses unified 3-column compact h-[68px] card layout without verbose description prose or redundant installed badge', async () => {
+  it('uses unified 3-column compact h-16 card layout without verbose description prose or redundant installed badge', async () => {
     const installedLocal: UnifiedPluginView[] = [
       {
         id: 'skill:术前评估助手',
@@ -518,12 +520,12 @@ describe('OrgPluginsSection', () => {
     const list = document.querySelector('[data-org-plugins-list]') as HTMLElement;
     expect(list).toHaveClass('grid', 'grid-cols-1', 'md:grid-cols-2', 'lg:grid-cols-3');
 
-    // 2. Unified h-[68px] card height, 38px icon slot, and hover title tooltip
+    // 2. Unified h-16 card height, 36px icon slot, and hover title tooltip
     const installedCard = document.querySelector('[data-org-plugin-card="术前评估助手"]') as HTMLElement;
-    expect(installedCard).toHaveClass('h-[68px]');
+    expect(installedCard).toHaveClass('h-16');
     expect(installedCard).toHaveAttribute('title', '科室内部标准流程与检验解读');
     const iconSlot = installedCard.querySelector('[data-org-plugin-badge="术前评估助手"]') as HTMLElement;
-    expect(iconSlot).toHaveClass('h-[38px]', 'w-[38px]');
+    expect(iconSlot).toHaveClass('h-9', 'w-9');
 
     // 3. No verbose description / version prose plastered on card face, no redundant "已安装" badge
     expect(within(installedCard).queryByText(/科室内部标准流程与检验解读/)).toBeNull();

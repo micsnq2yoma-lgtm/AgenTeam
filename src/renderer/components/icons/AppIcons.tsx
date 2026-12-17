@@ -1228,15 +1228,15 @@ export const AgenTeamMiniStampIcon = createBrandedGlyph('agenteam-mini-stamp', 3
       strokeWidth="3"
       strokeLinecap="round"
       fill="none"
-      className="stroke-[#1C1612] dark:stroke-[#F2EDE6]"
+      className="stroke-[var(--ink)]"
     >
       <line x1="16" y1="8.5" x2="7.5" y2="23.5" />
       <line x1="16" y1="8.5" x2="24.5" y2="23.5" />
       <line x1="7.5" y1="23.5" x2="24.5" y2="23.5" />
     </g>
-    <rect x="10.5" y="3" width="11" height="11" rx="3.2" fill="#E3876A" />
-    <rect x="2" y="18" width="10.5" height="10.5" rx="3.2" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
-    <rect x="19.5" y="18" width="10.5" height="10.5" rx="3.2" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
+    <rect x="10.5" y="3" width="11" height="11" rx="3.2" className="fill-[var(--accent)]" />
+    <rect x="2" y="18" width="10.5" height="10.5" rx="3.2" className="fill-[var(--ink)]" />
+    <rect x="19.5" y="18" width="10.5" height="10.5" rx="3.2" className="fill-[var(--ink)]" />
   </>
 ));
 
@@ -1251,14 +1251,14 @@ export const OfficialMailGlyphIcon = createBrandedGlyph('official-mail-glyph', 2
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+      className="fill-[var(--paper-elevated)] stroke-current"
     />
     <path
       d="m2.5 6.5 9.5 6.2 9.5-6.2"
       strokeWidth="2.1"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
   </>
 ));
@@ -1270,13 +1270,13 @@ export const OfficialBrowserGlyphIcon = createBrandedGlyph('official-browser-gly
       cy="12"
       r="9.2"
       strokeWidth="1.9"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+      className="fill-[var(--paper-elevated)] stroke-current"
     />
     <path
       d="M2.8 12h18.4"
       strokeWidth="1.9"
       strokeLinecap="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
     <ellipse
       cx="12"
@@ -1284,7 +1284,7 @@ export const OfficialBrowserGlyphIcon = createBrandedGlyph('official-browser-gly
       rx="4.2"
       ry="9.2"
       strokeWidth="1.9"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
   </>
 ));
@@ -1300,21 +1300,21 @@ export const OfficialCuseGlyphIcon = createBrandedGlyph('official-cuse-glyph', 2
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+      className="fill-[var(--paper-elevated)] stroke-current"
     />
     <path
       d="M8.5 20.5h7M12 16.5v4"
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="stroke-[#1C1612] dark:stroke-[#F2EDE6]"
+      className="stroke-current"
     />
     <path
       d="m10 8 5.2 2.4-2.2.8-.8 2.2z"
       strokeWidth="1.2"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="fill-[#C26D3A] stroke-[#C26D3A] dark:fill-[#E3876A] dark:stroke-[#E3876A]"
+      className="fill-current stroke-current"
     />
   </>
 ));
@@ -1326,14 +1326,14 @@ export const OfficialOfficeGlyphIcon = createBrandedGlyph('official-office-glyph
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+      className="fill-[var(--paper-elevated)] stroke-current"
     />
     <path
       d="M14 2.5V8h6M8 12.5h8M8 16h5.5"
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
   </>
 ));
@@ -1346,7 +1346,7 @@ export const OfficialBriefGlyphIcon = createBrandedGlyph('official-brief-glyph',
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+      className="fill-[var(--paper-elevated)] stroke-current"
     />
     <rect
       x="10"
@@ -1355,13 +1355,13 @@ export const OfficialBriefGlyphIcon = createBrandedGlyph('official-brief-glyph',
       height="4"
       rx="1"
       strokeWidth="1.9"
-      className="fill-[#C26D3A] stroke-[#C26D3A] dark:fill-[#E3876A] dark:stroke-[#E3876A]"
+      className="fill-current stroke-current"
     />
     <path
       d="M18 14h-8M15 18h-5"
       strokeWidth="1.9"
       strokeLinecap="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
   </>
 ));
@@ -1373,14 +1373,14 @@ export const OfficialMediaGlyphIcon = createBrandedGlyph('official-media-glyph',
       strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="stroke-[#1C1612] dark:stroke-[#F2EDE6]"
+      className="stroke-current"
     />
     <path
       d="M12 3.5v11.5M7.5 11l4.5 4.5 4.5-4.5"
       strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
   </>
 ));

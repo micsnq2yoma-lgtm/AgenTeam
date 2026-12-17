@@ -239,17 +239,17 @@ export function CreateTeamMemberModal({
       <form
         onSubmit={(event) => { void handleSubmit(event); }}
         noValidate
-        className="flex w-full max-w-[440px] flex-col gap-3.5 rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-5 pb-4 pt-5 shadow-[var(--shadow-xl)]"
+        className="flex w-full max-w-[440px] flex-col gap-3.5 rounded-xl [--theme-radius-lg:var(--theme-radius-md)] border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-5 pb-4 pt-5 shadow-[var(--shadow-xl)]"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2
               id="create-team-member-modal-title"
-              className="text-base font-bold text-[var(--ink)]"
+              className="text-lg font-semibold text-[var(--ink)]"
             >
               新建团队成员
             </h2>
-            <div className="mt-1.5 inline-flex max-w-full items-center rounded-full bg-[var(--paper-inset)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
+            <div className="mt-1.5 inline-flex max-w-full items-center rounded-lg bg-[var(--paper-inset)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
               <span className="truncate">所属团队：{teamName}</span>
             </div>
           </div>
@@ -283,7 +283,7 @@ export function CreateTeamMemberModal({
             placeholder="例如：美杜莎、前端专员"
             autoComplete="off"
             disabled={submitting}
-            className="h-9 w-full rounded-[9px] border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] disabled:opacity-60"
+            className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] disabled:opacity-60"
           />
         </div>
 
@@ -304,7 +304,7 @@ export function CreateTeamMemberModal({
                       window.setTimeout(() => customRoleInputRef.current?.focus(), 0);
                     }
                   }}
-                  className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                  className={`rounded-lg border px-3 py-1 text-xs transition-colors ${
                     selected
                       ? 'border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
                       : 'border-[var(--line)] bg-[var(--paper)] font-medium text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
@@ -324,7 +324,7 @@ export function CreateTeamMemberModal({
               placeholder="输入自定义角色定位…"
               autoComplete="off"
               disabled={submitting}
-              className="mt-1 h-9 w-full rounded-[9px] border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] disabled:opacity-60"
+              className="mt-1 h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] disabled:opacity-60"
             />
           )}
         </div>
@@ -335,7 +335,7 @@ export function CreateTeamMemberModal({
               执行模型
             </span>
             {selectedOption?.isGlobal && (
-              <span className="rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
+              <span className="rounded-lg bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
                 全局默认
               </span>
             )}
@@ -361,7 +361,7 @@ export function CreateTeamMemberModal({
               disabled={submitting}
               aria-pressed={permissionMode === 'full_access'}
               onClick={() => setPermissionMode('full_access')}
-              className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+              className={`rounded-lg border px-3 py-1 text-xs transition-colors ${
                 permissionMode === 'full_access'
                   ? 'border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
                   : 'border-[var(--line)] bg-[var(--paper)] font-medium text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
@@ -374,7 +374,7 @@ export function CreateTeamMemberModal({
               disabled={submitting}
               aria-pressed={permissionMode === 'ask'}
               onClick={() => setPermissionMode('ask')}
-              className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+              className={`rounded-lg border px-3 py-1 text-xs transition-colors ${
                 permissionMode === 'ask'
                   ? 'border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
                   : 'border-[var(--line)] bg-[var(--paper)] font-medium text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
@@ -396,14 +396,14 @@ export function CreateTeamMemberModal({
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="h-[34px] rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3.5 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:opacity-50"
+            className="h-9 rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-3.5 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:opacity-50"
           >
             取消
           </button>
           <button
             type="submit"
             disabled={submitting}
-            className="h-[34px] rounded-full bg-[var(--button-dark-bg)] px-4.5 text-sm font-semibold text-[var(--button-dark-text)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="h-9 rounded-lg bg-[var(--button-dark-bg)] px-4.5 text-sm font-semibold text-[var(--button-dark-text)] transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             {submitting ? '创建中…' : '创建并对话'}
           </button>
