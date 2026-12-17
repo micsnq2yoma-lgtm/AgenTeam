@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SessionMetadata } from '../types/session';
 import { resolveSessionConfig } from '../utils/resolve-session-config';
 import { handleEmployeeReset, type EmployeeAdminDeps } from './admin-handlers';
-import { readEmployees, writeEmployees } from './employee-store';
+import { readEmployees, readEmployeesStoreStrict, writeEmployees, writeEmployeesStore } from './employee-store';
 
 const legacy = {
   runtime: 'builtin', providerId: 'old-provider', model: 'old-model',
@@ -103,6 +103,89 @@ describe('employee reset preserves the active execution contract', () => {
     expect(test.sessions()).toEqual([test.old]);
     expect(test.emitReset).not.toHaveBeenCalled();
   });
+
+  it.each(['unchanged', 'archive', 'edits', 'archive and edits'])(
+    'restores only the failed reservation before publication (%s)',
+    async scenario => {
+      const test = fixture(legacy);
+      const options = { homeDir: test.homeDir };
+      const original = { ...test.employee, archivedSessionIds: ['previous'] };
+      writeEmployees([original], options);
+      const raw = () => readFileSync(join(test.homeDir, 'employees.json'), 'utf8');
+      const before = raw();
+      const edits = scenario.includes('edits')
+        ? { name: 'Concurrent rename', permissionMode: 'plan', updatedAt: '2026-07-01T00:00:00.000Z' }
+        : {};
+      const added = scenario.includes('archive') ? ['added'] : [];
+      let reservation: unknown;
+      let attemptedId = '';
+      test.deps.saveMetadata = async meta => {
+        attemptedId = meta.id;
+        const [reserved] = readEmployeesStoreStrict(options).employees;
+        reservation = reserved;
+        if (scenario !== 'unchanged') {
+          writeEmployees([{
+            ...reserved, ...edits, archivedSessionIds: [...reserved.archivedSessionIds, ...added],
+          }], options);
+        }
+        throw new Error('failed before publication');
+      };
+
+      expect(await test.reset()).toMatchObject({ success: false, error: 'failed before publication' });
+      expect(attemptedId).toBeTruthy();
+      expect(attemptedId).not.toBe(original.activeSessionId);
+      expect(reservation).toMatchObject({ activeSessionId: attemptedId, archivedSessionIds: ['previous', 'old'] });
+      expect(test.emitReset).not.toHaveBeenCalled();
+      expect(test.release).toHaveBeenCalledOnce();
+      const expected = { ...original, ...edits, archivedSessionIds: ['previous', ...added] };
+      if (scenario === 'unchanged') expect(raw()).toBe(before);
+      expect(JSON.parse(raw()).employees).toEqual([expected]);
+      expect(readEmployeesStoreStrict(options).employees).toEqual([expected]);
+      expect(test.roster()).toEqual([expected]);
+      expect(test.sessions()).toEqual([test.old]);
+      expect(test.sessions().find(row => row.id === test.roster()[0].activeSessionId)).toEqual(test.old);
+    },
+  );
+
+  it.each(['deleted', 'team changed', 'old deleted', 'old reassigned', 'old archived elsewhere', 'reservation shared'])(
+    'does not undo a competing ownership change after the reservation (%s)',
+    async scenario => {
+      const test = fixture(legacy);
+      const options = { homeDir: test.homeDir };
+      const raw = () => readFileSync(join(test.homeDir, 'employees.json'), 'utf8');
+      let competingWrite = '';
+      test.deps.saveMetadata = async meta => {
+        const store = readEmployeesStoreStrict(options);
+        const owner = store.employees[0];
+        if (owner.activeSessionId !== meta.id) throw new Error('missing reservation');
+        if (scenario === 'deleted') {
+          store.employees = [];
+          store.deletedEmployeeIds.push(owner.id);
+        } else if (scenario === 'team changed') {
+          owner.teamAgentId = 'other-team';
+        } else if (scenario === 'old deleted') {
+          store.deletedSessionIds.push('old');
+        } else {
+          store.employees.push({
+            ...test.employee, id: 'other', name: 'Other',
+            activeSessionId: scenario === 'old reassigned' ? 'old'
+              : scenario === 'reservation shared' ? meta.id : 'other-active',
+            archivedSessionIds: scenario === 'old archived elsewhere' ? ['old'] : [],
+          });
+        }
+        writeEmployeesStore(store, options);
+        competingWrite = raw();
+        throw new Error('failed before publication');
+      };
+
+      expect(await test.reset()).toMatchObject({ success: false });
+      expect(competingWrite).toBeTruthy();
+      expect(raw()).toBe(competingWrite);
+      expect(test.sessions()).toEqual([test.old]);
+      expect(test.emitReset).not.toHaveBeenCalled();
+      expect(test.release).toHaveBeenCalledOnce();
+    },
+  );
 
   it('does not undo a winning writer when a concurrent metadata save fails', async () => {
     const test = fixture(legacy);
