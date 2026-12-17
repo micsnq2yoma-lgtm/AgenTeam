@@ -704,7 +704,16 @@ fn read_store_file_unlocked(data_dir: &Path) -> EmployeeStoreFile {
     EmployeeStoreFile::default()
 }
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_TURN_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn write_store_file_unlocked(data_dir: &Path, store: &EmployeeStoreFile) -> Result<(), String> {
+    #[cfg(test)]
+    if FAIL_TURN_WRITE.with(|flag| flag.replace(false)) {
+        return Err("[employee-store] injected write failure".into());
+    }
     fs::create_dir_all(data_dir)
         .map_err(|e| format!("[employee-store] Failed to create data dir: {e}"))?;
 
@@ -2461,6 +2470,39 @@ pub fn cmd_reset_employee_turn(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn published_turn_recovers_one_write_failure_without_overwriting_successor() {
+        for successor in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path();
+            let file = dir.join("employees.json");
+            let mut roster = json!({"version":1,"employees":[{
+                "id":"a","name":"desk","activeSessionId":"old","teamAgentId":"team",
+                "createdAt":"a","updatedAt":"a"
+            }]});
+            fs::write(&file, roster.to_string()).unwrap();
+            let turn = PublishedTurn::reserve_in(dir.to_owned(), "a".into(), "old", "next").unwrap();
+            fs::write(dir.join("sessions.json"), json!([
+                {"id":"old","agentDir":dir,"employeeId":"a"},
+                {"id":"next","agentDir":dir,"employeeId":"a"}
+            ]).to_string()).unwrap();
+            if successor {
+                roster["employees"][0]["activeSessionId"] = json!("later");
+                fs::write(&file, roster.to_string()).unwrap();
+                assert!(turn.commit("next").is_err());
+                assert_eq!(fs::read_to_string(&file).unwrap(), roster.to_string());
+            } else {
+                FAIL_TURN_WRITE.with(|flag| flag.set(true));
+                turn.commit("next").unwrap();
+                drop(turn);
+                let rows = read_store_file_unlocked(dir).employees;
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].active_session_id, "next");
+                assert_eq!(rows[0].archived_session_ids, ["old"]);
+            }
+        }
+    }
 
     #[test]
     fn published_turn_fences_scans_and_commits_only_the_reserved_target() {

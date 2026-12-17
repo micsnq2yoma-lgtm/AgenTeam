@@ -488,6 +488,14 @@ pub(crate) fn load_employee_active_session_map() -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
+pub(super) fn model_argument<'a>(
+    text: &'a str,
+    _key: &str,
+    _lookup: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<&'a str, String> {
+    Ok(text.split_once(char::is_whitespace).map(|(_, arg)| arg.trim()).unwrap_or(""))
+}
+
 pub(super) fn check_private_turn(key: &str, agent: &str, channel: &str) -> Result<(), String> {
     if router::parse_session_key(key).0 == ImSourceType::Private {
         checked_channel_default(agent, channel)?;
@@ -1709,6 +1717,44 @@ mod workspace_projection_tests {
         ]});
         std::fs::write(root.path().join("employees.json"), rows.to_string()).unwrap();
         root
+    }
+
+    fn check_model_entry(text: &str, expected: &str) {
+        for reverse in [false, true] {
+            let tmp = shared_turn_dir();
+            let file = tmp.path().join("employees.json");
+            if reverse {
+                let mut rows: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                rows["employees"].as_array_mut().unwrap().reverse();
+                std::fs::write(&file, rows.to_string()).unwrap();
+            }
+            let before = std::fs::read(&file).unwrap();
+            for default in [None, Some("legacy-private")] {
+                for id in ["c", "absent", "a", "b"] {
+                    let lookup = || checked_channel_target(tmp.path(), Some(id), default);
+                    let group = model_argument(text, "im:telegram:group:g", || panic!("group lookup"));
+                    assert_eq!(group.unwrap(), expected);
+                    let result = model_argument(text, "im:telegram:private:p", lookup);
+                    if matches!(id, "a" | "b") {
+                        assert_eq!(result, Err("SESSION_OWNERSHIP_AMBIGUOUS".to_owned()));
+                    } else {
+                        assert_eq!(result.unwrap(), expected);
+                    }
+                }
+            }
+            assert_eq!(std::fs::read(&file).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn model_before_peer_lookup_rejects_ambiguous_menu() {
+        check_model_entry("/model", "");
+    }
+
+    #[test]
+    fn model_before_cache_lookup_rejects_ambiguous_number() {
+        check_model_entry("/model 2", "2");
     }
 
     fn check_shared_turn(resolve: impl Fn(&str) -> Option<String>) {

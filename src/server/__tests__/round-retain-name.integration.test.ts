@@ -159,6 +159,30 @@ it('CLI reset binds before publishing and rolls back a failed publication', asyn
   expect(roster.readEmployeesStoreStrict({ homeDir }).employees).toEqual([owner]);
 });
 
+it.each(['late', 'ack', 'successor'])('V2 admitted birth survives flush failure (%s)', async mode => {
+  let id = '';
+  const result = handleEmployeeReset({ employeeId: owner.id }, {
+    ...deps, saveMetadata: async meta => {
+      id = meta.id;
+      await store.saveSessionMetadata(meta);
+      const writer = store.getActiveSessionTranscript(id)!.writer;
+      if (mode !== 'late') expect(await writer.flushForMutation()).toBe(true);
+      vi.spyOn(writer, 'flushForMutation').mockImplementationOnce(async () => {
+        if (mode === 'successor') roster.resetEmployeeActiveSession(owner.id, 'later', { homeDir });
+        return false;
+      });
+    },
+  });
+  if (mode === 'successor') await expect(result).rejects.toThrow();
+  else expect((await result).success).toBe(true);
+  expect(store.getPersistedSessionMetadata(id)?.employeeId).toBe(owner.id);
+  expect(roster.readEmployeesStoreStrict({ homeDir }).employees).toEqual([{
+    ...owner, activeSessionId: mode === 'successor' ? 'later' : id,
+    archivedSessionIds: mode === 'successor' ? ['previous', sid, id] : ['previous', sid],
+    updatedAt: expect.any(String),
+  }]);
+});
+
 it('a failed publisher cannot undo a later successful rebind', async () => {
   await expect(handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async () => {

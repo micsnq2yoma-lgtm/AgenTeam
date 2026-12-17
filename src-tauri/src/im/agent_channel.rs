@@ -3203,11 +3203,19 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     }
 
                     if command == Some("/model") {
-                        let arg = text.split_once(char::is_whitespace).map(|(_, arg)| arg.trim()).unwrap_or("");
                         let link = agent_link_for_loop.read().await.clone();
                         let Some(link) = link else {
                             let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, "当前渠道未绑定 Agent，无法选择模型。").await;
                             continue;
+                        };
+                        let arg = match config_store::model_argument(&text, &session_key, || {
+                            config_store::checked_channel_default(&link.agent_id, &link.channel_id)
+                        }) {
+                            Ok(arg) => arg,
+                            Err(error) => {
+                                let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
+                                continue;
+                            }
                         };
                         let (client, session_id, workspace) = {
                             let router = router_clone.lock().await;
