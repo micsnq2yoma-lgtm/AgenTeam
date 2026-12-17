@@ -229,7 +229,9 @@ it.each([false, true])('new turn binds before publication and rename survives a 
   const previous = store.getPersistedSessionMetadata('previous');
   const result = await patch({ title: '新的人工名称', titleSource: 'user' }, {}, nextId);
   expect(result.ok).toBe(true);
+  // writeEmployeesStore persists both the execution target and its legacy projection.
   const renamed = { ...desk, activeSessionId: nextId, archivedSessionIds: ['previous', sid],
+    defaultTarget: { ...desk.defaultTarget, runtime: 'builtin', model: 'fixture-model' },
     name: '新的人工名称', updatedAt: expect.any(String) };
   const expected = reverse ? [peer, renamed] : [renamed, peer];
   expect.soft(roster.listEmployees(undefined, { homeDir })).toEqual(expected);
