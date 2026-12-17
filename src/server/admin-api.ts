@@ -5128,7 +5128,7 @@ WHEN TO CALL
 EFFECT
   Registers the actual executing turn. Equivalent caller/target/turn watches
   reuse one watchId per result mode. start/send already return results automatically; an
-  additional watch of that same turn produces one notification.
+  matching watch of that same turn shares the notification when modes agree.
   A running target later pushes watch.completed;
   an already-idle target returns watch.already_idle with its recent result.
   This is latest-session-result, not an unproven answer to a particular request.
@@ -5137,6 +5137,7 @@ EFFECT
 
 OPTIONS
   <sessionId>    Required target Session ID
+  --result-mode <full|ref|receipt>  Local refs only. Remote targets require full.
   --json         Machine-readable registration/result
   Prompt and then flags are rejected; use session send for new work.
 

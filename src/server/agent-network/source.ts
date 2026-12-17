@@ -15,6 +15,8 @@ import { managementApi } from "../utils/management-api-client";
 import { networkAddress } from "../../shared/agentNetworkRouting";
 type SourceKind = "internal-session" | "external-cli";
 type Request = z.infer<typeof sourceRequestSchema>;
+class UnsupportedRemoteResultMode extends NetworkProtocolError {}
+const remoteModeError = "Remote sessions support full results only. Local references cannot cross devices.";
 
 /** The only selector router. A malformed reserved reference never reaches a
  * local registry; ordinary IDs return null without contacting the network. */
@@ -28,7 +30,7 @@ export function networkRequest(
   const { key, selector: ref, method } = address;
   const resultRoute = ["session.send", "session.start", "session.watch"].includes(method);
   if (resultRoute && payload.resultMode !== undefined && payload.resultMode !== "full") {
-    throw new NetworkProtocolError("NETWORK_ARGUMENT_INVALID", "Remote sessions support full results only. Local references cannot cross devices.");
+    throw new UnsupportedRemoteResultMode("NETWORK_ARGUMENT_INVALID", remoteModeError);
   }
   const allowed = new Set<string>([
     ...(resultRoute && payload.resultMode === "full" ? ["resultMode"] : []),
@@ -262,8 +264,8 @@ export async function routeNetworkRequest(
     return {
       success: false,
       code,
-      error: !request && error instanceof NetworkProtocolError && payload.resultMode !== undefined
-        ? error.message : code,
+      error: !request && error instanceof UnsupportedRemoteResultMode
+        ? remoteModeError : code,
       ...(code === "NETWORK_QUERY_FAILED" ? { retryable: true } : {}),
       ...(request
         ? {

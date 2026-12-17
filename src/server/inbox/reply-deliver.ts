@@ -76,6 +76,8 @@ export async function deliverInboxReply(
   // A remote network return may be consumed on another device, where a local
   // ref path is unreadable — keep those payloads inline so nothing is lost.
   let materialized: MaterializedReply = { text: fullText };
+  // Recovered metadata can predate admission checks. Never send a local reference remotely.
+  if (inboxMeta.networkReturn && inboxMeta.resultMode !== undefined && inboxMeta.resultMode !== 'full') return false;
   if (!inboxMeta.networkReturn) {
     try {
       materialized = await materializeReplyBody(fullText, {
@@ -92,11 +94,6 @@ export async function deliverInboxReply(
     }
   }
   const text = materialized.text;
-  if (materialized.refPath) {
-    console.log(
-      `[inbox/reply] long reply persisted to ref ${materialized.refPath} (${Buffer.byteLength(fullText, 'utf8')} bytes)`,
-    );
-  }
   const createdAt = new Date().toISOString();
   const message: PendingInboxMessage = {
     messageId,

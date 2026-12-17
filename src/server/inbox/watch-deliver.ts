@@ -96,6 +96,7 @@ export async function deliverSessionWatchEvents(
     };
 
     if (watch.networkReturn) {
+      if (watch.resultMode !== undefined && watch.resultMode !== 'full') return;
       // Remote watches are one-shot even when the original source disappears.
       // Keeping them pending would replay a result after a later reconnection.
       try { await deliverNetworkReturn(watch.networkReturn, message.sessionEvent!); }

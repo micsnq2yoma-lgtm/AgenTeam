@@ -8,7 +8,7 @@
 // the parent can pull any detail with `read_file` without losing content.
 
 import { createHash, randomUUID } from 'node:crypto';
-import type { InboxResultMode } from '../../shared/inboxResultMode';
+import { isInboxResultMode, type InboxResultMode } from '../../shared/inboxResultMode';
 import { chmod, link, lstat, mkdir, open, readFile, unlink } from 'node:fs/promises';
 import { resolveAgenteamDataPath } from '../utils/data-root';
 import { join, resolve } from 'node:path';
@@ -118,8 +118,6 @@ export function resolveReplyRefDir(context: ReplyRefContext): string {
   return resolve(resolveAgenteamDataPath('inbox-refs'));
 }
 
-/// Inline small replies; externalize oversized ones into a read-only ref file.
-/// Never truncates the persisted content — only the summary is shortened.
 // A request or watch ID belongs to the event envelope, never the file name.
 // Replays and simultaneous Sidecars share immutable, content-addressed UTF-8.
 const publishing = new Map<string, Promise<void>>();
@@ -157,7 +155,7 @@ async function publishBody(path: string, dir: string, bytes: Buffer): Promise<vo
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await verified())) throw error;
     }
   } finally {
-    await unlink(temporary).catch(() => undefined);
+    await unlink(temporary);
   }
   await chmod(path, 0o400);
 }
@@ -167,7 +165,8 @@ export async function materializeReplyBody(
   context: ReplyRefContext,
 ): Promise<MaterializedReply> {
   const bytes = Buffer.from(fullText, 'utf8');
-  const mode = context.resultMode ?? 'full';
+  const mode = context.resultMode === undefined ? 'full' : context.resultMode;
+  if (!isInboxResultMode(mode)) throw new Error('Invalid result mode');
   if (mode === 'full' && bytes.length <= REPLY_INLINE_MAX_BYTES) return { text: fullText };
   const dir = resolveReplyRefDir(context);
   const sha256 = createHash('sha256').update(bytes).digest('hex');

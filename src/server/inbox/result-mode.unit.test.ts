@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { deliverNetworkReturn } from '../agent-network/return';
 import { materializeReplyBody } from './reply-body';
 import { deliverSessionWatchEvents } from './watch-deliver';
 import { handleAdminSessionWatch } from './watch-handler';
@@ -148,4 +149,49 @@ it('keeps mixed watch formats independent while sharing one original', async () 
   const path = await checkReceipt(texts.get('watch')!);
   expect(texts.get('other')).toContain('ref: ' + path);
   expect(await readdir(io.dir)).toHaveLength(1);
+});
+
+it('fails idle registration without an inline fallback when the store is unavailable', async () => {
+  await writeFile(io.dir, 'blocked');
+  io.latest.mockResolvedValue({ text: body, source: 'history' });
+  io.fetch.mockResolvedValueOnce(Response.json({ ok: true, result: {
+    delivery: 'already_idle', watchId: 'watch', targetSessionId: 'target', targetStateAtRegistration: 'idle',
+  } }));
+  const response = await handleAdminSessionWatch('caller', watch);
+  expect(response.status).toBe(500);
+  expect(response.response.watched).toBe(false);
+  expect(JSON.stringify(response)).not.toContain('过程一');
+  expect(JSON.parse(io.fetch.mock.calls[0][1].body).resultMode).toBe('receipt');
+});
+
+it('projects long idle and running answers in every mode from the same original', async () => {
+  for (const resultMode of ['full', 'ref', 'receipt'] as const) {
+    registerPendingSessionWatch({ ...watch, resultMode });
+    await deliverSessionWatchEvents('target', { text: body, turnId: 'turn' });
+    const live = JSON.parse(io.fetch.mock.calls.at(-1)![1].body).message.text;
+    io.latest.mockResolvedValue({ text: body, source: 'history' });
+    io.fetch.mockResolvedValueOnce(Response.json({ ok: true, result: {
+      delivery: 'already_idle', watchId: 'watch', targetSessionId: 'target', targetStateAtRegistration: 'idle',
+    } }));
+    const idle = await handleAdminSessionWatch('caller', { ...watch, resultMode });
+    for (const text of [live, idle.response.latestResult!.text!]) {
+      if (resultMode === 'receipt') await checkReceipt(text);
+      else expect(text).toContain('ref: ');
+      expect(text).not.toContain(body);
+      if (resultMode !== 'full') expect(text).not.toContain('过程一');
+    }
+  }
+  expect(await readdir(io.dir)).toHaveLength(1);
+});
+
+it('never downgrades a recovered remote receipt to an inline return', async () => {
+  const networkReturn = { opId: '00000000-0000-4000-8000-000000000001', returnRouteId: '00000000-0000-4000-8000-000000000002' };
+  registerPendingSessionWatch({ ...watch, networkReturn });
+  await deliverSessionWatchEvents('target', { text: body, turnId: 'turn' }, [{
+    fromSessionId: 'caller', fromLabel: 'caller', originalMessageId: 'r', originalSnippet: 'query',
+    networkReturn, resultMode: 'receipt', replyBack: true,
+  }]);
+  expect(deliverNetworkReturn).not.toHaveBeenCalled();
+  expect(io.fetch).not.toHaveBeenCalled();
+  expect(await readdir(root)).toEqual([]);
 });
