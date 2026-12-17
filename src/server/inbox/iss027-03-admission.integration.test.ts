@@ -747,6 +747,14 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     const retried = await handleAdminInbox('sA', payload, 'internal-session');
     expect(retried.status).toBe(200);
     expect(server.requests).toHaveLength(1);
+    expectRequestEnvelope(server.requests[0], {
+      messageId: 'm-lock-busy',
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'while resetting',
+      replyBack: true,
+    });
     expect(readInboxRequestRecord('m-lock-busy', { homeDir: dir })).toMatchObject({
       state: 'awaiting_reply',
     });
@@ -804,6 +812,38 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(unconfFalse.response.unconfirmed).toBe(true);
 
     expect(server.requests).toHaveLength(4);
+    expectRequestEnvelope(server.requests[0], {
+      messageId: 'm-accept',
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'accept',
+      replyBack: true,
+    });
+    expectRequestEnvelope(server.requests[1], {
+      messageId: 'm-noreply',
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'no reply',
+      replyBack: false,
+    });
+    expectRequestEnvelope(server.requests[2], {
+      messageId: 'm-unconf-true',
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'unconfirmed waiting',
+      replyBack: true,
+    });
+    expectRequestEnvelope(server.requests[3], {
+      messageId: 'm-unconf-false',
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'unconfirmed no reply',
+      replyBack: false,
+    });
     const records = new Map(
       listInboxRequestRecords({ homeDir: dir }).map((record) => [record.messageId, record]),
     );
@@ -871,6 +911,15 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
       messageId: 'req-1',
     }, 'internal-session');
     expect(registered.status).toBe(200);
+    expect(server.requests).toHaveLength(1);
+    expectRequestEnvelope(server.requests[0], {
+      messageId: 'req-1',
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'do work',
+      replyBack: true,
+    });
     persistInboxTurnMeta(internalMeta('req-1'), 'sB');
     expect(loadPersistedInboxTurnMetas('sB').map((m) => m.originalMessageId)).toEqual(['req-1']);
     return {
@@ -882,7 +931,7 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
 
   it('drops late replies with zero HTTP when source is archived, owner changed, target archived, or metadata conflicts', async () => {
     const dir = useIsolatedDataDir();
-    const { replyCalls } = await setupRegisteredReply(dir, (res) => {
+    const { replyCalls, server } = await setupRegisteredReply(dir, (res) => {
       // Should never run in this test; fail fast instead of hanging.
       res.writeHead(500, { 'Content-Type': 'text/plain' });
       res.end('unexpected reply');
@@ -966,6 +1015,14 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
         toSessionId: 'sB', prompt: 'work', replyBack: true, messageId,
       }, 'internal-session');
       expect(registered.status, item.name).toBe(200);
+      expectRequestEnvelope(server.requests[server.requests.length - 1], {
+        messageId,
+        toSessionId: 'sB',
+        sourceKind: 'internal-session',
+        fromSessionId: 'sA',
+        text: 'work',
+        replyBack: true,
+      });
       const meta = internalMeta(messageId);
       persistInboxTurnMeta(meta, 'sB');
       item.mutate();
@@ -978,6 +1035,7 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
       });
       expect(loadPersistedInboxTurnMetas('sB'), item.name).toEqual([]);
     }
+    expect(server.requests).toHaveLength(cases.length + 1);
     expect(replyCalls()).toBe(0);
   });
 
@@ -1027,7 +1085,7 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
   it('keeps registry pending and turn meta on transient rejected, and settles only terminal guard rejection', async () => {
     const dir = useIsolatedDataDir();
     let mode: 'busy' | 'delivered' | 'guard' = 'busy';
-    const { replyCalls } = await setupRegisteredReply(dir, (res, body) => {
+    const { replyCalls, server } = await setupRegisteredReply(dir, (res, body) => {
       const message = body.message as { messageId?: string };
       if (mode === 'busy') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1071,6 +1129,14 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
       toSessionId: 'sB', prompt: 'work', replyBack: true, messageId: guardId,
     }, 'internal-session');
     expect(registered.status).toBe(200);
+    expectRequestEnvelope(server.requests[server.requests.length - 1], {
+      messageId: guardId,
+      toSessionId: 'sB',
+      sourceKind: 'internal-session',
+      fromSessionId: 'sA',
+      text: 'work',
+      replyBack: true,
+    });
     persistInboxTurnMeta(internalMeta(guardId), 'sB');
     mode = 'guard';
     delivered = await deliverInboxReply('sB', internalMeta(guardId), { text: 'result' });
@@ -1085,7 +1151,7 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
 
   it('tracks same-turn r1/r2/r3 with out-of-order replies and blocks reset until last settles', async () => {
     const dir = useIsolatedDataDir();
-    const { replyCalls } = await setupRegisteredReply(dir, (res, body) => {
+    const { replyCalls, server } = await setupRegisteredReply(dir, (res, body) => {
       const message = body.message as { messageId?: string };
       replyAck(res, message.messageId ?? 'reply');
     });
@@ -1095,8 +1161,17 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
         toSessionId: 'sB', prompt: `work ${id}`, replyBack: true, messageId: id,
       }, 'internal-session');
       expect(result.status).toBe(200);
+      expectRequestEnvelope(server.requests[server.requests.length - 1], {
+        messageId: id,
+        toSessionId: 'sB',
+        sourceKind: 'internal-session',
+        fromSessionId: 'sA',
+        text: `work ${id}`,
+        replyBack: true,
+      });
       persistInboxTurnMeta(internalMeta(id), 'sB');
     }
+    expect(server.requests).toHaveLength(3);
 
     const blocked = await acquireEmployeeResetLease('emp-b', { homeDir: dir });
     expect(blocked).toMatchObject({ ok: false, code: 'INBOX_IN_FLIGHT' });

@@ -995,19 +995,19 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
     }
   }, 40000);
 
-  it('rejects an under-lock duplicate when expectedOwnerEmployeeId mismatches the admitted owner', async () => {
+  it('rejects an under-lock duplicate explicit expectedOwner when the admitted target is standalone', async () => {
     const dir = makeDir();
     seedEmployees(dir, [
       { employeeId: 'emp-a', sessionId: 'sA' },
       { employeeId: 'emp-b', sessionId: 'sB' },
-    ]);
+    ], ['sC']);
     const delivery = await startDeliveryServer();
     try {
       const messageId = 'm-dup-owner-under-lock';
       const continueFile = join(dir, 'under-lock-continue');
       const pauseA = join(dir, 'under-lock-pause-a.json');
       const duplicateEnv = adminSendEnv(dir, delivery.port, {
-        toSessionId: 'sA',
+        toSessionId: 'sC',
         messageId,
         prompt: 'under-lock-original',
         expectedOwner: 'emp-b',
@@ -1018,10 +1018,12 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       const pauseSignal = await waitForSignal(pauseA, duplicate.child, duplicate.stderr);
       expect(pauseSignal).toMatchObject({ paused: true, messageId });
 
-      // The first process has read a missing record and paused before taking
-      // the lock. A second independent process now admits and delivers the id.
+      // The first process targets a standalone session (no active employee owner)
+      // and pauses before its under-lock registry reread. It carries an explicit
+      // expectedOwner that cannot match the admitted owner (none). A second
+      // independent process now admits and delivers the same id.
       const winnerEnv = adminSendEnv(dir, delivery.port, {
-        toSessionId: 'sA',
+        toSessionId: 'sC',
         messageId,
         prompt: 'under-lock-original',
         signalName: 'under-lock-winner.json',
@@ -1040,7 +1042,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       expect(delivery.deliveries).toHaveLength(1);
       expectExternalDelivery(delivery.deliveries[0], {
         messageId,
-        toSessionId: 'sA',
+        toSessionId: 'sC',
         text: 'under-lock-original',
         replyBack: false,
       });
@@ -1064,7 +1066,8 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       expect(readFileSync(recordFile, 'utf8')).toBe(persistedBefore);
       expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
         state: 'accepted_no_reply',
-        targetOwner: { employeeId: 'emp-a', activeSessionId: 'sA' },
+        toSessionId: 'sC',
+        targetOwner: null,
       });
     } finally {
       await delivery.close();
