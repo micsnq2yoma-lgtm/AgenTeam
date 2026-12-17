@@ -69,6 +69,9 @@ it('reports a failed name sync and allows a retry after re-reading both stores',
   const request = { title: '校对', titleSource: 'user' };
   const failed = await patch(request, { syncEmployeeNameForSession() { throw new Error('write failed'); } });
   expect.soft(failed.ok).toBe(false);
+  expect(failed.status).toBe(500);
+  expect(store.getPersistedSessionMetadata(sid)?.title).toBe('校对');
+  expect(roster.listEmployees(undefined, { homeDir })[0]?.name).toBe(owner.name);
   expect(roster.readEmployeesStoreStrict({ homeDir }).employees[0].name).toBe(owner.name);
   expect((await patch(request)).ok).toBe(true);
   expect(store.getPersistedSessionMetadata(sid)?.title).toBe('校对');
@@ -100,6 +103,15 @@ it('rejects rebinding to a session held by a different desk', () => {
   } finally {
     expect(raw('employees.json')).toBe(before);
   }
+});
+
+it.each([false, true])('CLI rename refuses to rename a shared target (reverse=%s)', async reverse => {
+  seed(reverse ? [extra, owner] : [owner, extra]);
+  write('sessions.json', [{ ...row, employeeId: undefined }]);
+  const before = [raw('sessions.json'), raw('employees.json')];
+  const result = await handleEmployeeRename({ employeeId: owner.id, name: '不可串写' }, { homeDir });
+  expect(result.success).toBe(false);
+  expect([raw('sessions.json'), raw('employees.json')]).toEqual(before);
 });
 
 it('CLI rename reaches the active session and leaves history intact', async () => {
@@ -192,4 +204,48 @@ it.each([false, true])('explicit recovery and rename survive a cold roster read 
   const cold = await import('../employees/employee-store');
   expect(cold.listEmployees(undefined, { homeDir })).toEqual([renamed]);
   expect(cold.findEmployeeByActiveSessionId(sid, { homeDir })?.id).toBe(owner.id);
+});
+
+it('rollback removes only its own archive append after concurrent desk edits', async () => {
+  const baseline = raw('sessions.json');
+  const edits = { name: '并发新名', permissionMode: 'plan', updatedAt: '2026-07-01T00:00:00.000Z' };
+  await expect(handleEmployeeReset({ employeeId: owner.id }, {
+    ...deps, saveMetadata: async meta => {
+      const active = roster.getEmployeeById(owner.id, { homeDir })!;
+      expect(active.activeSessionId).toBe(meta.id);
+      roster.upsertEmployee({ ...active, ...edits, archivedSessionIds: [...active.archivedSessionIds, 'added'] },
+        { homeDir });
+      throw new Error('concurrent failure');
+    },
+  })).rejects.toThrow('concurrent failure');
+  const expected = { ...owner, ...edits, archivedSessionIds: ['previous', 'added'] };
+  expect.soft(roster.readEmployeesStoreStrict({ homeDir }).employees).toEqual([expected]);
+  expect.soft(roster.listEmployees(undefined, { homeDir })).toEqual([expected]);
+  expect(raw('sessions.json')).toBe(baseline);
+});
+
+it('does not roll back a newer title when an older manual sync fails', async () => {
+  const failed = await patch({ title: '早到', titleSource: 'user' }, {
+    syncEmployeeNameForSession() {
+      write('sessions.json', [{ ...row, id: 'previous', title: '历史' }, { ...row, title: '后到' }]);
+      roster.renameEmployee(owner.id, '后到', { homeDir });
+      throw new Error('superseded');
+    },
+  });
+  expect(failed.status).toBe(500);
+  expect(store.getPersistedSessionMetadata(sid)?.title).toBe('后到');
+  expect(roster.listEmployees(undefined, { homeDir })[0]?.name).toBe('后到');
+  expect(store.getPersistedSessionMetadata('previous')?.title).toBe('历史');
+});
+
+it('an explicit session owner cannot retire a channel-bound second desk', async () => {
+  seed([owner, extra]);
+  write('config.json', { agents: [{ id: 'team', channels: [{ id: 'channel', boundEmployeeId: extra.id }] }] });
+  const before = [raw('sessions.json'), raw('employees.json'), raw('config.json')];
+  try {
+    expect.soft((await patch({ title: '禁止覆盖', titleSource: 'user' })).status).toBe(409);
+    expect([raw('sessions.json'), raw('employees.json'), raw('config.json')]).toEqual(before);
+  } finally {
+    rmSync(join(homeDir, 'config.json'), { force: true });
+  }
 });

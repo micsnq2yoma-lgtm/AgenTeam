@@ -2545,6 +2545,17 @@ mod tests {
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].active_session_id, "next");
         assert_eq!(after[0].archived_session_ids, ["old"]);
+        let patch = UpdateEmployeePatch { name: Some("manual".into()), ..Default::default() };
+        update_employee_in_dir(dir, "a", patch).unwrap();
+        for _ in 0..2 {
+            let fresh = list_employees_in_dir(dir, None).unwrap();
+            assert_eq!(fresh.len(), 1);
+            assert_eq!(fresh[0].id, "a");
+            assert_eq!(fresh[0].name, "manual");
+            assert_eq!(fresh[0].archived_session_ids, ["old"]);
+            assert_eq!(resolve_employee_active_session_in_dir(dir, "a").as_deref(), Some("next"));
+            assert_eq!(resolve_employee_active_session_in_dir(dir, "next"), None);
+        }
     }
 
     #[test]

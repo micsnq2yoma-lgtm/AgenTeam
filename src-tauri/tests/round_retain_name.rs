@@ -273,3 +273,60 @@ fn external_refresh_before_bind_cannot_leave_two_routes() {
     reset_employee_turn_in_dir(dir, "emp-a", "next").unwrap();
     assert_single_owner(dir);
 }
+
+#[test]
+fn one_reset_must_not_repair_an_unrelated_pair() {
+    for (team, name) in [
+        ("team", "independent"),
+        ("other", "independent"),
+        ("team", "原工位"),
+    ] {
+        let tmp = fixture("builtin");
+        let dir = tmp.path();
+        split(dir, false, true);
+        let mut raw = read(dir, "employees.json");
+        let pair = raw["employees"].clone();
+        raw["employees"].as_array_mut().unwrap().push(json!({
+            "id":"independent","name":name,"teamAgentId":team,"activeSessionId":"src",
+            "archivedSessionIds":[],"createdAt":"a","updatedAt":"a"
+        }));
+        put(dir, "employees.json", &raw);
+        let index = fs::read(dir.join("sessions.json")).unwrap();
+        reset_employee_turn_in_dir(dir, "independent", "dst").unwrap();
+        let result = read(dir, "employees.json");
+        assert_eq!(
+            &result["employees"].as_array().unwrap()[..2],
+            pair.as_array().unwrap()
+        );
+        assert_eq!(result["employees"][2]["activeSessionId"], "dst");
+        assert_eq!(fs::read(dir.join("sessions.json")).unwrap(), index);
+    }
+}
+
+#[test]
+fn explicit_target_does_not_authorize_removing_a_channel_owner() {
+    let tmp = fixture("builtin");
+    let dir = tmp.path();
+    split(dir, true, true);
+    put(
+        dir,
+        "config.json",
+        &json!({"agents":[{"id":"team","channels":[{"id":"channel","boundEmployeeId":"next"}]}]}),
+    );
+    let before = fs::read(dir.join("employees.json")).unwrap();
+    ensure_migrated_in_dir(dir).unwrap();
+    assert_eq!(fs::read(dir.join("employees.json")).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_persona_directory_does_not_prove_no_persona() {
+    let tmp = fixture("builtin");
+    let dir = tmp.path();
+    split(dir, false, true);
+    fs::create_dir(dir.join("workspace/employees")).unwrap();
+    std::os::unix::fs::symlink(dir.join("offline"), dir.join("workspace/employees/next")).unwrap();
+    let before = fs::read(dir.join("employees.json")).unwrap();
+    ensure_migrated_in_dir(dir).unwrap();
+    assert_eq!(fs::read(dir.join("employees.json")).unwrap(), before);
+}
