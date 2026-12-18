@@ -211,6 +211,10 @@ import {
   shouldRecordAdmissionActivity,
   type SessionActivityTurnFacts,
 } from './session-core/session-activity-policy';
+import {
+  isMailAuthorizedTask,
+  mailAuthorizedTaskToolDenied,
+} from './session-core/mail-task-guard';
 import { extractAssistantTextFromStoredContent } from './inbox/latest-result';
 import { resolveVisibleUserTurnText } from './utils/session-message-preview';
 import {
@@ -4109,6 +4113,19 @@ function currentGroupToolDenied(tool: string, server?: unknown): boolean {
     || !!request?.source?.endsWith('_group')
     || (!owner && (currentScenario.type === 'im' || currentScenario.type === 'agent-channel')
       && currentScenario.sourceType === 'group');
+}
+
+function currentMailTaskToolDenial(tool: string, input: unknown, server?: unknown): string | null {
+  if (currentScenario.type !== 'cron') return null;
+  if (!isMailAuthorizedTask(currentScenario.taskId, loadAdminConfig() as { mailAccessPolicy?: { authorizedTasks?: Array<{ taskId?: string }> } })) {
+    return null;
+  }
+  return mailAuthorizedTaskToolDenied({
+    toolName: tool,
+    input,
+    workspacePath: configState.agentDir,
+    mcpServer: server,
+  });
 }
 
 /** Resolve Bridge caller identity from the request currently owning SDK output. */
@@ -12227,6 +12244,10 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         if (currentGroupToolDenied(toolName, options.mcpServer)) {
           return { behavior: 'deny' as const, message: 'Tool unavailable for this group request' };
         }
+        const mailTaskDenial = currentMailTaskToolDenial(toolName, input, options.mcpServer);
+        if (mailTaskDenial) {
+          return { behavior: 'deny' as const, message: mailTaskDenial };
+        }
         // First check MCP tool permission based on user's enabled MCP servers
         const mcpCheck = checkMcpToolPermission(toolName, options.mcpServer);
         if (!mcpCheck.allowed) {
@@ -12613,6 +12634,11 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               if (currentGroupToolDenied(pre.tool_name, pre.mcp_server)) return {
                 hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
                   permissionDecision: 'deny' as const, permissionDecisionReason: 'Tool unavailable for this group request' },
+              };
+              const mailTaskDenial = currentMailTaskToolDenial(pre.tool_name, pre.tool_input, pre.mcp_server);
+              if (mailTaskDenial) return {
+                hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
+                  permissionDecision: 'deny' as const, permissionDecisionReason: mailTaskDenial },
               };
               const mcpCheck = checkMcpToolPermission(pre.tool_name, pre.mcp_server);
               if (!mcpCheck.allowed) return {

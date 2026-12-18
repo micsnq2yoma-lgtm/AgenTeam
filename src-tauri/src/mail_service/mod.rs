@@ -24,6 +24,7 @@ pub mod html_clean;
 pub mod oauth;
 pub mod provider;
 pub mod proxy;
+pub mod safe_attachment;
 pub mod service;
 pub mod transport;
 pub mod vault;

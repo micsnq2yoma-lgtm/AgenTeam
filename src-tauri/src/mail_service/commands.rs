@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
-use super::account::{MailAccessPolicy, MailAccount};
+use sha2::{Digest, Sha256};
+
+use super::account::{now_ms, MailAccessPolicy, MailAccount, MailAuthorizedTask};
 use super::app::{global, MailApp};
 use super::error::{MailError, MailErrorCode, MailResult};
 use super::oauth::{
@@ -62,12 +64,37 @@ impl From<MailAccount> for MailSettingsAccount {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MailAuthorizedTaskView {
+    pub task_id: String,
+    pub task_name: String,
+    pub workspace_id: String,
+    pub allow_safe_attachments: bool,
+    pub authorized_at_ms: u64,
+    /// `"active"` | `"stale"` | `"missing"`
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailCandidateTaskView {
+    pub task_id: String,
+    pub task_name: String,
+    pub workspace_id: String,
+    pub already_authorized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MailSettingsState {
     pub accounts: Vec<MailSettingsAccount>,
     /// The user's own Google OAuth client id, when registered (not secret).
     pub gmail_oauth_client_id: Option<String>,
-    /// Explicit opt-in read-only mail access policy for 1v1 private IM and same-team 1-hop delegation.
+    /// Explicit opt-in mail access policy (Plan AAB + Phase 2 Plan AAA).
     pub access_policy: MailAccessPolicy,
+    /// Live projection of authorized scheduled Tasks with real-time `task.md` SHA-256 verification.
+    pub authorized_task_views: Vec<MailAuthorizedTaskView>,
+    /// Existing active scheduled Tasks available to authorize from Settings.
+    pub candidate_tasks: Vec<MailCandidateTaskView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -99,11 +126,100 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| MailError::new(MailErrorCode::Internal, "mail settings task failed"))?
 }
 
+/// Compute the lowercase 64-char hex SHA-256 of an on-disk `task.md` file.
+pub(crate) fn compute_file_sha256_hex(path: &std::path::Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let digest = Sha256::digest(&bytes);
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    Some(hex)
+}
+
+fn project_task_views(
+    policy: &MailAccessPolicy,
+) -> (Vec<MailAuthorizedTaskView>, Vec<MailCandidateTaskView>) {
+    let Some(task_store) = crate::task::get_task_store() else {
+        let views = policy
+            .authorized_tasks
+            .iter()
+            .map(|entry| MailAuthorizedTaskView {
+                task_id: entry.task_id.clone(),
+                task_name: entry.task_id.clone(),
+                workspace_id: entry.workspace_id.clone(),
+                allow_safe_attachments: entry.allow_safe_attachments,
+                authorized_at_ms: entry.authorized_at_ms,
+                status: "missing".to_string(),
+            })
+            .collect();
+        return (views, Vec::new());
+    };
+
+    let views = policy
+        .authorized_tasks
+        .iter()
+        .map(|entry| {
+            let live_task = task_store
+                .get_task_snapshot(&entry.task_id)
+                .filter(|t| !t.deleted);
+            let (task_name, status) = match live_task {
+                None => (entry.task_id.clone(), "missing".to_string()),
+                Some(task) => {
+                    let md_path = task_store.task_md_file_path(&task.id);
+                    let current_hash = compute_file_sha256_hex(&md_path);
+                    let active = task.workspace_id == entry.workspace_id
+                        && current_hash.as_deref() == Some(entry.task_md_sha256.as_str());
+                    (
+                        task.name,
+                        if active {
+                            "active".to_string()
+                        } else {
+                            "stale".to_string()
+                        },
+                    )
+                }
+            };
+            MailAuthorizedTaskView {
+                task_id: entry.task_id.clone(),
+                task_name,
+                workspace_id: entry.workspace_id.clone(),
+                allow_safe_attachments: entry.allow_safe_attachments,
+                authorized_at_ms: entry.authorized_at_ms,
+                status,
+            }
+        })
+        .collect();
+
+    let authorized_ids: std::collections::HashSet<&str> = policy
+        .authorized_tasks
+        .iter()
+        .map(|t| t.task_id.as_str())
+        .collect();
+    let candidates = task_store
+        .list_active_tasks_snapshot()
+        .into_iter()
+        .map(|task| MailCandidateTaskView {
+            already_authorized: authorized_ids.contains(task.id.as_str()),
+            task_id: task.id,
+            task_name: task.name,
+            workspace_id: task.workspace_id,
+        })
+        .collect();
+
+    (views, candidates)
+}
+
 pub(crate) fn settings_state(app: &MailApp) -> MailResult<MailSettingsState> {
+    let access_policy = app.store.access_policy()?;
+    let (authorized_task_views, candidate_tasks) = project_task_views(&access_policy);
     Ok(MailSettingsState {
         accounts: app.store.list()?.into_iter().map(Into::into).collect(),
         gmail_oauth_client_id: app.clients.client_id(Provider::Gmail)?,
-        access_policy: app.store.access_policy()?,
+        access_policy,
+        authorized_task_views,
+        candidate_tasks,
     })
 }
 
@@ -112,19 +228,77 @@ pub async fn cmd_mail_settings() -> Result<MailSettingsState, MailError> {
     blocking(settings_state).await
 }
 
-/// Update read-only mail access policy toggles. Desktop Settings Tauri command
+/// Update mail access policy toggles. Desktop Settings Tauri command
 /// only — never exposed on the Agent-reachable Management API.
 #[tauri::command]
 #[allow(non_snake_case)]
 pub async fn cmd_mail_set_access_policy(
     allowPrivateIm: bool,
     allowSameTeamDelegation: bool,
+    allowSafeAttachmentsInAuthorizedContexts: Option<bool>,
 ) -> Result<MailSettingsState, MailError> {
     blocking(move |app| {
-        app.store.set_access_policy(MailAccessPolicy {
-            allow_private_im: allowPrivateIm,
-            allow_same_team_delegation: allowSameTeamDelegation,
+        app.store.update_access_policy_toggles(
+            allowPrivateIm,
+            allowSameTeamDelegation,
+            allowSafeAttachmentsInAuthorizedContexts,
+        )?;
+        settings_state(app)
+    })
+    .await
+}
+
+/// Authorize (or re-authorize) one scheduled Task by reading its authoritative
+/// `workspaceId` and computing its on-disk `task.md` SHA-256 directly in Rust.
+/// Never accepts a hash or workspaceId from the frontend.
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn cmd_mail_authorize_task(
+    taskId: String,
+    allowSafeAttachments: Option<bool>,
+) -> Result<MailSettingsState, MailError> {
+    blocking(move |app| {
+        let task_id = taskId.trim().to_string();
+        if task_id.is_empty() {
+            return Err(MailError::new(
+                MailErrorCode::InvalidRequest,
+                "taskId is required",
+            ));
+        }
+        let task_store = crate::task::get_task_store().ok_or_else(|| {
+            MailError::new(MailErrorCode::Internal, "task store is unavailable")
         })?;
+        let task = task_store
+            .get_task_snapshot(&task_id)
+            .filter(|t| !t.deleted)
+            .ok_or_else(|| {
+                MailError::new(MailErrorCode::InvalidRequest, "scheduled task not found")
+            })?;
+        let md_path = task_store.task_md_file_path(&task.id);
+        let task_md_sha256 = compute_file_sha256_hex(&md_path).ok_or_else(|| {
+            MailError::new(
+                MailErrorCode::InvalidRequest,
+                "task.md is missing or unreadable",
+            )
+        })?;
+        app.store.upsert_authorized_task(MailAuthorizedTask {
+            task_id: task.id,
+            workspace_id: task.workspace_id,
+            task_md_sha256,
+            allow_safe_attachments: allowSafeAttachments.unwrap_or(true),
+            authorized_at_ms: now_ms(),
+        })?;
+        settings_state(app)
+    })
+    .await
+}
+
+/// Revoke mail authorization for one scheduled Task. Desktop Settings only.
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn cmd_mail_revoke_task(taskId: String) -> Result<MailSettingsState, MailError> {
+    blocking(move |app| {
+        app.store.revoke_authorized_task(taskId.trim())?;
         settings_state(app)
     })
     .await
@@ -346,6 +520,8 @@ mod tests {
             accounts: vec![account(AuthKind::OAuth).into()],
             gmail_oauth_client_id: Some("123.apps.googleusercontent.com".into()),
             access_policy: MailAccessPolicy::default(),
+            authorized_task_views: vec![],
+            candidate_tasks: vec![],
         })
         .unwrap()
         .to_string()

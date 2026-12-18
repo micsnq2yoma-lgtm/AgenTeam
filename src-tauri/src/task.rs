@@ -1664,6 +1664,27 @@ impl TaskStore {
         crate::task_execution::release_terminal_worktree(task, &self.inner);
     }
 
+    pub(crate) fn get_task_snapshot(&self, task_id: &str) -> Option<Task> {
+        self.inner.read().ok()?.get(task_id).cloned()
+    }
+
+    pub(crate) fn list_active_tasks_snapshot(&self) -> Vec<Task> {
+        let Ok(guard) = self.inner.read() else {
+            return Vec::new();
+        };
+        let mut tasks: Vec<Task> = guard
+            .values()
+            .filter(|task| !task.deleted && !is_managed_task(task))
+            .cloned()
+            .collect();
+        tasks.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        tasks
+    }
+
+    pub(crate) fn task_md_file_path(&self, task_id: &str) -> PathBuf {
+        self.task_artifacts_root.join(task_id).join("task.md")
+    }
+
     /// Create a new store. Scans disk, runs crash-recovery migration on any
     /// running/verifying rows (PRD §9.1.1), and returns a handle with the live
     /// (post-recovery) map.

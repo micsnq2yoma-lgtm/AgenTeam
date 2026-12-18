@@ -2596,7 +2596,24 @@
     "accessPolicy": {
       "title": "Read-only access",
       "allowPrivateIm": "Allow 1v1 private IM access (read-only)",
-      "allowSameTeamDelegation": "Allow same-team delegated access (read-only)"
+      "allowSameTeamDelegation": "Allow same-team delegated access (read-only)",
+      "allowSafeAttachments": "Allow safe attachments (PDF/OFD/images) in authorized IM/delegated chats"
+    },
+    "authorizedTasks": {
+      "title": "Authorized scheduled tasks",
+      "add": "Add authorized task",
+      "authorize": "Authorize",
+      "reauthorize": "Re-authorize",
+      "revoke": "Revoke",
+      "noCandidates": "No scheduled tasks available",
+      "confirmTitle": "Authorize scheduled task for mail",
+      "confirmMessage": "Allow \"{{name}}\" read-only mail access and safe attachments (PDF/OFD/images)? Editing task.md automatically invalidates this grant.",
+      "confirmButton": "Authorize",
+      "status": {
+        "active": "Active",
+        "stale": "Task changed, re-authorization required",
+        "missing": "Task deleted"
+      }
     },
     "intro": "Once a mailbox is connected, Agents with the Mail tool enabled can search and read mail in your desktop chats and save reply drafts in that account's Drafts folder. AgenTeam never sends, deletes or moves mail and never marks it as read; you review and send drafts yourself. Passwords stay in the system keychain, where Agents cannot read them.",
     "networkNote": "Mail connections follow restricted mode. With only an HTTP proxy configured, IMAP may not use the same exit; for a strict guarantee use a system-wide proxy or TUN mode.",

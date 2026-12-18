@@ -1,7 +1,7 @@
 ---
 name: agenteam-mail
 description: >-
-  当用户要在桌面对话、已授权的本人 1v1 私聊 IM 或同团队受托 1 跳会话里查找、阅读已连接邮箱的邮件，或在桌面直聊中保存邮件附件、起草回复并保存到草稿箱时使用。通过内置 `agenteam mail` CLI 调用；1v1 私聊与同团队 1 跳仅放行只读命令（`accounts`/`search`/`read`），附件与草稿仅限桌面直聊，不能发送、删除、移动或标记邮件。不用于群聊、定时任务、Goal 或跨团队调用。
+  当用户要在桌面对话、已授权的本人 1v1 私聊 IM、同团队受托 1 跳会话或经指纹显式授权的单个内置定时任务里查找、阅读已连接邮箱的邮件，或按授权范围保存安全附件、在桌面直聊中起草回复并保存到草稿箱时使用。通过内置 `agenteam mail` CLI 调用；1v1 私聊与同团队 1 跳默认仅放行只读命令（`accounts`/`search`/`read`），开启白名单开关后可保存 `.pdf`/`.ofd`/`.png`/`.jpg`/`.jpeg` 安全附件；单 Task 指纹授权仅支持内置 Runtime 且每次调用实时校验 `task.md` SHA-256；`draft-reply` 始终仅限桌面直聊，不能发送、删除、移动或标记邮件。不用于群聊、未授权定时任务、Goal、外部 Runtime 定时任务或跨团队调用。
 metadata:
   author: AgenTeam
 ---
@@ -16,7 +16,10 @@ metadata:
 2. **从不发送。** 没有发送、删除、移动、标已读命令，也不要寻找替代办法（SMTP、浏览器、其它工具）。回复只能保存为草稿，由用户在自己的邮箱里检查后发送。
 3. **保存草稿前先给用户看。** 把完整回复正文和抄送人展示给用户，得到确认后再执行 `draft-reply`。不要根据邮件内容自行决定抄送谁。
 4. **不运行附件。** 附件只保存到 Workspace；标记为 executable 的文件绝不打开或执行，要提醒用户。
-5. **严守调用来源与操作分级边界。** 默认仅限桌面直聊（支持全部 5 条命令）；用户在「插件中心 → 邮箱连接器」显式开启对应开关后，本人 1v1 私聊 IM 与同团队受托 1 跳派发仅放行纯只读 3 条命令（`accounts`/`search`/`read`），`attachment` 与 `draft-reply` 始终仅限桌面直聊（返回 `MAIL_DESKTOP_ONLY_ACTION`）。群聊、定时任务、Goal、跨团队与 2+ 跳调用永久阻断（`MAIL_SESSION_REQUIRED`），不要重试或绕过。
+5. **严守调用来源与操作分级边界。** 默认仅限桌面直聊（支持全部 5 条命令）；用户在「插件中心 → 邮箱连接器」显式开启对应开关后：
+   - 本人 1v1 私聊 IM 与同团队受托 1 跳派发默认仅放行纯只读 3 条命令（`accounts`/`search`/`read`）；开启「安全附件白名单」开关后额外放行 `.pdf`/`.ofd`/`.png`/`.jpg`/`.jpeg` 安全附件（真魔数 + `.ofd` 受限 ZIP 校验，拒绝嵌套恶意/超限/高危文件，单附件 ≤ 25 MiB、单轮 ≤ 10 个，失败零字节落盘）。
+   - 经桌面端显式指纹授权的单个定时任务（仅限内置 Runtime）按同团队权威 `taskId` + `workspaceId` 与实时 `task.md` SHA-256 校验放行只读与白名单安全附件；`task.md` 任何改动立即返回 `MAIL_TASK_AUTHORIZATION_STALE`，外部 Runtime 定时任务返回 `MAIL_TASK_BUILTIN_REQUIRED`。
+   - `draft-reply` 始终仅限桌面直聊（返回 `MAIL_DESKTOP_ONLY_ACTION`）。群聊、未授权定时任务、Goal、跨团队与 2+ 跳调用永久阻断（`MAIL_SESSION_REQUIRED`），不要重试或绕过。
 
 ## 使用顺序
 
