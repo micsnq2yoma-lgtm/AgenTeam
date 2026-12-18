@@ -9,7 +9,6 @@ import {
   BookIcon,
   CheckIcon,
   ChevronDownIcon,
-  EditIcon,
   EyeIcon,
   EyeOffIcon,
   FolderOpenIcon,
@@ -2090,7 +2089,7 @@ export default memo(function GlobalSidebar({
               <SidebarNavButton
                 expanded={false}
                 active={false}
-                icon={<EditIcon className="h-4 w-4" />}
+                icon={<SquarePenIcon className="h-4 w-4" />}
                 label={t('globalSidebar.createSession')}
                 onClick={() => {
                   if (defaultCreateTeam) {

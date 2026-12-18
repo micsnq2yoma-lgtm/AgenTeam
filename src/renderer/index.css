@@ -3483,15 +3483,15 @@ button.meeting-avatar:focus-visible {
   display: grid;
   grid-template-columns: 1fr 1fr;
   padding: 3px;
-  gap: 3px;
+  gap: 0;
 }
 
 .global-sidebar-mode-seg-slider {
   position: absolute;
   top: 3px;
   bottom: 3px;
-  left: 1.5px;
-  width: calc(50% - 1.5px);
+  left: 3px;
+  width: calc(50% - 3px);
   border-radius: 7px;
   background: var(--paper-elevated);
   box-shadow: var(--theme-shadow-xs), 0 0 0 1px var(--line);

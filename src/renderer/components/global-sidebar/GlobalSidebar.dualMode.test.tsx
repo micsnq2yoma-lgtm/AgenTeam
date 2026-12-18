@@ -300,7 +300,7 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     expect(chatTab).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('uses the dedicated SquarePenIcon only on the create-session entry', () => {
+  it('uses the dedicated SquarePenIcon on both expanded and collapsed create-session entries', () => {
     renderSidebar();
     const createBtn = document.querySelector<HTMLElement>('[data-global-sidebar-nav-card="create-session"]')!;
     const icon = createBtn.querySelector('svg')!;
@@ -311,6 +311,12 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
       'M10.25 4H6.5A2.75 2.75 0 0 0 3.75 6.75v6.75A2.75 2.75 0 0 0 6.5 16.25h6.75A2.75 2.75 0 0 0 16 13.5V9.75',
       'M14.3 3.45a1.55 1.55 0 0 1 2.2 2.2l-5.7 5.7-2.7.65.65-2.7z',
     ]);
+
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+    const primaryNav = document.querySelector<HTMLElement>('[data-global-sidebar-primary-nav]')!;
+    const collapsedCreateBtn = within(primaryNav).getByRole('button', { name: '创建新会话' });
+    expect(collapsedCreateBtn.querySelector('svg')).toHaveClass('app-icon', 'app-icon-square-pen');
+    expect(collapsedCreateBtn.querySelector('svg.app-icon-edit')).not.toBeInTheDocument();
   });
 
   it('keeps lightweight segmented mode switch styles and preserves 180deg team-list flipper rules', () => {
@@ -320,13 +326,13 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     expect(segmentedRule).toContain('grid-template-columns: 1fr 1fr');
     expect(segmentedRule).toContain('position: relative');
     expect(segmentedRule).toContain('padding: 3px');
-    expect(segmentedRule).toContain('gap: 3px');
+    expect(segmentedRule).toContain('gap: 0');
     expect(segmentedRule).toContain('height: 36px');
 
     const sliderRule = rule('.global-sidebar-mode-seg-slider') ?? '';
     expect(sliderRule).toContain('position: absolute');
-    expect(sliderRule).toContain('left: 1.5px');
-    expect(sliderRule).toContain('width: calc(50% - 1.5px)');
+    expect(sliderRule).toContain('left: 3px');
+    expect(sliderRule).toContain('width: calc(50% - 3px)');
     expect(sliderRule).toContain('background: var(--paper-elevated)');
     expect(sliderRule).toContain('box-shadow: var(--theme-shadow-xs), 0 0 0 1px var(--line)');
     expect(sliderRule).toContain('transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1)');
