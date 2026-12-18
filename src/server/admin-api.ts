@@ -5026,41 +5026,73 @@ RECOVERY
   unconfirmed receipt, keep its IDs, run session list --agent <agentId>, and do
   not automatically resend. Inline newline or >4 KB input must use a file.`,
 
-  'session/update': `agenteam session update <sessionId> — Update Session title, model, or reasoning effort
+  'session/update': `agenteam session update <sessionId> — Update Session title, runtime, provider, model, reasoning effort, or permission mode
 
 WHEN TO CALL
-  When renaming an existing local Session or adjusting its model / reasoning
-  effort without modifying permissions, MCP servers, or tool policy.
+  When renaming an existing local Session, adjusting its model / reasoning
+  effort / permission mode, or switching an idle Session across Runtimes
+  (builtin, claude-code, codex, antigravity) without modifying MCP servers,
+  plugins, tools, or workspace boundaries.
 
 EFFECT
-  Persists the updated title (marked user-owned so auto-title never overwrites
-  it), model, and/or reasoningEffort to SessionMetadata, and live-syncs to the
-  target Session Sidecar if it is currently running.
+  Same-runtime edits persist SessionMetadata (and synchronize all bound
+  Employee defaultTarget / permissionMode in place without changing
+  activeSessionId). Title/model/reasoning-effort live-sync to a running
+  Sidecar; providerId/permissionMode are persisted only and report
+  liveSynced=false.
+
+  Cross-runtime switches (or provider-source switches such as codex
+  managed-provider <-> system-cli) follow the desktop continuation contract:
+  a new continuation Session (new id, continuationOf = { sessionId, at }) is
+  created with the inherited snapshot and bound to the target runtime; the
+  previous Session is left unchanged; bound Employees are rebound to the new
+  activeSessionId. The command returns the NEW session id. The continuation
+  Session uses the target runtime when reopened or sent; an already-open
+  desktop Tab still holds the previous Session on its original runtime.
+  The predecessor must be idle with no queued/background work and its activity
+  must be readable; otherwise no Session or Employee data is written.
 
 OPTIONS
   <sessionId>                Required local Session ID
   --title TEXT               New Session title (<= 120 chars; non-empty)
-  --model MODEL_ID           New model ID for this Session
+  --runtime RUNTIME          Target runtime (builtin|claude-code|codex|antigravity)
+  --provider PROVIDER_ID     Provider ID: builtin providers; for codex use
+                             codex-sub (managed-provider) or codex-cli
+                             (system-cli); antigravity uses antigravity-cli;
+                             claude-code uses claude-code-cli (alias: --provider-id)
+  --model MODEL_ID           New model ID compatible with the target runtime
   --reasoning-effort LEVEL   New reasoning effort (alias: --effort; default|minimal|low|medium|high|xhigh|max)
-  --json                     Machine-readable updated Session metadata
+  --permission-mode MODE     Permission mode normalized in the source runtime
+                             and translated to the target runtime (no escalation)
+  --json                     Machine-readable Session metadata or continuation receipt
 
 OUTPUT
-  Updated Session metadata (id, title, titleSource, runtime, model,
-  reasoningEffort) and liveSynced indicating whether a running Sidecar applied
-  the change immediately.
+  Updated Session metadata (id, title, titleSource, runtime, runtimeSource,
+  providerId, model, reasoningEffort, permissionMode), liveSynced,
+  runtimeChanged, runtimeSourceChanged, employeeSync, and on cross-runtime
+  switches previousSessionId + continuationOf.
 
 IDENTITY / PERMISSIONS
-  Only title, model, and reasoning-effort may be updated. Permission mode,
-  provider, runtime, MCP, plugin, and tool fields cannot be mutated here.
+  Only title, runtime, provider, model, reasoning-effort, and permission-mode
+  may be updated. MCP, plugin, tool, knowledge base, credential, and workspace
+  fields cannot be mutated here. Cross-runtime switches are rejected (409) when
+  the target Session is running, starting, waiting for user action, or has
+  background/queued work; unreadable activity fails closed with 503.
 
 EXAMPLES
   agenteam session update <sessionId> --title "Gemini 智能体四号"
   agenteam session update <sessionId> --reasoning-effort high
   agenteam session update <sessionId> --model gemini-4-neon --reasoning-effort high --json
+  agenteam session update <sessionId> --runtime codex --provider codex-sub --model gpt-6.3-astra --reasoning-effort medium --json
+  agenteam session update <sessionId> --runtime builtin --provider deepseek --model deepseek-chat --json
 
 RECOVERY
-  Exit 1: Session not found or rejected by runtime constraints. Exit 3: local
-  argument error (missing <sessionId>, missing update fields, or invalid level).`,
+  Exit 1: Session not found, rejected by runtime/provider/model/permission
+  constraints, cross-runtime rejected as busy (409), continuation publish or
+  employee rebind failed (previous Session remains authoritative), or target
+  Session activity unavailable (503, retry after the Session is readable). Exit
+  3: local argument error (missing <sessionId>, missing update fields,
+  conflicting aliases, or invalid enum values).`,
 
   'session/send': `agenteam session send <sessionId> — Assign work in existing context
   --no-wait confirms asynchronous admission (default). Results return automatically unless --no-reply is set. Do not sleep or poll.

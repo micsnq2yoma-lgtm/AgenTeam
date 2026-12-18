@@ -205,6 +205,60 @@ function tryBreakStaleLock(lockPath: string, staleMs: number): boolean {
   return breakLockSafely(lockPath);
 }
 
+function spinWaitMs(ms: number): void {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    // brief synchronous backoff for cross-process lock contention
+  }
+}
+
+function tryAcquireLockDir(lockPath: string, ourToken: string): boolean {
+  try {
+    mkdirSync(lockPath);
+    try {
+      // Preserve the v1 owner shape for cross-version release fencing.
+      writeFileSync(resolve(lockPath, 'owner'), `${ourToken}\n`, 'utf-8');
+    } catch {
+      // Missing owner metadata is non-fatal; peers protect it with staleMs.
+    }
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'EEXIST') throw err;
+    return false;
+  }
+}
+
+function releaseLockDir(lockPath: string, ourToken: string): void {
+  // Pattern 5 fix #4 release race: another process may have broken our
+  // lock as stale (e.g. our process paused past staleMs), then taken its
+  // own lock under the same path. We must verify the lock dir still
+  // belongs to us before deleting — otherwise we'd evict an unrelated
+  // current holder.
+  try {
+    if (existsSync(lockPath)) {
+      let currentOwner = '';
+      try {
+        currentOwner = trimAsciiWhitespace(readFileSync(resolve(lockPath, 'owner'), 'utf-8'));
+      } catch {
+        // Owner file missing — treat as ours and remove (failsafe so we
+        // don't leak the dir; if it's unrelated and lacked an owner file,
+        // that's a deeper bug).
+        currentOwner = ourToken;
+      }
+      if (currentOwner === ourToken) {
+        rmSync(lockPath, { recursive: true, force: true });
+      } else {
+        console.warn(
+          `[file-lock] our lock at ${lockPath} was broken as stale; not deleting current holder's lock (owner=${currentOwner})`,
+        );
+      }
+    }
+  } catch {
+    // Best-effort unlock; future timeouts will surface this.
+  }
+}
+
 /**
  * Acquire `opts.lockPath` (a directory created via atomic mkdir), run `op`,
  * and always release the lock.
@@ -225,65 +279,62 @@ export async function withFileLock<T>(
   const pollMs = opts.pollMs ?? DEFAULT_POLL_MS;
 
   const start = Date.now();
-  let acquired = false;
   const ourToken = ourOwnerToken();
-  while (!acquired) {
-    try {
-      mkdirSync(lockPath);
-      acquired = true;
-      try {
-        // Preserve the v1 owner shape for cross-version release fencing.
-        writeFileSync(resolve(lockPath, 'owner'), `${ourToken}\n`, 'utf-8');
-      } catch {
-        // Missing owner metadata is non-fatal; peers protect it with staleMs.
-      }
-      break;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code !== 'EEXIST') throw err;
-
-      // Lockdir already exists — see if it's stale.
-      if (tryBreakStaleLock(lockPath, staleMs)) {
-        // Retry mkdir immediately — don't sleep.
-        continue;
-      }
-
-      if (Date.now() - start >= timeoutMs) {
-        throw new FileBusyError(lockPath, timeoutMs);
-      }
-      await delay(pollMs);
+  while (!tryAcquireLockDir(lockPath, ourToken)) {
+    // Lockdir already exists — see if it's stale.
+    if (tryBreakStaleLock(lockPath, staleMs)) {
+      // Retry mkdir immediately — don't sleep.
+      continue;
     }
+
+    if (Date.now() - start >= timeoutMs) {
+      throw new FileBusyError(lockPath, timeoutMs);
+    }
+    await delay(pollMs);
   }
 
   try {
     return await op();
   } finally {
-    // Pattern 5 fix #4 release race: another process may have broken our
-    // lock as stale (e.g. our process paused past staleMs), then taken its
-    // own lock under the same path. We must verify the lock dir still
-    // belongs to us before deleting — otherwise we'd evict an unrelated
-    // current holder.
-    try {
-      if (existsSync(lockPath)) {
-        let currentOwner = '';
-        try {
-          currentOwner = trimAsciiWhitespace(readFileSync(resolve(lockPath, 'owner'), 'utf-8'));
-        } catch {
-          // Owner file missing — treat as ours and remove (failsafe so we
-          // don't leak the dir; if it's unrelated and lacked an owner file,
-          // that's a deeper bug).
-          currentOwner = ourToken;
-        }
-        if (currentOwner === ourToken) {
-          rmSync(lockPath, { recursive: true, force: true });
-        } else {
-          console.warn(
-            `[file-lock] our lock at ${lockPath} was broken as stale; not deleting current holder's lock (owner=${currentOwner})`,
-          );
-        }
-      }
-    } catch {
-      // Best-effort unlock; future timeouts will surface this.
+    releaseLockDir(lockPath, ourToken);
+  }
+}
+
+/**
+ * Synchronous counterpart to `withFileLock` sharing the exact same cross-process
+ * atomic mkdir lockdir, v1 owner token, stale-lock recovery, and release fencing.
+ *
+ * Only use for short, strictly synchronous read-modify-write critical sections
+ * (never across `await` boundaries, which would block the single-threaded JS
+ * event loop from releasing an in-process async holder).
+ */
+export function withFileLockSync<T>(
+  opts: FileLockOptions,
+  op: () => T
+): T {
+  const lockPath = opts.lockPath;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const staleMs = opts.staleMs ?? DEFAULT_STALE_MS;
+  const pollMs = opts.pollMs ?? DEFAULT_POLL_MS;
+
+  const start = Date.now();
+  const ourToken = ourOwnerToken();
+  while (!tryAcquireLockDir(lockPath, ourToken)) {
+    if (tryBreakStaleLock(lockPath, staleMs)) {
+      continue;
     }
+
+    const elapsed = Date.now() - start;
+    if (elapsed >= timeoutMs) {
+      throw new FileBusyError(lockPath, timeoutMs);
+    }
+    const remaining = timeoutMs - elapsed;
+    spinWaitMs(Math.min(pollMs, remaining));
+  }
+
+  try {
+    return op();
+  } finally {
+    releaseLockDir(lockPath, ourToken);
   }
 }

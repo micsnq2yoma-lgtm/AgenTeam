@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{OnceLock, RwLock, RwLockWriteGuard};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::durable_fs::sync_directory;
 use crate::utils::bom::strip_bom;
+use crate::utils::file_lock::{acquire_file_lock_blocking, FileLockGuard, FileLockOptions};
 use crate::{ulog_info, ulog_warn};
 
 const STORE_VERSION: u32 = 1;
@@ -267,6 +268,30 @@ static STORE_LOCK: OnceLock<RwLock<()>> = OnceLock::new();
 
 fn store_lock() -> &'static RwLock<()> {
     STORE_LOCK.get_or_init(|| RwLock::new(()))
+}
+
+struct EmployeeStoreWriteGuard {
+    // Drop order matches field declaration order: release the cross-process
+    // file lock before releasing the in-process RwLock write guard.
+    _file_guard: FileLockGuard,
+    _mem_guard: RwLockWriteGuard<'static, ()>,
+}
+
+fn employees_store_lock_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(format!("{EMPLOYEES_FILENAME}.lock"))
+}
+
+fn acquire_employee_store_write_locks(data_dir: &Path) -> Result<EmployeeStoreWriteGuard, String> {
+    let mem_guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let lock_path = employees_store_lock_path(data_dir);
+    let file_guard = acquire_file_lock_blocking(&lock_path, FileLockOptions::default())
+        .map_err(|e| format!("[employee-store] {e}"))?;
+    Ok(EmployeeStoreWriteGuard {
+        _file_guard: file_guard,
+        _mem_guard: mem_guard,
+    })
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -862,9 +887,7 @@ pub(crate) fn purge_dead_team_employees_in_dir(
     live_team_ids: &HashSet<String>,
     target_session_ids: &HashSet<String>,
 ) -> Result<PurgedTeamEmployees, String> {
-    let _guard = store_lock()
-        .write()
-        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let _guard = acquire_employee_store_write_locks(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
 
     let plan = collect_dead_team_employee_purge_plan(
@@ -897,9 +920,7 @@ pub(crate) fn tombstone_sessions_in_dir(
     if session_ids.is_empty() {
         return Ok(0);
     }
-    let _guard = store_lock()
-        .write()
-        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let _guard = acquire_employee_store_write_locks(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
     let before = store.deleted_session_ids.len();
     for sid in session_ids {
@@ -1230,9 +1251,10 @@ fn ensure_migrated_in_dir_excluding(
     data_dir: &Path,
     skip_session_ids: Option<&HashSet<&str>>,
 ) -> Result<usize, String> {
-    let _guard = store_lock()
-        .write()
-        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    if !data_dir.exists() {
+        return Ok(0);
+    }
+    let _guard = acquire_employee_store_write_locks(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
     let deleted_emp_set: HashSet<String> = store.deleted_employee_ids.iter().cloned().collect();
     let deleted_sess_set: HashSet<String> = store.deleted_session_ids.iter().cloned().collect();
@@ -1701,9 +1723,7 @@ pub fn create_employee_in_dir(
             Some(&skip_sessions)
         },
     )?;
-    let _guard = store_lock()
-        .write()
-        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let _guard = acquire_employee_store_write_locks(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
 
     // Concurrency fallback: if another caller (e.g. sidebar `list_employees`)
@@ -1790,9 +1810,7 @@ pub fn update_employee_in_dir(
     }
 
     ensure_migrated_in_dir(data_dir)?;
-    let _guard = store_lock()
-        .write()
-        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let _guard = acquire_employee_store_write_locks(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
     let Some(target_team_id) = store
         .employees
@@ -1871,9 +1889,7 @@ pub fn delete_employee_with_sessions_in_dir(
     }
 
     ensure_migrated_in_dir(data_dir)?;
-    let _guard = store_lock()
-        .write()
-        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let _guard = acquire_employee_store_write_locks(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
     let Some(pos) = store.employees.iter().position(|e| e.id == employee_id) else {
         return Err(format!("未找到智能体 '{employee_id}'"));
@@ -1909,9 +1925,7 @@ pub fn tombstone_session_in_dir(data_dir: &Path, session_id: &str) -> Result<boo
         return Ok(false);
     }
 
-    let _guard = store_lock()
-        .write()
-        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let _guard = acquire_employee_store_write_locks(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
     push_unique_id(&mut store.deleted_session_ids, session_id);
 
@@ -2004,9 +2018,7 @@ pub fn reset_employee_turn_in_dir(
     }
 
     ensure_migrated_in_dir(data_dir)?;
-    let _guard = store_lock()
-        .write()
-        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let _guard = acquire_employee_store_write_locks(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
     let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
         return Err(format!("未找到智能体 '{employee_id}'"));
@@ -4145,5 +4157,52 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert!(all.iter().all(|emp| emp.team_agent_id == "agent-live"));
         assert!(all.iter().all(|emp| emp.id != "sess-dead-explicit"));
+    }
+
+    #[test]
+    fn write_operations_use_and_release_cross_process_employees_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = employees_store_lock_path(dir.path());
+
+        // Plant a confirmed-dead Node lock owner to verify Rust writers honor
+        // the exact same cross-process lock directory and reclaim dead owners.
+        fs::create_dir_all(&lock_path).unwrap();
+        fs::write(lock_path.join("owner"), "node:2147483000:1\n").unwrap();
+
+        let created = create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-lock-1".to_string()),
+                team_agent_id: "team-lock".to_string(),
+                name: "锁测试".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                coordinator_guardrails: None,
+                workdir_id: None,
+                active_session_id: "sess-lock-1".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(created.id, "emp-lock-1");
+        assert!(
+            !lock_path.exists(),
+            "cross-process employees.json.lock must be released after create"
+        );
+
+        let updated = update_employee_in_dir(
+            dir.path(),
+            "emp-lock-1",
+            UpdateEmployeePatch {
+                name: Some("锁测试改名".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.name, "锁测试改名");
+        assert!(
+            !lock_path.exists(),
+            "cross-process employees.json.lock must be released after update"
+        );
     }
 }

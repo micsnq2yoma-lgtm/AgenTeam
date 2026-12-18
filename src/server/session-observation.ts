@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { getSessionEngine } from './session-engine';
 import { projectSessionActivity } from './session-engine/observation';
 import { getSessionMetadata, getSessionData, isHistoryVisibleSession } from './SessionStore';
+import { hasPendingInboxDeliveries } from './inbox/delivery-tracker';
 import { managementApi } from './utils/management-api-client';
 import { strictAssistantText } from './session-text-projection';
 
@@ -10,7 +11,16 @@ const activitySchema = z.strictObject({ sessionId: z.string(), state: z.enum(['i
 export function readLocalSessionActivity(sessionId: string) {
   const engine = getSessionEngine();
   if (engine.getRuntimeIdentity().sessionId !== sessionId) throw new Error('SESSION_OWNER_SCOPE_MISMATCH');
-  return { success: true, session: activitySchema.parse({ sessionId, state: projectSessionActivity(engine.getLiveSessionState()) }) };
+  let state = projectSessionActivity(engine.getLiveSessionState());
+  // Pending queued turns (inbox messages, reminders, scheduled work owned by
+  // this engine) and in-flight outbound inbox deliveries keep the Session
+  // busy even during brief gaps between state transitions.
+  if (state === 'idle') {
+    const queued = engine.getQueuedWorkSnapshot?.();
+    if (queued && queued.length > 0) state = 'running';
+  }
+  if (state === 'idle' && hasPendingInboxDeliveries()) state = 'running';
+  return { success: true, session: activitySchema.parse({ sessionId, state }) };
 }
 
 /** Same Rust owner resolver as text pages. No Sidecar creation or model turn. */

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentConfig } from '../../shared/types/agent';
+import type { SessionMetadata } from '../types/session';
+import { normalizeSessionRuntimeIdentity } from '../utils/session-runtime-identity';
 import type { PendingInboxMessage } from './types';
 
 const mocks = vi.hoisted(() => ({
@@ -446,6 +448,205 @@ describe('handleFreshSessionStart', () => {
     );
   });
 
+  it('projects the resolved runtimeSource/providerExecutionIdentity and cleans stale provider metadata on fresh start overrides', async () => {
+    const inject: FreshSessionInjector = async (_text, options) => ({
+      queued: true,
+      dispatchAcceptance: Promise.resolve(await options.beforeDispatch()),
+    });
+
+    // system-cli Codex -> managed Codex: runtimeSource and runtime-backed
+    // identity are applied on top of the materialized source metadata.
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'codex',
+      runtimeSource: 'system-cli',
+      model: 'gpt-5.3-codex',
+      title: 'Review this change',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    const managedRes = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'codex',
+      runtimeSource: 'system-cli',
+      runtimeOverride: 'codex',
+      managedCodexProviderReady: true,
+      providerIdOverride: 'codex-sub',
+      modelOverride: 'gpt-6.3-astra',
+    }, inject);
+    expect(managedRes).toMatchObject({
+      accepted: true,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+    });
+    expect(mocks.saveSessionMetadata).toHaveBeenLastCalledWith(expect.objectContaining({
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      providerExecutionIdentity: expect.objectContaining({
+        providerId: 'codex-sub',
+        runtime: 'codex',
+        runtimeSource: 'managed-provider',
+        model: 'gpt-6.3-astra',
+      }),
+    }));
+
+    // Builtin -> Antigravity: stale providerRoute/providerExecutionIdentity/providerId
+    // from the source snapshot are removed instead of persisting a hybrid target.
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-chat',
+      permissionMode: 'auto',
+      providerRoute: { kind: 'provider', providerId: 'deepseek', model: 'deepseek-chat' },
+      providerExecutionIdentity: {
+        kind: 'runtime-backed-provider',
+        providerId: 'deepseek',
+        runtime: 'builtin',
+        model: 'deepseek-chat',
+      },
+      title: 'Review this change',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    const switched = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'builtin',
+      runtimeSource: undefined,
+      runtimeOverride: 'antigravity',
+      modelOverride: 'gemini-4-neon',
+      permissionModeOverride: 'auto',
+    }, inject);
+    expect(switched).toMatchObject({
+      accepted: true,
+      runtime: 'antigravity',
+      model: 'gemini-4-neon',
+      // Explicit override is normalized in the builtin source runtime first
+      // (`auto` = ask) and translated without escalation to Agy accept-edits.
+      permissionMode: 'accept-edits',
+    });
+    const calls = mocks.saveSessionMetadata.mock.calls;
+    const saved = calls[calls.length - 1]?.[0] as Record<string, unknown>;
+    expect(saved).toMatchObject({
+      runtime: 'antigravity',
+      runtimeSource: 'system-cli',
+      model: 'gemini-4-neon',
+      permissionMode: 'accept-edits',
+    });
+    expect(saved).not.toHaveProperty('providerId');
+    expect(saved).not.toHaveProperty('providerRoute');
+    expect(saved).not.toHaveProperty('providerExecutionIdentity');
+  });
+
+  it('cleans inherited Codex effort for the target Builtin provider protocol and rejects managed Codex when not ready', async () => {
+    const inject: FreshSessionInjector = async (_text, options) => ({
+      queued: true,
+      dispatchAcceptance: Promise.resolve(await options.beforeDispatch()),
+    });
+
+    for (const [protocol, expectedEffort] of [
+      ['anthropic', 'default'],
+      ['openai', 'minimal'],
+    ] as const) {
+      mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+        id: 'fresh-session',
+        agentDir: '/target/workspace',
+        runtime: 'codex',
+        runtimeSource: 'system-cli',
+        model: 'gpt-5.3-codex',
+        reasoningEffort: 'minimal',
+        permissionMode: 'auto-edit',
+        title: 'Review this change',
+        createdAt: '2026-08-01T00:00:00.000Z',
+        lastActiveAt: '2026-08-01T00:00:00.000Z',
+      });
+      const res = await handleFreshSessionStart(message, {
+        ...context,
+        runtime: 'codex',
+        runtimeSource: 'system-cli',
+        runtimeOverride: 'builtin',
+        providerIdOverride: 'deepseek',
+        modelOverride: 'deepseek-chat',
+        resolveProviderApiProtocol: () => protocol,
+      }, inject);
+      expect(res).toMatchObject({
+        accepted: true,
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        reasoningEffort: expectedEffort,
+        permissionMode: 'auto',
+      });
+      expect(mocks.saveSessionMetadata).toHaveBeenLastCalledWith(expect.objectContaining({
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        reasoningEffort: expectedEffort,
+        permissionMode: 'auto',
+      }));
+    }
+
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'antigravity',
+      runtimeSource: 'system-cli',
+      model: 'gemini-4-neon-medium',
+      reasoningEffort: 'max',
+      permissionMode: 'dangerously-skip-permissions',
+      title: 'Review this change',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    mocks.saveSessionMetadata.mockClear();
+    const notReady = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'antigravity',
+      runtimeSource: 'system-cli',
+      managedCodexProviderReady: false,
+      runtimeOverride: 'codex',
+      providerIdOverride: 'codex-sub',
+      modelOverride: 'gpt-6.3-astra',
+    }, inject);
+    expect(notReady).toEqual({
+      accepted: false,
+      reason: 'Managed Codex provider is not ready',
+    });
+    expect(mocks.saveSessionMetadata).not.toHaveBeenCalled();
+
+    // Inherited Antigravity max -> Codex xhigh and full-access -> no-restrictions.
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'antigravity',
+      runtimeSource: 'system-cli',
+      model: 'gemini-4-neon-medium',
+      reasoningEffort: 'max',
+      permissionMode: 'dangerously-skip-permissions',
+      title: 'Review this change',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    const toCodex = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'antigravity',
+      runtimeSource: 'system-cli',
+      runtimeOverride: 'codex',
+      modelOverride: 'gpt-6.3-astra',
+    }, inject);
+    expect(toCodex).toMatchObject({
+      accepted: true,
+      runtime: 'codex',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'xhigh',
+      permissionMode: 'no-restrictions',
+    });
+  });
+
   it('rejects a pre-existing target Session without modifying persistence', async () => {
     mocks.getSessionMetadata.mockReturnValue({ id: 'fresh-session' });
     const inject = vi.fn<FreshSessionInjector>();
@@ -458,5 +659,267 @@ describe('handleFreshSessionStart', () => {
     });
     expect(mocks.saveSessionMetadata).not.toHaveBeenCalled();
     expect(inject).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleFreshSessionStart authoritative runtimeBinding contract (real materialization)', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mocks.getSessionMetadata.mockReturnValue(null);
+    mocks.saveSessionMetadata.mockResolvedValue(undefined);
+    mocks.claimPreparedSessionForTurnAdmission.mockResolvedValue({ status: 'claimed' });
+    mocks.deleteSession.mockResolvedValue({ deleted: true });
+    const actualMaterialization = await vi.importActual<
+      typeof import('../utils/session-materialization')
+    >('../utils/session-materialization');
+    mocks.createMaterializedSessionMetadata.mockImplementation(
+      actualMaterialization.createMaterializedSessionMetadata,
+    );
+  });
+
+  const acceptImmediately: FreshSessionInjector = async (_text, options) => ({
+    queued: true,
+    dispatchAcceptance: Promise.resolve(await options.beforeDispatch()),
+  });
+
+  it('recomputes authoritative runtimeBinding for codex/system-cli -> codex-sub managed-provider', async () => {
+    const agent = {
+      id: 'agent-codex',
+      name: 'Codex Agent',
+      runtime: 'codex',
+      runtimeConfig: { source: 'system-cli', model: 'gpt-5.3-codex' },
+    } as AgentConfig;
+
+    const result = await handleFreshSessionStart(
+      message,
+      {
+        sessionId: 'fresh-session',
+        workspacePath: '/target/workspace',
+        agent,
+        runtime: 'codex',
+        runtimeSource: 'system-cli',
+        managedCodexProviderReady: true,
+        runtimeOverride: 'codex',
+        providerIdOverride: 'codex-sub',
+        modelOverride: 'gpt-6.3-astra',
+      },
+      acceptImmediately,
+    );
+
+    expect(result).toMatchObject({
+      accepted: true,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+    });
+
+    const saved = mocks.saveSessionMetadata.mock.calls.at(-1)?.[0] as SessionMetadata;
+    expect(saved.runtimeBinding).toEqual({
+      family: 'managed-provider',
+      id: 'managed-codex',
+      providerId: 'codex-sub',
+      implementationVersion: expect.any(String),
+    });
+    expect(saved.runtimeBindingCompatibility).toBeUndefined();
+    expect(saved.runtime).toBe('codex');
+    expect(saved.runtimeSource).toBe('managed-provider');
+    expect(saved.providerId).toBe('codex-sub');
+    expect(saved.providerExecutionIdentity).toMatchObject({
+      kind: 'runtime-backed-provider',
+      providerId: 'codex-sub',
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      model: 'gpt-6.3-astra',
+    });
+
+    const normalized = normalizeSessionRuntimeIdentity(saved);
+    expect(normalized.runtimeBinding).toEqual(saved.runtimeBinding);
+    expect(normalized.runtime).toBe('codex');
+    expect(normalized.runtimeSource).toBe('managed-provider');
+    expect(normalized.providerId).toBe('codex-sub');
+    expect(normalized.providerExecutionIdentity).toEqual(saved.providerExecutionIdentity);
+  });
+
+  it('recomputes authoritative runtimeBinding when switching codex managed-provider -> system-cli (runtimeSourceChanged)', async () => {
+    const agent = {
+      id: 'agent-managed-codex',
+      name: 'Managed Codex Agent',
+      runtime: 'codex',
+      providerId: 'codex-sub',
+      runtimeConfig: { source: 'managed-provider', model: 'gpt-6.3-astra' },
+    } as AgentConfig;
+
+    const result = await handleFreshSessionStart(
+      message,
+      {
+        sessionId: 'fresh-session',
+        workspacePath: '/target/workspace',
+        agent,
+        runtime: 'codex',
+        runtimeSource: 'managed-provider',
+        managedCodexProviderReady: true,
+        runtimeOverride: 'codex',
+        providerIdOverride: 'codex-cli',
+        modelOverride: 'gpt-5.4',
+      },
+      acceptImmediately,
+    );
+
+    expect(result).toMatchObject({
+      accepted: true,
+      runtime: 'codex',
+      runtimeSource: 'system-cli',
+      model: 'gpt-5.4',
+    });
+
+    const saved = mocks.saveSessionMetadata.mock.calls.at(-1)?.[0] as SessionMetadata;
+    expect(saved.runtimeBinding).toEqual({ family: 'external', id: 'codex' });
+    expect(saved.runtimeBindingCompatibility).toBeUndefined();
+    expect(saved.runtime).toBe('codex');
+    expect(saved.runtimeSource).toBe('system-cli');
+    expect(saved.providerId).toBeUndefined();
+    expect(saved.providerExecutionIdentity).toBeUndefined();
+
+    const normalized = normalizeSessionRuntimeIdentity(saved);
+    expect(normalized.runtimeBinding).toEqual({ family: 'external', id: 'codex' });
+    expect(normalized.runtime).toBe('codex');
+    expect(normalized.runtimeSource).toBe('system-cli');
+    expect(normalized.providerId).toBeUndefined();
+  });
+
+  it('recomputes authoritative runtimeBinding for builtin -> antigravity and preserves non-escalating permission translation', async () => {
+    const agent = {
+      id: 'agent-builtin',
+      name: 'Builtin Agent',
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-chat',
+      permissionMode: 'auto',
+    } as AgentConfig;
+
+    const result = await handleFreshSessionStart(
+      message,
+      {
+        sessionId: 'fresh-session',
+        workspacePath: '/target/workspace',
+        agent,
+        runtime: 'builtin',
+        runtimeOverride: 'antigravity',
+        modelOverride: 'gemini-4-neon',
+        permissionModeOverride: 'auto',
+      },
+      acceptImmediately,
+    );
+
+    expect(result).toMatchObject({
+      accepted: true,
+      runtime: 'antigravity',
+      model: 'gemini-4-neon',
+      permissionMode: 'accept-edits',
+    });
+
+    const saved = mocks.saveSessionMetadata.mock.calls.at(-1)?.[0] as SessionMetadata;
+    expect(saved.runtimeBinding).toEqual({ family: 'external', id: 'antigravity' });
+    expect(saved.runtimeBindingCompatibility).toBeUndefined();
+    expect(saved.runtime).toBe('antigravity');
+    expect(saved.runtimeSource).toBe('system-cli');
+    expect(saved.permissionMode).toBe('accept-edits');
+    expect(saved.providerId).toBeUndefined();
+    expect(saved.providerRoute).toBeUndefined();
+    expect(saved.providerExecutionIdentity).toBeUndefined();
+
+    const normalized = normalizeSessionRuntimeIdentity(saved);
+    expect(normalized.runtimeBinding).toEqual({ family: 'external', id: 'antigravity' });
+    expect(normalized.runtime).toBe('antigravity');
+    expect(normalized.runtimeSource).toBe('system-cli');
+    expect(normalized.permissionMode).toBe('accept-edits');
+  });
+
+  it('recomputes authoritative runtimeBinding for antigravity -> codex and codex -> builtin with cross-runtime effort/permission translation', async () => {
+    const agyAgent = {
+      id: 'agent-agy',
+      name: 'Agy Agent',
+      runtime: 'antigravity',
+      runtimeConfig: {
+        source: 'system-cli',
+        model: 'gemini-4-neon-high',
+        permissionMode: 'dangerously-skip-permissions',
+      },
+    } as AgentConfig;
+
+    const toCodex = await handleFreshSessionStart(
+      message,
+      {
+        sessionId: 'fresh-session',
+        workspacePath: '/target/workspace',
+        agent: agyAgent,
+        runtime: 'antigravity',
+        runtimeSource: 'system-cli',
+        runtimeOverride: 'codex',
+        modelOverride: 'gpt-6.3-astra',
+        reasoningEffortOverride: 'max',
+      },
+      acceptImmediately,
+    );
+    expect(toCodex).toMatchObject({
+      accepted: true,
+      runtime: 'codex',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'xhigh',
+      permissionMode: 'no-restrictions',
+    });
+    const savedCodex = mocks.saveSessionMetadata.mock.calls.at(-1)?.[0] as SessionMetadata;
+    expect(savedCodex.runtimeBinding).toEqual({ family: 'external', id: 'codex' });
+    expect(normalizeSessionRuntimeIdentity(savedCodex).runtimeBinding).toEqual({
+      family: 'external',
+      id: 'codex',
+    });
+
+    const codexAgent = {
+      id: 'agent-codex-2',
+      name: 'Codex Agent 2',
+      runtime: 'codex',
+      runtimeConfig: {
+        source: 'system-cli',
+        model: 'gpt-5.3-codex',
+        permissionMode: 'auto-edit',
+      },
+    } as AgentConfig;
+
+    const toBuiltin = await handleFreshSessionStart(
+      message,
+      {
+        sessionId: 'fresh-session',
+        workspacePath: '/target/workspace',
+        agent: codexAgent,
+        runtime: 'codex',
+        runtimeSource: 'system-cli',
+        runtimeOverride: 'builtin',
+        providerIdOverride: 'deepseek',
+        modelOverride: 'deepseek-chat',
+        resolveProviderApiProtocol: () => 'anthropic',
+      },
+      acceptImmediately,
+    );
+    expect(toBuiltin).toMatchObject({
+      accepted: true,
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-chat',
+      permissionMode: 'auto',
+    });
+    const savedBuiltin = mocks.saveSessionMetadata.mock.calls.at(-1)?.[0] as SessionMetadata;
+    expect(savedBuiltin.runtimeBinding).toEqual({
+      family: 'integrated',
+      id: 'claude-agent-sdk',
+      implementationVersion: expect.any(String),
+    });
+    expect(savedBuiltin.runtime).toBe('builtin');
+    expect(savedBuiltin.runtimeSource).toBeUndefined();
+    const normalizedBuiltin = normalizeSessionRuntimeIdentity(savedBuiltin);
+    expect(normalizedBuiltin.runtimeBinding).toEqual(savedBuiltin.runtimeBinding);
+    expect(normalizedBuiltin.runtime).toBe('builtin');
+    expect(normalizedBuiltin.runtimeSource).toBeUndefined();
   });
 });

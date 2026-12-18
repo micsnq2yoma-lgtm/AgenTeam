@@ -484,7 +484,7 @@ Examples:
   agenteam agent network-diagnose --json      # protocol/devices/connection state
   agenteam session list --agent <agentId>      # recent reusable contexts
   agenteam session start --agent <agentId> -p "review this" [--title <t>] [--model <m>] [--reasoning-effort <level>]
-  agenteam session update <sessionId> [--title <t>] [--model <m>] [--reasoning-effort <level>]
+  agenteam session update <sessionId> [--title <t>] [--runtime <r>] [--provider <p>] [--model <m>] [--reasoning-effort <level>] [--permission-mode <m>]
   agenteam session get <sessionId> --limit 5 --json
   agenteam agent archive <agent-id>
   agenteam agent unarchive <agent-id>
@@ -1386,9 +1386,26 @@ export function printResult(
   }
   if (group === 'session' && action === 'update') {
     const session = (result.session as Record<string, unknown> | undefined) ?? {};
+    const previousSessionId = typeof result.previousSessionId === 'string' && result.previousSessionId
+      ? result.previousSessionId
+      : undefined;
+    const continued = Boolean(previousSessionId)
+      && (result.runtimeChanged === true || result.runtimeSourceChanged === true || result.continuationOf != null);
     console.log(`✓ session updated ${String(session.id ?? '')}`.trim());
+    if (continued) {
+      console.log(`  continued from: ${previousSessionId}`);
+    }
     if (typeof session.title === 'string' && session.title) {
       console.log(`  title:  ${session.title}`);
+    }
+    if (typeof session.runtime === 'string' && session.runtime) {
+      const runtimeSource = typeof session.runtimeSource === 'string' && session.runtimeSource
+        ? ` (${session.runtimeSource})`
+        : '';
+      console.log(`  runtime: ${session.runtime}${runtimeSource}`);
+    }
+    if (typeof session.providerId === 'string' && session.providerId) {
+      console.log(`  provider: ${session.providerId}`);
     }
     if (typeof session.model === 'string' && session.model) {
       console.log(`  model:  ${session.model}`);
@@ -1396,10 +1413,20 @@ export function printResult(
     if (typeof session.reasoningEffort === 'string' && session.reasoningEffort) {
       console.log(`  effort: ${session.reasoningEffort}`);
     }
+    if (typeof session.permissionMode === 'string' && session.permissionMode) {
+      console.log(`  permission: ${session.permissionMode}`);
+    }
     if (result.liveSynced === true) {
       console.log('  sync:   applied to running Session');
+    } else if (continued) {
+      console.log(`  sync:   continuation Session ${String(session.id ?? '')} is bound to ${typeof session.runtime === 'string' ? session.runtime : 'the target runtime'}; previous Session${previousSessionId ? ` ${previousSessionId}` : ''} was left unchanged.`);
+      console.log('  note:   the new Session uses the target runtime when reopened or sent; an already-open desktop Tab still holds the previous runtime.');
     } else {
-      console.log('  sync:   persisted; will apply on next turn or reopen');
+      console.log('  sync:   persisted; hot fields (title/model/effort) apply live, other changes apply on new Session start');
+    }
+    const employeeSync = result.employeeSync as { ok?: boolean; error?: string } | undefined;
+    if (employeeSync && employeeSync.ok === false) {
+      console.log(`  warning: bound employee sync failed${employeeSync.error ? `: ${employeeSync.error}` : ''}`);
     }
     return;
   }
@@ -4675,9 +4702,12 @@ function resolveSessionOverrideFlags(
     out.runtime = normalizedRuntime;
   }
 
-  const rawProvider = flags.providerId !== undefined ? flags.providerId : flags.provider;
-  if (rawProvider !== undefined) {
-    if (typeof rawProvider !== 'string' || !rawProvider.trim()) {
+  const hasProviderId = flags.providerId !== undefined;
+  const hasProvider = flags.provider !== undefined;
+  if (hasProviderId || hasProvider) {
+    const primary = hasProviderId && typeof flags.providerId === 'string' ? flags.providerId.trim() : undefined;
+    const alias = hasProvider && typeof flags.provider === 'string' ? flags.provider.trim() : undefined;
+    if ((hasProviderId && !primary) || (hasProvider && !alias)) {
       return exitAgentCliError(
         flags,
         {
@@ -4688,7 +4718,18 @@ function resolveSessionOverrideFlags(
         3,
       );
     }
-    out.providerId = rawProvider.trim();
+    if (primary && alias && primary !== alias) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} received conflicting --provider and --provider-id values.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    out.providerId = primary ?? alias;
   }
 
   if (flags.model !== undefined) {

@@ -2081,6 +2081,14 @@ async function routeAdminApi(
     const { handleAdminSessionUpdate } = await import(
       './inbox/update-admin-handler'
     );
+    const resolveProviderProtocol = (
+      providerId: string | undefined,
+    ): 'anthropic' | 'openai' | undefined => {
+      if (!providerId) return undefined;
+      const env = resolveProviderEnv(providerId, loadConfig());
+      if (!env) return undefined;
+      return env.apiProtocol === 'openai' ? 'openai' : 'anthropic';
+    };
     const result = await handleAdminSessionUpdate(payload, {
       currentSessionId: getRuntimeSessionIdForRequest(),
       isSystemMaintenanceSession,
@@ -2089,6 +2097,10 @@ async function routeAdminApi(
           | AgentConfig
           | undefined;
         const freezeConfig = loadConfig();
+        const providerEnv = resolveProviderEnv(
+          meta.providerId ?? agent?.providerId ?? '',
+          freezeConfig,
+        );
         return {
           agent,
           managedCodexProviderReady: isManagedCodexProviderReady(freezeConfig),
@@ -2096,10 +2108,51 @@ async function routeAdminApi(
             meta.agentDir,
             freezeConfig,
           ),
+          ...(providerEnv
+            ? {
+                providerApiProtocol: providerEnv.apiProtocol === 'openai'
+                  ? 'openai' as const
+                  : 'anthropic' as const,
+              }
+            : {}),
         };
       },
+      resolveProviderApiProtocol: resolveProviderProtocol,
       notifySessionMetadataChanged: (payload) =>
         notifySessionMetadataChanged(payload),
+      getSessionActivity: async (targetSessionId) => {
+        const currentSid = getRuntimeSessionIdForRequest();
+        if (currentSid && currentSid === targetSessionId) {
+          const [{ projectSessionActivity }, { hasPendingInboxDeliveries }] =
+            await Promise.all([
+              import('./session-engine/observation'),
+              import('./inbox/delivery-tracker'),
+            ]);
+          const engine = getSessionEngine();
+          let state = projectSessionActivity(engine.getLiveSessionState());
+          if (state === 'idle') {
+            const queued = engine.getQueuedWorkSnapshot?.();
+            if (queued && queued.length > 0) state = 'running';
+          }
+          if (state === 'idle' && hasPendingInboxDeliveries()) {
+            state = 'running';
+          }
+          return state;
+        }
+        try {
+          const { readSessionActivity } = await import('./session-observation');
+          const observed = await readSessionActivity(targetSessionId);
+          return observed.state;
+        } catch (error) {
+          // Fail closed: owner-starting, timeout, owner-scope mismatch, or any
+          // unreadable activity state must reject the switch, never look idle.
+          console.warn(
+            `[session-update] activity probe unavailable for ${targetSessionId}:`,
+            error,
+          );
+          return 'unavailable';
+        }
+      },
       syncCurrentSidecar: async (syncPayload) => {
         const engine = getSessionEngine();
         if (syncPayload.title !== undefined) {
@@ -11707,6 +11760,11 @@ description: >
                 ? { permissionModeOverride }
                 : {}),
               ...(employeeId !== undefined ? { employeeId } : {}),
+              resolveProviderApiProtocol: (providerId: string) => {
+                const env = resolveProviderEnv(providerId, loadConfig());
+                if (!env) return undefined;
+                return env.apiProtocol === 'openai' ? 'openai' as const : 'anthropic' as const;
+              },
             },
             (text, options) =>
               engine.enqueueInboxMessage({

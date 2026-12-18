@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,18 +31,29 @@ import {
   isSessionDeleted,
   readEmployees,
   readEmployeesStoreStrict,
+  rebindEmployeeForContinuationSession,
   removeEmployee,
+  renameEmployee,
+  resetEmployeeActiveSession,
   resolveEmployeeIdentityPath,
   resolveEmployeesFilePath,
+  syncEmployeeConfigForSession,
   syncEmployeeNameForSession,
   tombstoneDeletedSession,
   upsertEmployee,
   writeEmployees,
   writeEmployeesStore,
 } from './employee-store';
+import { FileBusyError, withFileLockSync } from '../utils/file-lock';
 import { resolveInheritedAgentPermissionMode } from '../../shared/runtimeBirthFields';
 
 const tempDirs: string[] = [];
+
+async function makeTempDir(prefix = 'agenteam-employees-'): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
@@ -266,6 +277,112 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     );
     expect(badModel.success).toBe(false);
     expect(badModel.code).toBe('invalid_model');
+  });
+
+  it('normalizes inherited and explicit permission modes in the source runtime during cross-runtime employee hire and cleans target identity fields', async () => {
+    // Source builtin team: agent.permissionMode='auto' means ask (not smart
+    // auto-approve); hiring into Antigravity must translate without escalation.
+    const builtinHome = await mkdtemp(join(tmpdir(), 'emp-src-perm-home-'));
+    const builtinWorkspace = await mkdtemp(join(tmpdir(), 'emp-src-perm-ws-'));
+    tempDirs.push(builtinHome, builtinWorkspace);
+    const builtinSaved: Array<Record<string, unknown>> = [];
+    const builtinDeps = {
+      homeDir: builtinHome,
+      callerSessionId: 'caller-leader',
+      sourceKind: 'internal-session' as const,
+      resolveRegistry: vi.fn(async () => makeRegistry(builtinWorkspace, {
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        model: 'deepseek-chat',
+        permissionMode: 'auto',
+        runtimeConfig: { model: 'deepseek-chat', permissionMode: 'auto' },
+      })),
+      saveMetadata: vi.fn(async (meta: unknown) => {
+        builtinSaved.push(meta as Record<string, unknown>);
+      }),
+    };
+
+    const inherited = await handleEmployeeHire(
+      { teamId: 'team-alpha', name: 'Antigravity 继承权限', runtime: 'antigravity', model: 'gemini-4-neon' },
+      builtinDeps,
+    );
+    expect(inherited.success).toBe(true);
+    expect(inherited.employee).toMatchObject({
+      permissionMode: 'accept-edits',
+      defaultTarget: {
+        executor: 'agy-acp',
+        runtimeSource: 'system-cli',
+        modelId: 'gemini-4-neon',
+      },
+    });
+    expect(
+      (inherited.employee as { defaultTarget?: Record<string, unknown> }).defaultTarget?.providerId,
+    ).not.toBe('deepseek');
+
+    const explicit = await handleEmployeeHire(
+      {
+        teamId: 'team-alpha',
+        name: 'Antigravity 显式权限',
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        permissionMode: 'no-restrictions',
+      },
+      builtinDeps,
+    );
+    expect(explicit.success).toBe(true);
+    // Explicit override is normalized in the builtin source runtime (`no-restrictions`
+    // = full access family) before translating to Antigravity's native mode.
+    expect(explicit.employee).toMatchObject({
+      permissionMode: 'dangerously-skip-permissions',
+      defaultTarget: {
+        executor: 'agy-acp',
+        runtimeSource: 'system-cli',
+        modelId: 'gemini-4-neon',
+      },
+    });
+
+    // Source Antigravity team: reasoningEffort='max' is cleaned to Codex 'xhigh'
+    // and full access is translated to 'no-restrictions' during hire to Codex.
+    const agyHome = await mkdtemp(join(tmpdir(), 'emp-src-agy-home-'));
+    const agyWorkspace = await mkdtemp(join(tmpdir(), 'emp-src-agy-ws-'));
+    tempDirs.push(agyHome, agyWorkspace);
+    const agySaved: Array<Record<string, unknown>> = [];
+    const agyDeps = {
+      homeDir: agyHome,
+      callerSessionId: 'caller-leader',
+      sourceKind: 'internal-session' as const,
+      resolveRegistry: vi.fn(async () => makeRegistry(agyWorkspace, {
+        runtime: 'antigravity',
+        runtimeConfig: {
+          source: 'system-cli',
+          model: 'gemini-4-neon-medium',
+          reasoningEffort: 'max',
+          permissionMode: 'dangerously-skip-permissions',
+        },
+      })),
+      saveMetadata: vi.fn(async (meta: unknown) => {
+        agySaved.push(meta as Record<string, unknown>);
+      }),
+    };
+    const toCodex = await handleEmployeeHire(
+      { teamId: 'team-alpha', name: 'Codex 清理继承', runtime: 'codex', model: 'gpt-6.3-astra' },
+      agyDeps,
+    );
+    expect(toCodex.success).toBe(true);
+    expect(toCodex.employee).toMatchObject({
+      permissionMode: 'no-restrictions',
+      defaultTarget: {
+        executor: 'system-codex',
+        runtimeSource: 'system-cli',
+        modelId: 'gpt-6.3-astra',
+        reasoningEffort: 'xhigh',
+      },
+    });
+    expect(agySaved[agySaved.length - 1]).toMatchObject({
+      runtime: 'codex',
+      permissionMode: 'no-restrictions',
+      reasoningEffort: 'xhigh',
+    });
   });
 
   it('resolves employee-level heterogeneous overrides in resolveSessionConfig when session snapshot is absent', async () => {
@@ -1657,5 +1774,566 @@ describe('legacy employee records without teamAgentId', () => {
     const employees = readEmployees({ homeDir, readOnly: true });
     expect(employees.map((emp) => emp.id).sort()).toEqual(['emp-legacy-empty', 'emp-legacy-missing']);
     expect(employees.every((emp) => emp.teamAgentId === '')).toBe(true);
+  });
+
+  it('syncEmployeeConfigForSession updates every visible Employee bound to the Session in place and preserves canonical version:1 store shape', async () => {
+    const homeDir = await makeTempDir();
+    const baseEmployee = {
+      teamAgentId: 'team-alpha',
+      defaultTarget: {
+        executor: 'agy-acp' as const,
+        providerId: 'antigravity-cli',
+        modelId: 'gemini-4-neon-medium',
+        reasoningEffort: 'medium',
+      },
+      permissionMode: 'dangerously-skip-permissions',
+      archivedSessionIds: ['sess-old-0'],
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    writeEmployeesStore(
+      {
+        version: 1,
+        employees: [
+          { ...baseEmployee, id: 'emp-cross-rt', name: '跨引擎员工', activeSessionId: 'sess-bound-1' },
+          {
+            ...baseEmployee,
+            id: 'emp-cross-rt-2',
+            name: '跨引擎员工二号',
+            activeSessionId: 'sess-bound-1',
+            archivedSessionIds: [],
+          },
+          { ...baseEmployee, id: 'emp-other', name: '其他会话员工', activeSessionId: 'sess-other' },
+          { ...baseEmployee, id: 'emp-deleted-session', name: '已删除会话', activeSessionId: 'sess-deleted-by-session' },
+          { ...baseEmployee, id: 'emp-deleted-row', name: '已删除员工', activeSessionId: 'sess-bound-1' },
+        ],
+        deletedEmployeeIds: ['emp-deleted-row'],
+        deletedSessionIds: ['sess-deleted-by-session', 'sess-bound-deleted-marker'],
+      },
+      { homeDir },
+    );
+
+    const synced = await syncEmployeeConfigForSession(
+      'sess-bound-1',
+      {
+        runtime: 'codex',
+        runtimeSource: 'managed-provider',
+        providerId: 'codex-sub',
+        model: 'gpt-6.3-astra',
+        reasoningEffort: 'high',
+        permissionMode: 'no-restrictions',
+      },
+      { homeDir },
+    );
+
+    expect(synced).toEqual({
+      ok: true,
+      matched: 2,
+      updatedIds: expect.arrayContaining(['emp-cross-rt', 'emp-cross-rt-2']),
+    });
+    expect(synced.updatedIds).toHaveLength(2);
+
+    const rawStore = JSON.parse(readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8')) as {
+      version: number;
+      schemaVersion?: unknown;
+      employees: Array<{
+        id: string;
+        activeSessionId: string;
+        archivedSessionIds: string[];
+        permissionMode?: string;
+        defaultTarget?: Record<string, unknown>;
+      }>;
+      deletedEmployeeIds?: string[];
+      deletedSessionIds?: string[];
+    };
+    expect(rawStore.version).toBe(1);
+    expect(rawStore.schemaVersion).toBeUndefined();
+    const persisted = rawStore.employees.find((emp) => emp.id === 'emp-cross-rt');
+    expect(persisted?.activeSessionId).toBe('sess-bound-1');
+    expect(persisted?.archivedSessionIds).toEqual(['sess-old-0']);
+    expect(persisted?.permissionMode).toBe('no-restrictions');
+    expect(persisted?.defaultTarget).toMatchObject({
+      executor: 'managed-codex',
+      runtime: 'codex',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      modelId: 'gpt-6.3-astra',
+      reasoningEffort: 'high',
+    });
+    const persistedSecond = rawStore.employees.find((emp) => emp.id === 'emp-cross-rt-2');
+    expect(persistedSecond?.activeSessionId).toBe('sess-bound-1');
+    expect(persistedSecond?.archivedSessionIds).toEqual([]);
+    expect(persistedSecond?.defaultTarget).toMatchObject({
+      executor: 'managed-codex',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'high',
+    });
+    expect(rawStore.employees.find((emp) => emp.id === 'emp-other')?.defaultTarget).toMatchObject({
+      executor: 'agy-acp',
+      modelId: 'gemini-4-neon-medium',
+    });
+    expect(rawStore.employees.find((emp) => emp.id === 'emp-deleted-row')?.permissionMode).toBe(
+      'dangerously-skip-permissions',
+    );
+    expect(rawStore.deletedEmployeeIds).toEqual(['emp-deleted-row']);
+
+    // No Employee bound to the Session is a successful no-op receipt, not a throw.
+    const unbound = await syncEmployeeConfigForSession(
+      'sess-unbound',
+      { runtime: 'builtin', providerId: 'deepseek', model: 'deepseek-chat' },
+      { homeDir },
+    );
+    expect(unbound).toEqual({ ok: true, matched: 0, updatedIds: [] });
+  });
+
+  it('distinguishes omitted permissionMode (keep) from explicit null (clear) and excludes deleted Session rows', async () => {
+    const homeDir = await makeTempDir();
+    writeEmployeesStore(
+      {
+        version: 1,
+        employees: [
+          {
+            id: 'emp-keep',
+            teamAgentId: 'team-alpha',
+            name: '保持权限员工',
+            activeSessionId: 'sess-bound-2',
+            archivedSessionIds: [],
+            permissionMode: 'auto',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            id: 'emp-deleted-session',
+            teamAgentId: 'team-alpha',
+            name: '已删除会话行',
+            activeSessionId: 'sess-deleted',
+            archivedSessionIds: [],
+            permissionMode: 'auto',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        deletedEmployeeIds: [],
+        deletedSessionIds: ['sess-deleted'],
+      },
+      { homeDir },
+    );
+
+    const kept = await syncEmployeeConfigForSession(
+      'sess-bound-2',
+      { runtime: 'builtin', providerId: 'deepseek', model: 'deepseek-chat' },
+      { homeDir },
+    );
+    expect(kept).toEqual({ ok: true, matched: 1, updatedIds: ['emp-keep'] });
+    let store = readEmployeesStoreStrict({ homeDir });
+    expect(store.employees.find((emp) => emp.id === 'emp-keep')?.permissionMode).toBe('auto');
+    expect(store.employees.find((emp) => emp.id === 'emp-keep')?.defaultTarget).toMatchObject({
+      executor: 'claude-sdk',
+      providerId: 'deepseek',
+      model: 'deepseek-chat',
+    });
+
+    const cleared = await syncEmployeeConfigForSession(
+      'sess-bound-2',
+      { runtime: 'builtin', providerId: 'deepseek', model: 'deepseek-chat', permissionMode: null },
+      { homeDir },
+    );
+    expect(cleared).toEqual({ ok: true, matched: 1, updatedIds: ['emp-keep'] });
+    store = readEmployeesStoreStrict({ homeDir });
+    expect(store.employees.find((emp) => emp.id === 'emp-keep')).not.toHaveProperty('permissionMode');
+    // Row with deleted activeSessionId is never matched or rewritten.
+    expect(store.employees.find((emp) => emp.id === 'emp-deleted-session')?.permissionMode).toBe('auto');
+
+    const deletedTarget = await syncEmployeeConfigForSession(
+      'sess-deleted',
+      { runtime: 'builtin', providerId: 'deepseek', model: 'deepseek-chat' },
+      { homeDir },
+    );
+    expect(deletedTarget).toEqual({ ok: true, matched: 0, updatedIds: [] });
+  });
+
+  it('rebindEmployeeForContinuationSession atomically archives the predecessor id, points activeSessionId at the continuation, and patches config under the store lock', async () => {
+    const homeDir = await makeTempDir();
+    writeEmployeesStore(
+      {
+        version: 1,
+        employees: [
+          {
+            id: 'emp-bind-1',
+            teamAgentId: 'team-alpha',
+            name: '接续员工一',
+            activeSessionId: 'sess-old',
+            archivedSessionIds: ['sess-ancient'],
+            permissionMode: 'dangerously-skip-permissions',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            id: 'emp-bind-2',
+            teamAgentId: 'team-alpha',
+            name: '接续员工二',
+            activeSessionId: 'sess-old',
+            archivedSessionIds: ['sess-old'],
+            permissionMode: 'dangerously-skip-permissions',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            id: 'emp-untouched',
+            teamAgentId: 'team-alpha',
+            name: '未绑定员工',
+            activeSessionId: 'sess-other',
+            archivedSessionIds: [],
+            permissionMode: 'auto',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        deletedEmployeeIds: [],
+        deletedSessionIds: [],
+      },
+      { homeDir },
+    );
+
+    const receipt = await rebindEmployeeForContinuationSession(
+      'sess-old',
+      'sess-new',
+      {
+        runtime: 'codex',
+        runtimeSource: 'managed-provider',
+        providerId: 'codex-sub',
+        model: 'gpt-6.3-astra',
+        reasoningEffort: 'xhigh',
+        permissionMode: 'no-restrictions',
+      },
+      { homeDir },
+    );
+    expect(receipt).toEqual({
+      ok: true,
+      matched: 2,
+      updatedIds: expect.arrayContaining(['emp-bind-1', 'emp-bind-2']),
+    });
+    expect(receipt.updatedIds).toHaveLength(2);
+
+    const rawStore = JSON.parse(readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8')) as {
+      version: number;
+      schemaVersion?: unknown;
+      employees: Array<{
+        id: string;
+        activeSessionId: string;
+        archivedSessionIds: string[];
+        permissionMode?: string;
+        defaultTarget?: Record<string, unknown>;
+      }>;
+    };
+    expect(rawStore.version).toBe(1);
+    expect(rawStore.schemaVersion).toBeUndefined();
+    const first = rawStore.employees.find((emp) => emp.id === 'emp-bind-1');
+    expect(first?.activeSessionId).toBe('sess-new');
+    expect(first?.archivedSessionIds).toEqual(['sess-ancient', 'sess-old']);
+    expect(first?.permissionMode).toBe('no-restrictions');
+    expect(first?.defaultTarget).toMatchObject({
+      executor: 'managed-codex',
+      runtime: 'codex',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'xhigh',
+    });
+    const second = rawStore.employees.find((emp) => emp.id === 'emp-bind-2');
+    expect(second?.activeSessionId).toBe('sess-new');
+    // Archiving is idempotent: source already present is not duplicated.
+    expect(second?.archivedSessionIds).toEqual(['sess-old']);
+    const untouched = rawStore.employees.find((emp) => emp.id === 'emp-untouched');
+    expect(untouched?.activeSessionId).toBe('sess-other');
+    expect(untouched?.permissionMode).toBe('auto');
+
+    // Re-running the same rebind is a no-op receipt (source no longer bound).
+    const repeat = await rebindEmployeeForContinuationSession(
+      'sess-old',
+      'sess-new',
+      { runtime: 'codex', model: 'gpt-6.3-astra' },
+      { homeDir },
+    );
+    expect(repeat).toEqual({ ok: true, matched: 0, updatedIds: [] });
+    expect(readEmployeesStoreStrict({ homeDir }).employees.find((emp) => emp.id === 'emp-bind-1')?.activeSessionId).toBe(
+      'sess-new',
+    );
+
+    // Explicit null clears permission mode on rebind while undefined keeps it.
+    await rebindEmployeeForContinuationSession(
+      'sess-new',
+      'sess-newer',
+      { runtime: 'codex', runtimeSource: 'managed-provider', model: 'gpt-6.3-astra', permissionMode: null },
+      { homeDir },
+    );
+    expect(readEmployeesStoreStrict({ homeDir }).employees.find((emp) => emp.id === 'emp-bind-1')).not.toHaveProperty(
+      'permissionMode',
+    );
+  });
+
+  it('serializes concurrent employee sync transactions under the file lock without losing or tearing fields, and returns receipts on failure', async () => {
+    const homeDir = await makeTempDir();
+    upsertEmployee(
+      {
+        id: 'emp-concurrent',
+        teamAgentId: 'team-alpha',
+        name: '并发员工',
+        activeSessionId: 'sess-concurrent',
+        archivedSessionIds: [],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      { homeDir },
+    );
+
+    const patchA = {
+      runtime: 'codex' as const,
+      runtimeSource: 'managed-provider' as const,
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'xhigh',
+      permissionMode: 'no-restrictions',
+    };
+    const patchB = {
+      runtime: 'builtin' as const,
+      providerId: 'deepseek',
+      model: 'deepseek-reasoner',
+      reasoningEffort: 'max',
+      permissionMode: 'smartAuto',
+    };
+    const results = await Promise.all([
+      syncEmployeeConfigForSession('sess-concurrent', patchA, { homeDir }),
+      syncEmployeeConfigForSession('sess-concurrent', patchB, { homeDir }),
+    ]);
+    for (const receipt of results) {
+      expect(receipt.ok).toBe(true);
+      expect(receipt.matched).toBe(1);
+      expect(receipt.updatedIds).toEqual(['emp-concurrent']);
+    }
+    const persisted = readEmployeesStoreStrict({ homeDir }).employees.find((emp) => emp.id === 'emp-concurrent');
+    expect(persisted?.activeSessionId).toBe('sess-concurrent');
+    const matchesA =
+      persisted?.permissionMode === 'no-restrictions' &&
+      persisted?.defaultTarget?.providerId === 'codex-sub' &&
+      persisted?.defaultTarget?.modelId === 'gpt-6.3-astra' &&
+      persisted?.defaultTarget?.reasoningEffort === 'xhigh';
+    const matchesB =
+      persisted?.permissionMode === 'smartAuto' &&
+      persisted?.defaultTarget?.providerId === 'deepseek' &&
+      persisted?.defaultTarget?.modelId === 'deepseek-reasoner' &&
+      persisted?.defaultTarget?.reasoningEffort === 'max';
+    expect(matchesA || matchesB).toBe(true);
+
+    expect(await syncEmployeeConfigForSession('   ', patchA, { homeDir })).toMatchObject({
+      ok: false,
+      matched: 0,
+      updatedIds: [],
+    });
+    expect(
+      await rebindEmployeeForContinuationSession('sess-same', 'sess-same', patchA, { homeDir }),
+    ).toEqual({
+      ok: false,
+      matched: 0,
+      updatedIds: [],
+      error: 'invalid_rebind_sessions',
+    });
+
+    const blockerDir = await makeTempDir();
+    const fileAsHome = join(blockerDir, 'not-a-directory');
+    await writeFile(fileAsHome, 'x', 'utf8');
+    const writeFailure = await syncEmployeeConfigForSession('sess-concurrent', patchA, {
+      homeDir: fileAsHome,
+    });
+    expect(writeFailure.ok).toBe(false);
+    expect(writeFailure.error).toBeTruthy();
+    const rebindFailure = await rebindEmployeeForContinuationSession(
+      'sess-concurrent',
+      'sess-next',
+      patchA,
+      { homeDir: fileAsHome },
+    );
+    expect(rebindFailure.ok).toBe(false);
+    expect(rebindFailure.error).toBeTruthy();
+  });
+
+  it('serializes legacy sync writers (renameEmployee, resetEmployeeActiveSession) with async sync/rebind under the same lock without lost updates or tmp/lock leaks', async () => {
+    const homeDir = await makeTempDir();
+    upsertEmployee(
+      {
+        id: 'emp-interleave-1',
+        teamAgentId: 'team-alpha',
+        name: '原名一号',
+        activeSessionId: 'sess-a',
+        archivedSessionIds: [],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      { homeDir },
+    );
+    upsertEmployee(
+      {
+        id: 'emp-interleave-2',
+        teamAgentId: 'team-alpha',
+        name: '原名二号',
+        activeSessionId: 'sess-b',
+        archivedSessionIds: [],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      { homeDir },
+    );
+
+    const [syncReceipt, renamed, resetResult] = await Promise.all([
+      syncEmployeeConfigForSession(
+        'sess-a',
+        {
+          runtime: 'codex',
+          runtimeSource: 'managed-provider',
+          providerId: 'codex-sub',
+          model: 'gpt-6.3-astra',
+          reasoningEffort: 'xhigh',
+          permissionMode: 'no-restrictions',
+        },
+        { homeDir },
+      ),
+      Promise.resolve().then(() => renameEmployee('emp-interleave-1', '改名一号', { homeDir })),
+      Promise.resolve().then(() => resetEmployeeActiveSession('emp-interleave-2', 'sess-b-2', { homeDir })),
+    ]);
+
+    expect(syncReceipt).toEqual({ ok: true, matched: 1, updatedIds: ['emp-interleave-1'] });
+    expect(renamed?.name).toBe('改名一号');
+    expect(resetResult?.employee.activeSessionId).toBe('sess-b-2');
+
+    const finalStore = readEmployeesStoreStrict({ homeDir });
+    const emp1 = finalStore.employees.find((emp) => emp.id === 'emp-interleave-1');
+    const emp2 = finalStore.employees.find((emp) => emp.id === 'emp-interleave-2');
+    expect(emp1?.name).toBe('改名一号');
+    expect(emp1?.defaultTarget).toMatchObject({
+      executor: 'managed-codex',
+      runtime: 'codex',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'xhigh',
+    });
+    expect(emp1?.permissionMode).toBe('no-restrictions');
+    expect(emp2?.activeSessionId).toBe('sess-b-2');
+    expect(emp2?.archivedSessionIds).toEqual(['sess-b']);
+
+    // Lock directory and temporary write files must be cleanly removed after all writers finish.
+    const entries = await readdir(homeDir);
+    expect(entries.filter((entry) => entry.endsWith('.lock') || entry.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('enforces the shared employees.json.lock on legacy sync writers against an active external/Rust lock holder', async () => {
+    const homeDir = await makeTempDir();
+    upsertEmployee(
+      {
+        id: 'emp-locked',
+        teamAgentId: 'team-alpha',
+        name: '锁测试员工',
+        activeSessionId: 'sess-locked',
+        archivedSessionIds: [],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      { homeDir },
+    );
+
+    // Simulate a live Rust process holding the exact same employees.json.lock
+    // directory using the shared v1 owner token (`rust:<livePid>:<startMs>`).
+    const lockPath = `${resolveEmployeesFilePath({ homeDir })}.lock`;
+    await mkdir(lockPath);
+    await writeFile(join(lockPath, 'owner'), `rust:${process.pid}:${Date.now()}\n`, 'utf8');
+
+    // Sync lock acquisition must reject with FileBusyError rather than bypassing
+    // a live Rust owner, leaving employees.json untouched.
+    expect(() =>
+      withFileLockSync(
+        { lockPath, timeoutMs: 60, staleMs: 30000, pollMs: 10 },
+        () => 'should-not-run',
+      ),
+    ).toThrow(FileBusyError);
+    expect(readEmployeesStoreStrict({ homeDir }).employees.find((e) => e.id === 'emp-locked')?.name).toBe(
+      '锁测试员工',
+    );
+
+    // Once the external lock owner is a confirmed-dead PID, legacy sync writers
+    // reclaim it safely and remove the lock directory on release.
+    await writeFile(join(lockPath, 'owner'), 'rust:2147483000:1\n', 'utf8');
+    const reclaimed = renameEmployee('emp-locked', '回收锁后改名', { homeDir });
+    expect(reclaimed?.name).toBe('回收锁后改名');
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('rebindEmployeeForContinuationSession atomically syncs optional title in the same lock and warns on team name collision without rolling back rebind', async () => {
+    const homeDir = await makeTempDir();
+    upsertEmployee(
+      {
+        id: 'emp-rebind-title',
+        teamAgentId: 'team-alpha',
+        name: '旧名称',
+        activeSessionId: 'sess-prev',
+        archivedSessionIds: [],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      { homeDir },
+    );
+    upsertEmployee(
+      {
+        id: 'emp-sibling',
+        teamAgentId: 'team-alpha',
+        name: '已占用名称',
+        activeSessionId: 'sess-sibling',
+        archivedSessionIds: [],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      { homeDir },
+    );
+
+    const renamedReceipt = await rebindEmployeeForContinuationSession(
+      'sess-prev',
+      'sess-cont-1',
+      {
+        runtime: 'codex',
+        runtimeSource: 'system-cli',
+        model: 'gpt-5.4',
+        title: '新名称',
+      },
+      { homeDir },
+    );
+    expect(renamedReceipt).toEqual({
+      ok: true,
+      matched: 1,
+      updatedIds: ['emp-rebind-title'],
+    });
+    const afterFirst = readEmployeesStoreStrict({ homeDir }).employees.find((e) => e.id === 'emp-rebind-title');
+    expect(afterFirst?.activeSessionId).toBe('sess-cont-1');
+    expect(afterFirst?.archivedSessionIds).toEqual(['sess-prev']);
+    expect(afterFirst?.name).toBe('新名称');
+
+    const collisionReceipt = await rebindEmployeeForContinuationSession(
+      'sess-cont-1',
+      'sess-cont-2',
+      {
+        runtime: 'antigravity',
+        runtimeSource: 'system-cli',
+        model: 'gemini-4-neon',
+        title: '已占用名称',
+      },
+      { homeDir },
+    );
+    expect(collisionReceipt.ok).toBe(true);
+    expect(collisionReceipt.matched).toBe(1);
+    expect(collisionReceipt.updatedIds).toEqual(['emp-rebind-title']);
+    expect(collisionReceipt.nameSyncWarning).toBeTruthy();
+    const afterCollision = readEmployeesStoreStrict({ homeDir }).employees.find((e) => e.id === 'emp-rebind-title');
+    expect(afterCollision?.activeSessionId).toBe('sess-cont-2');
+    expect(afterCollision?.archivedSessionIds).toEqual(['sess-prev', 'sess-cont-1']);
+    expect(afterCollision?.name).toBe('新名称');
+
+    const entries = await readdir(homeDir);
+    expect(entries.filter((entry) => entry.endsWith('.lock') || entry.endsWith('.tmp'))).toEqual([]);
   });
 });

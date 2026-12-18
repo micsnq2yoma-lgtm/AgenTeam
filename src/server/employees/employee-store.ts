@@ -14,9 +14,14 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { resolveAgenteamDataDir } from '../utils/data-root';
+import { withFileLock, withFileLockSync } from '../utils/file-lock';
 import { dirname, join, resolve } from 'node:path';
 
-import type { ExecutionTarget } from '../../shared/executionTarget';
+import {
+  executionTargetFromLegacyMetadata,
+  type ExecutionTarget,
+} from '../../shared/executionTarget';
+import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import {
   allocateUniqueEmployeeName,
   deduplicateTeamEmployeeNames,
@@ -330,7 +335,47 @@ function renameWithWindowsRetry(src: string, dest: string): void {
   throw lastErr;
 }
 
-export function writeEmployeesStore(
+const EMPLOYEES_STORE_LOCK_TIMEOUT_MS = 5000;
+const EMPLOYEES_STORE_LOCK_STALE_MS = 30000;
+const EMPLOYEES_STORE_LOCK_POLL_MS = 25;
+const activeSyncLockPaths = new Set<string>();
+
+function employeesStoreLockPath(options?: EmployeeStoreOptions): string {
+  return resolve(`${resolveEmployeesFilePath(options)}.lock`);
+}
+
+function ensureEmployeesStoreDir(options?: EmployeeStoreOptions): void {
+  mkdirSync(dirname(resolveEmployeesFilePath(options)), { recursive: true });
+}
+
+function withEmployeesStoreLockSync<T>(
+  options: EmployeeStoreOptions | undefined,
+  op: () => T,
+): T {
+  const lockPath = employeesStoreLockPath(options);
+  if (activeSyncLockPaths.has(lockPath)) {
+    return op();
+  }
+  ensureEmployeesStoreDir(options);
+  return withFileLockSync(
+    {
+      lockPath,
+      timeoutMs: EMPLOYEES_STORE_LOCK_TIMEOUT_MS,
+      staleMs: EMPLOYEES_STORE_LOCK_STALE_MS,
+      pollMs: EMPLOYEES_STORE_LOCK_POLL_MS,
+    },
+    () => {
+      activeSyncLockPaths.add(lockPath);
+      try {
+        return op();
+      } finally {
+        activeSyncLockPaths.delete(lockPath);
+      }
+    },
+  );
+}
+
+function writeEmployeesStoreUnlocked(
   store: EmployeesStoreState,
   options?: EmployeeStoreOptions,
 ): void {
@@ -355,6 +400,15 @@ export function writeEmployeesStore(
   const tmpPath = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
   renameWithWindowsRetry(tmpPath, filePath);
+}
+
+export function writeEmployeesStore(
+  store: EmployeesStoreState,
+  options?: EmployeeStoreOptions,
+): void {
+  withEmployeesStoreLockSync(options, () => {
+    writeEmployeesStoreUnlocked(store, options);
+  });
 }
 
 // Mirror Rust reassigned_desks. This exception only affects roster visibility.
@@ -396,6 +450,28 @@ function reassignedDesks(store: EmployeesStoreState, options?: EmployeeStoreOpti
   return protectedIds;
 }
 
+function writeEmployeesUnlocked(
+  employees: readonly EmployeeRecord[],
+  options?: EmployeeStoreOptions,
+): void {
+  const existing = readEmployeesStoreStrict(options);
+  // A roster write must not turn an unresolved session marker into a desk
+  // deletion. Explicit removals go through removeEmployee/tombstoneDeletedSession.
+  const verified = reassignedDesks(existing, options);
+  const retained = existing.employees.filter((emp) =>
+    !existing.deletedEmployeeIds.includes(emp.id) && existing.deletedSessionIds.includes(emp.activeSessionId)
+    && !verified.has(emp.id) && !employees.some((next) => next.id === emp.id));
+  writeEmployeesStoreUnlocked(
+    {
+      version: existing.version,
+      employees: [...employees, ...retained],
+      deletedEmployeeIds: existing.deletedEmployeeIds,
+      deletedSessionIds: existing.deletedSessionIds,
+    },
+    options,
+  );
+}
+
 function readVisibleEmployeesFromStore(
   store: EmployeesStoreState,
   options?: EmployeeStoreOptions,
@@ -432,22 +508,9 @@ export function writeEmployees(
   employees: readonly EmployeeRecord[],
   options?: EmployeeStoreOptions,
 ): void {
-  const existing = readEmployeesStoreStrict(options);
-  // A roster write must not turn an unresolved session marker into a desk
-  // deletion. Explicit removals go through removeEmployee/tombstoneDeletedSession.
-  const verified = reassignedDesks(existing, options);
-  const retained = existing.employees.filter((emp) =>
-    !existing.deletedEmployeeIds.includes(emp.id) && existing.deletedSessionIds.includes(emp.activeSessionId)
-    && !verified.has(emp.id) && !employees.some((next) => next.id === emp.id));
-  writeEmployeesStore(
-    {
-      version: existing.version,
-      employees: [...employees, ...retained],
-      deletedEmployeeIds: existing.deletedEmployeeIds,
-      deletedSessionIds: existing.deletedSessionIds,
-    },
-    options,
-  );
+  withEmployeesStoreLockSync(options, () => {
+    writeEmployeesUnlocked(employees, options);
+  });
 }
 
 export function isEmployeeDeleted(
@@ -478,33 +541,35 @@ export function removeEmployee(
 ): { removed: EmployeeRecord; sessionIds: string[] } | null {
   const id = employeeId.trim();
   if (!id) return null;
-  const store = readEmployeesStoreStrict(options);
-  const idx = store.employees.findIndex((item) => item.id === id);
-  if (idx < 0) return null;
-  const removed = store.employees[idx]!;
-  const candidates: string[] = [];
-  pushUniqueId(candidates, removed.activeSessionId);
-  for (const sid of removed.archivedSessionIds) {
-    pushUniqueId(candidates, sid);
-  }
-  const nextEmployees = store.employees.filter((item) => item.id !== id);
-  const sessionIds = candidates.filter((sid) => !isActiveOnAnotherDesk(nextEmployees, sid));
-  const deletedEmployeeIds = [...store.deletedEmployeeIds];
-  const deletedSessionIds = [...store.deletedSessionIds];
-  pushUniqueId(deletedEmployeeIds, removed.id);
-  for (const sid of sessionIds) {
-    pushUniqueId(deletedSessionIds, sid);
-  }
-  writeEmployeesStore(
-    {
-      version: store.version,
-      employees: nextEmployees,
-      deletedEmployeeIds,
-      deletedSessionIds,
-    },
-    options,
-  );
-  return { removed, sessionIds };
+  return withEmployeesStoreLockSync(options, () => {
+    const store = readEmployeesStoreStrict(options);
+    const idx = store.employees.findIndex((item) => item.id === id);
+    if (idx < 0) return null;
+    const removed = store.employees[idx]!;
+    const candidates: string[] = [];
+    pushUniqueId(candidates, removed.activeSessionId);
+    for (const sid of removed.archivedSessionIds) {
+      pushUniqueId(candidates, sid);
+    }
+    const nextEmployees = store.employees.filter((item) => item.id !== id);
+    const sessionIds = candidates.filter((sid) => !isActiveOnAnotherDesk(nextEmployees, sid));
+    const deletedEmployeeIds = [...store.deletedEmployeeIds];
+    const deletedSessionIds = [...store.deletedSessionIds];
+    pushUniqueId(deletedEmployeeIds, removed.id);
+    for (const sid of sessionIds) {
+      pushUniqueId(deletedSessionIds, sid);
+    }
+    writeEmployeesStoreUnlocked(
+      {
+        version: store.version,
+        employees: nextEmployees,
+        deletedEmployeeIds,
+        deletedSessionIds,
+      },
+      options,
+    );
+    return { removed, sessionIds };
+  });
 }
 
 export function tombstoneDeletedSession(
@@ -513,40 +578,42 @@ export function tombstoneDeletedSession(
 ): { removedEmployee: EmployeeRecord | null } {
   const sid = sessionId.trim();
   if (!sid) return { removedEmployee: null };
-  const store = readEmployeesStoreStrict(options);
-  const deletedEmployeeIds = [...store.deletedEmployeeIds];
-  const deletedSessionIds = [...store.deletedSessionIds];
-  pushUniqueId(deletedSessionIds, sid);
+  return withEmployeesStoreLockSync(options, () => {
+    const store = readEmployeesStoreStrict(options);
+    const deletedEmployeeIds = [...store.deletedEmployeeIds];
+    const deletedSessionIds = [...store.deletedSessionIds];
+    pushUniqueId(deletedSessionIds, sid);
 
-  let removedEmployee: EmployeeRecord | null = null;
-  const nextEmployees: EmployeeRecord[] = [];
-  for (const emp of store.employees) {
-    if (emp.activeSessionId === sid || emp.id === sid) {
-      removedEmployee = emp;
-      pushUniqueId(deletedEmployeeIds, emp.id);
-      pushUniqueId(deletedSessionIds, emp.activeSessionId);
-      for (const archivedSid of emp.archivedSessionIds) {
-        pushUniqueId(deletedSessionIds, archivedSid);
+    let removedEmployee: EmployeeRecord | null = null;
+    const nextEmployees: EmployeeRecord[] = [];
+    for (const emp of store.employees) {
+      if (emp.activeSessionId === sid || emp.id === sid) {
+        removedEmployee = emp;
+        pushUniqueId(deletedEmployeeIds, emp.id);
+        pushUniqueId(deletedSessionIds, emp.activeSessionId);
+        for (const archivedSid of emp.archivedSessionIds) {
+          pushUniqueId(deletedSessionIds, archivedSid);
+        }
+      } else if (emp.archivedSessionIds.includes(sid)) {
+        nextEmployees.push({
+          ...emp,
+          archivedSessionIds: emp.archivedSessionIds.filter((item) => item !== sid),
+        });
+      } else {
+        nextEmployees.push(emp);
       }
-    } else if (emp.archivedSessionIds.includes(sid)) {
-      nextEmployees.push({
-        ...emp,
-        archivedSessionIds: emp.archivedSessionIds.filter((item) => item !== sid),
-      });
-    } else {
-      nextEmployees.push(emp);
     }
-  }
-  writeEmployeesStore(
-    {
-      version: store.version,
-      employees: nextEmployees,
-      deletedEmployeeIds,
-      deletedSessionIds,
-    },
-    options,
-  );
-  return { removedEmployee };
+    writeEmployeesStoreUnlocked(
+      {
+        version: store.version,
+        employees: nextEmployees,
+        deletedEmployeeIds,
+        deletedSessionIds,
+      },
+      options,
+    );
+    return { removedEmployee };
+  });
 }
 
 // Keep the write model intact. A roster projection must never feed a store rewrite.
@@ -721,45 +788,47 @@ export function upsertEmployee(
   record: EmployeeRecord,
   options?: EmployeeStoreOptions,
 ): EmployeeRecord {
-  const employees = readEmployeesStrict(options);
-  // Concurrency fallback (aligned with Rust `create_employee_in_dir`): if Rust
-  // migration raced ahead during `employee hire --prompt` and auto-promoted the
-  // freshly started session into a bare ghost record (`id === activeSessionId`,
-  // same team), upgrade/replace that ghost record in place instead of colliding
-  // with ourselves, while still rejecting duplicates against any other real
-  // employee in the same team.
-  const autoPromotedIdx = employees.findIndex(
-    (item) =>
-      item.id !== record.id
-      && item.teamAgentId === record.teamAgentId
-      && item.id === record.activeSessionId
-      && item.activeSessionId === record.activeSessionId,
-  );
-  const peersForDupCheck = autoPromotedIdx >= 0
-    ? employees.filter((_, index) => index !== autoPromotedIdx)
-    : employees;
-  const duplicate = findDuplicateEmployeeInTeam(
-    peersForDupCheck,
-    record.teamAgentId,
-    record.name,
-    record.id,
-  );
-  if (duplicate) {
-    throw new DuplicateEmployeeNameError(record.name);
-  }
-  const idx = employees.findIndex((item) => item.id === record.id);
-  let next: EmployeeRecord[];
-  if (idx >= 0) {
-    next = employees
-      .map((item, index) => (index === idx ? record : item))
-      .filter((_, index) => index !== autoPromotedIdx);
-  } else if (autoPromotedIdx >= 0) {
-    next = employees.map((item, index) => (index === autoPromotedIdx ? record : item));
-  } else {
-    next = [...employees, record];
-  }
-  writeEmployees(next, options);
-  return record;
+  return withEmployeesStoreLockSync(options, () => {
+    const employees = readEmployeesStrict(options);
+    // Concurrency fallback (aligned with Rust `create_employee_in_dir`): if Rust
+    // migration raced ahead during `employee hire --prompt` and auto-promoted the
+    // freshly started session into a bare ghost record (`id === activeSessionId`,
+    // same team), upgrade/replace that ghost record in place instead of colliding
+    // with ourselves, while still rejecting duplicates against any other real
+    // employee in the same team.
+    const autoPromotedIdx = employees.findIndex(
+      (item) =>
+        item.id !== record.id
+        && item.teamAgentId === record.teamAgentId
+        && item.id === record.activeSessionId
+        && item.activeSessionId === record.activeSessionId,
+    );
+    const peersForDupCheck = autoPromotedIdx >= 0
+      ? employees.filter((_, index) => index !== autoPromotedIdx)
+      : employees;
+    const duplicate = findDuplicateEmployeeInTeam(
+      peersForDupCheck,
+      record.teamAgentId,
+      record.name,
+      record.id,
+    );
+    if (duplicate) {
+      throw new DuplicateEmployeeNameError(record.name);
+    }
+    const idx = employees.findIndex((item) => item.id === record.id);
+    let next: EmployeeRecord[];
+    if (idx >= 0) {
+      next = employees
+        .map((item, index) => (index === idx ? record : item))
+        .filter((_, index) => index !== autoPromotedIdx);
+    } else if (autoPromotedIdx >= 0) {
+      next = employees.map((item, index) => (index === autoPromotedIdx ? record : item));
+    } else {
+      next = [...employees, record];
+    }
+    writeEmployeesUnlocked(next, options);
+    return record;
+  });
 }
 
 export function removeEmployeeById(
@@ -768,11 +837,13 @@ export function removeEmployeeById(
 ): boolean {
   const id = employeeId.trim();
   if (!id) return false;
-  const employees = readEmployeesStrict(options);
-  const next = employees.filter((item) => item.id !== id);
-  if (next.length === employees.length) return false;
-  writeEmployees(next, options);
-  return true;
+  return withEmployeesStoreLockSync(options, () => {
+    const employees = readEmployeesStrict(options);
+    const next = employees.filter((item) => item.id !== id);
+    if (next.length === employees.length) return false;
+    writeEmployeesUnlocked(next, options);
+    return true;
+  });
 }
 
 /**
@@ -789,23 +860,25 @@ export function removeAutoPromotedPlaceholderForSession(
   const tid = teamAgentId.trim();
   const sid = sessionId.trim();
   if (!tid || !sid) return false;
-  const store = readEmployeesStoreStrict(options);
-  const nextEmployees = store.employees.filter(
-    (item) => !(item.id === sid && item.activeSessionId === sid && item.teamAgentId === tid),
-  );
-  if (nextEmployees.length === store.employees.length) {
-    return false;
-  }
-  writeEmployeesStore(
-    {
-      version: store.version,
-      employees: nextEmployees,
-      deletedEmployeeIds: store.deletedEmployeeIds,
-      deletedSessionIds: store.deletedSessionIds,
-    },
-    options,
-  );
-  return true;
+  return withEmployeesStoreLockSync(options, () => {
+    const store = readEmployeesStoreStrict(options);
+    const nextEmployees = store.employees.filter(
+      (item) => !(item.id === sid && item.activeSessionId === sid && item.teamAgentId === tid),
+    );
+    if (nextEmployees.length === store.employees.length) {
+      return false;
+    }
+    writeEmployeesStoreUnlocked(
+      {
+        version: store.version,
+        employees: nextEmployees,
+        deletedEmployeeIds: store.deletedEmployeeIds,
+        deletedSessionIds: store.deletedSessionIds,
+      },
+      options,
+    );
+    return true;
+  });
 }
 
 export function renameEmployee(
@@ -817,31 +890,33 @@ export function renameEmployee(
   const trimmedName = nextName.trim();
   if (!id || !trimmedName) return null;
 
-  const employees = readEmployeesStrict(options);
-  const idx = employees.findIndex((item) => item.id === id);
-  if (idx < 0) return null;
+  return withEmployeesStoreLockSync(options, () => {
+    const employees = readEmployeesStrict(options);
+    const idx = employees.findIndex((item) => item.id === id);
+    if (idx < 0) return null;
 
-  const current = employees[idx]!;
-  const duplicate = findDuplicateEmployeeInTeam(
-    employees,
-    current.teamAgentId,
-    trimmedName,
-    current.id,
-  );
-  if (duplicate) {
-    throw new DuplicateEmployeeNameError(trimmedName);
-  }
-  if (current.name === trimmedName) return current;
+    const current = employees[idx]!;
+    const duplicate = findDuplicateEmployeeInTeam(
+      employees,
+      current.teamAgentId,
+      trimmedName,
+      current.id,
+    );
+    if (duplicate) {
+      throw new DuplicateEmployeeNameError(trimmedName);
+    }
+    if (current.name === trimmedName) return current;
 
-  const updated: EmployeeRecord = {
-    ...current,
-    name: trimmedName,
-    updatedAt: new Date().toISOString(),
-  };
-  const next = [...employees];
-  next[idx] = updated;
-  writeEmployees(next, options);
-  return updated;
+    const updated: EmployeeRecord = {
+      ...current,
+      name: trimmedName,
+      updatedAt: new Date().toISOString(),
+    };
+    const next = [...employees];
+    next[idx] = updated;
+    writeEmployeesUnlocked(next, options);
+    return updated;
+  });
 }
 
 const DEFAULT_EMPLOYEE_PLACEHOLDER_NAMES = new Set([
@@ -872,58 +947,346 @@ export function syncEmployeeNameForSession(
   const trimmedName = nextName.trim();
   if (!sid || !trimmedName) return null;
 
-  const employees = readEmployeesStrict(options);
-  const idx = employees.findIndex((item) => item.activeSessionId === sid);
-  if (idx < 0) return null;
+  return withEmployeesStoreLockSync(options, () => {
+    const employees = readEmployeesStrict(options);
+    const idx = employees.findIndex((item) => item.activeSessionId === sid);
+    if (idx < 0) return null;
 
-  const current = employees[idx]!;
-  const isAutoMode = options?.mode === 'auto' || options?.onlyIfDefaultOrMatches !== undefined;
+    const current = employees[idx]!;
+    const isAutoMode = options?.mode === 'auto' || options?.onlyIfDefaultOrMatches !== undefined;
 
-  if (options?.onlyIfDefaultOrMatches !== undefined) {
-    const prevTitle = options.onlyIfDefaultOrMatches.trim();
-    const isReplaceable =
-      DEFAULT_EMPLOYEE_PLACEHOLDER_NAMES.has(current.name)
-      || (prevTitle.length > 0 && current.name === prevTitle);
-    if (!isReplaceable) return null;
+    if (options?.onlyIfDefaultOrMatches !== undefined) {
+      const prevTitle = options.onlyIfDefaultOrMatches.trim();
+      const isReplaceable =
+        DEFAULT_EMPLOYEE_PLACEHOLDER_NAMES.has(current.name)
+        || (prevTitle.length > 0 && current.name === prevTitle);
+      if (!isReplaceable) return null;
+    }
+
+    const continuedSessionIds = readContinuedSessionIds(options);
+    const visiblePeers = continuedSessionIds.size > 0
+      ? employees.filter((item) => item.id === current.id || !continuedSessionIds.has(item.activeSessionId))
+      : employees;
+
+    let resolvedName = trimmedName;
+    if (isAutoMode) {
+      const usedKeys = new Set<string>();
+      for (const emp of visiblePeers) {
+        if (emp.teamAgentId === current.teamAgentId && emp.id !== current.id) {
+          usedKeys.add(normalizeEmployeeNameKey(emp.name));
+        }
+      }
+      resolvedName = allocateUniqueEmployeeName(trimmedName, usedKeys);
+    } else {
+      const duplicate = findDuplicateEmployeeInTeam(
+        visiblePeers,
+        current.teamAgentId,
+        trimmedName,
+        current.id,
+      );
+      if (duplicate) {
+        throw new DuplicateEmployeeNameError(trimmedName);
+      }
+    }
+
+    if (current.name === resolvedName) return current;
+
+    const updated: EmployeeRecord = {
+      ...current,
+      name: resolvedName,
+      updatedAt: new Date().toISOString(),
+    };
+    const next = [...employees];
+    next[idx] = updated;
+    writeEmployeesUnlocked(next, options);
+    return updated;
+  });
+}
+
+export interface EmployeeConfigSyncPatch {
+  runtime?: RuntimeType;
+  runtimeSource?: RuntimeSource;
+  providerId?: string;
+  model?: string;
+  reasoningEffort?: string;
+  /**
+   * `undefined` = not provided (keep existing employee value),
+   * `null` = explicitly clear (the Session resolved no permission mode),
+   * string = set to this exact resolved value.
+   */
+  permissionMode?: string | null;
+  /**
+   * Optional user-supplied title to sync into the bound employee's `name`
+   * within the same locked transaction (avoiding an unlocked second write).
+   */
+  title?: string;
+}
+
+/** Failure receipt for locked employee-store mutations; never swallowed silently. */
+export interface EmployeeConfigSyncReceipt {
+  ok: boolean;
+  /** Number of visible Employees whose activeSessionId matched the source Session. */
+  matched: number;
+  /** Ids of Employees actually rewritten in this transaction. */
+  updatedIds: string[];
+  error?: string;
+  /** Non-fatal warning when an optional in-transaction name sync collided with a team sibling. */
+  nameSyncWarning?: string;
+}
+
+function applyEmployeeConfigPatch(
+  current: EmployeeRecord,
+  patch: EmployeeConfigSyncPatch,
+  updatedAt: string,
+): EmployeeRecord {
+  const nextDefaultTarget = patch.runtime
+    ? executionTargetFromLegacyMetadata({
+        runtime: patch.runtime,
+        runtimeSource: patch.runtimeSource,
+        providerId: patch.providerId,
+        model: patch.model,
+        reasoningEffort: patch.reasoningEffort,
+      })
+    : current.defaultTarget;
+  const updated: EmployeeRecord = {
+    ...current,
+    ...(nextDefaultTarget ? { defaultTarget: nextDefaultTarget } : {}),
+    updatedAt,
+  };
+  if (!nextDefaultTarget) delete updated.defaultTarget;
+  if (patch.permissionMode === null) {
+    delete updated.permissionMode;
+  } else if (patch.permissionMode !== undefined) {
+    const trimmed = patch.permissionMode.trim();
+    if (trimmed) updated.permissionMode = trimmed;
+    else delete updated.permissionMode;
   }
+  return updated;
+}
+
+function isVisibleEmployeeInStore(
+  store: EmployeesStoreState,
+  employee: EmployeeRecord,
+  protectedIds?: ReadonlySet<string>,
+): boolean {
+  if (store.deletedEmployeeIds.includes(employee.id)) return false;
+  if (store.deletedSessionIds.includes(employee.activeSessionId) && !protectedIds?.has(employee.id)) {
+    return false;
+  }
+  return true;
+}
+
+function applyOptionalTitleInTransaction(
+  employees: EmployeeRecord[],
+  primaryEmployeeId: string,
+  nextTitle: string | undefined,
+  updatedAt: string,
+  options?: EmployeeStoreOptions,
+): string | undefined {
+  const trimmedTitle = nextTitle?.trim();
+  if (!trimmedTitle) return undefined;
+  const idx = employees.findIndex((item) => item.id === primaryEmployeeId);
+  if (idx < 0) return undefined;
+  const current = employees[idx]!;
+  if (current.name === trimmedTitle) return undefined;
 
   const continuedSessionIds = readContinuedSessionIds(options);
   const visiblePeers = continuedSessionIds.size > 0
     ? employees.filter((item) => item.id === current.id || !continuedSessionIds.has(item.activeSessionId))
     : employees;
-
-  let resolvedName = trimmedName;
-  if (isAutoMode) {
-    const usedKeys = new Set<string>();
-    for (const emp of visiblePeers) {
-      if (emp.teamAgentId === current.teamAgentId && emp.id !== current.id) {
-        usedKeys.add(normalizeEmployeeNameKey(emp.name));
-      }
-    }
-    resolvedName = allocateUniqueEmployeeName(trimmedName, usedKeys);
-  } else {
-    const duplicate = findDuplicateEmployeeInTeam(
-      visiblePeers,
-      current.teamAgentId,
-      trimmedName,
-      current.id,
-    );
-    if (duplicate) {
-      throw new DuplicateEmployeeNameError(trimmedName);
-    }
+  const duplicate = findDuplicateEmployeeInTeam(
+    visiblePeers,
+    current.teamAgentId,
+    trimmedTitle,
+    current.id,
+  );
+  if (duplicate) {
+    return formatDuplicateEmployeeNameError(trimmedTitle);
   }
-
-  if (current.name === resolvedName) return current;
-
-  const updated: EmployeeRecord = {
+  employees[idx] = {
     ...current,
-    name: resolvedName,
-    updatedAt: new Date().toISOString(),
+    name: trimmedTitle,
+    updatedAt,
   };
-  const next = [...employees];
-  next[idx] = updated;
-  writeEmployees(next, options);
-  return updated;
+  return undefined;
+}
+
+/**
+ * Synchronize every visible Employee bound to `sessionId` (all rows with
+ * `activeSessionId === sessionId`) under the cross-process employees-store
+ * file lock. Read-modify-write happens inside one lock acquisition against
+ * the fresh on-disk store so concurrent updates cannot be lost. Never mutates
+ * `activeSessionId` or `archivedSessionIds`.
+ */
+export async function syncEmployeeConfigForSession(
+  sessionId: string,
+  patch: EmployeeConfigSyncPatch,
+  options?: EmployeeStoreOptions,
+): Promise<EmployeeConfigSyncReceipt> {
+  const sid = sessionId.trim();
+  if (!sid) {
+    return { ok: false, matched: 0, updatedIds: [], error: 'invalid_session_id' };
+  }
+  try {
+    ensureEmployeesStoreDir(options);
+  } catch (error) {
+    return {
+      ok: false,
+      matched: 0,
+      updatedIds: [],
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+  try {
+    return await withFileLock(
+      {
+        lockPath: employeesStoreLockPath(options),
+        timeoutMs: EMPLOYEES_STORE_LOCK_TIMEOUT_MS,
+        staleMs: EMPLOYEES_STORE_LOCK_STALE_MS,
+        pollMs: EMPLOYEES_STORE_LOCK_POLL_MS,
+      },
+      async () => {
+        const store = readEmployeesStoreStrict(options);
+        const protectedIds = reassignedDesks(store, options);
+        const matched = store.employees.filter(
+          (employee) => employee.activeSessionId === sid && isVisibleEmployeeInStore(store, employee, protectedIds),
+        );
+        if (matched.length === 0) {
+          return { ok: true, matched: 0, updatedIds: [] };
+        }
+        const updatedAt = new Date().toISOString();
+        const matchedIds = new Set(matched.map((employee) => employee.id));
+        const next = store.employees.map((employee) =>
+          matchedIds.has(employee.id) ? applyEmployeeConfigPatch(employee, patch, updatedAt) : employee,
+        );
+        const nameSyncWarning = applyOptionalTitleInTransaction(
+          next,
+          matched[0]!.id,
+          patch.title,
+          updatedAt,
+          options,
+        );
+        writeEmployeesStoreUnlocked(
+          {
+            version: store.version,
+            employees: next,
+            deletedEmployeeIds: store.deletedEmployeeIds,
+            deletedSessionIds: store.deletedSessionIds,
+          },
+          options,
+        );
+        return {
+          ok: true,
+          matched: matched.length,
+          updatedIds: [...matchedIds],
+          ...(nameSyncWarning ? { nameSyncWarning } : {}),
+        };
+      },
+    );
+  } catch (error) {
+    return {
+      ok: false,
+      matched: 0,
+      updatedIds: [],
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/**
+ * Desktop continuation contract for bound Employees: atomically move every
+ * visible Employee whose `activeSessionId === sourceSessionId` to the new
+ * continuation Session (archiving the predecessor id) and write the resolved
+ * target config/permission mode (and optional title) in the same locked
+ * transaction.
+ */
+export async function rebindEmployeeForContinuationSession(
+  sourceSessionId: string,
+  targetSessionId: string,
+  patch: EmployeeConfigSyncPatch,
+  options?: EmployeeStoreOptions,
+): Promise<EmployeeConfigSyncReceipt> {
+  const source = sourceSessionId.trim();
+  const target = targetSessionId.trim();
+  if (!source || !target || source === target) {
+    return { ok: false, matched: 0, updatedIds: [], error: 'invalid_rebind_sessions' };
+  }
+  try {
+    ensureEmployeesStoreDir(options);
+  } catch (error) {
+    return {
+      ok: false,
+      matched: 0,
+      updatedIds: [],
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+  try {
+    return await withFileLock(
+      {
+        lockPath: employeesStoreLockPath(options),
+        timeoutMs: EMPLOYEES_STORE_LOCK_TIMEOUT_MS,
+        staleMs: EMPLOYEES_STORE_LOCK_STALE_MS,
+        pollMs: EMPLOYEES_STORE_LOCK_POLL_MS,
+      },
+      async () => {
+        const store = readEmployeesStoreStrict(options);
+        const protectedIds = reassignedDesks(store, options);
+        const matched = store.employees.filter(
+          (employee) => employee.activeSessionId === source && isVisibleEmployeeInStore(store, employee, protectedIds),
+        );
+        if (matched.length === 0) {
+          return { ok: true, matched: 0, updatedIds: [] };
+        }
+        const updatedAt = new Date().toISOString();
+        const matchedIds = new Set(matched.map((employee) => employee.id));
+        const next = store.employees.map((employee) => {
+          if (!matchedIds.has(employee.id)) return employee;
+          const archived = employee.archivedSessionIds.includes(source)
+            ? [...employee.archivedSessionIds]
+            : [...employee.archivedSessionIds, source];
+          return applyEmployeeConfigPatch(
+            {
+              ...employee,
+              activeSessionId: target,
+              archivedSessionIds: archived,
+            },
+            patch,
+            updatedAt,
+          );
+        });
+        const nameSyncWarning = applyOptionalTitleInTransaction(
+          next,
+          matched[0]!.id,
+          patch.title,
+          updatedAt,
+          options,
+        );
+        writeEmployeesStoreUnlocked(
+          {
+            version: store.version,
+            employees: next,
+            deletedEmployeeIds: store.deletedEmployeeIds,
+            deletedSessionIds: store.deletedSessionIds,
+          },
+          options,
+        );
+        return {
+          ok: true,
+          matched: matched.length,
+          updatedIds: [...matchedIds],
+          ...(nameSyncWarning ? { nameSyncWarning } : {}),
+        };
+      },
+    );
+  } catch (error) {
+    return {
+      ok: false,
+      matched: 0,
+      updatedIds: [],
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 export function resetEmployeeActiveSession(
@@ -931,24 +1294,26 @@ export function resetEmployeeActiveSession(
   nextActiveSessionId: string,
   options?: EmployeeStoreOptions,
 ): { employee: EmployeeRecord; previousSessionId: string } | null {
-  const employees = readEmployeesStrict(options);
-  const idx = employees.findIndex((item) => item.id === employeeId);
-  if (idx < 0) return null;
-  const current = employees[idx]!;
-  const previousSessionId = current.activeSessionId;
-  const archived = current.archivedSessionIds.includes(previousSessionId)
-    ? [...current.archivedSessionIds]
-    : [...current.archivedSessionIds, previousSessionId];
-  const updated: EmployeeRecord = {
-    ...current,
-    activeSessionId: nextActiveSessionId,
-    archivedSessionIds: archived,
-    updatedAt: new Date().toISOString(),
-  };
-  const next = [...employees];
-  next[idx] = updated;
-  writeEmployees(next, options);
-  return { employee: updated, previousSessionId };
+  return withEmployeesStoreLockSync(options, () => {
+    const employees = readEmployeesStrict(options);
+    const idx = employees.findIndex((item) => item.id === employeeId);
+    if (idx < 0) return null;
+    const current = employees[idx]!;
+    const previousSessionId = current.activeSessionId;
+    const archived = current.archivedSessionIds.includes(previousSessionId)
+      ? [...current.archivedSessionIds]
+      : [...current.archivedSessionIds, previousSessionId];
+    const updated: EmployeeRecord = {
+      ...current,
+      activeSessionId: nextActiveSessionId,
+      archivedSessionIds: archived,
+      updatedAt: new Date().toISOString(),
+    };
+    const next = [...employees];
+    next[idx] = updated;
+    writeEmployeesUnlocked(next, options);
+    return { employee: updated, previousSessionId };
+  });
 }
 
 function assertNotSymlinkChain(root: string, segments: readonly string[]): void {
