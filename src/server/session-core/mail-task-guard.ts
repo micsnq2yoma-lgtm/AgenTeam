@@ -26,7 +26,7 @@ const WORKSPACE_FILE_TOOLS = new Set([
 ]);
 
 const SHELL_METACHAR_PATTERN = /[;&|`><\r\n]|\$\(/;
-const ALLOWED_BASH_PREFIX = /^\s*(?:agenteam|myagents)\s+(?:mail|anydoc|task)(?:\s|$)/;
+const ALLOWED_BASH_PREFIX = /^\s*agenteam\s+(?:mail|anydoc|task)(?:\s|$)/;
 
 interface MailAccessPolicyLike {
   authorizedTasks?: Array<{ taskId?: string }>;
