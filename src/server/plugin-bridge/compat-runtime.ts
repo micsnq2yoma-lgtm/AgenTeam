@@ -49,8 +49,67 @@ const EXT_TO_MIME: Record<string, string> = {
   '.pdf': 'application/pdf', '.doc': 'application/msword',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.mp4': 'video/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg', '.silk': 'audio/silk',
+  '.ogg': 'audio/ogg', '.silk': 'audio/silk', '.opus': 'audio/opus',
+  '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.amr': 'audio/amr',
+  '.flac': 'audio/flac',
 };
+
+/** Concrete MIME → extension map for inbound media saved without a usable
+ * original filename (WeChat/WeCom/Feishu voice, video, images, PDFs). */
+const MEDIA_MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif',
+  'image/webp': '.webp', 'image/bmp': '.bmp', 'image/heic': '.heic',
+  'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov',
+  'audio/ogg': '.ogg', 'application/ogg': '.ogg', 'audio/opus': '.opus',
+  'audio/mp4': '.m4a', 'audio/x-m4a': '.m4a', 'audio/aac': '.aac',
+  'audio/amr': '.amr', 'audio/silk': '.silk', 'audio/flac': '.flac',
+  'audio/x-flac': '.flac', 'audio/mpeg': '.mp3', 'audio/mp3': '.mp3',
+  'audio/wav': '.wav', 'audio/x-wav': '.wav', 'application/pdf': '.pdf',
+};
+
+/** Normalize a declared MIME type: trim, lowercase, drop parameters like
+ * `; codecs=opus` so both disk naming and downstream MIME matching use the
+ * bare concrete type. */
+function normalizeMediaContentType(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const normalized = raw.split(';')[0].trim().toLowerCase();
+  return normalized || undefined;
+}
+
+/** Inspect leading magic bytes for media types beyond images. Concrete image
+ * signatures are checked first so PNG/JPEG/GIF/WebP keep their precedence. */
+function detectMediaMimeFromBuffer(data: Uint8Array): string | null {
+  const imageMime = detectImageMimeFromBuffer(data);
+  if (imageMime) return imageMime;
+  const ascii = (start: number, text: string): boolean => {
+    if (data.length < start + text.length) return false;
+    for (let i = 0; i < text.length; i++) {
+      if (data[start + i] !== text.charCodeAt(i)) return false;
+    }
+    return true;
+  };
+  if (ascii(0, 'OggS')) return 'audio/ogg';
+  if (ascii(0, 'RIFF') && ascii(8, 'WAVE')) return 'audio/wav';
+  if (ascii(0, 'ID3')) return 'audio/mpeg';
+  if (data.length >= 2 && data[0] === 0xff && (data[1] & 0xe0) === 0xe0) return 'audio/mpeg';
+  if (data.length >= 12 && ascii(4, 'ftyp')) return 'audio/mp4';
+  if (ascii(0, '#!AMR')) return 'audio/amr';
+  if (ascii(0, '#!SILK_V3') || (data[0] === 0x02 && ascii(1, '#!SILK_V3'))) return 'audio/silk';
+  if (ascii(0, 'fLaC')) return 'audio/flac';
+  if (ascii(0, '%PDF-')) return 'application/pdf';
+  return null;
+}
+
+function extForMediaMime(mime?: string): string {
+  if (!mime) return '';
+  if (mime.startsWith('image/')) {
+    const imageExt = imageExtFromMime(mime);
+    if (imageExt) return imageExt;
+  }
+  const mapped = MEDIA_MIME_TO_EXT[mime];
+  if (mapped) return mapped;
+  return Object.entries(EXT_TO_MIME).find(([, value]) => value === mime)?.[0] ?? '';
+}
 
 type BridgeAttachment = {
   fileName: string;
@@ -81,13 +140,18 @@ async function extractMediaAttachments(ctx: Record<string, unknown>): Promise<Br
     'image/*': 'image/jpeg', 'video/*': 'video/mp4', 'audio/*': 'audio/wav',
   };
   const resolveMime = (mime: string | undefined, filePath: string): string => {
-    if (mime && !mime.endsWith('/*') && mime !== 'application/octet-stream') return mime;
+    const normalizedMime = normalizeMediaContentType(mime);
+    if (normalizedMime && !normalizedMime.endsWith('/*') && normalizedMime !== 'application/octet-stream') {
+      return normalizedMime;
+    }
     const ext = extname(filePath).toLowerCase();
     const fromExt = EXT_TO_MIME[ext];
     if (fromExt) return fromExt;
     // Wildcard MIME with no extension → default to concrete type
-    if (mime && mime.endsWith('/*')) return WILDCARD_DEFAULTS[mime] || 'application/octet-stream';
-    return mime || 'application/octet-stream';
+    if (normalizedMime && normalizedMime.endsWith('/*')) {
+      return WILDCARD_DEFAULTS[normalizedMime] || 'application/octet-stream';
+    }
+    return normalizedMime || 'application/octet-stream';
   };
 
   // Collect single media
@@ -985,35 +1049,35 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
           await ensureDir(dir);
           // Preserve the original filename when the channel plugin supplies one
           // (Feishu/WeChat/WeCom files, merge-forward attachments). Fall back to
-          // a timestamped temp name only when no usable original name exists.
+          // a timestamped + random-suffixed temp name only when no usable
+          // original name exists, so concurrent same-millisecond saves from a
+          // single multi-file message never overwrite each other.
           const sanitizedOriginal = originalFilename
             ? sanitizeOutboundMediaFilename(originalFilename)
             : '';
-          const sniffedMime = detectImageMimeFromBuffer(buffer);
+          const normalizedContentType = normalizeMediaContentType(contentType);
+          const sniffedMime = detectMediaMimeFromBuffer(buffer);
           const explicitContentType =
-            contentType && !contentType.endsWith('/*') && contentType !== 'application/octet-stream'
-              ? contentType
+            normalizedContentType &&
+            !normalizedContentType.endsWith('/*') &&
+            normalizedContentType !== 'application/octet-stream'
+              ? normalizedContentType
               : undefined;
           const resolvedContentType =
-            explicitContentType ?? sniffedMime ?? contentType ?? 'application/octet-stream';
-          const mimeToExt: Record<string, string> = {
-            'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif',
-            'image/webp': '.webp', 'video/mp4': '.mp4', 'audio/wav': '.wav',
-            'audio/mpeg': '.mp3', 'audio/ogg': '.ogg', 'audio/silk': '.silk',
-            'application/pdf': '.pdf',
-          };
+            explicitContentType ?? sniffedMime ?? normalizedContentType ?? 'application/octet-stream';
           let ext = '';
           if (sanitizedOriginal) {
             const dotIdx = sanitizedOriginal.lastIndexOf('.');
-            if (dotIdx > 0) ext = sanitizedOriginal.slice(dotIdx).replace(/[^a-zA-Z0-9.]/g, '');
+            if (dotIdx > 0) {
+              const candidate = sanitizedOriginal.slice(dotIdx).replace(/[^a-zA-Z0-9.]/g, '');
+              if (/^\.[a-zA-Z0-9]{1,12}$/.test(candidate)) ext = candidate;
+            }
           }
-          if (!ext && sniffedMime) ext = imageExtFromMime(sniffedMime);
-          if (!ext) {
-            ext =
-              mimeToExt[resolvedContentType] ||
-              Object.entries(EXT_TO_MIME).find(([, mime]) => mime === resolvedContentType)?.[0] ||
-              '';
-          }
+          // Declared MIME wins over magic bytes; magic sniff fills gaps when
+          // both the filename and MIME are absent/unhelpful.
+          if (!ext && explicitContentType) ext = extForMediaMime(explicitContentType);
+          if (!ext && sniffedMime) ext = extForMediaMime(sniffedMime);
+          if (!ext && normalizedContentType) ext = extForMediaMime(normalizedContentType);
           let baseName: string;
           if (sanitizedOriginal) {
             baseName =
@@ -1021,7 +1085,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
                 ? `${sanitizedOriginal}${ext}`
                 : sanitizedOriginal;
           } else {
-            baseName = `media-${Date.now()}${ext}`;
+            baseName = `media-${Date.now()}-${randomUUID().slice(0, 8)}${ext}`;
           }
           let filename = baseName;
           let filepath = join(dir, filename);
