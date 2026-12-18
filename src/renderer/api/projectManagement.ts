@@ -9,6 +9,7 @@ import {
   releaseSessionSidecar,
   sessionSidecarFetch,
 } from '@/api/tauriClient';
+import { listenWithCleanup } from '@/utils/tauriListen';
 import type {
   CreateProjectItemInput,
   ProjectAutoOverride,
@@ -163,10 +164,40 @@ export interface DeliverProjectDecisionReplyResult {
   queued?: boolean;
 }
 
+function scheduleReleaseAfterTurnEnds(
+  sessionId: string,
+  owner: { type: 'companion'; id: string },
+): void {
+  const controller = new AbortController();
+  let released = false;
+  const releaseOnce = () => {
+    if (released) return;
+    released = true;
+    controller.abort();
+    void releaseSessionSidecar(sessionId, owner.type, owner.id).catch(() => false);
+  };
+
+  void listenWithCleanup<{ sessionId: string; activity: string | null }>(
+    'session:activity-changed',
+    (event) => {
+      if (event.payload?.sessionId !== sessionId) return;
+      const activity = event.payload.activity;
+      if (activity === null || activity === 'completed' || activity === 'error') {
+        releaseOnce();
+      }
+    },
+    controller.signal,
+  ).catch(() => {
+    // Keep sidecar alive if listener cannot be attached; app shutdown reclaims owners.
+  });
+}
+
 /**
  * Deliver a user's inline decision reply directly to the target session's sidecar
- * (`/chat/send`), waking the session sidecar if needed and releasing the transient
- * companion owner once the request is admitted.
+ * (`/chat/send`), waking the session sidecar if needed. Releases the transient
+ * companion owner immediately on send failure, or after the session turn reaches a
+ * terminal activity state (`completed` / `error` / `null`) on success so long turns
+ * are never evicted by the idle linger pool.
  */
 export async function deliverProjectDecisionReply(
   input: DeliverProjectDecisionReplyInput,
@@ -208,8 +239,10 @@ export async function deliverProjectDecisionReply(
     if (!response.ok || body?.success === false) {
       throw new Error(body?.error || `HTTP ${response.status}`);
     }
+    scheduleReleaseAfterTurnEnds(sessionId, owner);
     return { success: true, queued: body?.queued };
-  } finally {
+  } catch (err) {
     await releaseSessionSidecar(sessionId, owner.type, owner.id).catch(() => false);
+    throw err;
   }
 }

@@ -1254,6 +1254,46 @@ describe('ProjectManagementPage', () => {
       window.matchMedia = origMatchMedia;
     }
   });
+
+  it('disables inline reply and hides open-session link when waiting item has only a project workspace and no live session', async () => {
+    const now = Date.now();
+    mocks.items = [
+      makeItem({
+        id: 'pm-no-session',
+        title: '无存活会话的待拍板项',
+        teamAgentId: 'agent-course',
+        teamName: 'AI教学课',
+        workspacePath: '/work/course',
+        targetSessionId: undefined,
+        status: 'waiting_user',
+        blockerNote: '需要确认方案',
+        dueDate: formatLocalDateIso(new Date(now + 2 * 86_400_000)),
+      }),
+    ];
+
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-decision-card="pm-no-session"]')).not.toBeNull();
+    });
+
+    // P1-2: open-session button must NOT appear when only project exists without a live sessionId.
+    expect(container.querySelector('[data-pm-open-session]')).toBeNull();
+
+    // P1-1: inline reply is explicitly unavailable & disabled, never silently marking in_progress.
+    expect(container.querySelector('[data-pm-decision-unavailable]')?.textContent).toContain('原会话不可用');
+    const input = container.querySelector('[data-pm-decision-input]') as HTMLTextAreaElement;
+    const submit = container.querySelector('[data-pm-decision-submit]') as HTMLButtonElement;
+    expect(input.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(submit);
+    expect(mocks.deliverProjectDecisionReply).not.toHaveBeenCalled();
+    expect(mocks.acknowledgeProjectManagementItem).not.toHaveBeenCalled();
+    expect(mocks.updateProjectManagementItem).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
+  });
 });
 
 describe('dispatchProjectManagementReminders', () => {

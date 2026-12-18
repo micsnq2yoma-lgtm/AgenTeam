@@ -1078,6 +1078,7 @@
     "decisionSending": "发送中…",
     "decisionStamped": "已拍板 ✓",
     "decisionSendError": "发送回复失败，请重试",
+    "decisionNoLiveSession": "原会话不可用，无法直接回复",
     "decisionEmptyTitle": "全部已拍板",
     "decisionEmptyHint": "暂无待确认事项",
     "openFullSession": "查看完整会话",

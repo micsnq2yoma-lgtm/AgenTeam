@@ -1078,6 +1078,7 @@
     "decisionSending": "Sending…",
     "decisionStamped": "Decided ✓",
     "decisionSendError": "Failed to send reply. Try again.",
+    "decisionNoLiveSession": "Original session unavailable; inline reply disabled",
     "decisionEmptyTitle": "All decisions cleared",
     "decisionEmptyHint": "No pending items",
     "openFullSession": "Open full chat",

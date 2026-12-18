@@ -11,6 +11,7 @@ export interface DecisionCardStackProps {
   activeItemId: string | null;
   onSelectItemId: (id: string) => void;
   canOpenSession: (item: ProjectItem) => boolean;
+  canDeliverDecision: (item: ProjectItem) => boolean;
   onOpenSession: (item: ProjectItem) => void;
   onSubmitDecision: (item: ProjectItem, replyText: string) => Promise<void>;
   onAfterDecisionExit: (item: ProjectItem) => void;
@@ -112,6 +113,7 @@ export const DecisionCardStack = memo(function DecisionCardStack({
   activeItemId,
   onSelectItemId,
   canOpenSession,
+  canDeliverDecision,
   onOpenSession,
   onSubmitDecision,
   onAfterDecisionExit,
@@ -258,8 +260,10 @@ export const DecisionCardStack = memo(function DecisionCardStack({
     }
   }, []);
 
+  const canDeliverActive = activeItem ? canDeliverDecision(activeItem) : false;
+
   const handleSubmit = useCallback(async () => {
-    if (!activeItem || !effectiveReply || submitting) return;
+    if (!activeItem || !canDeliverActive || !effectiveReply || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -290,7 +294,7 @@ export const DecisionCardStack = memo(function DecisionCardStack({
         setSubmitting(false);
       }
     }
-  }, [activeItem, effectiveReply, onAfterDecisionExit, onSubmitDecision, runShatterExit, submitting, t]);
+  }, [activeItem, canDeliverActive, effectiveReply, onAfterDecisionExit, onSubmitDecision, runShatterExit, submitting, t]);
 
   return (
     <aside
@@ -463,7 +467,7 @@ export const DecisionCardStack = memo(function DecisionCardStack({
                 aria-label={t('projectManagement.decisionPlaceholder')}
                 placeholder={t('projectManagement.decisionPlaceholder')}
                 rows={3}
-                disabled={submitting}
+                disabled={submitting || !canDeliverActive}
                 value={replyDraft}
                 onChange={(e) => setReplyDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -474,6 +478,16 @@ export const DecisionCardStack = memo(function DecisionCardStack({
                 }}
                 className="w-full resize-none rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-xs leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
               />
+
+              {!canDeliverActive && (
+                <div
+                  role="status"
+                  data-pm-decision-unavailable
+                  className="rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-inset)] px-2.5 py-1.5 text-xs text-[var(--ink-muted)]"
+                >
+                  {t('projectManagement.decisionNoLiveSession')}
+                </div>
+              )}
 
               {submitError && (
                 <div
@@ -503,7 +517,7 @@ export const DecisionCardStack = memo(function DecisionCardStack({
                 <button
                   type="button"
                   data-pm-decision-submit
-                  disabled={submitting || !effectiveReply}
+                  disabled={submitting || !canDeliverActive || !effectiveReply}
                   onClick={() => void handleSubmit()}
                   className="inline-flex h-8 items-center justify-center rounded-lg bg-[var(--ink)] px-3.5 text-xs font-medium text-[var(--paper)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >

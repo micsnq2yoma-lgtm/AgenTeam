@@ -324,12 +324,27 @@ export default function ProjectManagementPage({
     [agents, employees, liveSessionIds, projects, sessions.length],
   );
 
-  const canOpenItemSession = useCallback(
-    (item: ProjectItem) => {
+  const resolveDecisionDeliveryTarget = useCallback(
+    (item: ProjectItem): { sessionId: string; workspacePath: string } | null => {
       const target = resolveLeaderTarget(item);
-      return Boolean(target.sessionId || target.project);
+      const sessionId = target.sessionId?.trim();
+      const workspacePath = item.workspacePath?.trim() || target.project?.path?.trim();
+      if (!sessionId || !workspacePath) {
+        return null;
+      }
+      return { sessionId, workspacePath };
     },
     [resolveLeaderTarget],
+  );
+
+  const canOpenItemSession = useCallback(
+    (item: ProjectItem) => Boolean(resolveLeaderTarget(item).sessionId),
+    [resolveLeaderTarget],
+  );
+
+  const canDeliverItemDecision = useCallback(
+    (item: ProjectItem) => Boolean(resolveDecisionDeliveryTarget(item)),
+    [resolveDecisionDeliveryTarget],
   );
 
   const handleJumpToLeader = useCallback(
@@ -402,24 +417,25 @@ export default function ProjectManagementPage({
 
   /**
    * Real inline decision submission:
-   * 1. When a live session + workspace exists, deliver the reply directly to that session via `/chat/send`.
-   * 2. Persist status transition (`in_progress`) via projectManagement backend API.
-   * 3. Hold local UI transition until Shatter exit finishes (`handleAfterDecisionExit`) to prevent mid-animation flicker.
+   * 1. Strictly require a live target session + workspace; refuse delivery otherwise (never fake success).
+   * 2. Deliver the reply directly to that session via `/chat/send`.
+   * 3. Persist status transition (`in_progress`) via projectManagement backend API.
+   * 4. Hold local UI transition until Shatter exit finishes (`handleAfterDecisionExit`) to prevent mid-animation flicker.
    */
   const handleSubmitDecision = useCallback(
     async (item: ProjectItem, replyText: string) => {
-      const target = resolveLeaderTarget(item);
-      const workspacePath = item.workspacePath?.trim() || target.project?.path?.trim();
+      const deliveryTarget = resolveDecisionDeliveryTarget(item);
+      if (!deliveryTarget) {
+        throw new Error(t('projectManagement.decisionNoLiveSession'));
+      }
 
       exitingDecisionIdsRef.current.add(item.id);
       try {
-        if (target.sessionId && workspacePath) {
-          await deliverProjectDecisionReply({
-            sessionId: target.sessionId,
-            workspacePath,
-            text: replyText,
-          });
-        }
+        await deliverProjectDecisionReply({
+          sessionId: deliveryTarget.sessionId,
+          workspacePath: deliveryTarget.workspacePath,
+          text: replyText,
+        });
 
         if (item.autoKey) {
           await acknowledgeProjectManagementItem(item.id, 'in_progress');
@@ -437,7 +453,7 @@ export default function ProjectManagementPage({
         throw err;
       }
     },
-    [resolveLeaderTarget],
+    [resolveDecisionDeliveryTarget, t],
   );
 
   const handleAfterDecisionExit = useCallback(
@@ -859,6 +875,7 @@ export default function ProjectManagementPage({
                 activeItemId={activeDecisionId}
                 onSelectItemId={setActiveDecisionId}
                 canOpenSession={canOpenItemSession}
+                canDeliverDecision={canDeliverItemDecision}
                 onOpenSession={handleJumpToLeader}
                 onSubmitDecision={handleSubmitDecision}
                 onAfterDecisionExit={handleAfterDecisionExit}
