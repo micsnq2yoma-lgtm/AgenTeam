@@ -38,13 +38,21 @@ describe('SettingsSidebar', () => {
 
     const activeBtn = screen.getByRole('button', { name: String(i18n.t('settings:sidebar.nav.general')) });
     expect(activeBtn).toHaveAttribute('aria-current', 'page');
-    expect(activeBtn).toHaveClass('settings-nav-active', 'rounded-lg', 'bg-[var(--paper-inset)]', 'font-semibold', 'text-[var(--ink)]');
+    expect(activeBtn).toHaveClass('settings-nav-active', 'rounded-md', 'bg-[var(--paper-inset)]', 'font-semibold', 'text-[var(--ink)]');
+    expect(activeBtn).not.toHaveClass('rounded-lg');
 
     const inactiveBtn = screen.getByRole('button', { name: String(i18n.t('settings:sidebar.nav.about')) });
     expect(inactiveBtn).not.toHaveAttribute('aria-current');
-    expect(inactiveBtn).toHaveClass('rounded-lg', 'font-medium', 'text-[var(--ink-muted)]');
+    expect(inactiveBtn).toHaveClass('rounded-md', 'font-medium', 'text-[var(--ink-muted)]');
+    expect(inactiveBtn).not.toHaveClass('rounded-lg');
 
     const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
     expect(indexCss).not.toContain('.settings-nav-active::before');
+    expect(indexCss).toContain('--radius-md: var(--theme-radius-md);');
+    const defaultThemeCss = readFileSync(
+      resolve(process.cwd(), 'src/renderer/theme/themes/agenteam-default.css'),
+      'utf8',
+    );
+    expect(defaultThemeCss).toContain('--theme-radius-md: 8px;');
   });
 });

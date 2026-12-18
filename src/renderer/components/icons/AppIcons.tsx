@@ -82,6 +82,13 @@ export const ComposeIcon = createAppIcon('compose', (
     <path d="M14.4 3.35a1.55 1.55 0 0 1 2.2 2.2L10.75 11.4l-2.9.75.75-2.9z" />
   </>
 ));
+export const SquarePenIcon = createAppIcon('square-pen', (
+  <>
+    <Tint d="M14.3 3.45a1.55 1.55 0 0 1 2.2 2.2l-5.7 5.7-2.7.65.65-2.7z" />
+    <path d="M10.25 4H6.5A2.75 2.75 0 0 0 3.75 6.75v6.75A2.75 2.75 0 0 0 6.5 16.25h6.75A2.75 2.75 0 0 0 16 13.5V9.75" />
+    <path d="M14.3 3.45a1.55 1.55 0 0 1 2.2 2.2l-5.7 5.7-2.7.65.65-2.7z" />
+  </>
+));
 export const SearchIcon = createAppIcon('search', (
   <>
     <Tint d="M3.75 8.75a5 5 0 1 0 10 0a5 5 0 1 0-10 0z" />

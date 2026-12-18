@@ -163,16 +163,24 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
 
     const chatTab = modeSwitch.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-tab="chat"]')!;
     const meetingTab = modeSwitch.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-tab="meeting"]')!;
+    const slider = modeSwitch.querySelector<HTMLElement>('[data-global-sidebar-mode-slider]')!;
+    expect(slider).toBeInTheDocument();
+    expect(slider).toHaveAttribute('aria-hidden', 'true');
+    expect(slider).toHaveAttribute('data-workspace-mode', 'chat');
+    expect(slider).toHaveClass('global-sidebar-mode-seg-indicator', 'pointer-events-none', 'motion-reduce:transition-none', 'is-chat');
     expect(chatTab).toHaveAttribute('aria-selected', 'true');
     expect(chatTab).toHaveTextContent('会话');
     expect(meetingTab).toHaveAttribute('aria-selected', 'false');
     expect(meetingTab).toHaveTextContent('会议');
 
-    // A3 four directory entries stay resident in fixed order
+    // A3 four directory entries stay resident in fixed order, with SquarePenIcon for create-session
     const navCards = Array.from(document.querySelectorAll<HTMLElement>('[data-global-sidebar-nav-card]')).map(
       (el) => el.getAttribute('data-global-sidebar-nav-card'),
     );
     expect(navCards).toEqual(['create-session', 'project-management', 'tasks', 'knowledge']);
+    const createSessionBtn = document.querySelector<HTMLElement>('[data-global-sidebar-nav-card="create-session"]')!;
+    expect(createSessionBtn.querySelector('svg.app-icon-square-pen')).toBeInTheDocument();
+    expect(createSessionBtn.querySelector('svg.app-icon-edit')).not.toBeInTheDocument();
 
     // Double-sided 180deg flipper structure & face isolation
     const flipper = document.querySelector<HTMLElement>('[data-sidebar-mode-flipper]')!;
@@ -266,11 +274,15 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     const onSwitchToChatMode = vi.fn();
     renderSidebar({ onSwitchToChatMode });
     const modeSwitch = document.querySelector<HTMLElement>('[data-global-sidebar-mode-switch]')!;
+    const slider = modeSwitch.querySelector<HTMLElement>('[data-global-sidebar-mode-slider]')!;
     const chatTab = modeSwitch.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-tab="chat"]')!;
     const meetingTab = modeSwitch.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-tab="meeting"]')!;
     for (let i = 0; i < 20; i++) {
+      const expectedMode = i % 2 ? 'chat' : 'meeting';
       fireEvent.click(i % 2 === 0 ? meetingTab : chatTab);
-      expect(modeSwitch).toHaveAttribute('data-workspace-mode', i % 2 ? 'chat' : 'meeting');
+      expect(modeSwitch).toHaveAttribute('data-workspace-mode', expectedMode);
+      expect(slider).toHaveAttribute('data-workspace-mode', expectedMode);
+      expect(slider).toHaveClass(expectedMode === 'meeting' ? 'is-meeting' : 'is-chat');
     }
     expect(onSwitchToChatMode).toHaveBeenCalledTimes(10);
   });
@@ -278,7 +290,16 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
   it('keeps lightweight segmented mode switch styles and preserves 180deg team-list flipper rules', () => {
     const sidebarCss = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8');
     const rule = (selector: string) => sidebarCss.split(selector + ' {')[1]?.split('}')[0];
+    expect(rule('.global-sidebar-mode-segmented')).toContain('position: relative');
     expect(rule('.global-sidebar-mode-segmented')).toContain('grid-template-columns: 1fr 1fr');
+    expect(rule('.global-sidebar-mode-segmented')).toContain('gap: 0');
+    expect(rule('.global-sidebar-mode-seg-indicator')).toContain('width: calc(50% - 3px)');
+    expect(rule('.global-sidebar-mode-seg-indicator')).toContain('background: var(--paper-elevated)');
+    expect(rule('.global-sidebar-mode-seg-indicator')).toContain('transform: translateX(0%)');
+    expect(rule('.global-sidebar-mode-seg-indicator')).toContain('cubic-bezier(0.22, 1, 0.36, 1)');
+    expect(sidebarCss).toContain("transform: translateX(100%)");
+    expect(rule(".global-sidebar-mode-seg-btn[aria-selected='true']")).toContain('background: transparent');
+    expect(sidebarCss).toMatch(/\.global-sidebar-mode-seg-indicator,\r?\n\s*\.global-sidebar-mode-seg-btn,/);
     expect(rule('.global-sidebar-mode-flipper')).toContain('transform-style: preserve-3d');
     expect(rule(".global-sidebar-mode-flipper[data-workspace-mode='meeting']")).toContain('rotateY(180deg)');
     expect(rule('.global-sidebar-mode-face.is-entering .global-sidebar-mode-stagger-item')).toContain('global-sidebar-stagger-float');

@@ -3475,6 +3475,7 @@ button.meeting-avatar:focus-visible {
    Preserves lower sidebar 180deg Y-axis team list flip + stagger float motion.
    ========================================================================== */
 .global-sidebar-mode-segmented {
+  position: relative;
   height: 36px;
   border-radius: 10px;
   background: var(--paper-inset);
@@ -3482,10 +3483,32 @@ button.meeting-avatar:focus-visible {
   display: grid;
   grid-template-columns: 1fr 1fr;
   padding: 3px;
-  gap: 3px;
+  gap: 0;
+}
+
+.global-sidebar-mode-seg-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 7px;
+  background: var(--paper-elevated);
+  box-shadow: var(--theme-shadow-xs), 0 0 0 1px var(--line);
+  pointer-events: none;
+  z-index: 0;
+  transform: translateX(0%);
+  transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.global-sidebar-mode-segmented[data-workspace-mode='meeting'] .global-sidebar-mode-seg-indicator,
+.global-sidebar-mode-seg-indicator.is-meeting {
+  transform: translateX(100%);
 }
 
 .global-sidebar-mode-seg-btn {
+  position: relative;
+  z-index: 1;
   border: none;
   border-radius: 7px;
   background: transparent;
@@ -3495,10 +3518,7 @@ button.meeting-avatar:focus-visible {
   justify-content: center;
   gap: 6px;
   cursor: pointer;
-  transition:
-    background-color 150ms var(--ease-default),
-    color 150ms var(--ease-default),
-    box-shadow 150ms var(--ease-default);
+  transition: color 180ms var(--ease-default);
 }
 
 .global-sidebar-mode-seg-btn:hover:not([aria-selected='true']):not(:disabled) {
@@ -3506,10 +3526,9 @@ button.meeting-avatar:focus-visible {
 }
 
 .global-sidebar-mode-seg-btn[aria-selected='true'] {
-  background: var(--paper-elevated);
+  background: transparent;
   color: var(--ink);
   font-weight: 600;
-  box-shadow: var(--theme-shadow-xs), 0 0 0 1px var(--line);
 }
 
 /* A3 Core 4-row Compact Directory Stream (32px row height, 2px gap, 8px 1B selection) */
@@ -3663,6 +3682,7 @@ button.meeting-avatar:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .global-sidebar-mode-seg-indicator,
   .global-sidebar-mode-seg-btn,
   .global-sidebar-nav-row,
   .global-sidebar-mode-flipper {

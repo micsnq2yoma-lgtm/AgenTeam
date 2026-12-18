@@ -15,6 +15,7 @@ import {
   QuoteIcon,
   SettingsIcon,
   ShieldCheckIcon,
+  SquarePenIcon,
   StarIcon,
   TasksIcon,
   ZapIcon,
@@ -142,5 +143,20 @@ describe('AppIcons', () => {
     expect(chevronContainer.querySelector('path')?.getAttribute('d')).toBe(
       'M5.75 11.75l3.72-3.65a.75.75 0 0 1 1.06 0l3.72 3.65',
     );
+  });
+
+  it('draws SquarePenIcon with rounded frame and draft pen geometry for sidebar new-session entry', () => {
+    const { container } = render(<SquarePenIcon />);
+    const svg = container.querySelector('svg')!;
+    const tint = svg.querySelector('.app-icon-tint') as SVGPathElement;
+    const paths = [...svg.querySelectorAll('path:not(.app-icon-tint)')].map((path) => path.getAttribute('d'));
+
+    expect(svg).toHaveClass('app-icon', 'app-icon-square-pen');
+    expect(Number(svg.getAttribute('stroke-width'))).toBeCloseTo(1.35);
+    expect(tint?.getAttribute('d')).toBe('M14.3 3.45a1.55 1.55 0 0 1 2.2 2.2l-5.7 5.7-2.7.65.65-2.7z');
+    expect(paths).toEqual([
+      'M10.25 4H6.5A2.75 2.75 0 0 0 3.75 6.75v6.75A2.75 2.75 0 0 0 6.5 16.25h6.75A2.75 2.75 0 0 0 16 13.5V9.75',
+      'M14.3 3.45a1.55 1.55 0 0 1 2.2 2.2l-5.7 5.7-2.7.65.65-2.7z',
+    ]);
   });
 });
