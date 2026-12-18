@@ -111,7 +111,12 @@ impl MessageCoalescer {
     /// buffered (fragment) or returned immediately (non-fragment).
     pub fn push(&mut self, msg: &ImMessage) -> Vec<ImMessage> {
         let now = Instant::now();
-        let is_fragment = msg.text.len() >= FRAGMENT_MIN_LENGTH;
+        // Only pure oversized text pastes are buffered. Messages carrying
+        // attachments or album membership must never be swallowed into a
+        // fragment batch (flush_batch_to_msg drops attachments by design).
+        let is_fragment = msg.text.len() >= FRAGMENT_MIN_LENGTH
+            && msg.attachments.is_empty()
+            && msg.media_group_id.is_none();
         let chat_id = &msg.chat_id;
         let msg_id_i64 = msg.message_id.parse::<i64>().unwrap_or(0);
         let mut ready = Vec::new();
@@ -2231,6 +2236,44 @@ mod tests {
         assert!(result[0].text.contains("bbb"));
         assert_eq!(result[0].sender_id, "42"); // sender metadata preserved
         assert_eq!(result[1].text, "new message");
+    }
+
+    #[test]
+    fn long_caption_with_attachments_bypasses_fragment_buffer() {
+        let mut c = MessageCoalescer::new();
+        let mut msg = make_test_msg("chat-album", 10, &"x".repeat(FRAGMENT_MIN_LENGTH));
+        msg.attachments.push(ImAttachment {
+            file_name: "报告一.pdf".to_string(),
+            mime_type: "application/pdf".to_string(),
+            data: vec![1, 2, 3],
+            attachment_type: ImAttachmentType::File,
+        });
+        msg.media_group_id = Some("album-1".to_string());
+        let ready = c.push(&msg);
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].attachments.len(), 1);
+        assert_eq!(ready[0].attachments[0].file_name, "报告一.pdf");
+        assert_eq!(ready[0].media_group_id.as_deref(), Some("album-1"));
+    }
+
+    #[test]
+    fn media_group_album_messages_never_enter_fragment_batch() {
+        let mut c = MessageCoalescer::new();
+        for id in 1..=3 {
+            let mut msg = make_test_msg("chat-album2", id, &"y".repeat(FRAGMENT_MIN_LENGTH));
+            msg.media_group_id = Some("album-2".to_string());
+            msg.attachments.push(ImAttachment {
+                file_name: format!("文件{}.pdf", id),
+                mime_type: "application/pdf".to_string(),
+                data: vec![id as u8],
+                attachment_type: ImAttachmentType::File,
+            });
+            let ready = c.push(&msg);
+            assert_eq!(ready.len(), 1);
+            assert_eq!(ready[0].attachments.len(), 1);
+            assert_eq!(ready[0].media_group_id.as_deref(), Some("album-2"));
+        }
+        assert!(c.flush_expired().is_empty());
     }
 }
 

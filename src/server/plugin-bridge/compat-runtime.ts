@@ -3,6 +3,7 @@ import { imPlatformCapabilities } from '../../shared/imPlatformCapabilities';
 import { normalizePluginMessage } from './channel-context';
 import { createWecomPeerNamesResolver } from './wecom-sender-name';
 import { detectImageMimeFromBuffer, imageExtFromMime } from '../utils/image-mime';
+import { sanitizeOutboundMediaFilename } from './media-filename';
 /**
  * OpenClaw Channel Runtime Compatibility Shim
  *
@@ -982,32 +983,63 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
           const safeSubdir = (subdir || '').replace(/\.\./g, '').replace(/[/\\]/g, '');
           const dir = join(tmpdir(), 'agenteam-media', safeSubdir);
           await ensureDir(dir);
-          // Infer extension from originalFilename, then sniffed binary magic bytes,
-          // then explicit contentType (plugins like openclaw-weixin pass undefined).
+          // Preserve the original filename when the channel plugin supplies one
+          // (Feishu/WeChat/WeCom files, merge-forward attachments). Fall back to
+          // a timestamped temp name only when no usable original name exists.
+          const sanitizedOriginal = originalFilename
+            ? sanitizeOutboundMediaFilename(originalFilename)
+            : '';
+          const sniffedMime = detectImageMimeFromBuffer(buffer);
+          const explicitContentType =
+            contentType && !contentType.endsWith('/*') && contentType !== 'application/octet-stream'
+              ? contentType
+              : undefined;
+          const resolvedContentType =
+            explicitContentType ?? sniffedMime ?? contentType ?? 'application/octet-stream';
+          const mimeToExt: Record<string, string> = {
+            'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif',
+            'image/webp': '.webp', 'video/mp4': '.mp4', 'audio/wav': '.wav',
+            'audio/mpeg': '.mp3', 'audio/ogg': '.ogg', 'audio/silk': '.silk',
+            'application/pdf': '.pdf',
+          };
           let ext = '';
-          if (originalFilename) {
-            const dotIdx = originalFilename.lastIndexOf('.');
-            // Sanitize: only allow alphanumeric + dot in extension (prevent path traversal)
-            if (dotIdx >= 0) ext = originalFilename.slice(dotIdx).replace(/[^a-zA-Z0-9.]/g, '');
+          if (sanitizedOriginal) {
+            const dotIdx = sanitizedOriginal.lastIndexOf('.');
+            if (dotIdx > 0) ext = sanitizedOriginal.slice(dotIdx).replace(/[^a-zA-Z0-9.]/g, '');
           }
+          if (!ext && sniffedMime) ext = imageExtFromMime(sniffedMime);
           if (!ext) {
-            const sniffedMime = detectImageMimeFromBuffer(buffer);
-            if (sniffedMime) ext = imageExtFromMime(sniffedMime);
+            ext =
+              mimeToExt[resolvedContentType] ||
+              Object.entries(EXT_TO_MIME).find(([, mime]) => mime === resolvedContentType)?.[0] ||
+              '';
           }
-          if (!ext && contentType) {
-            const mimeToExt: Record<string, string> = {
-              'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif',
-              'image/webp': '.webp', 'video/mp4': '.mp4', 'audio/wav': '.wav',
-              'audio/mpeg': '.mp3', 'audio/ogg': '.ogg', 'audio/silk': '.silk',
-              'application/pdf': '.pdf',
-            };
-            ext = mimeToExt[contentType] || '';
+          let baseName: string;
+          if (sanitizedOriginal) {
+            baseName =
+              ext && !sanitizedOriginal.toLowerCase().endsWith(ext.toLowerCase())
+                ? `${sanitizedOriginal}${ext}`
+                : sanitizedOriginal;
+          } else {
+            baseName = `media-${Date.now()}${ext}`;
           }
-          const filename = `media-${Date.now()}${ext}`;
-          const filepath = join(dir, filename);
-          await writeFile(filepath, buffer);
-          // OpenClaw SaveMediaFn returns { path: string }, NOT a bare string
-          return { path: filepath };
+          let filename = baseName;
+          let filepath = join(dir, filename);
+          for (let attempt = 1; ; attempt++) {
+            try {
+              await writeFile(filepath, buffer, { flag: 'wx' });
+              break;
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST' || attempt > 999) throw err;
+              const dotIdx = baseName.lastIndexOf('.');
+              const stemPart = dotIdx > 0 ? baseName.slice(0, dotIdx) : baseName;
+              const extPart = dotIdx > 0 ? baseName.slice(dotIdx) : '';
+              filename = `${stemPart} (${attempt})${extPart}`;
+              filepath = join(dir, filename);
+            }
+          }
+          // OpenClaw SaveMediaFn returns { path, contentType }, NOT a bare string
+          return { path: filepath, contentType: resolvedContentType };
         },
       },
 

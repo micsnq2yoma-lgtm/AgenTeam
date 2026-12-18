@@ -560,4 +560,102 @@ describe('plugin bridge compat runtime dispatch ownership', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('saveMediaBuffer preserves original filename, sanitizes traversal and disambiguates collisions for multi-file sends', async () => {
+    const { rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const mediaDir = join(tmpdir(), 'agenteam-media', 'multi-pdf-test');
+    rmSync(mediaDir, { recursive: true, force: true });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"ok":true}', { status: 200 })));
+    try {
+      const runtime = createCompatRuntime(31_427, 'bot-pdf-name', 'feishu');
+      const pdfBytes = Buffer.from('%PDF-1.4 synthetic\n');
+      const first = await runtime.channel.media.saveMediaBuffer(
+        pdfBytes,
+        'application/pdf',
+        'multi-pdf-test',
+        undefined,
+        '报告 一.pdf',
+      );
+      expect(first.path.endsWith('报告 一.pdf')).toBe(true);
+      expect(first.contentType).toBe('application/pdf');
+
+      const second = await runtime.channel.media.saveMediaBuffer(
+        pdfBytes,
+        'application/pdf',
+        'multi-pdf-test',
+        undefined,
+        '../../报告 一.pdf',
+      );
+      expect(second.path.endsWith('报告 一 (1).pdf')).toBe(true);
+      expect(second.contentType).toBe('application/pdf');
+      expect(second.path).not.toBe(first.path);
+    } finally {
+      rmSync(mediaDir, { recursive: true, force: true });
+    }
+  });
+
+  it('forwards every MediaPaths/MediaTypes attachment in order with original filenames', async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-compat-multi-'));
+    try {
+      const names = ['报告一.pdf', '报告二.pdf', '报告三.pdf'];
+      const paths = names.map((name, index) => {
+        const filePath = join(dir, name);
+        writeFileSync(filePath, Buffer.from(`%PDF-1.4 synthetic ${index + 1}\n`));
+        return filePath;
+      });
+      const postedBodies: Array<Record<string, unknown>> = [];
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith('/api/im-bridge/message')) {
+          postedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        }
+        return new Response('{"ok":true}', { status: 200 });
+      }));
+
+      const runtime = createCompatRuntime(31_427, 'bot-multi-pdf', 'feishu');
+      const dispatchPromise = runtime.channel.reply.dispatchReplyFromConfig({
+        ctx: {
+          From: 'feishu-user',
+          To: 'feishu-user',
+          ChatType: 'direct',
+          Body: '请看附件',
+          MediaPaths: paths,
+          MediaTypes: ['application/pdf', 'application/pdf', 'application/pdf'],
+        },
+        dispatcher: {
+          sendFinalReply: () => true,
+          markComplete: () => {},
+          waitForIdle: async () => {},
+          getQueuedCounts: () => ({ final: 0 }),
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(postedBodies).toHaveLength(1);
+      });
+      const attachments = postedBodies[0]!.attachments as Array<{
+        fileName: string;
+        mimeType: string;
+        attachmentType: string;
+        data: string;
+      }>;
+      expect(attachments.map((item) => item.fileName)).toEqual(names);
+      expect(attachments.map((item) => item.mimeType)).toEqual([
+        'application/pdf',
+        'application/pdf',
+        'application/pdf',
+      ]);
+      expect(attachments.map((item) => item.attachmentType)).toEqual(['file', 'file', 'file']);
+      expect(attachments.every((item) => item.data.length > 0)).toBe(true);
+
+      completePendingDispatch(String(postedBodies[0]!.requestId), []);
+      await dispatchPromise;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
