@@ -721,6 +721,12 @@ describe('plugin bridge compat runtime dispatch ownership', () => {
           '.m4a',
           'audio/mp4',
         ],
+        [
+          'ftyp video',
+          Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypmp42')]),
+          '.mp4',
+          'video/mp4',
+        ],
         ['AMR', Buffer.from('#!AMR\n-synthetic'), '.amr', 'audio/amr'],
         ['SILK', Buffer.from('#!SILK_V3-synthetic'), '.silk', 'audio/silk'],
         [
@@ -737,6 +743,14 @@ describe('plugin bridge compat runtime dispatch ownership', () => {
         expect(`${label}:${saved.path.endsWith(ext)}`).toBe(`${label}:true`);
         expect(`${label}:${saved.contentType}`).toBe(`${label}:${expectedMime}`);
         expect(existsSync(saved.path)).toBe(true);
+      }
+      for (const [label, bytes] of [
+        ['UTF-16LE BOM', Buffer.from([0xff, 0xfe, 0x68, 0x00])],
+        ['0xFF 0xFF', Buffer.from([0xff, 0xff, 0xfb, 0x90])],
+      ] as Array<[string, Buffer]>) {
+        const saved = await runtime.channel.media.saveMediaBuffer(bytes, undefined, subdir);
+        expect(`${label}:${saved.path.endsWith('.mp3')}`).toBe(`${label}:false`);
+        expect(`${label}:${saved.contentType}`).toBe(`${label}:application/octet-stream`);
       }
     } finally {
       rmSync(mediaDir, { recursive: true, force: true });

@@ -386,6 +386,10 @@ describe('IM multi-attachment compatibility patches', () => {
       expect(result.content).toContain('<file key="file_v3_pdf3" name="项目报告三.pdf"/>');
       expect(result.content.indexOf('file_v3_pdf1')).toBeLessThan(result.content.indexOf('file_v3_pdf2'));
       expect(result.content.indexOf('file_v3_pdf2')).toBeLessThan(result.content.indexOf('file_v3_pdf3'));
+      expect(result.content.split('<file key=').length - 1).toBe(3);
+      for (const key of ['file_v3_pdf1', 'file_v3_pdf2', 'file_v3_pdf3']) {
+        expect(result.content.split(`<file key="${key}"`).length - 1).toBe(1);
+      }
     });
 
     it('keeps mixed text, image, inline files, folders and degrades unknown nested tags readably', () => {
@@ -422,6 +426,9 @@ describe('IM multi-attachment compatibility patches', () => {
       expect(result.content).toContain('[文件夹: 资料夹]');
       expect(result.content).toContain('[不支持的富文本元素: card] 嵌入卡片');
       expect(result.content).not.toBe('[rich text message]');
+      expect(result.content.split('<file key=').length - 1).toBe(3);
+      expect(result.content.split('<file key="file_v3_inline"').length - 1).toBe(1);
+      expect(result.content.split('[文件夹: 资料夹]').length - 1).toBe(1);
     });
 
     it('handles media tags with file names and readable folder/missing-key notices', () => {
@@ -446,6 +453,54 @@ describe('IM multi-attachment compatibility patches', () => {
       expect(result.content).toContain('[文件: 无键文件.pdf]');
       expect(result.content).toContain('[文件夹: 附件目录]');
       expect(result.content).toContain('[附件: 缺键附件.zip]');
+      expect(result.content.split('<file key="file_v3_media"').length - 1).toBe(1);
+      expect(result.content.split('[文件夹: 附件目录]').length - 1).toBe(1);
+      expect(result.content.split('[附件: 缺键附件.zip]').length - 1).toBe(1);
+    });
+
+    it('substitutes each merged-file marker exactly once without false failure notices', () => {
+      const patchedPost = patchLarkPostSource(LARK_POST_FIXTURE);
+      const patchedEnrich = patchLarkEnrichSubstitutionSource(LARK_ENRICH_FIXTURE);
+      expect(patchedPost).not.toBeNull();
+      expect(patchedEnrich).not.toBeNull();
+      const { convertPost, substituteMediaPaths } = new Function(
+        `${patchedPost}\n${patchedEnrich}\nreturn { convertPost, substituteMediaPaths };`,
+      )() as {
+        convertPost: (
+          raw: string,
+          ctx: Record<string, unknown>,
+        ) => { content: string; resources: Array<Record<string, string>> };
+        substituteMediaPaths: (
+          content: string,
+          mediaList: Array<Record<string, string>>,
+        ) => string;
+      };
+      const converted = convertPost(
+        JSON.stringify({
+          content_v2: [],
+          content: '',
+          files: [
+            { file_key: 'file_v3_pdf1', file_name: '项目报告一.pdf', is_folder: false },
+            { file_key: 'file_v3_pdf2', file_name: '部门/项目报告二.pdf', is_folder: false },
+            { file_key: 'file_v3_pdf3', file_name: '项目报告三.pdf', is_folder: false },
+          ],
+        }),
+        { messageId: 'om_chain' },
+      );
+      expect(converted.content.split('<file key=').length - 1).toBe(3);
+      expect(converted.content.match(/<file key="[^"]*"/g)?.length).toBe(3);
+      const mediaList = converted.resources.map((resource, index) => ({
+        fileKey: resource.fileKey,
+        path: `/tmp/saved-${index + 1}`,
+        resourceType: 'file',
+      }));
+      const rendered = substituteMediaPaths(converted.content, mediaList);
+      expect(rendered).not.toContain('[附件下载失败:');
+      expect(rendered).not.toContain('<file key=');
+      expect(rendered.split('[File: /tmp/saved-').length - 1).toBe(3);
+      expect(rendered).toContain('[File: /tmp/saved-1]');
+      expect(rendered).toContain('[File: /tmp/saved-2]');
+      expect(rendered).toContain('[File: /tmp/saved-3]');
     });
   });
 

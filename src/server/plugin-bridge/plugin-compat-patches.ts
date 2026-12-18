@@ -324,17 +324,16 @@ const LARK_POST_CONTENT_LOOP_PATCH = `    for (const paragraph of contentBlocks)
         lines.push(line);
     }
     const pushFileMarker = (fileKey, fileName) => {
-        if (!seenFileKeys.has(fileKey)) {
-            seenFileKeys.add(fileKey);
-            const resource = { type: 'file', fileKey };
-            if (fileName) resource.fileName = fileName;
-            resources.push(resource);
-        }
-        const safeName = String(fileName || '').split('"').join('&quot;').split('<').join('&lt;').split('>').join('&gt;');
+        if (seenFileKeys.has(fileKey)) return;
+        seenFileKeys.add(fileKey);
+        const resource = { type: 'file', fileKey };
+        if (fileName) resource.fileName = fileName;
+        resources.push(resource);
+        const safeName = String(fileName || '').split('"').join('&quot;').split('<').join('&lt;').split('>').join('&gt;').split('/').join('_');
         lines.push('<file key="' + fileKey + '"' + (safeName ? ' name="' + safeName + '"' : '') + '/>');
     };
     const topLevelFiles = [];
-    for (const fileSource of [parsed, rawParsed]) {
+    for (const fileSource of (parsed === rawParsed ? [parsed] : [parsed, rawParsed])) {
         if (fileSource && Array.isArray(fileSource.files)) {
             for (const fileEntry of fileSource.files) topLevelFiles.push(fileEntry);
         }
@@ -366,7 +365,7 @@ const LARK_POST_MEDIA_CASE = `        case 'media': {
 const LARK_POST_MEDIA_CASE_PATCH = `        case 'media': {
             if (el.file_key) {
                 const mediaName = typeof el.file_name === 'string' ? el.file_name : '';
-                const safeMediaName = mediaName.split('"').join('&quot;').split('<').join('&lt;').split('>').join('&gt;');
+                const safeMediaName = mediaName.split('"').join('&quot;').split('<').join('&lt;').split('>').join('&gt;').split('/').join('_');
                 if (!seenFileKeys.has(el.file_key)) {
                     seenFileKeys.add(el.file_key);
                     const resource = { type: 'file', fileKey: el.file_key };
@@ -380,7 +379,7 @@ const LARK_POST_MEDIA_CASE_PATCH = `        case 'media': {
         case 'file': {
             const inlineFileName = typeof el.file_name === 'string' ? el.file_name : '';
             if (el.file_key) {
-                const safeInlineName = inlineFileName.split('"').join('&quot;').split('<').join('&lt;').split('>').join('&gt;');
+                const safeInlineName = inlineFileName.split('"').join('&quot;').split('<').join('&lt;').split('>').join('&gt;').split('/').join('_');
                 if (!seenFileKeys.has(el.file_key)) {
                     seenFileKeys.add(el.file_key);
                     const resource = { type: 'file', fileKey: el.file_key };

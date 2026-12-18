@@ -314,6 +314,20 @@ fn ensure_dingtalk_extension(file_name: String, ext: &str) -> String {
     format!("{}.{}", file_name, ext)
 }
 
+/// Resolve the stored MIME before deriving the extension/display name so an
+/// image returned as `application/octet-stream` still lands as `.png`/`.jpg`
+/// instead of `.bin`.
+fn resolve_dingtalk_attachment_mime(
+    kind: &DingtalkResourceKind,
+    content_type: &str,
+    bytes: &[u8],
+) -> String {
+    match kind {
+        DingtalkResourceKind::Image => super::types::normalize_image_mime(content_type, bytes),
+        DingtalkResourceKind::File => content_type.to_string(),
+    }
+}
+
 // ── DingTalk Bot Adapter ────────────────────────────────────
 
 #[allow(dead_code)]
@@ -1382,7 +1396,12 @@ impl DingtalkAdapter {
         for resource in &parsed.resources {
             match self.download_message_file(&resource.download_code).await {
                 Ok((bytes, content_type)) => {
-                    let ext = mime_to_ext(&content_type);
+                    let mime_type = resolve_dingtalk_attachment_mime(
+                        &resource.kind,
+                        &content_type,
+                        &bytes,
+                    );
+                    let ext = mime_to_ext(&mime_type);
                     let fallback_name = match resource.kind {
                         DingtalkResourceKind::Image => {
                             format!("image-{}.{}", resource.download_code, ext)
@@ -1400,8 +1419,6 @@ impl DingtalkAdapter {
                         .unwrap_or(fallback_name);
                     match resource.kind {
                         DingtalkResourceKind::Image => {
-                            let mime_type =
-                                super::types::normalize_image_mime(&content_type, &bytes);
                             attachments.push(ImAttachment {
                                 file_name: display_name,
                                 mime_type,
@@ -1412,7 +1429,7 @@ impl DingtalkAdapter {
                         DingtalkResourceKind::File => {
                             attachments.push(ImAttachment {
                                 file_name: display_name,
-                                mime_type: content_type,
+                                mime_type,
                                 data: bytes,
                                 attachment_type: ImAttachmentType::File,
                             });
@@ -1895,5 +1912,23 @@ mod tests {
             "报告.docx"
         );
         assert_eq!(ensure_dingtalk_extension("报告".to_string(), ""), "报告");
+    }
+
+    #[test]
+    fn image_attachment_mime_sniffed_before_extension_derivation() {
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
+        let image_mime = resolve_dingtalk_attachment_mime(
+            &DingtalkResourceKind::Image,
+            "application/octet-stream",
+            &png,
+        );
+        assert_eq!(image_mime, "image/png");
+        assert_eq!(mime_to_ext(&image_mime), "png");
+        let file_mime = resolve_dingtalk_attachment_mime(
+            &DingtalkResourceKind::File,
+            "application/pdf",
+            &png,
+        );
+        assert_eq!(file_mime, "application/pdf");
     }
 }

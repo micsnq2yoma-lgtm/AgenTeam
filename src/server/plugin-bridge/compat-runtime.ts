@@ -91,8 +91,37 @@ function detectMediaMimeFromBuffer(data: Uint8Array): string | null {
   if (ascii(0, 'OggS')) return 'audio/ogg';
   if (ascii(0, 'RIFF') && ascii(8, 'WAVE')) return 'audio/wav';
   if (ascii(0, 'ID3')) return 'audio/mpeg';
-  if (data.length >= 2 && data[0] === 0xff && (data[1] & 0xe0) === 0xe0) return 'audio/mpeg';
-  if (data.length >= 12 && ascii(4, 'ftyp')) return 'audio/mp4';
+  // MPEG audio frame sync: reject UTF-16LE BOM (FF FE) / FF FF, reserved
+  // version or layer bit patterns, and invalid bitrate/sample-rate indices.
+  if (
+    data.length >= 4 &&
+    data[0] === 0xff &&
+    (data[1] & 0xe0) === 0xe0 &&
+    (data[1] & 0xfe) !== 0xfe &&
+    (data[1] & 0x18) !== 0x08 &&
+    (data[1] & 0x06) !== 0x00 &&
+    (data[2] & 0xf0) !== 0xf0 &&
+    (data[2] & 0x0c) !== 0x0c
+  ) {
+    return 'audio/mpeg';
+  }
+  if (data.length >= 12 && ascii(4, 'ftyp')) {
+    if (
+      ascii(8, 'M4A ') || ascii(8, 'M4B ') || ascii(8, 'M4P ') ||
+      ascii(8, 'F4A ') || ascii(8, 'F4B ')
+    ) {
+      return 'audio/mp4';
+    }
+    // Common MP4-family video major brands; unknown brands keep the previous
+    // audio/mp4 fallback so audio-only files are not regressed.
+    const videoBrands = [
+      'isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42',
+      'avc1', 'hev1', 'hvc1', 'M4V ', 'qt  ', '3gp4', '3gp5', '3gp6',
+      '3gp7', '3g2a', 'dash', 'MSNV',
+    ];
+    if (videoBrands.some((brand) => ascii(8, brand))) return 'video/mp4';
+    return 'audio/mp4';
+  }
   if (ascii(0, '#!AMR')) return 'audio/amr';
   if (ascii(0, '#!SILK_V3') || (data[0] === 0x02 && ascii(1, '#!SILK_V3'))) return 'audio/silk';
   if (ascii(0, 'fLaC')) return 'audio/flac';
