@@ -452,7 +452,7 @@ export function createBuiltinSessionEngine(): SessionEngine {
         { source: 'desktop', ...(request.clientRequestId ? { clientRequestId: request.clientRequestId } : {}) },
         undefined,
         undefined,
-        request.analyticsSource,
+        request.analyticsSource ?? 'desktop',
         request.analyticsOrigin,
         {
           fromDesktopChatSend: true,

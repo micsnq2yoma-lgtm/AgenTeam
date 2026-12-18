@@ -459,7 +459,7 @@ export function createExternalSessionEngine(): SessionEngine {
           desktopQuery: request.desktopQuery,
           workspacePath: request.workspacePath,
           scenario: request.scenario,
-          analyticsSource: request.analyticsSource,
+          analyticsSource: request.analyticsSource ?? 'desktop',
           analyticsOrigin: request.analyticsOrigin,
           birthOrigin: request.birthOrigin,
           permissionMode: request.permissionMode,

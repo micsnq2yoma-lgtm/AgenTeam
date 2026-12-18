@@ -12,6 +12,7 @@
 import { randomUUID } from 'crypto';
 import { cancellableFetch } from '../utils/cancellation';
 import { managementRequestHeaders } from '../utils/management-api-client';
+import { flushPendingSessionActivityReports } from '../session-engine/activity-reporter';
 import { sanitizeInboxLabel } from './sanitize-label';
 import { deriveSessionLabel } from './derive-label';
 import { isSessionDeleted } from '../employees/employee-store';
@@ -401,6 +402,8 @@ export async function handleAdminInbox(
     };
   }
 
+  await flushPendingSessionActivityReports();
+  const callerSidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim() || undefined;
   let resp: Response;
   try {
     resp = await cancellableFetch(
@@ -411,6 +414,7 @@ export async function handleAdminInbox(
         body: JSON.stringify({
           message,
           resumeWorkspacePath,
+          ...(callerSidecarId ? { callerSidecarId } : {}),
         }),
       },
       // Stay above Rust's 30s target acknowledgement budget.

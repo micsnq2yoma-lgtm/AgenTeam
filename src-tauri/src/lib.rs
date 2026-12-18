@@ -780,6 +780,7 @@ pub fn run() {
             brief_sources::cmd_brief_sources_set_budget,
             brief_sources::cmd_brief_sources_disconnect,
             mail_service::commands::cmd_mail_settings,
+            mail_service::commands::cmd_mail_set_access_policy,
             mail_service::commands::cmd_mail_add_account,
             mail_service::commands::cmd_mail_test_connection,
             mail_service::commands::cmd_mail_set_enabled,

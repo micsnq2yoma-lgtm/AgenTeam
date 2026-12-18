@@ -645,6 +645,17 @@ pub async fn deliver_with_resume(
     message: PendingInboxMessage,
     resume_workspace_path: Option<std::path::PathBuf>,
 ) -> DeliverOutcome {
+    deliver_with_resume_and_delegation(app_handle, manager, message, resume_workspace_path, None)
+        .await
+}
+
+pub(crate) async fn deliver_with_resume_and_delegation(
+    app_handle: &AppHandle,
+    manager: &ManagedSidecarManager,
+    message: PendingInboxMessage,
+    resume_workspace_path: Option<std::path::PathBuf>,
+    delegation: Option<crate::session_activity::DelegationProvenance>,
+) -> DeliverOutcome {
     let tracked = record_inbox_work_before_dispatch(&message, resume_workspace_path.as_ref());
     let outcome = deliver_with_resume_policy(
         app_handle,
@@ -652,6 +663,7 @@ pub async fn deliver_with_resume(
         message,
         resume_workspace_path,
         SessionBirthPolicy::AllowBirth,
+        delegation,
         |_| true,
     )
     .await;
@@ -674,6 +686,7 @@ pub async fn deliver_existing_session_with_resume(
         message,
         resume_workspace_path,
         SessionBirthPolicy::ExistingOnly,
+        None,
         |session_id| {
             crate::sidecar::runtime_identity::resolve_session_runtime_identity_full(session_id)
                 .is_some()
@@ -701,12 +714,13 @@ async fn deliver_with_resume_policy<F>(
     message: PendingInboxMessage,
     resume_workspace_path: Option<std::path::PathBuf>,
     birth_policy: SessionBirthPolicy,
+    delegation: Option<crate::session_activity::DelegationProvenance>,
     session_metadata_exists: F,
 ) -> DeliverOutcome
 where
     F: FnOnce(&str) -> bool,
 {
-    match prepare_delivery(app_handle,manager,message,resume_workspace_path,birth_policy,session_metadata_exists).await {
+    match prepare_delivery(app_handle,manager,message,resume_workspace_path,birth_policy,delegation,session_metadata_exists).await {
         Ok(prepared)=>prepared.admit(app_handle,None,||Ok(())).await,
         Err(outcome)=>outcome,
     }
@@ -723,6 +737,7 @@ pub(crate) struct PreparedDelivery {
     owner:Option<SidecarOwner>,
     lifecycle:Option<std::sync::Arc<crate::sidecar::SessionLifecycleGuard>>,
     birth_policy:SessionBirthPolicy,
+    delegation:Option<crate::session_activity::DelegationProvenance>,
 }
 impl Drop for PreparedDelivery {
     fn drop(&mut self) {
@@ -766,7 +781,39 @@ impl PreparedDelivery {
         // Last local handoff: the original Inbox must finish its true ACK and
         // BackgroundCompletion transfer even if its network caller disappears.
         tauri::async_runtime::spawn(async move {
+            let is_request = self.message.kind == InboxMessageKind::Request;
+            let attached_delegation = if is_request && !network_handoff {
+                let verified = self.delegation.as_ref().and_then(|delegation| {
+                    let target_ws = self
+                        .manager
+                        .lock()
+                        .ok()
+                        .and_then(|state| state.session_owners_and_workspace(&to_sid))
+                        .map(|(_, ws)| ws)?;
+                    let target_team =
+                        crate::im::config_store::project_agent_for_workspace(&target_ws)
+                            .ok()
+                            .flatten()?;
+                    (target_team == delegation.origin_team_agent_id).then(|| delegation.clone())
+                });
+                if let Ok(mut state) = self.manager.lock() {
+                    state.set_session_delegation(&to_sid, self.process_generation, verified.clone());
+                }
+                verified.is_some()
+            } else if is_request {
+                if let Ok(mut state) = self.manager.lock() {
+                    state.set_session_delegation(&to_sid, self.process_generation, None);
+                }
+                false
+            } else {
+                false
+            };
             let outcome=http_post_drain(self.port,&self.message,network_handoff).await;
+            if attached_delegation && !should_start_headless_completion(&outcome) {
+                if let Ok(mut state) = self.manager.lock() {
+                    state.set_session_delegation(&to_sid, self.process_generation, None);
+                }
+            }
             start_headless_completion_if_admitted(&app,&self.manager,&to_sid,&outcome);
             if let Some(owner)=self.owner.take(){release_transient_owner(&self.manager,&to_sid,&owner).await;}
             self.lifecycle.take();outcome
@@ -775,7 +822,7 @@ impl PreparedDelivery {
 }
 pub(crate) async fn prepare_existing_delivery(app:&AppHandle,manager:&ManagedSidecarManager,message:PendingInboxMessage,
     path:std::path::PathBuf)->Result<PreparedDelivery,DeliverOutcome> {
-    prepare_delivery(app,manager,message,Some(path),SessionBirthPolicy::ExistingOnly,|session|
+    prepare_delivery(app,manager,message,Some(path),SessionBirthPolicy::ExistingOnly,None,|session|
         crate::sidecar::runtime_identity::resolve_session_runtime_identity_full(session).is_some()).await
 }
 /// Deliver only into a Session whose Sidecar is already running. Unlike
@@ -785,11 +832,11 @@ pub(crate) async fn prepare_existing_delivery(app:&AppHandle,manager:&ManagedSid
 /// is an answer, not a reason to start a process.
 pub(crate) async fn prepare_live_only_delivery(app:&AppHandle,manager:&ManagedSidecarManager,message:PendingInboxMessage)
     ->Result<PreparedDelivery,DeliverOutcome> {
-    prepare_delivery(app,manager,message,None,SessionBirthPolicy::ExistingOnly,|session|
+    prepare_delivery(app,manager,message,None,SessionBirthPolicy::ExistingOnly,None,|session|
         crate::sidecar::runtime_identity::resolve_session_runtime_identity_full(session).is_some()).await
 }
 async fn prepare_delivery<F:FnOnce(&str)->bool>(app:&AppHandle,manager:&ManagedSidecarManager,message:PendingInboxMessage,
-    path:Option<std::path::PathBuf>,birth_policy:SessionBirthPolicy,metadata_exists:F)->Result<PreparedDelivery,DeliverOutcome> {
+    path:Option<std::path::PathBuf>,birth_policy:SessionBirthPolicy,delegation:Option<crate::session_activity::DelegationProvenance>,metadata_exists:F)->Result<PreparedDelivery,DeliverOutcome> {
     let to_sid=message.to_session_id.clone();
     let lifecycle=std::sync::Arc::new(crate::sidecar::acquire_session_lifecycle(&[&to_sid]).await);
     if crate::employee_store::is_session_deleted(&to_sid) {
@@ -804,7 +851,7 @@ async fn prepare_delivery<F:FnOnce(&str)->bool>(app:&AppHandle,manager:&ManagedS
     let owner=SidecarOwner::Agent(format!("inbox-deliver-{}",uuid::Uuid::new_v4()));
     // Install the RAII owner before an await that can be cancelled.
     let mut prepared=PreparedDelivery {message,manager:manager.clone(),port:0,process_generation:0,
-        owner:Some(owner.clone()),lifecycle:Some(lifecycle.clone()),birth_policy};
+        owner:Some(owner.clone()),lifecycle:Some(lifecycle.clone()),birth_policy,delegation};
     let healthy=manager.lock().ok().and_then(|mut state| {
         state.attach_owner_to_healthy_session(&to_sid,owner.clone()).map(|port|(port,state.generation_for(&to_sid).expect("attached live session")))
     });

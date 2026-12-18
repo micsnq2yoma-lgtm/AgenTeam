@@ -35,6 +35,26 @@ pub(crate) enum TurnOriginKind {
     Unknown,
 }
 
+/// Root origin of a Rust-minted 1-hop same-team delegation grant.
+/// Only `Desktop` and `ImPrivate` turns can ever mint a delegation grant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DelegationRootOrigin {
+    Desktop,
+    ImPrivate,
+}
+
+/// Server-authoritative delegation provenance attached to a target Session
+/// Sidecar for one active inbox turn. Minted exclusively by Rust during
+/// `inbox::deliver` after verifying caller Sidecar identity, root origin,
+/// hop count (`0 -> 1`), and authoritative team membership. Cleared on turn
+/// end, error, stop, idle, or non-inbox turn start so it can never leak.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DelegationProvenance {
+    pub(crate) root_origin: DelegationRootOrigin,
+    pub(crate) origin_team_agent_id: String,
+    pub(crate) hop: u8,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SessionActivity {

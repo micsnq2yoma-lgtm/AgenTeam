@@ -80,7 +80,7 @@ describe('turn-origin classification for fine-grained capability auth', () => {
     // Explicit desktop turn on an IM-bound session must not be misclassified by a stale channel analyticsSource.
     expect(
       classifyActiveTurnOriginKind({
-        origin: { kind: 'desktop', surface: 'main_chat' },
+        origin: { kind: 'desktop', surface: 'launcher_input' },
         analyticsSource: 'agent-channel',
       }),
     ).toBe('desktop');

@@ -23,9 +23,24 @@ use super::provider::{AuthKind, Provider};
 use super::vault::{MailSecret, MailVault};
 
 const CONFIG_KEY: &str = "mailAccounts";
+const ACCESS_POLICY_CONFIG_KEY: &str = "mailAccessPolicy";
 pub const MAX_ACCOUNTS: usize = 16;
 const MAX_NAME_LEN: usize = 32;
 const MAX_ADDRESS_LEN: usize = 254;
+
+/// Explicit opt-in read-only mail access policy (Plan AAB).
+/// Stored in `config.json` under `mailAccessPolicy` and writable ONLY through
+/// Settings Tauri commands (`cmd_mail_set_access_policy`), never via Agent APIs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MailAccessPolicy {
+    /// Allow read-only mail (`accounts`/`search`/`read`) during 1v1 private IM turns.
+    #[serde(default)]
+    pub allow_private_im: bool,
+    /// Allow read-only mail (`accounts`/`search`/`read`) during same-team 1-hop delegated turns.
+    #[serde(default)]
+    pub allow_same_team_delegation: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -124,6 +139,23 @@ impl MailAccountStore {
 
     pub fn list(&self) -> MailResult<Vec<MailAccount>> {
         self.read()
+    }
+
+    pub fn access_policy(&self) -> MailResult<MailAccessPolicy> {
+        if !self.config_path.try_exists().map_err(internal)? {
+            return Ok(MailAccessPolicy::default());
+        }
+        let root =
+            crate::config_io::read_config_json(&self.config_path).map_err(|_| internal(()))?;
+        access_policy_from(&root)
+    }
+
+    pub fn set_access_policy(&self, policy: MailAccessPolicy) -> MailResult<MailAccessPolicy> {
+        crate::config_io::with_config_lock(&self.config_path, false, |config| {
+            store_access_policy(config, policy)
+        })
+        .map(|_| policy)
+        .map_err(|e| code_from_lock_error(&e))
     }
 
     /// Case-insensitive lookup by the Agent-facing name.
@@ -309,6 +341,13 @@ fn accounts_from(config: &serde_json::Value) -> MailResult<Vec<MailAccount>> {
     }
 }
 
+fn access_policy_from(config: &serde_json::Value) -> MailResult<MailAccessPolicy> {
+    match config.get(ACCESS_POLICY_CONFIG_KEY) {
+        None | Some(serde_json::Value::Null) => Ok(MailAccessPolicy::default()),
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| internal(())),
+    }
+}
+
 fn store_accounts(config: &mut serde_json::Value, accounts: &[MailAccount]) -> Result<(), String> {
     let object = config
         .as_object_mut()
@@ -316,6 +355,20 @@ fn store_accounts(config: &mut serde_json::Value, accounts: &[MailAccount]) -> R
     object.insert(
         CONFIG_KEY.to_string(),
         serde_json::to_value(accounts).map_err(|_| MailErrorCode::Internal.as_str().to_string())?,
+    );
+    Ok(())
+}
+
+fn store_access_policy(
+    config: &mut serde_json::Value,
+    policy: MailAccessPolicy,
+) -> Result<(), String> {
+    let object = config
+        .as_object_mut()
+        .ok_or_else(|| MailErrorCode::Internal.as_str().to_string())?;
+    object.insert(
+        ACCESS_POLICY_CONFIG_KEY.to_string(),
+        serde_json::to_value(policy).map_err(|_| MailErrorCode::Internal.as_str().to_string())?,
     );
     Ok(())
 }
@@ -592,5 +645,37 @@ mod tests {
         assert_eq!(root["defaultPermissionMode"], "auto");
         assert_eq!(root["proxySettings"]["enabled"], false);
         assert_eq!(root["mailAccounts"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn access_policy_defaults_off_and_persists_without_clobbering_other_keys() {
+        let (dir, store, _vault) = store();
+        // Missing config.json -> both toggles default to false.
+        assert_eq!(store.access_policy().unwrap(), MailAccessPolicy::default());
+
+        // Legacy config.json without mailAccessPolicy -> zero migration, defaults to false.
+        std::fs::write(
+            dir.path().join("config.json"),
+            r#"{"defaultPermissionMode":"auto","mailAccounts":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(store.access_policy().unwrap(), MailAccessPolicy::default());
+
+        let updated = store
+            .set_access_policy(MailAccessPolicy {
+                allow_private_im: true,
+                allow_same_team_delegation: false,
+            })
+            .unwrap();
+        assert!(updated.allow_private_im);
+        assert!(!updated.allow_same_team_delegation);
+        assert_eq!(store.access_policy().unwrap(), updated);
+
+        let root: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("config.json")).unwrap())
+                .unwrap();
+        assert_eq!(root["defaultPermissionMode"], "auto");
+        assert_eq!(root["mailAccessPolicy"]["allowPrivateIm"], true);
+        assert_eq!(root["mailAccessPolicy"]["allowSameTeamDelegation"], false);
     }
 }

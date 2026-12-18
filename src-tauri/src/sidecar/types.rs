@@ -1771,6 +1771,7 @@ pub(crate) struct SessionActivityBinding {
     pub(super) token: uuid::Uuid,
     pub(super) replacement: Option<PendingActivityBinding>,
     pub(super) active_turn_origin: Option<crate::session_activity::TurnOriginKind>,
+    pub(super) active_delegation: Option<crate::session_activity::DelegationProvenance>,
 }
 
 pub(super) struct PendingActivityBinding {
@@ -1778,6 +1779,7 @@ pub(super) struct PendingActivityBinding {
     pub(super) token: uuid::Uuid,
     pub(super) report: Option<crate::session_activity::ActivityReport>,
     pub(super) active_turn_origin: Option<crate::session_activity::TurnOriginKind>,
+    pub(super) active_delegation: Option<crate::session_activity::DelegationProvenance>,
 }
 
 impl Default for SessionActivityBinding {
@@ -1786,6 +1788,7 @@ impl Default for SessionActivityBinding {
             token: uuid::Uuid::new_v4(),
             replacement: None,
             active_turn_origin: None,
+            active_delegation: None,
         }
     }
 }

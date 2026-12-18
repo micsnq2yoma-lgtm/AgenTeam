@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
-use super::account::MailAccount;
+use super::account::{MailAccessPolicy, MailAccount};
 use super::app::{global, MailApp};
 use super::error::{MailError, MailErrorCode, MailResult};
 use super::oauth::{
@@ -66,6 +66,8 @@ pub struct MailSettingsState {
     pub accounts: Vec<MailSettingsAccount>,
     /// The user's own Google OAuth client id, when registered (not secret).
     pub gmail_oauth_client_id: Option<String>,
+    /// Explicit opt-in read-only mail access policy for 1v1 private IM and same-team 1-hop delegation.
+    pub access_policy: MailAccessPolicy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -101,12 +103,31 @@ pub(crate) fn settings_state(app: &MailApp) -> MailResult<MailSettingsState> {
     Ok(MailSettingsState {
         accounts: app.store.list()?.into_iter().map(Into::into).collect(),
         gmail_oauth_client_id: app.clients.client_id(Provider::Gmail)?,
+        access_policy: app.store.access_policy()?,
     })
 }
 
 #[tauri::command]
 pub async fn cmd_mail_settings() -> Result<MailSettingsState, MailError> {
     blocking(settings_state).await
+}
+
+/// Update read-only mail access policy toggles. Desktop Settings Tauri command
+/// only — never exposed on the Agent-reachable Management API.
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn cmd_mail_set_access_policy(
+    allowPrivateIm: bool,
+    allowSameTeamDelegation: bool,
+) -> Result<MailSettingsState, MailError> {
+    blocking(move |app| {
+        app.store.set_access_policy(MailAccessPolicy {
+            allow_private_im: allowPrivateIm,
+            allow_same_team_delegation: allowSameTeamDelegation,
+        })?;
+        settings_state(app)
+    })
+    .await
 }
 
 /// Add an account signed in with an app password (Gmail) or client
@@ -324,6 +345,7 @@ mod tests {
         let json = serde_json::to_value(MailSettingsState {
             accounts: vec![account(AuthKind::OAuth).into()],
             gmail_oauth_client_id: Some("123.apps.googleusercontent.com".into()),
+            access_policy: MailAccessPolicy::default(),
         })
         .unwrap()
         .to_string()
