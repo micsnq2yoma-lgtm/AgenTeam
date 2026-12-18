@@ -1626,7 +1626,7 @@ export async function handleEmployeeUpdate(
   // against the target runtime's vocabulary using the original persisted value
   // (before shared resolver fallback-to-default sanitization). Never silently
   // rewrite or persist an illegal level.
-  let nextReasoningEffort = resolved.reasoningEffort;
+  const nextReasoningEffort = resolved.reasoningEffort;
   const inheritedEffort = normalizeReasoningEffort(existingTarget.reasoningEffort);
   if (
     resolved.runtimeChanged
@@ -1642,7 +1642,6 @@ export async function handleEmployeeUpdate(
           error: `Inherited reasoningEffort '${inheritedEffort}' is not valid for runtime 'antigravity'; specify --reasoning-effort explicitly.`,
         };
       }
-      nextReasoningEffort = normalized;
     } else if (effectiveRuntime === 'claude-code') {
       if (!isSdkEffortLevel(inheritedEffort)) {
         return {

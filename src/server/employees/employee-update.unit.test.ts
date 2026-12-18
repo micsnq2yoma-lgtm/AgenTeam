@@ -994,6 +994,45 @@ describe('ISS-027-05 handleEmployeeUpdate (slice 1 static behavioral tests)', ()
     expect(readFileSync(filePath2, 'utf8')).toBe(beforeBytes2);
   });
 
+  it('B2 preserves explicit antigravity model slug effort instead of overwriting with inherited effort', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'emp-upd-b2-agy-slug-'));
+    const wsAlpha = await mkdtemp(join(tmpdir(), 'emp-upd-alpha-'));
+    const wsBeta = await mkdtemp(join(tmpdir(), 'emp-upd-beta-'));
+    tempDirs.push(homeDir, wsAlpha, wsBeta);
+
+    const seed = makeBaseSeed();
+    const first = seed.employees[0] as Record<string, unknown>;
+    first.defaultTarget = {
+      executor: 'claude-sdk',
+      runtime: 'builtin',
+      providerId: 'anthropic',
+      model: 'claude-sonnet-4-6',
+      modelId: 'claude-sonnet-4-6',
+      reasoningEffort: 'low',
+    };
+    first.permissionMode = 'auto';
+    const filePath = seedEmployeesJson(homeDir, seed);
+
+    const res = await handleEmployeeUpdate(
+      { employeeId: 'emp-001', runtime: 'antigravity', model: 'gemini-4-neon-high' },
+      {
+        homeDir,
+        callerSessionId: 'sess-peer',
+        sourceKind: 'internal-session',
+        resolveRegistry: vi.fn(async () => makeRegistry(wsAlpha, wsBeta)),
+      },
+    );
+
+    expect(res.success).toBe(true);
+    const rawAfter = JSON.parse(readFileSync(filePath, 'utf8')) as {
+      employees: Array<Record<string, unknown>>;
+    };
+    const nextTarget = rawAfter.employees[0]!.defaultTarget as Record<string, unknown>;
+    expect(nextTarget.model).toBe('gemini-4-neon-high');
+    expect(nextTarget.modelId).toBe('gemini-4-neon-high');
+    expect(nextTarget.reasoningEffort).toBe('high');
+  });
+
   // ---------------------------------------------------------------------------
   // B4: second-phase read/write failure mapping + no tmp leftovers
   // ---------------------------------------------------------------------------
