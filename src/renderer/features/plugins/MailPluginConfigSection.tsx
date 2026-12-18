@@ -6,6 +6,7 @@ import { ExternalIcon as ExternalLinkIcon } from '@/components/icons';
 import { useToast } from '@/components/Toast';
 import {
   addMailAccount,
+  authorizeMailTask,
   beginGmailOAuth,
   cancelGmailOAuth,
   completeGmailOAuth,
@@ -14,11 +15,13 @@ import {
   MAIL_PROVIDERS,
   removeGmailOAuthClient,
   removeMailAccount,
+  revokeMailTask,
   setGmailOAuthClient,
   setMailAccessPolicy,
   setMailAccountEnabled,
   testMailConnection,
   type MailAccessPolicy,
+  type MailCandidateTaskView,
   type MailProvider,
   type MailSettingsAccount,
   type MailSettingsState,
@@ -81,6 +84,8 @@ export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigS
   const [oauthAddress, setOauthAddress] = useState('');
   const [waitingForGoogle, setWaitingForGoogle] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [pickingTask, setPickingTask] = useState(false);
+  const [confirmAuthorizeTask, setConfirmAuthorizeTask] = useState<MailCandidateTaskView | null>(null);
   const revision = useRef(0);
 
   const showError = useCallback(
@@ -150,23 +155,45 @@ export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigS
       await onAccountsChanged?.();
     });
 
-  const toggleAccessPolicy = (key: keyof MailAccessPolicy) =>
+  const toggleAccessPolicy = (
+    key: 'allowPrivateIm' | 'allowSameTeamDelegation' | 'allowSafeAttachmentsInAuthorizedContexts',
+  ) =>
     run(async () => {
       const previous = state;
-      const current: MailAccessPolicy = state?.accessPolicy ?? {
-        allowPrivateIm: false,
-        allowSameTeamDelegation: false,
+      const current = {
+        allowPrivateIm: state?.accessPolicy?.allowPrivateIm ?? false,
+        allowSameTeamDelegation: state?.accessPolicy?.allowSameTeamDelegation ?? false,
+        allowSafeAttachmentsInAuthorizedContexts:
+          state?.accessPolicy?.allowSafeAttachmentsInAuthorizedContexts ?? false,
       };
-      const next: MailAccessPolicy = { ...current, [key]: !current[key] };
+      const next = { ...current, [key]: !current[key] };
       if (state) {
         setState({ ...state, accessPolicy: next });
       }
       try {
-        setState(await setMailAccessPolicy(next.allowPrivateIm, next.allowSameTeamDelegation));
+        setState(
+          await setMailAccessPolicy(
+            next.allowPrivateIm,
+            next.allowSameTeamDelegation,
+            next.allowSafeAttachmentsInAuthorizedContexts,
+          ),
+        );
       } catch (error) {
         setState(previous);
         throw error;
       }
+    });
+
+  const handleAuthorizeTask = (taskId: string) =>
+    run(async () => {
+      setState(await authorizeMailTask(taskId, true));
+      setConfirmAuthorizeTask(null);
+      setPickingTask(false);
+    });
+
+  const handleRevokeTask = (taskId: string) =>
+    run(async () => {
+      setState(await revokeMailTask(taskId));
     });
 
   const remove = (account: string) =>
@@ -211,10 +238,14 @@ export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigS
     });
 
   const accounts = state?.accounts ?? [];
-  const accessPolicy: MailAccessPolicy = state?.accessPolicy ?? {
-    allowPrivateIm: false,
-    allowSameTeamDelegation: false,
+  const accessPolicy: Required<MailAccessPolicy> = {
+    allowPrivateIm: state?.accessPolicy?.allowPrivateIm ?? false,
+    allowSameTeamDelegation: state?.accessPolicy?.allowSameTeamDelegation ?? false,
+    allowSafeAttachmentsInAuthorizedContexts:
+      state?.accessPolicy?.allowSafeAttachmentsInAuthorizedContexts ?? false,
   };
+  const authorizedTasks = state?.authorizedTaskViews ?? [];
+  const candidateTasks = (state?.candidateTasks ?? []).filter((task) => !task.alreadyAuthorized);
   const clientConfigured = Boolean(state?.gmailOAuthClientId);
   const locale = i18n.language;
   const authCodeGuideUrl = AUTH_CODE_GUIDE_URLS[provider];
@@ -231,6 +262,10 @@ export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigS
             [
               ['allowPrivateIm', 'mailAccounts.accessPolicy.allowPrivateIm'],
               ['allowSameTeamDelegation', 'mailAccounts.accessPolicy.allowSameTeamDelegation'],
+              [
+                'allowSafeAttachmentsInAuthorizedContexts',
+                'mailAccounts.accessPolicy.allowSafeAttachments',
+              ],
             ] as const
           ).map(([key, labelKey]) => {
             const checked = accessPolicy[key];
@@ -262,6 +297,119 @@ export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigS
           })}
         </div>
       </section>
+
+      {/* Authorized Scheduled Tasks */}
+      <section className={CARD} aria-label={t('mailAccounts.authorizedTasks.title')}>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+            {t('mailAccounts.authorizedTasks.title')}
+          </h3>
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={busy || !state}
+            onClick={() => setPickingTask((prev) => !prev)}
+          >
+            {t('mailAccounts.authorizedTasks.add')}
+          </button>
+        </div>
+
+        {pickingTask && (
+          <div className="mt-2.5 rounded-lg border border-[var(--line)] bg-[var(--paper)] p-2.5">
+            {candidateTasks.length === 0 ? (
+              <p className="text-xs text-[var(--ink-muted)]">
+                {t('mailAccounts.authorizedTasks.noCandidates')}
+              </p>
+            ) : (
+              <ul className="space-y-1.5">
+                {candidateTasks.map((task) => (
+                  <li
+                    key={task.taskId}
+                    className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-[var(--hover-bg)]"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm text-[var(--ink)]">{task.taskName}</p>
+                      <p className="truncate text-xs text-[var(--ink-muted)]">{task.workspaceId}</p>
+                    </div>
+                    <button
+                      type="button"
+                      className={PRIMARY}
+                      disabled={busy}
+                      onClick={() => setConfirmAuthorizeTask(task)}
+                    >
+                      {t('mailAccounts.authorizedTasks.authorize')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {authorizedTasks.length > 0 && (
+          <ul className="mt-2.5 space-y-2">
+            {authorizedTasks.map((task) => (
+              <li
+                key={task.taskId}
+                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate text-sm font-medium text-[var(--ink)]">
+                      {task.taskName}
+                    </p>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
+                        task.status === 'active'
+                          ? 'bg-[var(--paper-inset)] text-[var(--success)]'
+                          : 'bg-[var(--paper-inset)] text-[var(--warning)]'
+                      }`}
+                    >
+                      {t(`mailAccounts.authorizedTasks.status.${task.status}`)}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
+                    {task.workspaceId}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {task.status === 'stale' && (
+                    <button
+                      type="button"
+                      className={BUTTON}
+                      disabled={busy}
+                      onClick={() => void handleAuthorizeTask(task.taskId)}
+                    >
+                      {t('mailAccounts.authorizedTasks.reauthorize')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={BUTTON}
+                    disabled={busy}
+                    onClick={() => void handleRevokeTask(task.taskId)}
+                  >
+                    {t('mailAccounts.authorizedTasks.revoke')}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {confirmAuthorizeTask && (
+        <ConfirmDialog
+          title={t('mailAccounts.authorizedTasks.confirmTitle')}
+          message={t('mailAccounts.authorizedTasks.confirmMessage', {
+            name: confirmAuthorizeTask.taskName,
+          })}
+          confirmText={t('mailAccounts.authorizedTasks.confirmButton')}
+          cancelText={t('common:cancel', { defaultValue: 'Cancel' })}
+          onConfirm={() => void handleAuthorizeTask(confirmAuthorizeTask.taskId)}
+          onCancel={() => setConfirmAuthorizeTask(null)}
+        />
+      )}
 
       {/* Connected Accounts */}
       <section className={CARD} aria-label={t('mailAccounts.listTitle')}>

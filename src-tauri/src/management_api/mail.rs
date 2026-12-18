@@ -8,8 +8,9 @@
 //! desktop Session born on the desktop may call (see
 //! `specs/tech_docs/mail_connector.md`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::{http::HeaderMap, Json};
@@ -20,7 +21,11 @@ use tokio::sync::Semaphore;
 
 use super::{get_sidecar_state, no_store_json, request_sidecar_generation};
 use crate::mail_service::account::MailAccessPolicy;
+use crate::mail_service::commands::compute_file_sha256_hex;
 use crate::mail_service::error::{MailError, MailErrorCode, MailResult};
+use crate::mail_service::safe_attachment::{
+    validate_safe_attachment, MAX_SAFE_ATTACHMENTS_PER_TURN,
+};
 use crate::mail_service::service::{AttachmentSink, DraftRequest, MailService, SearchRequest};
 use crate::session_activity::{DelegationRootOrigin, TurnOriginKind};
 use crate::workspace_files::path_safety::{create_workspace_file_no_follow, WORKSPACE_FILE_EXISTS};
@@ -113,13 +118,33 @@ pub(super) struct DraftReplyBody {
 
 // -------------------------------------------------------------------- caller
 
-/// Operation tier for Plan AAB access enforcement.
+/// Operation tier for Plan AAB + Phase 2 Plan AAA access enforcement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MailOperation {
     /// Pure read-only routes: `accounts`, `search`, `read`.
     ReadOnly,
-    /// Desktop-only routes: `attachment`, `draft-reply`.
-    DesktopOnly,
+    /// Saving an attachment: unrestricted on desktop; safe-whitelist-only when
+    /// enabled in authorized 1v1 private IM, same-team 1-hop delegation, or
+    /// fingerprint-authorized scheduled Tasks.
+    Attachment,
+    /// Saving a reply draft: permanently restricted to direct desktop chat.
+    DraftReply,
+}
+
+/// Live on-disk state of a scheduled Task resolved directly by Rust `TaskStore`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ResolvedTaskFingerprint {
+    pub(super) workspace_id: String,
+    pub(super) workspace_path: PathBuf,
+    pub(super) current_task_md_sha256: Option<String>,
+}
+
+/// Admitted caller facts returned by [`admit_caller`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AdmittedCaller {
+    pub(super) workspace: PathBuf,
+    pub(super) safe_attachment_only: bool,
+    pub(super) turn_key: String,
 }
 
 /// Why a caller is refused.
@@ -130,43 +155,70 @@ pub(super) enum CallerRefusal {
     NotBornOnDesktop,
     NonDesktopTurn,
     DesktopOnlyAction,
+    TaskAuthorizationStale,
+    TaskRequiresBuiltinRuntime,
 }
 
-/// The authoritative mail admission policy (Plan AAB), separated from lookups
-/// so it can be unit-tested exhaustively without touching OS keychains or IMAP.
-///
-/// - `Desktop` interactive turn: admits all 5 routes (even on IM-bound sessions).
-/// - `ImPrivate` turn: requires `policy.allow_private_im` and admits ONLY `ReadOnly`.
-/// - `SessionInbox` turn: requires a Rust-minted 1-hop `active_delegation`
-///   (`hop == 1`), `policy.allow_same_team_delegation`, same-team match against
-///   authoritative workspace team resolution, interlock `policy.allow_private_im`
-///   when `root_origin == ImPrivate`, and admits ONLY `ReadOnly`.
-/// - `ImGroup`, `Automation`, `Unknown`: permanently refused (fail-closed).
-/// - `None` (idle / legacy fallback): fail-closed to `attended_desktop && born_on_desktop`.
+fn hashes_match_constant_time(expected_hex: &str, actual_hex: &str) -> bool {
+    expected_hex.len() == 64
+        && actual_hex.len() == 64
+        && crate::external_cli::constant_time_eq(expected_hex.as_bytes(), actual_hex.as_bytes())
+}
+
+fn turn_key_for(source: &crate::sidecar::SessionProcessSource) -> String {
+    match source.active_turn_id.as_deref() {
+        Some(tid) if !tid.is_empty() => format!("{}:{}", source.product_session_id, tid),
+        _ => source.product_session_id.clone(),
+    }
+}
+
+/// The authoritative mail admission policy (Plan AAB + Phase 2 Plan AAA),
+/// separated from lookups so it can be unit-tested exhaustively without
+/// touching OS keychains or IMAP.
 pub(super) fn admit_caller(
     source: Option<&crate::sidecar::SessionProcessSource>,
     operation: MailOperation,
-    policy: MailAccessPolicy,
+    policy: &MailAccessPolicy,
     born_on_desktop: impl FnOnce(&str) -> bool,
     resolve_team_agent_id: impl FnOnce(&Path) -> Option<String>,
-) -> Result<PathBuf, CallerRefusal> {
+    resolve_task: impl FnOnce(&str) -> Option<ResolvedTaskFingerprint>,
+) -> Result<AdmittedCaller, CallerRefusal> {
     let source = source.ok_or(CallerRefusal::NoSidecar)?;
+    let turn_key = turn_key_for(source);
     if let Some(turn_origin) = source.active_turn_origin {
         match turn_origin {
             TurnOriginKind::Desktop => {
                 if !source.interactive {
                     return Err(CallerRefusal::NotAttendedDesktop);
                 }
-                return Ok(source.workspace_path.clone());
+                return Ok(AdmittedCaller {
+                    workspace: source.workspace_path.clone(),
+                    safe_attachment_only: false,
+                    turn_key,
+                });
             }
             TurnOriginKind::ImPrivate => {
                 if !policy.allow_private_im {
                     return Err(CallerRefusal::NonDesktopTurn);
                 }
-                if operation == MailOperation::DesktopOnly {
-                    return Err(CallerRefusal::DesktopOnlyAction);
-                }
-                return Ok(source.workspace_path.clone());
+                return match operation {
+                    MailOperation::ReadOnly => Ok(AdmittedCaller {
+                        workspace: source.workspace_path.clone(),
+                        safe_attachment_only: true,
+                        turn_key,
+                    }),
+                    MailOperation::Attachment => {
+                        if !policy.allow_safe_attachments_in_authorized_contexts {
+                            return Err(CallerRefusal::DesktopOnlyAction);
+                        }
+                        Ok(AdmittedCaller {
+                            workspace: source.workspace_path.clone(),
+                            safe_attachment_only: true,
+                            turn_key,
+                        })
+                    }
+                    MailOperation::DraftReply => Err(CallerRefusal::DesktopOnlyAction),
+                };
             }
             TurnOriginKind::SessionInbox => {
                 let Some(delegation) = source.active_delegation.as_ref() else {
@@ -186,12 +238,80 @@ pub(super) fn admit_caller(
                 if target_team != delegation.origin_team_agent_id {
                     return Err(CallerRefusal::NonDesktopTurn);
                 }
-                if operation == MailOperation::DesktopOnly {
-                    return Err(CallerRefusal::DesktopOnlyAction);
-                }
-                return Ok(source.workspace_path.clone());
+                return match operation {
+                    MailOperation::ReadOnly => Ok(AdmittedCaller {
+                        workspace: source.workspace_path.clone(),
+                        safe_attachment_only: true,
+                        turn_key,
+                    }),
+                    MailOperation::Attachment => {
+                        if !policy.allow_safe_attachments_in_authorized_contexts {
+                            return Err(CallerRefusal::DesktopOnlyAction);
+                        }
+                        Ok(AdmittedCaller {
+                            workspace: source.workspace_path.clone(),
+                            safe_attachment_only: true,
+                            turn_key,
+                        })
+                    }
+                    MailOperation::DraftReply => Err(CallerRefusal::DesktopOnlyAction),
+                };
             }
-            TurnOriginKind::ImGroup | TurnOriginKind::Automation | TurnOriginKind::Unknown => {
+            TurnOriginKind::Automation => {
+                let Some(task_id) = source.active_task_id.as_deref() else {
+                    return Err(CallerRefusal::NonDesktopTurn);
+                };
+                let Some(auth) = policy
+                    .authorized_tasks
+                    .iter()
+                    .find(|entry| entry.task_id == task_id)
+                else {
+                    return Err(CallerRefusal::NonDesktopTurn);
+                };
+                if !source.is_builtin_runtime {
+                    return Err(CallerRefusal::TaskRequiresBuiltinRuntime);
+                }
+                let Some(live_task) = resolve_task(task_id) else {
+                    return Err(CallerRefusal::TaskAuthorizationStale);
+                };
+                if live_task.workspace_id != auth.workspace_id {
+                    return Err(CallerRefusal::NonDesktopTurn);
+                }
+                let expected_ws = crate::workspace_path::normalize_workspace_path_identity(
+                    &live_task.workspace_path.to_string_lossy(),
+                );
+                let actual_ws = crate::workspace_path::normalize_workspace_path_identity(
+                    &source.workspace_path.to_string_lossy(),
+                );
+                if expected_ws != actual_ws {
+                    return Err(CallerRefusal::NonDesktopTurn);
+                }
+                let Some(current_hash) = live_task.current_task_md_sha256.as_deref() else {
+                    return Err(CallerRefusal::TaskAuthorizationStale);
+                };
+                if !hashes_match_constant_time(&auth.task_md_sha256, current_hash) {
+                    return Err(CallerRefusal::TaskAuthorizationStale);
+                }
+                return match operation {
+                    MailOperation::ReadOnly => Ok(AdmittedCaller {
+                        workspace: source.workspace_path.clone(),
+                        safe_attachment_only: true,
+                        turn_key,
+                    }),
+                    MailOperation::Attachment => {
+                        if !auth.allow_safe_attachments {
+                            return Err(CallerRefusal::DesktopOnlyAction);
+                        }
+                        Ok(AdmittedCaller {
+                            workspace: source.workspace_path.clone(),
+                            safe_attachment_only: true,
+                            turn_key,
+                        })
+                    }
+                    MailOperation::DraftReply => Err(CallerRefusal::DesktopOnlyAction),
+                };
+            }
+            TurnOriginKind::ImGroup | TurnOriginKind::Unknown => {
                 return Err(CallerRefusal::NonDesktopTurn);
             }
         }
@@ -202,15 +322,19 @@ pub(super) fn admit_caller(
     if !born_on_desktop(&source.product_session_id) {
         return Err(CallerRefusal::NotBornOnDesktop);
     }
-    Ok(source.workspace_path.clone())
+    Ok(AdmittedCaller {
+        workspace: source.workspace_path.clone(),
+        safe_attachment_only: false,
+        turn_key,
+    })
 }
 
 fn session_required() -> Value {
     json!({
         "ok": false,
         "code": "MAIL_SESSION_REQUIRED",
-        "error": "Mail is available only to a desktop chat Session, or (when explicitly enabled in Plugins > Mail Connector) a 1v1 private IM chat or same-team 1-hop delegation.",
-        "suggestion": "Run from a desktop chat Session, or enable the read-only access toggles in Plugins > Mail Connector for 1v1 private IM / same-team delegation. Group chats, Tasks, Goals, cross-team and multi-hop calls are always blocked.",
+        "error": "Mail is available only to a desktop chat Session, or (when explicitly authorized in Plugins > Mail Connector) a 1v1 private IM chat, same-team 1-hop delegation, or fingerprint-authorized scheduled Task.",
+        "suggestion": "Run from a desktop chat Session, or authorize access in Plugins > Mail Connector. Group chats, unauthorized Tasks, Goals, cross-team and multi-hop calls are always blocked.",
     })
 }
 
@@ -218,8 +342,26 @@ fn desktop_only_action() -> Value {
     json!({
         "ok": false,
         "code": "MAIL_DESKTOP_ONLY_ACTION",
-        "error": "Saving attachments and reply drafts is restricted to direct desktop chat Sessions.",
-        "suggestion": "1v1 private IM and same-team delegated turns only allow read-only mail commands (accounts, search, read). Run attachment or draft-reply directly from desktop chat.",
+        "error": "This mail action is restricted to direct desktop chat Sessions (or requires enabling safe-whitelist attachments).",
+        "suggestion": "Reply drafts are always desktop-only. To save safe attachments (.pdf/.ofd/.png/.jpg/.jpeg) from authorized 1v1 IM / delegation / Tasks, enable safe attachments in Plugins > Mail Connector.",
+    })
+}
+
+fn task_authorization_stale() -> Value {
+    json!({
+        "ok": false,
+        "code": "MAIL_TASK_AUTHORIZATION_STALE",
+        "error": "The scheduled Task's task.md changed since mail authorization was granted, so mail access was automatically revoked.",
+        "suggestion": "Review the updated task.md and re-authorize this Task in Plugins > Mail Connector.",
+    })
+}
+
+fn task_requires_builtin_runtime() -> Value {
+    json!({
+        "ok": false,
+        "code": "MAIL_TASK_BUILTIN_REQUIRED",
+        "error": "Scheduled Tasks authorized for mail access must run on the Builtin runtime so unattended tool narrowing can be enforced.",
+        "suggestion": "Switch this scheduled Task's runtime to Builtin before using mail.",
     })
 }
 
@@ -232,12 +374,27 @@ fn unavailable() -> Value {
     })
 }
 
-/// Resolve the caller's workspace, or the refusal response.
-fn resolve_caller(
+async fn resolve_live_task_fingerprint(task_id: &str) -> Option<ResolvedTaskFingerprint> {
+    let store = crate::task::get_task_store()?;
+    let task = store
+        .get_task_snapshot(task_id)
+        .await
+        .filter(|t| !t.deleted)?;
+    let md_path = store.task_md_file_path(&task.id);
+    let current_task_md_sha256 = compute_file_sha256_hex(&md_path);
+    Some(ResolvedTaskFingerprint {
+        workspace_id: task.workspace_id,
+        workspace_path: PathBuf::from(&task.workspace_path),
+        current_task_md_sha256,
+    })
+}
+
+/// Resolve the caller's admitted workspace and attachment mode, or the refusal response.
+async fn resolve_caller(
     headers: &HeaderMap,
     sidecar_id: &str,
     operation: MailOperation,
-) -> Result<PathBuf, Value> {
+) -> Result<AdmittedCaller, Value> {
     let sidecar_id = sidecar_id.trim();
     if sidecar_id.is_empty() {
         return Err(session_required());
@@ -251,20 +408,81 @@ fn resolve_caller(
     let policy = crate::mail_service::app::global()
         .and_then(|app| app.store.access_policy().ok())
         .unwrap_or_default();
+    let live_task_fingerprint = match source.as_ref().and_then(|s| s.active_task_id.as_deref()) {
+        Some(task_id) => resolve_live_task_fingerprint(task_id).await,
+        None => None,
+    };
     admit_caller(
         source.as_ref(),
         operation,
-        policy,
+        &policy,
         crate::session_visibility::session_born_on_desktop,
         |ws| {
             crate::im::config_store::project_agent_for_workspace(ws)
                 .ok()
                 .flatten()
         },
+        |_| live_task_fingerprint.clone(),
     )
     .map_err(|reason| match reason {
         CallerRefusal::DesktopOnlyAction => desktop_only_action(),
+        CallerRefusal::TaskAuthorizationStale => task_authorization_stale(),
+        CallerRefusal::TaskRequiresBuiltinRuntime => task_requires_builtin_runtime(),
         _ => session_required(),
+    })
+}
+
+fn safe_attachment_turn_counts() -> &'static Mutex<HashMap<String, usize>> {
+    static COUNTS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    COUNTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct TurnAttachmentReservation {
+    turn_key: String,
+    committed: bool,
+}
+
+impl TurnAttachmentReservation {
+    fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for TurnAttachmentReservation {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let mut guard = safe_attachment_turn_counts()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = guard.get_mut(&self.turn_key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                guard.remove(&self.turn_key);
+            }
+        }
+    }
+}
+
+fn reserve_turn_attachment_slot(turn_key: &str) -> MailResult<TurnAttachmentReservation> {
+    let mut guard = safe_attachment_turn_counts()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.len() > 256 && !guard.contains_key(turn_key) {
+        guard.clear();
+    }
+    let count = guard.entry(turn_key.to_string()).or_insert(0);
+    if *count >= MAX_SAFE_ATTACHMENTS_PER_TURN {
+        return Err(MailError::new(
+            MailErrorCode::InvalidRequest,
+            "per-turn safe attachment limit reached",
+        ));
+    }
+    *count += 1;
+    Ok(TurnAttachmentReservation {
+        turn_key: turn_key.to_string(),
+        committed: false,
     })
 }
 
@@ -346,7 +564,7 @@ pub(super) async fn accounts(
     headers: HeaderMap,
     Json(body): Json<AccountsBody>,
 ) -> (HeaderMap, Json<Value>) {
-    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly) {
+    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly).await {
         return no_store_json(value);
     }
     no_store_json(run(|service| service.accounts()).await)
@@ -356,7 +574,7 @@ pub(super) async fn search(
     headers: HeaderMap,
     Json(body): Json<SearchBody>,
 ) -> (HeaderMap, Json<Value>) {
-    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly) {
+    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly).await {
         return no_store_json(value);
     }
     let terms = body.terms.unwrap_or_default();
@@ -384,7 +602,7 @@ pub(super) async fn read(
     headers: HeaderMap,
     Json(body): Json<ReadBody>,
 ) -> (HeaderMap, Json<Value>) {
-    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly) {
+    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly).await {
         return no_store_json(value);
     }
     no_store_json(
@@ -402,20 +620,34 @@ pub(super) async fn read(
 
 /// Writes beneath `<workspace>/agenteam_files/mail-attachments` with the
 /// workspace no-follow writer: a symlink planted anywhere under the folder
-/// cannot redirect the write outside the workspace.
+/// cannot redirect the write outside the workspace. When `safe_only_turn_key`
+/// is `Some(...)`, enforces Plan AAA safe attachment whitelist + magic byte +
+/// bounded `.ofd` validation + per-turn cap BEFORE writing a single byte.
 pub(crate) struct WorkspaceAttachmentSink {
     pub(crate) workspace: PathBuf,
+    pub(crate) safe_only_turn_key: Option<String>,
 }
 
 impl AttachmentSink for WorkspaceAttachmentSink {
     fn create_new(&self, relative: &Path, contents: &[u8]) -> MailResult<Option<PathBuf>> {
+        let reservation = if let Some(turn_key) = self.safe_only_turn_key.as_deref() {
+            validate_safe_attachment(relative, contents)?;
+            Some(reserve_turn_attachment_slot(turn_key)?)
+        } else {
+            None
+        };
         let relative = Path::new(ATTACHMENT_ROOT).join(relative);
         let relative = relative.to_str().ok_or(MailError::new(
             MailErrorCode::InvalidRequest,
             "the attachment name cannot be stored",
         ))?;
         match create_workspace_file_no_follow(&self.workspace, relative, contents) {
-            Ok(path) => Ok(Some(path)),
+            Ok(path) => {
+                if let Some(reservation) = reservation {
+                    reservation.commit();
+                }
+                Ok(Some(path))
+            }
             Err(error) if error == WORKSPACE_FILE_EXISTS => Ok(None),
             Err(_) => Err(MailError::new(
                 MailErrorCode::Internal,
@@ -429,9 +661,13 @@ pub(super) async fn attachment(
     headers: HeaderMap,
     Json(body): Json<AttachmentBody>,
 ) -> (HeaderMap, Json<Value>) {
-    let workspace = match resolve_caller(&headers, &body.sidecar_id, MailOperation::DesktopOnly) {
-        Ok(workspace) => workspace,
+    let admitted = match resolve_caller(&headers, &body.sidecar_id, MailOperation::Attachment).await {
+        Ok(admitted) => admitted,
         Err(value) => return no_store_json(value),
+    };
+    let sink = WorkspaceAttachmentSink {
+        workspace: admitted.workspace,
+        safe_only_turn_key: admitted.safe_attachment_only.then_some(admitted.turn_key),
     };
     no_store_json(
         run(move |service| {
@@ -441,7 +677,7 @@ pub(super) async fn attachment(
                 body.uid,
                 body.uid_validity,
                 body.index,
-                &WorkspaceAttachmentSink { workspace },
+                &sink,
             )
         })
         .await,
@@ -452,7 +688,7 @@ pub(super) async fn draft_reply(
     headers: HeaderMap,
     Json(body): Json<DraftReplyBody>,
 ) -> (HeaderMap, Json<Value>) {
-    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::DesktopOnly) {
+    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::DraftReply).await {
         return no_store_json(value);
     }
     let request = DraftRequest {
@@ -479,13 +715,22 @@ mod tests {
             attended_desktop: attended,
             active_turn_origin: None,
             active_delegation: None,
+            is_builtin_runtime: true,
+            active_task_id: None,
+            active_turn_id: None,
         }
     }
 
-    fn policy(allow_private_im: bool, allow_same_team_delegation: bool) -> MailAccessPolicy {
+    fn policy(
+        allow_private_im: bool,
+        allow_same_team_delegation: bool,
+        allow_safe_attachments: bool,
+    ) -> MailAccessPolicy {
         MailAccessPolicy {
             allow_private_im,
             allow_same_team_delegation,
+            allow_safe_attachments_in_authorized_contexts: allow_safe_attachments,
+            authorized_tasks: vec![],
         }
     }
 
@@ -493,31 +738,37 @@ mod tests {
         Some("team-butler".into())
     }
 
+    fn no_task(_: &str) -> Option<ResolvedTaskFingerprint> {
+        None
+    }
+
     #[test]
     fn only_an_attended_desktop_born_session_is_admitted() {
         let off = MailAccessPolicy::default();
         assert_eq!(
-            admit_caller(Some(&source(true)), MailOperation::ReadOnly, off, |_| true, same_team),
-            Ok(PathBuf::from("/ws"))
+            admit_caller(Some(&source(true)), MailOperation::ReadOnly, &off, |_| true, same_team, no_task)
+                .map(|a| (a.workspace, a.safe_attachment_only)),
+            Ok((PathBuf::from("/ws"), false))
         );
         assert_eq!(
-            admit_caller(None, MailOperation::ReadOnly, off, |_| true, same_team),
+            admit_caller(None, MailOperation::ReadOnly, &off, |_| true, same_team, no_task),
             Err(CallerRefusal::NoSidecar)
         );
         assert_eq!(
-            admit_caller(Some(&source(false)), MailOperation::ReadOnly, off, |_| true, same_team),
+            admit_caller(Some(&source(false)), MailOperation::ReadOnly, &off, |_| true, same_team, no_task),
             Err(CallerRefusal::NotAttendedDesktop)
         );
         assert_eq!(
             admit_caller(
                 Some(&source(true)),
                 MailOperation::ReadOnly,
-                off,
+                &off,
                 |id| {
                     assert_eq!(id, "s-1");
                     false
                 },
-                same_team
+                same_team,
+                no_task
             ),
             Err(CallerRefusal::NotBornOnDesktop),
             "an IM or automation Session opened in a Tab is still refused when no desktop turn is active"
@@ -529,7 +780,7 @@ mod tests {
         let off = MailAccessPolicy::default();
 
         // Channel-bound main agent (attended_desktop = false, born on IM) with
-        // an active interactive desktop turn -> ADMITTED for both read-only and desktop-only actions.
+        // an active interactive desktop turn -> ADMITTED for all 3 operation tiers.
         let channel_bound_desktop_turn = SessionProcessSource {
             product_session_id: "s-main-agent".into(),
             workspace_path: PathBuf::from("/ws"),
@@ -537,13 +788,22 @@ mod tests {
             attended_desktop: false,
             active_turn_origin: Some(TurnOriginKind::Desktop),
             active_delegation: None,
+            is_builtin_runtime: true,
+            active_task_id: None,
+            active_turn_id: Some("t-desktop".into()),
         };
-        for op in [MailOperation::ReadOnly, MailOperation::DesktopOnly] {
-            assert_eq!(
-                admit_caller(Some(&channel_bound_desktop_turn), op, off, |_| false, same_team),
-                Ok(PathBuf::from("/ws")),
-                "desktop interactive turn on a channel-bound main agent must be admitted for {op:?}"
-            );
+        for op in [MailOperation::ReadOnly, MailOperation::Attachment, MailOperation::DraftReply] {
+            let admitted = admit_caller(
+                Some(&channel_bound_desktop_turn),
+                op,
+                &off,
+                |_| false,
+                same_team,
+                no_task,
+            )
+            .expect("desktop interactive turn on IM-bound session must be admitted");
+            assert_eq!(admitted.workspace, PathBuf::from("/ws"));
+            assert!(!admitted.safe_attachment_only);
         }
 
         // Headless non-interactive process even if claiming Desktop -> REFUSED.
@@ -552,11 +812,11 @@ mod tests {
             ..channel_bound_desktop_turn.clone()
         };
         assert_eq!(
-            admit_caller(Some(&headless_desktop), MailOperation::ReadOnly, off, |_| true, same_team),
+            admit_caller(Some(&headless_desktop), MailOperation::ReadOnly, &off, |_| true, same_team, no_task),
             Err(CallerRefusal::NotAttendedDesktop)
         );
 
-        // Default policy (both toggles false): every non-desktop turn is strictly refused.
+        // Default policy (all toggles false): every non-desktop turn is strictly refused.
         for blocked_origin in [
             TurnOriginKind::ImGroup,
             TurnOriginKind::ImPrivate,
@@ -571,9 +831,12 @@ mod tests {
                 attended_desktop: true,
                 active_turn_origin: Some(blocked_origin),
                 active_delegation: None,
+                is_builtin_runtime: true,
+                active_task_id: None,
+                active_turn_id: None,
             };
             assert_eq!(
-                admit_caller(Some(&non_desktop_turn), MailOperation::ReadOnly, off, |_| true, same_team),
+                admit_caller(Some(&non_desktop_turn), MailOperation::ReadOnly, &off, |_| true, same_team, no_task),
                 Err(CallerRefusal::NonDesktopTurn),
                 "non-desktop turn {:?} must be refused when toggles are off",
                 blocked_origin
@@ -582,8 +845,9 @@ mod tests {
     }
 
     #[test]
-    fn private_im_allows_readonly_only_when_enabled_and_group_im_is_always_blocked() {
-        let im_only = policy(true, false);
+    fn private_im_and_delegation_respect_safe_attachment_toggle_and_block_draft_and_group() {
+        let im_readonly = policy(true, false, false);
+        let im_with_safe_att = policy(true, false, true);
         let private_turn = SessionProcessSource {
             product_session_id: "s-wechat-dm".into(),
             workspace_path: PathBuf::from("/ws"),
@@ -591,33 +855,48 @@ mod tests {
             attended_desktop: false,
             active_turn_origin: Some(TurnOriginKind::ImPrivate),
             active_delegation: None,
+            is_builtin_runtime: true,
+            active_task_id: None,
+            active_turn_id: Some("t-im-1".into()),
         };
+        assert!(admit_caller(Some(&private_turn), MailOperation::ReadOnly, &im_readonly, |_| false, same_team, no_task).is_ok());
         assert_eq!(
-            admit_caller(Some(&private_turn), MailOperation::ReadOnly, im_only, |_| false, same_team),
-            Ok(PathBuf::from("/ws"))
-        );
-        assert_eq!(
-            admit_caller(Some(&private_turn), MailOperation::DesktopOnly, im_only, |_| false, same_team),
+            admit_caller(Some(&private_turn), MailOperation::Attachment, &im_readonly, |_| false, same_team, no_task),
             Err(CallerRefusal::DesktopOnlyAction),
-            "attachment and draft-reply must stay desktop-only even with allowPrivateIm=true"
+            "attachment must be refused when safe attachment toggle is off"
+        );
+        let att_admitted = admit_caller(
+            Some(&private_turn),
+            MailOperation::Attachment,
+            &im_with_safe_att,
+            |_| false,
+            same_team,
+            no_task,
+        )
+        .expect("safe attachment allowed when toggle is on");
+        assert!(att_admitted.safe_attachment_only);
+        assert_eq!(
+            admit_caller(Some(&private_turn), MailOperation::DraftReply, &im_with_safe_att, |_| false, same_team, no_task),
+            Err(CallerRefusal::DesktopOnlyAction),
+            "draft-reply must always remain desktop-only"
         );
 
         let group_turn = SessionProcessSource {
             active_turn_origin: Some(TurnOriginKind::ImGroup),
             ..private_turn
         };
-        let both_on = policy(true, true);
-        for op in [MailOperation::ReadOnly, MailOperation::DesktopOnly] {
+        let all_on = policy(true, true, true);
+        for op in [MailOperation::ReadOnly, MailOperation::Attachment, MailOperation::DraftReply] {
             assert_eq!(
-                admit_caller(Some(&group_turn), op, both_on, |_| true, same_team),
+                admit_caller(Some(&group_turn), op, &all_on, |_| true, same_team, no_task),
                 Err(CallerRefusal::NonDesktopTurn),
-                "group IM must stay hard-blocked even when both toggles are enabled"
+                "group IM must stay hard-blocked even when all toggles are enabled"
             );
         }
     }
 
     #[test]
-    fn same_team_one_hop_delegation_enforces_interlock_team_match_hop_and_readonly_tier() {
+    fn same_team_one_hop_delegation_enforces_interlock_team_match_hop_and_safe_attachments() {
         use crate::session_activity::DelegationProvenance;
 
         let desktop_delegated = SessionProcessSource {
@@ -631,28 +910,38 @@ mod tests {
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
             }),
+            is_builtin_runtime: true,
+            active_task_id: None,
+            active_turn_id: Some("msg-del-1".into()),
         };
 
-        // allowSameTeamDelegation=true -> desktop-rooted 1-hop read-only admitted, desktop-only refused.
-        let del_only = policy(false, true);
+        let del_only = policy(false, true, false);
+        assert!(admit_caller(Some(&desktop_delegated), MailOperation::ReadOnly, &del_only, |_| false, same_team, no_task).is_ok());
         assert_eq!(
-            admit_caller(Some(&desktop_delegated), MailOperation::ReadOnly, del_only, |_| false, same_team),
-            Ok(PathBuf::from("/ws-butler"))
+            admit_caller(Some(&desktop_delegated), MailOperation::Attachment, &del_only, |_| false, same_team, no_task),
+            Err(CallerRefusal::DesktopOnlyAction)
+        );
+        let del_with_att = policy(false, true, true);
+        assert!(
+            admit_caller(Some(&desktop_delegated), MailOperation::Attachment, &del_with_att, |_| false, same_team, no_task)
+                .unwrap()
+                .safe_attachment_only
         );
         assert_eq!(
-            admit_caller(Some(&desktop_delegated), MailOperation::DesktopOnly, del_only, |_| false, same_team),
+            admit_caller(Some(&desktop_delegated), MailOperation::DraftReply, &del_with_att, |_| false, same_team, no_task),
             Err(CallerRefusal::DesktopOnlyAction)
         );
 
-        // Cross-team target -> refused even with both toggles on.
-        let both_on = policy(true, true);
+        // Cross-team target -> refused even with all toggles on.
+        let all_on = policy(true, true, true);
         assert_eq!(
             admit_caller(
                 Some(&desktop_delegated),
                 MailOperation::ReadOnly,
-                both_on,
+                &all_on,
                 |_| false,
-                |_| Some("team-other".into())
+                |_| Some("team-other".into()),
+                no_task
             ),
             Err(CallerRefusal::NonDesktopTurn)
         );
@@ -667,7 +956,7 @@ mod tests {
             ..desktop_delegated.clone()
         };
         assert_eq!(
-            admit_caller(Some(&two_hop), MailOperation::ReadOnly, both_on, |_| false, same_team),
+            admit_caller(Some(&two_hop), MailOperation::ReadOnly, &all_on, |_| false, same_team, no_task),
             Err(CallerRefusal::NonDesktopTurn)
         );
 
@@ -681,17 +970,119 @@ mod tests {
             ..desktop_delegated
         };
         assert_eq!(
-            admit_caller(Some(&im_delegated), MailOperation::ReadOnly, del_only, |_| false, same_team),
+            admit_caller(Some(&im_delegated), MailOperation::ReadOnly, &del_only, |_| false, same_team, no_task),
             Err(CallerRefusal::NonDesktopTurn),
             "closing allowPrivateIm must interlock-block IM-rooted 1-hop delegation"
         );
-        assert_eq!(
-            admit_caller(Some(&im_delegated), MailOperation::ReadOnly, both_on, |_| false, same_team),
-            Ok(PathBuf::from("/ws-butler"))
+        assert!(admit_caller(Some(&im_delegated), MailOperation::ReadOnly, &all_on, |_| false, same_team, no_task).is_ok());
+        assert!(
+            admit_caller(Some(&im_delegated), MailOperation::Attachment, &all_on, |_| false, same_team, no_task)
+                .unwrap()
+                .safe_attachment_only
         );
         assert_eq!(
-            admit_caller(Some(&im_delegated), MailOperation::DesktopOnly, both_on, |_| false, same_team),
+            admit_caller(Some(&im_delegated), MailOperation::DraftReply, &all_on, |_| false, same_team, no_task),
             Err(CallerRefusal::DesktopOnlyAction)
+        );
+    }
+
+    #[test]
+    fn scheduled_task_fingerprint_authorization_enforces_hash_workspace_builtin_and_draft_block() {
+        use crate::mail_service::account::MailAuthorizedTask;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("team-ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let task_md = dir.path().join("task.md");
+        std::fs::write(&task_md, "Check invoices and save PDF/OFD attachments.").unwrap();
+        let initial_hash = compute_file_sha256_hex(&task_md).unwrap();
+
+        let policy_with_task = MailAccessPolicy {
+            allow_private_im: false,
+            allow_same_team_delegation: false,
+            allow_safe_attachments_in_authorized_contexts: false,
+            authorized_tasks: vec![MailAuthorizedTask {
+                task_id: "task-invoice".into(),
+                workspace_id: "ws-invoice".into(),
+                task_md_sha256: initial_hash.clone(),
+                allow_safe_attachments: true,
+                authorized_at_ms: 1000,
+            }],
+        };
+
+        let task_source = SessionProcessSource {
+            product_session_id: "s-task".into(),
+            workspace_path: ws.clone(),
+            interactive: false,
+            attended_desktop: false,
+            active_turn_origin: Some(TurnOriginKind::Automation),
+            active_delegation: None,
+            is_builtin_runtime: true,
+            active_task_id: Some("task-invoice".into()),
+            active_turn_id: Some("turn-task-1".into()),
+        };
+
+        let resolve_ok = |id: &str| {
+            assert_eq!(id, "task-invoice");
+            Some(ResolvedTaskFingerprint {
+                workspace_id: "ws-invoice".into(),
+                workspace_path: ws.clone(),
+                current_task_md_sha256: compute_file_sha256_hex(&task_md),
+            })
+        };
+
+        // 1. Authorized Builtin Task -> ReadOnly & safe Attachment admitted, DraftReply refused.
+        assert!(admit_caller(Some(&task_source), MailOperation::ReadOnly, &policy_with_task, |_| false, same_team, resolve_ok).is_ok());
+        assert!(
+            admit_caller(Some(&task_source), MailOperation::Attachment, &policy_with_task, |_| false, same_team, resolve_ok)
+                .unwrap()
+                .safe_attachment_only
+        );
+        assert_eq!(
+            admit_caller(Some(&task_source), MailOperation::DraftReply, &policy_with_task, |_| false, same_team, resolve_ok),
+            Err(CallerRefusal::DesktopOnlyAction)
+        );
+
+        // 2. External runtime scheduled Task -> fail-closed TaskRequiresBuiltinRuntime.
+        let external_task = SessionProcessSource {
+            is_builtin_runtime: false,
+            ..task_source.clone()
+        };
+        assert_eq!(
+            admit_caller(Some(&external_task), MailOperation::ReadOnly, &policy_with_task, |_| false, same_team, resolve_ok),
+            Err(CallerRefusal::TaskRequiresBuiltinRuntime)
+        );
+
+        // 3. Cross-task / cross-workspace cannot borrow authorization.
+        let other_task = SessionProcessSource {
+            active_task_id: Some("task-other".into()),
+            ..task_source.clone()
+        };
+        assert_eq!(
+            admit_caller(Some(&other_task), MailOperation::ReadOnly, &policy_with_task, |_| false, same_team, no_task),
+            Err(CallerRefusal::NonDesktopTurn)
+        );
+        let cross_ws = SessionProcessSource {
+            workspace_path: dir.path().join("other-ws"),
+            ..task_source.clone()
+        };
+        assert_eq!(
+            admit_caller(Some(&cross_ws), MailOperation::ReadOnly, &policy_with_task, |_| false, same_team, resolve_ok),
+            Err(CallerRefusal::NonDesktopTurn)
+        );
+
+        // 4. Modify task.md by 1 byte -> immediately returns TaskAuthorizationStale!
+        std::fs::write(&task_md, "Check invoices and save PDF/OFD attachments!").unwrap();
+        assert_eq!(
+            admit_caller(Some(&task_source), MailOperation::ReadOnly, &policy_with_task, |_| false, same_team, resolve_ok),
+            Err(CallerRefusal::TaskAuthorizationStale)
+        );
+
+        // 5. Revoked task (empty authorized_tasks) -> immediately refused.
+        let revoked_policy = MailAccessPolicy::default();
+        assert_eq!(
+            admit_caller(Some(&task_source), MailOperation::ReadOnly, &revoked_policy, |_| false, same_team, resolve_ok),
+            Err(CallerRefusal::NonDesktopTurn)
         );
     }
 
@@ -715,6 +1106,9 @@ mod tests {
             attended_desktop: false,
             active_turn_origin: Some(TurnOriginKind::Desktop),
             active_delegation: None,
+            is_builtin_runtime: true,
+            active_task_id: None,
+            active_turn_id: None,
         };
         // Desktop -> hop 1 minted.
         assert_eq!(
@@ -832,6 +1226,7 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let sink = WorkspaceAttachmentSink {
             workspace: workspace.path().to_path_buf(),
+            safe_only_turn_key: None,
         };
         let first = sink
             .create_new(Path::new("gmail-work/20261204/a.pdf"), b"one")
@@ -846,6 +1241,23 @@ mod tests {
             "an existing file is never replaced"
         );
         assert_eq!(std::fs::read(&first).unwrap(), b"one");
+
+        // Safe-only sink rejects spoofed PDF / executable with ZERO bytes written to disk.
+        let safe_sink = WorkspaceAttachmentSink {
+            workspace: workspace.path().to_path_buf(),
+            safe_only_turn_key: Some("test-turn-safe-sink".into()),
+        };
+        assert!(safe_sink
+            .create_new(Path::new("gmail-work/20261204/spoof.pdf"), b"not-a-pdf")
+            .is_err());
+        assert!(!workspace
+            .path()
+            .join("agenteam_files/mail-attachments/gmail-work/20261204/spoof.pdf")
+            .exists());
+        assert!(safe_sink
+            .create_new(Path::new("gmail-work/20261204/real.pdf"), b"%PDF-1.7\nok")
+            .unwrap()
+            .is_some());
 
         #[cfg(unix)]
         {

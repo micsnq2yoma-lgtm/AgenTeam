@@ -26,12 +26,31 @@ export interface MailSettingsAccount {
 export interface MailAccessPolicy {
   allowPrivateIm: boolean;
   allowSameTeamDelegation: boolean;
+  allowSafeAttachmentsInAuthorizedContexts?: boolean;
+}
+
+export interface MailAuthorizedTaskView {
+  taskId: string;
+  taskName: string;
+  workspaceId: string;
+  allowSafeAttachments: boolean;
+  authorizedAtMs: number;
+  status: 'active' | 'stale' | 'missing';
+}
+
+export interface MailCandidateTaskView {
+  taskId: string;
+  taskName: string;
+  workspaceId: string;
+  alreadyAuthorized: boolean;
 }
 
 export interface MailSettingsState {
   accounts: MailSettingsAccount[];
   gmailOAuthClientId: string | null;
   accessPolicy?: MailAccessPolicy;
+  authorizedTaskViews?: MailAuthorizedTaskView[];
+  candidateTasks?: MailCandidateTaskView[];
 }
 
 /** `code` is the stable mail error code (auth_failed, imap_disabled, ...). */
@@ -46,11 +65,27 @@ export function isMailCommandError(value: unknown): value is MailCommandError {
 
 export const getMailSettings = () => invoke<MailSettingsState>('cmd_mail_settings');
 
-export const setMailAccessPolicy = (allowPrivateIm: boolean, allowSameTeamDelegation: boolean) =>
+export const setMailAccessPolicy = (
+  allowPrivateIm: boolean,
+  allowSameTeamDelegation: boolean,
+  allowSafeAttachmentsInAuthorizedContexts?: boolean,
+) =>
   invoke<MailSettingsState>('cmd_mail_set_access_policy', {
     allowPrivateIm,
     allowSameTeamDelegation,
+    ...(allowSafeAttachmentsInAuthorizedContexts !== undefined
+      ? { allowSafeAttachmentsInAuthorizedContexts }
+      : {}),
   });
+
+export const authorizeMailTask = (taskId: string, allowSafeAttachments = true) =>
+  invoke<MailSettingsState>('cmd_mail_authorize_task', {
+    taskId,
+    allowSafeAttachments,
+  });
+
+export const revokeMailTask = (taskId: string) =>
+  invoke<MailSettingsState>('cmd_mail_revoke_task', { taskId });
 
 export const addMailAccount = (name: string, provider: MailProvider, address: string, password: string) =>
   invoke<MailSettingsAccount>('cmd_mail_add_account', { name, provider, address, password });

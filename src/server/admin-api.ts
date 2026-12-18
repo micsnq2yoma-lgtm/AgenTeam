@@ -5409,7 +5409,12 @@ export type MailCommand = 'accounts' | 'search' | 'read' | 'attachment' | 'draft
 
 export const MAIL_COMMANDS: readonly MailCommand[] = ['accounts', 'search', 'read', 'attachment', 'draft-reply'];
 
-const MAIL_READONLY_COMMANDS: ReadonlySet<MailCommand> = new Set(['accounts', 'search', 'read']);
+const MAIL_NON_DESKTOP_ALLOWED_COMMANDS: ReadonlySet<MailCommand> = new Set([
+  'accounts',
+  'search',
+  'read',
+  'attachment',
+]);
 
 function resolveMailAdminCaller(command: MailCommand): { sidecarId: string } | AdminResponse {
   const context = getSessionEngine().getCurrentSessionContext();
@@ -5425,22 +5430,25 @@ function resolveMailAdminCaller(command: MailCommand): { sidecarId: string } | A
   }
   const turnOrigin = getSessionEngine().getCurrentTurnOrigin?.();
   if (turnOrigin && turnOrigin !== 'desktop') {
-    const canDelegateToRust = turnOrigin === 'im_private' || turnOrigin === 'session_inbox';
+    const canDelegateToRust =
+      turnOrigin === 'im_private'
+      || turnOrigin === 'session_inbox'
+      || turnOrigin === 'automation';
     if (!canDelegateToRust) {
       return {
         success: false,
         code: 'MAIL_SESSION_REQUIRED',
-        error: 'Mail is not available from IM groups, Tasks, Goals, or unknown origins.',
-        suggestion: 'Run the command from a desktop chat turn, or (for read-only commands when enabled) a 1v1 private IM chat or same-team 1-hop delegation.',
+        error: 'Mail is not available from IM groups or unknown origins.',
+        suggestion: 'Run the command from a desktop chat turn, or from an explicitly authorized 1v1 private IM, same-team 1-hop delegation, or scheduled Task.',
         suggestedCommand: 'agenteam mail --help',
       };
     }
-    if (!MAIL_READONLY_COMMANDS.has(command)) {
+    if (!MAIL_NON_DESKTOP_ALLOWED_COMMANDS.has(command)) {
       return {
         success: false,
         code: 'MAIL_DESKTOP_ONLY_ACTION',
-        error: 'Saving attachments and reply drafts is restricted to direct desktop chat Sessions.',
-        suggestion: '1v1 private IM and same-team delegated turns only allow read-only mail commands (accounts, search, read).',
+        error: 'Saving reply drafts is permanently restricted to direct desktop chat Sessions.',
+        suggestion: 'Run draft-reply directly from desktop chat.',
         suggestedCommand: 'agenteam mail --help',
       };
     }

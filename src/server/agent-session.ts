@@ -211,6 +211,10 @@ import {
   shouldRecordAdmissionActivity,
   type SessionActivityTurnFacts,
 } from './session-core/session-activity-policy';
+import {
+  mailAuthorizedTaskToolDenied,
+} from './session-core/mail-task-guard';
+import { evaluateMailTaskGuardActivation } from './utils/mail-task-guard-activation';
 import { extractAssistantTextFromStoredContent } from './inbox/latest-result';
 import { resolveVisibleUserTurnText } from './utils/session-message-preview';
 import {
@@ -218,7 +222,7 @@ import {
   type SessionMaterializationScenario,
 } from './utils/session-materialization';
 import { isManagedCodexProviderReady } from './utils/managed-codex-readiness';
-import { canonicalizeManagedProviderEnv, findEffectiveProvider, findProjectAgentByWorkspacePath, getDefaultEnabledOfficialToolIdsForWorkspace, getEffectiveMcpServers, getEffectiveOfficialToolIdsForSession, isCliToolRegistryEnabled, loadConfig as loadAdminConfig, resolveSessionBirthPermissionPolicy, resolveWorkspaceConfig } from './utils/admin-config';
+import { canonicalizeManagedProviderEnv, findEffectiveProvider, findProjectAgentByWorkspacePath, getConfigPath, getDefaultEnabledOfficialToolIdsForWorkspace, getEffectiveMcpServers, getEffectiveOfficialToolIdsForSession, isCliToolRegistryEnabled, loadConfig as loadAdminConfig, resolveSessionBirthPermissionPolicy, resolveWorkspaceConfig } from './utils/admin-config';
 import type { AgentConfig } from '../shared/types/agent';
 import {
   invalidateMcpEffectiveSnapshot,
@@ -2422,6 +2426,28 @@ import {
 } from './host-interaction';
 
 let currentScenario: InteractionScenario = { type: 'desktop' };
+// Turn-latched unattended mail-task guard state (Plan AAA, P1-1): once a cron
+// turn enters narrowed mode, revocation or transient config corruption MUST NOT
+// drop the guard back to null mid-turn.
+let mailTaskGuardLatchedForTurn: { taskId: string; active: boolean } | null = null;
+
+function latchMailTaskGuardForScenario(scenario: InteractionScenario): void {
+  if (scenario.type !== 'cron') {
+    mailTaskGuardLatchedForTurn = null;
+    return;
+  }
+  const taskId = scenario.taskId?.trim() ?? '';
+  if (!taskId) {
+    mailTaskGuardLatchedForTurn = null;
+    return;
+  }
+  if (mailTaskGuardLatchedForTurn?.taskId === taskId && mailTaskGuardLatchedForTurn.active) {
+    // Monotonic within a turn: never downgrade from active=true to false.
+    return;
+  }
+  const activation = evaluateMailTaskGuardActivation(taskId, getConfigPath());
+  mailTaskGuardLatchedForTurn = { taskId, active: activation.active };
+}
 
 /**
  * Set the interaction scenario for the current session.
@@ -2429,6 +2455,7 @@ let currentScenario: InteractionScenario = { type: 'desktop' };
  */
 export async function setInteractionScenario(scenario: InteractionScenario): Promise<void> {
   currentScenario = scenario;
+  latchMailTaskGuardForScenario(scenario);
   if (shouldUseNonBypassForHostAskUserQuestion(configState.currentPermissionMode, scenario)) {
     await lifecycleState.query?.setPermissionMode('acceptEdits').catch(err => {
       console.warn('[agent] failed to switch native-card channel session out of bypassPermissions:', err);
@@ -2444,6 +2471,7 @@ export async function setInteractionScenario(scenario: InteractionScenario): Pro
  */
 export function resetInteractionScenario(): void {
   currentScenario = { type: 'desktop' };
+  mailTaskGuardLatchedForTurn = null;
   if (isDebugMode) {
     console.log('[agent] Interaction scenario reset to desktop');
   }
@@ -4109,6 +4137,52 @@ function currentGroupToolDenied(tool: string, server?: unknown): boolean {
     || !!request?.source?.endsWith('_group')
     || (!owner && (currentScenario.type === 'im' || currentScenario.type === 'agent-channel')
       && currentScenario.sourceType === 'group');
+}
+
+function currentMailTaskToolDenial(tool: string, input: unknown, server?: unknown): string | null {
+  if (currentScenario.type !== 'cron') return null;
+  const taskId = currentScenario.taskId?.trim() ?? '';
+  if (!taskId) return null;
+  // Once latched active for this cron turn, never re-read config to reopen
+  // the tool surface (prevents mid-turn revocation or config-corruption fail-open).
+  if (!mailTaskGuardLatchedForTurn || mailTaskGuardLatchedForTurn.taskId !== taskId) {
+    latchMailTaskGuardForScenario(currentScenario);
+  } else if (!mailTaskGuardLatchedForTurn.active) {
+    // One-way escalation only: if authorization was granted or config became
+    // unreadable mid-turn, tighten the guard; never relax it.
+    const recheck = evaluateMailTaskGuardActivation(taskId, getConfigPath());
+    if (recheck.active) {
+      mailTaskGuardLatchedForTurn = { taskId, active: true };
+    }
+  }
+  if (!mailTaskGuardLatchedForTurn?.active) {
+    return null;
+  }
+  return mailAuthorizedTaskToolDenied({
+    toolName: tool,
+    input,
+    workspacePath: agentDir,
+    mcpServer: server,
+  });
+}
+
+/** Test-only accessor exercising the real turn-latched guard wiring in agent-session. */
+export function _evaluateCurrentMailTaskToolDenialForTest(
+  tool: string,
+  input: unknown,
+  server?: unknown,
+  workspaceOverride?: string,
+): string | null {
+  if (workspaceOverride !== undefined) {
+    const prev = agentDir;
+    agentDir = workspaceOverride;
+    try {
+      return currentMailTaskToolDenial(tool, input, server);
+    } finally {
+      agentDir = prev;
+    }
+  }
+  return currentMailTaskToolDenial(tool, input, server);
 }
 
 /** Resolve Bridge caller identity from the request currently owning SDK output. */
@@ -12227,6 +12301,10 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         if (currentGroupToolDenied(toolName, options.mcpServer)) {
           return { behavior: 'deny' as const, message: 'Tool unavailable for this group request' };
         }
+        const mailTaskDenial = currentMailTaskToolDenial(toolName, input, options.mcpServer);
+        if (mailTaskDenial) {
+          return { behavior: 'deny' as const, message: mailTaskDenial };
+        }
         // First check MCP tool permission based on user's enabled MCP servers
         const mcpCheck = checkMcpToolPermission(toolName, options.mcpServer);
         if (!mcpCheck.allowed) {
@@ -12613,6 +12691,11 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               if (currentGroupToolDenied(pre.tool_name, pre.mcp_server)) return {
                 hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
                   permissionDecision: 'deny' as const, permissionDecisionReason: 'Tool unavailable for this group request' },
+              };
+              const mailTaskDenial = currentMailTaskToolDenial(pre.tool_name, pre.tool_input, pre.mcp_server);
+              if (mailTaskDenial) return {
+                hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
+                  permissionDecision: 'deny' as const, permissionDecisionReason: mailTaskDenial },
               };
               const mcpCheck = checkMcpToolPermission(pre.tool_name, pre.mcp_server);
               if (!mcpCheck.allowed) return {

@@ -287,6 +287,15 @@ pub(crate) struct SessionProcessSource {
     /// Server-authoritative 1-hop same-team delegation provenance attached by
     /// Rust during inbox delivery (`None` unless this turn is an admitted 1-hop delegation).
     pub(crate) active_delegation: Option<crate::session_activity::DelegationProvenance>,
+    /// True only when this live Sidecar is executing the Builtin runtime
+    /// (capable of enforcing strict unattended tool-surface narrowing).
+    pub(crate) is_builtin_runtime: bool,
+    /// Authoritative scheduled Task ID owning the currently executing
+    /// `Automation` turn (`None` unless exactly one `SidecarOwner::Task` and no
+    /// `SidecarOwner::Goal` holds this Sidecar during an `Automation` turn).
+    pub(crate) active_task_id: Option<String>,
+    /// Execution turn ID reported over the activity-token channel (`None` when idle).
+    pub(crate) active_turn_id: Option<String>,
 }
 
 /// True when every owner of a Sidecar is a desktop surface the user is looking
@@ -700,6 +709,31 @@ impl SidecarManager {
                 } else {
                     None
                 },
+                is_builtin_runtime: sidecar
+                    .runtime
+                    .as_deref()
+                    .is_none_or(|rt| rt.is_empty() || rt == "builtin"),
+                active_task_id: if sidecar.activity_binding.active_turn_origin
+                    == Some(crate::session_activity::TurnOriginKind::Automation)
+                    && !sidecar
+                        .owners
+                        .iter()
+                        .any(|owner| matches!(owner, SidecarOwner::Goal(_)))
+                {
+                    let mut task_owners = sidecar.owners.iter().filter_map(|owner| match owner {
+                        SidecarOwner::Task(id) => Some(id.clone()),
+                        _ => None,
+                    });
+                    let first = task_owners.next();
+                    if task_owners.next().is_some() {
+                        None
+                    } else {
+                        first
+                    }
+                } else {
+                    None
+                },
+                active_turn_id: sidecar.activity_binding.active_turn_id.clone(),
             })
     }
 
