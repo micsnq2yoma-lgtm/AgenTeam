@@ -275,10 +275,85 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     expect(onSwitchToChatMode).toHaveBeenCalledTimes(10);
   });
 
+  it('links a dedicated sliding thumb layer to the active mode while keeping tab buttons transparent', () => {
+    renderSidebar();
+    const modeSwitch = document.querySelector<HTMLElement>('[data-global-sidebar-mode-switch]')!;
+    const chatTab = modeSwitch.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-tab="chat"]')!;
+    const meetingTab = modeSwitch.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-tab="meeting"]')!;
+    const slider = modeSwitch.querySelector<HTMLElement>('[data-global-sidebar-mode-slider]')!;
+
+    expect(slider).toBeInTheDocument();
+    expect(slider).toHaveAttribute('aria-hidden', 'true');
+    expect(slider).toHaveAttribute('data-workspace-mode', 'chat');
+    expect(slider).toHaveClass('global-sidebar-mode-seg-slider', 'pointer-events-none', 'motion-reduce:transition-none');
+    expect(slider.style.transform).toBe('translateX(0%)');
+    expect(slider).not.toHaveAttribute('tabindex');
+
+    fireEvent.click(meetingTab);
+    expect(slider).toHaveAttribute('data-workspace-mode', 'meeting');
+    expect(slider.style.transform).toBe('translateX(100%)');
+    expect(meetingTab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(chatTab);
+    expect(slider).toHaveAttribute('data-workspace-mode', 'chat');
+    expect(slider.style.transform).toBe('translateX(0%)');
+    expect(chatTab).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('uses the dedicated SquarePenIcon on both expanded and collapsed create-session entries', () => {
+    renderSidebar();
+    const createBtn = document.querySelector<HTMLElement>('[data-global-sidebar-nav-card="create-session"]')!;
+    const icon = createBtn.querySelector('svg')!;
+    expect(icon).toHaveClass('app-icon', 'app-icon-square-pen');
+    expect(icon).not.toHaveClass('app-icon-edit');
+    const paths = [...icon.querySelectorAll('path')].map((path) => path.getAttribute('d'));
+    expect(paths).toEqual([
+      'M10.25 4H6.5A2.75 2.75 0 0 0 3.75 6.75v6.75A2.75 2.75 0 0 0 6.5 16.25h6.75A2.75 2.75 0 0 0 16 13.5V9.75',
+      'M14.3 3.45a1.55 1.55 0 0 1 2.2 2.2l-5.7 5.7-2.7.65.65-2.7z',
+    ]);
+
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+    const primaryNav = document.querySelector<HTMLElement>('[data-global-sidebar-primary-nav]')!;
+    const collapsedCreateBtn = within(primaryNav).getByRole('button', { name: '创建新会话' });
+    expect(collapsedCreateBtn.querySelector('svg')).toHaveClass('app-icon', 'app-icon-square-pen');
+    expect(collapsedCreateBtn.querySelector('svg.app-icon-edit')).not.toBeInTheDocument();
+  });
+
   it('keeps lightweight segmented mode switch styles and preserves 180deg team-list flipper rules', () => {
     const sidebarCss = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8');
     const rule = (selector: string) => sidebarCss.split(selector + ' {')[1]?.split('}')[0];
-    expect(rule('.global-sidebar-mode-segmented')).toContain('grid-template-columns: 1fr 1fr');
+    const segmentedRule = rule('.global-sidebar-mode-segmented') ?? '';
+    expect(segmentedRule).toContain('grid-template-columns: 1fr 1fr');
+    expect(segmentedRule).toContain('position: relative');
+    expect(segmentedRule).toContain('padding: 3px');
+    expect(segmentedRule).toContain('gap: 0');
+    expect(segmentedRule).toContain('height: 36px');
+
+    const sliderRule = rule('.global-sidebar-mode-seg-slider') ?? '';
+    expect(sliderRule).toContain('position: absolute');
+    expect(sliderRule).toContain('left: 3px');
+    expect(sliderRule).toContain('width: calc(50% - 3px)');
+    expect(sliderRule).toContain('background: var(--paper-elevated)');
+    expect(sliderRule).toContain('box-shadow: var(--theme-shadow-xs), 0 0 0 1px var(--line)');
+    expect(sliderRule).toContain('transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1)');
+    expect(sliderRule).toContain('pointer-events: none');
+
+    const segBtnRule = rule('.global-sidebar-mode-seg-btn') ?? '';
+    expect(segBtnRule).toContain('background: transparent');
+    expect(segBtnRule).toContain('position: relative');
+
+    const selectedBtnRule = rule(".global-sidebar-mode-seg-btn[aria-selected='true']") ?? '';
+    expect(selectedBtnRule).toContain('color: var(--ink)');
+    expect(selectedBtnRule).toContain('font-weight: 600');
+    expect(selectedBtnRule).not.toContain('background:');
+    expect(selectedBtnRule).not.toContain('box-shadow:');
+
+    const reducedMotionStart = sidebarCss.indexOf('@media (prefers-reduced-motion: reduce)');
+    expect(reducedMotionStart).toBeGreaterThan(-1);
+    const sidebarMotionBlock = sidebarCss.slice(reducedMotionStart);
+    expect(sidebarMotionBlock).toContain('.global-sidebar-mode-seg-slider');
+    expect(sidebarMotionBlock).toContain('transition: none');
+
     expect(rule('.global-sidebar-mode-flipper')).toContain('transform-style: preserve-3d');
     expect(rule(".global-sidebar-mode-flipper[data-workspace-mode='meeting']")).toContain('rotateY(180deg)');
     expect(rule('.global-sidebar-mode-face.is-entering .global-sidebar-mode-stagger-item')).toContain('global-sidebar-stagger-float');

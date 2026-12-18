@@ -7,6 +7,7 @@ import {
   CheckIcon,
   ChevronUpIcon,
   ClipboardListIcon,
+  EditIcon,
   HandIcon,
   ListFilterIcon,
   PinIcon,
@@ -16,6 +17,7 @@ import {
   SettingsIcon,
   ShieldCheckIcon,
   StarIcon,
+  SquarePenIcon,
   TasksIcon,
   ZapIcon,
 } from './AppIcons';
@@ -85,6 +87,23 @@ describe('AppIcons', () => {
     expect(centerHole).toHaveAttribute('cx', '12');
     expect(centerHole).toHaveAttribute('cy', '12');
     expect(centerHole).toHaveAttribute('r', '3.2');
+  });
+
+  it('draws SquarePenIcon as the 1-square-pen outline without altering EditIcon', () => {
+    const { container } = render(<SquarePenIcon />);
+    const svg = container.querySelector('svg')!;
+    const paths = [...svg.querySelectorAll('path')].map((path) => path.getAttribute('d'));
+
+    expect(svg).toHaveClass('app-icon', 'app-icon-square-pen');
+    expect(Number(svg.getAttribute('stroke-width'))).toBeCloseTo(1.35);
+    expect(svg).toHaveAttribute('viewBox', '1.75 1.75 16.5 16.5');
+    expect(paths).toEqual([
+      'M10.25 4H6.5A2.75 2.75 0 0 0 3.75 6.75v6.75A2.75 2.75 0 0 0 6.5 16.25h6.75A2.75 2.75 0 0 0 16 13.5V9.75',
+      'M14.3 3.45a1.55 1.55 0 0 1 2.2 2.2l-5.7 5.7-2.7.65.65-2.7z',
+    ]);
+
+    const { container: editContainer } = render(<EditIcon />);
+    expect(editContainer.querySelector('svg')).toHaveClass('app-icon', 'app-icon-edit');
   });
 
   it('draws ListFilterIcon as centered 3-bar descending Lucide list-filter geometry', () => {
