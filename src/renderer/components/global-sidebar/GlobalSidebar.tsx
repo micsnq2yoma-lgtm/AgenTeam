@@ -21,6 +21,7 @@ import {
   RefreshIcon,
   UndoIcon,
   SlidersIcon,
+  SquarePenIcon,
   StarIcon,
   TrashIcon,
   CloseIcon,
@@ -1912,6 +1913,13 @@ export default memo(function GlobalSidebar({
                 data-workspace-mode={workspaceMode}
                 className={`global-sidebar-mode-segmented w-full ${isModeFlipping ? 'is-flipping' : ''}`}
               >
+                <span
+                  aria-hidden="true"
+                  data-global-sidebar-mode-slider
+                  data-workspace-mode={workspaceMode}
+                  className="global-sidebar-mode-seg-slider pointer-events-none motion-reduce:transition-none"
+                  style={{ transform: workspaceMode === 'meeting' ? 'translateX(100%)' : 'translateX(0%)' }}
+                />
                 <button
                   type="button"
                   role="tab"
@@ -1955,7 +1963,7 @@ export default memo(function GlobalSidebar({
                   data-global-sidebar-nav-card="create-session"
                   className="global-sidebar-nav-row is-create text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
-                  <EditIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
+                  <SquarePenIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{t('globalSidebar.createSession')}</span>
                   <span
                     className="global-sidebar-nav-meta text-xs"

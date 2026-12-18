@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,13 +38,25 @@ describe('SettingsSidebar', () => {
 
     const activeBtn = screen.getByRole('button', { name: String(i18n.t('settings:sidebar.nav.general')) });
     expect(activeBtn).toHaveAttribute('aria-current', 'page');
-    expect(activeBtn).toHaveClass('settings-nav-active', 'rounded-lg', 'bg-[var(--paper-inset)]', 'font-semibold', 'text-[var(--ink)]');
+    expect(activeBtn).toHaveClass('settings-nav-active', 'rounded-md', 'bg-[var(--paper-inset)]', 'font-semibold', 'text-[var(--ink)]');
+    expect(activeBtn).not.toHaveClass('rounded-lg');
 
     const inactiveBtn = screen.getByRole('button', { name: String(i18n.t('settings:sidebar.nav.about')) });
     expect(inactiveBtn).not.toHaveAttribute('aria-current');
-    expect(inactiveBtn).toHaveClass('rounded-lg', 'font-medium', 'text-[var(--ink-muted)]');
+    expect(inactiveBtn).toHaveClass('rounded-md', 'font-medium', 'text-[var(--ink-muted)]');
+    expect(inactiveBtn).not.toHaveClass('rounded-lg');
 
     const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
     expect(indexCss).not.toContain('.settings-nav-active::before');
+    expect(indexCss).toContain('--radius-md: var(--theme-radius-md);');
+
+    // Every built-in theme maps md radius to the 8px 1B selected-row radius.
+    const themesDir = resolve(process.cwd(), 'src/renderer/theme/themes');
+    const themeCssFiles = readdirSync(themesDir).filter((file) => file.endsWith('.css'));
+    expect(themeCssFiles.length).toBeGreaterThan(0);
+    for (const themeFile of themeCssFiles) {
+      const themeCss = readFileSync(resolve(themesDir, themeFile), 'utf8');
+      expect(themeCss, themeFile).toContain('--theme-radius-md: 8px;');
+    }
   });
 });
