@@ -20,7 +20,6 @@ import {
 } from '../../shared/integrated-runtimes/identity';
 import {
   createRuntimeBackedProviderIdentity,
-  isPermissionModeForRuntimeIdentity,
   projectManagedCodexPermissionToRuntime,
   type RuntimeBackedProviderIdentity,
 } from '../../shared/providerExecution';

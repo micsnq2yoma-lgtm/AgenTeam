@@ -1804,7 +1804,7 @@ describe('legacy employee records without teamAgentId', () => {
             archivedSessionIds: [],
           },
           { ...baseEmployee, id: 'emp-other', name: '其他会话员工', activeSessionId: 'sess-other' },
-          { ...baseEmployee, id: 'emp-deleted-session', name: '已删除会话', activeSessionId: 'sess-bound-1' },
+          { ...baseEmployee, id: 'emp-deleted-session', name: '已删除会话', activeSessionId: 'sess-deleted-by-session' },
           { ...baseEmployee, id: 'emp-deleted-row', name: '已删除员工', activeSessionId: 'sess-bound-1' },
         ],
         deletedEmployeeIds: ['emp-deleted-row'],
