@@ -116,6 +116,10 @@ function renderSidebar(overrides: Partial<ComponentProps<typeof GlobalSidebar>> 
   return render(<GlobalSidebar {...props} />);
 }
 
+function workspaceListScope() {
+  return within(document.querySelector<HTMLElement>('[data-global-sidebar-workspace-list]')!);
+}
+
 describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -149,7 +153,7 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     renderSidebar();
 
     await waitFor(() => {
-      expect(screen.getByText('Alpha 团队')).toBeInTheDocument();
+      expect(workspaceListScope().getByText('Alpha 团队')).toBeInTheDocument();
     });
 
     const modeSwitch = document.querySelector<HTMLElement>('[data-global-sidebar-mode-switch]')!;
@@ -285,7 +289,7 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     renderSidebar();
 
     await waitFor(() => {
-      expect(screen.getByText('Alpha 团队')).toBeInTheDocument();
+      expect(workspaceListScope().getByText('Alpha 团队')).toBeInTheDocument();
     });
 
     const modeSwitch = document.querySelector<HTMLElement>('[data-global-sidebar-mode-switch]')!;
@@ -304,7 +308,7 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     renderSidebar({ tabs: [meetingTabObj], activeTab: meetingTabObj });
 
     await waitFor(() => {
-      expect(screen.getByText('Alpha 团队')).toBeInTheDocument();
+      expect(workspaceListScope().getByText('Alpha 团队')).toBeInTheDocument();
     });
 
     const modeSwitch = document.querySelector<HTMLElement>('[data-global-sidebar-mode-switch]')!;
@@ -314,7 +318,7 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     expect(meetingTab).toHaveAttribute('aria-selected', 'true');
     expect(meetingTab).toHaveAttribute('aria-current', 'page');
     expect(flipper).toHaveAttribute('data-workspace-mode', 'meeting');
-    const teamCard = screen.getByText('Alpha 团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const teamCard = workspaceListScope().getByText('Alpha 团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     expect(teamCard.classList.contains('global-sidebar-team-card')).toBe(true);
     expect(window.localStorage.getItem('agenteam:sidebar-workspace-mode:v1')).toBe('meeting');
   });

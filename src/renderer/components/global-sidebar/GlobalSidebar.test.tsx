@@ -245,6 +245,10 @@ function sidebar(overrides: Partial<SidebarProps> = {}) {
   );
 }
 
+function workspaceListScope() {
+  return within(document.querySelector<HTMLElement>('[data-global-sidebar-workspace-list]')!);
+}
+
 function renderSidebar(overrides: Partial<SidebarProps> = {}) {
   return render(sidebar(overrides));
 }
@@ -490,7 +494,7 @@ describe('GlobalSidebar rail flyout', () => {
     ];
     const source = JSON.stringify(mocks.projects);
     renderSidebar();
-    expect(screen.getByText('Healthy workspace')).toBeInTheDocument();
+    expect(workspaceListScope().getByText('Healthy workspace')).toBeInTheDocument();
     expect(screen.queryByText('Bad path')).not.toBeInTheDocument();
     expect(screen.queryByText('Duplicate one')).not.toBeInTheDocument();
     expect(JSON.stringify(mocks.projects)).toBe(source);
@@ -959,7 +963,7 @@ describe('GlobalSidebar rail flyout', () => {
 
     const addButton = screen.getByRole('button', { name: String(i18n.t('launcher:newAgentPanel.title')) });
     const viewOptionsButton = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.workspaceViewOptions')) });
-    const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const workspaceRow = workspaceListScope().getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const newChatButton = within(workspaceRow).getByRole('button', { name: String(i18n.t('app:globalSidebar.newChatHere')) });
     const moreButton = within(workspaceRow).getByRole('button', { name: String(i18n.t('launcher:workspaceCard.more')) });
 
@@ -993,7 +997,7 @@ describe('GlobalSidebar rail flyout', () => {
     renderSidebar();
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
-    const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const workspaceRow = workspaceListScope().getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     expect(workspaceRow).toHaveClass('select-none');
 
     const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 });
@@ -1754,7 +1758,7 @@ describe('GlobalSidebar rail flyout', () => {
     const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
     expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-full', 'flex-1');
 
-    const activeRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const activeRow = workspaceListScope().getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const inactiveRow = screen.getByText('Project two').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const activeTitle = activeRow.querySelector('[data-global-sidebar-workspace-title]');
     const inactiveTitle = inactiveRow.querySelector('[data-global-sidebar-workspace-title]');
@@ -1820,7 +1824,7 @@ describe('GlobalSidebar rail flyout', () => {
     }));
     renderSidebar({ tabs: [meetingTab], activeTab: meetingTab });
 
-    const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const workspaceRow = workspaceListScope().getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const workspaceToggle = workspaceRow.querySelector<HTMLButtonElement>('[data-global-sidebar-team-toggle]')!;
     const branch = workspaceRow.nextElementSibling as HTMLElement;
     const toggleChevron = workspaceToggle.querySelector('svg');
@@ -2045,7 +2049,7 @@ describe('GlobalSidebar rail flyout', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
     const region = screen.getByRole('region', { name: '团队管理' });
-    const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const workspaceRow = workspaceListScope().getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const moreButton = within(workspaceRow).getByRole('button', { name: String(i18n.t('launcher:workspaceCard.more')) });
     fireEvent.click(moreButton);
     fireEvent.click(screen.getByText(String(i18n.t('launcher:workspaceCard.remove'))));
@@ -2064,7 +2068,7 @@ describe('GlobalSidebar rail flyout', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
     const region = screen.getByRole('region', { name: '团队管理' });
-    const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const workspaceRow = workspaceListScope().getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const moreButton = within(workspaceRow).getByRole('button', { name: String(i18n.t('launcher:workspaceCard.more')) });
     fireEvent.click(moreButton);
     const pinItem = screen.getByText(String(i18n.t('launcher:workspaceCard.pin')));
@@ -2112,7 +2116,7 @@ describe('GlobalSidebar rail flyout', () => {
     expandAllTeamCards();
 
     expect(document.querySelector('[data-global-sidebar-workspace-list]')).not.toHaveClass('space-y-1');
-    const workspaceRow = screen.getByText('Project one').closest('[data-global-sidebar-workspace-row]');
+    const workspaceRow = workspaceListScope().getByText('Project one').closest('[data-global-sidebar-workspace-row]');
     expect(workspaceRow).toHaveAttribute('aria-current', 'page');
     expect(workspaceRow).not.toHaveClass('bg-[var(--paper-elevated)]', 'shadow-sm');
     expect(workspaceRow?.querySelector('[data-global-sidebar-workspace-actions]')).toHaveClass('global-sidebar-workspace-actions');
@@ -2240,7 +2244,7 @@ describe('GlobalSidebar rail flyout', () => {
 
     const rowFor = (title: string) => screen.getByText(title).closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     const activeRow = rowFor('Active session');
-    const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const workspaceRow = workspaceListScope().getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     expect(workspaceRow).not.toHaveAttribute('aria-current');
     expect(workspaceRow).not.toHaveClass('bg-[var(--hover-bg)]');
     expect(workspaceRow.querySelector('[data-global-sidebar-workspace-title]')).toHaveClass('font-semibold');
@@ -2299,7 +2303,7 @@ describe('GlobalSidebar rail flyout', () => {
     const view = renderSidebar({ tabs: [meetingTab, running], activeTab: meetingTab });
     if (preferredMode === 'rail') fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
-    const workspaceRow = (name: string) => screen.getByText(name).closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const workspaceRow = (name: string) => workspaceListScope().getByText(name).closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const statusDot = (name: string) => workspaceRow(name).querySelector('[data-team-card-status]');
     expect(workspaceRow('Project A')).toHaveAttribute('aria-expanded', 'false');
     expect(document.querySelector('[data-global-sidebar-session-row]')).toBeNull();
@@ -2331,7 +2335,7 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.activity.set('session-5', 'running');
     renderSidebar({ tabs: [meetingTab], activeTab: meetingTab });
     expandAllTeamCards();
-    const workspaceRow = screen.getByText('Project A').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const workspaceRow = workspaceListScope().getByText('Project A').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const expectRunning = () => expect(workspaceRow.querySelector('[data-team-card-status]'))
       .toHaveAttribute('data-team-card-status', 'running');
     expect(document.querySelectorAll('[data-global-sidebar-session-row]')).toHaveLength(5);
@@ -3117,7 +3121,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
 
     // No standalone hover gear button on the team row; keep only More (...) and New (+).
     expect(document.querySelector('[data-global-sidebar-team-settings-trigger]')).toBeNull();
-    const teamRow = screen.getByText('AgenTeam').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const teamRow = workspaceListScope().getByText('AgenTeam').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const hoverActions = teamRow.querySelector<HTMLElement>('[data-global-sidebar-workspace-actions]')!;
     expect(within(hoverActions).getAllByRole('button').map((btn) => btn.getAttribute('aria-label'))).toEqual([
       '更多',
@@ -3172,7 +3176,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     });
 
     const openRemoveDialogFor = (name: string) => {
-      const row = screen.getByText(name).closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+      const row = workspaceListScope().getByText(name).closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
       const actions = row.querySelector<HTMLElement>('[data-global-sidebar-workspace-actions]')!;
       fireEvent.click(within(actions).getByRole('button', { name: '更多' }));
       fireEvent.click(screen.getByRole('button', { name: '移除' }));
@@ -3746,7 +3750,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(document.querySelector('[data-global-sidebar-create-team-picker]')).toBeNull();
 
     // Empty-team fallback: auto-creates a Default Team and opens a new session under it
-    mocks.projects.length = 0;
+    mocks.projects = [];
     onNewTaskInWorkspace.mockClear();
     const autoCreatedTeam = { id: 'team-default-auto', name: '默认团队', path: '/Users/me/.agenteam/projects/default-team' };
     mocks.addProject.mockResolvedValueOnce(autoCreatedTeam);
@@ -3910,10 +3914,10 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     renderSidebar({ tabs: [meetingTab], activeTab: meetingTab, onOpenSession });
 
     await waitFor(() => {
-      expect(screen.getByText('ATM修改-Gemini')).toBeInTheDocument();
+      expect(workspaceListScope().getByText('ATM修改-Gemini')).toBeInTheDocument();
     });
 
-    const teamCard = screen.getByText('ATM修改-Gemini').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const teamCard = workspaceListScope().getByText('ATM修改-Gemini').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const togglePill = teamCard.querySelector<HTMLButtonElement>('[data-global-sidebar-team-toggle]')!;
 
     // 1. Collapsed by default with pure minister head avatar, pinned icon, summary, and member count pill
@@ -4038,10 +4042,10 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     renderSidebar({ tabs: [meetingTab], activeTab: meetingTab, onOpenSession });
 
     await waitFor(() => {
-      expect(screen.getByText('Agy 团队')).toBeInTheDocument();
+      expect(workspaceListScope().getByText('Agy 团队')).toBeInTheDocument();
     });
 
-    const teamCard = screen.getByText('Agy 团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const teamCard = workspaceListScope().getByText('Agy 团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     expect(teamCard).toHaveAttribute('aria-expanded', 'false');
 
     // 1. Create member on an antigravity team: verifies runtime + runtimeSource + native permissionMode
@@ -4140,10 +4144,10 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     renderSidebar({ tabs: [meetingTab], activeTab: meetingTab, onOpenSession });
 
     await waitFor(() => {
-      expect(screen.getByText('Codex 托管团队')).toBeInTheDocument();
+      expect(workspaceListScope().getByText('Codex 托管团队')).toBeInTheDocument();
     });
 
-    const teamCard = screen.getByText('Codex 托管团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const teamCard = workspaceListScope().getByText('Codex 托管团队').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     fireEvent.click(teamCard.querySelector<HTMLButtonElement>('[data-global-sidebar-team-add-member]')!);
     fireEvent.change(screen.getByLabelText(/成员名称/), { target: { value: '云韵' } });
 
