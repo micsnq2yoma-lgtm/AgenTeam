@@ -2689,9 +2689,15 @@ function WorkspaceTree({
       const teamId = employeeTeamId(emp);
       return !teamId || ownershipContext.liveTeamIds.has(teamId);
     });
+    const ambiguous = new Set<string>();
     for (const emp of liveEmployees) {
-      if (emp.activeSessionId) {
-        byActive.set(emp.activeSessionId, emp);
+      const sid = emp.activeSessionId;
+      if (!sid || ambiguous.has(sid)) continue;
+      if (byActive.has(sid)) {
+        byActive.delete(sid);
+        ambiguous.add(sid);
+      } else {
+        byActive.set(sid, emp);
       }
     }
     return {

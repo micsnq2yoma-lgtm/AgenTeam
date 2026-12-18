@@ -167,14 +167,19 @@ pub async fn cmd_new_desktop_session<R: Runtime>(
     state: tauri::State<'_, ManagedSidecarManager>,
     oldSessionId: String,
     tabId: String,
+    employeeId: Option<String>,
 ) -> Result<NewDesktopSessionResult, String> {
+    let target = uuid::Uuid::new_v4().to_string();
+    let turn = employeeId.map(|id| crate::employee_store::PublishedTurn::reserve(id, &oldSessionId, &target)).transpose()?;
     if let Some(result) =
-        crate::im::handover::new_channel_desktop_session(&app, state.inner(), &oldSessionId, &tabId)
+        crate::im::handover::new_channel_desktop_session(&app, state.inner(), &oldSessionId, &tabId, &target)
             .await?
     {
+        if let (Some(turn), Some(id)) = (&turn, &result.new_session_id) {
+            turn.commit(id)?;
+        }
         return Ok(result);
     }
-    let target = uuid::Uuid::new_v4().to_string();
     let Some(_lifecycle) = try_acquire_session_lifecycle(&[&oldSessionId, &target]).await else {
         return preserve_desktop_session(&app, state.inner(), &oldSessionId, &tabId).await;
     };
@@ -235,6 +240,7 @@ pub async fn cmd_new_desktop_session<R: Runtime>(
     {
         return Err("Session owners changed before new conversation committed".to_string());
     }
+    if let Some(turn) = turn { turn.commit(&target)?; }
     Ok(NewDesktopSessionResult::migrated(target))
 }
 
@@ -2989,6 +2995,7 @@ mod session_lifecycle_tests {
                     app.state(),
                     source.into(),
                     "recovering-tab".into(),
+                    None,
                 ),
             )
             .await
@@ -3047,6 +3054,7 @@ mod session_lifecycle_tests {
                     app.state(),
                     "discovery-source".into(),
                     "wrong-tab".into(),
+                    None,
                 )
             )
             .await
@@ -3059,6 +3067,7 @@ mod session_lifecycle_tests {
                     app.state(),
                     "discovery-source".into(),
                     "actual-tab".into(),
+                    None,
                 ),
             )
             .await
@@ -3239,6 +3248,94 @@ mod session_lifecycle_tests {
             .unwrap()
             .session_has_exact_owner("target", &SidecarOwner::Tab("tab".into())));
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn desktop_committed_transition_and_roster_agree_after_persistent_failure() {
+        use axum::{
+            routing::{get, post},
+            Json, Router,
+        };
+        let runtime_source = "b90ee5d4-0923-4c35-921c-8a2f87135df7";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let service = Router::new()
+            .route(
+                "/api/session-state",
+                get(move || async move { Json(serde_json::json!({"sessionId":runtime_source})) }),
+            )
+            .route(
+                "/api/session/new-conversation",
+                post(move |Json(payload): Json<serde_json::Value>| async move {
+                    assert_eq!(payload["sourceSessionId"], runtime_source);
+                    Json(serde_json::json!({"sessionId":"target"}))
+                }),
+            );
+        let server =
+            tauri::async_runtime::spawn(
+                async move { axum::serve(listener, service).await.unwrap() },
+            );
+        let sidecars = std::sync::Arc::new(std::sync::Mutex::new(SidecarManager::new()));
+        sidecars.lock().unwrap().insert_test_ready_frontend_sidecar(
+            "pending-tab",
+            port,
+            SidecarOwner::Tab("tab".into()),
+        );
+        let client = crate::local_http::json_client(Duration::from_secs(1));
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("employees.json");
+        let initial = serde_json::json!({"version":1,"employees":[{
+            "id":"desk","name":"desk","activeSessionId":"pending-tab","teamAgentId":"team",
+            "archivedSessionIds":["older"],"createdAt":"a","updatedAt":"a"
+        }]});
+        std::fs::write(&file, initial.to_string()).unwrap();
+        let turn = crate::employee_store::PublishedTurn::reserve_for_transition_test(temp.path().into());
+        let dispatch = super::transition_desktop_runtime_with_client(
+            &sidecars,
+            "pending-tab",
+            "target",
+            port,
+            super::DesktopTransitionMetadata {
+                channel_bound: false,
+                metadata_birth_pending: false,
+                metadata_indexed: true,
+            },
+            &client,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        super::commit_desktop_runtime_transition(
+            &sidecars,
+            "pending-tab",
+            "target",
+            "tab",
+            None,
+            dispatch,
+        )
+        .await
+        .unwrap();
+        assert!(sidecars
+            .lock()
+            .unwrap()
+            .session_has_exact_owner("target", &SidecarOwner::Tab("tab".into())));
+        server.abort();
+        crate::employee_store::PublishedTurn::fail_both_publications_for_test();
+        let outcome = turn.commit("target");
+        drop(turn);
+        let disk: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let roster = &disk["employees"][0];
+        let manager = sidecars.lock().unwrap();
+        let tab = SidecarOwner::Tab("tab".into());
+        let moved = manager.session_has_exact_owner("target", &tab);
+        assert_ne!(moved, manager.session_has_exact_owner("pending-tab", &tab));
+        if moved {
+            assert_eq!(roster["activeSessionId"], "target", "commit: {outcome:?}");
+            assert_eq!(roster["archivedSessionIds"], serde_json::json!(["older", "pending-tab"]));
+        } else {
+            assert!(outcome.is_err());
+            assert_eq!(disk, initial);
+        }
     }
 
     #[tokio::test]

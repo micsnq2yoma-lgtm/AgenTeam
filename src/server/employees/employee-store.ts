@@ -30,6 +30,8 @@ import {
   formatDuplicateEmployeeNameError,
   normalizeEmployeeNameKey,
 } from '../../shared/employeeName';
+import { isDeepStrictEqual } from 'node:util';
+import { uniqueActiveEmployee } from '../../shared/activeEmployee';
 import { collectContinuedSessionIds, normalizeContinuationOf } from '../../shared/sessionContinuation';
 
 export class DuplicateEmployeeNameError extends Error {
@@ -564,7 +566,18 @@ function filterAndDeduplicateEmployeesUnlocked(
       (emp) => !deletedEmpSet.has(emp.id) && (!deletedSessSet.has(emp.activeSessionId) || protectedIds.has(emp.id)),
     );
   }
+  // Do not let an unrelated read persist a name change on disputed records.
+  const seen = new Set<string>();
+  const disputed = new Set<string>();
+  for (const item of visible) {
+    if (seen.has(item.activeSessionId)) disputed.add(item.activeSessionId);
+    seen.add(item.activeSessionId);
+  }
   const { employees: deduplicated, renamed } = deduplicateTeamEmployeeNames(visible);
+  if (disputed.size && visible.some((item, index) =>
+    disputed.has(item.activeSessionId) && deduplicated[index]?.name !== item.name)) {
+    return { employees: visible, renamedCount: 0 };
+  }
   return { employees: deduplicated, renamedCount: renamed.length };
 }
 
@@ -581,6 +594,10 @@ function readVisibleEmployeesFromStore(
     }
   }
   return deduplicated;
+}
+
+function readEmployeesStrict(options?: EmployeeStoreOptions): EmployeeRecord[] {
+  return readVisibleEmployeesFromStore(readEmployeesStoreStrict(options), options);
 }
 
 export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] {
@@ -801,7 +818,7 @@ export function findEmployeeByActiveSessionId(
 ): EmployeeRecord | undefined {
   const sid = sessionId.trim();
   if (!sid) return undefined;
-  return readEmployees(options).find((employee) => employee.activeSessionId === sid);
+  return uniqueActiveEmployee(readEmployees({ ...options, readOnly: true }), sid);
 }
 
 export function assertUniqueEmployeeNameInTeam(
@@ -843,6 +860,15 @@ function readContinuedSessionIds(options?: EmployeeStoreOptions): Set<string> {
   }
 }
 
+// An explicit owner is not permission to remove another claimant.
+function renameRoster(sid: string, options?: EmployeeStoreOptions) {
+  const employees = readEmployeesStrict({ ...options, readOnly: true });
+  if (employees.filter(item => item.activeSessionId === sid).length > 1) {
+    throw Object.assign(new Error('Conflicting active session owners'), { code: 'EMPLOYEE_OWNER_CONFLICT' });
+  }
+  return employees;
+}
+
 export function assertUniqueEmployeeNameForSessionRename(
   sessionId: string,
   candidateName: string,
@@ -851,8 +877,8 @@ export function assertUniqueEmployeeNameForSessionRename(
   const sid = sessionId.trim();
   const trimmedName = candidateName.trim();
   if (!sid || !trimmedName) return null;
-  const employees = readEmployees(options);
-  const current = employees.find((item) => item.activeSessionId === sid);
+  const employees = renameRoster(sid, options);
+  const current = uniqueActiveEmployee(employees, sid);
   if (!current) return null;
   const continuedSessionIds = readContinuedSessionIds(options);
   const visiblePeers = continuedSessionIds.size > 0
@@ -878,8 +904,8 @@ export function resolveUniqueAutoTitleForSession(
   const trimmed = candidateTitle.trim();
   const sid = sessionId.trim();
   if (!sid || !trimmed) return trimmed;
-  const employees = readEmployees(options);
-  const current = employees.find((item) => item.activeSessionId === sid);
+  const employees = readEmployees({ ...options, readOnly: true });
+  const current = uniqueActiveEmployee(employees, sid);
   if (!current) return trimmed;
   const usedKeys = new Set<string>();
   for (const emp of employees) {
@@ -1062,8 +1088,12 @@ export function syncEmployeeNameForSession(
   if (!sid || !trimmedName) return null;
 
   return withEmployeesStoreLockSync(options, () => {
+    const auto = options?.mode === 'auto' || options?.onlyIfDefaultOrMatches !== undefined;
     const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
-    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, options);
+    const employees = auto
+      ? filterAndDeduplicateEmployeesUnlocked(store, { ...options, readOnly: true }).employees
+      : renameRoster(sid, options);
+    if (auto && !uniqueActiveEmployee(employees, sid)) return null;
     const idx = employees.findIndex((item) => item.activeSessionId === sid);
     if (idx < 0) return null;
 
@@ -1409,15 +1439,22 @@ export async function rebindEmployeeForContinuationSession(
 export function resetEmployeeActiveSession(
   employeeId: string,
   nextActiveSessionId: string,
-  options?: EmployeeStoreOptions,
+  options?: EmployeeStoreOptions & { expected?: EmployeeRecord },
 ): { employee: EmployeeRecord; previousSessionId: string } | null {
   return withEmployeesStoreLockSync(options, () => {
     const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
-    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, options);
+    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, { ...options, readOnly: true });
     const idx = employees.findIndex((item) => item.id === employeeId);
     if (idx < 0) return null;
     const current = employees[idx]!;
     const previousSessionId = current.activeSessionId;
+    if (options?.expected && !isDeepStrictEqual(options.expected, current)) return null;
+    if (!uniqueActiveEmployee(employees, previousSessionId)) return null;
+    if (!nextActiveSessionId.trim() || nextActiveSessionId.trim() !== nextActiveSessionId
+      || employees.some(item => (item !== current && item.activeSessionId === nextActiveSessionId)
+        || item.archivedSessionIds.includes(nextActiveSessionId))
+      || isSessionDeleted(nextActiveSessionId, options)) return null;
+    if (previousSessionId === nextActiveSessionId) return { employee: current, previousSessionId };
     const archived = current.archivedSessionIds.includes(previousSessionId)
       ? [...current.archivedSessionIds]
       : [...current.archivedSessionIds, previousSessionId];
@@ -1775,6 +1812,34 @@ export async function updateEmployeeDefaultsInStore(
   };
   return { ok: true, employee: updatedRecord };
   }
+}
+
+/** Revert just this publication's binding, preserving any intervening desk edit. */
+export function rollbackEmployeeTurn(
+  previous: EmployeeRecord,
+  published: EmployeeRecord,
+  options?: EmployeeStoreOptions,
+): void {
+  withEmployeesStoreLockSync(options, () => {
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
+    const current = uniqueActiveEmployee(store.employees, published.activeSessionId);
+    if (!current || current.id !== previous.id || current.teamAgentId !== previous.teamAgentId
+      || store.deletedEmployeeIds.includes(current.id)
+      || store.deletedSessionIds.includes(previous.activeSessionId)
+      || store.deletedSessionIds.includes(current.activeSessionId)
+      || store.employees.some(item => item.activeSessionId === previous.activeSessionId)) return;
+    if (isDeepStrictEqual(current, published)) {
+      store.employees[store.employees.indexOf(current)] = previous;
+    } else {
+      // A later rename, policy edit or archive append owns its timestamp.
+      current.activeSessionId = previous.activeSessionId;
+      if (!previous.archivedSessionIds.includes(previous.activeSessionId)) {
+        const added = current.archivedSessionIds.indexOf(previous.activeSessionId);
+        if (added >= 0) current.archivedSessionIds.splice(added, 1);
+      }
+    }
+    writeEmployeesStoreUnlocked(store, options, initialRaw);
+  });
 }
 
 function assertNotSymlinkChain(root: string, segments: readonly string[]): void {

@@ -2498,23 +2498,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     }
 
                     let command = model_commands::management_command(&text);
-                    if msg.source_type == ImSourceType::Group && command.is_some() {
-                        // Owner management commands stay silent in groups, except
-                        // `/team`: explain that switching is private-only instead
-                        // of silently dropping the request.
-                        if command == Some("/team") {
-                            let _ = send_immediate_reply(
-                                adapter_for_reply.as_ref(),
-                                &msg,
-                                team_commands::GROUP_PRIVATE_ONLY_ERROR,
-                            )
-                            .await;
-                        } else {
-                            complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg)
-                                .await;
-                        }
-                        continue;
-                    }
+                    include!("management_group_gate.inc.rs");
                     if matches!(command, Some("/provider" | "/mode")) {
                         let reply = if command == Some("/provider") { "/provider 已移除，请发送 /model 按供应商查看并选择模型。" } else { "/mode 已移除，IM 会话使用无需审批的权限策略。" };
                         let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, reply).await;
@@ -2579,6 +2563,17 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 .clone()
                         };
                         let _peer_guard = peer_lock.lock().await;
+                        let link = agent_link_for_loop.read().await.clone();
+                        let ownership = match link {
+                            Some(link) => config_store::check_private_turn(&session_key, &link.agent_id, &link.channel_id),
+                            None => Ok(()),
+                        };
+                        if let Err(error) = ownership {
+                            drop(_peer_guard);
+                            adapter_for_reply.ack_clear(&chat_id, &message_id).await;
+                            let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
+                            continue;
+                        }
                         let runtime = runtime_for_loop.read().await.clone();
                         let (client, workspace) = { let router = router_clone.lock().await; (router.http_client().clone(), router.peer_session_workspace(&session_key).unwrap_or_else(|| router.default_workspace_path())) };
                         let result = match model_commands::birth_im_session(&client, &manager_clone, &workspace.to_string_lossy(), &session_key).await {
@@ -3191,56 +3186,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         }
                     }
 
-                    if command == Some("/model") {
-                        let arg = text.split_once(char::is_whitespace).map(|(_, arg)| arg.trim()).unwrap_or("");
-                        let link = agent_link_for_loop.read().await.clone();
-                        let Some(link) = link else {
-                            let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, "当前渠道未绑定 Agent，无法选择模型。").await;
-                            continue;
-                        };
-                        let (client, session_id, workspace) = {
-                            let router = router_clone.lock().await;
-                            (router.http_client().clone(), router.get_peer_session(&session_key).filter(|peer| peer.metadata_indexed).map(|peer| peer.session_id.clone()), router.peer_session_workspace(&session_key).unwrap_or_else(|| router.default_workspace_path()).to_string_lossy().to_string())
-                        };
-                        if arg.is_empty() {
-                            if session_id.is_some() {
-                                let lock = { let mut locks = peer_locks_for_loop.lock().await; locks.entry(session_key.clone()).or_insert_with(|| Arc::new(Mutex::new(()))).clone() };
-                                let fence = lock.lock().await;
-                                let result = model_commands::ensure_peer_snapshot(&router_clone, &health_clone, &manager_clone, &session_key).await;
-                                drop(fence);
-                                if let Err(error) = result {
-                                    let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
-                                    continue;
-                                }
-                            }
-                            match model_commands::read_menu(&client, &manager_clone, &link.agent_id, session_id.as_deref()).await {
-                                Ok((menu, reply)) => {
-                                    if send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply).await.is_ok() {
-                                        interaction_menus_for_loop.lock().await.model_menus.insert(session_key.clone(), menu);
-                                    }
-                                }
-                                Err(error) => { let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await; }
-                            }
-                        } else {
-                            let existing_model_menu = interaction_menus_for_loop.lock().await.model_menus.get(&session_key).cloned();
-                            let result = match existing_model_menu {
-                                Some(menu) => match model_commands::resolve_menu_option(&menu, arg) {
-                                    Ok(option) => model_commands::select_model(model_commands::SelectionContext {
-                                        app: &app_clone, manager: &manager_clone, router: &router_clone, health: &health_clone,
-                                        peer_locks: &peer_locks_for_loop, session_key: &session_key, agent_id: &link.agent_id,
-                                        channel_id: &link.channel_id, workspace: &workspace,
-                                    }, &menu, &option).await,
-                                    Err(error) => Err(error),
-                                },
-                                None => Err("请先发送 /model 查看列表，再按序号选择模型。".to_string()),
-                            };
-                            interaction_menus_for_loop.lock().await.model_menus.remove(&session_key);
-                            let reply = result.unwrap_or_else(|error| format!("模型操作未完全成功：{error}"));
-                            let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply).await;
-                        }
-                        continue;
-                    }
-
+                    include!("model_command.inc.rs");
                     // ── Text-based approval commands (fallback for platforms without card callbacks) ──
                     let approval_decision = match text.as_str() {
                         "允许" | "同意" | "approve" => Some("allow_once"),
@@ -5248,3 +5194,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "model_command_tests.rs"]
+mod model_command_tests;

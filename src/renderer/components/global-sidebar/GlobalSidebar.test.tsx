@@ -1095,6 +1095,57 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it.each([false, true])('shows the persisted user title with duplicate active bindings (reverse=%s)', async reverse => {
+    mocks.isTauri = true;
+    const time = '2026-07-21T11:59:00.000Z';
+    const current = {
+      id: 'round-next', agentDir: '/work/round', title: '校对组长', titleSource: 'user' as const,
+      createdAt: time, lastActiveAt: time,
+    };
+    const formal = {
+      id: 'emp-a', teamAgentId: 'round-team', name: current.title, activeSessionId: current.id,
+      archivedSessionIds: ['round-old'], createdAt: time, updatedAt: time,
+    };
+    const other = { ...formal, id: current.id, name: 'New Chat', archivedSessionIds: [] };
+    const rows = reverse ? [other, formal] : [formal, other];
+    mocks.invoke.mockImplementation(async (cmd: string): Promise<unknown> =>
+      cmd === 'cmd_list_employees' ? rows : undefined);
+    mocks.projects.push({ id: 'round-team', agentId: 'round-team', name: '校对团队', path: current.agentDir });
+    mocks.taskData.sessions.push(current, { ...current, id: 'round-unrelated' });
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1, preferredMode: 'rail', collapsedWorkspaceKeys: [], showAutomationSessions: true, sessionView: 'all',
+    }));
+    const tab: Tab = { id: 'round-tab', view: 'chat', sessionId: current.id, agentDir: current.agentDir,
+      title: current.title, sidecarConfigDisposition: 'adopt' };
+    renderSidebar({ tabs: [tab], activeTab: tab, activeWorkspacePath: current.agentDir });
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    expandAllTeamCards();
+    // aria-current is assigned by activeTab.sessionId, independently of the rendered title.
+    const active = '[data-global-sidebar-session-row][aria-current="page"]';
+    async function checkRows() {
+      await act(async () => { await vi.advanceTimersByTimeAsync(32); });
+      const target = document.querySelector(active);
+      expect(document.querySelectorAll(active)).toHaveLength(1);
+      expect(target).toBeVisible();
+      expect(document.querySelector('[data-global-sidebar-session-row]:not([aria-current])'))
+        .toHaveTextContent(current.title);
+      expect.soft(target).toHaveTextContent(current.title);
+      expect.soft(target).not.toHaveTextContent(other.name);
+    }
+    await checkRows();
+    const calls = () => mocks.invoke.mock.calls.filter(([cmd]) => cmd === 'cmd_list_employees').length;
+    const before = calls();
+    expect(before).toBeGreaterThan(0);
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+        detail: { sessionId: current.id, title: current.title },
+      }));
+      await Promise.resolve();
+    });
+    await checkRows();
+    expect(calls()).toBeGreaterThan(before);
+  });
+
   it('renames an employee-bound sidebar row immediately with displayed employee name prefilled and survives listEmployees reload', async () => {
     mocks.isTauri = true;
     const storedEmployee = {

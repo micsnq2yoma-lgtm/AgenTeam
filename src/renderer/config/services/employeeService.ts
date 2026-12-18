@@ -1,3 +1,4 @@
+import { uniqueActiveEmployee } from '../../../shared/activeEmployee';
 import { normalizeCoordinatorGuardrails, type CoordinatorGuardrails } from '../../../shared/types/employee';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -127,7 +128,7 @@ function removeCachedEmployee(employeeId: string): void {
 export function applyOptimisticEmployeeNameForSession(sessionId: string, nextName: string): void {
   const trimmedSessionId = sessionId.trim();
   const trimmedName = nextName.trim();
-  if (!trimmedSessionId || !trimmedName) return;
+  if (!trimmedSessionId || !trimmedName || !uniqueActiveEmployee(cachedEmployees, trimmedSessionId)) return;
   let changed = false;
   const next = cachedEmployees.map((emp) => {
     if (emp.activeSessionId === trimmedSessionId && emp.name !== trimmedName) {

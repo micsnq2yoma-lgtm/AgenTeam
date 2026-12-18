@@ -196,7 +196,7 @@ export async function handlePatchSessionRoute(
         }
       } catch (dupError) {
         const errObj = dupError as { code?: string; message?: string; name?: string };
-        if (errObj?.name === 'DuplicateEmployeeNameError' || errObj?.code === 'EMPLOYEE_NAME_DUPLICATE') {
+        if (errObj?.code === 'EMPLOYEE_OWNER_CONFLICT' || errObj?.name === 'DuplicateEmployeeNameError' || errObj?.code === 'EMPLOYEE_NAME_DUPLICATE') {
           return deps.jsonResponse(
             {
               success: false,
@@ -299,6 +299,7 @@ export async function handlePatchSessionRoute(
         '[PATCH /sessions] Failed to sync employee name for renamed session:',
         syncError,
       );
+      return deps.jsonResponse({ success: false, error: 'Employee name sync failed. Reload and retry.' }, 500);
     }
   }
 

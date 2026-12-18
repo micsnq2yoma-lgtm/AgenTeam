@@ -16,6 +16,8 @@ vi.mock('@/utils/browserMock', () => ({
 
 import {
   __resetEmployeeStoreForTest,
+  applyOptimisticEmployeeNameForSession,
+  getEmployeesSnapshot,
   createEmployee,
   refreshEmployees,
   resetEmployeeTurn,
@@ -50,6 +52,28 @@ describe('useEmployees shared store', () => {
     vi.clearAllMocks();
     mocks.isTauri = true;
     __resetEmployeeStoreForTest();
+  });
+
+  it.each([false, true])('does not stamp an optimistic title on both candidates (reverse=%s)', async reverse => {
+    mocks.isTauri = true;
+    const a = { id: 'emp-a', teamAgentId: 'team', name: '原工位', activeSessionId: 'next',
+      archivedSessionIds: ['previous'], createdAt: '2026-01-01', updatedAt: '2026-01-02' };
+    const b = { ...a, id: 'next', name: 'New Chat', archivedSessionIds: [] };
+    const rows = reverse ? [b, a] : [a, b];
+    const original = rows.map(item => item.name);
+    mocks.invoke.mockResolvedValueOnce(rows);
+    function Names() {
+      return <div data-testid="names">{useEmployees().map(item => item.name).join('|')}</div>;
+    }
+    render(<Names />);
+    await waitFor(() => expect(screen.getByTestId('names').textContent).toBe(original.join('|')));
+    act(() => applyOptimisticEmployeeNameForSession('next', '手动改名'));
+    expect.soft(screen.getByTestId('names').textContent).toBe(original.join('|'));
+    expect.soft(getEmployeesSnapshot().map(item => item.name)).toEqual(original);
+    mocks.invoke.mockResolvedValueOnce([{ ...a, name: '手动改名' }]);
+    await act(async () => { await refreshEmployees({ force: true }); });
+    expect(screen.getByTestId('names').textContent).toBe('手动改名');
+    expect(getEmployeesSnapshot()).toEqual([{ ...a, name: '手动改名' }]);
   });
 
   it('loads once for multiple concurrent subscribers and updates all subscribers on resetEmployeeTurn', async () => {

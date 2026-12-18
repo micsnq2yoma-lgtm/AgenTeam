@@ -917,6 +917,7 @@ export type ResolveEmployeeActiveTargetResult =
         | 'ARGUMENT_REQUIRED'
         | 'employee_not_found'
         | 'employee_session_missing'
+        | 'SESSION_OWNERSHIP_AMBIGUOUS'
         | 'EMPLOYEE_DELETED'
         | 'SESSION_DELETED';
       error: string;
@@ -945,7 +946,9 @@ export function resolveEmployeeActiveTarget(
       error: `Employee '${employeeId}' has been deleted and cannot receive messages.`,
     };
   }
-  const employee = getEmployeeById(employeeId, options);
+  // Resolve and check competing claims on one snapshot without triggering name repair.
+  const roster = listEmployees(undefined, { ...options, readOnly: true });
+  const employee = roster.find(item => item.id === employeeId);
   if (!employee) {
     return {
       ok: false,
@@ -966,6 +969,13 @@ export function resolveEmployeeActiveTarget(
       ok: false,
       code: 'SESSION_DELETED',
       error: `Employee '${employeeId}' active session '${activeSessionId}' has been deleted.`,
+    };
+  }
+  if (roster.filter(item => item.activeSessionId === activeSessionId).length > 1) {
+    return {
+      ok: false,
+      code: 'SESSION_OWNERSHIP_AMBIGUOUS',
+      error: 'The active session has multiple employees.',
     };
   }
   return {
@@ -1846,6 +1856,11 @@ export async function handleEmployeeRename(
     };
   }
 
+  const roster = listEmployees(undefined, { homeDir: deps?.homeDir, readOnly: true });
+  const current = roster.find(item => item.id === employeeId);
+  if (current && roster.some(item => item !== current && item.activeSessionId === current.activeSessionId)) {
+    return { success: false, code: 'EMPLOYEE_OWNER_CONFLICT', error: 'Conflicting active session owners.' };
+  }
   let updated: EmployeeRecord | null;
   try {
     updated = renameEmployee(employeeId, nextName, { homeDir: deps?.homeDir });
@@ -1875,7 +1890,8 @@ export async function handleEmployeeRename(
         titleSource: 'user',
       });
     } catch {
-      // Best-effort session title sync; employee roster is already persisted.
+      return { success: false, code: 'SESSION_TITLE_SYNC_FAILED',
+        error: 'Employee name saved but session title sync failed. Retry the rename.' };
     }
   }
 

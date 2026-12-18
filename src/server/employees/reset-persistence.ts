@@ -2,7 +2,12 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { workspacePathsEqual } from '../../shared/workspacePath';
-import { getActiveSessionTranscript, publishSessionForHandoff, saveSessionMetadata } from '../SessionStore';
+import {
+  getActiveSessionTranscript,
+  getPersistedSessionMetadata,
+  publishSessionForHandoff,
+  saveSessionMetadata,
+} from '../SessionStore';
 import type { SessionMetadata } from '../types/session';
 import {
   readEmployeesStoreStrict, resolveAgenTeamHomeDir, resolveEmployeesFilePath, writeEmployeesStore,
@@ -115,11 +120,25 @@ export async function persistReset(
   }
   replace(store, next, deps);
   let publicationStarted = false;
+  let keepReservation = false;
   try {
     await (deps.saveMetadata ?? saveSessionMetadata)(metadata);
     publicationStarted = !deps.saveMetadata && metadata.transcriptFormat === 2;
     if (publicationStarted && !(await publishSessionForHandoff(metadata.id))) {
       throw new Error('Session publication failed.');
+    }
+    const active = getActiveSessionTranscript(metadata.id);
+    if (active) {
+      // Admission is irreversible while the writer remains open (a false flush
+      // leaves the same batch queued for retry). Only if the writer is already
+      // permanently closed with nothing persisted on disk can we roll back.
+      const confirmed = await active.writer.flushForMutation() || await active.writer.flushForMutation();
+      if (!confirmed || getPersistedSessionMetadata(metadata.id)?.employeeId !== employee.id) {
+        if (!active.writer.isClosed || getPersistedSessionMetadata(metadata.id)?.employeeId === employee.id) {
+          keepReservation = true;
+        }
+        throw new Error('Employee turn publication unconfirmed');
+      }
     }
     const published = readResetSession(next, metadata.agentDir, deps);
     const actual = resolveResetTarget({}, published);
@@ -134,11 +153,28 @@ export async function persistReset(
     checkedRoster(next, deps);
     return next;
   } catch (error) {
+    const activeOnError = getActiveSessionTranscript(next.activeSessionId);
+    if (!keepReservation && activeOnError) {
+      // If V2 admission already occurred before a publisher threw, either
+      // complete disk publication now or close the writer so rollback can
+      // never race with a late flush.
+      if (!activeOnError.writer.isClosed) {
+        const flushed = await activeOnError.writer.flushForMutation();
+        if (flushed && getPersistedSessionMetadata(next.activeSessionId)?.employeeId === employee.id) {
+          keepReservation = true;
+        } else {
+          await activeOnError.writer.close();
+        }
+      }
+      if (getPersistedSessionMetadata(next.activeSessionId)?.employeeId === employee.id) {
+        keepReservation = true;
+      }
+    }
     // Never overwrite a winning reset, recreate a deleted employee or revert
     // an unrelated concurrent edit. Restore only our own pointer and archive.
     // A timed-out V2 flush can still publish. Only compensate a reservation
     // while the old session is verifiable and the new ID is absent on disk.
-    if (publicationStarted || getActiveSessionTranscript(next.activeSessionId)) throw error;
+    if (keepReservation || (publicationStarted && !activeOnError?.writer.isClosed)) throw error;
     readResetSession(employee, metadata.agentDir, deps, next.activeSessionId);
     const latest = readResetRoster(deps);
     const owner = currentEmployee(latest, employee.id);

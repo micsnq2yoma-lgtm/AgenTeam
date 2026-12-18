@@ -10,8 +10,9 @@ const mocks = {
   reportError: vi.fn(),
 };
 
-function runTransition() {
+function runTransition(employeeId?: string) {
   return transitionDesktopSession({
+    employeeId,
     sessionId: 'old-session',
     tabId: 'tab-1',
     newDesktopSession: mocks.newDesktopSession,
@@ -40,6 +41,16 @@ describe('transitionDesktopSession', () => {
     });
     expect(mocks.adoptMigratedSession).toHaveBeenCalledWith('new-session', { sidecarAlreadyMigrated: true, newConversation: true });
     expect(mocks.releaseMigratedTabOwner).not.toHaveBeenCalled();
+  });
+
+  it('passes only the employee and source and never rebinds to a fallback Tab', async () => {
+    mocks.newDesktopSession.mockResolvedValueOnce({ newSessionId: null, createNewSidecar: true });
+    await expect(runTransition('desk')).resolves.toBe(false);
+    expect(mocks.newDesktopSession).toHaveBeenCalledWith({
+      oldSessionId: 'old-session', tabId: 'tab-1', employeeId: 'desk',
+    });
+    expect(mocks.adoptMigratedSession).not.toHaveBeenCalled();
+    expect(mocks.reportError).toHaveBeenCalledOnce();
   });
 
   it('fails closed when migration returns no target', async () => {

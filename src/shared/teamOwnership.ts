@@ -41,6 +41,8 @@ export interface TeamOwnershipContext {
   liveTeamIds: ReadonlySet<string>;
   /** Null means competing active claims. Archives never establish an active claim. */
   activeProjects: ReadonlyMap<string, TeamOwnershipProject | null>;
+  /** Sessions claimed as active by employees belonging to distinct live projects. */
+  competingTeamActiveSessions: ReadonlySet<string>;
   ambiguousPaths: ReadonlySet<string>;
   employeeById: ReadonlyMap<string, TeamOwnershipEmployee>;
   /** Sessions owned by a live employee, mapped to that employee's live team. */
@@ -107,6 +109,8 @@ export function createTeamOwnershipContext(
   const paths = new Set<string>();
   const ambiguousPaths = new Set<string>();
   const activeProjects = new Map<string, TeamOwnershipProject | null>();
+  const firstActiveProject = new Map<string, TeamOwnershipProject>();
+  const competingTeamActiveSessions = new Set<string>();
   for (const project of projects) {
     const path = normalizeWorkspacePathIdentity(project.path ?? '');
     if (paths.has(path)) ambiguousPaths.add(path);
@@ -131,7 +135,19 @@ export function createTeamOwnershipContext(
     }
     if (liveTeamIds.has(teamId)) {
       const active = trimmed(employee.activeSessionId);
-      if (active) activeProjects.set(active, activeProjects.has(active) ? null : projectById.get(teamId)!);
+      if (active) {
+        const project = projectById.get(teamId)!;
+        const prior = firstActiveProject.get(active);
+        if (!prior) {
+          firstActiveProject.set(active, project);
+          activeProjects.set(active, project);
+        } else {
+          // Any duplicate active claim disables deleted-desk rescue (`activeProjects = null`),
+          // while only cross-project competing claims mark the session as orphaned.
+          activeProjects.set(active, null);
+          if (prior !== project) competingTeamActiveSessions.add(active);
+        }
+      }
       for (const sessionId of sessionIds) {
         if (sessionId === trimmed(employee.activeSessionId) || !liveSessionOwners.has(sessionId)) {
           liveSessionOwners.set(sessionId, teamId);
@@ -149,7 +165,15 @@ export function createTeamOwnershipContext(
     deadEmployeeSessionIds.delete(sessionId);
   }
 
-  return { liveTeamIds, activeProjects, ambiguousPaths, employeeById, liveSessionOwners, deadEmployeeSessionIds };
+  return {
+    liveTeamIds,
+    activeProjects,
+    competingTeamActiveSessions,
+    ambiguousPaths,
+    employeeById,
+    liveSessionOwners,
+    deadEmployeeSessionIds,
+  };
 }
 
 /** True when the session carries or inherits an owner from a deleted team. */
@@ -162,7 +186,7 @@ export function isOrphanedTeamSession(
 
   const employeeId = trimmed(session.employeeId);
   const active = context.activeProjects.get(session.id);
-  if (active === null) return true;
+  if (context.competingTeamActiveSessions.has(session.id)) return true;
   if (active) {
     const ids = projectIdentityIds(active);
     if (!workspacePathsEqual(session.agentDir, active.path) || (explicitTeam && !ids.includes(explicitTeam))) return true;

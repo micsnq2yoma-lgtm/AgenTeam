@@ -141,6 +141,13 @@ fn parse_timestamp_millis(raw: &str) -> i64 {
 /// renames older duplicates to `原名 (2)`, `原名 (3)`, ...
 /// Returns `(active_session_id, new_name)` pairs for renamed records.
 fn deduplicate_team_employee_names(employees: &mut [EmployeeRecord]) -> Vec<(String, String)> {
+    let mut seen = HashSet::new();
+    let mut disputed = HashSet::new();
+    for item in employees.iter() {
+        if !seen.insert(&item.active_session_id) {
+            disputed.insert(item.active_session_id.clone());
+        }
+    }
     let mut team_indices: HashMap<String, Vec<usize>> = HashMap::new();
     for (idx, emp) in employees.iter().enumerate() {
         team_indices
@@ -169,6 +176,9 @@ fn deduplicate_team_employee_names(employees: &mut [EmployeeRecord]) -> Vec<(Str
         duplicate_groups.sort_by_key(|group| group[0]);
 
         for mut group in duplicate_groups {
+            if group.iter().any(|&i| disputed.contains(&employees[i].active_session_id)) {
+                continue;
+            }
             group.sort_by(|&a, &b| {
                 let updated_cmp = parse_timestamp_millis(&employees[b].updated_at)
                     .cmp(&parse_timestamp_millis(&employees[a].updated_at));
@@ -694,7 +704,18 @@ fn read_store_file_unlocked(data_dir: &Path) -> EmployeeStoreFile {
     EmployeeStoreFile::default()
 }
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_TURN_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn write_store_file_unlocked(data_dir: &Path, store: &EmployeeStoreFile) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(on_failure) = FAIL_TURN_WRITE.with(|slot| slot.take()) {
+        on_failure();
+        return Err("[employee-store] injected write failure".into());
+    }
     fs::create_dir_all(data_dir)
         .map_err(|e| format!("[employee-store] Failed to create data dir: {e}"))?;
 
@@ -1213,12 +1234,24 @@ fn rebind_continuation_employees<'a>(
             continue;
         };
 
+        if store.employees.iter().any(|candidate| {
+            (candidate.active_session_id == tail_id || predecessors.contains(&candidate.active_session_id))
+                && store.employees.iter().any(|other| other.id != candidate.id
+                    && other.active_session_id == candidate.active_session_id)
+        }) {
+            continue;
+        }
         let owner_id = store.employees[owner_idx].id.clone();
         let owner_team_id = store.employees[owner_idx].team_agent_id.clone();
         let orig_name = store.employees[owner_idx].name.clone();
 
         // Collect any legacy promotion-shaped duplicate records (`D.id == D.active_session_id`)
         // created for this chain's tail or intermediate nodes.
+        if store.employees.iter().any(|e| e.id != owner_id && e.id == e.active_session_id
+            && (e.id == tail_id || predecessors.iter().any(|pred| pred == &e.id))
+            && (has_desk_data(e) || e.team_agent_id != owner_team_id)) {
+            continue;
+        }
         let mut dup_ids: HashSet<String> = HashSet::new();
         let mut tail_dup_name: Option<String> = None;
         let mut extra_archived: Vec<String> = Vec::new();
@@ -1428,7 +1461,15 @@ fn ensure_migrated_in_dir_excluding_locked(
         // been edited more recently than the session's `lastActiveAt`, and
         // never introduces a duplicate name within the same team.
         let mut pending_heals: Vec<(usize, String)> = Vec::new();
+        let mut seen = HashSet::new();
+        let ambiguous: HashSet<_> = store.employees.iter().filter_map(|e| {
+            let sid = e.active_session_id.as_str();
+            (!seen.insert(sid)).then_some(sid)
+        }).collect();
         for (idx, emp) in store.employees.iter().enumerate() {
+            if ambiguous.contains(emp.active_session_id.as_str()) {
+                continue;
+            }
             let Some(session) = sessions_by_id.get(emp.active_session_id.as_str()) else {
                 continue;
             };
@@ -1492,6 +1533,9 @@ fn ensure_migrated_in_dir_excluding_locked(
         known_employee_ids.extend(unresolved.iter().map(|emp| emp.id.clone()));
         let mut known_session_ids: HashSet<String> = deleted_sess_set;
         known_session_ids.extend(unresolved.iter().flat_map(|emp| emp.archived_session_ids.iter().cloned()));
+        for ((dir, _), target) in pending_turns().read().map_err(|e|e.to_string())?.iter() {
+            if dir == data_dir { known_session_ids.insert(target.clone()); }
+        }
         let mut team_used_names: HashMap<String, HashSet<String>> = HashMap::new();
         for emp in &store.employees {
             known_employee_ids.insert(emp.id.clone());
@@ -1933,6 +1977,18 @@ pub fn update_employee_in_dir(
             };
 
             if let Some(ref name) = patch.name {
+                let target = store
+                    .employees
+                    .iter()
+                    .find(|item| item.id == employee_id)
+                    .ok_or_else(|| "Employee not found".to_owned())?;
+                if store
+                    .employees
+                    .iter()
+                    .any(|item| item.id != target.id && item.active_session_id == target.active_session_id)
+                {
+                    return Err("Conflicting active session owners".into());
+                }
                 let trimmed = name.trim();
                 if trimmed.is_empty() {
                     return Err("智能体名称不能为空".to_string());
@@ -2110,10 +2166,114 @@ pub fn is_employee_deleted(employee_id: &str) -> bool {
     is_employee_deleted_in_dir(&dir, employee_id)
 }
 
-/// Start a fresh conversation turn for an existing employee:
-/// pushes the previous `activeSessionId` into `archivedSessionIds` and switches
-/// `activeSessionId` to `new_session_id`, preserving employee id, name, persona,
-/// default model, permissions, and IM bindings 100% intact.
+// In-process admission only. No provisional employee binding reaches the roster.
+type PublishedTurns = HashMap<(PathBuf, String), String>;
+fn pending_turns() -> &'static RwLock<PublishedTurns> {
+    static PENDING: OnceLock<RwLock<PublishedTurns>> = OnceLock::new();
+    PENDING.get_or_init(RwLock::default)
+}
+
+pub(crate) struct PublishedTurn {
+    dir: PathBuf,
+    employee: String,
+    source: String,
+    target: String,
+}
+
+const PUBLISHED_TURN_COMMIT_RETRIES: usize = 4;
+
+impl PublishedTurn {
+    #[cfg(test)]
+    pub(crate) fn reserve_for_transition_test(dir: PathBuf) -> Self {
+        Self::reserve_in(dir, "desk".into(), "pending-tab", "target").unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_both_publications_for_test() {
+        FAIL_TURN_WRITE.with(|slot| {
+            slot.replace(Some(Box::new(|| {
+                FAIL_TURN_WRITE.with(|next| {
+                    next.replace(Some(Box::new(|| {})));
+                });
+            })));
+        });
+    }
+
+    pub(crate) fn reserve(employee: String, source: &str, target: &str) -> Result<Self, String> {
+        Self::reserve_in(default_data_dir()?, employee, source, target)
+    }
+
+    fn reserve_in(
+        dir: PathBuf,
+        employee: String,
+        source: &str,
+        target: &str,
+    ) -> Result<Self, String> {
+        let _guard = store_lock().read().map_err(|e| e.to_string())?;
+        let store = read_store_file_unlocked(&dir);
+        let mut claims = store
+            .employees
+            .iter()
+            .filter(|item| item.active_session_id == source);
+        if claims.next().map(|item| &item.id) != Some(&employee)
+            || claims.next().is_some()
+            || store.deleted_employee_ids.contains(&employee)
+            || store
+                .deleted_session_ids
+                .iter()
+                .any(|s| s == source || s == target)
+        {
+            return Err("Employee session ownership changed".into());
+        }
+        let mut pending = pending_turns().write().map_err(|e| e.to_string())?;
+        if pending
+            .iter()
+            .any(|((root, id), sid)| root == &dir && (id == &employee || sid == target))
+        {
+            return Err("Employee turn already in progress".into());
+        }
+        pending.insert((dir.clone(), employee.clone()), target.to_owned());
+        Ok(Self {
+            dir,
+            employee,
+            source: source.to_owned(),
+            target: target.to_owned(),
+        })
+    }
+
+    pub(crate) fn commit(&self, target: &str) -> Result<(), String> {
+        if target != self.target {
+            return Err("Unexpected employee turn target".into());
+        }
+        commit_turn(
+            &self.dir,
+            &self.employee,
+            target,
+            Some(&self.source),
+            PUBLISHED_TURN_COMMIT_RETRIES,
+        )
+        .map(|_| ())
+    }
+}
+
+impl Drop for PublishedTurn {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = pending_turns().write() {
+            pending.remove(&(self.dir.clone(), self.employee.clone()));
+        }
+    }
+}
+
+fn has_desk_data(emp: &EmployeeRecord) -> bool {
+    emp.role_title.is_some()
+        || emp.default_target.is_some()
+        || emp.permission_mode.is_some()
+        || emp.coordinator_guardrails.is_some()
+        || emp.workdir_id.is_some()
+        || !emp.archived_session_ids.is_empty()
+}
+
+// An employeeId on the session cannot prove that another desk is disposable.
 pub fn reset_employee_turn_in_dir(
     data_dir: &Path,
     employee_id: &str,
@@ -2128,17 +2288,68 @@ pub fn reset_employee_turn_in_dir(
         return Err("newSessionId 不能为空".to_string());
     }
 
-    with_employees_file_lock(data_dir, || {
-        ensure_migrated_in_dir_excluding_locked(data_dir, None)?;
-        modify_employees_store_locked(data_dir, |store| {
+    commit_turn(data_dir, employee_id, new_session_id, None, 0)
+}
+
+fn commit_turn(
+    data_dir: &Path,
+    employee_id: &str,
+    new_session_id: &str,
+    expected: Option<&str>,
+    remaining_retries: usize,
+) -> Result<EmployeeRecord, String> {
+    let attempt: Result<Result<EmployeeRecord, String>, String> =
+        modify_employees_store(data_dir, |store| {
+            let sessions = read_sessions_array(data_dir);
+            if store
+                .deleted_session_ids
+                .iter()
+                .any(|id| id == new_session_id)
+                || store
+                    .deleted_employee_ids
+                    .iter()
+                    .any(|id| id == employee_id)
+                || sessions.iter().any(|s| {
+                    s["id"] == new_session_id
+                        && s["employeeId"].as_str().is_some_and(|id| id != employee_id)
+                })
+                || (expected.is_none()
+                    && pending_turns()
+                        .read()
+                        .map_err(|e| e.to_string())?
+                        .iter()
+                        .any(|((root, id), sid)| {
+                            root == data_dir && (id == employee_id || sid == new_session_id)
+                        }))
+            {
+                return Ok((Err("Employee turn ownership changed".into()), false));
+            }
+            let source = store
+                .employees
+                .iter()
+                .find(|item| item.id == employee_id)
+                .map(|item| item.active_session_id.as_str());
+            if store.employees.iter().any(|item| {
+                (item.id != employee_id
+                    && (item.active_session_id == new_session_id
+                        || source == Some(item.active_session_id.as_str())))
+                    || item
+                        .archived_session_ids
+                        .iter()
+                        .any(|id| id == new_session_id)
+            }) {
+                return Ok((Err("Employee session already bound".into()), false));
+            }
             let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
-                return Err(format!("未找到智能体 '{employee_id}'"));
+                return Ok((Err(format!("未找到智能体 '{employee_id}'")), false));
             };
 
+            if expected.is_some_and(|source| source != emp.active_session_id) {
+                return Ok((Err("Employee turn superseded".into()), false));
+            }
             if emp.active_session_id != new_session_id {
                 let old_session_id = emp.active_session_id.clone();
-                if !old_session_id.is_empty()
-                    && !emp.archived_session_ids.contains(&old_session_id)
+                if !old_session_id.is_empty() && !emp.archived_session_ids.contains(&old_session_id)
                 {
                     emp.archived_session_ids.push(old_session_id);
                 }
@@ -2146,39 +2357,110 @@ pub fn reset_employee_turn_in_dir(
                 emp.updated_at = now_rfc3339();
             }
             let updated = emp.clone();
-            Ok((updated, true))
-        })
-    })
+            Ok((Ok(updated), true))
+        });
+    match attempt {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            if remaining_retries == 0 {
+                return Err(error);
+            }
+            // The runtime already transitioned. Keep the reservation, release the
+            // lock across a brief backoff, then reacquire the roster and revalidate
+            // all ownership claims before retrying a failed write.
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            commit_turn(
+                data_dir,
+                employee_id,
+                new_session_id,
+                expected,
+                remaining_retries - 1,
+            )
+        }
+    }
 }
 
-/// Resolve the current `activeSessionId` for a bound `employeeId`.
-pub fn resolve_employee_active_session_in_dir(data_dir: &Path, employee_id: &str) -> Option<String> {
+pub(crate) const AMBIGUOUS_SESSION: &str = "SESSION_OWNERSHIP_AMBIGUOUS";
+
+/// Check only explicit live claims, without promoting sessions or repairing the roster.
+pub(crate) fn has_multiple_active_owners(data_dir: &Path, session_id: &str) -> bool {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return false;
+    }
+    let Ok(_guard) = store_lock().read() else { return false };
+    let Ok(raw) = read_file_with_retry(&data_dir.join(EMPLOYEES_FILENAME)) else { return false };
+    let Some(store) = parse_store_file_lenient(strip_bom(&raw).trim()) else { return false };
+    if store.deleted_session_ids.iter().any(|id| id == sid) {
+        return false;
+    }
+    let mut owners = store.employees.iter().filter(|row| {
+        row.active_session_id.trim() == sid
+            && !row.id.trim().is_empty()
+            && !store.deleted_employee_ids.contains(&row.id)
+    });
+    let Some(first) = owners.next() else { return false };
+    owners.any(|row| row.id != first.id)
+}
+
+/// Missing bindings may use a historical fallback. Conflicts must stop dispatch.
+pub(crate) fn checked_employee_session(
+    data_dir: &Path,
+    employee_id: &str,
+) -> Result<Option<String>, String> {
     let employee_id = employee_id.trim();
     if employee_id.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let _ = ensure_migrated_in_dir(data_dir);
-    let _guard = store_lock().read().ok()?;
-    let store = read_store_file_unlocked(data_dir);
-    if store
-        .deleted_employee_ids
-        .iter()
-        .any(|id| id == employee_id)
+    // Reject a pre-existing conflict before migration can perform incidental repairs.
     {
-        return None;
+        let _guard = store_lock().read().map_err(|e| e.to_string())?;
+        let store = read_store_file_unlocked(data_dir);
+        let live = |row: &&EmployeeRecord| {
+            !store.deleted_employee_ids.contains(&row.id)
+                && !store.deleted_session_ids.contains(&row.active_session_id)
+        };
+        if let Some(owner) = store
+            .employees
+            .iter()
+            .filter(live)
+            .find(|row| row.id == employee_id)
+        {
+            if store.employees.iter().filter(live).any(|other| {
+                other.id != owner.id
+                    && other.active_session_id.trim() == owner.active_session_id.trim()
+            }) {
+                return Err(AMBIGUOUS_SESSION.into());
+            }
+        }
     }
-    let deleted_sessions: HashSet<&str> = store
-        .deleted_session_ids
+    let rows = list_employees_in_dir(data_dir, None)?;
+    let Some(employee) = rows.iter().find(|item| item.id == employee_id) else {
+        return Ok(None);
+    };
+    let sid = employee.active_session_id.trim();
+    if sid.is_empty() {
+        return Ok(None);
+    }
+    if rows
         .iter()
-        .map(String::as_str)
-        .collect();
-    store
-        .employees
-        .into_iter()
-        .find(|emp| emp.id == employee_id)
-        .map(|emp| emp.active_session_id)
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty() && !deleted_sessions.contains(id.as_str()))
+        .filter(|row| row.active_session_id.trim() == sid)
+        .nth(1)
+        .is_some()
+    {
+        return Err(AMBIGUOUS_SESSION.into());
+    }
+    Ok(Some(sid.to_owned()))
+}
+
+/// Display-only callers have no fallback. Routing must use checked_employee_session.
+pub fn resolve_employee_active_session_in_dir(
+    data_dir: &Path,
+    employee_id: &str,
+) -> Option<String> {
+    checked_employee_session(data_dir, employee_id)
+        .ok()
+        .flatten()
 }
 
 pub fn resolve_employee_active_session_id(employee_id: &str) -> Option<String> {
@@ -2258,6 +2540,123 @@ pub fn cmd_reset_employee_turn(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn published_turn_recovers_one_write_failure_without_overwriting_successor() {
+        for successor in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path();
+            let file = dir.join("employees.json");
+            let mut roster = json!({"version":1,"employees":[{
+                "id":"a","name":"desk","activeSessionId":"old","teamAgentId":"team",
+                "createdAt":"a","updatedAt":"a"
+            }]});
+            fs::write(&file, roster.to_string()).unwrap();
+            let turn = PublishedTurn::reserve_in(dir.to_owned(), "a".into(), "old", "next").unwrap();
+            fs::write(dir.join("sessions.json"), json!([
+                {"id":"old","agentDir":dir,"employeeId":"a"},
+                {"id":"next","agentDir":dir,"employeeId":"a"}
+            ]).to_string()).unwrap();
+            if successor {
+                roster["employees"][0]["activeSessionId"] = json!("later");
+                fs::write(&file, roster.to_string()).unwrap();
+                assert!(turn.commit("next").is_err());
+                assert_eq!(fs::read_to_string(&file).unwrap(), roster.to_string());
+            } else {
+                FAIL_TURN_WRITE.with(|slot| slot.replace(Some(Box::new(|| {}))));
+                turn.commit("next").unwrap();
+                drop(turn);
+                let rows = read_store_file_unlocked(dir).employees;
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].active_session_id, "next");
+                assert_eq!(rows[0].archived_session_ids, ["old"]);
+            }
+        }
+    }
+
+    #[test]
+    fn published_turn_rechecks_successor_after_failed_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let file = dir.join("employees.json");
+        let mut roster = json!({"version":1,"employees":[{
+            "id":"a","name":"desk","activeSessionId":"old","teamAgentId":"team",
+            "createdAt":"a","updatedAt":"a"
+        }]});
+        fs::write(&file, roster.to_string()).unwrap();
+        let turn = PublishedTurn::reserve_in(dir.to_owned(), "a".into(), "old", "next").unwrap();
+        roster["employees"][0]["activeSessionId"] = json!("later");
+        roster["employees"][0]["name"] = json!("changed");
+        let path = file.clone();
+        let successor = roster.to_string();
+        FAIL_TURN_WRITE.with(|slot| {
+            slot.replace(Some(Box::new(move || fs::write(path, successor).unwrap())));
+        });
+        assert_eq!(turn.commit("next").unwrap_err(), "Employee turn superseded");
+        assert_eq!(fs::read_to_string(&file).unwrap(), roster.to_string());
+    }
+
+    #[test]
+    fn published_turn_fences_scans_and_commits_only_the_reserved_target() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let roster = json!({"version":1,"employees":[{
+            "id":"a","name":"desk","activeSessionId":"old","teamAgentId":"team",
+            "createdAt":"a","updatedAt":"a"
+        }]});
+        fs::write(dir.join("employees.json"), roster.to_string()).unwrap();
+        let reserve = || PublishedTurn::reserve_in(dir.to_owned(), "a".into(), "old", "next");
+        let pending = reserve().unwrap();
+        assert!(reserve().is_err());
+        assert!(pending.commit("different").is_err());
+        drop(pending);
+        let pending = reserve().unwrap();
+        fs::write(
+            dir.join("projects.json"),
+            json!([{"id":"team","agentId":"team","path":dir}]).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("sessions.json"),
+            json!([
+                {"id":"old","agentDir":dir,"employeeId":"a"},
+                {"id":"next","agentDir":dir,"title":"New Chat"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(ensure_migrated_in_dir(dir).unwrap(), 0);
+        let before = std::thread::scope(|scope| {
+            let reader = scope.spawn(|| list_employees_in_dir(dir, None).unwrap());
+            assert!(reserve().is_err());
+            reader.join().unwrap()
+        });
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].active_session_id, "old");
+        pending.commit("next").unwrap();
+        drop(pending);
+        let after = list_employees_in_dir(dir, None).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].active_session_id, "next");
+        assert_eq!(after[0].archived_session_ids, ["old"]);
+        let patch = UpdateEmployeePatch {
+            name: Some("manual".into()),
+            ..Default::default()
+        };
+        update_employee_in_dir(dir, "a", patch).unwrap();
+        for _ in 0..2 {
+            let fresh = list_employees_in_dir(dir, None).unwrap();
+            assert_eq!(fresh.len(), 1);
+            assert_eq!(fresh[0].id, "a");
+            assert_eq!(fresh[0].name, "manual");
+            assert_eq!(fresh[0].archived_session_ids, ["old"]);
+            assert_eq!(
+                resolve_employee_active_session_in_dir(dir, "a").as_deref(),
+                Some("next")
+            );
+            assert_eq!(resolve_employee_active_session_in_dir(dir, "next"), None);
+        }
+    }
 
     #[test]
     fn coordinator_guardrails_are_optional_and_canonical() {

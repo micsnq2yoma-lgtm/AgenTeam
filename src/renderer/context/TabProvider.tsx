@@ -2242,13 +2242,14 @@ export default function TabProvider({
     ],
   );
 
-  const resetSession = useCallback(async (options?: { onNewSidecar?: (sourceSessionId: string) => Promise<boolean> }): Promise<boolean> => {
+  const resetSession = useCallback(async (options?: { employeeId?: string; onNewSidecar?: (sourceSessionId: string) => Promise<boolean> }): Promise<boolean> => {
     const sourceId = currentSessionIdRef.current;
     if (!sourceId) return false;
     const success = await transitionDesktopSession({
       sessionId: sourceId,
       tabId,
       newDesktopSession,
+      employeeId: options?.employeeId,
       onNewSidecar: options?.onNewSidecar,
       adoptMigratedSession,
       releaseMigratedTabOwner: releaseTabSession,
