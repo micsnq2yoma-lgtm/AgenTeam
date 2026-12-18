@@ -501,6 +501,56 @@ describe('SimpleChatInput send paths', () => {
 
   it.each([
     {
+      locale: 'zh-CN' as const,
+      triggerTitle: '切换执行模式',
+      descriptions: [
+        '先出方案，确认后再执行',
+        '文件直改，终端命令需确认',
+        '常规放行，高危操作前询问',
+        '全程免审，自主读写与执行',
+      ],
+    },
+    {
+      locale: 'en-US' as const,
+      triggerTitle: 'Switch execution mode',
+      descriptions: [
+        'Plan first, then execute',
+        'Edit files; confirm commands',
+        'Routine pass; ask on high risk',
+        'No prompts; read, write, run',
+      ],
+    },
+  ])('renders the four builtin session modes with $locale single-line descriptions and an inverted selected badge', async ({ locale, triggerTitle, descriptions }) => {
+    const language = i18n.language;
+    try {
+      await i18n.changeLanguage(locale);
+      const user = userEvent.setup();
+      const onPermissionModeChange = vi.fn();
+      renderInput({ runtime: 'builtin', permissionMode: 'plan', onPermissionModeChange });
+
+      await user.click(screen.getByTitle(triggerTitle));
+      const menu = document.querySelector('.composer-toolbar-menu-enter') as HTMLElement;
+      const rows = within(menu).getAllByRole('button');
+      expect(rows).toHaveLength(4);
+      expect(rows.map(row => row.querySelector('.text-xs')?.textContent)).toEqual(descriptions);
+      for (const row of rows) {
+        expect(row.querySelector('.text-xs')).toHaveClass('truncate', 'whitespace-nowrap');
+      }
+      expect(rows[0]).toHaveAttribute('aria-current', 'true');
+      expect(rows[0].querySelector('[data-permission-mode-icon-tray="selected"]'))
+        .toHaveClass('bg-[var(--accent)]', 'text-[var(--on-accent)]');
+      expect(rows[1].querySelector('[data-permission-mode-icon-tray="default"]'))
+        .toHaveClass('text-[var(--ink-secondary)]');
+
+      await user.click(rows[3]);
+      expect(onPermissionModeChange).toHaveBeenCalledWith('fullAgency');
+    } finally {
+      await act(async () => { await i18n.changeLanguage(language); });
+    }
+  });
+
+  it.each([
+    {
       name: 'Claude Code',
       runtime: 'claude-code' as const,
       modes: CC_PERMISSION_MODES,
@@ -577,7 +627,7 @@ describe('SimpleChatInput send paths', () => {
     const user = userEvent.setup();
     renderInput({ runtime: 'builtin', provider: { id: 'codex-sub', name: 'Codex' } as Provider, permissionMode: 'auto' });
     await user.click(screen.getByTitle('切换执行模式'));
-    expect(screen.getByText('由 Codex 自动审查审批请求，仅潜在不安全操作需确认')).toBeInTheDocument();
+    expect(screen.getAllByText('常规放行，高危操作前询问')).toHaveLength(2);
     expect(screen.getByText('规划模式')).toBeInTheDocument();
     expect(screen.getByText('完全自主')).toBeInTheDocument();
   });
@@ -1570,7 +1620,7 @@ describe('SimpleChatInput send paths', () => {
     await user.click(screen.getByTitle('Switch execution mode'));
     expect(screen.getByText('Session mode')).toBeInTheDocument();
     expect(screen.getAllByText('Ask').length).toBeGreaterThan(0);
-    expect(screen.getByText('Work in the project; ask before using tools')).toBeInTheDocument();
+    expect(screen.getByText('Edit files; confirm commands')).toBeInTheDocument();
   });
 
   it('accepts pasted image attachments without routing through workspace file IO for external runtimes', async () => {
