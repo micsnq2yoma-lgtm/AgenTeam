@@ -3740,12 +3740,20 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     mocks.isTauri = true;
     const onOpenSession = vi.fn(async () => true);
 
+    const now = Date.now();
+    const pinnedIso = new Date(now - 4 * 60 * 60 * 1000).toISOString();
+    const leaderCreatedIso = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+    const leaderActiveIso = new Date(now - 60 * 60 * 1000).toISOString();
+    const workerCreatedIso = new Date(now - 110 * 60 * 1000).toISOString();
+    const workerUpdatedIso = new Date(now - 50 * 60 * 1000).toISOString();
+    const createdIso = new Date(now - 60_000).toISOString();
+
     mocks.projects.push({
       id: 'team-chat',
       agentId: 'agent-team-chat',
       name: 'ATM修改-Gemini',
       path: '/work/atm-chat',
-      pinnedAt: '2026-12-14T00:00:00.000Z',
+      pinnedAt: pinnedIso,
     });
 
     const leaderSession = {
@@ -3753,16 +3761,16 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       agentDir: '/work/atm-chat',
       title: '项目负责人',
       lastMessagePreview: '请推进侧栏对话模式 v3 落地',
-      createdAt: '2026-12-14T08:00:00.000Z',
-      lastActiveAt: '2026-12-14T09:00:00.000Z',
+      createdAt: leaderCreatedIso,
+      lastActiveAt: leaderActiveIso,
     };
     const workerSession = {
       id: 'sess-worker',
       agentDir: '/work/atm-chat',
       title: '智能体二号',
       lastMessagePreview: '正在开发中',
-      createdAt: '2026-12-14T08:10:00.000Z',
-      lastActiveAt: new Date().toISOString(),
+      createdAt: workerCreatedIso,
+      lastActiveAt: new Date(now).toISOString(),
     };
     mocks.taskData.sessions.push(leaderSession, workerSession);
 
@@ -3774,8 +3782,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
         roleTitle: '项目负责人',
         activeSessionId: 'sess-leader',
         archivedSessionIds: [],
-        createdAt: '2026-12-14T08:00:00.000Z',
-        updatedAt: '2026-12-14T09:00:00.000Z',
+        createdAt: leaderCreatedIso,
+        updatedAt: leaderActiveIso,
       },
       {
         id: 'emp-worker',
@@ -3784,8 +3792,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
         roleTitle: '执行智能体',
         activeSessionId: 'sess-worker',
         archivedSessionIds: [],
-        createdAt: '2026-12-14T08:10:00.000Z',
-        updatedAt: '2026-12-14T09:10:00.000Z',
+        createdAt: workerCreatedIso,
+        updatedAt: workerUpdatedIso,
       },
     ];
     mocks.invoke.mockImplementation(async (cmd: string, args?: unknown): Promise<unknown> => {
@@ -3800,8 +3808,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
           permissionMode: input.permissionMode,
           activeSessionId: input.activeSessionId,
           archivedSessionIds: [],
-          createdAt: '2026-12-14T10:00:00.000Z',
-          updatedAt: '2026-12-14T10:00:00.000Z',
+          createdAt: createdIso,
+          updatedAt: createdIso,
         };
       }
       return undefined;
@@ -3811,8 +3819,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       id: 'sess-new-member',
       agentDir: '/work/atm-chat',
       title: 'New Chat',
-      createdAt: '2026-12-14T10:00:00.000Z',
-      lastActiveAt: '2026-12-14T10:00:00.000Z',
+      createdAt: createdIso,
+      lastActiveAt: createdIso,
     };
     mocks.createSession.mockResolvedValue(createdSession);
     mocks.updateSession.mockResolvedValue({ ...createdSession, title: '美杜莎' });
@@ -3916,21 +3924,23 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       path: '/work/agy-team',
     });
 
+    const now = Date.now();
     const existingSession = {
       id: 'sess-agy-1',
       agentDir: '/work/agy-team',
       title: '现有成员',
-      createdAt: '2026-12-14T08:00:00.000Z',
-      lastActiveAt: '2026-12-14T09:00:00.000Z',
+      createdAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
+      lastActiveAt: new Date(now - 60 * 60 * 1000).toISOString(),
     };
     mocks.taskData.sessions.push(existingSession);
 
+    const createdIso = new Date(now - 60_000).toISOString();
     const createdSession = {
       id: 'sess-agy-orphan',
       agentDir: '/work/agy-team',
       title: 'New Chat',
-      createdAt: '2026-12-14T10:00:00.000Z',
-      lastActiveAt: '2026-12-14T10:00:00.000Z',
+      createdAt: createdIso,
+      lastActiveAt: createdIso,
     };
     mocks.deleteSessionClient.mockResolvedValue({ deleted: true });
     mocks.createSession.mockResolvedValue(createdSession);
@@ -4016,12 +4026,13 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       path: '/work/codex-managed',
     });
 
+    const createdIso = new Date(Date.now() - 60_000).toISOString();
     const createdSession = {
       id: 'sess-codex-managed-1',
       agentDir: '/work/codex-managed',
       title: 'New Chat',
-      createdAt: '2026-12-14T11:00:00.000Z',
-      lastActiveAt: '2026-12-14T11:00:00.000Z',
+      createdAt: createdIso,
+      lastActiveAt: createdIso,
     };
     mocks.createSession.mockResolvedValue(createdSession);
     mocks.updateSession.mockResolvedValue({ ...createdSession, title: '云韵', titleSource: 'user' });
@@ -4037,8 +4048,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
           permissionMode: input.permissionMode,
           activeSessionId: input.activeSessionId,
           archivedSessionIds: [],
-          createdAt: '2026-12-14T11:00:00.000Z',
-          updatedAt: '2026-12-14T11:00:00.000Z',
+          createdAt: createdIso,
+          updatedAt: createdIso,
         };
       }
       return undefined;
