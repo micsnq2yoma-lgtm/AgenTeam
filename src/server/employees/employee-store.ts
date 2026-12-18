@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { resolveAgenteamDataDir } from '../utils/data-root';
-import { withFileLock, withFileLockSync } from '../utils/file-lock';
+import { FileBusyError, withFileLock, withFileLockSync } from '../utils/file-lock';
 import { dirname, join, resolve } from 'node:path';
 
 import {
@@ -83,6 +83,8 @@ export interface EmployeeStoreOptions {
   homeDir?: string;
   /** Strictly read-only snapshot mode: never performs best-effort write-back heals on read. */
   readOnly?: boolean;
+  /** Optional cross-process lock acquisition timeout override in milliseconds. */
+  lockTimeoutMs?: number;
 }
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -200,6 +202,32 @@ export class EmployeesStoreReadError extends Error {
   }
 }
 
+export class EmployeeStoreWriteError extends Error {
+  readonly filePath: string;
+  readonly causeError: unknown;
+
+  constructor(filePath: string, causeError: unknown) {
+    const detail = causeError instanceof Error ? causeError.message : String(causeError);
+    super(`Failed to write employees store at ${filePath}: ${detail}`);
+    this.name = 'EmployeeStoreWriteError';
+    this.filePath = filePath;
+    this.causeError = causeError;
+  }
+}
+
+export class EmployeeStoreConflictError extends Error {
+  readonly code = 'employee_conflict';
+  readonly filePath: string;
+  readonly causeError?: unknown;
+
+  constructor(filePath: string, message: string, causeError?: unknown) {
+    super(message);
+    this.name = 'EmployeeStoreConflictError';
+    this.filePath = filePath;
+    this.causeError = causeError;
+  }
+}
+
 function emptyEmployeesStoreState(): EmployeesStoreState {
   return {
     version: 1,
@@ -216,16 +244,21 @@ function spinWaitMs(ms: number): void {
   }
 }
 
-/**
- * Strict reader for `employees.json`: retries transient read/parse failures with
- * short backoff and throws `EmployeesStoreReadError` if an existing store file
- * still cannot be read or parsed, preventing read-modify-write callers from
- * wiping the roster with an empty store.
- */
-export function readEmployeesStoreStrict(options?: EmployeeStoreOptions): EmployeesStoreState {
+function stripLeadingBom(raw: string): string {
+  return raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw;
+}
+
+function readStoreRawSnapshotUnlocked(filePath: string): string | null {
+  if (!existsSync(filePath)) return null;
+  return stripLeadingBom(readFileSync(filePath, 'utf8'));
+}
+
+function readEmployeesStoreStrictWithSnapshotUnlocked(
+  options?: EmployeeStoreOptions,
+): { state: EmployeesStoreState; initialRaw: string | null } {
   const filePath = resolveEmployeesFilePath(options);
   if (!existsSync(filePath)) {
-    return emptyEmployeesStoreState();
+    return { state: emptyEmployeesStoreState(), initialRaw: null };
   }
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -234,7 +267,7 @@ export function readEmployeesStoreStrict(options?: EmployeeStoreOptions): Employ
       if (stat.isSymbolicLink() || !stat.isFile()) {
         throw new Error('employees store path is not a regular file');
       }
-      const raw = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+      const raw = stripLeadingBom(readFileSync(filePath, 'utf8'));
       const parsed = JSON.parse(raw) as unknown;
       const obj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
         ? (parsed as Record<string, unknown>)
@@ -256,10 +289,13 @@ export function readEmployeesStoreStrict(options?: EmployeeStoreOptions): Employ
         ? obj.version
         : 1;
       return {
-        version,
-        employees,
-        deletedEmployeeIds: normalizeIdList(obj?.deletedEmployeeIds),
-        deletedSessionIds: normalizeIdList(obj?.deletedSessionIds),
+        state: {
+          version,
+          employees,
+          deletedEmployeeIds: normalizeIdList(obj?.deletedEmployeeIds),
+          deletedSessionIds: normalizeIdList(obj?.deletedSessionIds),
+        },
+        initialRaw: raw,
       };
     } catch (err) {
       lastError = err;
@@ -269,6 +305,16 @@ export function readEmployeesStoreStrict(options?: EmployeeStoreOptions): Employ
     }
   }
   throw new EmployeesStoreReadError(filePath, lastError);
+}
+
+/**
+ * Strict reader for `employees.json`: retries transient read/parse failures with
+ * short backoff and throws `EmployeesStoreReadError` if an existing store file
+ * still cannot be read or parsed, preventing read-modify-write callers from
+ * wiping the roster with an empty store.
+ */
+export function readEmployeesStoreStrict(options?: EmployeeStoreOptions): EmployeesStoreState {
+  return readEmployeesStoreStrictWithSnapshotUnlocked(options).state;
 }
 
 export function readEmployeesStore(options?: EmployeeStoreOptions): EmployeesStoreState {
@@ -350,34 +396,46 @@ function ensureEmployeesStoreDir(options?: EmployeeStoreOptions): void {
 
 function withEmployeesStoreLockSync<T>(
   options: EmployeeStoreOptions | undefined,
-  op: () => T,
+  op: (filePath: string) => T,
 ): T {
+  const filePath = resolveEmployeesFilePath(options);
   const lockPath = employeesStoreLockPath(options);
   if (activeSyncLockPaths.has(lockPath)) {
-    return op();
+    return op(filePath);
   }
   ensureEmployeesStoreDir(options);
-  return withFileLockSync(
-    {
-      lockPath,
-      timeoutMs: EMPLOYEES_STORE_LOCK_TIMEOUT_MS,
-      staleMs: EMPLOYEES_STORE_LOCK_STALE_MS,
-      pollMs: EMPLOYEES_STORE_LOCK_POLL_MS,
-    },
-    () => {
-      activeSyncLockPaths.add(lockPath);
-      try {
-        return op();
-      } finally {
-        activeSyncLockPaths.delete(lockPath);
-      }
-    },
-  );
+  try {
+    return withFileLockSync(
+      {
+        lockPath,
+        timeoutMs: options?.lockTimeoutMs ?? EMPLOYEES_STORE_LOCK_TIMEOUT_MS,
+        staleMs: EMPLOYEES_STORE_LOCK_STALE_MS,
+        pollMs: EMPLOYEES_STORE_LOCK_POLL_MS,
+      },
+      () => {
+        activeSyncLockPaths.add(lockPath);
+        try {
+          return op(filePath);
+        } finally {
+          activeSyncLockPaths.delete(lockPath);
+        }
+      },
+    );
+  } catch (err) {
+    if (err instanceof FileBusyError) {
+      throw new EmployeeStoreConflictError(
+        filePath,
+        `Employee store is locked by another writer (${lockPath}); retry.`,
+        err,
+      );
+    }
+    throw err;
+  }
 }
-
 function writeEmployeesStoreUnlocked(
   store: EmployeesStoreState,
   options?: EmployeeStoreOptions,
+  expectedInitialRaw?: string | null,
 ): void {
   const filePath = resolveEmployeesFilePath(options);
   const dir = dirname(filePath);
@@ -398,8 +456,46 @@ function writeEmployeesStoreUnlocked(
     ...(deletedSessionIds.length > 0 ? { deletedSessionIds } : {}),
   };
   const tmpPath = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  renameWithWindowsRetry(tmpPath, filePath);
+  try {
+    writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    if (expectedInitialRaw !== undefined) {
+      let currentRaw: string | null | undefined;
+      try {
+        currentRaw = readStoreRawSnapshotUnlocked(filePath);
+      } catch {
+        currentRaw = undefined;
+      }
+      if (currentRaw !== expectedInitialRaw) {
+        try {
+          if (existsSync(tmpPath)) unlinkSync(tmpPath);
+        } catch {
+          // Best-effort temp cleanup.
+        }
+        throw new EmployeeStoreConflictError(
+          filePath,
+          'employees.json changed concurrently; retry.',
+        );
+      }
+    }
+    renameWithWindowsRetry(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (existsSync(tmpPath)) unlinkSync(tmpPath);
+    } catch {
+      // Best-effort temp cleanup.
+    }
+    throw err;
+  }
+}
+
+export function writeEmployeesStore(
+  store: EmployeesStoreState,
+  options?: EmployeeStoreOptions,
+): void {
+  withEmployeesStoreLockSync(options, (filePath) => {
+    const initialRaw = readStoreRawSnapshotUnlocked(filePath);
+    writeEmployeesStoreUnlocked(store, options, initialRaw);
+  });
 }
 
 export function writeEmployeesStore(
@@ -450,11 +546,51 @@ function reassignedDesks(store: EmployeesStoreState, options?: EmployeeStoreOpti
   return protectedIds;
 }
 
-function writeEmployeesUnlocked(
-  employees: readonly EmployeeRecord[],
+function filterAndDeduplicateEmployeesUnlocked(
+  store: EmployeesStoreState,
   options?: EmployeeStoreOptions,
+): {
+  employees: EmployeeRecord[];
+  renamedCount: number;
+} {
+  let visible = store.employees;
+  if (store.deletedEmployeeIds.length > 0 || store.deletedSessionIds.length > 0) {
+    const deletedEmpSet = new Set(store.deletedEmployeeIds);
+    const deletedSessSet = new Set(store.deletedSessionIds);
+    const protectedIds = reassignedDesks(store, options);
+    visible = store.employees.filter(
+      (emp) => !deletedEmpSet.has(emp.id) && (!deletedSessSet.has(emp.activeSessionId) || protectedIds.has(emp.id)),
+    );
+  }
+  const { employees: deduplicated, renamed } = deduplicateTeamEmployeeNames(visible);
+  return { employees: deduplicated, renamedCount: renamed.length };
+}
+
+function readVisibleEmployeesFromStore(
+  store: EmployeesStoreState,
+  options?: EmployeeStoreOptions,
+): EmployeeRecord[] {
+  const { employees: deduplicated, renamedCount } = filterAndDeduplicateEmployeesUnlocked(store, options);
+  if (renamedCount > 0 && !options?.readOnly) {
+    try {
+      writeEmployees(deduplicated, options);
+    } catch {
+      // Best-effort heal; still return deduplicated view.
+    }
+  }
+  return deduplicated;
+}
+
+export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] {
+  return readVisibleEmployeesFromStore(readEmployeesStore(options), options);
+}
+
+function writeEmployeesUnlocked(
+  existing: EmployeesStoreState,
+  employees: readonly EmployeeRecord[],
+  options: EmployeeStoreOptions | undefined,
+  initialRaw: string | null,
 ): void {
-  const existing = readEmployeesStoreStrict(options);
   // A roster write must not turn an unresolved session marker into a desk
   // deletion. Explicit removals go through removeEmployee/tombstoneDeletedSession.
   const verified = reassignedDesks(existing, options);
@@ -469,39 +605,8 @@ function writeEmployeesUnlocked(
       deletedSessionIds: existing.deletedSessionIds,
     },
     options,
+    initialRaw,
   );
-}
-
-function readVisibleEmployeesFromStore(
-  store: EmployeesStoreState,
-  options?: EmployeeStoreOptions,
-): EmployeeRecord[] {
-  let visible = store.employees;
-  if (store.deletedEmployeeIds.length > 0 || store.deletedSessionIds.length > 0) {
-    const deletedEmpSet = new Set(store.deletedEmployeeIds);
-    const deletedSessSet = new Set(store.deletedSessionIds);
-    const protectedIds = reassignedDesks(store, options);
-    visible = store.employees.filter(
-      (emp) => !deletedEmpSet.has(emp.id) && (!deletedSessSet.has(emp.activeSessionId) || protectedIds.has(emp.id)),
-    );
-  }
-  const { employees: deduplicated, renamed } = deduplicateTeamEmployeeNames(visible);
-  if (renamed.length > 0 && !options?.readOnly) {
-    try {
-      writeEmployees(deduplicated, options);
-    } catch {
-      // Best-effort heal; still return deduplicated view.
-    }
-  }
-  return deduplicated;
-}
-
-function readEmployeesStrict(options?: EmployeeStoreOptions): EmployeeRecord[] {
-  return readVisibleEmployeesFromStore(readEmployeesStoreStrict(options), options);
-}
-
-export function readEmployees(options?: EmployeeStoreOptions): EmployeeRecord[] {
-  return readVisibleEmployeesFromStore(readEmployeesStore(options), options);
 }
 
 export function writeEmployees(
@@ -509,7 +614,8 @@ export function writeEmployees(
   options?: EmployeeStoreOptions,
 ): void {
   withEmployeesStoreLockSync(options, () => {
-    writeEmployeesUnlocked(employees, options);
+    const { state: existing, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
+    writeEmployeesUnlocked(existing, employees, options, initialRaw);
   });
 }
 
@@ -542,7 +648,7 @@ export function removeEmployee(
   const id = employeeId.trim();
   if (!id) return null;
   return withEmployeesStoreLockSync(options, () => {
-    const store = readEmployeesStoreStrict(options);
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
     const idx = store.employees.findIndex((item) => item.id === id);
     if (idx < 0) return null;
     const removed = store.employees[idx]!;
@@ -567,6 +673,7 @@ export function removeEmployee(
         deletedSessionIds,
       },
       options,
+      initialRaw,
     );
     return { removed, sessionIds };
   });
@@ -579,7 +686,7 @@ export function tombstoneDeletedSession(
   const sid = sessionId.trim();
   if (!sid) return { removedEmployee: null };
   return withEmployeesStoreLockSync(options, () => {
-    const store = readEmployeesStoreStrict(options);
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
     const deletedEmployeeIds = [...store.deletedEmployeeIds];
     const deletedSessionIds = [...store.deletedSessionIds];
     pushUniqueId(deletedSessionIds, sid);
@@ -611,6 +718,7 @@ export function tombstoneDeletedSession(
         deletedSessionIds,
       },
       options,
+      initialRaw,
     );
     return { removedEmployee };
   });
@@ -789,7 +897,8 @@ export function upsertEmployee(
   options?: EmployeeStoreOptions,
 ): EmployeeRecord {
   return withEmployeesStoreLockSync(options, () => {
-    const employees = readEmployeesStrict(options);
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
+    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, options);
     // Concurrency fallback (aligned with Rust `create_employee_in_dir`): if Rust
     // migration raced ahead during `employee hire --prompt` and auto-promoted the
     // freshly started session into a bare ghost record (`id === activeSessionId`,
@@ -826,7 +935,7 @@ export function upsertEmployee(
     } else {
       next = [...employees, record];
     }
-    writeEmployeesUnlocked(next, options);
+    writeEmployeesUnlocked(store, next, options, initialRaw);
     return record;
   });
 }
@@ -838,10 +947,11 @@ export function removeEmployeeById(
   const id = employeeId.trim();
   if (!id) return false;
   return withEmployeesStoreLockSync(options, () => {
-    const employees = readEmployeesStrict(options);
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
+    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, options);
     const next = employees.filter((item) => item.id !== id);
     if (next.length === employees.length) return false;
-    writeEmployeesUnlocked(next, options);
+    writeEmployeesUnlocked(store, next, options, initialRaw);
     return true;
   });
 }
@@ -861,7 +971,7 @@ export function removeAutoPromotedPlaceholderForSession(
   const sid = sessionId.trim();
   if (!tid || !sid) return false;
   return withEmployeesStoreLockSync(options, () => {
-    const store = readEmployeesStoreStrict(options);
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
     const nextEmployees = store.employees.filter(
       (item) => !(item.id === sid && item.activeSessionId === sid && item.teamAgentId === tid),
     );
@@ -876,6 +986,7 @@ export function removeAutoPromotedPlaceholderForSession(
         deletedSessionIds: store.deletedSessionIds,
       },
       options,
+      initialRaw,
     );
     return true;
   });
@@ -891,7 +1002,8 @@ export function renameEmployee(
   if (!id || !trimmedName) return null;
 
   return withEmployeesStoreLockSync(options, () => {
-    const employees = readEmployeesStrict(options);
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
+    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, options);
     const idx = employees.findIndex((item) => item.id === id);
     if (idx < 0) return null;
 
@@ -914,7 +1026,7 @@ export function renameEmployee(
     };
     const next = [...employees];
     next[idx] = updated;
-    writeEmployeesUnlocked(next, options);
+    writeEmployeesUnlocked(store, next, options, initialRaw);
     return updated;
   });
 }
@@ -948,7 +1060,8 @@ export function syncEmployeeNameForSession(
   if (!sid || !trimmedName) return null;
 
   return withEmployeesStoreLockSync(options, () => {
-    const employees = readEmployeesStrict(options);
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
+    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, options);
     const idx = employees.findIndex((item) => item.activeSessionId === sid);
     if (idx < 0) return null;
 
@@ -998,7 +1111,7 @@ export function syncEmployeeNameForSession(
     };
     const next = [...employees];
     next[idx] = updated;
-    writeEmployeesUnlocked(next, options);
+    writeEmployeesUnlocked(store, next, options, initialRaw);
     return updated;
   });
 }
@@ -1141,12 +1254,12 @@ export async function syncEmployeeConfigForSession(
     return await withFileLock(
       {
         lockPath: employeesStoreLockPath(options),
-        timeoutMs: EMPLOYEES_STORE_LOCK_TIMEOUT_MS,
+        timeoutMs: options?.lockTimeoutMs ?? EMPLOYEES_STORE_LOCK_TIMEOUT_MS,
         staleMs: EMPLOYEES_STORE_LOCK_STALE_MS,
         pollMs: EMPLOYEES_STORE_LOCK_POLL_MS,
       },
       async () => {
-        const store = readEmployeesStoreStrict(options);
+        const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
         const protectedIds = reassignedDesks(store, options);
         const matched = store.employees.filter(
           (employee) => employee.activeSessionId === sid && isVisibleEmployeeInStore(store, employee, protectedIds),
@@ -1174,6 +1287,7 @@ export async function syncEmployeeConfigForSession(
             deletedSessionIds: store.deletedSessionIds,
           },
           options,
+          initialRaw,
         );
         return {
           ok: true,
@@ -1225,12 +1339,12 @@ export async function rebindEmployeeForContinuationSession(
     return await withFileLock(
       {
         lockPath: employeesStoreLockPath(options),
-        timeoutMs: EMPLOYEES_STORE_LOCK_TIMEOUT_MS,
+        timeoutMs: options?.lockTimeoutMs ?? EMPLOYEES_STORE_LOCK_TIMEOUT_MS,
         staleMs: EMPLOYEES_STORE_LOCK_STALE_MS,
         pollMs: EMPLOYEES_STORE_LOCK_POLL_MS,
       },
       async () => {
-        const store = readEmployeesStoreStrict(options);
+        const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
         const protectedIds = reassignedDesks(store, options);
         const matched = store.employees.filter(
           (employee) => employee.activeSessionId === source && isVisibleEmployeeInStore(store, employee, protectedIds),
@@ -1270,6 +1384,7 @@ export async function rebindEmployeeForContinuationSession(
             deletedSessionIds: store.deletedSessionIds,
           },
           options,
+          initialRaw,
         );
         return {
           ok: true,
@@ -1295,7 +1410,8 @@ export function resetEmployeeActiveSession(
   options?: EmployeeStoreOptions,
 ): { employee: EmployeeRecord; previousSessionId: string } | null {
   return withEmployeesStoreLockSync(options, () => {
-    const employees = readEmployeesStrict(options);
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
+    const { employees } = filterAndDeduplicateEmployeesUnlocked(store, options);
     const idx = employees.findIndex((item) => item.id === employeeId);
     if (idx < 0) return null;
     const current = employees[idx]!;
@@ -1311,9 +1427,340 @@ export function resetEmployeeActiveSession(
     };
     const next = [...employees];
     next[idx] = updated;
-    writeEmployeesUnlocked(next, options);
+    writeEmployeesUnlocked(store, next, options, initialRaw);
     return { employee: updated, previousSessionId };
   });
+}
+
+const DEFAULT_TARGET_KNOWN_KEYS = new Set([
+  'executor',
+  'runtime',
+  'runtimeSource',
+  'providerId',
+  'model',
+  'modelId',
+  'reasoningEffort',
+]);
+
+export interface UpdateEmployeeDefaultsPatch {
+  defaultTarget: ExecutionTarget;
+  permissionMode?: string;
+  expectedTeamAgentId?: string;
+  expectedActiveSessionId?: string;
+  /** CAS guards passed from the handler's first read to detect concurrent changes. */
+  expectedUpdatedAt?: string;
+  expectedDefaultTargetJson?: string;
+  expectedPermissionMode?: string | null;
+}
+
+export type UpdateEmployeeDefaultsResult =
+  | { ok: true; employee: EmployeeRecord }
+  | {
+      ok: false;
+      code:
+        | 'employee_not_found'
+        | 'EMPLOYEE_DELETED'
+        | 'employee_session_missing'
+        | 'SESSION_DELETED'
+        | 'team_mismatch'
+        | 'employee_conflict';
+      error: string;
+    };
+
+/**
+ * Narrow, strict read-modify-write updater for `employee update`:
+ * - Fails closed (`EmployeesStoreReadError`) on corrupt or unreadable `employees.json`.
+ * - Rejects deleted, missing, duplicate-ID, dual-active-session, team-mismatch, or
+ *   session-mismatch targets with zero disk writes and never clears tombstones.
+ * - Preserves all unrelated employee entries verbatim, all untouched fields on the
+ *   target employee, `deletedEmployeeIds` / `deletedSessionIds`, and any unknown
+ *   top-level or per-employee fields.
+ * - Emits only canonical `version: 1` (never both `version` and legacy `schemaVersion`).
+ */
+export async function updateEmployeeDefaultsInStore(
+  employeeId: string,
+  patch: UpdateEmployeeDefaultsPatch,
+  options?: EmployeeStoreOptions,
+): Promise<UpdateEmployeeDefaultsResult> {
+  const id = employeeId.trim();
+  const filePath = resolveEmployeesFilePath(options);
+  const lockPath = `${filePath}.lock`;
+  try {
+    return await withFileLock(
+      {
+        lockPath,
+        ...(options?.lockTimeoutMs !== undefined ? { timeoutMs: options.lockTimeoutMs } : {}),
+      },
+      async () => runLocked(),
+    );
+  } catch (err) {
+    if (err instanceof FileBusyError) {
+      return {
+        ok: false,
+        code: 'employee_conflict',
+        error: `Employee '${id}' store is locked by another writer; retry.`,
+      };
+    }
+    throw err;
+  }
+
+  async function runLocked(): Promise<UpdateEmployeeDefaultsResult> {
+  if (!existsSync(filePath)) {
+    return {
+      ok: false,
+      code: 'employee_not_found',
+      error: `Employee '${id}' not found.`,
+    };
+  }
+
+  let parsed: unknown;
+  let initialRaw: string | undefined;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const stat = lstatSync(filePath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new Error('employees store path is not a regular file');
+      }
+      const raw = stripLeadingBom(readFileSync(filePath, 'utf8'));
+      initialRaw = raw;
+      parsed = JSON.parse(raw) as unknown;
+      lastError = undefined;
+      break;
+    } catch (err) {
+      lastError = err;
+      if (attempt < 2) {
+        spinWaitMs(25 * (attempt + 1));
+      }
+    }
+  }
+  if (lastError !== undefined) {
+    throw new EmployeesStoreReadError(filePath, lastError);
+  }
+
+  const isLegacyArray = Array.isArray(parsed);
+  const rawObj = !isLegacyArray && parsed && typeof parsed === 'object'
+    ? (parsed as Record<string, unknown>)
+    : null;
+  if (!isLegacyArray && !rawObj) {
+    throw new EmployeesStoreReadError(filePath, new Error('employees store root must be an object or array'));
+  }
+
+  const rawEntries = isLegacyArray
+    ? (parsed as unknown[])
+    : Array.isArray(rawObj?.employees)
+      ? (rawObj.employees as unknown[])
+      : null;
+  if (!rawEntries) {
+    throw new EmployeesStoreReadError(filePath, new Error('employees store employees field must be an array'));
+  }
+
+  const deletedEmployeeIds = normalizeIdList(rawObj?.deletedEmployeeIds);
+  const deletedSessionIds = normalizeIdList(rawObj?.deletedSessionIds);
+  if (deletedEmployeeIds.includes(id)) {
+    return {
+      ok: false,
+      code: 'EMPLOYEE_DELETED',
+      error: `Employee '${id}' has been deleted.`,
+    };
+  }
+
+  const matchingIndices: number[] = [];
+  for (let i = 0; i < rawEntries.length; i += 1) {
+    const item = rawEntries[i];
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const recId = (item as Record<string, unknown>).id;
+      if (typeof recId === 'string' && recId.trim() === id) {
+        matchingIndices.push(i);
+      }
+    }
+  }
+  if (matchingIndices.length === 0) {
+    return {
+      ok: false,
+      code: 'employee_not_found',
+      error: `Employee '${id}' not found.`,
+    };
+  }
+  if (matchingIndices.length > 1) {
+    return {
+      ok: false,
+      code: 'employee_conflict',
+      error: `Duplicate employee records found for '${id}'.`,
+    };
+  }
+
+  const targetIdx = matchingIndices[0]!;
+  const rawTarget = rawEntries[targetIdx] as Record<string, unknown>;
+  const normalizedTarget = normalizeEmployeeRecord(rawTarget);
+  if (!normalizedTarget) {
+    return {
+      ok: false,
+      code: 'employee_conflict',
+      error: `Employee record '${id}' is malformed.`,
+    };
+  }
+
+  const activeSessionId = normalizedTarget.activeSessionId.trim();
+  if (!activeSessionId) {
+    return {
+      ok: false,
+      code: 'employee_session_missing',
+      error: `Employee '${id}' has no active session.`,
+    };
+  }
+  if (deletedSessionIds.includes(activeSessionId)) {
+    return {
+      ok: false,
+      code: 'SESSION_DELETED',
+      error: `Employee '${id}' active session '${activeSessionId}' has been deleted.`,
+    };
+  }
+  if (
+    patch.expectedTeamAgentId !== undefined
+    && normalizedTarget.teamAgentId !== patch.expectedTeamAgentId
+  ) {
+    return {
+      ok: false,
+      code: 'team_mismatch',
+      error: `Employee '${id}' team ownership changed concurrently.`,
+    };
+  }
+  if (
+    patch.expectedActiveSessionId !== undefined
+    && activeSessionId !== patch.expectedActiveSessionId
+  ) {
+    return {
+      ok: false,
+      code: 'employee_conflict',
+      error: `Employee '${id}' active session changed concurrently.`,
+    };
+  }
+  if (
+    patch.expectedUpdatedAt !== undefined
+    && normalizedTarget.updatedAt !== patch.expectedUpdatedAt
+  ) {
+    return {
+      ok: false,
+      code: 'employee_conflict',
+      error: `Employee '${id}' was modified concurrently (updatedAt changed).`,
+    };
+  }
+  if (
+    patch.expectedDefaultTargetJson !== undefined
+    && JSON.stringify(rawTarget.defaultTarget ?? null) !== patch.expectedDefaultTargetJson
+  ) {
+    return {
+      ok: false,
+      code: 'employee_conflict',
+      error: `Employee '${id}' defaultTarget was modified concurrently.`,
+    };
+  }
+  if (
+    patch.expectedPermissionMode !== undefined
+    && (normalizedTarget.permissionMode ?? null) !== patch.expectedPermissionMode
+  ) {
+    return {
+      ok: false,
+      code: 'employee_conflict',
+      error: `Employee '${id}' permissionMode was modified concurrently.`,
+    };
+  }
+
+  // Dual-active-session conflict check: refuse if another employee claims the same activeSessionId.
+  for (let i = 0; i < rawEntries.length; i += 1) {
+    if (i === targetIdx) continue;
+    const peer = rawEntries[i];
+    if (peer && typeof peer === 'object' && !Array.isArray(peer)) {
+      const peerActive = (peer as Record<string, unknown>).activeSessionId;
+      if (typeof peerActive === 'string' && peerActive.trim() === activeSessionId) {
+        return {
+          ok: false,
+          code: 'employee_conflict',
+          error: `Active session '${activeSessionId}' is claimed by multiple employees.`,
+        };
+      }
+    }
+  }
+
+  // Drop every known defaultTarget key from the old raw record (so removed/stale
+  // fields never survive) while preserving unknown keys that other writers own.
+  const preservedTargetUnknowns: Record<string, unknown> = {};
+  if (rawTarget.defaultTarget && typeof rawTarget.defaultTarget === 'object' && !Array.isArray(rawTarget.defaultTarget)) {
+    for (const [key, value] of Object.entries(rawTarget.defaultTarget as Record<string, unknown>)) {
+      if (!DEFAULT_TARGET_KNOWN_KEYS.has(key)) {
+        preservedTargetUnknowns[key] = value;
+      }
+    }
+  }
+  const nextDefaultTarget = normalizeDefaultTargetForStore({
+    ...preservedTargetUnknowns,
+    ...patch.defaultTarget,
+  });
+  const nowIso = new Date().toISOString();
+  const updatedRawTarget: Record<string, unknown> = {
+    ...rawTarget,
+    defaultTarget: nextDefaultTarget,
+    ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
+    updatedAt: nowIso,
+  };
+
+  const nextRawEntries = rawEntries.map((entry, idx) => (idx === targetIdx ? updatedRawTarget : entry));
+  const nextTopLevel: Record<string, unknown> = rawObj ? { ...rawObj } : {};
+  // Never emit both `version` and legacy `schemaVersion` (Rust serde duplicate-field guard).
+  delete nextTopLevel.schemaVersion;
+  nextTopLevel.version = 1;
+  nextTopLevel.employees = nextRawEntries;
+  if (deletedEmployeeIds.length > 0) {
+    nextTopLevel.deletedEmployeeIds = deletedEmployeeIds;
+  }
+  if (deletedSessionIds.length > 0) {
+    nextTopLevel.deletedSessionIds = deletedSessionIds;
+  }
+
+  const dir = dirname(filePath);
+  const tmpPath = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(tmpPath, `${JSON.stringify(nextTopLevel, null, 2)}\n`, 'utf8');
+    // Snapshot CAS: a non-cooperating writer may have replaced the file after
+    // our read; never rename over a changed store.
+    let currentRaw: string | undefined;
+    try {
+      currentRaw = stripLeadingBom(readFileSync(filePath, 'utf8'));
+    } catch {
+      currentRaw = undefined;
+    }
+    if (currentRaw === undefined || currentRaw !== initialRaw) {
+      try {
+        if (existsSync(tmpPath)) unlinkSync(tmpPath);
+      } catch {
+        // Best-effort temp cleanup.
+      }
+      return {
+        ok: false,
+        code: 'employee_conflict',
+        error: `Employee '${id}' store changed concurrently; retry.`,
+      };
+    }
+    renameWithWindowsRetry(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (existsSync(tmpPath)) unlinkSync(tmpPath);
+    } catch {
+      // Best-effort temp cleanup.
+    }
+    throw new EmployeeStoreWriteError(filePath, err);
+  }
+
+  const updatedRecord: EmployeeRecord = {
+    ...normalizedTarget,
+    defaultTarget: nextDefaultTarget,
+    ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
+    updatedAt: nowIso,
+  };
+  return { ok: true, employee: updatedRecord };
+  }
 }
 
 function assertNotSymlinkChain(root: string, segments: readonly string[]): void {

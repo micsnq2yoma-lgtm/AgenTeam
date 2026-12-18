@@ -3,15 +3,39 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 
-import { isProjectArchived, isProjectVisibleToUser, type WorkspaceTemplateSource } from '../../shared/config-types';
+import {
+  CODEX_SUBSCRIPTION_PROVIDER_ID,
+  isProjectArchived,
+  isProjectVisibleToUser,
+  type WorkspaceTemplateSource,
+} from '../../shared/config-types';
 import { buildProactiveAgentTogglePatch } from '../../shared/proactiveAgentPolicy';
 import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+  defaultProviderIdForExecutor,
   executionTargetFromLegacyMetadata,
+  executorKindFromLegacyRuntime,
+  isExecutorKind,
+  legacyRuntimeForExecutor,
+  runtimeSourceForExecutor,
   type ExecutionTarget,
 } from '../../shared/executionTarget';
+import { normalizeAntigravityReasoningEffort } from '../../shared/antigravityModels';
+import {
+  isSdkEffortLevel,
+  normalizeReasoningEffort,
+  OPENAI_EFFORT_LEVELS,
+} from '../../shared/reasoningEffort';
 import type { AgentConfig } from '../../shared/types/agent';
 import { resolveInheritedAgentPermissionMode } from '../../shared/runtimeBirthFields';
-import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
+import {
+  isRuntimePermissionMode,
+  VALID_RUNTIMES,
+  type RuntimeSource,
+  type RuntimeType,
+} from '../../shared/types/runtime';
 import { handleAdminInbox } from '../inbox/admin-handler';
 import {
   deriveSessionRuntimeIdentity,
@@ -41,17 +65,21 @@ import {
   assertUniqueEmployeeNameInTeam,
   createEmployeeId,
   DuplicateEmployeeNameError,
+  EmployeesStoreReadError,
+  EmployeeStoreWriteError,
   getEmployeeById,
   isEmployeeDeleted,
   isSafeEmployeeIdentifier,
   isSessionDeleted,
   listEmployees,
+  readEmployeesStoreStrict,
   removeAutoPromotedPlaceholderForSession,
   removeEmployee,
   removeEmployeeById,
   removeEmployeeIdentityFile,
   renameEmployee,
   resolveAgenTeamHomeDir,
+  updateEmployeeDefaultsInStore,
   upsertEmployee,
   writeEmployeeIdentityFile,
   type EmployeeRecord,
@@ -77,6 +105,8 @@ export interface EmployeeAdminDeps extends ResetDependencies {
   callerSessionId: string;
   sourceKind: 'internal-session' | 'external-cli';
   resolveRegistry?: typeof resolvePersistedAgentWorkspaceRegistry;
+  /** Optional seam for authoritative caller-session -> teamAgentId lookup (pending 02). */
+  resolveCallerTeamId?: (callerSessionId: string) => string | undefined;
   startSession?: typeof handleAdminSessionStart;
   sendInbox?: typeof handleAdminInbox;
   deleteSession?: typeof deleteSession;
@@ -1106,6 +1136,662 @@ export async function handleEmployeeReset(
       error: error instanceof Error ? error.message : 'Employee reset failed.',
     };
   }
+}
+
+export interface EmployeeUpdatePayload extends Record<string, unknown> {
+  employeeId?: unknown;
+  id?: unknown;
+  runtime?: unknown;
+  providerId?: unknown;
+  model?: unknown;
+  reasoningEffort?: unknown;
+  permissionMode?: unknown;
+}
+
+const EMPLOYEE_UPDATE_ALLOWED_KEYS = new Set([
+  'employeeId',
+  'id',
+  'runtime',
+  'providerId',
+  'model',
+  'reasoningEffort',
+  'permissionMode',
+]);
+
+// Candidate error codes pending 01/02 freeze (centralized here; shared error
+// table is intentionally untouched until the contract freezes them).
+const EMPLOYEE_UPDATE_STORE_WRITE_FAILED_CODE = 'employee_store_write_failed';
+const EMPLOYEE_UPDATE_EXTERNAL_CLI_FORBIDDEN_CODE = 'external_cli_forbidden';
+
+function classifyEmployeeStoreReadError(
+  error: EmployeesStoreReadError,
+): 'employee_store_corrupt' | 'employee_store_read_failed' {
+  const cause = error.causeError;
+  const message = cause instanceof Error ? cause.message : String(cause);
+  if (
+    cause instanceof SyntaxError
+    || message.includes('root must be an object or array')
+    || message.includes('employees field must be an array')
+  ) {
+    return 'employee_store_corrupt';
+  }
+  return 'employee_store_read_failed';
+}
+
+interface ParsedExistingDefaultTarget {
+  executor: ExecutionTarget['executor'];
+  runtime: RuntimeType;
+  runtimeSource?: RuntimeSource;
+  providerId: string;
+  model?: string;
+  reasoningEffort?: string;
+}
+
+function inspectExistingDefaultTarget(
+  rawTarget: ExecutionTarget | undefined,
+):
+  | { ok: true; target?: ParsedExistingDefaultTarget }
+  | { ok: false; code: 'invalid_default_target'; error: string } {
+  if (!rawTarget) {
+    return { ok: true, target: undefined };
+  }
+  const obj = rawTarget as unknown as Record<string, unknown>;
+  const rawExecutor = typeof obj.executor === 'string' && obj.executor.trim()
+    ? obj.executor.trim()
+    : undefined;
+  const rawRuntime = typeof obj.runtime === 'string' && obj.runtime.trim()
+    ? obj.runtime.trim().toLowerCase()
+    : undefined;
+  const rawRuntimeSource = typeof obj.runtimeSource === 'string' && obj.runtimeSource.trim()
+    ? obj.runtimeSource.trim()
+    : undefined;
+  const rawModelId = typeof obj.modelId === 'string' && obj.modelId.trim()
+    ? obj.modelId.trim()
+    : undefined;
+  const rawModel = typeof obj.model === 'string' && obj.model.trim()
+    ? obj.model.trim()
+    : undefined;
+  const rawProviderId = typeof obj.providerId === 'string' && obj.providerId.trim()
+    ? obj.providerId.trim()
+    : undefined;
+  const rawReasoningEffort = typeof obj.reasoningEffort === 'string' && obj.reasoningEffort.trim()
+    ? obj.reasoningEffort.trim()
+    : undefined;
+
+  if (rawExecutor !== undefined && !isExecutorKind(rawExecutor)) {
+    return {
+      ok: false,
+      code: 'invalid_default_target',
+      error: `Existing defaultTarget has unsupported executor '${rawExecutor}'.`,
+    };
+  }
+  if (
+    rawRuntime !== undefined
+    && !VALID_RUNTIMES.includes(rawRuntime as RuntimeType)
+  ) {
+    return {
+      ok: false,
+      code: 'invalid_default_target',
+      error: `Existing defaultTarget has unsupported runtime '${rawRuntime}'.`,
+    };
+  }
+  if (
+    rawRuntimeSource !== undefined
+    && rawRuntimeSource !== 'integrated'
+    && rawRuntimeSource !== 'system-cli'
+    && rawRuntimeSource !== 'managed-provider'
+  ) {
+    return {
+      ok: false,
+      code: 'invalid_default_target',
+      error: `Existing defaultTarget has unsupported runtimeSource '${rawRuntimeSource}'.`,
+    };
+  }
+  if (rawModelId && rawModel && rawModelId !== rawModel) {
+    return {
+      ok: false,
+      code: 'invalid_default_target',
+      error: `Existing defaultTarget has conflicting modelId '${rawModelId}' and model '${rawModel}'.`,
+    };
+  }
+  if (!rawExecutor && !rawRuntime) {
+    return {
+      ok: false,
+      code: 'invalid_default_target',
+      error: 'Existing defaultTarget is missing both executor and runtime.',
+    };
+  }
+
+  const derivedExecutor = rawExecutor
+    ?? executorKindFromLegacyRuntime({
+      runtime: rawRuntime,
+      runtimeSource: rawRuntimeSource,
+      providerId: rawProviderId,
+    });
+  const expectedLegacy = legacyRuntimeForExecutor(derivedExecutor);
+  if (rawExecutor && rawRuntime && expectedLegacy.runtime !== rawRuntime) {
+    return {
+      ok: false,
+      code: 'invalid_default_target',
+      error: `Existing defaultTarget has conflicting executor '${rawExecutor}' and runtime '${rawRuntime}'.`,
+    };
+  }
+  const expectedRuntimeSource = runtimeSourceForExecutor(derivedExecutor);
+  if (rawRuntimeSource && rawRuntimeSource !== expectedRuntimeSource) {
+    return {
+      ok: false,
+      code: 'invalid_default_target',
+      error: `Existing defaultTarget has conflicting runtimeSource '${rawRuntimeSource}' for executor '${derivedExecutor}'.`,
+    };
+  }
+  if (derivedExecutor === 'claude-sdk') {
+    if (
+      rawProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID
+      || rawProviderId === ANTIGRAVITY_CLI_PROVIDER_ID
+      || rawProviderId === SYSTEM_CODEX_PROVIDER_ID
+      || rawProviderId === CLAUDE_CODE_CLI_PROVIDER_ID
+    ) {
+      return {
+        ok: false,
+        code: 'invalid_default_target',
+        error: `Existing defaultTarget has conflicting providerId '${rawProviderId}' for executor '${derivedExecutor}'.`,
+      };
+    }
+  } else {
+    const expectedProviderId = defaultProviderIdForExecutor(derivedExecutor);
+    if (rawProviderId && rawProviderId !== expectedProviderId) {
+      return {
+        ok: false,
+        code: 'invalid_default_target',
+        error: `Existing defaultTarget has conflicting providerId '${rawProviderId}' for executor '${derivedExecutor}'.`,
+      };
+    }
+  }
+
+  const projected = executionTargetFromLegacyMetadata({
+    runtime: expectedLegacy.runtime,
+    ...(expectedLegacy.runtimeSource ? { runtimeSource: expectedLegacy.runtimeSource } : {}),
+    ...(rawProviderId ? { providerId: rawProviderId } : {}),
+    ...((rawModelId ?? rawModel) ? { model: rawModelId ?? rawModel } : {}),
+    ...(rawReasoningEffort ? { reasoningEffort: rawReasoningEffort } : {}),
+  });
+  return {
+    ok: true,
+    target: {
+      executor: projected.executor,
+      runtime: expectedLegacy.runtime,
+      runtimeSource: projected.runtimeSource,
+      providerId: projected.providerId,
+      ...(projected.modelId ? { model: projected.modelId } : {}),
+      ...(projected.reasoningEffort ? { reasoningEffort: projected.reasoningEffort } : {}),
+    },
+  };
+}
+
+export async function handleEmployeeUpdate(
+  payload: EmployeeUpdatePayload,
+  deps: EmployeeAdminDeps,
+): Promise<EmployeeAdminResult> {
+  if (deps.sourceKind === 'external-cli') {
+    return {
+      success: false,
+      code: EMPLOYEE_UPDATE_EXTERNAL_CLI_FORBIDDEN_CODE,
+      error: 'employee update is not available to external CLI callers.',
+    };
+  }
+  const forbidden = findForbiddenSessionOverrideField(payload);
+  if (forbidden) {
+    return {
+      success: false,
+      code: 'target_config_override_forbidden',
+      error: `employee update does not accept caller override '${forbidden}'.`,
+    };
+  }
+  const unexpectedField = Object.keys(payload).find(
+    (key) => payload[key] !== undefined && !EMPLOYEE_UPDATE_ALLOWED_KEYS.has(key),
+  );
+  if (unexpectedField) {
+    return {
+      success: false,
+      code: 'target_config_override_forbidden',
+      error: `employee update does not accept field '${unexpectedField}'.`,
+    };
+  }
+
+  const rawEmployeeId = typeof payload.employeeId === 'string' ? payload.employeeId.trim() : '';
+  const rawId = typeof payload.id === 'string' ? payload.id.trim() : '';
+  if (
+    (payload.employeeId !== undefined && typeof payload.employeeId !== 'string')
+    || (payload.id !== undefined && typeof payload.id !== 'string')
+  ) {
+    return {
+      success: false,
+      code: 'invalid_employee_id',
+      error: 'employeeId must be a non-empty string.',
+    };
+  }
+  if (rawEmployeeId && rawId && rawEmployeeId !== rawId) {
+    return {
+      success: false,
+      code: 'invalid_employee_id',
+      error: 'Conflicting employeeId and id values.',
+    };
+  }
+  const employeeId = rawEmployeeId || rawId;
+  if (!employeeId) {
+    return {
+      success: false,
+      code: 'ARGUMENT_REQUIRED',
+      error: 'employee update requires <employeeId>.',
+    };
+  }
+  if (!isSafeEmployeeIdentifier(employeeId)) {
+    return {
+      success: false,
+      code: 'invalid_employee_id',
+      error: `Invalid employeeId '${employeeId}'.`,
+    };
+  }
+
+  const parsedOverrides = parseSessionOverrideFields(
+    {
+      ...(payload.runtime !== undefined ? { runtime: payload.runtime } : {}),
+      ...(payload.providerId !== undefined ? { providerId: payload.providerId } : {}),
+      ...(payload.model !== undefined ? { model: payload.model } : {}),
+      ...(payload.reasoningEffort !== undefined ? { reasoningEffort: payload.reasoningEffort } : {}),
+      ...(payload.permissionMode !== undefined ? { permissionMode: payload.permissionMode } : {}),
+    },
+    { requireAtLeastOne: true },
+  );
+  if (!parsedOverrides.ok) {
+    return {
+      success: false,
+      code: parsedOverrides.code,
+      error: parsedOverrides.message,
+    };
+  }
+
+  let storeState: ReturnType<typeof readEmployeesStoreStrict>;
+  try {
+    storeState = readEmployeesStoreStrict({ homeDir: deps.homeDir });
+  } catch (error) {
+    return {
+      success: false,
+      code: error instanceof EmployeesStoreReadError
+        ? classifyEmployeeStoreReadError(error)
+        : 'employee_store_read_failed',
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  if (storeState.deletedEmployeeIds.includes(employeeId)) {
+    return {
+      success: false,
+      code: 'EMPLOYEE_DELETED',
+      error: `Employee '${employeeId}' has been deleted.`,
+    };
+  }
+
+  const matches = storeState.employees.filter((item) => item.id === employeeId);
+  if (matches.length === 0) {
+    return {
+      success: false,
+      code: 'employee_not_found',
+      error: `Employee '${employeeId}' not found.`,
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      success: false,
+      code: 'employee_conflict',
+      error: `Duplicate employee records found for '${employeeId}'.`,
+    };
+  }
+  const employee = matches[0]!;
+
+  const activeSessionId = employee.activeSessionId.trim();
+  if (!activeSessionId) {
+    return {
+      success: false,
+      code: 'employee_session_missing',
+      error: `Employee '${employeeId}' has no active session.`,
+    };
+  }
+  if (storeState.deletedSessionIds.includes(activeSessionId)) {
+    return {
+      success: false,
+      code: 'SESSION_DELETED',
+      error: `Employee '${employeeId}' active session '${activeSessionId}' has been deleted.`,
+    };
+  }
+  const duplicateActivePeer = storeState.employees.find(
+    (peer) => peer.id !== employee.id && peer.activeSessionId.trim() === activeSessionId,
+  );
+  if (duplicateActivePeer) {
+    return {
+      success: false,
+      code: 'employee_conflict',
+      error: `Active session '${activeSessionId}' is claimed by multiple employees.`,
+    };
+  }
+
+  // Cross-team guard is fail-closed: if the caller's owning team cannot be
+  // determined unambiguously, refuse the update. `resolveCallerTeamId` remains
+  // an injected seam pending 02's authoritative session-owner resolver.
+  const callerSid = deps.callerSessionId?.trim();
+  if (!callerSid) {
+    return {
+      success: false,
+      code: 'cross_team_forbidden',
+      error: 'Caller team cannot be determined (missing caller session); refusing employee update.',
+    };
+  }
+  if (storeState.deletedSessionIds.includes(callerSid)) {
+    return {
+      success: false,
+      code: 'cross_team_forbidden',
+      error: `Caller session '${callerSid}' has been deleted; refusing employee update.`,
+    };
+  }
+  const callerEmployees = storeState.employees.filter(
+    (item) => item.activeSessionId.trim() === callerSid || item.archivedSessionIds.includes(callerSid),
+  );
+  let callerTeamId: string | undefined;
+  if (callerEmployees.length > 0) {
+    const callerTeams = new Set(callerEmployees.map((item) => item.teamAgentId));
+    if (callerTeams.size > 1) {
+      return {
+        success: false,
+        code: 'cross_team_forbidden',
+        error: `Caller session '${callerSid}' maps to multiple teams; refusing employee update.`,
+      };
+    }
+    callerTeamId = callerEmployees[0]!.teamAgentId;
+  } else {
+    try {
+      const resolvedTeamId = deps.resolveCallerTeamId?.(callerSid)?.trim();
+      callerTeamId = resolvedTeamId || undefined;
+    } catch {
+      callerTeamId = undefined;
+    }
+  }
+  if (!callerTeamId) {
+    return {
+      success: false,
+      code: 'cross_team_forbidden',
+      error: `Caller team cannot be determined for session '${callerSid}'; refusing employee update.`,
+    };
+  }
+  if (callerTeamId !== employee.teamAgentId) {
+    return {
+      success: false,
+      code: 'cross_team_forbidden',
+      error: `Caller team '${callerTeamId}' cannot update employee '${employeeId}' in team '${employee.teamAgentId}'.`,
+    };
+  }
+
+  let registry: Awaited<ReturnType<typeof resolvePersistedAgentWorkspaceRegistry>>;
+  try {
+    registry = await (deps.resolveRegistry ?? resolvePersistedAgentWorkspaceRegistry)();
+  } catch (error) {
+    const failure = agentWorkspaceIdentityFailure(error);
+    return {
+      success: false,
+      code: failure.code ?? 'agent_identity_conflict',
+      error: failure.error,
+    };
+  }
+
+  const identity = registry.agentProjections.find((item) => item.agentId === employee.teamAgentId);
+  if (!identity || (identity.project && !isProjectVisibleToUser(identity.project))) {
+    return {
+      success: false,
+      code: 'team_not_found',
+      error: `Team '${employee.teamAgentId}' not found for employee '${employeeId}'.`,
+    };
+  }
+  if (identity.project && isProjectArchived(identity.project)) {
+    return {
+      success: false,
+      code: 'team_archived',
+      error: `Team '${employee.teamAgentId}' belongs to an archived workspace.`,
+    };
+  }
+
+  const inspectedTarget = inspectExistingDefaultTarget(employee.defaultTarget);
+  if (!inspectedTarget.ok) {
+    return {
+      success: false,
+      code: inspectedTarget.code,
+      error: inspectedTarget.error,
+    };
+  }
+  const existingTarget = inspectedTarget.target;
+  // Seam (pending 01): defaultTarget backfill / refusal policy for legacy records
+  // without a persisted target is not frozen. Fail closed until 01 rules on it.
+  if (!existingTarget) {
+    return {
+      success: false,
+      code: 'default_target_missing',
+      error: `Employee '${employeeId}' has no persisted defaultTarget; awaiting 01 backfill/refusal contract.`,
+    };
+  }
+
+  const baseRuntime: RuntimeType = legacyRuntimeForExecutor(existingTarget.executor).runtime;
+  const resolvedOverrides = resolveRuntimeSessionOverrides({
+    runtime: baseRuntime,
+    currentModel: existingTarget.model,
+    currentReasoningEffort: existingTarget.reasoningEffort,
+    currentPermissionMode: employee.permissionMode,
+    providerId: baseRuntime === 'builtin' ? existingTarget.providerId : undefined,
+    runtimeOverride: parsedOverrides.overrides.runtime,
+    providerIdOverride: parsedOverrides.overrides.providerId,
+    modelOverride: parsedOverrides.overrides.model,
+    reasoningEffortOverride: parsedOverrides.overrides.reasoningEffort,
+    permissionModeOverride: parsedOverrides.overrides.permissionMode,
+  });
+  if (!resolvedOverrides.ok) {
+    return {
+      success: false,
+      code: resolvedOverrides.code,
+      error: resolvedOverrides.message,
+    };
+  }
+
+  const resolved = resolvedOverrides.resolved;
+  const effectiveRuntime = resolved.runtime;
+  const explicitReasoningEffort = parsedOverrides.overrides.reasoningEffort;
+
+  // Cross-runtime inheritance without an explicit effort must be validated
+  // against the target runtime's vocabulary. Never persist an illegal level.
+  let nextReasoningEffort = resolved.reasoningEffort;
+  if (
+    resolved.runtimeChanged
+    && explicitReasoningEffort === undefined
+    && normalizeReasoningEffort(nextReasoningEffort) !== undefined
+  ) {
+    const inheritedEffort = normalizeReasoningEffort(nextReasoningEffort)!;
+    if (effectiveRuntime === 'antigravity') {
+      const normalized = normalizeAntigravityReasoningEffort(inheritedEffort);
+      if (!normalized) {
+        return {
+          success: false,
+          code: 'invalid_reasoning_effort',
+          error: `Inherited reasoningEffort '${inheritedEffort}' is not valid for runtime 'antigravity'; specify --reasoning-effort explicitly.`,
+        };
+      }
+      nextReasoningEffort = normalized;
+    } else if (effectiveRuntime === 'claude-code') {
+      if (!isSdkEffortLevel(inheritedEffort)) {
+        return {
+          success: false,
+          code: 'invalid_reasoning_effort',
+          error: `Inherited reasoningEffort '${inheritedEffort}' is not valid for runtime 'claude-code'; specify --reasoning-effort explicitly.`,
+        };
+      }
+    } else if (effectiveRuntime === 'codex') {
+      if (!(OPENAI_EFFORT_LEVELS as readonly string[]).includes(inheritedEffort)) {
+        return {
+          success: false,
+          code: 'invalid_reasoning_effort',
+          error: `Inherited reasoningEffort '${inheritedEffort}' is not valid for runtime 'codex'; specify --reasoning-effort explicitly.`,
+        };
+      }
+    } else if (!(OPENAI_EFFORT_LEVELS as readonly string[]).includes(inheritedEffort)) {
+      return {
+        success: false,
+        code: 'invalid_reasoning_effort',
+        error: `Inherited reasoningEffort '${inheritedEffort}' is not valid for runtime 'builtin'; specify --reasoning-effort explicitly.`,
+      };
+    }
+  }
+
+  // An inherited permissionMode that is illegal for the target runtime must
+  // not be silently projected or persisted; require an explicit choice.
+  const existingPermissionMode = employee.permissionMode?.trim();
+  if (
+    resolved.runtimeChanged
+    && parsedOverrides.overrides.permissionMode === undefined
+    && existingPermissionMode
+    && !isRuntimePermissionMode(existingPermissionMode, effectiveRuntime)
+  ) {
+    return {
+      success: false,
+      code: 'invalid_permission_mode',
+      error: `Existing permissionMode '${existingPermissionMode}' is not valid for runtime '${effectiveRuntime}'; specify --permission-mode explicitly.`,
+    };
+  }
+
+  const providerOverride = parsedOverrides.overrides.providerId;
+  const preserveExistingExecutor = !resolved.runtimeChanged && providerOverride === undefined;
+  let nextRuntimeSource: RuntimeSource | undefined;
+  let nextProviderId: string | undefined;
+  if (preserveExistingExecutor) {
+    nextRuntimeSource = existingTarget.runtimeSource;
+    nextProviderId = existingTarget.providerId;
+  } else if (effectiveRuntime === 'builtin') {
+    if (
+      providerOverride !== undefined
+      && (
+        resolved.providerId === undefined
+        || providerOverride === CODEX_SUBSCRIPTION_PROVIDER_ID
+        || providerOverride === ANTIGRAVITY_CLI_PROVIDER_ID
+        || providerOverride === SYSTEM_CODEX_PROVIDER_ID
+        || providerOverride === CLAUDE_CODE_CLI_PROVIDER_ID
+      )
+    ) {
+      return {
+        success: false,
+        code: 'invalid_provider_id',
+        error: `providerId '${providerOverride}' is not supported with runtime 'builtin'.`,
+      };
+    }
+    nextRuntimeSource = undefined;
+    nextProviderId = resolved.providerId
+      ?? (baseRuntime === 'builtin' ? existingTarget.providerId : undefined);
+  } else if (effectiveRuntime === 'codex') {
+    if (resolved.providerId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+      nextRuntimeSource = 'managed-provider';
+      nextProviderId = CODEX_SUBSCRIPTION_PROVIDER_ID;
+    } else {
+      nextRuntimeSource = 'system-cli';
+      nextProviderId = SYSTEM_CODEX_PROVIDER_ID;
+    }
+  } else if (effectiveRuntime === 'antigravity') {
+    nextRuntimeSource = 'system-cli';
+    nextProviderId = ANTIGRAVITY_CLI_PROVIDER_ID;
+  } else {
+    nextRuntimeSource = 'system-cli';
+    nextProviderId = CLAUDE_CODE_CLI_PROVIDER_ID;
+  }
+
+  const nextDefaultTarget = buildEmployeeDefaultTarget({
+    runtime: effectiveRuntime,
+    runtimeSource: nextRuntimeSource,
+    providerId: nextProviderId,
+    model: resolved.model,
+    reasoningEffort: nextReasoningEffort,
+  });
+
+  // Self-validate the constructed target with the exact same consistency rules
+  // as `inspectExistingDefaultTarget` before touching disk so an explicit
+  // override can never persist an inconsistent or silently rewritten target.
+  const validatedNextTarget = inspectExistingDefaultTarget(nextDefaultTarget);
+  if (
+    !validatedNextTarget.ok
+    || !validatedNextTarget.target
+    || validatedNextTarget.target.runtime !== effectiveRuntime
+    || (
+      providerOverride !== undefined
+      && effectiveRuntime === 'builtin'
+      && validatedNextTarget.target.providerId !== providerOverride
+    )
+  ) {
+    return {
+      success: false,
+      code: providerOverride !== undefined ? 'invalid_provider_id' : 'invalid_default_target',
+      error: validatedNextTarget.ok
+        ? `Constructed defaultTarget is inconsistent with requested runtime '${effectiveRuntime}'${providerOverride !== undefined ? ` and providerId '${providerOverride}'` : ''}.`
+        : validatedNextTarget.error,
+    };
+  }
+
+  let persisted: Awaited<ReturnType<typeof updateEmployeeDefaultsInStore>>;
+  try {
+    persisted = await updateEmployeeDefaultsInStore(
+      employee.id,
+      {
+        defaultTarget: nextDefaultTarget,
+        // Only persist an explicitly requested permission change; never project an
+        // implicit runtime-change permission rewrite the caller did not ask for.
+        ...(parsedOverrides.overrides.permissionMode !== undefined
+          && resolved.permissionMode !== undefined
+          ? { permissionMode: resolved.permissionMode }
+          : {}),
+        expectedTeamAgentId: employee.teamAgentId,
+        expectedActiveSessionId: activeSessionId,
+        expectedUpdatedAt: employee.updatedAt,
+        expectedDefaultTargetJson: JSON.stringify(employee.defaultTarget ?? null),
+        expectedPermissionMode: employee.permissionMode ?? null,
+      },
+      { homeDir: deps.homeDir },
+    );
+  } catch (error) {
+    if (error instanceof EmployeesStoreReadError) {
+      return {
+        success: false,
+        code: classifyEmployeeStoreReadError(error),
+        error: error.message,
+      };
+    }
+    if (error instanceof EmployeeStoreWriteError) {
+      return {
+        success: false,
+        code: EMPLOYEE_UPDATE_STORE_WRITE_FAILED_CODE,
+        error: error.message,
+      };
+    }
+    return {
+      success: false,
+      code: EMPLOYEE_UPDATE_STORE_WRITE_FAILED_CODE,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+  if (!persisted.ok) {
+    return {
+      success: false,
+      code: persisted.code,
+      error: persisted.error,
+    };
+  }
+
+  return {
+    success: true,
+    employee: persisted.employee,
+    data: persisted.employee,
+    employeeId: persisted.employee.id,
+    teamId: persisted.employee.teamAgentId,
+  };
 }
 
 export async function handleEmployeeRename(

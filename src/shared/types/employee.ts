@@ -24,9 +24,12 @@ export function normalizeCoordinatorGuardrails(value: unknown): CoordinatorGuard
 
 export interface EmployeeDefaultTarget {
   runtime?: string;
+  executor?: string;
   providerId?: string;
   model?: string;
+  modelId?: string;
   reasoningEffort?: string;
+  runtimeSource?: string;
 }
 
 export type EmployeeSessionKind = 'employee' | 'automation' | 'ephemeral';
