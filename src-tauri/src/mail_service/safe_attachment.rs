@@ -375,13 +375,20 @@ mod tests {
                 .compression_method(zip::CompressionMethod::Stored);
             writer.start_file("OFD.xml", opts).unwrap();
             writer.write_all(b"<OFD/>").unwrap();
-            let sym_opts = SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored)
-                .unix_permissions(0o120777);
-            writer.start_file("Doc_0/link", sym_opts).unwrap();
-            writer.write_all(b"/etc/passwd").unwrap();
+            writer.add_symlink("Doc_0/link", "/etc/passwd", opts).unwrap();
             writer.finish().unwrap();
         }
-        assert!(validate_safe_attachment(Path::new("a/sym.ofd"), &sym_buf.into_inner()).is_err());
+        let sym_bytes = sym_buf.into_inner();
+        {
+            let mut check_archive = ZipArchive::new(Cursor::new(&sym_bytes)).unwrap();
+            let link_entry = check_archive.by_name("Doc_0/link").unwrap();
+            assert!(
+                link_entry
+                    .unix_mode()
+                    .is_some_and(|mode| (mode & 0o170000) == 0o120000),
+                "fixture must encode a real POSIX symlink (S_IFLNK)"
+            );
+        }
+        assert!(validate_safe_attachment(Path::new("a/sym.ofd"), &sym_bytes).is_err());
     }
 }
