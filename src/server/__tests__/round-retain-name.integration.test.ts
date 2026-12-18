@@ -24,7 +24,8 @@ const owner = { id: 'emp-a', name: '原工位', teamAgentId: 'team', activeSessi
 const extra = { ...owner, id: sid, name: 'New Chat', archivedSessionIds: [], createdAt: time };
 const project = { id: 'project', name: '合成团队', agentId: 'team', path: workspace };
 const row = { id: sid, agentDir: workspace, title: owner.name, titleSource: 'user', employeeId: owner.id,
-  createdAt: time, lastActiveAt: time, runtime: 'builtin', unifiedSession: true };
+  createdAt: time, lastActiveAt: time, runtime: 'builtin', providerId: 'deepseek', model: 'deepseek-chat',
+  reasoningEffort: 'medium', permissionMode: 'smartAuto', unifiedSession: true };
 const write = (file: string, value: unknown) => writeFileSync(join(homeDir, file), JSON.stringify(value));
 const raw = (file: string) => readFileSync(join(homeDir, file), 'utf8');
 function seed(employees = [owner]) {
@@ -138,30 +139,41 @@ it('CLI rename reaches the active session and leaves history intact', async () =
 
 const deps = {
   homeDir, callerSessionId: 'synthetic', sourceKind: 'internal-session' as const,
+  acquireResetLease: async (employeeId: string, options: { homeDir?: string }) => {
+    const current = roster.readEmployeesStoreStrict(options).employees.find(item => item.id === employeeId);
+    const previousSessionId = current?.activeSessionId ?? sid;
+    return {
+      ok: true as const,
+      previousSessionId,
+      activeSessionId: previousSessionId,
+      lease: { employeeId, previousSessionId, release: async () => {} },
+    };
+  },
   resolveRegistry: async () => {
     const identity = { agentId: 'team', workspacePath: workspace, project, projectId: project.id,
       agent: { id: 'team', name: '合成团队', runtime: 'builtin' }, association: 'project-linked' };
     return { identities: [identity], agentProjections: [identity], projects: [project],
-      diagnostics: [], config: { providers: [] } } as unknown as Awaited<ReturnType<
+      diagnostics: [], config: { providers: [{ id: 'deepseek', models: ['deepseek-chat'] }] } } as unknown as Awaited<ReturnType<
       typeof import('../utils/agent-workspace-identity').resolvePersistedAgentWorkspaceRegistry>>;
   },
 };
 
 it('CLI reset binds before publishing and rolls back a failed publication', async () => {
-  await expect(handleEmployeeReset({ employeeId: owner.id }, {
+  const res = await handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async meta => {
       expect(meta.employeeId).toBe(owner.id);
       expect(meta.title).toBe(owner.name);
       expect(roster.findEmployeeByActiveSessionId(meta.id, { homeDir })?.id).toBe(owner.id);
       throw new Error('publication failed');
     },
-  })).rejects.toThrow('publication failed');
+  });
+  expect(res).toMatchObject({ success: false, code: 'RESET_FAILED', error: expect.stringContaining('publication failed') });
   expect(roster.readEmployeesStoreStrict({ homeDir }).employees).toEqual([owner]);
 });
 
 it.each(['late', 'ack', 'successor'])('V2 admitted birth survives flush failure (%s)', async mode => {
   let id = '';
-  const result = handleEmployeeReset({ employeeId: owner.id }, {
+  const result = await handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async meta => {
       id = meta.id;
       await store.saveSessionMetadata(meta);
@@ -173,8 +185,8 @@ it.each(['late', 'ack', 'successor'])('V2 admitted birth survives flush failure 
       });
     },
   });
-  if (mode === 'successor') await expect(result).rejects.toThrow();
-  else expect((await result).success).toBe(true);
+  if (mode === 'successor') expect(result).toMatchObject({ success: false, code: 'RESET_FAILED' });
+  else expect(result.success).toBe(true);
   expect(store.getPersistedSessionMetadata(id)?.employeeId).toBe(owner.id);
   expect(roster.readEmployeesStoreStrict({ homeDir }).employees).toEqual([{
     ...owner, activeSessionId: mode === 'successor' ? 'later' : id,
@@ -185,14 +197,17 @@ it.each(['late', 'ack', 'successor'])('V2 admitted birth survives flush failure 
 
 it('unconfirmed flush retains the binding while the original writer can finish', async () => {
   let id = '';
-  await expect(handleEmployeeReset({ employeeId: owner.id }, {
+  const res = await handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async meta => {
       id = meta.id;
       await store.saveSessionMetadata(meta);
       const writer = store.getActiveSessionTranscript(id)!.writer;
       vi.spyOn(writer, 'flushForMutation').mockResolvedValueOnce(false).mockResolvedValueOnce(false);
     },
-  })).rejects.toThrow('publication unconfirmed');
+  });
+  expect(res).toMatchObject({
+    success: false, code: 'RESET_FAILED', error: expect.stringContaining('publication unconfirmed'),
+  });
   const before = raw('employees.json');
   expect(roster.findEmployeeByActiveSessionId(id, { homeDir })?.id).toBe(owner.id);
   expect(await store.getActiveSessionTranscript(id)!.writer.flushForMutation()).toBe(true);
@@ -204,7 +219,7 @@ it.each(['closed', 'throw-after-admit'])('failed V2 publication has a complete d
   const before = raw('sessions.json');
   let id = '';
   let admitted = false;
-  const reset = handleEmployeeReset({ employeeId: owner.id }, {
+  const res = await handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async meta => {
       id = meta.id;
       await store.saveSessionMetadata(meta);
@@ -214,8 +229,11 @@ it.each(['closed', 'throw-after-admit'])('failed V2 publication has a complete d
       if (mode === 'throw-after-admit') throw new Error('publisher threw after admission');
     },
   });
-  await expect(reset).rejects.toThrow(mode === 'closed'
-    ? 'publication unconfirmed' : 'publisher threw after admission');
+  expect(res).toMatchObject({
+    success: false,
+    code: 'RESET_FAILED',
+    error: expect.stringContaining(mode === 'closed' ? 'publication unconfirmed' : 'publisher threw after admission'),
+  });
   expect(admitted).toBe(true);
   expect(await store.getActiveSessionTranscript(id)!.writer.flushForMutation()).toBe(false);
   // Re-open the files without the live transcript overlay or another save.
@@ -235,14 +253,17 @@ it.each(['closed', 'throw-after-admit'])('failed V2 publication has a complete d
 
 it('an admitted publisher throwing with an open writer must not expose a dangling disk binding', async () => {
   let id = '';
-  await expect(handleEmployeeReset({ employeeId: owner.id }, {
+  const res = await handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async meta => {
       id = meta.id;
       await store.saveSessionMetadata(meta);
       expect(store.getActiveSessionTranscript(id)).toBeDefined();
       throw new Error('open writer after admission');
     },
-  })).rejects.toThrow('open writer after admission');
+  });
+  expect(res).toMatchObject({
+    success: false, code: 'RESET_FAILED', error: expect.stringContaining('open writer after admission'),
+  });
   const disk = JSON.parse(raw('sessions.json')) as Array<{ id: string; employeeId?: string }>;
   const rows = roster.readEmployeesStoreStrict({ homeDir }).employees;
   // Only drain after freezing the failure-time observations, before the next fixture.
@@ -257,12 +278,15 @@ it('an admitted publisher throwing with an open writer must not expose a danglin
 });
 
 it('a failed publisher cannot undo a later successful rebind', async () => {
-  await expect(handleEmployeeReset({ employeeId: owner.id }, {
+  const res = await handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async () => {
       roster.resetEmployeeActiveSession(owner.id, 'newer-turn', { homeDir });
       throw new Error('late failure');
     },
-  })).rejects.toThrow('late failure');
+  });
+  expect(res).toMatchObject({
+    success: false, code: 'RESET_FAILED', error: expect.stringContaining('late failure'),
+  });
   expect(roster.findEmployeeByActiveSessionId('newer-turn', { homeDir })?.id).toBe(owner.id);
 });
 
@@ -297,7 +321,7 @@ it.each([false, true])('legacy split without a target employeeId stays untouched
 
 it.each([false, true])('explicit recovery and rename survive a cold roster read only with proof; preserve both without it (reverse=%s)', async reverse => {
   const desk = { ...owner, permissionMode: 'plan', roleTitle: '审校', workdirId: 'desk-workdir',
-    defaultTarget: { executor: 'claude-sdk', providerId: 'fixture-provider', modelId: 'fixture-model' } };
+    defaultTarget: { executor: 'claude-sdk', providerId: 'fixture-provider', modelId: 'fixture-model', reasoningEffort: 'medium' } };
   seed(reverse ? [extra, desk] : [desk, extra]);
   const before = [raw('sessions.json'), raw('employees.json')];
   const result = await patch({ title: '新的人工名称', titleSource: 'user' });
@@ -312,7 +336,7 @@ it.each([false, true])('explicit recovery and rename survive a cold roster read 
 
 it.each([false, true])('new turn binds before publication and rename survives a cold roster read (reverse=%s)', async reverse => {
   const desk = { ...owner, permissionMode: 'plan', roleTitle: '审校', workdirId: 'desk-workdir',
-    defaultTarget: { executor: 'claude-sdk', providerId: 'fixture-provider', modelId: 'fixture-model' } };
+    defaultTarget: { executor: 'claude-sdk', providerId: 'fixture-provider', modelId: 'fixture-model', reasoningEffort: 'medium' } };
   const peer = { ...owner, id: 'peer', name: '观察员', activeSessionId: 'peer-session', archivedSessionIds: [] };
   seed(reverse ? [peer, desk] : [desk, peer]);
   const resultReset = await handleEmployeeReset({ employeeId: owner.id }, deps);
@@ -346,7 +370,7 @@ it.each([false, true])('new turn binds before publication and rename survives a 
 it('rollback removes only its own archive append after concurrent desk edits', async () => {
   const baseline = raw('sessions.json');
   const edits = { name: '并发新名', permissionMode: 'plan', updatedAt: '2026-07-01T00:00:00.000Z' };
-  await expect(handleEmployeeReset({ employeeId: owner.id }, {
+  const res = await handleEmployeeReset({ employeeId: owner.id }, {
     ...deps, saveMetadata: async meta => {
       const active = roster.getEmployeeById(owner.id, { homeDir })!;
       expect(active.activeSessionId).toBe(meta.id);
@@ -354,7 +378,10 @@ it('rollback removes only its own archive append after concurrent desk edits', a
         { homeDir });
       throw new Error('concurrent failure');
     },
-  })).rejects.toThrow('concurrent failure');
+  });
+  expect(res).toMatchObject({
+    success: false, code: 'RESET_FAILED', error: expect.stringContaining('concurrent failure'),
+  });
   const expected = { ...owner, ...edits, archivedSessionIds: ['previous', 'added'] };
   expect.soft(roster.readEmployeesStoreStrict({ homeDir }).employees).toEqual([expected]);
   expect.soft(roster.listEmployees(undefined, { homeDir })).toEqual([expected]);

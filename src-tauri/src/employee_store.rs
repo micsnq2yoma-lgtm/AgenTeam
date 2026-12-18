@@ -2180,6 +2180,8 @@ pub(crate) struct PublishedTurn {
     target: String,
 }
 
+const PUBLISHED_TURN_COMMIT_RETRIES: usize = 4;
+
 impl PublishedTurn {
     #[cfg(test)]
     pub(crate) fn reserve_for_transition_test(dir: PathBuf) -> Self {
@@ -2243,7 +2245,14 @@ impl PublishedTurn {
         if target != self.target {
             return Err("Unexpected employee turn target".into());
         }
-        commit_turn(&self.dir, &self.employee, target, Some(&self.source), true).map(|_| ())
+        commit_turn(
+            &self.dir,
+            &self.employee,
+            target,
+            Some(&self.source),
+            PUBLISHED_TURN_COMMIT_RETRIES,
+        )
+        .map(|_| ())
     }
 }
 
@@ -2279,7 +2288,7 @@ pub fn reset_employee_turn_in_dir(
         return Err("newSessionId 不能为空".to_string());
     }
 
-    commit_turn(data_dir, employee_id, new_session_id, None, false)
+    commit_turn(data_dir, employee_id, new_session_id, None, 0)
 }
 
 fn commit_turn(
@@ -2287,7 +2296,7 @@ fn commit_turn(
     employee_id: &str,
     new_session_id: &str,
     expected: Option<&str>,
-    retry_publication: bool,
+    remaining_retries: usize,
 ) -> Result<EmployeeRecord, String> {
     let attempt: Result<Result<EmployeeRecord, String>, String> =
         modify_employees_store(data_dir, |store| {
@@ -2353,12 +2362,20 @@ fn commit_turn(
     match attempt {
         Ok(outcome) => outcome,
         Err(error) => {
-            if !retry_publication {
+            if remaining_retries == 0 {
                 return Err(error);
             }
-            // The runtime already transitioned. Keep the reservation, but reacquire
-            // the roster and revalidate all claims before retrying a failed write.
-            commit_turn(data_dir, employee_id, new_session_id, expected, false)
+            // The runtime already transitioned. Keep the reservation, release the
+            // lock across a brief backoff, then reacquire the roster and revalidate
+            // all ownership claims before retrying a failed write.
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            commit_turn(
+                data_dir,
+                employee_id,
+                new_session_id,
+                expected,
+                remaining_retries - 1,
+            )
         }
     }
 }

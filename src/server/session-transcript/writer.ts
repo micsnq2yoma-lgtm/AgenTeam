@@ -98,6 +98,10 @@ export class TranscriptWriter {
     return { queuedBytes: this.queuedBytes, inFlight: this.inFlight !== null, needsBaseline: this.needsBaseline };
   }
 
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
   subscribeOperations(observer: (operation: TranscriptOperation) => void): () => void {
     if (this.closed) return () => undefined;
     this.observers.add(observer);
