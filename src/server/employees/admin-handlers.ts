@@ -15,6 +15,7 @@ import { resolveInheritedAgentPermissionMode } from '../../shared/runtimeBirthFi
 import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import { handleAdminInbox } from '../inbox/admin-handler';
 import {
+  deriveSessionRuntimeIdentity,
   findForbiddenSessionOverrideField,
   parseSessionOverrideFields,
   resolveRuntimeSessionOverrides,
@@ -32,6 +33,7 @@ import {
   atomicModifyConfig,
   atomicModifyProjects,
   loadConfig,
+  resolveProviderEnv,
   resolveSessionBirthPermissionPolicy,
 } from '../utils/admin-config';
 import { isManagedCodexProviderReady } from '../utils/managed-codex-readiness';
@@ -629,20 +631,38 @@ export async function handleEmployeeHire(
   const config = registry.config ?? loadConfig();
   const agent = identity.agent as unknown as AgentConfig;
   const baseRuntime: RuntimeType = (agent.runtime ?? 'builtin') as RuntimeType;
-  const targetRuntimeForInheritance: RuntimeType = parsedOverrides.overrides.runtime ?? baseRuntime;
+  const baseIdentity = deriveSessionRuntimeIdentity({
+    runtime: baseRuntime,
+    runtimeSource: agent.runtimeConfig?.source,
+    providerId: agent.providerId,
+  });
+  // Inherited permission must be expressed in the *source* runtime's native
+  // vocabulary; the shared resolver performs the cross-runtime translation
+  // when an explicit runtime override changes the target.
   const inheritedPermissionMode = resolveInheritedAgentPermissionMode(
     agent,
-    targetRuntimeForInheritance,
+    baseIdentity.runtime,
     { defaultPermissionMode: config.defaultPermissionMode },
   );
+  const protocolProviderId = parsedOverrides.overrides.providerId
+    ?? (baseIdentity.runtime === 'builtin' ? agent.providerId : undefined);
+  const protocolEnv = protocolProviderId
+    ? resolveProviderEnv(protocolProviderId, config as Parameters<typeof resolveProviderEnv>[1])
+    : undefined;
   const resolvedOverrides = resolveRuntimeSessionOverrides({
     runtime: baseRuntime,
-    currentModel: baseRuntime === 'builtin' ? agent.model : agent.runtimeConfig?.model,
-    currentReasoningEffort: baseRuntime === 'builtin'
+    currentRuntimeSource: agent.runtimeConfig?.source,
+    currentModel: baseIdentity.runtime === 'builtin'
+      ? agent.model
+      : (agent.runtimeConfig?.model ?? agent.model),
+    currentReasoningEffort: baseIdentity.runtime === 'builtin'
       ? agent.reasoningEffort
       : (agent.runtimeConfig?.reasoningEffort ?? agent.reasoningEffort),
     currentPermissionMode: inheritedPermissionMode,
     providerId: agent.providerId,
+    providerApiProtocol: protocolEnv
+      ? (protocolEnv.apiProtocol === 'openai' ? 'openai' : 'anthropic')
+      : undefined,
     runtimeOverride: parsedOverrides.overrides.runtime,
     providerIdOverride: parsedOverrides.overrides.providerId,
     modelOverride: parsedOverrides.overrides.model,
@@ -659,7 +679,7 @@ export async function handleEmployeeHire(
 
   const effectiveRuntime = resolvedOverrides.resolved.runtime;
   const effectiveRuntimeSource: RuntimeSource | undefined =
-    effectiveRuntime === 'builtin' ? undefined : 'system-cli';
+    resolvedOverrides.resolved.runtimeSource;
 
   let personaPath: string | undefined;
   if (personaText) {

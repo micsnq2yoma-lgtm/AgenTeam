@@ -7,6 +7,7 @@ import {
   getSessionMetadata,
   saveSessionMetadata,
 } from '../SessionStore';
+import { applyAuthoritativeRuntimeBinding } from '../types/session';
 import { createMaterializedSessionMetadata } from '../utils/session-materialization';
 import type { SessionSnapshotPermissionPolicy } from '../utils/session-snapshot';
 import type { InboxAdmissionResult } from '../session-engine/types';
@@ -34,6 +35,7 @@ export interface FreshSessionStartContext {
   reasoningEffortOverride?: SessionReasoningEffortInput | string;
   permissionModeOverride?: string;
   employeeId?: string;
+  resolveProviderApiProtocol?: (providerId: string) => 'anthropic' | 'openai' | undefined;
 }
 
 export type FreshSessionInjector = (
@@ -51,6 +53,7 @@ export interface FreshSessionStartResponse {
   reason?: string;
   title?: string;
   runtime?: RuntimeType;
+  runtimeSource?: RuntimeSource;
   providerId?: string;
   model?: string;
   reasoningEffort?: string;
@@ -118,19 +121,17 @@ export async function handleFreshSessionStart(
     employeeId,
   } = parsedOverrides.overrides;
 
-  const targetRuntime: RuntimeType = runtimeOverride ?? context.runtime;
-  const targetRuntimeSource: RuntimeSource | undefined = runtimeOverride !== undefined && runtimeOverride !== context.runtime
-    ? (runtimeOverride === 'builtin' ? undefined : 'system-cli')
-    : context.runtimeSource;
-
+  // Materialize the source identity first; resolver outputs below own the
+  // target runtime/source projection so source-runtime permission semantics
+  // and provider protocol cleaning stay authoritative.
   const origin = { kind: 'session-inbox', surface: 'session_send' } as const;
   const metadata = createMaterializedSessionMetadata({
     agentDir: context.workspacePath,
     sessionId: context.sessionId,
     scenario: 'desktop',
     agent: context.agent,
-    runtimeOverride: targetRuntime,
-    runtimeSourceOverride: targetRuntimeSource,
+    runtimeOverride: context.runtime,
+    runtimeSourceOverride: context.runtimeSource,
     managedCodexProviderReady: context.managedCodexProviderReady,
     permissionPolicy: context.permissionPolicy,
     title: explicitTitle ?? (deriveSessionTitle(message.text, 40) || 'New Chat'),
@@ -142,6 +143,8 @@ export async function handleFreshSessionStart(
     metadata.employeeId = employeeId;
   }
 
+  let runtimeSourceChanged = false;
+  let permissionModeChanged = false;
   if (
     runtimeOverride !== undefined
     || providerIdOverride !== undefined
@@ -149,14 +152,17 @@ export async function handleFreshSessionStart(
     || reasoningEffortOverride !== undefined
     || permissionModeOverride !== undefined
   ) {
-    const effectiveRuntime = (metadata.runtime ?? targetRuntime) as RuntimeType;
     const resolvedOverrides = resolveRuntimeSessionOverrides({
-      runtime: effectiveRuntime,
+      runtime: context.runtime,
+      currentRuntimeSource: context.runtimeSource,
       currentModel: metadata.model,
       currentReasoningEffort: metadata.reasoningEffort,
       currentPermissionMode: metadata.permissionMode,
       providerId: metadata.providerId,
       providerExecutionIdentity: metadata.providerExecutionIdentity,
+      providerApiProtocol: (runtimeOverride ?? context.runtime) === 'builtin'
+        ? context.resolveProviderApiProtocol?.(providerIdOverride ?? metadata.providerId ?? '')
+        : undefined,
       runtimeOverride,
       providerIdOverride,
       modelOverride,
@@ -166,26 +172,69 @@ export async function handleFreshSessionStart(
     if (!resolvedOverrides.ok) {
       return { accepted: false, reason: resolvedOverrides.message };
     }
-    metadata.runtime = resolvedOverrides.resolved.runtime;
-    if (resolvedOverrides.resolved.providerIdChanged) {
-      metadata.providerId = resolvedOverrides.resolved.providerId;
+    const resolved = resolvedOverrides.resolved;
+    runtimeSourceChanged = resolved.runtimeSourceChanged;
+    permissionModeChanged = resolved.permissionModeChanged;
+    if (
+      resolved.runtime === 'codex'
+      && resolved.runtimeSource === 'managed-provider'
+      && context.managedCodexProviderReady === false
+    ) {
+      return { accepted: false, reason: 'Managed Codex provider is not ready' };
     }
-    if (resolvedOverrides.resolved.model !== undefined) {
-      metadata.model = resolvedOverrides.resolved.model;
-    } else if (resolvedOverrides.resolved.modelChanged) {
+    metadata.runtime = resolved.runtime;
+    if (resolved.runtimeSource !== undefined) {
+      metadata.runtimeSource = resolved.runtimeSource;
+    } else {
+      delete metadata.runtimeSource;
+    }
+    if (resolved.providerIdChanged) {
+      if (resolved.providerId !== undefined) {
+        metadata.providerId = resolved.providerId;
+      } else {
+        delete metadata.providerId;
+      }
+    }
+    if (resolved.model !== undefined) {
+      metadata.model = resolved.model;
+    } else if (resolved.modelChanged) {
       delete metadata.model;
     }
-    if (resolvedOverrides.resolved.reasoningEffort !== undefined) {
-      metadata.reasoningEffort = resolvedOverrides.resolved.reasoningEffort;
+    if (resolved.reasoningEffort !== undefined) {
+      metadata.reasoningEffort = resolved.reasoningEffort;
+    } else if (resolved.reasoningEffortChanged) {
+      delete metadata.reasoningEffort;
     }
-    if (resolvedOverrides.resolved.permissionMode !== undefined) {
-      metadata.permissionMode = resolvedOverrides.resolved.permissionMode;
+    if (resolved.permissionMode !== undefined) {
+      metadata.permissionMode = resolved.permissionMode;
+    } else if (resolved.permissionModeChanged) {
+      delete metadata.permissionMode;
     }
-    if (resolvedOverrides.resolved.providerRoute !== undefined) {
-      metadata.providerRoute = resolvedOverrides.resolved.providerRoute;
+    const identityProjectionChanged = resolved.runtimeChanged
+      || resolved.runtimeSourceChanged
+      || resolved.providerIdChanged;
+    if (resolved.providerRoute !== undefined) {
+      metadata.providerRoute = resolved.providerRoute;
+    } else if (identityProjectionChanged || resolved.modelChanged) {
+      delete metadata.providerRoute;
     }
-    if (resolvedOverrides.resolved.providerExecutionIdentity !== undefined) {
-      metadata.providerExecutionIdentity = resolvedOverrides.resolved.providerExecutionIdentity;
+    if (resolved.providerExecutionIdentity !== undefined) {
+      metadata.providerExecutionIdentity = resolved.providerExecutionIdentity;
+    } else if (identityProjectionChanged || resolved.modelChanged) {
+      delete metadata.providerExecutionIdentity;
+    }
+    // Recompute the authoritative runtimeBinding from the final resolved
+    // target fields using the exact same helper as `createSessionMetadata`, so
+    // read-side normalization and Rust runtime_identity never fall back to the
+    // pre-override source binding.
+    delete metadata.runtimeBinding;
+    delete metadata.runtimeBindingCompatibility;
+    applyAuthoritativeRuntimeBinding(metadata);
+    if (metadata.runtimeBindingCompatibility) {
+      return {
+        accepted: false,
+        reason: metadata.runtimeBindingCompatibility.message,
+      };
     }
   }
 
@@ -196,10 +245,11 @@ export async function handleFreshSessionStart(
   const effectiveReceipt = {
     ...(metadata.title ? { title: metadata.title } : {}),
     ...(runtimeOverride !== undefined && metadata.runtime ? { runtime: metadata.runtime } : {}),
+    ...(runtimeSourceChanged && metadata.runtimeSource ? { runtimeSource: metadata.runtimeSource } : {}),
     ...(providerIdOverride !== undefined && metadata.providerId ? { providerId: metadata.providerId } : {}),
     ...(metadata.model ? { model: metadata.model } : {}),
     ...(metadata.reasoningEffort ? { reasoningEffort: metadata.reasoningEffort } : {}),
-    ...(permissionModeOverride !== undefined && metadata.permissionMode
+    ...((permissionModeOverride !== undefined || permissionModeChanged) && metadata.permissionMode
       ? { permissionMode: metadata.permissionMode }
       : {}),
     ...(metadata.employeeId ? { employeeId: metadata.employeeId } : {}),

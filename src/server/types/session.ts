@@ -294,6 +294,34 @@ export function ownsSessionMetadataBirth(metadata: SessionMetadata): boolean {
   return sessionBirths.has(metadata);
 }
 
+/**
+ * Recompute and apply the authoritative persisted `runtimeBinding` (and its
+ * legacy `runtime`/`runtimeSource` projection) on a SessionMetadata object.
+ *
+ * Callers that rewrite runtime/source/provider fields after initial
+ * materialization MUST clear stale `runtimeBinding` /
+ * `runtimeBindingCompatibility` and re-run this helper so storage read
+ * boundaries (`normalizeSessionRuntimeIdentity` and Rust `runtime_identity.rs`)
+ * never fall back to a stale binding.
+ */
+export function applyAuthoritativeRuntimeBinding(metadata: SessionMetadata): void {
+  const resolution = resolvePersistedRuntimeBinding(metadata);
+  if (resolution.status === 'resolved') {
+    metadata.runtimeBinding = resolution.binding;
+    const projection = legacyProjectionForBinding(resolution.binding);
+    metadata.runtime = projection.runtime;
+    if (projection.runtimeSource) {
+      metadata.runtimeSource = projection.runtimeSource;
+    } else {
+      delete metadata.runtimeSource;
+    }
+    delete metadata.runtimeBindingCompatibility;
+  } else {
+    delete metadata.runtimeBinding;
+    metadata.runtimeBindingCompatibility = resolution.compatibility;
+  }
+}
+
 export function createSessionMetadata(
   agentDir: string,
   snapshot: Partial<SessionMetadata> = {},
@@ -310,21 +338,7 @@ export function createSessionMetadata(
     ...snapshot,
     transcriptFormat: 2,
   };
-  const resolution = resolvePersistedRuntimeBinding(metadata);
-  if (resolution.status === 'resolved') {
-    metadata.runtimeBinding = resolution.binding;
-    const projection = legacyProjectionForBinding(resolution.binding);
-    metadata.runtime = projection.runtime;
-    if (projection.runtimeSource) {
-      metadata.runtimeSource = projection.runtimeSource;
-    } else {
-      delete metadata.runtimeSource;
-    }
-    delete metadata.runtimeBindingCompatibility;
-  } else {
-    delete metadata.runtimeBinding;
-    metadata.runtimeBindingCompatibility = resolution.compatibility;
-  }
+  applyAuthoritativeRuntimeBinding(metadata);
   sessionBirths.add(metadata);
   return metadata;
 }

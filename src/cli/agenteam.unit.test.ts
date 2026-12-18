@@ -1615,6 +1615,19 @@ describe('agenteam CLI Agent / Session collaboration contracts', () => {
     expect(validateInternalCliInvocation(['session', 'update', 'session-1'], {
       workspacePath: '/etc',
     })).toMatchObject({ code: 'UNKNOWN_FLAG' });
+    expect(validateInternalCliInvocation([
+      'session', 'update', 'session-1',
+      '--runtime', 'antigravity',
+      '--permission-mode', 'no-restrictions',
+    ], {})).toBeUndefined();
+    expect(buildRequestBody('session', 'update', ['session-1'], {
+      runtime: 'antigravity',
+      permissionMode: 'no-restrictions',
+    })).toEqual({
+      sessionId: 'session-1',
+      runtime: 'antigravity',
+      permissionMode: 'no-restrictions',
+    });
     expect(buildRequestBody('session', 'update', ['session-1'], {
       title: '  重命名会话  ',
       model: 'gemini-4-neon-high',
@@ -1649,6 +1662,7 @@ describe('agenteam CLI Agent / Session collaboration contracts', () => {
         session: {
           id: 'session-1',
           title: 'Gemini 员工四号',
+          runtime: 'antigravity',
           model: 'gemini-4-neon-high',
           reasoningEffort: 'high',
         },
@@ -1657,10 +1671,89 @@ describe('agenteam CLI Agent / Session collaboration contracts', () => {
       const updateOut = log.mock.calls.map(c => c.join(' ')).join('\n');
       expect(updateOut).toContain('session updated session-1');
       expect(updateOut).toContain('title:  Gemini 员工四号');
+      expect(updateOut).toContain('runtime: antigravity');
       expect(updateOut).toContain('applied to running Session');
+
+      log.mockClear();
+      printResult('session', 'update', {
+        success: true,
+        session: {
+          id: 'session-2-new',
+          runtime: 'codex',
+          runtimeSource: 'managed-provider',
+          providerId: 'codex-sub',
+          model: 'gpt-6.3-astra',
+          reasoningEffort: 'medium',
+          permissionMode: 'no-restrictions',
+        },
+        liveSynced: false,
+        runtimeChanged: true,
+        runtimeSourceChanged: true,
+        previousSessionId: 'session-2-old',
+        continuationOf: { sessionId: 'session-2-old', at: '2026-12-18T00:00:00.000Z' },
+        employeeSync: { ok: true, matched: 1, updatedIds: ['emp-1'] },
+      }, false);
+      const crossRuntimeOut = log.mock.calls.map(c => c.join(' ')).join('\n');
+      expect(crossRuntimeOut).toContain('session updated session-2-new');
+      expect(crossRuntimeOut).toContain('continued from: session-2-old');
+      expect(crossRuntimeOut).toContain('runtime: codex (managed-provider)');
+      expect(crossRuntimeOut).toContain('provider: codex-sub');
+      expect(crossRuntimeOut).toContain('model:  gpt-6.3-astra');
+      expect(crossRuntimeOut).toContain('permission: no-restrictions');
+      expect(crossRuntimeOut).toContain('continuation Session session-2-new is bound to codex');
+      expect(crossRuntimeOut).toContain('previous Session session-2-old was left unchanged');
+      expect(crossRuntimeOut).toContain('an already-open desktop Tab still holds the previous runtime');
+
+      log.mockClear();
+      printResult('session', 'update', {
+        success: true,
+        session: {
+          id: 'session-3',
+          runtime: 'antigravity',
+          model: 'gemini-4-neon',
+          permissionMode: 'accept-edits',
+        },
+        liveSynced: false,
+        runtimeChanged: true,
+        previousSessionId: 'session-3-old',
+        employeeSync: { ok: false, matched: 0, updatedIds: [], error: 'store locked' },
+      }, false);
+      const rebindFailedOut = log.mock.calls.map(c => c.join(' ')).join('\n');
+      expect(rebindFailedOut).toContain('warning: bound employee sync failed: store locked');
+
+      log.mockClear();
+      printResult('session', 'update', {
+        success: true,
+        session: {
+          id: 'session-4',
+          runtime: 'builtin',
+          providerId: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          permissionMode: 'smartAuto',
+        },
+        liveSynced: false,
+        runtimeChanged: false,
+      }, false);
+      const persistedOut = log.mock.calls.map(c => c.join(' ')).join('\n');
+      expect(persistedOut).toContain('persisted; hot fields (title/model/effort) apply live');
     } finally {
       log.mockRestore();
     }
+
+    expect(buildRequestBody('session', 'update', ['session-1'], {
+      runtime: 'codex',
+      provider: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'medium',
+      permissionMode: 'full_access',
+    })).toEqual({
+      sessionId: 'session-1',
+      runtime: 'codex',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'medium',
+      permissionMode: 'full_access',
+    });
   });
 
   it('rejects invalid Session discovery/start/update inputs with exit 3', () => {
