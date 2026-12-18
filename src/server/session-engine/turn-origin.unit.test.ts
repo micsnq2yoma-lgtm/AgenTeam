@@ -59,6 +59,33 @@ describe('turn-origin classification for fine-grained capability auth', () => {
     ).toBe('im_group');
   });
 
+  it('fails closed for group and ambiguous agent-channel turns and preserves desktop turns on IM-bound sessions', () => {
+    // Builtin passes analyticsSource='agent-channel' without 'group' in the string;
+    // origin.imGroup=true MUST classify as im_group, never im_private.
+    expect(
+      classifyActiveTurnOriginKind({
+        origin: { kind: 'agent-channel', surface: 'channel_message', imGroup: true },
+        analyticsSource: 'agent-channel',
+      }),
+    ).toBe('im_group');
+
+    // Ambiguous agent-channel without explicit private evidence must fail closed to unknown.
+    expect(
+      classifyActiveTurnOriginKind({
+        origin: { kind: 'agent-channel', surface: 'channel_message' },
+        analyticsSource: 'agent-channel',
+      }),
+    ).toBe('unknown');
+
+    // Explicit desktop turn on an IM-bound session must not be misclassified by a stale channel analyticsSource.
+    expect(
+      classifyActiveTurnOriginKind({
+        origin: { kind: 'desktop', surface: 'main_chat' },
+        analyticsSource: 'agent-channel',
+      }),
+    ).toBe('desktop');
+  });
+
   it('reports turnOrigin via activity reporter and clears it on turn completion', async () => {
     let busy = false;
     let turnOrigin: ReturnType<typeof classifyActiveTurnOriginKind> | null = null;

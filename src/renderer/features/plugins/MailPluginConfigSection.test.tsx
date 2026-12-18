@@ -215,4 +215,25 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
     expect(screen.getByText('Google OAuth 授权')).toBeInTheDocument();
     expect(document.querySelector('[data-mail-auth-code-guide]')).toBeNull();
   });
+
+  it('renders both read-only access policy toggles defaulting to off', async () => {
+    render(
+      <PluginDetailDrawer
+        plugin={MAIL_PLUGIN}
+        workspaces={[]}
+        mcpServers={[]}
+        onClose={vi.fn()}
+        onToggleGlobal={vi.fn()}
+        onToggleFeature={vi.fn()}
+        onConfigureFeature={vi.fn()}
+        onSetWorkspaceOverride={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('work')).toBeInTheDocument();
+    const privateImSwitch = screen.getByRole('switch', { name: '允许本人 1v1 私聊 IM 访问（仅只读）' });
+    const sameTeamSwitch = screen.getByRole('switch', { name: '允许同团队受托跨会话访问（仅只读）' });
+    expect(privateImSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
+  });
 });
