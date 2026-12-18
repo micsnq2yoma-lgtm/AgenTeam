@@ -253,10 +253,21 @@ function fakeQuery(args: { prompt: AsyncIterable<unknown>; options: { sessionId?
   return iterator;
 }
 
-beforeEach(async () => {
+const resetEffortCase = 'keeps owned effort';
+
+beforeEach(async ({ task, onTestFinished }) => {
   notificationReceipts = false;
   applyFlagSettings.mockReset().mockResolvedValue(undefined);
   state.home = await mkdtemp(join(tmpdir(), 'agenteam-builtin-v2-'));
+  if (task.name.startsWith(resetEffortCase)) {
+    // Scope the imports and the existing afterEach reset/drain to this case too.
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    vi.stubEnv('HOME', state.home);
+    vi.stubEnv('USERPROFILE', state.home);
+    for (const key of ['AGENTEAM_DATA_DIR', 'AGENTEAM_CONFIG_DIR', 'AGENTEAM_HOME']) {
+      vi.stubEnv(key, join(state.home, '.agenteam'));
+    }
+  }
   state.events.length = 0;
   state.failProductIo = false;
   state.publicationGate = null;
@@ -1468,6 +1479,262 @@ describe('live Claude reasoning effort', () => {
     await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
     expect(state.sdkInputs).toHaveLength(0);
     expect(state.events.some(([name]) => name === 'chat:message-error')).toBe(false);
+  });
+
+  it.each([
+    { saved: 'default', team: 'high', restored: undefined },
+    { saved: 'high', team: 'medium', restored: 'high' },
+    // Owned snapshot, no provider default: preserve the resolved model default, not an explicit selection.
+    { saved: undefined, team: 'high', restored: undefined },
+  ])(`${resetEffortCase} $saved across a desktop reset over team $team through first input`, async ({ saved, team, restored }) => {
+    const data = join(state.home, '.agenteam');
+    const workspace = join(state.home, 'effort-reset');
+    expect(process.env.AGENTEAM_DATA_DIR).toBe(data);
+    const lifecycle = await import('../builtin-session/lifecycle');
+    const config = await import('../builtin-session/config');
+    try {
+      const { resolveAgenteamDataDir } = await import('../utils/data-root');
+      expect(resolveAgenteamDataDir()).toBe(data);
+      await mkdir(workspace);
+      await mkdir(data, { recursive: true });
+      await writeFile(join(data, 'config.json'), JSON.stringify({
+        agents: [{ id: 'owner', name: 'Owner', enabled: true, runtime: 'builtin', channels: [], reasoningEffort: team }],
+      }));
+      await writeFile(join(data, 'projects.json'), JSON.stringify([{ id: 'project', path: workspace, agentId: 'owner' }]));
+      const source = await store.createSession(workspace, {
+        runtime: 'builtin', configSnapshotAt: new Date().toISOString(),
+        ...(saved === undefined ? {} : { reasoningEffort: saved }),
+      });
+      expect(source.transcriptFormat).toBe(2);
+      const transcript = store.getActiveSessionTranscript(source.id);
+      expect(await transcript?.writer.flushForMutation()).toBe(true);
+      const diskRow = async (id: string) => {
+        const rows: typeof source[] = JSON.parse(await readFile(join(data, 'sessions.json'), 'utf8'));
+        const matches = rows.filter(row => row.id === id);
+        expect(matches).toHaveLength(1);
+        return matches[0];
+      };
+      const old = await diskRow(source.id);
+      expect(old).toMatchObject({ agentDir: workspace, transcriptFormat: 2 });
+      expect(old.configSnapshotAt).toEqual(expect.any(String));
+      expect(Object.hasOwn(old, 'reasoningEffort')).toBe(saved !== undefined);
+      expect(old.reasoningEffort).toBe(saved);
+      const { resolveWorkspaceConfig } = await import('../utils/admin-config');
+      expect(resolveWorkspaceConfig(workspace, old, { includeMcp: false }).reasoningEffort).toBe(saved);
+      const restore = vi.spyOn(config, 'setReasoningEffort');
+      expect(lifecycle.isPreWarmDisabled()).toBe(false);
+      expect(config.getCurrentMcpServers()).toBeNull();
+      await agent.initializeAgent(workspace, null, source.id);
+      expect(agent.getSessionId()).toBe(source.id);
+      expect(restore).toHaveBeenCalledWith(restored);
+      expect(agent.getSessionReasoningEffort()).toBe(restored);
+      expect(config.getCurrentMcpServers()).toBeNull();
+      expect(lifecycle.getPreWarmTimer()).toBeNull();
+      expect(lifecycle.isPreWarmInProgress()).toBe(false);
+      expect(state.query).not.toHaveBeenCalled();
+      // Unlike an empty Tab, reset schedules pre-warm even with null MCP.
+      lifecycle.setPreWarmDisabled(true);
+
+      const target = randomUUID();
+      const birth = await import('../utils/session-materialization');
+      const materialize = birth.createMaterializedSessionMetadata;
+      const drafts: (string | undefined)[] = [];
+      vi.spyOn(birth, 'createMaterializedSessionMetadata').mockImplementation(params => {
+        const meta = materialize(params);
+        // Capture the real draft before the adapter mutates it in place.
+        if (meta.id === target) drafts.push(meta.reasoningEffort);
+        return meta;
+      });
+      const { createBuiltinSessionEngine } = await import('../session-engine/builtin-adapter');
+      const result = await createBuiltinSessionEngine().transitionDesktopSession(workspace, {
+        sourceSessionId: source.id, targetSessionId: target, channelBound: false,
+      });
+      expect(result).toMatchObject({ success: true, sessionId: target });
+      expect(drafts).toEqual([team]);
+      expect(lifecycle.getPreWarmTimer()).toBeNull();
+      expect(lifecycle.isPreWarmInProgress()).toBe(false);
+      const published = await diskRow(target);
+      expect(published).toMatchObject({ agentDir: workspace, configSnapshotAt: expect.any(String) });
+      expect(agent.getSessionId()).toBe(target);
+      expect(state.query).not.toHaveBeenCalled();
+      expect(state.sdkInputs).toHaveLength(0);
+      expect(applyFlagSettings).not.toHaveBeenCalled();
+
+      const applied = vi.fn();
+      const apply = lifecycle.applyQueryReasoningEffort;
+      vi.spyOn(lifecycle, 'applyQueryReasoningEffort').mockImplementation(async (query, effort) => {
+        await apply(query, effort);
+        applied(agent.getSessionId(), query, effort);
+      });
+      const inputs = vi.spyOn(state.sdkInputs, 'push');
+      await send('first after desktop reset');
+      await vi.waitFor(() => expect(inputs).toHaveBeenCalledTimes(1));
+      const first = inputs.mock.invocationCallOrder[0];
+      expect(state.sdkInputs[0]).toMatchObject({ session_id: target });
+      expect(state.query).toHaveBeenCalledTimes(1);
+      expect(state.query.mock.invocationCallOrder[0]).toBeLessThan(first);
+      const { options } = state.query.mock.calls[0][0];
+      expect(options.sessionId).toBe(target);
+      expect(applied).toHaveBeenCalledTimes(1);
+      expect(applied.mock.calls[0][0]).toBe(target);
+      expect(applied.mock.calls[0][1]).toBe(state.query.mock.results[0].value);
+      expect(applied.mock.invocationCallOrder[0]).toBeLessThan(first);
+      expect.soft(applied.mock.calls[0][2]).toBe(restored ?? null);
+      expect.soft(options.effort).toBe(restored);
+      const beforeInput = applyFlagSettings.mock.calls.filter((_, i) => applyFlagSettings.mock.invocationCallOrder[i] < first);
+      expect.soft(beforeInput).toEqual(restored === undefined ? [[{ effortLevel: null }]] : []);
+
+      // Resolve the saved snapshot separately, without feeding it back into the live turn.
+      const resolved = resolveWorkspaceConfig(workspace, published, { includeMcp: false });
+      const expected = restored === undefined ? [undefined, 'default'] : [restored];
+      expect.soft(expected).toContain(published.reasoningEffort);
+      expect.soft(expected).toContain(resolved.reasoningEffort);
+      await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+    } finally {
+      lifecycle.setPreWarmDisabled(true);
+      lifecycle.clearPreWarmTimer();
+    }
+  });
+
+  it.each([
+    {
+      label: 'explicit default overrides provider default across desktop reset',
+      saved: 'default' as string | undefined,
+      providerDefault: 'low' as string | undefined,
+      team: 'high',
+      tempChange: undefined as string | undefined,
+      expectedHasOwn: true,
+      expectedPublished: 'default' as string | undefined,
+      expectedResolved: 'default' as string | undefined,
+    },
+    {
+      label: 'missing key keeps provider default across desktop reset when provider default is set',
+      saved: undefined,
+      providerDefault: 'low',
+      team: 'high',
+      tempChange: undefined,
+      expectedHasOwn: true,
+      expectedPublished: 'low',
+      expectedResolved: 'low',
+    },
+    {
+      label: 'missing key stays omitted (not written as explicit default) when provider default is unset',
+      saved: undefined,
+      providerDefault: undefined,
+      team: 'high',
+      tempChange: undefined,
+      expectedHasOwn: false,
+      expectedPublished: undefined,
+      expectedResolved: undefined,
+    },
+    {
+      label: 'temporary user effort override to explicit tier survives desktop reset',
+      saved: 'default',
+      providerDefault: 'low',
+      team: 'high',
+      tempChange: 'medium',
+      expectedHasOwn: true,
+      expectedPublished: 'medium',
+      expectedResolved: 'medium',
+    },
+    {
+      label: 'temporary user effort reset from explicit tier to default overrides provider default across desktop reset',
+      saved: 'high',
+      providerDefault: 'low',
+      team: 'medium',
+      tempChange: 'default',
+      expectedHasOwn: true,
+      expectedPublished: 'default',
+      expectedResolved: 'default',
+    },
+    {
+      label: 'missing key with provider default overridden by temporary user default across desktop reset',
+      saved: undefined,
+      providerDefault: 'low',
+      team: 'high',
+      tempChange: 'default',
+      expectedHasOwn: true,
+      expectedPublished: 'default',
+      expectedResolved: 'default',
+    },
+    {
+      label: 'missing key without provider default records explicit default after temporary user default',
+      saved: undefined,
+      providerDefault: undefined,
+      team: 'high',
+      tempChange: 'default',
+      expectedHasOwn: true,
+      expectedPublished: 'default',
+      expectedResolved: 'default',
+    },
+  ])(`${resetEffortCase}: $label`, async ({
+    saved,
+    providerDefault,
+    team,
+    tempChange,
+    expectedHasOwn,
+    expectedPublished,
+    expectedResolved,
+  }) => {
+    const data = join(state.home, '.agenteam');
+    const workspace = join(state.home, 'effort-reset-provider-matrix');
+    expect(process.env.AGENTEAM_DATA_DIR).toBe(data);
+    const lifecycle = await import('../builtin-session/lifecycle');
+    try {
+      const { resolveAgenteamDataDir } = await import('../utils/data-root');
+      expect(resolveAgenteamDataDir()).toBe(data);
+      await mkdir(workspace, { recursive: true });
+      await mkdir(data, { recursive: true });
+      await writeFile(join(data, 'config.json'), JSON.stringify({
+        ...(providerDefault ? { providerDefaultReasoningEfforts: { deepseek: providerDefault } } : {}),
+        agents: [{
+          id: 'owner',
+          name: 'Owner',
+          enabled: true,
+          runtime: 'builtin',
+          providerId: 'deepseek',
+          channels: [],
+          reasoningEffort: team,
+        }],
+      }));
+      await writeFile(join(data, 'projects.json'), JSON.stringify([{ id: 'project', path: workspace, agentId: 'owner' }]));
+      const source = await store.createSession(workspace, {
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        configSnapshotAt: new Date().toISOString(),
+        ...(saved === undefined ? {} : { reasoningEffort: saved }),
+      });
+      const transcript = store.getActiveSessionTranscript(source.id);
+      expect(await transcript?.writer.flushForMutation()).toBe(true);
+
+      await agent.initializeAgent(workspace, null, source.id);
+      lifecycle.setPreWarmDisabled(true);
+      if (tempChange !== undefined) {
+        await agent.setSessionReasoningEffort(tempChange);
+      }
+
+      const target = randomUUID();
+      const { createBuiltinSessionEngine } = await import('../session-engine/builtin-adapter');
+      const result = await createBuiltinSessionEngine().transitionDesktopSession(workspace, {
+        sourceSessionId: source.id,
+        targetSessionId: target,
+        channelBound: false,
+      });
+      expect(result).toMatchObject({ success: true, sessionId: target });
+
+      const rows: typeof source[] = JSON.parse(await readFile(join(data, 'sessions.json'), 'utf8'));
+      const published = rows.find(row => row.id === target);
+      expect(published).toBeDefined();
+      expect(Object.hasOwn(published!, 'reasoningEffort')).toBe(expectedHasOwn);
+      expect(published!.reasoningEffort).toBe(expectedPublished);
+
+      const { resolveWorkspaceConfig } = await import('../utils/admin-config');
+      const resolved = resolveWorkspaceConfig(workspace, published!, { includeMcp: false });
+      expect(resolved.reasoningEffort).toBe(expectedResolved);
+    } finally {
+      lifecycle.setPreWarmDisabled(true);
+      lifecycle.clearPreWarmTimer();
+    }
   });
 
   it('omits a fixed spawn effort for default and clears lower-precedence settings before the first turn', async () => {

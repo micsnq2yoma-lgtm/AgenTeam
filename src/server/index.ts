@@ -1954,7 +1954,14 @@ async function routeAdminApi(
   if (route === 'employee/send') {
     const { handleEmployeeSend } = await import('./employees/admin-handlers');
     return await handleEmployeeSend(
-      payload as { employeeId?: string; id?: string; prompt?: string; replyBack?: boolean },
+      payload as {
+        employeeId?: string;
+        id?: string;
+        prompt?: string;
+        replyBack?: boolean;
+        resultMode?: import('../shared/inboxResultMode').InboxResultMode;
+        messageId?: string;
+      },
       {
         callerSessionId: getRuntimeSessionIdForRequest(),
         sourceKind,
@@ -1963,11 +1970,26 @@ async function routeAdminApi(
   }
   if (route === 'employee/reset') {
     const { handleEmployeeReset } = await import('./employees/admin-handlers');
+    const { acquireEmployeeResetLease } = await import('./inbox/delivery-guard');
+    const { getEmployeeById } = await import('./employees/employee-store');
     const result = await handleEmployeeReset(
-      payload as { employeeId?: string; id?: string },
+      payload as { employeeId?: string; id?: string; teamAgentId?: string; previousSessionId?: string },
       {
         callerSessionId: getRuntimeSessionIdForRequest(),
         sourceKind,
+        acquireResetLease: (employeeId, options) =>
+          acquireEmployeeResetLease(employeeId, { homeDir: options.homeDir }),
+        emitReset: (event) => {
+          const employeeName = getEmployeeById(event.employeeId)?.name ?? '';
+          broadcast('employee:session-reset', {
+            employeeId: event.employeeId,
+            teamAgentId: event.teamAgentId,
+            name: employeeName,
+            previousSessionId: event.previousSessionId,
+            activeSessionId: event.activeSessionId,
+            occurredAt: event.occurredAt,
+          });
+        },
       },
     );
     if (result.success) {
@@ -2180,13 +2202,29 @@ async function routeAdminApi(
   }
   if (route === 'session/send') {
     const { handleAdminInbox } = await import('./inbox/admin-handler');
+    const { readEmployees } = await import('./employees/employee-store');
+    const toSessionId =
+      typeof payload.toSessionId === 'string' ? payload.toSessionId : '';
+    const trimmedTargetSessionId = toSessionId.trim();
+    const activeOwners = trimmedTargetSessionId
+      ? readEmployees({ readOnly: true }).filter(
+          (employee) => employee.activeSessionId.trim() === trimmedTargetSessionId,
+        )
+      : [];
+    const expectedOwnerEmployeeId =
+      activeOwners.length === 1 ? activeOwners[0]!.id : undefined;
+    const messageId =
+      typeof payload.messageId === 'string' && payload.messageId.trim()
+        ? payload.messageId.trim()
+        : undefined;
     const sessionRequest = {
       resultMode: payload.resultMode as import('../shared/inboxResultMode').InboxResultMode | undefined,
-      toSessionId:
-        typeof payload.toSessionId === 'string' ? payload.toSessionId : '',
+      toSessionId,
       prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
       replyBack:
         caller.kind === 'external-cli' ? false : payload.replyBack !== false,
+      ...(expectedOwnerEmployeeId ? { expectedOwnerEmployeeId } : {}),
+      ...(messageId ? { messageId } : {}),
     };
     const result = await handleAdminInbox(
       getRuntimeSessionIdForRequest(),

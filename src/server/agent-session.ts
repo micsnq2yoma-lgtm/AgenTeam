@@ -3785,6 +3785,11 @@ export async function setSessionModel(model: string, opts?: { imConfigSync?: boo
  */
 export async function setSessionReasoningEffort(value: string | null | undefined): Promise<void> {
   const normalized = normalizeReasoningEffort(value);
+  if (normalized !== undefined) {
+    sessionReasoningEffortExplicitDefault = false;
+  } else if (isExplicitDefaultReasoningEffort(value)) {
+    sessionReasoningEffortExplicitDefault = true;
+  }
   const effortUpdate = configApplyReasoningEffortUpdate(normalized);
   if (effortUpdate.changed) {
     console.log(`[agent] session reasoning effort set: ${effortUpdate.oldValue ?? 'default'} -> ${normalized ?? 'default'}`);
@@ -5988,7 +5993,10 @@ async function restoreBuiltinConfigFromOwnedMetadata(meta: SessionMetadata): Pro
   await repairOwnedProviderRouteIfNeeded(meta, resolved.providerRoute);
   configSetModel(resolved.model);
   configSetProviderEnv(resolved.providerEnv);
-  configSetReasoningEffort(normalizeReasoningEffort(resolved.reasoningEffort));
+  const normalizedEffort = normalizeReasoningEffort(resolved.reasoningEffort);
+  configSetReasoningEffort(normalizedEffort);
+  sessionReasoningEffortExplicitDefault =
+    normalizedEffort === undefined && isExplicitDefaultReasoningEffort(meta.reasoningEffort);
   configSetSessionEnabledPluginIds(null);
   configSetSessionEnabledOfficialToolIds(null);
   if (resolved.permissionMode) {
@@ -6206,7 +6214,20 @@ export async function materializePendingDesktopSession(
   });
 }
 
+let sessionReasoningEffortExplicitDefault = false;
+
+function isExplicitDefaultReasoningEffort(value: string | null | undefined): boolean {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'default';
+}
+
+let pendingPublishedResetSourceEffort: {
+  targetSessionId: string;
+  explicitDefault: boolean;
+} | null = null;
+
 export async function materializeCurrentSessionMetadataForPublishedReset(scenario: SessionMaterializationScenario = 'agent-channel'): Promise<void> {
+  const resetSourceEffort = pendingPublishedResetSourceEffort;
+  pendingPublishedResetSourceEffort = null;
   const result = await publishCurrentProductSessionMetadata((targetSessionId) => {
     const { meta, snapshotKind } = createMetadataForSessionId(
       targetSessionId,
@@ -6214,6 +6235,18 @@ export async function materializeCurrentSessionMetadataForPublishedReset(scenari
       scenario,
     );
     Object.assign(meta, buildOwnedFreezeSnapshotPatch());
+    if (
+      scenario === 'desktop'
+      && !isExternalRuntime(getCurrentRuntimeType())
+      && configState.currentReasoningEffort === undefined
+      && resetSourceEffort?.targetSessionId === targetSessionId
+    ) {
+      if (resetSourceEffort.explicitDefault) {
+        meta.reasoningEffort = 'default';
+      } else {
+        delete meta.reasoningEffort;
+      }
+    }
     return { metadata: meta, snapshotKind };
   });
   console.log(`[agent] session ${result.sessionId} persisted to SessionStore (published reset, snapshot=${result.snapshotKind})`);
@@ -8499,7 +8532,18 @@ export async function resetSession(options?: { sessionId?: string }): Promise<vo
   // 2. Bind before clearing the old presentation and interaction state. A
   // writer that is still doing physical IO keeps its original usable binding.
   // Surface migration supplies the Rust-generated target identity.
-  await setCurrentSessionId(options?.sessionId ?? randomUUID());
+  const sourceMeta = getCurrentProductSessionMetadata();
+  const nextSessionId = options?.sessionId ?? randomUUID();
+  const sourceHadExplicitEffort =
+    typeof sourceMeta?.reasoningEffort === 'string'
+    && sourceMeta.reasoningEffort.trim().length > 0;
+  pendingPublishedResetSourceEffort = sourceMeta?.configSnapshotAt
+    ? {
+        targetSessionId: nextSessionId,
+        explicitDefault: sessionReasoningEffortExplicitDefault || sourceHadExplicitEffort,
+      }
+    : null;
+  await setCurrentSessionId(nextSessionId);
   clearMessageState();
   clearImBridgeToolsContext();
   hasInitialPrompt = false; // Reset so first message creates a new session in SessionStore
@@ -8689,6 +8733,8 @@ export async function initializeAgent(
   initialSessionId?: string,
   options?: { preWarmDisabled?: boolean; deferTranscriptLoad?: boolean },
 ): Promise<void> {
+  pendingPublishedResetSourceEffort = null;
+  sessionReasoningEffortExplicitDefault = false;
   if (options?.preWarmDisabled) {
     setPreWarmDisabled(true);
     console.log('[agent] pre-warm disabled via --no-pre-warm');
@@ -8858,7 +8904,10 @@ export async function initializeAgent(
         // provider/model/effort until the renderer pushes config.
         configSetProviderEnv(resolved.providerEnv);
         configSetModel(resolved.model);
-        configSetReasoningEffort(normalizeReasoningEffort(resolved.reasoningEffort));
+        const normalizedEffort = normalizeReasoningEffort(resolved.reasoningEffort);
+        configSetReasoningEffort(normalizedEffort);
+        sessionReasoningEffortExplicitDefault =
+          normalizedEffort === undefined && isExplicitDefaultReasoningEffort(initMeta?.reasoningEffort);
         console.log(`[agent] restored owned session config: model=${resolved.model ?? 'default'}, provider=${resolved.providerEnv?.baseUrl ?? 'subscription/none'}, effort=${configState.currentReasoningEffort ?? 'default'}`);
         if (resolved.providerEnv) ensureActiveSessionBridgeRegistered();
       } else if (!configState.currentProviderEnv && resolved.providerEnv) {
@@ -8880,6 +8929,7 @@ export async function initializeAgent(
       // runtimes resolve effort from runtimeConfig in their own start paths.
       if (!restoreOwnedBuiltinConfig && !configState.currentReasoningEffort && resolved.reasoningEffort && !isExternalRuntime(getCurrentRuntimeType())) {
         configSetReasoningEffort(normalizeReasoningEffort(resolved.reasoningEffort));
+        sessionReasoningEffortExplicitDefault = false;
         if (configState.currentReasoningEffort) {
           console.log(`[agent] self-resolved reasoning effort: ${configState.currentReasoningEffort}`);
         }
@@ -9003,6 +9053,8 @@ export async function switchToSession(targetSessionId: string): Promise<boolean>
   }
 
   // Settle the old writer before clearing state needed by the retained binding.
+  pendingPublishedResetSourceEffort = null;
+  sessionReasoningEffortExplicitDefault = false;
   await setCurrentSessionId(targetSessionId);
 
   // Reset message/queue/streaming state (shared with initializeAgent, resetSession)
@@ -9090,7 +9142,10 @@ export async function switchToSession(targetSessionId: string): Promise<boolean>
       // #324: restore reasoning effort with the same unconditional-replace
       // rationale as model/env — otherwise the prior session's effort leaks
       // into this session's next query() spawn.
-      configSetReasoningEffort(normalizeReasoningEffort(resolved.reasoningEffort));
+      const normalizedEffort = normalizeReasoningEffort(resolved.reasoningEffort);
+      configSetReasoningEffort(normalizedEffort);
+      sessionReasoningEffortExplicitDefault =
+        normalizedEffort === undefined && isExplicitDefaultReasoningEffort(sessionMeta.reasoningEffort);
       console.log(`[agent] switchToSession: restored model=${resolved.model ?? 'default'}, provider=${resolved.providerEnv?.baseUrl ?? 'subscription/none'}, effort=${configState.currentReasoningEffort ?? 'default'}`);
     } catch (error) {
       console.warn('[agent] switchToSession: config self-resolution failed:', error);
@@ -9159,7 +9214,10 @@ async function applySessionConfig(newModel?: string, newPermissionMode?: Permiss
   // Omitted send intent keeps the current choice. The native write follows
   // model selection below; the generator rechecks it at final admission.
   if (newReasoningEffort !== undefined) {
-    configSetReasoningEffort(normalizeReasoningEffort(newReasoningEffort));
+    const normalizedEffort = normalizeReasoningEffort(newReasoningEffort);
+    configSetReasoningEffort(normalizedEffort);
+    sessionReasoningEffortExplicitDefault =
+      normalizedEffort === undefined && isExplicitDefaultReasoningEffort(newReasoningEffort);
   }
 
   // Apply model change if different. Same wrap rationale as setSessionModel():
@@ -9859,6 +9917,8 @@ export async function enqueueUserMessage(
     }
     if (reasoningEffort !== undefined) {
       const normalizedEffort = normalizeReasoningEffort(reasoningEffort);
+      sessionReasoningEffortExplicitDefault =
+        normalizedEffort === undefined && isExplicitDefaultReasoningEffort(reasoningEffort);
       if (normalizedEffort !== configState.currentReasoningEffort) {
         configSetReasoningEffort(normalizedEffort);
         if (isDebugMode) console.log(`[agent] reasoning effort set to: ${normalizedEffort ?? 'default'}`);
@@ -9882,6 +9942,8 @@ export async function enqueueUserMessage(
     }
     if (reasoningEffort !== undefined) {
       const normalizedEffort = normalizeReasoningEffort(reasoningEffort);
+      sessionReasoningEffortExplicitDefault =
+        normalizedEffort === undefined && isExplicitDefaultReasoningEffort(reasoningEffort);
       if (normalizedEffort !== configState.currentReasoningEffort) {
         configSetReasoningEffort(normalizedEffort);
         if (isDebugMode) console.log(`[agent] reasoning effort staged for restart: ${normalizedEffort ?? 'default'}`);

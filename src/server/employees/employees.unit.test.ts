@@ -59,6 +59,13 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
+function leaseFor(previousSessionId: string) {
+  return async (employeeId: string) => ({
+    ok: true as const, activeSessionId: previousSessionId, previousSessionId,
+    lease: { employeeId, previousSessionId, release: async () => {} },
+  });
+}
+
 function makeRegistry(
   workspacePath: string,
   agentOverrides: Partial<AgentConfig> = {},
@@ -109,6 +116,7 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       resolveRegistry: vi.fn(async () => registry),
       saveMetadata: vi.fn(async (meta) => {
         savedMetadatas.push(meta as unknown as Record<string, unknown>);
+        writeFileSync(join(homeDir, 'sessions.json'), JSON.stringify(savedMetadatas));
       }),
       sendInbox: vi.fn(async (_caller, req) => ({
         status: 200,
@@ -214,7 +222,9 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     );
 
     // reset archives firstSessionId and mints a fresh activeSessionId while keeping identity & overrides
-    const reset = await handleEmployeeReset({ employeeId }, deps);
+    const reset = await handleEmployeeReset({ employeeId }, {
+      ...deps, acquireResetLease: leaseFor(firstSessionId),
+    });
     expect(reset.success).toBe(true);
     expect(reset.previousSessionId).toBe(firstSessionId);
     expect(reset.activeSessionId).not.toBe(firstSessionId);
@@ -479,20 +489,21 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     const workspacePath = await mkdtemp(join(tmpdir(), 'emp-unique-ws-'));
     tempDirs.push(homeDir, workspacePath);
 
-    const savedMetaIds: string[] = [];
+    const savedRows: { id: string }[] = [];
     const deps = {
       homeDir,
       callerSessionId: 'caller-1',
       sourceKind: 'internal-session' as const,
       resolveRegistry: vi.fn(async () => makeRegistry(workspacePath)),
       saveMetadata: vi.fn(async (meta: { id: string }) => {
-        savedMetaIds.push(meta.id);
+        savedRows.push(meta);
+        writeFileSync(join(homeDir, 'sessions.json'), JSON.stringify(savedRows));
       }),
     };
 
     // 1. Hire first employee and verify employees.json writes canonical version=1 without duplicate schemaVersion alias
     const first = await handleEmployeeHire(
-      { teamId: 'team-alpha', name: 'Claude 顾问' },
+      { teamId: 'team-alpha', name: 'Claude 顾问', reasoningEffort: 'high', permissionMode: 'smartAuto' },
       deps,
     );
     expect(first.success).toBe(true);
@@ -557,8 +568,10 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       { employeeId: firstId },
       {
         ...deps,
-        saveMetadata: vi.fn(async () => {
+        acquireResetLease: leaseFor(beforeResetActive),
+        saveMetadata: vi.fn(async (meta: { id: string }) => {
           employeesDuringSave = readEmployees({ homeDir });
+          await deps.saveMetadata(meta);
         }),
       },
     );
