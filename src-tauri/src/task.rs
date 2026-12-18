@@ -1664,14 +1664,16 @@ impl TaskStore {
         crate::task_execution::release_terminal_worktree(task, &self.inner);
     }
 
-    pub(crate) fn get_task_snapshot(&self, task_id: &str) -> Option<Task> {
-        self.inner.read().ok()?.get(task_id).cloned()
+    pub(crate) async fn get_task_snapshot(&self, task_id: &str) -> Option<Task> {
+        self.inner.read().await.get(task_id).cloned()
     }
 
-    pub(crate) fn list_active_tasks_snapshot(&self) -> Vec<Task> {
-        let Ok(guard) = self.inner.read() else {
-            return Vec::new();
-        };
+    pub(crate) fn blocking_get_task_snapshot(&self, task_id: &str) -> Option<Task> {
+        self.inner.blocking_read().get(task_id).cloned()
+    }
+
+    pub(crate) fn blocking_list_active_tasks_snapshot(&self) -> Vec<Task> {
+        let guard = self.inner.blocking_read();
         let mut tasks: Vec<Task> = guard
             .values()
             .filter(|task| !task.deleted && !is_managed_task(task))

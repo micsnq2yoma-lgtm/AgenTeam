@@ -4123,7 +4123,7 @@ function currentMailTaskToolDenial(tool: string, input: unknown, server?: unknow
   return mailAuthorizedTaskToolDenied({
     toolName: tool,
     input,
-    workspacePath: configState.agentDir,
+    workspacePath: agentDir,
     mcpServer: server,
   });
 }

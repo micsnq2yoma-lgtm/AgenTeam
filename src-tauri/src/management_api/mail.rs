@@ -201,7 +201,7 @@ pub(super) fn admit_caller(
                 if !policy.allow_private_im {
                     return Err(CallerRefusal::NonDesktopTurn);
                 }
-                match operation {
+                return match operation {
                     MailOperation::ReadOnly => Ok(AdmittedCaller {
                         workspace: source.workspace_path.clone(),
                         safe_attachment_only: true,
@@ -218,7 +218,7 @@ pub(super) fn admit_caller(
                         })
                     }
                     MailOperation::DraftReply => Err(CallerRefusal::DesktopOnlyAction),
-                }
+                };
             }
             TurnOriginKind::SessionInbox => {
                 let Some(delegation) = source.active_delegation.as_ref() else {
@@ -238,7 +238,7 @@ pub(super) fn admit_caller(
                 if target_team != delegation.origin_team_agent_id {
                     return Err(CallerRefusal::NonDesktopTurn);
                 }
-                match operation {
+                return match operation {
                     MailOperation::ReadOnly => Ok(AdmittedCaller {
                         workspace: source.workspace_path.clone(),
                         safe_attachment_only: true,
@@ -255,7 +255,7 @@ pub(super) fn admit_caller(
                         })
                     }
                     MailOperation::DraftReply => Err(CallerRefusal::DesktopOnlyAction),
-                }
+                };
             }
             TurnOriginKind::Automation => {
                 let Some(task_id) = source.active_task_id.as_deref() else {
@@ -292,7 +292,7 @@ pub(super) fn admit_caller(
                 if !hashes_match_constant_time(&auth.task_md_sha256, current_hash) {
                     return Err(CallerRefusal::TaskAuthorizationStale);
                 }
-                match operation {
+                return match operation {
                     MailOperation::ReadOnly => Ok(AdmittedCaller {
                         workspace: source.workspace_path.clone(),
                         safe_attachment_only: true,
@@ -309,7 +309,7 @@ pub(super) fn admit_caller(
                         })
                     }
                     MailOperation::DraftReply => Err(CallerRefusal::DesktopOnlyAction),
-                }
+                };
             }
             TurnOriginKind::ImGroup | TurnOriginKind::Unknown => {
                 return Err(CallerRefusal::NonDesktopTurn);
@@ -374,9 +374,12 @@ fn unavailable() -> Value {
     })
 }
 
-fn resolve_live_task_fingerprint(task_id: &str) -> Option<ResolvedTaskFingerprint> {
+async fn resolve_live_task_fingerprint(task_id: &str) -> Option<ResolvedTaskFingerprint> {
     let store = crate::task::get_task_store()?;
-    let task = store.get_task_snapshot(task_id).filter(|t| !t.deleted)?;
+    let task = store
+        .get_task_snapshot(task_id)
+        .await
+        .filter(|t| !t.deleted)?;
     let md_path = store.task_md_file_path(&task.id);
     let current_task_md_sha256 = compute_file_sha256_hex(&md_path);
     Some(ResolvedTaskFingerprint {
@@ -387,7 +390,7 @@ fn resolve_live_task_fingerprint(task_id: &str) -> Option<ResolvedTaskFingerprin
 }
 
 /// Resolve the caller's admitted workspace and attachment mode, or the refusal response.
-fn resolve_caller(
+async fn resolve_caller(
     headers: &HeaderMap,
     sidecar_id: &str,
     operation: MailOperation,
@@ -405,6 +408,10 @@ fn resolve_caller(
     let policy = crate::mail_service::app::global()
         .and_then(|app| app.store.access_policy().ok())
         .unwrap_or_default();
+    let live_task_fingerprint = match source.as_ref().and_then(|s| s.active_task_id.as_deref()) {
+        Some(task_id) => resolve_live_task_fingerprint(task_id).await,
+        None => None,
+    };
     admit_caller(
         source.as_ref(),
         operation,
@@ -415,7 +422,7 @@ fn resolve_caller(
                 .ok()
                 .flatten()
         },
-        resolve_live_task_fingerprint,
+        |_| live_task_fingerprint.clone(),
     )
     .map_err(|reason| match reason {
         CallerRefusal::DesktopOnlyAction => desktop_only_action(),
@@ -526,7 +533,7 @@ pub(super) async fn accounts(
     headers: HeaderMap,
     Json(body): Json<AccountsBody>,
 ) -> (HeaderMap, Json<Value>) {
-    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly) {
+    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly).await {
         return no_store_json(value);
     }
     no_store_json(run(|service| service.accounts()).await)
@@ -536,7 +543,7 @@ pub(super) async fn search(
     headers: HeaderMap,
     Json(body): Json<SearchBody>,
 ) -> (HeaderMap, Json<Value>) {
-    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly) {
+    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly).await {
         return no_store_json(value);
     }
     let terms = body.terms.unwrap_or_default();
@@ -564,7 +571,7 @@ pub(super) async fn read(
     headers: HeaderMap,
     Json(body): Json<ReadBody>,
 ) -> (HeaderMap, Json<Value>) {
-    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly) {
+    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::ReadOnly).await {
         return no_store_json(value);
     }
     no_store_json(
@@ -616,7 +623,7 @@ pub(super) async fn attachment(
     headers: HeaderMap,
     Json(body): Json<AttachmentBody>,
 ) -> (HeaderMap, Json<Value>) {
-    let admitted = match resolve_caller(&headers, &body.sidecar_id, MailOperation::Attachment) {
+    let admitted = match resolve_caller(&headers, &body.sidecar_id, MailOperation::Attachment).await {
         Ok(admitted) => admitted,
         Err(value) => return no_store_json(value),
     };
@@ -643,7 +650,7 @@ pub(super) async fn draft_reply(
     headers: HeaderMap,
     Json(body): Json<DraftReplyBody>,
 ) -> (HeaderMap, Json<Value>) {
-    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::DraftReply) {
+    if let Err(value) = resolve_caller(&headers, &body.sidecar_id, MailOperation::DraftReply).await {
         return no_store_json(value);
     }
     let request = DraftRequest {

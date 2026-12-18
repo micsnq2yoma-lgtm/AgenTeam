@@ -162,7 +162,7 @@ fn project_task_views(
         .iter()
         .map(|entry| {
             let live_task = task_store
-                .get_task_snapshot(&entry.task_id)
+                .blocking_get_task_snapshot(&entry.task_id)
                 .filter(|t| !t.deleted);
             let (task_name, status) = match live_task {
                 None => (entry.task_id.clone(), "missing".to_string()),
@@ -198,7 +198,7 @@ fn project_task_views(
         .map(|t| t.task_id.as_str())
         .collect();
     let candidates = task_store
-        .list_active_tasks_snapshot()
+        .blocking_list_active_tasks_snapshot()
         .into_iter()
         .map(|task| MailCandidateTaskView {
             already_authorized: authorized_ids.contains(task.id.as_str()),
@@ -269,7 +269,7 @@ pub async fn cmd_mail_authorize_task(
             MailError::new(MailErrorCode::Internal, "task store is unavailable")
         })?;
         let task = task_store
-            .get_task_snapshot(&task_id)
+            .blocking_get_task_snapshot(&task_id)
             .filter(|t| !t.deleted)
             .ok_or_else(|| {
                 MailError::new(MailErrorCode::InvalidRequest, "scheduled task not found")
