@@ -68,9 +68,14 @@ export function validateCliRouting(port: string, sessionId: string | undefined):
 const rawArgs = process.argv.slice(2);
 // Parser provenance follows the parsed flags object, outside its wire fields.
 const flagSpellings = new WeakMap<Record<string, unknown>, Map<string, string>>();
+const duplicateFlagKeys = new WeakMap<Record<string, unknown>, Set<string>>();
 
 function flagSpelling(flags: Record<string, unknown>, key: string): string {
   return flagSpellings.get(flags)?.get(key) ?? `--${key}`;
+}
+
+function getDuplicateFlags(flags: Record<string, unknown>): Set<string> | undefined {
+  return duplicateFlagKeys.get(flags);
 }
 
 function isJsonInvocation(): boolean {
@@ -84,6 +89,8 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
   const flags: Record<string, unknown> = {};
   const spellings = new Map<string, string>();
   flagSpellings.set(flags, spellings);
+  const duplicates = new Set<string>();
+  duplicateFlagKeys.set(flags, duplicates);
   const repeatable = new Set(['args', 'env', 'headers', 'models', 'model-names', 'image', 'file']);
 
   // PRD 0.2.18 cross-review fix (Codex): added short-flag → long-flag mapping
@@ -202,18 +209,22 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
         continue;
       }
       // Key-value flags (non-repeatable)
+      const cKey = camelCase(key);
+      if (Object.prototype.hasOwnProperty.call(flags, cKey)) {
+        duplicates.add(cKey);
+      }
       if (inlineValue !== undefined) {
-        flags[camelCase(key)] = inlineValue;
+        flags[cKey] = inlineValue;
         i++;
         continue;
       }
       const value = args[i + 1];
       if (value === undefined || value.startsWith('--')) {
-        flags[camelCase(key)] = true;
+        flags[cKey] = true;
         i++;
         continue;
       }
-      flags[camelCase(key)] = value;
+      flags[cKey] = value;
       i += 2;
     } else if (arg.length === 2 && arg.startsWith('-') && shortFlagAliases[arg.slice(1)]) {
       // Short flag (e.g. -p) maps to long flag (--prompt). Always consumes the
@@ -3667,7 +3678,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'agent/list', 'agent/create', 'agent/current', 'agent/show', 'agent/enable', 'agent/disable', 'agent/archive', 'agent/unarchive',
   'team/list', 'team/show', 'team/create',
   'hub/team-bundle',
-  'employee/list', 'employee/show', 'employee/hire', 'employee/guardrails', 'employee/send', 'employee/reset', 'employee/rename', 'employee/remove',
+  'employee/list', 'employee/show', 'employee/hire', 'employee/guardrails', 'employee/send', 'employee/reset', 'employee/update', 'employee/rename', 'employee/remove',
   'agent/set', 'agent/channel/list', 'agent/channel/add', 'agent/channel/remove', 'agent/runtime-status',
   'runtime/list', 'runtime/describe', 'runtime/diagnose', 'diagnose/runtime',
   'cron/list', 'cron/add', 'cron/start', 'cron/run-now', 'cron/stop', 'cron/remove', 'cron/update', 'cron/runs',
@@ -4627,7 +4638,7 @@ const SESSION_TITLE_MAX_LEN = 120;
 
 function resolveSessionOverrideFlags(
   flags: Record<string, unknown>,
-  commandLabel: 'session start' | 'session update' | 'employee hire',
+  commandLabel: 'session start' | 'session update' | 'employee hire' | 'employee update',
   requireAtLeastOne: boolean,
 ): {
   title?: string;
@@ -4827,11 +4838,14 @@ function resolveSessionOverrideFlags(
     && out.reasoningEffort === undefined
     && out.permissionMode === undefined
   ) {
+    const allowedOptions = commandLabel === 'employee update'
+      ? '--runtime, --provider, --model, --reasoning-effort, or --permission-mode'
+      : '--title, --runtime, --provider, --model, --reasoning-effort, or --permission-mode';
     return exitAgentCliError(
       flags,
       {
         code: 'ARGUMENT_INVALID',
-        error: `${commandLabel} requires at least one of --title, --runtime, --provider, --model, --reasoning-effort, or --permission-mode.`,
+        error: `${commandLabel} requires at least one of ${allowedOptions}.`,
         suggestedCommand: `agenteam ${commandLabel} --help`,
       },
       3,
@@ -5388,6 +5402,117 @@ export function buildRequestBody(
         'employeeId',
       );
       return { employeeId };
+    }
+    if (action === 'update') {
+      const duplicates = getDuplicateFlags(flags);
+      const duplicateKey = duplicates
+        ? [
+            'employeeId',
+            'id',
+            'runtime',
+            'provider',
+            'providerId',
+            'model',
+            'reasoningEffort',
+            'effort',
+            'permissionMode',
+          ].find((key) => duplicates.has(key))
+        : undefined;
+      if (duplicateKey) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: `employee update received duplicate ${flagSpelling(flags, duplicateKey)} flag.`,
+            suggestedCommand: 'agenteam employee update --help',
+          },
+          3,
+        );
+      }
+      if (rest.length > 1) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: 'employee update requires exactly one <employeeId> argument.',
+            suggestedCommand: 'agenteam employee update --help',
+          },
+          3,
+        );
+      }
+      const idCandidates: string[] = [];
+      for (const rawCandidate of [rest[0], flags.employeeId, flags.id]) {
+        if (rawCandidate === undefined) continue;
+        if (typeof rawCandidate !== 'string' || !rawCandidate.trim()) {
+          return exitAgentCliError(
+            flags,
+            {
+              code: 'ARGUMENT_INVALID',
+              error: 'employee update requires a non-empty <employeeId>.',
+              suggestedCommand: 'agenteam employee update --help',
+            },
+            3,
+          );
+        }
+        idCandidates.push(rawCandidate.trim());
+      }
+      if (idCandidates.length === 0) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: 'employee update requires exactly one <employeeId> argument.',
+            suggestedCommand: 'agenteam employee update --help',
+          },
+          3,
+        );
+      }
+      if (new Set(idCandidates).size > 1) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: 'employee update received conflicting employeeId selectors.',
+            suggestedCommand: 'agenteam employee update --help',
+          },
+          3,
+        );
+      }
+      if (flags.provider !== undefined && flags.providerId !== undefined) {
+        const p1 = typeof flags.provider === 'string' ? flags.provider.trim() : '';
+        const p2 = typeof flags.providerId === 'string' ? flags.providerId.trim() : '';
+        if (!p1 || !p2) {
+          return exitAgentCliError(
+            flags,
+            {
+              code: 'ARGUMENT_INVALID',
+              error: 'employee update --provider must be a non-empty string.',
+              suggestedCommand: 'agenteam employee update --help',
+            },
+            3,
+          );
+        }
+        if (p1 !== p2) {
+          return exitAgentCliError(
+            flags,
+            {
+              code: 'ARGUMENT_INVALID',
+              error: 'employee update received conflicting --provider and --provider-id values.',
+              suggestedCommand: 'agenteam employee update --help',
+            },
+            3,
+          );
+        }
+      }
+      const overrides = resolveSessionOverrideFlags(flags, 'employee update', true);
+      return {
+        employeeId: idCandidates[0],
+        ...(overrides.runtime !== undefined ? { runtime: overrides.runtime } : {}),
+        ...(overrides.providerId !== undefined ? { providerId: overrides.providerId } : {}),
+        ...(overrides.model !== undefined ? { model: overrides.model } : {}),
+        ...(overrides.reasoningEffort !== undefined ? { reasoningEffort: overrides.reasoningEffort } : {}),
+        ...(overrides.permissionMode !== undefined ? { permissionMode: overrides.permissionMode } : {}),
+      };
     }
     if (action === 'rename') {
       const employeeId = requirePositional(

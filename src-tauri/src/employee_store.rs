@@ -12,15 +12,15 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock, RwLockWriteGuard};
+use std::sync::{OnceLock, RwLock};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::durable_fs::sync_directory;
 use crate::utils::bom::strip_bom;
-use crate::utils::file_lock::{acquire_file_lock_blocking, FileLockGuard, FileLockOptions};
+use crate::utils::file_lock::{with_file_lock_blocking, FileLockError, FileLockOptions};
 use crate::{ulog_info, ulog_warn};
 
 const STORE_VERSION: u32 = 1;
@@ -270,31 +270,11 @@ fn store_lock() -> &'static RwLock<()> {
     STORE_LOCK.get_or_init(|| RwLock::new(()))
 }
 
-struct EmployeeStoreWriteGuard {
-    // Drop order matches field declaration order: release the cross-process
-    // file lock before releasing the in-process RwLock write guard.
-    _file_guard: FileLockGuard,
-    _mem_guard: RwLockWriteGuard<'static, ()>,
-}
-
 fn employees_store_lock_path(data_dir: &Path) -> PathBuf {
     data_dir.join(format!("{EMPLOYEES_FILENAME}.lock"))
 }
 
-fn acquire_employee_store_write_locks(data_dir: &Path) -> Result<EmployeeStoreWriteGuard, String> {
-    let mem_guard = store_lock()
-        .write()
-        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
-    let lock_path = employees_store_lock_path(data_dir);
-    let file_guard = acquire_file_lock_blocking(&lock_path, FileLockOptions::default())
-        .map_err(|e| format!("[employee-store] {e}"))?;
-    Ok(EmployeeStoreWriteGuard {
-        _file_guard: file_guard,
-        _mem_guard: mem_guard,
-    })
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EmployeeDefaultTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -309,6 +289,11 @@ pub struct EmployeeDefaultTarget {
     pub model_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_source: Option<String>,
+    /// Unknown keys owned by other writers (TS / forward schema) preserved verbatim.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -339,7 +324,7 @@ fn deserialize_guardrails_patch<'de, D: Deserializer<'de>>(
     deserialize_guardrails(deserializer).map(Some)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EmployeeRecord {
     pub id: String,
@@ -361,6 +346,9 @@ pub struct EmployeeRecord {
     pub archived_session_ids: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// Unknown keys owned by other writers (TS / forward schema) preserved verbatim.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -446,6 +434,9 @@ struct EmployeeStoreFile {
     deleted_employee_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     deleted_session_ids: Vec<String>,
+    /// Unknown top-level keys owned by other writers (TS / forward schema) preserved verbatim.
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 fn default_store_version_opt() -> Option<u32> {
@@ -460,6 +451,7 @@ impl Default for EmployeeStoreFile {
             employees: Vec::new(),
             deleted_employee_ids: Vec::new(),
             deleted_session_ids: Vec::new(),
+            extra: Map::new(),
         }
     }
 }
@@ -502,6 +494,8 @@ fn normalize_target(target: Option<EmployeeDefaultTarget>) -> Option<EmployeeDef
         model,
         model_id,
         reasoning_effort: normalize_opt_string(target.reasoning_effort),
+        runtime_source: normalize_opt_string(target.runtime_source),
+        extra: target.extra,
     };
     if normalized.runtime.is_none()
         && normalized.executor.is_none()
@@ -509,6 +503,8 @@ fn normalize_target(target: Option<EmployeeDefaultTarget>) -> Option<EmployeeDef
         && normalized.model.is_none()
         && normalized.model_id.is_none()
         && normalized.reasoning_effort.is_none()
+        && normalized.runtime_source.is_none()
+        && normalized.extra.is_empty()
     {
         None
     } else {
@@ -561,14 +557,15 @@ fn parse_store_file_lenient(trimmed: &str) -> Option<EmployeeStoreFile> {
             employees,
             deleted_employee_ids: Vec::new(),
             deleted_session_ids: Vec::new(),
+            extra: Map::new(),
         });
     }
 
     // Fallback: valid JSON document with one or more malformed entries. Recover
     // every valid EmployeeRecord instead of wiping the entire roster.
     let value: Value = serde_json::from_str(trimmed).ok()?;
-    let (raw_employees, deleted_employee_ids, deleted_session_ids, version) = match value {
-        Value::Array(items) => (items, Vec::new(), Vec::new(), STORE_VERSION),
+    let (raw_employees, deleted_employee_ids, deleted_session_ids, version, extra) = match value {
+        Value::Array(items) => (items, Vec::new(), Vec::new(), STORE_VERSION, Map::new()),
         Value::Object(ref map) => {
             let items = map
                 .get("employees")
@@ -594,11 +591,25 @@ fn parse_store_file_lenient(trimmed: &str) -> Option<EmployeeStoreFile> {
                 .and_then(Value::as_u64)
                 .and_then(|v| u32::try_from(v).ok())
                 .unwrap_or(STORE_VERSION);
+            let mut extra = Map::new();
+            for (key, val) in map {
+                if !matches!(
+                    key.as_str(),
+                    "version"
+                        | "schemaVersion"
+                        | "employees"
+                        | "deletedEmployeeIds"
+                        | "deletedSessionIds"
+                ) {
+                    extra.insert(key.clone(), val.clone());
+                }
+            }
             (
                 items,
                 extract_ids("deletedEmployeeIds"),
                 extract_ids("deletedSessionIds"),
                 ver,
+                extra,
             )
         }
         _ => return None,
@@ -630,6 +641,7 @@ fn parse_store_file_lenient(trimmed: &str) -> Option<EmployeeStoreFile> {
         employees,
         deleted_employee_ids,
         deleted_session_ids,
+        extra,
     })
 }
 
@@ -701,10 +713,14 @@ fn write_store_file_unlocked(data_dir: &Path, store: &EmployeeStoreFile) -> Resu
             .truncate(true)
             .open(&tmp_path)
             .map_err(|e| format!("[employee-store] Failed to open temp file: {e}"))?;
-        file.write_all(content.as_bytes())
-            .map_err(|e| format!("[employee-store] Failed to write temp file: {e}"))?;
-        file.sync_all()
-            .map_err(|e| format!("[employee-store] Failed to fsync temp file: {e}"))?;
+        if let Err(e) = file.write_all(content.as_bytes()) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("[employee-store] Failed to write temp file: {e}"));
+        }
+        if let Err(e) = file.sync_all() {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("[employee-store] Failed to fsync temp file: {e}"));
+        }
     }
 
     fs::rename(&tmp_path, &target_path).map_err(|e| {
@@ -713,6 +729,80 @@ fn write_store_file_unlocked(data_dir: &Path, store: &EmployeeStoreFile) -> Resu
     })?;
     let _ = sync_directory(data_dir);
     Ok(())
+}
+
+fn read_store_snapshot(data_dir: &Path) -> Result<Option<String>, String> {
+    let path = data_dir.join(EMPLOYEES_FILENAME);
+    match fs::read_to_string(&path) {
+        Ok(content) => Ok(Some(strip_bom(&content).to_string())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!(
+            "[employee-store] Failed to read store snapshot: {err}"
+        )),
+    }
+}
+
+fn ensure_store_snapshot_unchanged(
+    data_dir: &Path,
+    snapshot_before: &Option<String>,
+) -> Result<(), String> {
+    let snapshot_now = read_store_snapshot(data_dir)?;
+    if &snapshot_now != snapshot_before {
+        return Err(
+            "employee_conflict: employees.json changed concurrently during update; retry"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// Acquire the cross-process `<employees.json>.lock` shared with the Node
+/// sidecar (`withFileLock` / `withEmployeesStoreLockSync`). All Rust store
+/// writers must enter through this lock so no writer can race or clobber
+/// another writer's snapshot. Lock order is strictly `file_lock -> store_lock`.
+fn with_employees_file_lock<T, F>(data_dir: &Path, op: F) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String>,
+{
+    let lock_path = employees_store_lock_path(data_dir);
+    let locked: Result<Result<T, String>, FileLockError> =
+        with_file_lock_blocking(&lock_path, FileLockOptions::default(), || Ok(op()));
+    match locked {
+        Ok(result) => result,
+        Err(FileLockError::Busy { .. }) => Err(
+            "employee_conflict: employees.json is locked by another writer; retry".to_string(),
+        ),
+        Err(err) => Err(format!(
+            "[employee-store] Failed to acquire employees.json lock: {err}"
+        )),
+    }
+}
+
+/// Single-writer read-modify-CAS-write helper for callers that already hold the
+/// cross-process `<employees.json>.lock` via [`with_employees_file_lock`].
+fn modify_employees_store_locked<T, F>(data_dir: &Path, mutate: F) -> Result<T, String>
+where
+    F: FnOnce(&mut EmployeeStoreFile) -> Result<(T, bool), String>,
+{
+    let _guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let snapshot_before = read_store_snapshot(data_dir)?;
+    let mut store = read_store_file_unlocked(data_dir);
+    let (result, dirty) = mutate(&mut store)?;
+    if dirty {
+        ensure_store_snapshot_unchanged(data_dir, &snapshot_before)?;
+        write_store_file_unlocked(data_dir, &store)?;
+    }
+    Ok(result)
+}
+
+/// Acquire `<employees.json>.lock` and run a snapshot-CAS guarded mutation.
+fn modify_employees_store<T, F>(data_dir: &Path, mutate: F) -> Result<T, String>
+where
+    F: FnOnce(&mut EmployeeStoreFile) -> Result<(T, bool), String>,
+{
+    with_employees_file_lock(data_dir, || modify_employees_store_locked(data_dir, mutate))
 }
 
 fn read_workspace_to_agent_map(
@@ -887,29 +977,30 @@ pub(crate) fn purge_dead_team_employees_in_dir(
     live_team_ids: &HashSet<String>,
     target_session_ids: &HashSet<String>,
 ) -> Result<PurgedTeamEmployees, String> {
-    let _guard = acquire_employee_store_write_locks(data_dir)?;
-    let mut store = read_store_file_unlocked(data_dir);
-
-    let plan = collect_dead_team_employee_purge_plan(
-        store.employees.iter(),
-        dead_team_ids,
-        live_team_ids,
-        target_session_ids,
-    );
-    let mut kept = Vec::with_capacity(store.employees.len());
-    for emp in store.employees.drain(..) {
-        if should_purge_dead_team_employee(&emp, dead_team_ids, live_team_ids, target_session_ids) {
-            push_unique_id(&mut store.deleted_employee_ids, &emp.id);
-        } else {
-            kept.push(emp);
+    modify_employees_store(data_dir, |store| {
+        let plan = collect_dead_team_employee_purge_plan(
+            store.employees.iter(),
+            dead_team_ids,
+            live_team_ids,
+            target_session_ids,
+        );
+        let mut kept = Vec::with_capacity(store.employees.len());
+        for emp in store.employees.drain(..) {
+            if should_purge_dead_team_employee(
+                &emp,
+                dead_team_ids,
+                live_team_ids,
+                target_session_ids,
+            ) {
+                push_unique_id(&mut store.deleted_employee_ids, &emp.id);
+            } else {
+                kept.push(emp);
+            }
         }
-    }
-    store.employees = kept;
-
-    if plan.removed_count > 0 {
-        write_store_file_unlocked(data_dir, &store)?;
-    }
-    Ok(plan)
+        store.employees = kept;
+        let dirty = plan.removed_count > 0;
+        Ok((plan, dirty))
+    })
 }
 
 /// Append session tombstones without removing unrelated employee records.
@@ -920,17 +1011,14 @@ pub(crate) fn tombstone_sessions_in_dir(
     if session_ids.is_empty() {
         return Ok(0);
     }
-    let _guard = acquire_employee_store_write_locks(data_dir)?;
-    let mut store = read_store_file_unlocked(data_dir);
-    let before = store.deleted_session_ids.len();
-    for sid in session_ids {
-        push_unique_id(&mut store.deleted_session_ids, sid);
-    }
-    let added = store.deleted_session_ids.len().saturating_sub(before);
-    if added > 0 {
-        write_store_file_unlocked(data_dir, &store)?;
-    }
-    Ok(added)
+    modify_employees_store(data_dir, |store| {
+        let before = store.deleted_session_ids.len();
+        for sid in session_ids {
+            push_unique_id(&mut store.deleted_session_ids, sid);
+        }
+        let added = store.deleted_session_ids.len().saturating_sub(before);
+        Ok((added, added > 0))
+    })
 }
 
 /// Channel peers own transcripts, never the employee's private session.
@@ -1254,7 +1342,20 @@ fn ensure_migrated_in_dir_excluding(
     if !data_dir.exists() {
         return Ok(0);
     }
-    let _guard = acquire_employee_store_write_locks(data_dir)?;
+    with_employees_file_lock(data_dir, || {
+        ensure_migrated_in_dir_excluding_locked(data_dir, skip_session_ids)
+    })
+}
+
+/// Migration runner for callers that already hold `<employees.json>.lock`.
+fn ensure_migrated_in_dir_excluding_locked(
+    data_dir: &Path,
+    skip_session_ids: Option<&HashSet<&str>>,
+) -> Result<usize, String> {
+    let _guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let snapshot_before = read_store_snapshot(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
     let deleted_emp_set: HashSet<String> = store.deleted_employee_ids.iter().cloned().collect();
     let deleted_sess_set: HashSet<String> = store.deleted_session_ids.iter().cloned().collect();
@@ -1534,6 +1635,7 @@ fn ensure_migrated_in_dir_excluding(
                 archived_session_ids: Vec::new(),
                 created_at,
                 updated_at,
+                extra: Map::new(),
             });
             known_employee_ids.insert(session_id.to_string());
             known_session_ids.insert(session_id.to_string());
@@ -1547,6 +1649,7 @@ fn ensure_migrated_in_dir_excluding(
 
     if promoted > 0 || healed > 0 || repaired > 0 || deduplicated > 0 || pruned > 0 {
         store.employees.extend(unresolved);
+        ensure_store_snapshot_unchanged(data_dir, &snapshot_before)?;
         write_store_file_unlocked(data_dir, &store)?;
         sync_renamed_session_titles_unlocked(data_dir, &session_title_renames);
         if promoted > 0 {
@@ -1700,103 +1803,111 @@ pub fn create_employee_in_dir(
     if name.is_empty() {
         return Err("智能体名称不能为空".to_string());
     }
-    let explicit_active_session_id = input.active_session_id.trim();
-    let active_session_id = if explicit_active_session_id.is_empty() {
+    let has_explicit_active_session = !input.active_session_id.trim().is_empty();
+    let active_session_id = if !has_explicit_active_session {
         uuid::Uuid::new_v4().to_string()
     } else {
-        explicit_active_session_id.to_string()
+        input.active_session_id.trim().to_string()
     };
     let explicit_id = normalize_opt_string(input.id);
     let id = explicit_id
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
-    let mut skip_sessions: HashSet<&str> = HashSet::new();
-    if !explicit_active_session_id.is_empty() {
-        skip_sessions.insert(active_session_id.as_str());
-    }
-    ensure_migrated_in_dir_excluding(
-        data_dir,
-        if skip_sessions.is_empty() {
-            None
-        } else {
-            Some(&skip_sessions)
-        },
-    )?;
-    let _guard = acquire_employee_store_write_locks(data_dir)?;
-    let mut store = read_store_file_unlocked(data_dir);
+    with_employees_file_lock(data_dir, || {
+        {
+            let mut skip_sessions: HashSet<&str> = HashSet::new();
+            if has_explicit_active_session {
+                skip_sessions.insert(active_session_id.as_str());
+            }
+            ensure_migrated_in_dir_excluding_locked(
+                data_dir,
+                if skip_sessions.is_empty() {
+                    None
+                } else {
+                    Some(&skip_sessions)
+                },
+            )?;
+        }
 
-    // Concurrency fallback: if another caller (e.g. sidebar `list_employees`)
-    // already auto-promoted this freshly created session into a ghost
-    // `EmployeeRecord` (`emp.id == active_session_id`), upgrade that record in
-    // place with all explicit fields while still rejecting duplicates against
-    // any other real employee in the same team.
-    if !explicit_active_session_id.is_empty() {
-        if let Some(existing_idx) = store.employees.iter().position(|emp| {
-            emp.id == active_session_id
-                && emp.active_session_id == active_session_id
-                && emp.team_agent_id == team_agent_id
-        }) {
-            let existing_id = store.employees[existing_idx].id.clone();
-            let resolved_id = match explicit_id {
-                Some(req_id) => {
-                    if req_id != existing_id && store.employees.iter().any(|emp| emp.id == req_id) {
-                        return Err(format!("智能体 ID '{req_id}' 已存在"));
+        modify_employees_store_locked(data_dir, |store| {
+            // Concurrency fallback: if another caller (e.g. sidebar `list_employees`)
+            // already auto-promoted this freshly created session into a ghost
+            // `EmployeeRecord` (`emp.id == active_session_id`), upgrade that record in
+            // place with all explicit fields while still rejecting duplicates against
+            // any other real employee in the same team.
+            if has_explicit_active_session {
+                if let Some(existing_idx) = store.employees.iter().position(|emp| {
+                    emp.id == active_session_id
+                        && emp.active_session_id == active_session_id
+                        && emp.team_agent_id == team_agent_id
+                }) {
+                    let existing_id = store.employees[existing_idx].id.clone();
+                    let resolved_id = match explicit_id {
+                        Some(req_id) => {
+                            if req_id != existing_id
+                                && store.employees.iter().any(|emp| emp.id == req_id)
+                            {
+                                return Err(format!("智能体 ID '{req_id}' 已存在"));
+                            }
+                            req_id
+                        }
+                        None => existing_id.clone(),
+                    };
+                    if has_duplicate_name_in_team(
+                        &store.employees,
+                        &team_agent_id,
+                        &name,
+                        Some(&existing_id),
+                    ) {
+                        return Err(duplicate_name_error(&name));
                     }
-                    req_id
+                    let now = now_rfc3339();
+                    let emp = &mut store.employees[existing_idx];
+                    emp.id = resolved_id;
+                    emp.name = name;
+                    emp.role_title = normalize_opt_string(input.role_title);
+                    emp.default_target = normalize_target(input.default_target);
+                    emp.permission_mode = normalize_opt_string(input.permission_mode);
+                    emp.coordinator_guardrails =
+                        input.coordinator_guardrails.filter(CoordinatorGuardrails::enabled);
+                    emp.workdir_id = normalize_opt_string(input.workdir_id);
+                    emp.updated_at = now;
+                    let upgraded = emp.clone();
+                    return Ok((upgraded, true));
                 }
-                None => existing_id.clone(),
-            };
-            if has_duplicate_name_in_team(
-                &store.employees,
-                &team_agent_id,
-                &name,
-                Some(&existing_id),
-            ) {
+            }
+
+            if store.employees.iter().any(|emp| emp.id == id) {
+                return Err(format!("智能体 ID '{id}' 已存在"));
+            }
+            if has_duplicate_name_in_team(&store.employees, &team_agent_id, &name, None) {
                 return Err(duplicate_name_error(&name));
             }
+
             let now = now_rfc3339();
-            let emp = &mut store.employees[existing_idx];
-            emp.id = resolved_id;
-            emp.name = name;
-            emp.role_title = normalize_opt_string(input.role_title);
-            emp.default_target = normalize_target(input.default_target);
-            emp.permission_mode = normalize_opt_string(input.permission_mode);
-            emp.coordinator_guardrails = input.coordinator_guardrails.filter(CoordinatorGuardrails::enabled);
-            emp.workdir_id = normalize_opt_string(input.workdir_id);
-            emp.updated_at = now;
-            let upgraded = emp.clone();
-            write_store_file_unlocked(data_dir, &store)?;
-            return Ok(upgraded);
-        }
-    }
+            let record = EmployeeRecord {
+                id,
+                team_agent_id,
+                name,
+                role_title: normalize_opt_string(input.role_title),
+                default_target: normalize_target(input.default_target),
+                permission_mode: normalize_opt_string(input.permission_mode),
+                coordinator_guardrails: input
+                    .coordinator_guardrails
+                    .filter(CoordinatorGuardrails::enabled),
+                workdir_id: normalize_opt_string(input.workdir_id),
+                active_session_id,
+                archived_session_ids: Vec::new(),
+                created_at: now.clone(),
+                updated_at: now,
+                extra: Map::new(),
+            };
 
-    if store.employees.iter().any(|emp| emp.id == id) {
-        return Err(format!("智能体 ID '{id}' 已存在"));
-    }
-    if has_duplicate_name_in_team(&store.employees, &team_agent_id, &name, None) {
-        return Err(duplicate_name_error(&name));
-    }
-
-    let now = now_rfc3339();
-    let record = EmployeeRecord {
-        id,
-        team_agent_id,
-        name,
-        role_title: normalize_opt_string(input.role_title),
-        default_target: normalize_target(input.default_target),
-        permission_mode: normalize_opt_string(input.permission_mode),
-        coordinator_guardrails: input.coordinator_guardrails.filter(CoordinatorGuardrails::enabled),
-        workdir_id: normalize_opt_string(input.workdir_id),
-        active_session_id,
-        archived_session_ids: Vec::new(),
-        created_at: now.clone(),
-        updated_at: now,
-    };
-
-    store.employees.push(record.clone());
-    write_store_file_unlocked(data_dir, &store)?;
-    Ok(record)
+            store.employees.push(record.clone());
+            Ok((record, true))
+        })
+    })
 }
 
 pub fn update_employee_in_dir(
@@ -1809,68 +1920,68 @@ pub fn update_employee_in_dir(
         return Err("employeeId 不能为空".to_string());
     }
 
-    ensure_migrated_in_dir(data_dir)?;
-    let _guard = acquire_employee_store_write_locks(data_dir)?;
-    let mut store = read_store_file_unlocked(data_dir);
-    let Some(target_team_id) = store
-        .employees
-        .iter()
-        .find(|e| e.id == employee_id)
-        .map(|e| e.team_agent_id.clone())
-    else {
-        return Err(format!("未找到智能体 '{employee_id}'"));
-    };
+    with_employees_file_lock(data_dir, || {
+        ensure_migrated_in_dir_excluding_locked(data_dir, None)?;
+        modify_employees_store_locked(data_dir, |store| {
+            let Some(target_team_id) = store
+                .employees
+                .iter()
+                .find(|e| e.id == employee_id)
+                .map(|e| e.team_agent_id.clone())
+            else {
+                return Err(format!("未找到智能体 '{employee_id}'"));
+            };
 
-    if let Some(ref name) = patch.name {
-        let trimmed = name.trim();
-        if trimmed.is_empty() {
-            return Err("智能体名称不能为空".to_string());
-        }
-        if has_duplicate_name_in_team(
-            &store.employees,
-            &target_team_id,
-            trimmed,
-            Some(employee_id),
-        ) {
-            return Err(duplicate_name_error(trimmed));
-        }
-    }
+            if let Some(ref name) = patch.name {
+                let trimmed = name.trim();
+                if trimmed.is_empty() {
+                    return Err("智能体名称不能为空".to_string());
+                }
+                if has_duplicate_name_in_team(
+                    &store.employees,
+                    &target_team_id,
+                    trimmed,
+                    Some(employee_id),
+                ) {
+                    return Err(duplicate_name_error(trimmed));
+                }
+            }
 
-    let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
-        return Err(format!("未找到智能体 '{employee_id}'"));
-    };
+            let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
+                return Err(format!("未找到智能体 '{employee_id}'"));
+            };
 
-    if let Some(name) = patch.name {
-        let trimmed = name.trim();
-        emp.name = trimmed.to_string();
-    }
-    if let Some(role_title) = patch.role_title {
-        emp.role_title = normalize_opt_string(role_title);
-    }
-    if let Some(default_target) = patch.default_target {
-        emp.default_target = normalize_target(default_target);
-    }
-    if let Some(permission_mode) = patch.permission_mode {
-        emp.permission_mode = normalize_opt_string(permission_mode);
-    }
-    if let Some(policy) = patch.coordinator_guardrails {
-        emp.coordinator_guardrails = policy.filter(CoordinatorGuardrails::enabled);
-    }
-    if let Some(workdir_id) = patch.workdir_id {
-        emp.workdir_id = normalize_opt_string(workdir_id);
-    }
-    if let Some(active_session_id) = patch.active_session_id {
-        let trimmed = active_session_id.trim();
-        if trimmed.is_empty() {
-            return Err("activeSessionId 不能为空".to_string());
-        }
-        emp.active_session_id = trimmed.to_string();
-    }
-    emp.updated_at = now_rfc3339();
-    let updated = emp.clone();
-
-    write_store_file_unlocked(data_dir, &store)?;
-    Ok(updated)
+            if let Some(name) = patch.name {
+                let trimmed = name.trim();
+                emp.name = trimmed.to_string();
+            }
+            if let Some(role_title) = patch.role_title {
+                emp.role_title = normalize_opt_string(role_title);
+            }
+            if let Some(default_target) = patch.default_target {
+                emp.default_target = normalize_target(default_target);
+            }
+            if let Some(permission_mode) = patch.permission_mode {
+                emp.permission_mode = normalize_opt_string(permission_mode);
+            }
+            if let Some(policy) = patch.coordinator_guardrails {
+                emp.coordinator_guardrails = policy.filter(CoordinatorGuardrails::enabled);
+            }
+            if let Some(workdir_id) = patch.workdir_id {
+                emp.workdir_id = normalize_opt_string(workdir_id);
+            }
+            if let Some(active_session_id) = patch.active_session_id {
+                let trimmed = active_session_id.trim();
+                if trimmed.is_empty() {
+                    return Err("activeSessionId 不能为空".to_string());
+                }
+                emp.active_session_id = trimmed.to_string();
+            }
+            emp.updated_at = now_rfc3339();
+            let updated = emp.clone();
+            Ok((updated, true))
+        })
+    })
 }
 
 fn is_active_on_another_desk(remaining: &[EmployeeRecord], session_id: &str) -> bool {
@@ -1888,27 +1999,28 @@ pub fn delete_employee_with_sessions_in_dir(
         return Err("employeeId 不能为空".to_string());
     }
 
-    ensure_migrated_in_dir(data_dir)?;
-    let _guard = acquire_employee_store_write_locks(data_dir)?;
-    let mut store = read_store_file_unlocked(data_dir);
-    let Some(pos) = store.employees.iter().position(|e| e.id == employee_id) else {
-        return Err(format!("未找到智能体 '{employee_id}'"));
-    };
-    let removed = store.employees.remove(pos);
-    let mut removed_sessions: Vec<String> = Vec::new();
-    push_unique_id(&mut removed_sessions, &removed.active_session_id);
-    for sid in &removed.archived_session_ids {
-        push_unique_id(&mut removed_sessions, sid);
-    }
+    with_employees_file_lock(data_dir, || {
+        ensure_migrated_in_dir_excluding_locked(data_dir, None)?;
+        modify_employees_store_locked(data_dir, |store| {
+            let Some(pos) = store.employees.iter().position(|e| e.id == employee_id) else {
+                return Err(format!("未找到智能体 '{employee_id}'"));
+            };
+            let removed = store.employees.remove(pos);
+            let mut removed_sessions: Vec<String> = Vec::new();
+            push_unique_id(&mut removed_sessions, &removed.active_session_id);
+            for sid in &removed.archived_session_ids {
+                push_unique_id(&mut removed_sessions, sid);
+            }
 
-    removed_sessions.retain(|sid| !is_active_on_another_desk(&store.employees, sid));
-    push_unique_id(&mut store.deleted_employee_ids, &removed.id);
-    for sid in &removed_sessions {
-        push_unique_id(&mut store.deleted_session_ids, sid);
-    }
+            removed_sessions.retain(|sid| !is_active_on_another_desk(&store.employees, sid));
+            push_unique_id(&mut store.deleted_employee_ids, &removed.id);
+            for sid in &removed_sessions {
+                push_unique_id(&mut store.deleted_session_ids, sid);
+            }
 
-    write_store_file_unlocked(data_dir, &store)?;
-    Ok(removed_sessions)
+            Ok((removed_sessions, true))
+        })
+    })
 }
 
 pub fn delete_employee_in_dir(data_dir: &Path, employee_id: &str) -> Result<(), String> {
@@ -1925,29 +2037,28 @@ pub fn tombstone_session_in_dir(data_dir: &Path, session_id: &str) -> Result<boo
         return Ok(false);
     }
 
-    let _guard = acquire_employee_store_write_locks(data_dir)?;
-    let mut store = read_store_file_unlocked(data_dir);
-    push_unique_id(&mut store.deleted_session_ids, session_id);
+    modify_employees_store(data_dir, |store| {
+        push_unique_id(&mut store.deleted_session_ids, session_id);
 
-    let mut removed_employee = false;
-    let mut kept = Vec::with_capacity(store.employees.len());
-    for mut emp in store.employees.drain(..) {
-        if emp.active_session_id == session_id || emp.id == session_id {
-            removed_employee = true;
-            push_unique_id(&mut store.deleted_employee_ids, &emp.id);
-            push_unique_id(&mut store.deleted_session_ids, &emp.active_session_id);
-            for sid in &emp.archived_session_ids {
-                push_unique_id(&mut store.deleted_session_ids, sid);
+        let mut removed_employee = false;
+        let mut kept = Vec::with_capacity(store.employees.len());
+        for mut emp in store.employees.drain(..) {
+            if emp.active_session_id == session_id || emp.id == session_id {
+                removed_employee = true;
+                push_unique_id(&mut store.deleted_employee_ids, &emp.id);
+                push_unique_id(&mut store.deleted_session_ids, &emp.active_session_id);
+                for sid in &emp.archived_session_ids {
+                    push_unique_id(&mut store.deleted_session_ids, sid);
+                }
+            } else {
+                emp.archived_session_ids.retain(|sid| sid != session_id);
+                kept.push(emp);
             }
-        } else {
-            emp.archived_session_ids.retain(|sid| sid != session_id);
-            kept.push(emp);
         }
-    }
-    store.employees = kept;
+        store.employees = kept;
 
-    write_store_file_unlocked(data_dir, &store)?;
-    Ok(removed_employee)
+        Ok((removed_employee, true))
+    })
 }
 
 pub fn tombstone_session(session_id: &str) -> Result<bool, String> {
@@ -2017,25 +2128,27 @@ pub fn reset_employee_turn_in_dir(
         return Err("newSessionId 不能为空".to_string());
     }
 
-    ensure_migrated_in_dir(data_dir)?;
-    let _guard = acquire_employee_store_write_locks(data_dir)?;
-    let mut store = read_store_file_unlocked(data_dir);
-    let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
-        return Err(format!("未找到智能体 '{employee_id}'"));
-    };
+    with_employees_file_lock(data_dir, || {
+        ensure_migrated_in_dir_excluding_locked(data_dir, None)?;
+        modify_employees_store_locked(data_dir, |store| {
+            let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
+                return Err(format!("未找到智能体 '{employee_id}'"));
+            };
 
-    if emp.active_session_id != new_session_id {
-        let old_session_id = emp.active_session_id.clone();
-        if !old_session_id.is_empty() && !emp.archived_session_ids.contains(&old_session_id) {
-            emp.archived_session_ids.push(old_session_id);
-        }
-        emp.active_session_id = new_session_id.to_string();
-        emp.updated_at = now_rfc3339();
-    }
-    let updated = emp.clone();
-
-    write_store_file_unlocked(data_dir, &store)?;
-    Ok(updated)
+            if emp.active_session_id != new_session_id {
+                let old_session_id = emp.active_session_id.clone();
+                if !old_session_id.is_empty()
+                    && !emp.archived_session_ids.contains(&old_session_id)
+                {
+                    emp.archived_session_ids.push(old_session_id);
+                }
+                emp.active_session_id = new_session_id.to_string();
+                emp.updated_at = now_rfc3339();
+            }
+            let updated = emp.clone();
+            Ok((updated, true))
+        })
+    })
 }
 
 /// Resolve the current `activeSessionId` for a bound `employeeId`.
@@ -2596,6 +2709,7 @@ mod tests {
                     archived_session_ids: Vec::new(),
                     created_at: "2026-12-08T10:45:13.194Z".to_string(),
                     updated_at: "2026-12-08T10:45:23.511Z".to_string(),
+                    extra: Map::new(),
                 },
                 EmployeeRecord {
                     id: "sess-roster".to_string(),
@@ -2610,10 +2724,12 @@ mod tests {
                     archived_session_ids: Vec::new(),
                     created_at: "2026-12-08T08:00:00.000Z".to_string(),
                     updated_at: "2026-12-08T12:00:00.000Z".to_string(),
+                    extra: Map::new(),
                 },
             ],
             deleted_employee_ids: Vec::new(),
             deleted_session_ids: Vec::new(),
+            extra: Map::new(),
         };
         fs::write(
             dir.path().join(EMPLOYEES_FILENAME),
@@ -2876,6 +2992,7 @@ mod tests {
                     archived_session_ids: Vec::new(),
                     created_at: "2026-12-08T08:00:00Z".to_string(),
                     updated_at: "2026-12-08T09:00:00Z".to_string(),
+                    extra: Map::new(),
                 },
                 EmployeeRecord {
                     id: "emp-newest".to_string(),
@@ -2890,6 +3007,7 @@ mod tests {
                     archived_session_ids: Vec::new(),
                     created_at: "2026-12-09T08:00:00Z".to_string(),
                     updated_at: "2026-12-12T10:00:00Z".to_string(),
+                    extra: Map::new(),
                 },
                 EmployeeRecord {
                     id: "emp-oldest".to_string(),
@@ -2904,10 +3022,12 @@ mod tests {
                     archived_session_ids: Vec::new(),
                     created_at: "2026-12-07T08:00:00Z".to_string(),
                     updated_at: "2026-12-08T09:00:00Z".to_string(),
+                    extra: Map::new(),
                 },
             ],
             deleted_employee_ids: Vec::new(),
             deleted_session_ids: Vec::new(),
+            extra: Map::new(),
         };
         fs::write(
             dir.path().join(EMPLOYEES_FILENAME),
@@ -3234,6 +3354,7 @@ mod tests {
                     archived_session_ids: Vec::new(),
                     created_at: "2026-12-12T09:00:00.000Z".to_string(),
                     updated_at: "2026-12-12T09:00:00.000Z".to_string(),
+                    extra: Map::new(),
                 },
                 EmployeeRecord {
                     id: "sess-2".to_string(),
@@ -3248,10 +3369,12 @@ mod tests {
                     archived_session_ids: Vec::new(),
                     created_at: "2026-12-12T10:05:00.000Z".to_string(),
                     updated_at: "2026-12-12T10:05:00.000Z".to_string(),
+                    extra: Map::new(),
                 },
             ],
             deleted_employee_ids: Vec::new(),
             deleted_session_ids: Vec::new(),
+            extra: Map::new(),
         };
         fs::write(
             dir.path().join(EMPLOYEES_FILENAME),
@@ -3483,6 +3606,7 @@ mod tests {
                     archived_session_ids: Vec::new(),
                     created_at: "2026-12-12T09:00:00.000Z".to_string(),
                     updated_at: "2026-12-12T09:00:00.000Z".to_string(),
+                    extra: Map::new(),
                 },
                 EmployeeRecord {
                     id: "sess-2".to_string(),
@@ -3497,10 +3621,12 @@ mod tests {
                     archived_session_ids: Vec::new(),
                     created_at: "2026-12-12T10:05:00.000Z".to_string(),
                     updated_at: "2026-12-12T10:05:00.000Z".to_string(),
+                    extra: Map::new(),
                 },
             ],
             deleted_employee_ids: Vec::new(),
             deleted_session_ids: Vec::new(),
+            extra: Map::new(),
         };
         fs::write(
             dir.path().join(EMPLOYEES_FILENAME),
@@ -3783,6 +3909,8 @@ mod tests {
                     model: Some("gemini-4-neon".to_string()),
                     model_id: None,
                     reasoning_effort: Some("high".to_string()),
+                    runtime_source: None,
+                    extra: Map::new(),
                 }),
                 permission_mode: Some("fullAgency".to_string()),
                 coordinator_guardrails: None,
@@ -3859,6 +3987,8 @@ mod tests {
                     model: Some("deepseek-flash".to_string()),
                     model_id: None,
                     reasoning_effort: Some("medium".to_string()),
+                    runtime_source: None,
+                    extra: Map::new(),
                 }),
                 permission_mode: Some("auto".to_string()),
                 coordinator_guardrails: None,
@@ -4204,5 +4334,203 @@ mod tests {
             !lock_path.exists(),
             "cross-process employees.json.lock must be released after update"
         );
+    }
+
+    #[test]
+    fn rust_update_preserves_ts_default_target_runtime_source_and_avoids_duplicate_version_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(EMPLOYEES_FILENAME),
+            serde_json::to_string_pretty(&json!({
+                "version": 1,
+                "unknownTopSentinel": { "keep": "top-level-sentinel-05" },
+                "employees": [
+                    {
+                        "id": "emp-001",
+                        "teamAgentId": "team-alpha",
+                        "name": "Synthetic Engineer",
+                        "defaultTarget": {
+                            "executor": "agy-acp",
+                            "runtime": "antigravity",
+                            "providerId": "antigravity-cli",
+                            "model": "gemini-4-neon",
+                            "modelId": "gemini-4-neon",
+                            "reasoningEffort": "high",
+                            "runtimeSource": "system-cli",
+                            "unknownTargetSentinel": "keep-default-target-05"
+                        },
+                        "permissionMode": "dangerously-skip-permissions",
+                        "activeSessionId": "sess-s0",
+                        "archivedSessionIds": ["sess-h0"],
+                        "createdAt": "2026-12-10T00:00:00.000Z",
+                        "updatedAt": "2026-12-10T01:00:00.000Z",
+                        "unknownEmployeeSentinel": { "tag": "emp-sentinel-05" }
+                    }
+                ],
+                "deletedEmployeeIds": ["emp-deleted-999"],
+                "deletedSessionIds": ["sess-deleted-999"]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let updated = update_employee_in_dir(
+            dir.path(),
+            "emp-001",
+            UpdateEmployeePatch {
+                role_title: Some(Some("Staff Engineer".to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let target = updated.default_target.expect("defaultTarget must survive round-trip");
+        assert_eq!(target.executor.as_deref(), Some("agy-acp"));
+        assert_eq!(target.runtime.as_deref(), Some("antigravity"));
+        assert_eq!(target.provider_id.as_deref(), Some("antigravity-cli"));
+        assert_eq!(target.model.as_deref(), Some("gemini-4-neon"));
+        assert_eq!(target.model_id.as_deref(), Some("gemini-4-neon"));
+        assert_eq!(target.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(target.runtime_source.as_deref(), Some("system-cli"));
+        assert_eq!(
+            target.extra.get("unknownTargetSentinel"),
+            Some(&json!("keep-default-target-05"))
+        );
+
+        let raw_json: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(dir.path().join(EMPLOYEES_FILENAME)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(raw_json.get("version"), Some(&json!(1)));
+        assert!(raw_json.get("schemaVersion").is_none());
+        assert_eq!(raw_json["employees"][0]["defaultTarget"]["runtimeSource"], json!("system-cli"));
+        assert_eq!(
+            raw_json["unknownTopSentinel"],
+            json!({ "keep": "top-level-sentinel-05" })
+        );
+        assert_eq!(
+            raw_json["employees"][0]["unknownEmployeeSentinel"],
+            json!({ "tag": "emp-sentinel-05" })
+        );
+        assert_eq!(
+            raw_json["employees"][0]["defaultTarget"]["unknownTargetSentinel"],
+            json!("keep-default-target-05")
+        );
+    }
+
+    #[test]
+    fn rust_update_snapshot_guard_detects_concurrent_external_modification() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join(EMPLOYEES_FILENAME);
+        fs::write(&store_path, "{\"version\":1,\"employees\":[]}").unwrap();
+
+        let snapshot = read_store_snapshot(dir.path()).unwrap();
+        assert!(ensure_store_snapshot_unchanged(dir.path(), &snapshot).is_ok());
+
+        // Simulate a non-cooperating writer replacing the store after our read.
+        fs::write(
+            &store_path,
+            "{\"version\":1,\"employees\":[{\"id\":\"emp-external\"}]}",
+        )
+        .unwrap();
+        let error = ensure_store_snapshot_unchanged(dir.path(), &snapshot)
+            .expect_err("snapshot mismatch must fail closed");
+        assert!(
+            error.starts_with("employee_conflict:"),
+            "unexpected conflict error: {error}"
+        );
+    }
+
+    #[test]
+    fn rust_modify_employees_store_fails_closed_on_external_snapshot_change_without_tmp_leak() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join(EMPLOYEES_FILENAME);
+        let initial_content = serde_json::to_string_pretty(&json!({
+            "version": 1,
+            "employees": [{
+                "id": "emp-001",
+                "teamAgentId": "team-alpha",
+                "name": "Alpha Worker",
+                "activeSessionId": "sess-1",
+                "archivedSessionIds": [],
+                "createdAt": "2026-12-10T00:00:00.000Z",
+                "updatedAt": "2026-12-10T01:00:00.000Z"
+            }]
+        }))
+        .unwrap();
+        fs::write(&store_path, &initial_content).unwrap();
+
+        let external_bytes = serde_json::to_string_pretty(&json!({
+            "version": 1,
+            "employees": [{
+                "id": "emp-001",
+                "teamAgentId": "team-alpha",
+                "name": "External Winner",
+                "activeSessionId": "sess-external",
+                "archivedSessionIds": [],
+                "createdAt": "2026-12-10T00:00:00.000Z",
+                "updatedAt": "2026-12-10T02:00:00.000Z"
+            }]
+        }))
+        .unwrap();
+
+        let err = modify_employees_store(dir.path(), |store| {
+            store.employees[0].active_session_id = "sess-stale-reset".to_string();
+            // Simulate a non-cooperating external writer replacing employees.json
+            // before commit; CAS guard must refuse to clobber external_bytes.
+            fs::write(&store_path, &external_bytes).unwrap();
+            Ok(((), true))
+        })
+        .expect_err("concurrent external overwrite must trigger employee_conflict");
+
+        assert!(
+            err.starts_with("employee_conflict:"),
+            "unexpected conflict error: {err}"
+        );
+        assert_eq!(fs::read_to_string(&store_path).unwrap(), external_bytes);
+        assert!(!dir.path().join(format!("{EMPLOYEES_FILENAME}.lock")).exists());
+        let has_tmp = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().contains(".tmp"));
+        assert!(!has_tmp, "no .tmp files should remain after conflict");
+    }
+
+    #[test]
+    fn rust_reset_and_create_serialize_through_shared_employees_file_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-lock-1".to_string()),
+                team_agent_id: "team-alpha".to_string(),
+                name: "Lock Worker".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                coordinator_guardrails: None,
+                workdir_id: None,
+                active_session_id: "sess-turn-1".to_string(),
+            },
+        )
+        .unwrap();
+
+        let lock_path = employees_store_lock_path(dir.path());
+        fs::create_dir(&lock_path).unwrap();
+        let owner_token = format!("rust:{}:0\n", std::process::id());
+        fs::write(lock_path.join("owner"), &owner_token).unwrap();
+
+        let release_path = lock_path.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            let _ = fs::remove_dir_all(&release_path);
+        });
+
+        let reset = reset_employee_turn_in_dir(dir.path(), "emp-lock-1", "sess-turn-2").unwrap();
+        releaser.join().unwrap();
+
+        assert_eq!(reset.active_session_id, "sess-turn-2");
+        assert_eq!(reset.archived_session_ids, vec!["sess-turn-1".to_string()]);
+        assert!(!lock_path.exists(), "lock dir must be released after reset");
     }
 }

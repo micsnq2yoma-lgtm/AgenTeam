@@ -101,6 +101,7 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "employee/send": ["resultMode","employeeId","id","prompt","promptFile","noReply","noWait"],
   "employee/guardrails": ["employeeId","id","forbidDirectCodeWrites","noWaitDispatch"],
   "employee/reset": ["employeeId","id"],
+  "employee/update": ["employeeId","id","runtime","provider","providerId","model","reasoningEffort","effort","permissionMode"],
   "employee/rename": ["employeeId","id","name"],
   "session/start": ["resultMode","agent","agentId","prompt","promptFile","noReply","title","runtime","provider","providerId","model","reasoningEffort","effort","permissionMode","employeeId"],
   "session/update": ["sessionId","title","runtime","provider","providerId","model","reasoningEffort","effort","permissionMode"],

@@ -4710,6 +4710,8 @@ SUBCOMMANDS
   employee guardrails <id> [--forbid-direct-code-writes true|false] [--no-wait-dispatch true|false]
   employee send <id> (-p <prompt> | --prompt-file <path>) [--no-wait] [--no-reply] [--json]
   employee reset <id> [--json]
+  employee update <id> [--runtime <runtime>] [--provider <providerId>] [--model <modelId>]
+                  [--reasoning-effort <level>] [--permission-mode <mode>] [--json]
   employee rename <id> --name <name> [--json]
   employee remove <id> [--json] (alias: delete)
 
@@ -4772,6 +4774,22 @@ EFFECT
   Moves the Agent's current activeSessionId into archivedSessionIds and binds a
   fresh activeSessionId while keeping its ID, name, role, default
   runtime/model/permission overrides, IM bindings, and IDENTITY.md intact.`,
+
+  'employee/update': `agenteam employee update <id> — Update an Agent's default execution target and permission mode
+
+OPTIONS
+  <id>                       Required Agent ID (employeeId)
+  --runtime <runtime>        Default runtime (builtin|claude-code|codex|antigravity)
+  --provider <providerId>    Default provider ID (alias: --provider-id; builtin or codex)
+  --model <modelId>          Default model ID
+  --reasoning-effort <level> Default thinking effort (alias: --effort)
+  --permission-mode <mode>   Default permission mode (canonical or runtime-native)
+  --json                     Machine-readable updated Agent record
+
+EFFECT
+  Updates defaultTarget and/or permissionMode in ~/.agenteam/employees.json for
+  future turns created by 'employee reset'. Does not mutate the current active
+  session, start a turn, or modify name, role, guardrails, persona, or history.`,
 
   'employee/rename': `agenteam employee rename <id> --name <name> — Rename a persistent Agent (unique within Team)
 

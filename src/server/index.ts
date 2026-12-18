@@ -2010,6 +2010,16 @@ async function routeAdminApi(
     }
     return result;
   }
+  if (route === 'employee/update') {
+    const { handleEmployeeUpdate } = await import('./employees/admin-handlers');
+    return await handleEmployeeUpdate(
+      payload as Record<string, unknown>,
+      {
+        callerSessionId: getRuntimeSessionIdForRequest(),
+        sourceKind,
+      },
+    );
+  }
   if (route === 'employee/rename') {
     const { handleEmployeeRename } = await import('./employees/admin-handlers');
     const result = await handleEmployeeRename(
