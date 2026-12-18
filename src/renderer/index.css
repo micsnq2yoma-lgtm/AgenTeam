@@ -135,15 +135,32 @@ html[data-font-size='xl'] {
   cursor: pointer !important;
 }
 
-/* Plan 1: Subtle warm-paper topbar distinction + 1px inset hairline across the 44px drag band.
- * Uses background-image overlay + inset box-shadow so 44px (h-11) geometry stays exact. */
+/* Plan 2: Seamless same-color breathing drag band (24px on Windows, 44px on macOS).
+ * Zero gray overlay and zero bottom divider so left sidebar (--global-sidebar-bg) and
+ * center/right workspace (--paper-elevated) extend continuously to the top window edge. */
 .custom-titlebar.global-titlebar,
 .custom-titlebar[data-global-sidebar-titlebar-spacer] {
-  background-image: linear-gradient(
-    color-mix(in srgb, var(--paper-inset) 34%, transparent),
-    color-mix(in srgb, var(--paper-inset) 34%, transparent)
-  );
-  box-shadow: inset 0 -1px 0 var(--line-strong);
+  background-image: none;
+  box-shadow: none;
+}
+
+/* Plan 2 ultra-refined low-contrast 24px Windows window control buttons (— □ ×) */
+.global-titlebar-win-btn {
+  color: color-mix(in srgb, var(--ink-muted) 72%, transparent);
+  background: transparent;
+  transition:
+    background-color 140ms var(--ease-default),
+    color 140ms var(--ease-default);
+}
+
+.global-titlebar-win-btn:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.global-titlebar-win-btn-close:hover {
+  background: var(--error);
+  color: var(--on-error);
 }
 
 /* Overlay entry animations */
