@@ -180,8 +180,16 @@ async fn register_on_target_sidecar(
 }
 
 async fn rollback_target_watch(port: u16, req: &SessionWatchRequest) -> Option<String> {
+    rollback_target_watch_with_timeout(port, req, Duration::from_secs(5)).await
+}
+
+async fn rollback_target_watch_with_timeout(
+    port: u16,
+    req: &SessionWatchRequest,
+    timeout: Duration,
+) -> Option<String> {
     let url = format!("http://127.0.0.1:{}/api/session-watch/rollback", port);
-    let response = crate::local_http::json_client(Duration::from_secs(5))
+    let response = crate::local_http::json_client(timeout)
         .post(&url)
         .header(
             crate::external_cli::INTERNAL_TOKEN_HEADER,
@@ -486,5 +494,82 @@ mod tests {
             .unwrap_err();
         server.abort();
         assert!(matches!(error, WatchRegisterError::Uncertain(_)));
+    }
+
+    #[tokio::test]
+    async fn rollback_target_watch_http_success_returns_accepted_outcome() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new().route(
+            "/api/session-watch/rollback",
+            axum::routing::post(
+                |axum::Json(body): axum::Json<serde_json::Value>| async move {
+                    let expected = body["watchId"] == "watch-1"
+                        && body["targetSessionId"] == "target";
+                    axum::Json(serde_json::json!({
+                        "accepted": expected,
+                        "outcome": if expected { "cancelled" } else { "invalid" }
+                    }))
+                },
+            ),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let outcome = rollback_target_watch(port, &request()).await;
+        server.abort();
+        assert_eq!(outcome.as_deref(), Some("cancelled"));
+    }
+
+    #[tokio::test]
+    async fn rollback_target_watch_http_non_2xx_is_none() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new().route(
+            "/api/session-watch/rollback",
+            axum::routing::post(|| async {
+                (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(serde_json::json!({"accepted": true, "outcome": "cancelled"})),
+                )
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let outcome = rollback_target_watch(port, &request()).await;
+        server.abort();
+        assert!(outcome.is_none());
+    }
+
+    #[tokio::test]
+    async fn rollback_target_watch_http_without_accepted_is_none() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new().route(
+            "/api/session-watch/rollback",
+            axum::routing::post(|| async {
+                axum::Json(serde_json::json!({"accepted": false, "outcome": "cancelled"}))
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let outcome = rollback_target_watch(port, &request()).await;
+        server.abort();
+        assert!(outcome.is_none());
+    }
+
+    #[tokio::test]
+    async fn rollback_target_watch_http_timeout_is_none() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new().route(
+            "/api/session-watch/rollback",
+            axum::routing::post(|| async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                axum::Json(serde_json::json!({"accepted": true, "outcome": "cancelled"}))
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let outcome =
+            rollback_target_watch_with_timeout(port, &request(), Duration::from_millis(100))
+                .await;
+        server.abort();
+        assert!(outcome.is_none());
     }
 }

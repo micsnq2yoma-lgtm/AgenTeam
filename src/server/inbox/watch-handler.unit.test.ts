@@ -44,41 +44,50 @@ describe('cross-process Session watch existence', () => {
   });
 
   it('does not inline watch.error when registration is unconfirmed and leaves the target watch as sole owner', async () => {
-    registerPendingSessionWatch({ watchId: 'already-registered', watcherSessionId: 'caller',
-      targetSessionId: 'target', targetLabel: 'Target', targetStateAtRegistration: 'running',
-      registeredAt: 'now', turnId: 'turn' });
-    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ ok: true, result: {
-      watchId: 'already-registered', targetSessionId: 'target', targetStateAtRegistration: 'unknown',
-      delivery: 'unconfirmed', finalState: 'registration_unconfirmed',
-      terminalReason: 'watch_registration_unconfirmed',
-    } })));
+    mocks.fetch.mockImplementation(async (_url: string, init: RequestInit) => {
+      const { watchId } = JSON.parse(String(init.body)) as { watchId: string };
+      registerPendingSessionWatch({ watchId, watcherSessionId: 'caller',
+        targetSessionId: 'target', targetLabel: 'Target', targetStateAtRegistration: 'running',
+        registeredAt: 'now', turnId: 'turn' });
+      return new Response(JSON.stringify({ ok: true, result: {
+        watchId, targetSessionId: 'target', targetStateAtRegistration: 'unknown',
+        delivery: 'unconfirmed', finalState: 'registration_unconfirmed',
+        terminalReason: 'watch_registration_unconfirmed',
+      } }));
+    });
     const outcome = await handleAdminSessionWatch('caller', { targetSessionId: 'target' });
+    const requestedWatchId = JSON.parse(String(mocks.fetch.mock.calls[0][1].body)).watchId as string;
+    expect(requestedWatchId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(outcome).toMatchObject({
       status: 502,
       response: {
         watched: false,
-        watchId: 'already-registered',
+        watchId: requestedWatchId,
         delivery: 'unconfirmed',
         error: { code: 'watch_registration_unconfirmed' },
       },
     });
     expect(outcome.response.eventPrompt).toBeUndefined();
     expect(mocks.data).not.toHaveBeenCalled();
-    expect(listPendingSessionWatches().map(watch => watch.watchId)).toEqual(['already-registered']);
-    expect(claimPendingSessionWatch('already-registered')?.watchId).toBe('already-registered');
+    expect(listPendingSessionWatches().map(watch => watch.watchId)).toEqual([requestedWatchId]);
+    expect(claimPendingSessionWatch(requestedWatchId)?.watchId).toBe(requestedWatchId);
   });
 
   it('returns an explicit watch_id_closed rejection for a closed ID without an inline terminal', async () => {
-    mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ ok: true, result: {
-      watchId: 'closed-watch', targetSessionId: 'target', targetStateAtRegistration: 'running',
-      delivery: 'unconfirmed', finalState: 'closed', terminalReason: 'WATCH_ID_CLOSED',
-    } })));
+    mocks.fetch.mockImplementation(async (_url: string, init: RequestInit) => {
+      const { watchId } = JSON.parse(String(init.body)) as { watchId: string };
+      return new Response(JSON.stringify({ ok: true, result: {
+        watchId, targetSessionId: 'target', targetStateAtRegistration: 'running',
+        delivery: 'unconfirmed', finalState: 'closed', terminalReason: 'WATCH_ID_CLOSED',
+      } }));
+    });
     const outcome = await handleAdminSessionWatch('caller', { targetSessionId: 'target' });
+    const requestedWatchId = JSON.parse(String(mocks.fetch.mock.calls[0][1].body)).watchId as string;
     expect(outcome).toMatchObject({
       status: 409,
       response: {
         watched: false,
-        watchId: 'closed-watch',
+        watchId: requestedWatchId,
         delivery: 'unconfirmed',
         error: { code: 'watch_id_closed' },
       },
