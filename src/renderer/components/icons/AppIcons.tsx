@@ -34,10 +34,24 @@ const VIEW_BOX = '1.75 1.75 16.5 16.5';
 /** Maps lucide-equivalent stroke units onto the 20-grid drawing units. */
 const STROKE_SCALE = 1.35 / 2;
 
-function createAppIcon(name: string, children: ReactNode): AppIconComponent {
+interface CreateAppIconConfig {
+  viewBox?: string;
+  defaultStrokeWidth?: number;
+  strokeScale?: number;
+}
+
+function createAppIcon(
+  name: string,
+  children: ReactNode,
+  config?: CreateAppIconConfig,
+): AppIconComponent {
+  const iconViewBox = config?.viewBox ?? VIEW_BOX;
+  const iconDefaultStrokeWidth = config?.defaultStrokeWidth ?? 2;
+  const iconStrokeScale = config?.strokeScale ?? STROKE_SCALE;
+
   function AppIcon({
     size = 24,
-    strokeWidth = 2,
+    strokeWidth = iconDefaultStrokeWidth,
     color = 'currentColor',
     className,
     ...props
@@ -48,12 +62,12 @@ function createAppIcon(name: string, children: ReactNode): AppIconComponent {
     return (
       <svg
         xmlns="http://www.w3.org/2000/svg"
-        viewBox={VIEW_BOX}
+        viewBox={iconViewBox}
         width={size}
         height={size}
         fill="none"
         stroke={color}
-        strokeWidth={Number(strokeWidth) * STROKE_SCALE}
+        strokeWidth={Number(strokeWidth) * iconStrokeScale}
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden={labelled ? undefined : true}
@@ -164,15 +178,19 @@ export const HelperIcon = createAppIcon('helper', (
   </>
 ));
 const SETTINGS_GEAR_PATH =
-  'M8.95 4.65 L8.95 2.75 L11.05 2.75 L11.05 4.65 A5.45 5.45 0 0 1 13.04 5.48 L14.38 4.13 L15.87 5.62 L14.52 6.96 A5.45 5.45 0 0 1 15.35 8.95 L17.25 8.95 L17.25 11.05 L15.35 11.05 A5.45 5.45 0 0 1 14.52 13.04 L15.87 14.38 L14.38 15.87 L13.04 14.52 A5.45 5.45 0 0 1 11.05 15.35 L11.05 17.25 L8.95 17.25 L8.95 15.35 A5.45 5.45 0 0 1 6.96 14.52 L5.62 15.87 L4.13 14.38 L5.48 13.04 A5.45 5.45 0 0 1 4.65 11.05 L2.75 11.05 L2.75 8.95 L4.65 8.95 A5.45 5.45 0 0 1 5.48 6.96 L4.13 5.62 L5.62 4.13 L6.96 5.48 A5.45 5.45 0 0 1 8.95 4.65Z';
+  'M9.56 5.65 L10.07 2.90 L13.93 2.90 L14.44 5.65 L16.28 6.72 L18.91 5.78 L20.84 9.13 L18.72 10.94 L18.72 13.06 L20.84 14.87 L18.91 18.22 L16.28 17.28 L14.44 18.35 L13.93 21.10 L10.07 21.10 L9.56 18.35 L7.72 17.28 L5.09 18.22 L3.16 14.87 L5.28 13.06 L5.28 10.94 L3.16 9.13 L5.09 5.78 L7.72 6.72 Z';
 
-export const SettingsIcon = createAppIcon('settings', (
-  <>
-    <Tint d={SETTINGS_GEAR_PATH} />
-    <path d={SETTINGS_GEAR_PATH} />
-    <circle cx="10" cy="10" r="2.4" />
-  </>
-));
+export const SettingsIcon = createAppIcon(
+  'settings',
+  (
+    <>
+      <Tint d={SETTINGS_GEAR_PATH} />
+      <path d={SETTINGS_GEAR_PATH} />
+      <circle cx="12" cy="12" r="3.2" />
+    </>
+  ),
+  { viewBox: '0 0 24 24', defaultStrokeWidth: 1.75, strokeScale: 1 },
+);
 export const ArchiveIcon = createAppIcon('archive', (
   <>
     <Tint d="M4.25 7.5h11.5v6.25a2.5 2.5 0 0 1-2.5 2.5h-6.5a2.5 2.5 0 0 1-2.5-2.5z" />

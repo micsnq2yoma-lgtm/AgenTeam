@@ -2275,7 +2275,7 @@ export default memo(function GlobalSidebar({
                   data-global-sidebar-settings-trigger
                   data-global-sidebar-footer-button={expanded ? '' : undefined}
                 >
-                  <SettingsIcon className={expanded ? 'sidebar-island-settings-icon h-4 w-4' : 'h-4 w-4'} />
+                  <SettingsIcon className={expanded ? 'sidebar-island-settings-icon h-[18px] w-[18px]' : 'h-[18px] w-[18px]'} />
                 </button>
               </Tip>
             </div>

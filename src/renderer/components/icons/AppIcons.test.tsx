@@ -29,7 +29,8 @@ describe('AppIcons', () => {
       const Component = Icon as Icons.AppIconComponent;
       const { container, unmount } = render(<Component />);
       const svg = container.querySelector('svg')!;
-      expect(svg, name).toHaveAttribute('viewBox', '1.75 1.75 16.5 16.5');
+      const expectedViewBox = name === 'SettingsIcon' ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
+      expect(svg, name).toHaveAttribute('viewBox', expectedViewBox);
       expect(svg.getAttribute('class'), name).toMatch(/^app-icon app-icon-[a-z0-9-]+$/);
       expect(svg.children.length, name).toBeGreaterThan(0);
       unmount();
@@ -64,23 +65,26 @@ describe('AppIcons', () => {
     expect(tint.style.opacity).toBe('var(--app-icon-tint, 0)');
   });
 
-  it('draws SettingsIcon as a straight, centered 8-tooth precision gear', () => {
+  it('draws SettingsIcon as a full 6-tooth straight-segment gear on a 24x24 grid', () => {
     const { container } = render(<SettingsIcon />);
     const svg = container.querySelector('svg')!;
     const tint = svg.querySelector('.app-icon-tint') as SVGPathElement;
     const outline = svg.querySelector('path:not(.app-icon-tint)') as SVGPathElement;
     const centerHole = svg.querySelector('circle') as SVGCircleElement;
+    const expectedPath =
+      'M9.56 5.65 L10.07 2.90 L13.93 2.90 L14.44 5.65 L16.28 6.72 L18.91 5.78 L20.84 9.13 L18.72 10.94 L18.72 13.06 L20.84 14.87 L18.91 18.22 L16.28 17.28 L14.44 18.35 L13.93 21.10 L10.07 21.10 L9.56 18.35 L7.72 17.28 L5.09 18.22 L3.16 14.87 L5.28 13.06 L5.28 10.94 L3.16 9.13 L5.09 5.78 L7.72 6.72 Z';
 
+    expect(svg).toHaveAttribute('viewBox', '0 0 24 24');
+    expect(svg).toHaveAttribute('stroke-width', '1.75');
+    expect(svg).toHaveAttribute('stroke-linecap', 'round');
+    expect(svg).toHaveAttribute('stroke-linejoin', 'round');
     expect(tint).not.toBeNull();
     expect(outline).not.toBeNull();
-    expect(outline.getAttribute('d')).toBe(tint.getAttribute('d'));
-    // Cardinal teeth use straight horizontal/vertical tops aligned symmetrically around (10, 10).
-    expect(outline.getAttribute('d')).toContain('L8.95 2.75 L11.05 2.75');
-    expect(outline.getAttribute('d')).toContain('L17.25 8.95 L17.25 11.05');
-    expect(outline.getAttribute('d')).toContain('L11.05 17.25 L8.95 17.25');
-    expect(outline.getAttribute('d')).toContain('L2.75 11.05 L2.75 8.95');
-    expect(centerHole).toHaveAttribute('cx', '10');
-    expect(centerHole).toHaveAttribute('cy', '10');
+    expect(outline.getAttribute('d')).toBe(expectedPath);
+    expect(tint.getAttribute('d')).toBe(expectedPath);
+    expect(centerHole).toHaveAttribute('cx', '12');
+    expect(centerHole).toHaveAttribute('cy', '12');
+    expect(centerHole).toHaveAttribute('r', '3.2');
   });
 
   it('draws ListFilterIcon as centered 3-bar descending Lucide list-filter geometry', () => {
