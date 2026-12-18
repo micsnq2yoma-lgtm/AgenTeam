@@ -23,6 +23,7 @@ import {
   type ExecutionTarget,
 } from '../../shared/executionTarget';
 import { normalizeAntigravityReasoningEffort } from '../../shared/antigravityModels';
+import { isCanonicalPermissionMode } from '../../shared/canonicalPermission';
 import {
   isSdkEffortLevel,
   normalizeReasoningEffort,
@@ -1605,15 +1606,33 @@ export async function handleEmployeeUpdate(
   const effectiveRuntime = resolved.runtime;
   const explicitReasoningEffort = parsedOverrides.overrides.reasoningEffort;
 
+  // Reject explicit foreign native permission modes instead of silently
+  // translating them across runtimes; only canonical names or modes native
+  // to the target runtime are accepted for employee defaults.
+  const explicitPermissionMode = parsedOverrides.overrides.permissionMode;
+  if (
+    explicitPermissionMode !== undefined
+    && !isCanonicalPermissionMode(explicitPermissionMode)
+    && !isRuntimePermissionMode(explicitPermissionMode, effectiveRuntime)
+  ) {
+    return {
+      success: false,
+      code: 'invalid_permission_mode',
+      error: `Runtime '${effectiveRuntime}' does not support permissionMode '${explicitPermissionMode}'.`,
+    };
+  }
+
   // Cross-runtime inheritance without an explicit effort must be validated
-  // against the target runtime's vocabulary. Never persist an illegal level.
+  // against the target runtime's vocabulary using the original persisted value
+  // (before shared resolver fallback-to-default sanitization). Never silently
+  // rewrite or persist an illegal level.
   let nextReasoningEffort = resolved.reasoningEffort;
+  const inheritedEffort = normalizeReasoningEffort(existingTarget.reasoningEffort);
   if (
     resolved.runtimeChanged
     && explicitReasoningEffort === undefined
-    && normalizeReasoningEffort(nextReasoningEffort) !== undefined
+    && inheritedEffort !== undefined
   ) {
-    const inheritedEffort = normalizeReasoningEffort(nextReasoningEffort)!;
     if (effectiveRuntime === 'antigravity') {
       const normalized = normalizeAntigravityReasoningEffort(inheritedEffort);
       if (!normalized) {
