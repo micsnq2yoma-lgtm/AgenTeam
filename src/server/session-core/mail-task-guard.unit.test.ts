@@ -7,8 +7,8 @@ import {
   resetInteractionScenario,
   setInteractionScenario,
 } from '../agent-session';
+import { evaluateMailTaskGuardActivation } from '../utils/mail-task-guard-activation';
 import {
-  evaluateMailTaskGuardActivation,
   isCanonicalPathInsideWorkspace,
   isMailAuthorizedTask,
   mailAuthorizedTaskToolDenied,

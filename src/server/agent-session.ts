@@ -212,9 +212,9 @@ import {
   type SessionActivityTurnFacts,
 } from './session-core/session-activity-policy';
 import {
-  evaluateMailTaskGuardActivation,
   mailAuthorizedTaskToolDenied,
 } from './session-core/mail-task-guard';
+import { evaluateMailTaskGuardActivation } from './utils/mail-task-guard-activation';
 import { extractAssistantTextFromStoredContent } from './inbox/latest-result';
 import { resolveVisibleUserTurnText } from './utils/session-message-preview';
 import {
