@@ -128,13 +128,14 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     mocks.projects = [
       { id: 'proj-alpha', agentId: 'agent-alpha', name: 'Alpha 团队', path: '/work/alpha' },
     ];
+    const now = Date.now();
     mocks.taskData.sessions = [
       {
         id: 'sess-alpha-1',
         agentDir: '/work/alpha',
         title: '需求讨论',
-        createdAt: '2026-12-15T01:00:00.000Z',
-        lastActiveAt: '2026-12-15T02:00:00.000Z',
+        createdAt: new Date(now - 60 * 60 * 1000).toISOString(),
+        lastActiveAt: new Date(now - 60_000).toISOString(),
       },
     ];
   });
