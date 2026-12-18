@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ackPendingSessionWatch,
+  claimPendingSessionWatch,
   clearPendingSessionWatchesForTest,
   listPendingSessionWatches,
   pendingSessionWatchCount,
   registerPendingSessionWatch,
   removeNetworkSessionWatch,
+  rollbackPendingSessionWatch,
   manageLocalSessionWatches,
+  restorePendingSessionWatch,
+  settlePendingSessionWatch,
 } from './watch-registry';
 
 describe('session watch registry', () => {
@@ -45,8 +49,8 @@ describe('session watch registry', () => {
   it('coalesces only the same actual turn, caller and verified device scope', () => {
     clearPendingSessionWatchesForTest();
     const watch = { watchId: 'one', watcherSessionId: 'caller', targetSessionId: 'target', targetLabel: 'Target', targetStateAtRegistration: 'running', registeredAt: 'now', turnId: 'turn', observerScope: 'device-1' };
-    expect(registerPendingSessionWatch(watch).watchId).toBe('one');
-    expect(registerPendingSessionWatch({ ...watch, watchId: 'duplicate' }).watchId).toBe('one');
+    expect(registerPendingSessionWatch(watch)?.watchId).toBe('one');
+    expect(registerPendingSessionWatch({ ...watch, watchId: 'duplicate' })?.watchId).toBe('one');
     registerPendingSessionWatch({ ...watch, watchId: 'another-device', observerScope: 'device-2' });
     registerPendingSessionWatch({ ...watch, watchId: 'another-caller', watcherSessionId: 'caller-2' });
     registerPendingSessionWatch({ ...watch, watchId: 'later-turn', turnId: 'turn-2' });
@@ -76,6 +80,46 @@ it('exact cancellation cleans only its network, then allows rewatch of the same 
  registerPendingSessionWatch({...base,watchId:'other',observerScope:'service-b:network-b:device:1',networkReturn:b});
  expect(removeNetworkSessionWatch('one',b)).toBe(false);expect(removeNetworkSessionWatch('one',{opId:'op',returnRouteId:'route'})).toBe(false);
  expect(removeNetworkSessionWatch('one',a)).toBe(true);expect(listPendingSessionWatches().map(w=>w.watchId)).toEqual(['other']);
- expect(registerPendingSessionWatch({...base,watchId:'rewatch',observerScope:'service-a:network-a:device:1',networkReturn:{...a,returnRouteId:'new-route'}}).watchId).toBe('rewatch');
+ expect(registerPendingSessionWatch({...base,watchId:'rewatch',observerScope:'service-a:network-a:device:1',networkReturn:{...a,returnRouteId:'new-route'}})?.watchId).toBe('rewatch');
  clearPendingSessionWatchesForTest();
+});
+
+it('makes claimed watches exclusive and permanently closes settled watch IDs', () => {
+  clearPendingSessionWatchesForTest();
+  const watch = { watchId: 'once', watcherSessionId: 'caller', targetSessionId: 'target',
+    targetLabel: 'Target', targetStateAtRegistration: 'running', registeredAt: 'now', turnId: 'turn' };
+  registerPendingSessionWatch(watch);
+  const claimed = claimPendingSessionWatch('once');
+  expect(claimed?.watchId).toBe('once');
+  expect(claimPendingSessionWatch('once')).toBeUndefined();
+  expect(pendingSessionWatchCount()).toBe(0);
+  restorePendingSessionWatch(claimed!);
+  expect(claimPendingSessionWatch('once')?.watchId).toBe('once');
+  settlePendingSessionWatch('once');
+  restorePendingSessionWatch(watch);
+  expect(pendingSessionWatchCount()).toBe(0);
+  expect(registerPendingSessionWatch({ ...watch, turnId: 'later' })).toBeUndefined();
+  expect(pendingSessionWatchCount()).toBe(0);
+  expect(claimPendingSessionWatch('once')).toBeUndefined();
+  clearPendingSessionWatchesForTest();
+});
+
+it('rolls back uncertain registrations by ID and closes late reuse', () => {
+  clearPendingSessionWatchesForTest();
+  const watch = { watchId: 'uncertain', watcherSessionId: 'caller', targetSessionId: 'target',
+    targetLabel: 'Target', targetStateAtRegistration: 'running', registeredAt: 'now', turnId: 'turn' };
+  expect(registerPendingSessionWatch(watch)?.watchId).toBe('uncertain');
+  expect(rollbackPendingSessionWatch('uncertain')).toBe('cancelled');
+  expect(pendingSessionWatchCount()).toBe(0);
+  expect(registerPendingSessionWatch({ ...watch, turnId: 'later' })).toBeUndefined();
+  expect(rollbackPendingSessionWatch('uncertain')).toBe('owned');
+
+  expect(registerPendingSessionWatch({ ...watch, watchId: 'in-flight' })?.watchId).toBe('in-flight');
+  expect(claimPendingSessionWatch('in-flight')?.watchId).toBe('in-flight');
+  expect(rollbackPendingSessionWatch('in-flight')).toBe('owned');
+  expect(registerPendingSessionWatch({ ...watch, watchId: 'in-flight', turnId: 'later' })).toBeUndefined();
+
+  expect(rollbackPendingSessionWatch('never-seen')).toBe('absent');
+  expect(registerPendingSessionWatch({ ...watch, watchId: 'never-seen' })).toBeUndefined();
+  clearPendingSessionWatchesForTest();
 });

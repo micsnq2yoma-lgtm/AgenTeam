@@ -69,7 +69,7 @@ export interface DrainResponse {
 export type DeliverOutcome =
   | { status: 'delivered'; message_id: string }
   | { status: 'session_not_found' }
-  | { status: 'delivery_failed'; reason: string }
+  | { status: 'delivery_failed'; reason: string; ambiguous?: boolean }
   | { status: 'unconfirmed'; reason: string }
   | { status: 'rejected'; reason: string };
 

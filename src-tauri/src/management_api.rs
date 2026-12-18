@@ -6906,6 +6906,7 @@ async fn inbox_deliver_handler(
         Ok(outcome) => outcome,
         Err(join_err) => crate::inbox::deliver::DeliverOutcome::DeliveryFailed {
             reason: format!("inbox delivery task failed: {join_err}"),
+            ambiguous: false,
         },
     };
 

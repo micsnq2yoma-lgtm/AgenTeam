@@ -45,8 +45,13 @@ pub enum DeliverOutcome {
     Delivered { message_id: String },
     /// Target session 不存在或不健康(sidecar 没起 / dead state)
     SessionNotFound,
-    /// HTTP 投递失败(网络/sidecar 5xx 等)
-    DeliveryFailed { reason: String },
+    /// HTTP 投递失败(网络/sidecar 5xx 等)。`ambiguous` 仅在请求可能已到达目标、
+    /// 但未确认结果时为 true；确定未送达的失败必须保持 false 供上层安全重试。
+    DeliveryFailed {
+        reason: String,
+        #[serde(default)]
+        ambiguous: bool,
+    },
     /// Request may have reached the target, but no valid acknowledgement was read.
     Unconfirmed { reason: String },
     /// Target sidecar 拒绝接收(例如 external runtime busy)
@@ -64,6 +69,7 @@ fn drain_outcome(message_id: &str, response: Result<DrainResponse, String>) -> D
         },
         Err(error) => DeliverOutcome::DeliveryFailed {
             reason: format!("invalid drain acknowledgement: {error}"),
+            ambiguous: true,
         },
     }
 }
@@ -165,36 +171,55 @@ async fn http_post_drain(port: u16, message: &PendingInboxMessage, network_hando
             match &outcome {
                 DeliverOutcome::Delivered { .. } => ulog_info!("[inbox] delivered msg_id={} (port {})", message_id, port),
                 DeliverOutcome::Rejected { reason } => ulog_warn!("[inbox] target rejected message {} with HTTP {}: {}", message_id, status.as_u16(), reason),
-                DeliverOutcome::Unconfirmed { reason } | DeliverOutcome::DeliveryFailed { reason } => ulog_warn!("[inbox] {} (msg_id={})", reason, message_id),
+                DeliverOutcome::Unconfirmed { reason } | DeliverOutcome::DeliveryFailed { reason, .. } => ulog_warn!("[inbox] {} (msg_id={})", reason, message_id),
                 DeliverOutcome::SessionNotFound => {}
             }
             outcome
         }
         Err(e) => {
             let reason = format!("network error: {}", e);
+            let ambiguous = send_error_is_ambiguous(&e);
             ulog_error!(
                 "[inbox] HTTP POST to {} failed: {} (msg_id={})",
                 url,
                 e,
                 message_id
             );
-            ambiguous_handoff_outcome(message, reason, network_handoff)
+            ambiguous_handoff_outcome(message, reason, network_handoff, ambiguous)
         }
     }
 }
 
-#[cfg(test)]
-fn ambiguous_delivery_outcome(message: &PendingInboxMessage, reason: String) -> DeliverOutcome {
-    ambiguous_handoff_outcome(message, reason, false)
+/// Classify a reqwest send failure structurally instead of matching free-form
+/// error text. Connect failures (including connect timeouts) and invalid
+/// builder errors happen before any request bytes can be sent, so they are
+/// definite failures and stay safe to retry. Any other transport failure may
+/// have reached the target and is ambiguous.
+pub(crate) fn send_error_is_ambiguous(error: &reqwest::Error) -> bool {
+    send_error_flags_are_ambiguous(error.is_connect(), error.is_builder())
 }
 
-fn ambiguous_handoff_outcome(message: &PendingInboxMessage, reason: String, network_handoff: bool) -> DeliverOutcome {
+fn send_error_flags_are_ambiguous(is_connect: bool, is_builder: bool) -> bool {
+    !(is_connect || is_builder)
+}
+
+#[cfg(test)]
+fn ambiguous_delivery_outcome(message: &PendingInboxMessage, reason: String) -> DeliverOutcome {
+    ambiguous_handoff_outcome(message, reason, false, true)
+}
+
+fn ambiguous_handoff_outcome(
+    message: &PendingInboxMessage,
+    reason: String,
+    network_handoff: bool,
+    ambiguous: bool,
+) -> DeliverOutcome {
     let channel_handoff = message.session_event.as_ref().is_some_and(|event|
         event["type"] == "send.request" && event["channelHandoff"].is_object());
     if network_handoff || channel_handoff || message.source_kind == InboxSourceKind::ExternalCli {
         DeliverOutcome::Unconfirmed { reason }
     } else {
-        DeliverOutcome::DeliveryFailed { reason }
+        DeliverOutcome::DeliveryFailed { reason, ambiguous }
     }
 }
 
@@ -220,11 +245,18 @@ fn drain_ack_outcome_for_handoff(message: &PendingInboxMessage, status: u16, ack
                 message_id: message.message_id.clone(),
             }
         }
-        Ok(_) | Err(_) => ambiguous_handoff_outcome(
-            message,
-            format!("delivery acknowledgement was not confirmed (HTTP {status})"),
-            network_handoff,
-        ),
+        Ok(_) | Err(_) => {
+            // 4xx responses are an explicit target-side rejection of the
+            // request shape/auth, so no message was admitted. 2xx/5xx and
+            // other statuses may follow admission and remain ambiguous.
+            let ambiguous = !(400..500).contains(&status);
+            ambiguous_handoff_outcome(
+                message,
+                format!("delivery acknowledgement was not confirmed (HTTP {status})"),
+                network_handoff,
+                ambiguous,
+            )
+        }
     }
 }
 
@@ -863,7 +895,7 @@ async fn prepare_delivery<F:FnOnce(&str)->bool>(app:&AppHandle,manager:&ManagedS
         let path=path.ok_or(DeliverOutcome::SessionNotFound)?;
         let result=crate::sidecar::ensure_session_sidecar_with_runtime_identity_override_lifecycle_held(
             lifecycle,app.clone(),manager.clone(),to_sid,path,owner,None,None).await
-            .map_err(|_|DeliverOutcome::DeliveryFailed {reason:"TARGET_PREPARATION_FAILED".into()})?;
+            .map_err(|_|DeliverOutcome::DeliveryFailed {reason:"TARGET_PREPARATION_FAILED".into(), ambiguous:false})?;
         (result.port,result.generation)
     };
     prepared.port=port;prepared.process_generation=generation;
@@ -1124,7 +1156,7 @@ mod tests {
         );
         assert!(matches!(
             ambiguous_delivery_outcome(&internal, "ack lost".to_string()),
-            DeliverOutcome::DeliveryFailed { .. }
+            DeliverOutcome::DeliveryFailed { ambiguous: true, .. }
         ));
         assert!(should_start_headless_completion(
             &DeliverOutcome::Unconfirmed {
@@ -1219,7 +1251,57 @@ mod tests {
                 serde_json::from_value::<DrainResponse>(serde_json::json!({ "success": true }))
                     .map_err(|error| error.to_string()),
             ),
-            DeliverOutcome::DeliveryFailed { .. }
+            DeliverOutcome::DeliveryFailed { ambiguous: true, .. }
         ));
+    }
+
+    #[test]
+    fn reqwest_send_error_classification_is_positive_not_prefix_based() {
+        assert!(!send_error_flags_are_ambiguous(true, false));
+        assert!(!send_error_flags_are_ambiguous(false, true));
+        assert!(!send_error_flags_are_ambiguous(true, true));
+        assert!(send_error_flags_are_ambiguous(false, false));
+    }
+
+    #[test]
+    fn definite_and_ambiguous_delivery_failures_are_structurally_distinct() {
+        let message = PendingInboxMessage::new_request(
+            "source".to_string(),
+            "Source".to_string(),
+            "target".to_string(),
+            "work".to_string(),
+            true,
+        );
+        let rejection = drain_ack_outcome(&message, 401, Err("unauthorized body".to_string()));
+        assert!(matches!(
+            rejection,
+            DeliverOutcome::DeliveryFailed { ambiguous: false, .. }
+        ));
+        let lost_ack = drain_ack_outcome(&message, 200, Err("body lost".to_string()));
+        assert!(matches!(
+            lost_ack,
+            DeliverOutcome::DeliveryFailed { ambiguous: true, .. }
+        ));
+        let server_failure = drain_ack_outcome(&message, 503, Err("unavailable body".to_string()));
+        assert!(matches!(
+            server_failure,
+            DeliverOutcome::DeliveryFailed { ambiguous: true, .. }
+        ));
+
+        let legacy: DeliverOutcome = serde_json::from_value(serde_json::json!({
+            "status": "delivery_failed",
+            "reason": "legacy sender"
+        }))
+        .unwrap();
+        assert!(matches!(
+            legacy,
+            DeliverOutcome::DeliveryFailed { ambiguous: false, .. }
+        ));
+        let serialized = serde_json::to_value(DeliverOutcome::DeliveryFailed {
+            reason: "connection refused".to_string(),
+            ambiguous: false,
+        })
+        .unwrap();
+        assert_eq!(serialized["ambiguous"], serde_json::Value::Bool(false));
     }
 }

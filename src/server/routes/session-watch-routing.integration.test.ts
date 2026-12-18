@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INTERNAL_CLI_TOKEN_ENV, INTERNAL_CLI_TOKEN_HEADER } from '../../shared/externalCliCapabilities';
 import type { NetworkReturnReference } from '../../shared/agentNetworkReturn';
 import {
+  claimPendingSessionWatch,
   clearPendingSessionWatchesForTest,
   listPendingSessionWatches,
   registerPendingSessionWatch,
@@ -125,7 +126,40 @@ describe('composed Session watch owner routes', () => {
     expect(await (await remove('local', reference)).json()).toEqual({ accepted: true, removed: false });
   });
 
-  it.each(['/api/session-watch/manage', '/api/session-watch/network-remove'])('%s requires original owner and internal credentials', async path => {
+  it.each(['session', 'development-union'] as const)('%s rolls back uncertain registrations, closes late reuse and preserves owned watches', async role => {
+    const { dispatch } = composed(role);
+    const register = (watchId: string) => dispatch(post('/api/session-watch/register', {
+      watchId, watcherSessionId: 'caller', targetSessionId: 'target',
+    }));
+    expect(await (await register('uncertain')).json()).toMatchObject({
+      accepted: true, watchId: 'uncertain', coalesced: false,
+    });
+    expect(listPendingSessionWatches().map(watch => watch.watchId)).toEqual(['uncertain']);
+    const rollback = (watchId: string) => dispatch(post('/api/session-watch/rollback', {
+      watchId, targetSessionId: 'target',
+    }));
+    const cancelled = await rollback('uncertain');
+    expect(cancelled.status).toBe(200);
+    expect(await cancelled.json()).toEqual({ accepted: true, outcome: 'cancelled' });
+    expect(listPendingSessionWatches()).toEqual([]);
+    const late = await register('uncertain');
+    expect(late.status).toBe(200);
+    expect(await late.json()).toEqual({
+      accepted: false, delivery: 'error', reason: 'WATCH_ID_CLOSED', targetStateAtRegistration: 'running',
+    });
+    expect(await (await rollback('uncertain')).json()).toEqual({ accepted: true, outcome: 'owned' });
+
+    pending('in-flight', 'caller');
+    expect(claimPendingSessionWatch('in-flight')?.watchId).toBe('in-flight');
+    expect(await (await rollback('in-flight')).json()).toEqual({ accepted: true, outcome: 'owned' });
+
+    expect(await (await rollback('never-registered')).json()).toEqual({ accepted: true, outcome: 'absent' });
+    expect(await (await register('never-registered')).json()).toMatchObject({
+      accepted: false, reason: 'WATCH_ID_CLOSED',
+    });
+  });
+
+  it.each(['/api/session-watch/manage', '/api/session-watch/network-remove', '/api/session-watch/rollback'])('%s requires original owner and internal credentials', async path => {
     pending('network', 'caller', reference);
     const body = { watcherSessionId: 'caller', all: true, watchId: 'network', targetSessionId: 'target', networkReturn: reference };
     const global = composed('global');
@@ -150,6 +184,13 @@ describe('composed Session watch owner routes', () => {
     expect((await dispatch(post('/api/session-watch/register', {
       watchId: 'wrong-target', watcherSessionId: 'caller', targetSessionId: 'other',
     }))).status).toBe(409);
+    for (const body of [
+      { watchId: 'network', targetSessionId: 'other' },
+      { watchId: '', targetSessionId: 'target' },
+      { targetSessionId: 'target' },
+    ]) {
+      expect((await dispatch(post('/api/session-watch/rollback', body))).status).toBe(400);
+    }
     expect(listPendingSessionWatches().map(watch => watch.watchId)).toEqual(['network']);
   });
 });

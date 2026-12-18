@@ -321,7 +321,13 @@ impl SourceReturns {
             Outcome::Error { .. } => true,
             _ => false,
         };
-        if rejected && context.pending.is_none() {
+        let unconfirmed_watch = matches!(
+            outcome,
+            Outcome::Watch { result }
+                if result["delivery"] == "unconfirmed"
+                    || result["error"]["code"] == "WATCH_REGISTRATION_UNCONFIRMED"
+        );
+        if rejected && context.pending.is_none() && !unconfirmed_watch {
             self.contexts.remove(op);
         }
         Ok(())
@@ -1963,6 +1969,52 @@ mod tests {
             ReturnAdmission::Cached(ReturnSettlement::Dropped)
         ));
         assert!(r.contexts.contains_key(&id(9))); // automatic reply remains independent
+    }
+    #[test]
+    fn unconfirmed_watch_registration_keeps_route_for_the_target_terminal() {
+        let mut r = source();
+        let mut watch_intent = intent();
+        watch_intent.target_session = Some("target-session".into());
+        watch_intent.correlation = Correlation::Watch(id(20));
+        r.reserve(&id(21), watch_intent).unwrap();
+        let mut watch_route = route();
+        if let ServerMessage::RouteOpened {
+            op_id,
+            return_route_id,
+            ..
+        } = &mut watch_route
+        {
+            *op_id = id(21);
+            *return_route_id = id(22);
+        }
+        r.route(&watch_route).unwrap();
+        r.response(
+            &id(21),
+            &Outcome::Watch {
+                result: json!({
+                    "watched": false,
+                    "watchId": id(20),
+                    "targetSessionId": "target-session",
+                    "targetStateAtRegistration": "unknown",
+                    "error": {
+                        "code": "WATCH_REGISTRATION_UNCONFIRMED",
+                        "message": "Watch registration could not be confirmed"
+                    }
+                }),
+            },
+        )
+        .unwrap();
+        assert!(r.contexts.contains_key(&id(21)));
+        let mut watch = event();
+        watch.op_id = id(21);
+        watch.return_route_id = id(22);
+        watch.event = json!({"version":1,"type":"watch.completed","eventId":id(23),"watchId":id(20),
+            "sourceSessionId":"target-session","sourceLabel":"Target","targetSessionId":"caller-session",
+            "createdAt":"2026-10-01T00:00:00Z","latestResult":"same result","turnId":"actual-turn","requestEventIds":[id(10)]});
+        assert!(matches!(
+            admit(&mut r, &watch).unwrap(),
+            ReturnAdmission::Deliver(_)
+        ));
     }
 
     #[test]

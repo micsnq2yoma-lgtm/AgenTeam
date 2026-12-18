@@ -5,7 +5,7 @@ import type { SessionEngineLiveOverlay } from '../session-engine/types';
 import { deriveSessionLabel } from '../inbox/derive-label';
 import { getSessionEngine } from '../session-engine';
 import { withSessionReadSource, getSessionMetadata, isHistoryVisibleSession } from '../SessionStore';
-import { pendingSessionWatchCount, registerPendingSessionWatch, removeNetworkSessionWatch, manageLocalSessionWatches } from '../inbox/watch-registry';
+import { pendingSessionWatchCount, registerPendingSessionWatch, removeNetworkSessionWatch, rollbackPendingSessionWatch, manageLocalSessionWatches } from '../inbox/watch-registry';
 import { hasPendingInboxDeliveries } from '../inbox/delivery-tracker';
 import { parseNetworkReturnReference } from '../../shared/agentNetworkReturn';
 import { hasValidInternalCliCredential } from '../external-cli-admission';
@@ -108,6 +108,14 @@ async function handleSessionWatchRegister(request: Request): Promise<Response> {
     observerScope: networkReturn ? body.observerScope : undefined,
     ...(networkReturn ? { networkReturn } : {}),
   });
+  if (!watch) {
+    return jsonResponse({
+      accepted: false,
+      delivery: 'error',
+      reason: 'WATCH_ID_CLOSED',
+      targetStateAtRegistration: targetSessionState,
+    });
+  }
   return jsonResponse({
     accepted: true,
     watchId: watch.watchId,
@@ -243,6 +251,15 @@ export async function handleSessionReadRoute(
     if (!reference || typeof body?.watchId !== 'string'
       || body.targetSessionId !== getSessionEngine().getRuntimeIdentity().sessionId) return jsonResponse({ accepted: false }, 400);
     return jsonResponse({ accepted: true, removed: removeNetworkSessionWatch(body.watchId, reference) });
+  }
+  if (pathname === '/api/session-watch/rollback' && request.method === 'POST') {
+    if (!hasValidInternalCliCredential(request)) return jsonResponse({ accepted: false }, 401);
+    const body = await request.json().catch(() => null) as { watchId?: unknown; targetSessionId?: unknown } | null;
+    if (typeof body?.watchId !== 'string' || !body.watchId
+      || body.targetSessionId !== getSessionEngine().getRuntimeIdentity().sessionId) {
+      return jsonResponse({ accepted: false }, 400);
+    }
+    return jsonResponse({ accepted: true, outcome: rollbackPendingSessionWatch(body.watchId) });
   }
 
   const sessionPathMatch = pathname.match(/^\/sessions\/([^/]+)$/);

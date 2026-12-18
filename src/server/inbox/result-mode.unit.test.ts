@@ -173,14 +173,15 @@ it('fails idle registration without an inline fallback when the store is unavail
 
 it('projects long idle and running answers in every mode from the same original', async () => {
   for (const resultMode of ['full', 'ref', 'receipt'] as const) {
-    registerPendingSessionWatch({ ...watch, resultMode });
+    const modeWatch = { ...watch, watchId: `watch-${resultMode}`, resultMode };
+    registerPendingSessionWatch(modeWatch);
     await deliverSessionWatchEvents('target', { text: body, turnId: 'turn' });
     const live = JSON.parse(io.fetch.mock.calls.at(-1)![1].body).message.text;
     io.latest.mockResolvedValue({ text: body, source: 'history' });
     io.fetch.mockResolvedValueOnce(Response.json({ ok: true, result: {
-      delivery: 'already_idle', watchId: 'watch', targetSessionId: 'target', targetStateAtRegistration: 'idle',
+      delivery: 'already_idle', watchId: modeWatch.watchId, targetSessionId: 'target', targetStateAtRegistration: 'idle',
     } }));
-    const idle = await handleAdminSessionWatch('caller', { ...watch, resultMode });
+    const idle = await handleAdminSessionWatch('caller', modeWatch);
     for (const text of [live, idle.response.latestResult!.text!]) {
       if (resultMode === 'receipt') await checkReceipt(text);
       else expect(text).toContain('ref: ');
