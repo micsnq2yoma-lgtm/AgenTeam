@@ -290,6 +290,424 @@ export function patchInboundMediaPendingSource(
   return replaceSourceBlocks(source, [[patch.before, patch.after]]);
 }
 
+
+/**
+ * OpenClaw Lark `post` converter compatibility (single message merged send).
+ *
+ * Feishu delivers a merged multi-file send as msg_type "post" with an
+ * undocumented top-level `files: [{ file_key, file_name, is_folder }]` array,
+ * while `content` / `content_v2` may be empty. Upstream converter only renders
+ * `content`/`content_v2` elements, so those attachments vanished and the body
+ * collapsed to `[rich text message]` with zero resources. This transform keeps
+ * top-level files in original order, preserves original file names, de-dupes
+ * against inline <media>/<file> elements, and makes unsupported elements
+ * explicitly readable instead of silently dropping them.
+ */
+const LARK_POST_CONTENT_LOOP = `    for (const paragraph of contentBlocks) {
+        if (!Array.isArray(paragraph))
+            continue;
+        let line = '';
+        for (const el of paragraph) {
+            line += renderElement(el, ctx, resources, seenFileKeys);
+        }
+        lines.push(line);
+    }
+    let content = lines.join('\\n').trim() || '[rich text message]';`;
+
+const LARK_POST_CONTENT_LOOP_PATCH = `    for (const paragraph of contentBlocks) {
+        if (!Array.isArray(paragraph))
+            continue;
+        let line = '';
+        for (const el of paragraph) {
+            line += renderElement(el, ctx, resources, seenFileKeys);
+        }
+        lines.push(line);
+    }
+    const pushFileMarker = (fileKey, fileName) => {
+        if (seenFileKeys.has(fileKey)) return;
+        seenFileKeys.add(fileKey);
+        const resource = { type: 'file', fileKey };
+        if (fileName) resource.fileName = fileName;
+        resources.push(resource);
+        const safeName = String(fileName || '').split('"').join('&quot;').split('<').join('&lt;').split('>').join('&gt;').split('/').join('_');
+        lines.push('<file key="' + fileKey + '"' + (safeName ? ' name="' + safeName + '"' : '') + '/>');
+    };
+    const topLevelFiles = [];
+    for (const fileSource of (parsed === rawParsed ? [parsed] : [parsed, rawParsed])) {
+        if (fileSource && Array.isArray(fileSource.files)) {
+            for (const fileEntry of fileSource.files) topLevelFiles.push(fileEntry);
+        }
+    }
+    for (const fileEntry of topLevelFiles) {
+        if (!fileEntry || typeof fileEntry !== 'object') continue;
+        const topFileKey = typeof fileEntry.file_key === 'string' ? fileEntry.file_key : '';
+        const topFileName = typeof fileEntry.file_name === 'string' ? fileEntry.file_name : '';
+        if (fileEntry.is_folder === true) {
+            lines.push('[文件夹: ' + (topFileName || topFileKey || '未命名文件夹') + ']');
+            continue;
+        }
+        if (!topFileKey) {
+            lines.push('[附件: ' + (topFileName || '未知附件') + ']');
+            continue;
+        }
+        pushFileMarker(topFileKey, topFileName);
+    }
+    let content = lines.join('\\n').trim() || (resources.length > 0 ? '[附件消息]' : '[rich text message]');`;
+
+const LARK_POST_MEDIA_CASE = `        case 'media': {
+            if (el.file_key) {
+                resources.push({ type: 'file', fileKey: el.file_key });
+                return \`<file key="\${el.file_key}"/>\`;
+            }
+            return '';
+        }`;
+
+const LARK_POST_MEDIA_CASE_PATCH = `        case 'media': {
+            if (el.file_key) {
+                const mediaName = typeof el.file_name === 'string' ? el.file_name : '';
+                const safeMediaName = mediaName.split('"').join('&quot;').split('<').join('&lt;').split('>').join('&gt;').split('/').join('_');
+                if (!seenFileKeys.has(el.file_key)) {
+                    seenFileKeys.add(el.file_key);
+                    const resource = { type: 'file', fileKey: el.file_key };
+                    if (mediaName) resource.fileName = mediaName;
+                    resources.push(resource);
+                }
+                return '<file key="' + el.file_key + '"' + (safeMediaName ? ' name="' + safeMediaName + '"' : '') + '/>';
+            }
+            return '';
+        }
+        case 'file': {
+            const inlineFileName = typeof el.file_name === 'string' ? el.file_name : '';
+            if (el.file_key) {
+                const safeInlineName = inlineFileName.split('"').join('&quot;').split('<').join('&lt;').split('>').join('&gt;').split('/').join('_');
+                if (!seenFileKeys.has(el.file_key)) {
+                    seenFileKeys.add(el.file_key);
+                    const resource = { type: 'file', fileKey: el.file_key };
+                    if (inlineFileName) resource.fileName = inlineFileName;
+                    resources.push(resource);
+                }
+                return '<file key="' + el.file_key + '"' + (safeInlineName ? ' name="' + safeInlineName + '"' : '') + '/>';
+            }
+            return inlineFileName ? '[文件: ' + inlineFileName + ']' : '[文件]';
+        }
+        case 'folder': {
+            const folderName = typeof el.file_name === 'string' ? el.file_name : (typeof el.name === 'string' ? el.name : '');
+            return '[文件夹: ' + (folderName || el.file_key || '未命名文件夹') + ']';
+        }`;
+
+const LARK_POST_DEFAULT_CASE = `        default:
+            return el.text ?? '';`;
+
+const LARK_POST_DEFAULT_CASE_PATCH = `        default: {
+            const fallbackTag = typeof el?.tag === 'string' && el.tag ? el.tag : 'unknown';
+            const fallbackText = typeof el?.text === 'string' && el.text ? ' ' + el.text : '';
+            return '[不支持的富文本元素: ' + fallbackTag + ']' + fallbackText;
+        }`;
+
+export function patchLarkPostSource(source: string): string | null {
+  return replaceSourceBlocks(source, [
+    [LARK_POST_CONTENT_LOOP, LARK_POST_CONTENT_LOOP_PATCH],
+    [LARK_POST_MEDIA_CASE, LARK_POST_MEDIA_CASE_PATCH],
+    [LARK_POST_DEFAULT_CASE, LARK_POST_DEFAULT_CASE_PATCH],
+  ]);
+}
+
+/**
+ * OpenClaw Lark `merge_forward` compatibility: sub-message converters already
+ * return attachment resources, but upstream discards them and a conversion
+ * failure silently drops that sub-message. Collect resources with each
+ * sub-message's own message_id (Feishu resource download requires the owning
+ * message id) and render an explicit readable placeholder on failure.
+ */
+const LARK_MERGE_FORWARD_PATCHES: ReadonlyArray<readonly [string, string]> = [
+  [
+    `    const content = await expand(accountId, messageId, resolveUserName, batchResolveNames, fetchSubMessages, convertMessageContent);
+    return { content, resources: [] };`,
+    `    const collectedResources = [];
+    const content = await expand(accountId, messageId, resolveUserName, batchResolveNames, fetchSubMessages, convertMessageContent, collectedResources);
+    return { content, resources: collectedResources };`,
+  ],
+  [
+    `async function expand(accountId, messageId, resolveUserName, batchResolveNames, fetchSubMessages, convertContent) {`,
+    `async function expand(accountId, messageId, resolveUserName, batchResolveNames, fetchSubMessages, convertContent, collectedResources) {`,
+  ],
+  [
+    `    return formatSubTree(messageId, childrenMap, accountId, resolveUserName, convertContent);`,
+    `    return formatSubTree(messageId, childrenMap, accountId, resolveUserName, convertContent, collectedResources);`,
+  ],
+  [
+    `async function formatSubTree(parentId, childrenMap, accountId, resolveUserName, convertContent) {`,
+    `async function formatSubTree(parentId, childrenMap, accountId, resolveUserName, convertContent, collectedResources) {`,
+  ],
+  [
+    `                    content = await formatSubTree(nestedId, childrenMap, accountId, resolveUserName, convertContent);`,
+    `                    content = await formatSubTree(nestedId, childrenMap, accountId, resolveUserName, convertContent, collectedResources);`,
+  ],
+  [
+    `                else {
+                    content = (await convertContent(rawContent, msgType, subCtx)).content;
+                }`,
+    `                else {
+                    const converted = await convertContent(rawContent, msgType, subCtx);
+                    content = converted.content;
+                    const subMessageId = subCtx.messageId ?? item.message_id ?? parentId;
+                    for (const res of converted.resources ?? []) {
+                        if (!res || !res.fileKey) continue;
+                        collectedResources.push({ ...res, messageId: res.messageId ?? subMessageId });
+                    }
+                }`,
+  ],
+  [
+    `        catch (err) {
+            log.warn('failed to convert sub-message', {
+                messageId: item.message_id,
+                msgType: item.msg_type ?? 'unknown',
+                error: err instanceof Error ? err.message : String(err),
+            });
+        }`,
+    `        catch (err) {
+            log.warn('failed to convert sub-message', {
+                messageId: item.message_id,
+                msgType: item.msg_type ?? 'unknown',
+                error: err instanceof Error ? err.message : String(err),
+            });
+            parts.push('[不支持的转发消息: ' + (item.msg_type ?? 'unknown') + ']');
+        }`,
+  ],
+];
+
+export function patchLarkMergeForwardSource(source: string): string | null {
+  return replaceSourceBlocks(source, LARK_MERGE_FORWARD_PATCHES);
+}
+
+/**
+ * OpenClaw Lark media resolver compatibility:
+ * - honour a per-resource messageId so attachments inside merge_forward
+ *   sub-messages download against their owning message.
+ * - keep the original fileName in the resolved mediaList for readable context.
+ * - propagate a concrete contentType returned by saveMediaBuffer.
+ */
+const LARK_MEDIA_RESOLVER_PATCHES: ReadonlyArray<readonly [string, string]> = [
+  [
+    `            const result = await (0, media_1.downloadMessageResourceFeishu)({
+                cfg,
+                messageId,
+                fileKey: res.fileKey,
+                type: resourceType,
+                accountId,
+            });`,
+    `            const result = await (0, media_1.downloadMessageResourceFeishu)({
+                cfg,
+                messageId: res.messageId ?? messageId,
+                fileKey: res.fileKey,
+                type: resourceType,
+                accountId,
+            });`,
+  ],
+  [
+    `            out.push({
+                path: saved.path,
+                contentType: saved.contentType,
+                placeholder,
+                fileKey: res.fileKey,
+                resourceType: res.type,
+            });`,
+    `            out.push({
+                path: saved.path,
+                contentType: saved.contentType ?? contentType,
+                placeholder,
+                fileKey: res.fileKey,
+                resourceType: res.type,
+                ...(fileName ? { fileName } : {}),
+            });`,
+  ],
+];
+
+export function patchLarkMediaResolverSource(source: string): string | null {
+  return replaceSourceBlocks(source, LARK_MEDIA_RESOLVER_PATCHES);
+}
+
+/** Turn any unresolved Feishu resource marker into an explicit readable
+ * notice instead of leaking raw `<file key="..."/>` markup or dropping it. */
+const LARK_ENRICH_SUBSTITUTE_PATCHES: ReadonlyArray<readonly [string, string]> = [
+  [
+    `    return result;
+}
+function escapeRegExp(s) {`,
+    `    result = result.replace(/<file key="([^"]*)"[^/]*\\/>/g, (m, k) => '[附件下载失败: ' + k + ']');
+    result = result.replace(/<video key="([^"]*)"[^/]*\\/>/g, (m, k) => '[视频下载失败: ' + k + ']');
+    result = result.replace(/<audio key="([^"]*)"[^/]*\\/>/g, (m, k) => '[音频下载失败: ' + k + ']');
+    result = result.replace(/<sticker key="([^"]*)"\\/>/g, (m, k) => '[贴图下载失败: ' + k + ']');
+    return result;
+}
+function escapeRegExp(s) {`,
+  ],
+];
+
+export function patchLarkEnrichSubstitutionSource(source: string): string | null {
+  return replaceSourceBlocks(source, LARK_ENRICH_SUBSTITUTE_PATCHES);
+}
+
+/**
+ * OpenClaw Weixin multi-media compatibility.
+ *
+ * Upstream downloads only the single highest-priority media item
+ * (IMAGE > VIDEO > FILE > VOICE) even when one message's `item_list`
+ * contains several files/images. Download every downloadable item in
+ * original item_list order, keep the legacy single fields for the main
+ * item, and pass the ordered list to inbound context assembly.
+ */
+const WEIXIN_PROCESS_MESSAGE_MEDIA_LOOP = `  const mediaDownloadStart = Date.now();
+  const mediaItem = mainMediaItem ?? refMediaItem;
+  if (mediaItem) {
+    const label = refMediaItem ? "ref" : "inbound";
+    const downloaded = await downloadMediaFromItem(mediaItem, {
+      cdnBaseUrl: deps.cdnBaseUrl,
+      saveMedia: deps.channelRuntime.media.saveMediaBuffer,
+      mediaSubdir: getActiveQuoteMediaSubdir(deps.accountId),
+      log: deps.log,
+      errLog: deps.errLog,
+      label,
+    });
+    Object.assign(mediaOpts, downloaded);
+    if (refMediaItem) mediaOpts.referencedMedia = true;
+  }
+  const mediaDownloadMs = Date.now() - mediaDownloadStart;`;
+
+const WEIXIN_PROCESS_MESSAGE_MEDIA_LOOP_PATCH = `  const mediaDownloadStart = Date.now();
+  const mediaItem = mainMediaItem ?? refMediaItem;
+  const orderedMediaList = [];
+  const downloadableItems = refMediaItem
+    ? [refMediaItem]
+    : (Array.isArray(full.item_list)
+      ? full.item_list.filter((candidate) => {
+          if (candidate?.type === MessageItemType.IMAGE) return Boolean(hasDownloadableMedia(candidate.image_item?.media));
+          if (candidate?.type === MessageItemType.VIDEO) return Boolean(hasDownloadableMedia(candidate.video_item?.media));
+          if (candidate?.type === MessageItemType.FILE) return Boolean(hasDownloadableMedia(candidate.file_item?.media));
+          if (candidate?.type === MessageItemType.VOICE) return Boolean(hasDownloadableMedia(candidate.voice_item?.media) && !candidate.voice_item?.text);
+          return false;
+        })
+      : []);
+  for (const downloadableItem of downloadableItems) {
+    const label = refMediaItem ? "ref" : "inbound";
+    const downloaded = await downloadMediaFromItem(downloadableItem, {
+      cdnBaseUrl: deps.cdnBaseUrl,
+      saveMedia: deps.channelRuntime.media.saveMediaBuffer,
+      mediaSubdir: getActiveQuoteMediaSubdir(deps.accountId),
+      log: deps.log,
+      errLog: deps.errLog,
+      label,
+    });
+    if (downloaded.decryptedPicPath) {
+      orderedMediaList.push({ path: downloaded.decryptedPicPath, contentType: "image/*" });
+    } else if (downloaded.decryptedVideoPath) {
+      orderedMediaList.push({ path: downloaded.decryptedVideoPath, contentType: "video/mp4" });
+    } else if (downloaded.decryptedFilePath) {
+      const fileEntry = { path: downloaded.decryptedFilePath, contentType: downloaded.fileMediaType ?? "application/octet-stream" };
+      if (downloadableItem?.file_item?.file_name) fileEntry.fileName = downloadableItem.file_item.file_name;
+      orderedMediaList.push(fileEntry);
+    } else if (downloaded.decryptedVoicePath) {
+      orderedMediaList.push({ path: downloaded.decryptedVoicePath, contentType: downloaded.voiceMediaType ?? "audio/wav" });
+    }
+    if (downloadableItem === mediaItem) {
+      Object.assign(mediaOpts, downloaded);
+      if (refMediaItem) mediaOpts.referencedMedia = true;
+    }
+  }
+  if (orderedMediaList.length > 1) mediaOpts.mediaList = orderedMediaList;
+  const mediaDownloadMs = Date.now() - mediaDownloadStart;`;
+
+const WEIXIN_BODY_FROM_ITEM_LIST = `function bodyFromItemList(itemList?: MessageItem[]): string {
+  if (!itemList?.length) return "";
+  for (const item of itemList) {
+    if (item.type === MessageItemType.TEXT && item.text_item?.text != null) {
+      return String(item.text_item.text);
+    }
+    // 语音转文字：如果语音消息有 text 字段，直接使用文字内容
+    if (item.type === MessageItemType.VOICE && item.voice_item?.text) {
+      return item.voice_item.text;
+    }
+    if (isMediaItem(item)) return getMediaLabel(item.type);
+  }
+  return "";
+}`;
+
+const WEIXIN_BODY_FROM_ITEM_LIST_PATCH = `function bodyFromItemList(itemList?: MessageItem[]): string {
+  if (!itemList?.length) return "";
+  const bodyParts: string[] = [];
+  for (const item of itemList) {
+    if (item.type === MessageItemType.TEXT && item.text_item?.text != null) {
+      bodyParts.push(String(item.text_item.text));
+      continue;
+    }
+    // 语音转文字：如果语音消息有 text 字段，直接使用文字内容
+    if (item.type === MessageItemType.VOICE && item.voice_item?.text) {
+      bodyParts.push(item.voice_item.text);
+      continue;
+    }
+    if (isMediaItem(item)) {
+      const label = getMediaLabel(item.type);
+      const mediaName = item.type === MessageItemType.FILE ? item.file_item?.file_name : undefined;
+      bodyParts.push(mediaName ? label + ' ' + mediaName : label);
+    }
+  }
+  return bodyParts.join("\\n");
+}`;
+
+const WEIXIN_MSG_CONTEXT_MEDIA = `  if (opts?.referencedMedia && ctx.MediaPath) {
+    ctx.MediaPaths = [ctx.MediaPath];
+    ctx.MediaTypes = [ctx.MediaType ?? "application/octet-stream"];
+    delete ctx.MediaPath;
+    delete ctx.MediaType;
+  }
+
+  applyInlineQuoteContext(ctx, msg);`;
+
+const WEIXIN_MSG_CONTEXT_MEDIA_PATCH = `  if (opts?.referencedMedia && ctx.MediaPath) {
+    ctx.MediaPaths = [ctx.MediaPath];
+    ctx.MediaTypes = [ctx.MediaType ?? "application/octet-stream"];
+    delete ctx.MediaPath;
+    delete ctx.MediaType;
+  }
+  if (Array.isArray(opts?.mediaList) && opts.mediaList.length > 0) {
+    ctx.MediaPaths = opts.mediaList.map((media) => media.path);
+    ctx.MediaTypes = opts.mediaList.map((media) => media.contentType ?? "application/octet-stream");
+    delete ctx.MediaPath;
+    delete ctx.MediaType;
+  }
+
+  applyInlineQuoteContext(ctx, msg);`;
+
+export function patchWeixinMultiMediaSource(
+  source: string,
+  kind: 'processMessage' | 'inbound',
+): string | null {
+  if (kind === 'processMessage') {
+    return replaceSourceBlocks(source, [[WEIXIN_PROCESS_MESSAGE_MEDIA_LOOP, WEIXIN_PROCESS_MESSAGE_MEDIA_LOOP_PATCH]]);
+  }
+  return replaceSourceBlocks(source, [
+    [WEIXIN_BODY_FROM_ITEM_LIST, WEIXIN_BODY_FROM_ITEM_LIST_PATCH],
+    [WEIXIN_MSG_CONTEXT_MEDIA, WEIXIN_MSG_CONTEXT_MEDIA_PATCH],
+  ]);
+}
+
+/**
+ * OpenClaw WeCom compatibility: keep MediaTypes index-aligned with MediaPaths
+ * when any media entry lacks a contentType (a filtered array shifts later
+ * MIME types onto the wrong attachment).
+ */
+const WECOM_MEDIA_TYPES = `    const mediaTypes = mediaList.length > 0
+        ? mediaList.map((m) => m.contentType).filter(Boolean)
+        : undefined;`;
+
+const WECOM_MEDIA_TYPES_PATCH = `    const mediaTypes = mediaList.length > 0
+        ? mediaList.map((m) => m.contentType || "application/octet-stream")
+        : undefined;`;
+
+export function patchWecomMediaTypesSource(source: string): string | null {
+  return replaceSourceBlocks(source, [[WECOM_MEDIA_TYPES, WECOM_MEDIA_TYPES_PATCH]]);
+}
+
 /** Match only the code being changed, allowing whitespace and comments between
  * its words. Unrelated source edits and package versions do not gate patches.
  * A group is applied together because its edits share a lifecycle contract. */

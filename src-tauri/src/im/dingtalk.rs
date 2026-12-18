@@ -20,7 +20,10 @@ use tokio::time::sleep;
 use futures::SinkExt;
 use futures::StreamExt;
 
-use super::types::{GroupEvent, ImConfig, ImMessage, ImPlatform, ImSourceType};
+use super::types::{
+    GroupEvent, ImAttachment, ImAttachmentType, ImConfig, ImMessage, ImPlatform, ImSourceType,
+};
+use super::util::{mime_to_ext, sanitize_filename};
 use super::ApprovalCallback;
 use crate::{proxy_config, ulog_debug, ulog_error, ulog_info, ulog_warn};
 
@@ -59,6 +62,8 @@ const DEDUP_PERSIST_INTERVAL_MS: u64 = 500;
 
 /// Max Markdown message length for DingTalk
 const MAX_MESSAGE_LENGTH: usize = 20000;
+/// Max inbound attachment download size (matches Feishu adapter guard)
+const MAX_DINGTALK_DOWNLOAD_SIZE: usize = 20 * 1024 * 1024;
 
 // ── AI Card tracking ────────────────────────────────────────
 
@@ -101,6 +106,226 @@ fn save_dedup_cache_to_disk(path: &std::path::Path, cache: &HashMap<String, u64>
 struct TokenCache {
     access_token: String,
     expires_at: Instant,
+}
+
+
+// ── Inbound rich-text / media parsing ─────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DingtalkResourceKind {
+    Image,
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DingtalkResource {
+    kind: DingtalkResourceKind,
+    download_code: String,
+    file_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedDingtalkMessage {
+    text: String,
+    resources: Vec<DingtalkResource>,
+}
+
+fn dingtalk_content_value(data: &Value) -> Value {
+    match data.get("content") {
+        Some(Value::String(raw)) => serde_json::from_str::<Value>(raw).unwrap_or(Value::Null),
+        Some(other) => other.clone(),
+        None => Value::Null,
+    }
+}
+
+fn non_empty_string(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn parse_dingtalk_message(data: &Value) -> ParsedDingtalkMessage {
+    let msg_type = data["msgtype"].as_str().unwrap_or("text");
+    let content = dingtalk_content_value(data);
+    let mut text_parts: Vec<String> = Vec::new();
+    let mut resources: Vec<DingtalkResource> = Vec::new();
+
+    match msg_type {
+        "text" => {
+            text_parts.push(
+                data["text"]["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+            );
+        }
+        "richText" => {
+            if let Some(items) = content["richText"].as_array() {
+                for item in items {
+                    let item_type = item["type"].as_str().unwrap_or("text");
+                    match item_type {
+                        "text" => {
+                            if let Some(t) = item["text"].as_str() {
+                                text_parts.push(t.to_string());
+                            }
+                        }
+                        "picture" | "image" => {
+                            let code = non_empty_string(item, "downloadCode")
+                                .or_else(|| non_empty_string(item, "pictureDownloadCode"));
+                            let name = non_empty_string(item, "fileName")
+                                .or_else(|| non_empty_string(item, "name"));
+                            match code {
+                                Some(download_code) => {
+                                    resources.push(DingtalkResource {
+                                        kind: DingtalkResourceKind::Image,
+                                        download_code,
+                                        file_name: name.clone(),
+                                    });
+                                    text_parts.push(match name {
+                                        Some(n) => format!("[图片: {}]", n),
+                                        None => "[图片]".to_string(),
+                                    });
+                                }
+                                None => text_parts.push(match name {
+                                    Some(n) => format!("[图片（无法下载）: {}]", n),
+                                    None => "[图片（无法下载）]".to_string(),
+                                }),
+                            }
+                        }
+                        "file" | "download" | "attachment" | "audio" | "voice" | "video" => {
+                            let label = match item_type {
+                                "audio" => "音频",
+                                "voice" => "语音",
+                                "video" => "视频",
+                                _ => "文件",
+                            };
+                            let code = non_empty_string(item, "downloadCode")
+                                .or_else(|| non_empty_string(item, "fileDownloadCode"));
+                            let name = non_empty_string(item, "fileName")
+                                .or_else(|| non_empty_string(item, "name"));
+                            match code {
+                                Some(download_code) => {
+                                    resources.push(DingtalkResource {
+                                        kind: DingtalkResourceKind::File,
+                                        download_code,
+                                        file_name: name.clone(),
+                                    });
+                                    text_parts.push(match name {
+                                        Some(n) => format!("[{}: {}]", label, n),
+                                        None => format!("[{}]", label),
+                                    });
+                                }
+                                None => text_parts.push(match name {
+                                    Some(n) => format!("[{}（无法下载）: {}]", label, n),
+                                    None => format!("[{}（无法下载）]", label),
+                                }),
+                            }
+                        }
+                        other => {
+                            // Explicit readable degradation for unknown rich-text
+                            // element kinds; keep any plain text fallback.
+                            if let Some(t) = item["text"].as_str().filter(|t| !t.is_empty()) {
+                                text_parts.push(format!("[不支持的富文本元素: {}] {}", other, t));
+                            } else {
+                                text_parts.push(format!("[不支持的富文本元素: {}]", other));
+                            }
+                        }
+                    }
+                }
+            }
+            // Join text preserving paragraph breaks from text items already raw.
+            let joined = text_parts.join("");
+            text_parts.clear();
+            text_parts.push(joined.trim().to_string());
+        }
+        "picture" => {
+            let code = non_empty_string(&content, "downloadCode")
+                .or_else(|| non_empty_string(&content, "pictureDownloadCode"));
+            let name = non_empty_string(&content, "fileName");
+            match code {
+                Some(download_code) => {
+                    resources.push(DingtalkResource {
+                        kind: DingtalkResourceKind::Image,
+                        download_code,
+                        file_name: name.clone(),
+                    });
+                    text_parts.push(match name {
+                        Some(n) => format!("[图片: {}]", n),
+                        None => "[图片]".to_string(),
+                    });
+                }
+                None => text_parts.push("[图片（无法下载）]".to_string()),
+            }
+        }
+        "file" | "audio" | "voice" | "video" => {
+            let label = match msg_type {
+                "audio" => "音频",
+                "voice" => "语音",
+                "video" => "视频",
+                _ => "文件",
+            };
+            let code = non_empty_string(&content, "downloadCode")
+                .or_else(|| non_empty_string(&content, "fileDownloadCode"));
+            let name = non_empty_string(&content, "fileName");
+            match code {
+                Some(download_code) => {
+                    resources.push(DingtalkResource {
+                        kind: DingtalkResourceKind::File,
+                        download_code,
+                        file_name: name.clone(),
+                    });
+                    text_parts.push(match name {
+                        Some(n) => format!("[{}: {}]", label, n),
+                        None => format!("[{}]", label),
+                    });
+                }
+                None => text_parts.push(match name {
+                    Some(n) => format!("[{}（无法下载）: {}]", label, n),
+                    None => format!("[{}（无法下载）]", label),
+                }),
+            }
+        }
+        other => {
+            text_parts.push(format!("[不支持的消息类型: {}]", other));
+        }
+    }
+
+    ParsedDingtalkMessage {
+        text: text_parts.join(""),
+        resources,
+    }
+}
+
+fn ensure_dingtalk_extension(file_name: String, ext: &str) -> String {
+    if ext.is_empty()
+        || file_name
+            .to_ascii_lowercase()
+            .ends_with(&format!(".{}", ext.to_ascii_lowercase()))
+    {
+        return file_name;
+    }
+    if file_name.contains('.') {
+        return file_name;
+    }
+    format!("{}.{}", file_name, ext)
+}
+
+/// Resolve the stored MIME before deriving the extension/display name so an
+/// image returned as `application/octet-stream` still lands as `.png`/`.jpg`
+/// instead of `.bin`.
+fn resolve_dingtalk_attachment_mime(
+    kind: &DingtalkResourceKind,
+    content_type: &str,
+    bytes: &[u8],
+) -> String {
+    match kind {
+        DingtalkResourceKind::Image => super::types::normalize_image_mime(content_type, bytes),
+        DingtalkResourceKind::File => content_type.to_string(),
+    }
 }
 
 // ── DingTalk Bot Adapter ────────────────────────────────────
@@ -1044,6 +1269,54 @@ impl DingtalkAdapter {
         }
     }
 
+    /// Download a DingTalk inbound message attachment by downloadCode.
+    /// Uses POST /v1.0/robot/messageFiles/download to exchange the code for a
+    /// pre-signed URL, then fetches the bytes.
+    async fn download_message_file(&self, download_code: &str) -> Result<(Vec<u8>, String), String> {
+        let url = format!("{}/v1.0/robot/messageFiles/download", DINGTALK_API_BASE);
+        let body = json!({
+            "downloadCode": download_code,
+            "robotCode": self.robot_code,
+        });
+        let json = self.api_call("POST", &url, Some(&body)).await?;
+        let download_url = json["downloadUrl"]
+            .as_str()
+            .ok_or_else(|| format!("No downloadUrl in DingTalk response: {}", json))?;
+
+        let resp = self
+            .client
+            .get(download_url)
+            .send()
+            .await
+            .map_err(|e| format!("DingTalk file download error: {}", e))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("DingTalk file download HTTP {}", status));
+        }
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.split(';').next().unwrap_or("").trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "application/octet-stream".to_string());
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("DingTalk file read error: {}", e))?;
+        if bytes.is_empty() {
+            return Err("DingTalk file download returned empty body".to_string());
+        }
+        if bytes.len() > MAX_DINGTALK_DOWNLOAD_SIZE {
+            return Err(format!(
+                "DingTalk file too large: {} bytes (max {})",
+                bytes.len(),
+                MAX_DINGTALK_DOWNLOAD_SIZE
+            ));
+        }
+        Ok((bytes.to_vec(), content_type))
+    }
+
     /// Handle an incoming bot message event.
     async fn handle_bot_message(&self, data: &Value) {
         let msg_id = data["msgId"].as_str().unwrap_or("");
@@ -1062,33 +1335,10 @@ impl DingtalkAdapter {
         let sender_nick = data["senderNick"].as_str();
         let conversation_type = data["conversationType"].as_str().unwrap_or("1");
 
-        // Extract text content
-        let msg_type = data["msgtype"].as_str().unwrap_or("text");
-        let text_content = match msg_type {
-            "text" => data["text"]["content"]
-                .as_str()
-                .unwrap_or("")
-                .trim()
-                .to_string(),
-            "richText" => {
-                // Rich text: try to extract plain text
-                data["content"]["richText"]
-                    .as_array()
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|item| item["text"].as_str())
-                            .collect::<Vec<_>>()
-                            .join("")
-                    })
-                    .unwrap_or_default()
-            }
-            _ => {
-                ulog_debug!("[dingtalk] Unsupported message type: {}", msg_type);
-                format!("[不支持的消息类型: {}]", msg_type)
-            }
-        };
-
-        if text_content.is_empty() {
+        // Extract text + ordered media resources (richText mixed / file / picture)
+        let parsed = parse_dingtalk_message(data);
+        let mut text_content = parsed.text;
+        if text_content.is_empty() && parsed.resources.is_empty() {
             ulog_debug!("[dingtalk] Empty message content, skipping");
             return;
         }
@@ -1142,6 +1392,65 @@ impl DingtalkAdapter {
             (ImSourceType::Private, sender_staff_id.to_string(), true)
         };
 
+        let mut attachments: Vec<ImAttachment> = Vec::new();
+        for resource in &parsed.resources {
+            match self.download_message_file(&resource.download_code).await {
+                Ok((bytes, content_type)) => {
+                    let mime_type = resolve_dingtalk_attachment_mime(
+                        &resource.kind,
+                        &content_type,
+                        &bytes,
+                    );
+                    let ext = mime_to_ext(&mime_type);
+                    let fallback_name = match resource.kind {
+                        DingtalkResourceKind::Image => {
+                            format!("image-{}.{}", resource.download_code, ext)
+                        }
+                        DingtalkResourceKind::File => {
+                            format!("file-{}.{}", resource.download_code, ext)
+                        }
+                    };
+                    let display_name = resource
+                        .file_name
+                        .as_deref()
+                        .map(sanitize_filename)
+                        .filter(|name| !name.trim().is_empty() && name != "file")
+                        .map(|name| ensure_dingtalk_extension(name, ext))
+                        .unwrap_or(fallback_name);
+                    match resource.kind {
+                        DingtalkResourceKind::Image => {
+                            attachments.push(ImAttachment {
+                                file_name: display_name,
+                                mime_type,
+                                data: bytes,
+                                attachment_type: ImAttachmentType::Image,
+                            });
+                        }
+                        DingtalkResourceKind::File => {
+                            attachments.push(ImAttachment {
+                                file_name: display_name,
+                                mime_type,
+                                data: bytes,
+                                attachment_type: ImAttachmentType::File,
+                            });
+                        }
+                    }
+                }
+                Err(e) => {
+                    ulog_warn!(
+                        "[dingtalk] Failed to download attachment {}: {}",
+                        resource.download_code,
+                        e
+                    );
+                    let label = resource
+                        .file_name
+                        .clone()
+                        .unwrap_or_else(|| resource.download_code.clone());
+                    text_content.push_str(&format!("\n[附件下载失败: {}]", label));
+                }
+            }
+        }
+
         let msg = ImMessage {
             access_admission: None,
             source_metadata: super::inbound_metadata::dingtalk(&data),
@@ -1154,7 +1463,7 @@ impl DingtalkAdapter {
             source_type,
             platform: ImPlatform::Dingtalk,
             timestamp: chrono::Utc::now(),
-            attachments: Vec::new(),
+            attachments,
             media_group_id: None,
             is_mention,
             reply_to_bot: false,
@@ -1490,5 +1799,136 @@ mod peer_name_tests {
         }
         assert!(group_rx.try_recv().is_ok());
         assert!(group_rx.try_recv().is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn richtext_mixed_text_image_and_files_preserve_order_and_names() {
+        let data = json!({
+            "msgtype": "richText",
+            "content": {
+                "richText": [
+                    { "text": "请看这三份材料" },
+                    { "type": "picture", "downloadCode": "dc_img_1" },
+                    { "type": "file", "downloadCode": "dc_pdf_1", "fileName": "报告一.pdf" },
+                    { "type": "file", "downloadCode": "dc_pdf_2", "fileName": "报告二.pdf" },
+                    { "type": "file", "downloadCode": "dc_pdf_3", "fileName": "报告三.pdf" }
+                ]
+            }
+        });
+        let parsed = parse_dingtalk_message(&data);
+        assert_eq!(
+            parsed
+                .resources
+                .iter()
+                .map(|r| (r.kind.clone(), r.download_code.as_str(), r.file_name.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![
+                (DingtalkResourceKind::Image, "dc_img_1", None),
+                (DingtalkResourceKind::File, "dc_pdf_1", Some("报告一.pdf")),
+                (DingtalkResourceKind::File, "dc_pdf_2", Some("报告二.pdf")),
+                (DingtalkResourceKind::File, "dc_pdf_3", Some("报告三.pdf")),
+            ]
+        );
+        assert!(parsed.text.contains("请看这三份材料"));
+        assert!(parsed.text.contains("[图片]"));
+        assert!(parsed.text.contains("[文件: 报告一.pdf]"));
+        assert!(parsed.text.contains("[文件: 报告二.pdf]"));
+        assert!(parsed.text.contains("[文件: 报告三.pdf]"));
+    }
+
+    #[test]
+    fn richtext_unknown_elements_degrade_readably_without_silent_drop() {
+        let data = json!({
+            "msgtype": "richText",
+            "content": {
+                "richText": [
+                    { "text": "前文" },
+                    { "type": "card", "text": "卡片摘要" },
+                    { "type": "mystery" }
+                ]
+            }
+        });
+        let parsed = parse_dingtalk_message(&data);
+        assert!(parsed.resources.is_empty());
+        assert!(parsed.text.contains("前文"));
+        assert!(parsed.text.contains("[不支持的富文本元素: card] 卡片摘要"));
+        assert!(parsed.text.contains("[不支持的富文本元素: mystery]"));
+    }
+
+    #[test]
+    fn standalone_picture_and_file_messages_produce_downloadable_resources() {
+        let picture = json!({
+            "msgtype": "picture",
+            "content": { "downloadCode": "dc_pic", "pictureDownloadCode": "ignored" }
+        });
+        let parsed_pic = parse_dingtalk_message(&picture);
+        assert_eq!(parsed_pic.resources.len(), 1);
+        assert_eq!(parsed_pic.resources[0].kind, DingtalkResourceKind::Image);
+        assert_eq!(parsed_pic.resources[0].download_code, "dc_pic");
+        assert_eq!(parsed_pic.text, "[图片]");
+
+        let file = json!({
+            "msgtype": "file",
+            "content": { "downloadCode": "dc_file", "fileName": "合同.docx" }
+        });
+        let parsed_file = parse_dingtalk_message(&file);
+        assert_eq!(parsed_file.resources.len(), 1);
+        assert_eq!(parsed_file.resources[0].kind, DingtalkResourceKind::File);
+        assert_eq!(parsed_file.resources[0].file_name.as_deref(), Some("合同.docx"));
+        assert_eq!(parsed_file.text, "[文件: 合同.docx]");
+    }
+
+    #[test]
+    fn media_without_download_code_degrades_readably() {
+        let data = json!({
+            "msgtype": "richText",
+            "content": {
+                "richText": [
+                    { "type": "file", "fileName": "无法下载.pdf" },
+                    { "type": "picture" }
+                ]
+            }
+        });
+        let parsed = parse_dingtalk_message(&data);
+        assert!(parsed.resources.is_empty());
+        assert!(parsed.text.contains("[文件（无法下载）: 无法下载.pdf]"));
+        assert!(parsed.text.contains("[图片（无法下载）]"));
+    }
+
+    #[test]
+    fn ensure_dingtalk_extension_appends_only_when_missing() {
+        assert_eq!(ensure_dingtalk_extension("报告".to_string(), "pdf"), "报告.pdf");
+        assert_eq!(
+            ensure_dingtalk_extension("报告.pdf".to_string(), "pdf"),
+            "报告.pdf"
+        );
+        assert_eq!(
+            ensure_dingtalk_extension("报告.docx".to_string(), "pdf"),
+            "报告.docx"
+        );
+        assert_eq!(ensure_dingtalk_extension("报告".to_string(), ""), "报告");
+    }
+
+    #[test]
+    fn image_attachment_mime_sniffed_before_extension_derivation() {
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
+        let image_mime = resolve_dingtalk_attachment_mime(
+            &DingtalkResourceKind::Image,
+            "application/octet-stream",
+            &png,
+        );
+        assert_eq!(image_mime, "image/png");
+        assert_eq!(mime_to_ext(&image_mime), "png");
+        let file_mime = resolve_dingtalk_attachment_mime(
+            &DingtalkResourceKind::File,
+            "application/pdf",
+            &png,
+        );
+        assert_eq!(file_mime, "application/pdf");
     }
 }

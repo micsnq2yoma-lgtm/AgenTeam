@@ -41,7 +41,7 @@ import {
 import { redactPluginBridgeSecrets } from './secret-redaction';
 import { sanitizeOutboundMediaFilename } from './media-filename';
 import { installLarkAdmissionRuntimeGlobals } from './lark-admission';
-import { patchLarkChatQueueSource, patchWecomChatQueueSource, patchImMonitorAdmissionSource, patchChannelLifecycleSource, patchWecomCliSource, patchInboundMediaPendingSource } from './plugin-compat-patches';
+import { patchLarkChatQueueSource, patchWecomChatQueueSource, patchImMonitorAdmissionSource, patchChannelLifecycleSource, patchWecomCliSource, patchInboundMediaPendingSource, patchLarkPostSource, patchLarkMergeForwardSource, patchLarkMediaResolverSource, patchLarkEnrichSubstitutionSource, patchWeixinMultiMediaSource, patchWecomMediaTypesSource } from './plugin-compat-patches';
 import {
   getGeneralRequestDispatcher,
   initializeProxyStateFromCurrentSettings,
@@ -189,6 +189,22 @@ registerHooks({
       const mediaHintPatched = patchInboundMediaPendingSource(channelCombined ?? src, 'weixin');
       if (mediaHintPatched) channelCombined = mediaHintPatched;
       else console.warn('[plugin-bridge] weixin inbound-media-pending patch target not found; coalescer relies on base window');
+      const multiMediaPatched = patchWeixinMultiMediaSource(channelCombined ?? src, 'processMessage');
+      if (multiMediaPatched) channelCombined = multiMediaPatched;
+      else console.warn('[plugin-bridge] weixin multi-media patch target not found; attachment list may truncate to first item');
+    }
+    if (channelPatchKind === 'wecom') {
+      const mediaTypesPatched = patchWecomMediaTypesSource(channelCombined ?? src);
+      if (mediaTypesPatched) channelCombined = mediaTypesPatched;
+      else console.warn('[plugin-bridge] wecom media-types patch target not found; MIME types may misalign with media paths');
+    }
+    const isWeixinInbound =
+      cleanUrl.endsWith('/@tencent-weixin/openclaw-weixin/src/messaging/inbound.ts') ||
+      cleanUrl.endsWith('/@tencent-weixin/openclaw-weixin/dist/src/messaging/inbound.js');
+    if (isWeixinInbound) {
+      const patched = patchWeixinMultiMediaSource(src, 'inbound');
+      if (patched) return buildPluginLoadHookResult(cleanUrl, patched, context, next);
+      console.warn('[plugin-bridge] weixin inbound multi-media patch target not found; MediaPaths may stay single');
     }
     if (channelCombined) {
       return buildPluginLoadHookResult(cleanUrl, channelCombined, context, next);
@@ -237,6 +253,27 @@ registerHooks({
     if (isLarkEnrich && !larkEnrichPatched) {
       console.warn('[plugin-bridge] larkEnrich inbound-media-pending patch target not found; coalescer relies on base window');
     }
+    let larkEnrichCombined = larkEnrichPatched;
+    if (isLarkEnrich) {
+      const substitutionPatched = patchLarkEnrichSubstitutionSource(larkEnrichCombined ?? src);
+      if (substitutionPatched) larkEnrichCombined = substitutionPatched;
+      else console.warn('[plugin-bridge] larkEnrich substitution patch target not found; unresolved media markers may leak');
+    }
+    const isLarkPost = cleanUrl.endsWith('/@larksuite/openclaw-lark/src/messaging/converters/post.js');
+    const larkPostPatched = isLarkPost ? patchLarkPostSource(src) : null;
+    if (isLarkPost && !larkPostPatched) {
+      console.warn('[plugin-bridge] Lark post converter patch target not found; merged multi-file posts may drop attachments');
+    }
+    const isLarkMergeForward = cleanUrl.endsWith('/@larksuite/openclaw-lark/src/messaging/converters/merge-forward.js');
+    const larkMergeForwardPatched = isLarkMergeForward ? patchLarkMergeForwardSource(src) : null;
+    if (isLarkMergeForward && !larkMergeForwardPatched) {
+      console.warn('[plugin-bridge] Lark merge-forward converter patch target not found; forwarded attachments may be dropped');
+    }
+    const isLarkMediaResolver = cleanUrl.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/media-resolver.js');
+    const larkMediaResolverPatched = isLarkMediaResolver ? patchLarkMediaResolverSource(src) : null;
+    if (isLarkMediaResolver && !larkMediaResolverPatched) {
+      console.warn('[plugin-bridge] Lark media resolver patch target not found; forwarded attachments may download with wrong message id');
+    }
     const hasImportMeta = /\bimport\.meta\b/.test(src);
     // Detect CJS-style exports: top of file is `"use strict"` and file has any
     // of the three CJS export patterns. Don't restrict distance — copyright
@@ -251,13 +288,21 @@ registerHooks({
     if (isLarkChatQueue && !larkChatQueuePatched) {
       console.warn('[plugin-bridge] Lark admission patch target not found; retaining upstream queue');
     }
-    if (!needsCjsImportMetaPatch && !needsLarkBufferPatch && !larkChatQueuePatched && !larkEnrichPatched) {
+    if (
+      !needsCjsImportMetaPatch &&
+      !needsLarkBufferPatch &&
+      !larkChatQueuePatched &&
+      !larkEnrichCombined &&
+      !larkPostPatched &&
+      !larkMergeForwardPatched &&
+      !larkMediaResolverPatched
+    ) {
       if (isTypeScriptModuleUrl(cleanUrl)) {
         return buildPluginLoadHookResult(cleanUrl, src, context, next);
       }
       return next(url, context);
     }
-    let patched = larkChatQueuePatched ?? larkEnrichPatched ?? src;
+    let patched = larkChatQueuePatched ?? larkPostPatched ?? larkMergeForwardPatched ?? larkMediaResolverPatched ?? larkEnrichCombined ?? larkEnrichPatched ?? src;
     if (needsCjsImportMetaPatch) {
       patched = patched
         .replace(/\(0,\s*[\w$.]+\.fileURLToPath\)\(import\.meta\.url\)/g, '__filename')
