@@ -69,14 +69,14 @@ function makeDeps(overrides: Partial<AdminSessionUpdateDeps> = {}): AdminSession
 
 const employeeReceipt = { ok: true, matched: 1, updatedIds: ['emp-1'] };
 
-function mockContinuation(existing: SessionMetadata): void {
+function mockContinuation(existing: SessionMetadata, continuationId = 'continuation-1'): void {
   mocks.createSession.mockImplementation(async (agentDir: string, snapshot: Partial<SessionMetadata>) => ({
     agentDir,
     title: existing.title,
     createdAt: '2026-12-07T00:00:00.000Z',
     lastActiveAt: '2026-12-07T00:00:00.000Z',
     ...snapshot,
-    id: 'continuation-1',
+    id: continuationId,
   }));
 }
 
@@ -290,7 +290,12 @@ describe('handleAdminSessionUpdate', () => {
       permissionMode: 'dangerously-skip-permissions',
       runtimeSessionId: 'agy-native-123',
       sdkSessionId: 'sdk-old-123',
-      activeTarget: { executor: 'agy-acp', runtimeSource: 'system-cli' },
+      activeTarget: {
+        executor: 'agy-acp',
+        providerId: 'antigravity-cli',
+        modelId: 'gemini-4-neon-max',
+        runtimeSource: 'system-cli',
+      },
       runtimeBinding: { family: 'external', id: 'antigravity' },
       providerEnvJson: '{"secret":"must-not-copy"}',
       origin: { kind: 'session-inbox', surface: 'session_send' },
@@ -973,13 +978,15 @@ describe('handleAdminSessionUpdate', () => {
     expect(mocks.rebindEmployeeForContinuationSession).toHaveBeenCalledWith(
       'emp-session-rename',
       'continuation-rename',
-      expect.objectContaining({
+      {
         runtime: 'codex',
         runtimeSource: 'managed-provider',
         providerId: 'codex-sub',
         model: 'gpt-6.3-astra',
+        reasoningEffort: 'medium',
+        permissionMode: 'no-restrictions',
         title: 'Renamed Continuation',
-      }),
+      },
     );
     expect(mocks.syncEmployeeNameForSession).not.toHaveBeenCalled();
   });
@@ -1012,8 +1019,12 @@ describe('handleAdminSessionUpdate', () => {
     expect(result.response).toMatchObject({
       success: true,
       liveSynced: true,
-      runtimeChanged: false,
-      runtimeSourceChanged: false,
+      session: {
+        id: 'legacy-codex-cli',
+        title: 'Legacy Codex Rename',
+        runtime: 'codex',
+        runtimeSource: 'system-cli',
+      },
     });
     expect(mocks.createSession).not.toHaveBeenCalled();
     expect(mocks.syncEmployeeConfigForSession).not.toHaveBeenCalled();

@@ -229,11 +229,11 @@ export async function handleFreshSessionStart(
     // pre-override source binding.
     delete metadata.runtimeBinding;
     delete metadata.runtimeBindingCompatibility;
-    applyAuthoritativeRuntimeBinding(metadata);
-    if (metadata.runtimeBindingCompatibility) {
+    const bindingResolution = applyAuthoritativeRuntimeBinding(metadata);
+    if (bindingResolution.status === 'incompatible') {
       return {
         accepted: false,
-        reason: metadata.runtimeBindingCompatibility.message,
+        reason: bindingResolution.compatibility.message,
       };
     }
   }

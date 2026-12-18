@@ -841,8 +841,11 @@ describe('handleFreshSessionStart authoritative runtimeBinding contract (real ma
       id: 'agent-agy',
       name: 'Agy Agent',
       runtime: 'antigravity',
-      runtimeConfig: { source: 'system-cli', model: 'gemini-4-neon-high' },
-      permissionMode: 'dangerously-skip-permissions',
+      runtimeConfig: {
+        source: 'system-cli',
+        model: 'gemini-4-neon-high',
+        permissionMode: 'dangerously-skip-permissions',
+      },
     } as AgentConfig;
 
     const toCodex = await handleFreshSessionStart(
@@ -877,8 +880,11 @@ describe('handleFreshSessionStart authoritative runtimeBinding contract (real ma
       id: 'agent-codex-2',
       name: 'Codex Agent 2',
       runtime: 'codex',
-      runtimeConfig: { source: 'system-cli', model: 'gpt-5.3-codex' },
-      permissionMode: 'auto-edit',
+      runtimeConfig: {
+        source: 'system-cli',
+        model: 'gpt-5.3-codex',
+        permissionMode: 'auto-edit',
+      },
     } as AgentConfig;
 
     const toBuiltin = await handleFreshSessionStart(

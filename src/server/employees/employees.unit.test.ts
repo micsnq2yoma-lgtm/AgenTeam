@@ -49,6 +49,12 @@ import { resolveInheritedAgentPermissionMode } from '../../shared/runtimeBirthFi
 
 const tempDirs: string[] = [];
 
+async function makeTempDir(prefix = 'agenteam-employees-'): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
@@ -1776,6 +1782,7 @@ describe('legacy employee records without teamAgentId', () => {
       teamAgentId: 'team-alpha',
       defaultTarget: {
         executor: 'agy-acp' as const,
+        providerId: 'antigravity-cli',
         modelId: 'gemini-4-neon-medium',
         reasoningEffort: 'medium',
       },
@@ -1906,6 +1913,7 @@ describe('legacy employee records without teamAgentId', () => {
             updatedAt: '2026-12-01T00:00:00.000Z',
           },
         ],
+        deletedEmployeeIds: [],
         deletedSessionIds: ['sess-deleted'],
       },
       { homeDir },
@@ -1981,6 +1989,8 @@ describe('legacy employee records without teamAgentId', () => {
             updatedAt: '2026-12-01T00:00:00.000Z',
           },
         ],
+        deletedEmployeeIds: [],
+        deletedSessionIds: [],
       },
       { homeDir },
     );
@@ -2105,12 +2115,12 @@ describe('legacy employee records without teamAgentId', () => {
     const matchesA =
       persisted?.permissionMode === 'no-restrictions' &&
       persisted?.defaultTarget?.providerId === 'codex-sub' &&
-      persisted?.defaultTarget?.model === 'gpt-6.3-astra' &&
+      persisted?.defaultTarget?.modelId === 'gpt-6.3-astra' &&
       persisted?.defaultTarget?.reasoningEffort === 'xhigh';
     const matchesB =
       persisted?.permissionMode === 'smartAuto' &&
       persisted?.defaultTarget?.providerId === 'deepseek' &&
-      persisted?.defaultTarget?.model === 'deepseek-reasoner' &&
+      persisted?.defaultTarget?.modelId === 'deepseek-reasoner' &&
       persisted?.defaultTarget?.reasoningEffort === 'max';
     expect(matchesA || matchesB).toBe(true);
 

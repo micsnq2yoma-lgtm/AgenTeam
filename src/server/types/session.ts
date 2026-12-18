@@ -25,6 +25,7 @@ import type { SessionOrigin } from '../../shared/session-origin';
 import type { SystemMaintenanceSessionKind } from '../../shared/managedScheduledJob';
 import type {
   EffectiveRuntimeBinding,
+  PersistedRuntimeBindingResolution,
   RuntimeBindingCompatibility,
 } from '../../shared/integrated-runtimes/identity';
 import type {
@@ -304,7 +305,9 @@ export function ownsSessionMetadataBirth(metadata: SessionMetadata): boolean {
  * boundaries (`normalizeSessionRuntimeIdentity` and Rust `runtime_identity.rs`)
  * never fall back to a stale binding.
  */
-export function applyAuthoritativeRuntimeBinding(metadata: SessionMetadata): void {
+export function applyAuthoritativeRuntimeBinding(
+  metadata: SessionMetadata,
+): PersistedRuntimeBindingResolution {
   const resolution = resolvePersistedRuntimeBinding(metadata);
   if (resolution.status === 'resolved') {
     metadata.runtimeBinding = resolution.binding;
@@ -320,6 +323,7 @@ export function applyAuthoritativeRuntimeBinding(metadata: SessionMetadata): voi
     delete metadata.runtimeBinding;
     metadata.runtimeBindingCompatibility = resolution.compatibility;
   }
+  return resolution;
 }
 
 export function createSessionMetadata(
