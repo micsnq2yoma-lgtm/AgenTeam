@@ -17,7 +17,7 @@ vi.hoisted(() => {
 });
 
 const io = vi.hoisted(() => ({ dir: '', fetch: vi.fn(), latest: vi.fn() }));
-vi.mock('../utils/data-root', () => ({ resolveAgenteamDataPath: () => io.dir }));
+vi.mock('../utils/data-root', () => ({ resolveAgenteamDataPath: () => io.dir, resolveAgenteamDataDir: () => join(root, 'data') }));
 vi.mock('../SessionStore', () => ({ getSessionMetadata: () => null, getSessionData: async () => null }));
 vi.mock('../utils/cancellation', () => ({ cancellableFetch: io.fetch }));
 vi.mock('../session-observation', () => ({ readLatestSessionResult: io.latest }));
