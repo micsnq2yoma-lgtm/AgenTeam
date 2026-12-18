@@ -316,7 +316,9 @@ describe('App Shell chrome contract', () => {
     expect(styles).toContain('--global-sidebar-brand-icon-left: 22px;');
     expect(styles).toContain('.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark-tail {');
     expect(styles).not.toContain('.global-sidebar-copy .agenteam-wordmark');
-    expect(styles).toMatch(/\.global-sidebar-mode-btn\s*\{[^}]*display:\s*block;/s);
+    expect(styles).toMatch(/\.global-sidebar-mode-segmented\s*\{[^}]*display:\s*grid;/s);
+    expect(styles).toMatch(/\.global-sidebar-nav-stream\s*\{[^}]*gap:\s*2px;/s);
+    expect(styles).toMatch(/\.global-sidebar-nav-row\s*\{[^}]*height:\s*30px;[^}]*border-radius:\s*8px;/s);
   });
 
   it('mirrors real Chat workspace disclosure edges without replaying them for reveal navigation', () => {

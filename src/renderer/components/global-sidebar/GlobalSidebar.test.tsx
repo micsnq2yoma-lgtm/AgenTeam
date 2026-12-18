@@ -824,12 +824,15 @@ describe('GlobalSidebar rail flyout', () => {
     expect(primaryNav.querySelector('[data-global-sidebar-nav-tray]')).not.toBeNull();
     expect(within(primaryNav).queryByRole('button', { name: String(i18n.t('app:globalSidebar.teamOffice')) })).toBeNull();
 
-    // Active meeting tab syncs the top switch button directly to meeting mode (aria-current="page").
-    const modeBtnOnMeeting = within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.agentChat')) });
-    expect(modeBtnOnMeeting).toHaveClass('global-sidebar-mode-btn');
-    expect(modeBtnOnMeeting).toHaveAttribute('aria-current', 'page');
+    // Active meeting tab syncs the top segmented switch directly to meeting mode (aria-current="page").
+    const modeSwitchOnMeeting = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-mode-switch]')!;
+    expect(modeSwitchOnMeeting).toHaveClass('global-sidebar-mode-segmented');
+    expect(modeSwitchOnMeeting).toHaveAttribute('data-workspace-mode', 'meeting');
+    const meetingTabOnMeeting = primaryNav.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-tab="meeting"]')!;
+    expect(meetingTabOnMeeting).toHaveAttribute('aria-selected', 'true');
+    expect(meetingTabOnMeeting).toHaveAttribute('aria-current', 'page');
 
-    // Switching to launcher resets the button to "智能体会议", and clicking it triggers onOpenMeeting.
+    // Switching to launcher resets mode switch to chat, and clicking "会议" triggers onOpenMeeting.
     rerender(sidebar({
       activeTab: launcherTab,
       onOpenMeeting,
@@ -837,71 +840,59 @@ describe('GlobalSidebar rail flyout', () => {
       onOpenKnowledge,
       onOpenProjectManagement,
       projectManagementAlertCount: 3,
+      runningTaskCount: 2,
+      knowledgeItemCount: 24,
       onOpenTeamOffice,
     }));
-    const meetingBtn = within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
-    expect(meetingBtn).not.toHaveAttribute('aria-current');
-    fireEvent.click(meetingBtn);
+    const meetingTabBtn = primaryNav.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-tab="meeting"]')!;
+    expect(meetingTabBtn).toHaveAttribute('aria-selected', 'false');
+    expect(meetingTabBtn).not.toHaveAttribute('aria-current');
+    fireEvent.click(meetingTabBtn);
     expect(onOpenMeeting).toHaveBeenCalledTimes(1);
 
-    const cardsGrid = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-nav-cards]')!;
-    expect(cardsGrid).toHaveClass('global-sidebar-nav-segmented', 'grid-cols-3');
-    // Plan B Segmented Bar order: Project Management | Knowledge | Tasks
+    const cardsStream = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-nav-cards]')!;
+    expect(cardsStream).toHaveClass('global-sidebar-nav-stream');
+    // A3 Directory Stream fixed order: 创建会话 -> 项目管理 -> 定时任务 -> 知识中心
     expect(
-      Array.from(cardsGrid.querySelectorAll<HTMLElement>('[data-global-sidebar-nav-card]')).map(
+      Array.from(cardsStream.querySelectorAll<HTMLElement>('[data-global-sidebar-nav-card]')).map(
         (el) => el.getAttribute('data-global-sidebar-nav-card'),
       ),
-    ).toEqual(['project-management', 'knowledge', 'tasks']);
+    ).toEqual(['create-session', 'project-management', 'tasks', 'knowledge']);
 
-    const tasksCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) });
-    expect(tasksCard).toHaveClass('global-sidebar-nav-card');
+    const createSessionRow = within(cardsStream).getByRole('button', { name: String(i18n.t('app:globalSidebar.createSession')) });
+    expect(createSessionRow).toHaveClass('global-sidebar-nav-row', 'is-create');
+    expect(createSessionRow.querySelector('[data-global-sidebar-create-target]')?.textContent).toBe(
+      String(i18n.t('app:globalSidebar.defaultTeamFallback')),
+    );
+
+    const tasksCard = within(cardsStream).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) });
+    expect(tasksCard).toHaveClass('global-sidebar-nav-row');
     expect(tasksCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.tasks')));
-    expect(tasksCard.querySelector('.global-sidebar-nav-adaptive-icon')).not.toBeNull();
-    expect(tasksCard.querySelector('.global-sidebar-nav-label-short')?.textContent).toBe(
-      String(i18n.t('app:globalSidebar.tasksShort')),
-    );
-    expect(tasksCard.querySelector('.global-sidebar-nav-label-full')?.textContent).toBe(
-      String(i18n.t('app:globalSidebar.tasks')),
-    );
+    expect(tasksCard.querySelector('[data-global-sidebar-tasks-badge]')?.textContent).toBe('2');
     fireEvent.click(tasksCard);
     expect(onOpenTaskCenter).toHaveBeenCalledTimes(1);
 
     expect(
-      within(cardsGrid).queryByRole('button', { name: String(i18n.t('app:globalSidebar.createTask')) }),
+      within(cardsStream).queryByRole('button', { name: String(i18n.t('app:globalSidebar.createTask')) }),
     ).toBeNull();
 
-    const knowledgeCard = within(cardsGrid).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) });
-    expect(knowledgeCard).toHaveClass('global-sidebar-nav-card');
+    const knowledgeCard = within(cardsStream).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) });
+    expect(knowledgeCard).toHaveClass('global-sidebar-nav-row');
     expect(knowledgeCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.knowledge')));
-    expect(knowledgeCard.querySelector('.global-sidebar-nav-adaptive-icon')).not.toBeNull();
-    expect(knowledgeCard.querySelector('.global-sidebar-nav-label-short')?.textContent).toBe(
-      String(i18n.t('app:globalSidebar.knowledgeShort')),
-    );
-    expect(knowledgeCard.querySelector('.global-sidebar-nav-label-full')?.textContent).toBe(
-      String(i18n.t('app:globalSidebar.knowledge')),
-    );
+    expect(knowledgeCard.querySelector('[data-global-sidebar-knowledge-badge]')?.textContent).toBe('24');
     fireEvent.click(knowledgeCard);
     expect(onOpenKnowledge).toHaveBeenCalledTimes(1);
 
-    // 1st cell in Row 2 Segmented Bar: Project Management shares identical unselected icon/surface + dynamic alert badge.
-    const pmCard = within(cardsGrid).getByRole('button', {
+    const pmCard = within(cardsStream).getByRole('button', {
       name: String(i18n.t('app:globalSidebar.projectManagement')),
     });
-    expect(pmCard).toHaveClass('global-sidebar-nav-card', 'global-sidebar-pm-card');
-    expect(pmCard.querySelector('.global-sidebar-nav-card-icon')).not.toBeNull();
+    expect(pmCard).toHaveClass('global-sidebar-nav-row');
     expect(pmCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.projectManagement')));
-    expect(pmCard.querySelector('.global-sidebar-nav-adaptive-icon')).not.toBeNull();
-    expect(pmCard.querySelector('.global-sidebar-nav-label-short')?.textContent).toBe(
-      String(i18n.t('app:globalSidebar.projectManagementShort')),
-    );
-    expect(pmCard.querySelector('.global-sidebar-nav-label-full')?.textContent).toBe(
-      String(i18n.t('app:globalSidebar.projectManagement')),
-    );
     expect(pmCard.querySelector('[data-global-sidebar-pm-badge]')?.textContent).toBe('3');
     fireEvent.click(pmCard);
     expect(onOpenProjectManagement).toHaveBeenCalledTimes(1);
 
-    // Active state on taskcenter highlights the tasks card.
+    // Active state on taskcenter highlights the tasks row, and zero counts hide all micro-badges.
     rerender(sidebar({
       activeTab: { id: 'tc-tab', view: 'taskcenter', title: 'Tasks' } as Tab,
       onOpenMeeting,
@@ -909,11 +900,14 @@ describe('GlobalSidebar rail flyout', () => {
       onOpenKnowledge,
       onOpenProjectManagement,
       projectManagementAlertCount: 0,
+      runningTaskCount: 0,
+      knowledgeItemCount: 0,
     }));
     expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.tasks')) }))
       .toHaveAttribute('aria-current', 'page');
-    // Badge hides when count is 0.
     expect(primaryNav.querySelector('[data-global-sidebar-pm-badge]')).toBeNull();
+    expect(primaryNav.querySelector('[data-global-sidebar-tasks-badge]')).toBeNull();
+    expect(primaryNav.querySelector('[data-global-sidebar-knowledge-badge]')).toBeNull();
 
     // Active state on projectmanagement highlights the Plan A card.
     rerender(sidebar({
@@ -1406,9 +1400,9 @@ describe('GlobalSidebar rail flyout', () => {
     renderSidebar();
 
     expect(screen.queryByRole('tooltip', { name: '团队管理' })).not.toBeInTheDocument();
-    const taskButton = screen.getByRole('button', { name: '自动化任务' });
+    const taskButton = screen.getByRole('button', { name: '定时任务' });
     fireEvent.mouseEnter(taskButton.parentElement!);
-    const taskTip = screen.getByRole('tooltip', { name: '自动化任务' });
+    const taskTip = screen.getByRole('tooltip', { name: '定时任务' });
     expect(taskTip).toHaveClass('bg-[var(--button-dark-bg)]/90');
     expect(taskTip).not.toHaveClass('delay-500', 'transition-opacity');
 
@@ -1430,7 +1424,7 @@ describe('GlobalSidebar rail flyout', () => {
     renderSidebar();
 
     expect(screen.queryByRole('button', { name: '创建任务' })).toBeNull();
-    expect(screen.getByRole('button', { name: '自动化任务' })).toHaveClass('global-sidebar-nav-card');
+    expect(screen.getByRole('button', { name: '定时任务' })).toHaveClass('global-sidebar-nav-row');
   });
 
   it('keeps the workspace surface open when Session navigation is rejected', async () => {
@@ -1745,14 +1739,16 @@ describe('GlobalSidebar rail flyout', () => {
     }));
     renderSidebar({ tabs: [meetingTab], activeTab: meetingTab, activeWorkspacePath: '/work/project-one' });
 
-    const meetingAction = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.agentChat')) });
-    expect(meetingAction).toHaveClass('global-sidebar-mode-btn');
+    const modeSwitch = document.querySelector<HTMLElement>('[data-global-sidebar-mode-switch]')!;
+    expect(modeSwitch).toHaveClass('global-sidebar-mode-segmented');
     for (const label of [
+      i18n.t('app:globalSidebar.createSession'),
+      i18n.t('app:globalSidebar.projectManagement'),
       i18n.t('app:globalSidebar.tasks'),
       i18n.t('app:globalSidebar.knowledge'),
     ]) {
       const action = screen.getAllByRole('button', { name: String(label) }).find(button => button.hasAttribute('data-global-sidebar-nav-button'))!;
-      expect(action).toHaveClass('global-sidebar-nav-card');
+      expect(action).toHaveClass('global-sidebar-nav-row');
     }
     const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
     expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-full', 'flex-1');
@@ -3692,12 +3688,69 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: false });
   });
 
-  it('inherits the light meeting face foreground on the front badge and keeps the back accent', () => {
+  it('defines A3 lightweight segmented mode switch and 1B soft-inset nav rows in index.css', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
-    const front = css.match(/\.global-sidebar-mode-btn-badge-front\s*\{([^}]*)\}/)?.[1];
-    const back = css.match(/\.global-sidebar-mode-btn-badge-back\s*\{([^}]*)\}/)?.[1];
-    expect(front).toMatch(/^\s*color:\s*inherit;/m);
-    expect(back).toMatch(/^\s*color:\s*var\(--accent\);/m);
+    expect(css).toContain('.global-sidebar-mode-segmented {');
+    expect(css).toContain('.global-sidebar-nav-stream {');
+    const navRowActive = css.match(/\.global-sidebar-nav-row\[aria-current='page'\]\s*\{([^}]*)\}/)?.[1];
+    expect(navRowActive).toContain('background: var(--paper-inset);');
+    expect(navRowActive).toContain('font-weight: 600;');
+  });
+
+  it('creates a session in the active team on click, opens team picker on Shift+click, and auto-creates a default team when none exist', async () => {
+    mocks.forcedRail = false;
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+
+    const teamA = { id: 'team-a', name: '星图研发组', path: '/work/star' };
+    const teamB = { id: 'team-b', name: '青禾设计组', path: '/work/qinghe' };
+    mocks.projects.push(teamA, teamB);
+    const onNewTaskInWorkspace = vi.fn(async () => true);
+
+    const { rerender } = renderSidebar({
+      activeWorkspacePath: '/work/qinghe',
+      onNewTaskInWorkspace,
+    });
+
+    const createBtn = document.querySelector<HTMLButtonElement>('[data-global-sidebar-nav-card="create-session"]')!;
+    expect(createBtn.querySelector('[data-global-sidebar-create-target]')?.textContent).toBe('青禾设计组');
+
+    // Plain click creates a session in the currently selected team
+    fireEvent.click(createBtn);
+    await waitFor(() => {
+      expect(onNewTaskInWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: 'team-b', path: '/work/qinghe' }));
+    });
+
+    // Shift+click opens the target team picker popover and lets the user pick another team
+    onNewTaskInWorkspace.mockClear();
+    fireEvent.click(createBtn, { shiftKey: true });
+    const picker = document.querySelector<HTMLElement>('[data-global-sidebar-create-team-picker]')!;
+    expect(picker).toBeInTheDocument();
+    fireEvent.click(picker.querySelector<HTMLButtonElement>('[data-global-sidebar-pick-team="team-a"]')!);
+    await waitFor(() => {
+      expect(onNewTaskInWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: 'team-a', path: '/work/star' }));
+    });
+    expect(document.querySelector('[data-global-sidebar-create-team-picker]')).toBeNull();
+
+    // Empty-team fallback: auto-creates a Default Team and opens a new session under it
+    mocks.projects.length = 0;
+    onNewTaskInWorkspace.mockClear();
+    const autoCreatedTeam = { id: 'team-default-auto', name: '默认团队', path: '/Users/me/.agenteam/projects/default-team' };
+    mocks.addProject.mockResolvedValueOnce(autoCreatedTeam);
+    rerender(sidebar({ activeWorkspacePath: null, onNewTaskInWorkspace }));
+
+    const createBtnEmpty = document.querySelector<HTMLButtonElement>('[data-global-sidebar-nav-card="create-session"]')!;
+    expect(createBtnEmpty.querySelector('[data-global-sidebar-create-target]')?.textContent).toBe('默认团队');
+    fireEvent.click(createBtnEmpty);
+    await waitFor(() => {
+      expect(mocks.addProject).toHaveBeenCalledTimes(1);
+      expect(onNewTaskInWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: 'team-default-auto' }));
+    });
   });
 
   it('preserves active nav-card styling on hover/focus and removes dead reduced-motion selectors in index.css', () => {

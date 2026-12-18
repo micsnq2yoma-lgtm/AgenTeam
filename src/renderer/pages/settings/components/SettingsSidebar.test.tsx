@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,5 +25,26 @@ describe('SettingsSidebar', () => {
     expect(VALID_SECTIONS as string[]).not.toContain('mail-accounts');
     expect(screen.queryByRole('button', { name: '快捷按键' })).not.toBeInTheDocument();
     expect(VALID_SECTIONS as string[]).not.toContain('shortcuts');
+  });
+
+  it('uses unified 1B inset active styling (8px radius, semibold, no left accent bar)', () => {
+    render(
+      <SettingsSidebar
+        activeSection="general"
+        setActiveSection={vi.fn()}
+        onShowLogs={vi.fn()}
+      />,
+    );
+
+    const activeBtn = screen.getByRole('button', { name: String(i18n.t('settings:sidebar.nav.general')) });
+    expect(activeBtn).toHaveAttribute('aria-current', 'page');
+    expect(activeBtn).toHaveClass('settings-nav-active', 'rounded-lg', 'bg-[var(--paper-inset)]', 'font-semibold', 'text-[var(--ink)]');
+
+    const inactiveBtn = screen.getByRole('button', { name: String(i18n.t('settings:sidebar.nav.about')) });
+    expect(inactiveBtn).not.toHaveAttribute('aria-current');
+    expect(inactiveBtn).toHaveClass('rounded-lg', 'font-medium', 'text-[var(--ink-muted)]');
+
+    const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
+    expect(indexCss).not.toContain('.settings-nav-active::before');
   });
 });
