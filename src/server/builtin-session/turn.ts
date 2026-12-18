@@ -650,6 +650,8 @@ export function getCurrentTurnOrigin(): ActiveTurnOriginKind | null {
     turnOwner: item.turnOwner,
     isInbox: item.inputSource === 'inbox' || Boolean(item.inboxMeta),
     analyticsSource: item.analyticsSource,
+    metadataSource: item.metadata?.source ?? null,
+    sourceType: origin?.kind === 'desktop' ? null : (item.channelSnapshot?.scope.sourceType ?? null),
   });
 }
 

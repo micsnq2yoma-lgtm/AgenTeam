@@ -8,6 +8,7 @@ import { PluginDetailDrawer } from './PluginDetailDrawer';
 
 const mocks = vi.hoisted(() => ({
   getMailSettings: vi.fn(),
+  setMailAccessPolicy: vi.fn(),
   addMailAccount: vi.fn(),
   testMailConnection: vi.fn(),
   setMailAccountEnabled: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('@/config/services/mailAccountService', () => ({
   MAIL_PROVIDERS: ['gmail', 'netease163', 'qq'] as const,
   isMailCommandError: (err: unknown) => typeof err === 'object' && err !== null && 'code' in err,
   getMailSettings: (...args: unknown[]) => mocks.getMailSettings(...args),
+  setMailAccessPolicy: (...args: unknown[]) => mocks.setMailAccessPolicy(...args),
   addMailAccount: (...args: unknown[]) => mocks.addMailAccount(...args),
   testMailConnection: (...args: unknown[]) => mocks.testMailConnection(...args),
   setMailAccountEnabled: (...args: unknown[]) => mocks.setMailAccountEnabled(...args),
@@ -95,8 +97,16 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
         },
       ],
       gmailOAuthClientId: null,
+      accessPolicy: { allowPrivateIm: false, allowSameTeamDelegation: false },
     };
     mocks.getMailSettings.mockImplementation(async () => state);
+    mocks.setMailAccessPolicy.mockImplementation(async (allowPrivateIm: boolean, allowSameTeamDelegation: boolean) => {
+      state = {
+        ...state,
+        accessPolicy: { allowPrivateIm, allowSameTeamDelegation },
+      };
+      return state;
+    });
     mocks.testMailConnection.mockResolvedValue(undefined);
     mocks.addMailAccount.mockImplementation(async (name, provider, address) => {
       const created = {
@@ -214,5 +224,39 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Gmail' }));
     expect(screen.getByText('Google OAuth 授权')).toBeInTheDocument();
     expect(document.querySelector('[data-mail-auth-code-guide]')).toBeNull();
+  });
+
+  it('renders both read-only access policy toggles defaulting to off, persists changes, and rolls back on failure', async () => {
+    render(
+      <PluginDetailDrawer
+        plugin={MAIL_PLUGIN}
+        workspaces={[]}
+        mcpServers={[]}
+        onClose={vi.fn()}
+        onToggleGlobal={vi.fn()}
+        onToggleFeature={vi.fn()}
+        onConfigureFeature={vi.fn()}
+        onSetWorkspaceOverride={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('work')).toBeInTheDocument();
+    const privateImSwitch = screen.getByRole('switch', { name: '允许本人 1v1 私聊 IM 访问（仅只读）' });
+    const sameTeamSwitch = screen.getByRole('switch', { name: '允许同团队受托跨会话访问（仅只读）' });
+    expect(privateImSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
+
+    // Toggle allowPrivateIm on -> persists via cmd_mail_set_access_policy
+    fireEvent.click(privateImSwitch);
+    await waitFor(() => expect(mocks.setMailAccessPolicy).toHaveBeenCalledWith(true, false));
+    expect(privateImSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
+
+    // Toggle allowSameTeamDelegation on when IPC fails -> rolls back and shows error toast
+    mocks.setMailAccessPolicy.mockRejectedValueOnce({ code: 'internal', detail: 'write failed' });
+    fireEvent.click(sameTeamSwitch);
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+    expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(privateImSwitch).toHaveAttribute('aria-checked', 'true');
   });
 });

@@ -15,8 +15,10 @@ import {
   removeGmailOAuthClient,
   removeMailAccount,
   setGmailOAuthClient,
+  setMailAccessPolicy,
   setMailAccountEnabled,
   testMailConnection,
+  type MailAccessPolicy,
   type MailProvider,
   type MailSettingsAccount,
   type MailSettingsState,
@@ -148,6 +150,25 @@ export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigS
       await onAccountsChanged?.();
     });
 
+  const toggleAccessPolicy = (key: keyof MailAccessPolicy) =>
+    run(async () => {
+      const previous = state;
+      const current: MailAccessPolicy = state?.accessPolicy ?? {
+        allowPrivateIm: false,
+        allowSameTeamDelegation: false,
+      };
+      const next: MailAccessPolicy = { ...current, [key]: !current[key] };
+      if (state) {
+        setState({ ...state, accessPolicy: next });
+      }
+      try {
+        setState(await setMailAccessPolicy(next.allowPrivateIm, next.allowSameTeamDelegation));
+      } catch (error) {
+        setState(previous);
+        throw error;
+      }
+    });
+
   const remove = (account: string) =>
     run(async () => {
       setState(await removeMailAccount(account));
@@ -190,12 +211,58 @@ export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigS
     });
 
   const accounts = state?.accounts ?? [];
+  const accessPolicy: MailAccessPolicy = state?.accessPolicy ?? {
+    allowPrivateIm: false,
+    allowSameTeamDelegation: false,
+  };
   const clientConfigured = Boolean(state?.gmailOAuthClientId);
   const locale = i18n.language;
   const authCodeGuideUrl = AUTH_CODE_GUIDE_URLS[provider];
 
   return (
     <div className="space-y-3" data-mail-plugin-config>
+      {/* Read-only access policy toggles */}
+      <section className={CARD} aria-label={t('mailAccounts.accessPolicy.title')}>
+        <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+          {t('mailAccounts.accessPolicy.title')}
+        </h3>
+        <div className="mt-2.5 space-y-2.5">
+          {(
+            [
+              ['allowPrivateIm', 'mailAccounts.accessPolicy.allowPrivateIm'],
+              ['allowSameTeamDelegation', 'mailAccounts.accessPolicy.allowSameTeamDelegation'],
+            ] as const
+          ).map(([key, labelKey]) => {
+            const checked = accessPolicy[key];
+            return (
+              <div
+                key={key}
+                className="flex items-center justify-between gap-3 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5"
+              >
+                <span className="text-sm text-[var(--ink)]">{t(labelKey)}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={checked}
+                  aria-label={t(labelKey)}
+                  disabled={busy || !state}
+                  onClick={() => void toggleAccessPolicy(key)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
+                    checked ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm transition-transform ${
+                      checked ? 'translate-x-4' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Connected Accounts */}
       <section className={CARD} aria-label={t('mailAccounts.listTitle')}>
         <div className="flex items-center justify-between gap-2">

@@ -23,9 +23,15 @@ export interface MailSettingsAccount {
   reauthorizationRequired: boolean;
 }
 
+export interface MailAccessPolicy {
+  allowPrivateIm: boolean;
+  allowSameTeamDelegation: boolean;
+}
+
 export interface MailSettingsState {
   accounts: MailSettingsAccount[];
   gmailOAuthClientId: string | null;
+  accessPolicy?: MailAccessPolicy;
 }
 
 /** `code` is the stable mail error code (auth_failed, imap_disabled, ...). */
@@ -39,6 +45,12 @@ export function isMailCommandError(value: unknown): value is MailCommandError {
 }
 
 export const getMailSettings = () => invoke<MailSettingsState>('cmd_mail_settings');
+
+export const setMailAccessPolicy = (allowPrivateIm: boolean, allowSameTeamDelegation: boolean) =>
+  invoke<MailSettingsState>('cmd_mail_set_access_policy', {
+    allowPrivateIm,
+    allowSameTeamDelegation,
+  });
 
 export const addMailAccount = (name: string, provider: MailProvider, address: string, password: string) =>
   invoke<MailSettingsAccount>('cmd_mail_add_account', { name, provider, address, password });

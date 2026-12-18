@@ -288,10 +288,11 @@ async fn session_activity_handler(
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
     };
     let resolved = manager.lock().ok().and_then(|mut manager| {
-        if !manager.report_session_activity_with_origin(
+        if !manager.report_session_activity_with_context(
             &token,
             request.activity,
             request.turn_origin,
+            request.turn_id.as_deref(),
         ) {
             return None;
         }
@@ -6772,6 +6773,54 @@ struct InboxDeliverRequest {
     /// this from its own SessionStore before invoking the management API.
     #[serde(default)]
     resume_workspace_path: Option<String>,
+    /// Optional caller Sidecar management ID. Verified against the live Sidecar
+    /// manager + generation header to mint Rust-authoritative 1-hop delegation
+    /// provenance (never trusted from payload alone).
+    #[serde(default)]
+    caller_sidecar_id: Option<String>,
+}
+
+/// Derive a Rust-authoritative 1-hop delegation provenance from the verified
+/// live caller Sidecar process. Returns `None` for replies/events, external CLI
+/// callers, 2+ hops (`caller.active_delegation.is_some()`), group IM,
+/// automation/task/goal, or callers outside a team project.
+pub(crate) fn mint_delegation_provenance_for_caller(
+    message: &crate::inbox::PendingInboxMessage,
+    caller: Option<&crate::sidecar::SessionProcessSource>,
+    born_on_desktop: impl FnOnce(&str) -> bool,
+    resolve_team_agent_id: impl FnOnce(&std::path::Path) -> Option<String>,
+) -> Option<crate::session_activity::DelegationProvenance> {
+    use crate::inbox::{InboxMessageKind, InboxSourceKind};
+    use crate::session_activity::{DelegationProvenance, DelegationRootOrigin, TurnOriginKind};
+
+    if message.kind != InboxMessageKind::Request
+        || message.source_kind != InboxSourceKind::InternalSession
+    {
+        return None;
+    }
+    let caller = caller?;
+    // The claimed sender session must match the verified Sidecar process.
+    if message.from_session_id.as_deref() != Some(caller.product_session_id.as_str()) {
+        return None;
+    }
+    // Strictly cap at 1 hop: a caller already running under delegation cannot re-delegate.
+    if caller.active_delegation.is_some() {
+        return None;
+    }
+    let root_origin = match caller.active_turn_origin {
+        Some(TurnOriginKind::Desktop) if caller.interactive => DelegationRootOrigin::Desktop,
+        Some(TurnOriginKind::ImPrivate) => DelegationRootOrigin::ImPrivate,
+        None if caller.attended_desktop && born_on_desktop(&caller.product_session_id) => {
+            DelegationRootOrigin::Desktop
+        }
+        _ => return None,
+    };
+    let origin_team_agent_id = resolve_team_agent_id(&caller.workspace_path)?;
+    Some(DelegationProvenance {
+        root_origin,
+        origin_team_agent_id,
+        hop: 1,
+    })
 }
 
 /// `POST /api/inbox/deliver` — sidecar-callable entry point for session inbox.
@@ -6780,8 +6829,11 @@ struct InboxDeliverRequest {
 ///   - Caller sidecar's admin handler (POST /api/session/inbox) for request delivery
 ///   - Target sidecar's turn-end hook for reply pushback
 ///
-/// Body: `{ message: PendingInboxMessage, resume_workspace_path?: string }`
-async fn inbox_deliver_handler(Json(req): Json<InboxDeliverRequest>) -> Json<serde_json::Value> {
+/// Body: `{ message: PendingInboxMessage, resume_workspace_path?: string, callerSidecarId?: string }`
+async fn inbox_deliver_handler(
+    headers: HeaderMap,
+    Json(req): Json<InboxDeliverRequest>,
+) -> Json<serde_json::Value> {
     // Channel identities are minted only by the Channel owner. The generic
     // Session messaging API cannot assert a Channel handoff on a caller's behalf.
     if req
@@ -6801,6 +6853,29 @@ async fn inbox_deliver_handler(Json(req): Json<InboxDeliverRequest>) -> Json<ser
         }));
     };
 
+    let caller_source = req
+        .caller_sidecar_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|sidecar_id| {
+            let generation = request_sidecar_generation(&headers).ok()?;
+            manager
+                .lock()
+                .ok()?
+                .resolve_session_process_source(sidecar_id, generation)
+        });
+    let delegation = mint_delegation_provenance_for_caller(
+        &req.message,
+        caller_source.as_ref(),
+        crate::session_visibility::session_born_on_desktop,
+        |ws| {
+            crate::im::config_store::project_agent_for_workspace(ws)
+                .ok()
+                .flatten()
+        },
+    );
+
     let resume_path = req
         .resume_workspace_path
         .as_ref()
@@ -6817,8 +6892,14 @@ async fn inbox_deliver_handler(Json(req): Json<InboxDeliverRequest>) -> Json<ser
     // reaped by BackgroundCompletion cannot cancel an already-accepted
     // `send.result` / `watch.completed` push mid-boot.
     let outcome = match tauri::async_runtime::spawn(async move {
-        crate::inbox::deliver::deliver_with_resume(app_handle, manager, req.message, resume_path)
-            .await
+        crate::inbox::deliver::deliver_with_resume_and_delegation(
+            app_handle,
+            manager,
+            req.message,
+            resume_path,
+            delegation,
+        )
+        .await
     })
     .await
     {

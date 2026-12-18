@@ -14,7 +14,7 @@ Agent 只获得四个邮件能力：**搜索、读信、取附件、保存回复
 | 授权码 / 应用专用密码 / OAuth 令牌 | 系统钥匙串（服务名 `AgenTeam.Mail.v1`，键 `account:<id>`） | 不进 `config.json`、环境变量、工作区、日志、错误文本 |
 | 服务商服务器与已验证的特例 | `provider.rs` 的预设 | 代码常量，不接受请求传入 |
 | OAuth 授权时间与"需要重新授权"标记 | Rust `MailAccountStore`（`authorizedAtMs`、`reauthorizationRequired`） | `config.json` 的 `mailAccounts`；只在 OAuth 账号上出现 |
-| 调用者是否可用邮件（有人值守的桌面 Session） | Rust Management API（`management_api/mail.rs`） | 见下文"接入面" |
+| 调用者是否可用邮件（桌面直聊 / 显式授权 1v1 私聊 / 同团队 1 跳受托） | Rust Management API（`management_api/mail.rs`）+ `MailAccountStore`（`config.json` 的 `mailAccessPolicy`） | 仅 Settings Tauri 命令 `cmd_mail_set_access_policy` 可写；Management API 仍严格锁定原 5 条路由。1v1 私聊与同团队 1 跳（Rust `inbox/deliver.rs` 权威签发 `DelegationProvenance`，轮次结束即清除，且 `ImPrivate` 根源受 `allowPrivateIm` 二次联锁）仅放行 `accounts`/`search`/`read`；`attachment`/`draft-reply` 始终仅限桌面直聊（`MAIL_DESKTOP_ONLY_ACTION`）；群聊、Task/Goal、跨团队、2+ 跳永久硬阻断。 |
 | 当前 Session 是否开启官方工具 `mail` | Node（Session 的已启用工具快照） | `admin-api.ts` 的 `resolveMailAdminCaller` |
 
 ## 已实现（切片 1）

@@ -2593,6 +2593,11 @@
     }
   },
   "mailAccounts": {
+    "accessPolicy": {
+      "title": "只读访问授权",
+      "allowPrivateIm": "允许本人 1v1 私聊 IM 访问（仅只读）",
+      "allowSameTeamDelegation": "允许同团队受托跨会话访问（仅只读）"
+    },
     "intro": "连接邮箱后，开启了「邮箱」工具的 Agent 可以在你的桌面对话里检索、阅读邮件并在原账号草稿箱保存回复草稿。AgenTeam 不发送、不删除、不移动邮件，也不标记已读；草稿由你在邮箱里检查后自己发送。授权码只保存在系统钥匙串，Agent 无法读取。",
     "networkNote": "邮件连接遵守限制模式。仅配置 HTTP 代理时，IMAP 连接可能不经过同一出口；如需严格保证，请使用全局代理或 TUN 模式。",
     "listTitle": "已连接的邮箱",

@@ -5409,7 +5409,9 @@ export type MailCommand = 'accounts' | 'search' | 'read' | 'attachment' | 'draft
 
 export const MAIL_COMMANDS: readonly MailCommand[] = ['accounts', 'search', 'read', 'attachment', 'draft-reply'];
 
-function resolveMailAdminCaller(): { sidecarId: string } | AdminResponse {
+const MAIL_READONLY_COMMANDS: ReadonlySet<MailCommand> = new Set(['accounts', 'search', 'read']);
+
+function resolveMailAdminCaller(command: MailCommand): { sidecarId: string } | AdminResponse {
   const context = getSessionEngine().getCurrentSessionContext();
   const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
   if (!context.sessionId?.trim() || !context.workspacePath?.trim() || !sidecarId) {
@@ -5423,13 +5425,25 @@ function resolveMailAdminCaller(): { sidecarId: string } | AdminResponse {
   }
   const turnOrigin = getSessionEngine().getCurrentTurnOrigin?.();
   if (turnOrigin && turnOrigin !== 'desktop') {
-    return {
-      success: false,
-      code: 'MAIL_SESSION_REQUIRED',
-      error: 'Mail is available only during an interactive desktop turn.',
-      suggestion: 'Run the command from a desktop chat turn, not from an IM group, external message, Task, Goal, or cross-session request.',
-      suggestedCommand: 'agenteam mail --help',
-    };
+    const canDelegateToRust = turnOrigin === 'im_private' || turnOrigin === 'session_inbox';
+    if (!canDelegateToRust) {
+      return {
+        success: false,
+        code: 'MAIL_SESSION_REQUIRED',
+        error: 'Mail is not available from IM groups, Tasks, Goals, or unknown origins.',
+        suggestion: 'Run the command from a desktop chat turn, or (for read-only commands when enabled) a 1v1 private IM chat or same-team 1-hop delegation.',
+        suggestedCommand: 'agenteam mail --help',
+      };
+    }
+    if (!MAIL_READONLY_COMMANDS.has(command)) {
+      return {
+        success: false,
+        code: 'MAIL_DESKTOP_ONLY_ACTION',
+        error: 'Saving attachments and reply drafts is restricted to direct desktop chat Sessions.',
+        suggestion: '1v1 private IM and same-team delegated turns only allow read-only mail commands (accounts, search, read).',
+        suggestedCommand: 'agenteam mail --help',
+      };
+    }
   }
   const enabled = getEffectiveOfficialToolIdsForSession(
     context.workspacePath,
@@ -5457,7 +5471,7 @@ export async function handleMail(
   command: MailCommand,
   payload: Record<string, unknown>,
 ): Promise<AdminResponse> {
-  const caller = resolveMailAdminCaller();
+  const caller = resolveMailAdminCaller(command);
   if ('success' in caller) return caller;
   await flushPendingSessionActivityReports();
   return wrapMailResponse(
