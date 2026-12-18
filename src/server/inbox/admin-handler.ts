@@ -25,6 +25,7 @@ import type { SessionMetadata } from '../types/session';
 
 /// Request body shape — matches CLI surface (`-p` / `--no-reply`)
 export interface AdminInboxRequest {
+  resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
   /** Target session id (must exist) */
   toSessionId: string;
   /** Prompt text (CLI -p / --prompt or --prompt-file content) */
@@ -90,6 +91,7 @@ async function buildRequestMessage(
   replyBack: boolean,
   sourceKind: InboxSourceKind,
   preallocatedMessageId?: string,
+  resultMode?: AdminInboxRequest['resultMode'],
 ): Promise<PendingInboxMessage> {
   // sanitize at construction; recipients will receive only sanitized form
   const fromLabel =
@@ -116,6 +118,7 @@ async function buildRequestMessage(
     sessionEvent: {
       version: 1,
       type: 'send.request',
+      ...(resultMode ? { resultMode } : {}),
       eventId: messageId,
       sourceKind,
       ...(sourceKind === 'internal-session'
@@ -218,6 +221,7 @@ export async function handleAdminInbox(
     sourceKind === 'external-cli' ? false : body.replyBack !== false,
     sourceKind,
     body.messageId,
+    body.resultMode,
   );
 
   // Resolve target workspace_path for dead-session resume

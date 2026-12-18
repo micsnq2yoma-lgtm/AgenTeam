@@ -64,6 +64,7 @@ describe('handleAdminSessionStart', () => {
     const result = await handleAdminSessionStart('source-session', {
       agentId: 'agent-1',
       prompt: 'Review this',
+      resultMode: 'ref',
       replyBack: true,
     }, 'internal-session');
 
@@ -79,6 +80,7 @@ describe('handleAdminSessionStart', () => {
         resultDelivery: 'send.result',
       },
     });
+    expect(JSON.parse(mocks.cancellableFetch.mock.calls[0][1].body)).toMatchObject({ resultMode: 'ref' });
     expect(mocks.cancellableFetch).toHaveBeenCalledWith(
       'http://127.0.0.1:43123/api/inbox/start-session',
       expect.objectContaining({

@@ -10,6 +10,15 @@ const { management } = vi.hoisted(() => ({ management: vi.fn() }));
 vi.mock("../utils/management-api-client", () => ({
   managementApi: management,
 }));
+const effects = vi.hoisted(() => ({
+  start: vi.fn(), send: vi.fn(), watch: vi.fn(), publish: vi.fn(), register: vi.fn(), fetch: vi.fn(),
+}));
+vi.mock("../inbox/start-admin-handler", () => ({ handleAdminSessionStart: effects.start }));
+vi.mock("../inbox/admin-handler", () => ({ handleAdminInbox: effects.send }));
+vi.mock("../inbox/watch-handler", () => ({ handleAdminSessionWatch: effects.watch }));
+vi.mock("../inbox/reply-body", () => ({ materializeReplyBody: effects.publish }));
+vi.mock("../inbox/watch-registry", () => ({ registerPendingSessionWatch: effects.register }));
+vi.mock("../utils/cancellation", () => ({ cancellableFetch: effects.fetch }));
 const ref = {
   serviceId: "00000000-0000-0000-0000-000000000001",
   networkId: "00000000-0000-0000-0000-000000000002",
@@ -22,6 +31,87 @@ describe("unified source routing", () => {
     vi.clearAllMocks();
     vi.stubEnv("AGENTEAM_SIDECAR_ID", "source-process");
   });
+  const privatePath = "/synthetic/private/result-4491.md";
+  const privateText = "PRIVATE_BODY_8831";
+  const prompt = [privateText, privatePath].join(" ");
+  const routes = [
+    ["session/start", { agentId: agent, prompt }],
+    ["session/send", { toSessionId: session, prompt }],
+    ["session/watch", { targetSessionId: session }],
+  ] as const;
+
+  for (const [route, fields] of routes) {
+    it.each(["receipt", "ref"])("rejects remote " + route + " %s without disclosure or dispatch", async resultMode => {
+      // A watch has no prompt. Seed the unreachable target response and local root instead.
+      vi.stubEnv("AGENTEAM_DATA_DIR", "/synthetic/private");
+      management.mockResolvedValue({ ok: true, outcome: { latestResult: privateText, refPath: privatePath } });
+      const outbound = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected dispatch"));
+      const logs = (["log", "warn", "error", "info", "debug", "trace"] as const)
+        .map(level => vi.spyOn(console, level).mockImplementation(() => undefined));
+      try {
+        const response = await routeNetworkRequest(route, { ...fields, resultMode }, "internal-session");
+        const code = "NETWORK_ARGUMENT_INVALID";
+        expect(response).toStrictEqual({
+          success: false, code,
+          error: "Remote sessions support full results only. Local references cannot cross devices.",
+        });
+        const calls = logs.flatMap(log => log.mock.calls);
+        expect(calls).toStrictEqual([["[agent-network] source failure", { stage: "source-arguments", code }]]);
+        const serialized = JSON.stringify({ response, calls });
+        for (const secret of [privateText, privatePath, "/synthetic/private", agent, session]) {
+          expect(serialized).not.toContain(secret);
+        }
+        expect(management).not.toHaveBeenCalled();
+        expect(outbound).not.toHaveBeenCalled();
+        for (const spy of Object.values(effects)) expect(spy).not.toHaveBeenCalled();
+      } finally {
+        outbound.mockRestore();
+        for (const log of logs) log.mockRestore();
+        management.mockReset();
+        vi.unstubAllEnvs();
+      }
+    });
+  }
+
+  for (const [route, fields] of routes) {
+    const deliveries = route === "session/watch" ? ["registered", "already_idle"] : ["accepted"];
+    for (const delivery of deliveries) {
+      it("dispatches full " + route + " once and projects " + delivery, async () => {
+        const method = route.replace("/", ".");
+        management.mockImplementationOnce(async (_path, _verb, { request }) => {
+          const params = request.operation.params;
+          const result = route === "session/watch"
+            ? { watched: true, delivery, watchId: params.watchId, targetSessionId: "legacy-session",
+                ...(delivery === "registered" ? { turnId: "turn" } : {
+                  latestResult: { text: privateText, source: "live", scope: "latest-session-result" },
+                }) }
+            : route === "session/start"
+              ? { accepted: true, asynchronous: true, agentId: "target-local-agent",
+                  sessionId: "legacy-session", messageId: params.messageId }
+              : { delivered: true, messageId: params.messageId, replyBack: true };
+          return { ok: true, outcome: { method, result } };
+        });
+        const response = await routeNetworkRequest(route, { ...fields, resultMode: "full" }, "internal-session");
+        expect(management).toHaveBeenCalledTimes(1);
+        const [path, verb, { request }] = management.mock.calls[0];
+        expect([path, verb]).toEqual(["/api/agent-network/invoke", "POST"]);
+        expect(request.operation.method).toBe(method);
+        expect(response).toMatchObject({ success: true, requestId: request.requestId });
+        const params = request.operation.params;
+        if (route === "session/watch") {
+          expect(params).toStrictEqual({ watchId: expect.any(String) });
+          expect(response).toMatchObject({ watched: true, delivery, watchId: params.watchId, targetSessionId: session });
+          if (delivery === "already_idle") expect(response?.latestResult).toMatchObject({ text: privateText });
+          else expect(response).toMatchObject({ turnId: "turn" });
+        } else {
+          expect(params).toStrictEqual({ prompt, messageId: expect.any(String), replyBack: true });
+          expect(response).toMatchObject({ messageId: params.messageId,
+            ...(route === "session/start" ? { accepted: true, sessionId: session } : { delivered: true }) });
+        }
+        for (const spy of Object.values(effects)) expect(spy).not.toHaveBeenCalled();
+      });
+    }
+  }
   it("leaves all local operations independent of the network", async () => {
     expect(
       await routeNetworkRequest(

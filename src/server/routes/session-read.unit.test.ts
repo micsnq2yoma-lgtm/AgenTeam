@@ -107,7 +107,7 @@ describe('handleSessionReadRoute', () => {
       new Request('http://local/api/session-watch/register', {
         method: 'POST',
         body: JSON.stringify({
-          watchId: 'watch-1',
+          watchId: 'watch-1', resultMode: 'receipt',
           watcherSessionId: 'watcher',
           targetSessionId: 'sid',
         }),
@@ -123,7 +123,7 @@ describe('handleSessionReadRoute', () => {
     });
     expect(mocks.registerPendingSessionWatch).toHaveBeenCalledWith(
       expect.objectContaining({
-        watchId: 'watch-1',
+        watchId: 'watch-1', resultMode: 'receipt',
         watcherSessionId: 'watcher',
         targetSessionId: 'sid',
         targetStateAtRegistration: 'running',

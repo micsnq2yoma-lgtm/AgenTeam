@@ -498,6 +498,7 @@ export interface EmployeeHirePayload extends Record<string, unknown> {
   permissionMode?: unknown;
   persona?: unknown;
   prompt?: unknown;
+  resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
   replyBack?: unknown;
   employeeId?: unknown;
 }
@@ -726,6 +727,7 @@ export async function handleEmployeeHire(
         {
           agentId: teamId,
           prompt: promptText,
+          ...(payload.resultMode ? { resultMode: payload.resultMode } : {}),
           replyBack: deps.sourceKind === 'external-cli' ? false : payload.replyBack !== false,
           title: name,
           runtime: effectiveRuntime,
@@ -923,7 +925,7 @@ export function resolveEmployeeActiveTarget(
 }
 
 export async function handleEmployeeSend(
-  payload: { employeeId?: string; id?: string; prompt?: string; replyBack?: boolean },
+  payload: { employeeId?: string; id?: string; prompt?: string; replyBack?: boolean; resultMode?: import('../../shared/inboxResultMode').InboxResultMode },
   deps: EmployeeAdminDeps,
 ): Promise<EmployeeAdminResult> {
   const rawEmployeeId = (payload.employeeId ?? payload.id ?? '').trim();
@@ -957,6 +959,7 @@ export async function handleEmployeeSend(
     {
       toSessionId: activeSessionId,
       prompt,
+      ...(payload.resultMode ? { resultMode: payload.resultMode } : {}),
       replyBack: deps.sourceKind === 'external-cli' ? false : payload.replyBack !== false,
     },
     deps.sourceKind,

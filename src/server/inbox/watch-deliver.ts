@@ -1,3 +1,4 @@
+import { materializeReplyBody } from './reply-body';
 import { randomUUID } from 'crypto';
 
 import { cancellableFetch } from '../utils/cancellation';
@@ -29,8 +30,8 @@ export async function deliverSessionWatchEvents(
     return;
   }
 
-  const latestResult = buildReplyBody(payload);
-  const isError = !!payload.error;
+  const fullText = buildReplyBody(payload);
+  const isError = !!payload.error || payload.terminalStatus === 'error' || payload.terminalStatus === 'stopped';
 
   await Promise.all([reply, ...watches.map(async watch => {
     // A later queued turn cannot settle an observation of an earlier turn.
@@ -44,13 +45,26 @@ export async function deliverSessionWatchEvents(
     }
 
     const matchingReplies = replies.filter(item => !item.meta.networkReturn && !watch.networkReturn
+      && (watch.resultMode ?? 'full') === (item.meta.resultMode ?? 'full')
       && payload.turnId && watch.turnId === payload.turnId && watch.watcherSessionId === item.meta.fromSessionId);
     if (matchingReplies.length > 0) {
-      if ((await Promise.all(matchingReplies.map(item => item.delivery))).some(Boolean)) ackPendingSessionWatch(watch.watchId);
+      if ((await Promise.all(matchingReplies.map(item => item.delivery))).every(Boolean)) ackPendingSessionWatch(watch.watchId);
       return;
     }
 
     const eventId = randomUUID();
+    let latestResult = fullText;
+    if (!watch.networkReturn) {
+      try {
+        latestResult = (await materializeReplyBody(fullText, {
+          messageId: eventId, resultMode: watch.resultMode, turnId: payload.turnId,
+          status: isError ? 'error' : 'ok', requestEventIds: payload.requestEventIds,
+        })).text;
+      } catch {
+        console.error('[session-watch] result storage failed');
+        return;
+      }
+    }
     const message: PendingInboxMessage = {
       messageId: eventId,
       fromSessionId: currentSessionId,
@@ -71,7 +85,7 @@ export async function deliverSessionWatchEvents(
         targetSessionId: watch.watcherSessionId,
         targetStateAtRegistration: watch.targetStateAtRegistration,
         finalState: isError ? 'error' : 'idle',
-        terminalReason: payload.error?.code ?? 'completed',
+        terminalReason: payload.error?.code ?? (isError ? payload.terminalStatus : 'completed'),
         createdAt: new Date().toISOString(),
         latestResult,
         ...(payload.turnId ? { turnId: payload.turnId } : {}),
@@ -82,6 +96,7 @@ export async function deliverSessionWatchEvents(
     };
 
     if (watch.networkReturn) {
+      if (watch.resultMode !== undefined && watch.resultMode !== 'full') return;
       // Remote watches are one-shot even when the original source disappears.
       // Keeping them pending would replay a result after a later reconnection.
       try { await deliverNetworkReturn(watch.networkReturn, message.sessionEvent!); }

@@ -60,7 +60,8 @@ export async function deliverInboxReply(
 ): Promise<boolean> {
   const watchIds = payload.turnId ? listPendingSessionWatches().filter(watch =>
     watch.turnId === payload.turnId && watch.targetSessionId === currentSessionId &&
-    watch.watcherSessionId === inboxMeta.fromSessionId).map(watch => watch.watchId) : [];
+    watch.watcherSessionId === inboxMeta.fromSessionId && !watch.networkReturn && !inboxMeta.networkReturn &&
+    (watch.resultMode ?? 'full') === (inboxMeta.resultMode ?? 'full')).map(watch => watch.watchId) : [];
   // Derive reply sender label (= this session, the target that produced the reply)
   const myMeta = getSessionMetadata(currentSessionId) ?? null;
   const rawLabel = deriveSessionLabel(
@@ -71,30 +72,28 @@ export async function deliverInboxReply(
 
   const messageId = randomUUID();
   const fullText = buildReplyBody(payload);
+  const failed = !!payload.error || payload.terminalStatus === 'error' || payload.terminalStatus === 'stopped';
   // A remote network return may be consumed on another device, where a local
   // ref path is unreadable — keep those payloads inline so nothing is lost.
   let materialized: MaterializedReply = { text: fullText };
+  // Recovered metadata can predate admission checks. Never send a local reference remotely.
+  if (inboxMeta.networkReturn && inboxMeta.resultMode !== undefined && inboxMeta.resultMode !== 'full') return false;
   if (!inboxMeta.networkReturn) {
     try {
       materialized = await materializeReplyBody(fullText, {
         messageId,
-        status: payload.error ? 'error' : 'ok',
+        resultMode: inboxMeta.resultMode,
+        status: failed ? 'error' : 'ok',
         turnId: payload.turnId,
         requestEventIds: [inboxMeta.originalMessageId],
       });
-    } catch (error) {
-      // Ref storage is an optimization; a read-only/full workspace must never
-      // cost the caller the actual result. Fall back to the inline body.
-      console.warn('[inbox/reply] ref persistence failed — sending full inline body:', error);
-      materialized = { text: fullText };
+    } catch {
+      // Keep the request pending. Never downgrade a protected result to inline.
+      console.error('[inbox/reply] result storage failed');
+      return false;
     }
   }
   const text = materialized.text;
-  if (materialized.refPath) {
-    console.log(
-      `[inbox/reply] long reply persisted to ref ${materialized.refPath} (${Buffer.byteLength(fullText, 'utf8')} bytes)`,
-    );
-  }
   const createdAt = new Date().toISOString();
   const message: PendingInboxMessage = {
     messageId,
@@ -114,8 +113,8 @@ export async function deliverInboxReply(
       sourceSessionId: currentSessionId,
       sourceLabel: fromLabel,
       targetSessionId: inboxMeta.fromSessionId,
-      status: payload.error ? 'error' : 'ok',
-      terminalReason: payload.error ? 'error' : 'completed',
+      status: failed ? 'error' : 'ok',
+      terminalReason: failed ? payload.terminalStatus === 'stopped' ? 'stopped' : 'error' : 'completed',
       errorCode: payload.error?.code,
       createdAt,
       payload: text,

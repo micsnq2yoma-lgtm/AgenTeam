@@ -193,12 +193,12 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     });
 
     // send routes to employee.activeSessionId
-    const sent = await handleEmployeeSend({ employeeId, prompt: 'Start Phase 2A' }, deps);
+    const sent = await handleEmployeeSend({ employeeId, prompt: 'Start Phase 2A', resultMode: 'receipt' }, deps);
     expect(sent.success).toBe(true);
     expect(sent.sessionId).toBe(firstSessionId);
     expect(deps.sendInbox).toHaveBeenCalledWith(
       'coord-session',
-      expect.objectContaining({ toSessionId: firstSessionId, prompt: 'Start Phase 2A' }),
+      expect.objectContaining({ toSessionId: firstSessionId, prompt: 'Start Phase 2A', resultMode: 'receipt' }),
       'internal-session',
     );
 

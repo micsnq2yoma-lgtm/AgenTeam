@@ -1,3 +1,4 @@
+import { isInboxResultMode } from '../../shared/inboxResultMode';
 // Session Inbox drain handler — POST /api/inbox/drain (PRD 0.2.18).
 //
 // 由 Rust 端 `cmd_inbox_deliver` 在 push pending_inbox_messages 后调用,把同样
@@ -128,6 +129,10 @@ export function buildTurnMeta(msg: PendingInboxMessage): InboxTurnMeta | undefin
   if (networkReturn === null || networkReturn && msg.sourceKind === 'external-cli') {
     throw new Error('invalid network return context');
   }
+  const mode = msg.sessionEvent?.type === 'send.request' ? msg.sessionEvent.resultMode : undefined;
+  if (mode !== undefined && (!isInboxResultMode(mode) || (networkReturn && mode !== 'full'))) {
+    throw new Error('invalid result mode');
+  }
   if (msg.kind === 'reply') return undefined;
   if (msg.kind === 'event') return undefined;
   if (!msg.replyBack) return undefined;
@@ -139,6 +144,7 @@ export function buildTurnMeta(msg: PendingInboxMessage): InboxTurnMeta | undefin
     fromLabel: msg.fromLabel,
     replyBack: true,
     originalMessageId: msg.messageId,
+    ...(mode ? { resultMode: mode } : {}),
     originalSnippet: buildInReplyToSnippet(msg.text),
     ...(networkReturn ? { networkReturn } : {}),
   };

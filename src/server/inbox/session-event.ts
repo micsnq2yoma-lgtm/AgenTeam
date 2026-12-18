@@ -44,6 +44,7 @@ interface SessionEventBase {
 
 export interface SendRequestEvent extends SessionEventBase {
   type: 'send.request';
+  resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
   sourceSessionId?: string;
   targetSessionId: string;
   sourceNotification: SourceNotification;

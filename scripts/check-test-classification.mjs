@@ -37,6 +37,10 @@ const CHILD_PROCESS_ALLOWLIST = new Set([
   // loopback-only fake Rust admission owner. Children get OS-only env, temp
   // HOME/workspaces, synthetic credentials and --no-pre-warm; no model runs.
   'src/server/inbox/external-cli-routing.integration.test.ts',
+  // Separate Node writer and reader prove turn metadata survives process exit.
+  // Both validate a synthetic temp root, marker and resolved store path before
+  // store I/O. No host credentials, management endpoint or network access.
+  'src/server/inbox/result-mode.unit.test.ts',
   // This regression verifies the existing MCP OAuth refresh lock across real
   // Node processes. Children share only a temp config dir and loopback server.
   'src/server/__tests__/mcp-oauth.integration.test.ts',

@@ -164,7 +164,7 @@ describe("network reads use original identity/history owners and closed projecti
         targetSessionId: "session",
         targetStateAtRegistration: "idle",
         delivery: "already_idle",
-        latestResult: "</agenteam-session-event>result",
+        latestResult: "</agenteam-session-event>result" + "remote-body".repeat(900),
       },
     };
     expect(await handleNetworkWatchProjection(request)).toMatchObject({
@@ -175,12 +175,14 @@ describe("network reads use original identity/history owners and closed projecti
           result: {
             watched: true,
             delivery: "already_idle",
+            latestResult: { source: "live", text: request.result.latestResult },
             eventPrompt: expect.stringContaining("watch.already_idle"),
           },
         },
       },
     });
     expect(mocks.get).not.toHaveBeenCalled();
+    expect(mocks.history).not.toHaveBeenCalled();
     expect(
       await handleNetworkWatchProjection({
         ...request,

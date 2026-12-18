@@ -71,6 +71,8 @@ fn drain_outcome(message_id: &str, response: Result<DrainResponse, String>) -> D
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FreshSessionStartRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_mode: Option<super::types::InboxResultMode>,
     pub agent_id: String,
     pub workspace_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -467,6 +469,16 @@ pub(crate) async fn prepare_fresh_session(
     };
     if let Some(id) = network_message_id {
         message.message_id = id;
+    }
+    if let Some(mode) = request.result_mode {
+        message.session_event = Some(serde_json::json!({
+            "version": 1, "type": "send.request", "eventId": message.message_id,
+            "sourceSessionId": message.from_session_id, "sourceKind": request.source_kind,
+            "sourceLabel": message.from_label, "targetSessionId": message.to_session_id,
+            "createdAt": chrono::Utc::now().to_rfc3339(), "payload": message.text,
+            "sourceNotification": if request.reply_back { "auto" } else { "none" },
+            "resultMode": mode,
+        }));
     }
     let owner_id = format!("inbox-start-{}", uuid::Uuid::new_v4());
     let transient_owner = SidecarOwner::Agent(owner_id);
@@ -877,6 +889,7 @@ mod tests {
     #[test]
     fn fresh_start_request_uses_the_camel_case_management_contract() {
         let request = FreshSessionStartRequest {
+            result_mode: None,
             agent_id: "agent-1".to_string(),
             workspace_path: "/workspace".to_string(),
             from_session_id: Some("source-session".to_string()),
@@ -906,6 +919,7 @@ mod tests {
     #[test]
     fn fresh_start_request_serializes_optional_session_overrides() {
         let request = FreshSessionStartRequest {
+            result_mode: Some(crate::inbox::types::InboxResultMode::Receipt),
             agent_id: "agent-1".to_string(),
             workspace_path: "/workspace".to_string(),
             from_session_id: Some("source-session".to_string()),
@@ -931,6 +945,7 @@ mod tests {
                 "title": "Gemini 员工四号",
                 "model": "gemini-4-neon",
                 "reasoningEffort": "high",
+                "resultMode": "receipt",
             })
         );
     }
@@ -938,6 +953,7 @@ mod tests {
     #[test]
     fn fresh_external_start_has_no_source_session_or_reply_channel() {
         let request = FreshSessionStartRequest {
+            result_mode: None,
             agent_id: "agent-1".to_string(),
             workspace_path: "/workspace".to_string(),
             from_session_id: None,
