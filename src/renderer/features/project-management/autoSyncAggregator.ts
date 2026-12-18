@@ -177,6 +177,28 @@ function isWithinRecentWindow(value: string | number | undefined | null, nowMs: 
   return nowMs - parsed <= windowDays * DAY_MS;
 }
 
+function isBackgroundAutomationTask(task: Task): boolean {
+  return (
+    task.executionMode === 'recurring'
+    || task.executionMode === 'scheduled'
+    || task.executionMode === 'loop'
+    || Boolean(task.cronExpression?.trim())
+    || (typeof task.intervalMinutes === 'number' && task.intervalMinutes > 0)
+  );
+}
+
+function hasExplicitUserApprovalBlocker(task: Task, liveSessionAct?: SessionActivity): boolean {
+  if ((task.missingEvidence ?? []).length > 0) return true;
+  if (
+    task.completionEvidence?.some(
+      (entry) => entry.required && entry.status === 'pending' && entry.kind === 'human_approval',
+    )
+  ) {
+    return true;
+  }
+  return liveSessionAct === 'waiting_for_user';
+}
+
 export function aggregateProjectManagementItems({
   projects,
   agents,
@@ -215,6 +237,18 @@ export function aggregateProjectManagementItems({
     }
   }
 
+  const liveSessionIds = new Set<string>();
+  for (const session of sessions) {
+    if (session.id) liveSessionIds.add(session.id);
+  }
+  const archivedEmployeeSessionIds = collectArchivedEmployeeSessionIds(liveEmployees);
+  const isLiveTargetSession = (sessionId?: string | null): sessionId is string =>
+    Boolean(
+      sessionId
+      && liveSessionIds.has(sessionId)
+      && !archivedEmployeeSessionIds.has(sessionId),
+    );
+
   const claimedSessionIds = new Set<string>();
   const taskIds = new Set<string>();
   const autoItems: ProjectItem[] = [];
@@ -226,14 +260,20 @@ export function aggregateProjectManagementItems({
     if (task.status === 'archived') continue;
 
     const autoKey = `task:${task.id}`;
-    const targetSessionId =
+    const rawTargetSessionId =
       task.lastExecution?.sessionId
       ?? task.preselectedSessionId
       ?? task.sessionIds[0];
 
-    if (targetSessionId) {
-      claimedSessionIds.add(targetSessionId);
+    if (rawTargetSessionId) {
+      claimedSessionIds.add(rawTargetSessionId);
     }
+    const targetSessionId = isLiveTargetSession(rawTargetSessionId)
+      ? rawTargetSessionId
+      : undefined;
+    const hasDeadSessionRef = Boolean(rawTargetSessionId && !targetSessionId);
+    const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
+    const isBackgroundAuto = isBackgroundAutomationTask(task);
 
     const missing = task.missingEvidence ?? [];
     if (hiddenSet.has(autoKey) && !missing.length) continue;
@@ -271,9 +311,16 @@ export function aggregateProjectManagementItems({
       progressPercent = 100;
       blockerNote = t('projectManagement.sleep');
     } else if (task.status === 'blocked') {
-      status = 'waiting_user';
-      progressPercent = 75;
-      blockerNote = task.lastExecution?.error?.trim() || t('projectManagement.blocked');
+      const explicitApproval = hasExplicitUserApprovalBlocker(task, liveSessionAct);
+      if ((isBackgroundAuto && !explicitApproval) || (hasDeadSessionRef && !explicitApproval)) {
+        status = 'paused';
+        progressPercent = 75;
+        blockerNote = task.lastExecution?.error?.trim() || t('projectManagement.blocked');
+      } else {
+        status = 'waiting_user';
+        progressPercent = 75;
+        blockerNote = task.lastExecution?.error?.trim() || t('projectManagement.blocked');
+      }
     } else if (task.status === 'running') {
       status = 'in_progress';
       progressPercent = 55;
@@ -299,14 +346,18 @@ export function aggregateProjectManagementItems({
       progressPercent = 100;
     }
 
-    // Elevate to waiting_user if its active session is currently waiting_for_user or errored.
-    const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
-    if (!task.dormant && liveSessionAct === 'waiting_for_user' && status !== 'done') {
-      status = 'waiting_user';
-      blockerNote = blockerNote ?? t('projectManagement.taskWait');
-    } else if (!task.dormant && liveSessionAct === 'error' && status !== 'done') {
-      status = 'waiting_user';
-      blockerNote = blockerNote ?? t('projectManagement.taskError');
+    // Only live active tasks (never stopped/paused or done) can be elevated by live session activity.
+    // Background recurring/scheduled/loop tasks only elevate on explicit waiting_for_user, never on transient error.
+    if (!task.dormant && status !== 'done' && status !== 'paused') {
+      if (liveSessionAct === 'waiting_for_user') {
+        status = 'waiting_user';
+        blockerNote = blockerNote ?? t('projectManagement.taskWait');
+      } else if (liveSessionAct === 'error') {
+        if (!isBackgroundAuto) {
+          status = 'waiting_user';
+        }
+        blockerNote = blockerNote ?? t('projectManagement.taskError');
+      }
     }
 
     const rawStart = toLocalDateOrFallback(task.lastExecutedAt ?? task.createdAt, todayIso);
@@ -360,10 +411,13 @@ export function aggregateProjectManagementItems({
     if (cron.managedKind || isManagedScheduledJob(cron)) continue;
 
     const autoKey = `cron:${cron.id}`;
-    const targetSessionId = cron.internalSessionId || cron.sessionId || undefined;
-    if (targetSessionId) {
-      claimedSessionIds.add(targetSessionId);
+    const rawTargetSessionId = cron.internalSessionId || cron.sessionId || undefined;
+    if (rawTargetSessionId) {
+      claimedSessionIds.add(rawTargetSessionId);
     }
+    const targetSessionId = isLiveTargetSession(rawTargetSessionId)
+      ? rawTargetSessionId
+      : undefined;
 
     if (hiddenSet.has(autoKey)) continue;
 
@@ -390,11 +444,12 @@ export function aggregateProjectManagementItems({
     }
 
     const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
-    if (liveSessionAct === 'waiting_for_user' && status !== 'done') {
+    if (liveSessionAct === 'waiting_for_user' && status !== 'done' && status !== 'paused') {
       status = 'waiting_user';
       blockerNote = blockerNote ?? t('projectManagement.cronWait');
-    } else if (liveSessionAct === 'error' && status !== 'done') {
-      status = 'waiting_user';
+    } else if (liveSessionAct === 'error' && status !== 'done' && status !== 'paused') {
+      // Legacy cron tasks are background periodic automations: surface error context
+      // without falsely elevating them into waiting_user.
       blockerNote = cron.lastError?.trim() || t('projectManagement.cronError');
     }
 
@@ -443,7 +498,7 @@ export function aggregateProjectManagementItems({
   // 2. Active / Recent Team Sessions -> auto-session
   const sessionVisibilityPolicy = {
     showAutomationSessions: false,
-    archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(liveEmployees),
+    archivedEmployeeSessionIds,
   };
 
   for (const session of sessions) {
@@ -538,11 +593,20 @@ export function aggregateProjectManagementItems({
   const normalizedManual = manualItems.map((item) => {
     if (item.autoKey) manualAutoKeys.add(item.autoKey);
     const project = findItemProject(item, visibleProjects);
-    return {
+    const hasDeadManualTarget = Boolean(
+      sessions.length > 0
+      && item.targetSessionId?.trim()
+      && !isLiveTargetSession(item.targetSessionId.trim()),
+    );
+    const normalized: ProjectItem = {
       ...item,
       ...(project ? { teamId: project.id, teamName: projectTeamName(project, agents) } : {}),
       source: item.source ?? ('manual' as const),
     };
+    if (hasDeadManualTarget) {
+      delete normalized.targetSessionId;
+    }
+    return normalized;
   });
 
   const merged = [

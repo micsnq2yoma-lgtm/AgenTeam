@@ -256,15 +256,26 @@ export default function ProjectManagementPage({
     [items, selectedItemId],
   );
 
+  const liveSessionIds = useMemo(
+    () => new Set(sessions.map((session) => session.id)),
+    [sessions],
+  );
+
   const resolveLeaderTarget = useCallback(
     (item: ProjectItem): { sessionId?: string; project?: Project } => {
       const matchedProject = findItemProject(item, projects)
         ?? (!item.teamId && !item.teamAgentId && !item.workspacePath
           ? projects.find((p) => projectTeamName(p, agents) === item.teamName)
           : undefined);
-      // Auto-synced items jump directly to their own live session.
-      if (item.source && item.source !== 'manual' && item.targetSessionId?.trim()) {
-        return { sessionId: item.targetSessionId.trim(), project: matchedProject };
+      const isLiveOrUnloaded = (sid: string) =>
+        sessions.length === 0 || liveSessionIds.has(sid);
+      // Auto-synced items only jump when their target session still exists in live sessions.
+      if (item.source && item.source !== 'manual') {
+        const sid = item.targetSessionId?.trim();
+        if (sid && liveSessionIds.has(sid)) {
+          return { sessionId: sid, project: matchedProject };
+        }
+        return {};
       }
       // Manual items prefer the team leader's current live activeSessionId over a potentially stale snapshot.
       if (matchedProject?.agentId) {
@@ -273,16 +284,17 @@ export default function ProjectManagementPage({
           identityIds.includes(employeeTeamId(e)),
         );
         const leader = teamEmps.find((e) => isLeaderEmployee(e)) ?? teamEmps[0];
-        if (leader?.activeSessionId) {
+        if (leader?.activeSessionId && isLiveOrUnloaded(leader.activeSessionId)) {
           return { sessionId: leader.activeSessionId, project: matchedProject };
         }
       }
-      if (item.targetSessionId?.trim()) {
-        return { sessionId: item.targetSessionId.trim(), project: matchedProject };
+      const manualSid = item.targetSessionId?.trim();
+      if (manualSid && isLiveOrUnloaded(manualSid)) {
+        return { sessionId: manualSid, project: matchedProject };
       }
       return { project: matchedProject };
     },
-    [agents, employees, projects],
+    [agents, employees, liveSessionIds, projects, sessions.length],
   );
 
   const handleJumpToLeader = useCallback(

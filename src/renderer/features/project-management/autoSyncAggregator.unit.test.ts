@@ -586,4 +586,218 @@ describe('aggregateProjectManagementItems', () => {
     expect(keys).toEqual(['dead-team-only', 'legacy-id-only', 'session:sess-legacy-id', 'session:sess-missing-team']);
     expect(items.find((item) => item.id === 'dead-team-only')?.teamName).toBe('旧名');
   });
+
+  it('never elevates stopped tasks to waiting_user even when their session has historical error or waiting activity', () => {
+    const now = Date.now();
+    const recentIso = new Date(now - 30 * 60_000).toISOString();
+    const sessions: SessionMetadata[] = [
+      makeSession({ id: 'sess-stopped-err', title: '已停止报错会话', createdAt: recentIso, lastActiveAt: recentIso }),
+      makeSession({ id: 'sess-stopped-wait', title: '已停止等待会话', createdAt: recentIso, lastActiveAt: recentIso }),
+    ];
+    const activity = new Map<string, SessionActivity>([
+      ['sess-stopped-err', 'error'],
+      ['sess-stopped-wait', 'waiting_for_user'],
+    ]);
+    const tasks: Task[] = [
+      makeTask({
+        id: 'task-stopped-err',
+        name: '已停止的巡检任务',
+        status: 'stopped',
+        sessionIds: ['sess-stopped-err'],
+        createdAt: now - 2 * 60 * 60_000,
+        updatedAt: now - 10 * 60_000,
+      }),
+      makeTask({
+        id: 'task-stopped-wait',
+        name: '已停止的确认任务',
+        status: 'stopped',
+        sessionIds: ['sess-stopped-wait'],
+        createdAt: now - 2 * 60 * 60_000,
+        updatedAt: now - 5 * 60_000,
+      }),
+    ];
+
+    const items = aggregateProjectManagementItems({
+      projects: PROJECTS,
+      employees: EMPLOYEES,
+      sessions,
+      sessionActivity: activity,
+      tasks,
+      manualItems: [],
+      nowMs: now,
+    });
+
+    const stoppedErr = items.find((i) => i.autoKey === 'task:task-stopped-err')!;
+    const stoppedWait = items.find((i) => i.autoKey === 'task:task-stopped-wait')!;
+    expect(stoppedErr.status).toBe('paused');
+    expect(stoppedWait.status).toBe('paused');
+  });
+
+  it('does not mislabel background periodic/automation tasks as waiting_user unless explicitly awaiting user approval or input', () => {
+    const now = Date.now();
+    const recentIso = new Date(now - 20 * 60_000).toISOString();
+    const sessions: SessionMetadata[] = [
+      makeSession({ id: 'sess-bg-err', title: '周期报错会话', createdAt: recentIso, lastActiveAt: recentIso }),
+      makeSession({ id: 'sess-bg-wait', title: '周期明确等审批会话', createdAt: recentIso, lastActiveAt: recentIso }),
+      makeSession({ id: 'sess-cron-err', title: '旧版定时报错会话', createdAt: recentIso, lastActiveAt: recentIso }),
+    ];
+    const activity = new Map<string, SessionActivity>([
+      ['sess-bg-err', 'error'],
+      ['sess-bg-wait', 'waiting_for_user'],
+      ['sess-cron-err', 'error'],
+    ]);
+    const tasks: Task[] = [
+      makeTask({
+        id: 'task-recurring-blocked',
+        name: '周期任务非审批阻塞',
+        status: 'blocked',
+        executionMode: 'recurring',
+        intervalMinutes: 30,
+        sessionIds: [],
+        lastExecution: { at: now - 15 * 60_000, trigger: 'scheduled', success: false, durationMs: 500, error: '上游超时' },
+        createdAt: now - 3 * 60 * 60_000,
+        updatedAt: now - 15 * 60_000,
+      }),
+      makeTask({
+        id: 'task-recurring-err',
+        name: '周期任务会话瞬时错误',
+        status: 'running',
+        executionMode: 'recurring',
+        cronExpression: '*/15 * * * *',
+        sessionIds: ['sess-bg-err'],
+        createdAt: now - 3 * 60 * 60_000,
+        updatedAt: now - 10 * 60_000,
+      }),
+      makeTask({
+        id: 'task-recurring-approval',
+        name: '周期任务明确需人工审批',
+        status: 'blocked',
+        executionMode: 'recurring',
+        intervalMinutes: 60,
+        sessionIds: [],
+        completionEvidence: [
+          { id: 'ev-approve', label: '发版审批', kind: 'human_approval', required: true, status: 'pending' },
+        ],
+        createdAt: now - 3 * 60 * 60_000,
+        updatedAt: now - 5 * 60_000,
+      }),
+      makeTask({
+        id: 'task-recurring-live-wait',
+        name: '周期任务实时提问等待用户',
+        status: 'running',
+        executionMode: 'recurring',
+        intervalMinutes: 60,
+        sessionIds: ['sess-bg-wait'],
+        createdAt: now - 3 * 60 * 60_000,
+        updatedAt: now - 5 * 60_000,
+      }),
+    ];
+    const cronTasks: CronTask[] = [
+      {
+        id: 'cron-err-bg',
+        name: '旧版周期巡检报错',
+        workspacePath: '/work/atm',
+        sessionId: 'sess-cron-err',
+        prompt: '巡检',
+        intervalMinutes: 30,
+        endConditions: { aiCanExit: false },
+        runMode: 'single_session',
+        status: 'running',
+        executionCount: 2,
+        lastError: '网络抖动',
+        createdAt: recentIso,
+        updatedAt: recentIso,
+        notifyEnabled: false,
+      },
+    ];
+
+    const items = aggregateProjectManagementItems({
+      projects: PROJECTS,
+      employees: EMPLOYEES,
+      sessions,
+      sessionActivity: activity,
+      tasks,
+      cronTasks,
+      manualItems: [],
+      nowMs: now,
+    });
+
+    const byKey = new Map(items.map((i) => [i.autoKey, i]));
+    expect(byKey.get('task:task-recurring-blocked')?.status).toBe('paused');
+    expect(byKey.get('task:task-recurring-blocked')?.blockerNote).toBe('上游超时');
+    expect(byKey.get('task:task-recurring-err')?.status).toBe('in_progress');
+    expect(byKey.get('cron:cron-err-bg')?.status).toBe('in_progress');
+    expect(byKey.get('cron:cron-err-bg')?.blockerNote).toBe('网络抖动');
+    // Explicit human approval or live waiting_for_user still elevates to waiting_user.
+    expect(byKey.get('task:task-recurring-approval')?.status).toBe('waiting_user');
+    expect(byKey.get('task:task-recurring-live-wait')?.status).toBe('waiting_user');
+  });
+
+  it('strips dead or archived targetSessionId and prevents dead session activity from creating waiting_user noise', () => {
+    const now = Date.now();
+    const recentIso = new Date(now - 10 * 60_000).toISOString();
+    const employeesWithArchived: EmployeeRecord[] = [
+      {
+        ...EMPLOYEES[0],
+        archivedSessionIds: ['sess-archived-dead'],
+      },
+    ];
+    const sessions: SessionMetadata[] = [
+      makeSession({ id: 'sess-alive', title: '存活会话', createdAt: recentIso, lastActiveAt: recentIso }),
+      makeSession({ id: 'sess-archived-dead', title: '已归档会话', createdAt: recentIso, lastActiveAt: recentIso }),
+    ];
+    const activity = new Map<string, SessionActivity>([
+      ['sess-missing', 'waiting_for_user'],
+      ['sess-archived-dead', 'error'],
+    ]);
+    const tasks: Task[] = [
+      makeTask({
+        id: 'task-dead-session',
+        name: '引用已删会话的阻塞任务',
+        status: 'blocked',
+        sessionIds: ['sess-missing'],
+        createdAt: now - 60 * 60_000,
+        updatedAt: now - 5 * 60_000,
+      }),
+      makeTask({
+        id: 'task-archived-session',
+        name: '引用归档会话的运行任务',
+        status: 'running',
+        sessionIds: ['sess-archived-dead'],
+        createdAt: now - 60 * 60_000,
+        updatedAt: now - 5 * 60_000,
+      }),
+      makeTask({
+        id: 'task-alive-session',
+        name: '引用存活会话的任务',
+        status: 'running',
+        sessionIds: ['sess-alive'],
+        createdAt: now - 60 * 60_000,
+        updatedAt: now - 5 * 60_000,
+      }),
+    ];
+
+    const items = aggregateProjectManagementItems({
+      projects: PROJECTS,
+      employees: employeesWithArchived,
+      sessions,
+      sessionActivity: activity,
+      tasks,
+      manualItems: [],
+      nowMs: now,
+    });
+
+    const byKey = new Map(items.map((i) => [i.autoKey, i]));
+    const deadTask = byKey.get('task:task-dead-session')!;
+    expect(deadTask.targetSessionId).toBeUndefined();
+    expect(deadTask.status).toBe('paused');
+
+    const archivedTask = byKey.get('task:task-archived-session')!;
+    expect(archivedTask.targetSessionId).toBeUndefined();
+    expect(archivedTask.status).toBe('in_progress');
+
+    const aliveTask = byKey.get('task:task-alive-session')!;
+    expect(aliveTask.targetSessionId).toBe('sess-alive');
+    expect(aliveTask.status).toBe('in_progress');
+  });
 });
