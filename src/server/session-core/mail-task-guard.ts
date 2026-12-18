@@ -34,9 +34,20 @@ const WORKSPACE_SCOPED_SEARCH_TOOLS = new Set([
   'LS',
 ]);
 
-// Reject any shell metacharacter, variable expansion, redirection, pipeline,
-// command substitution, or control character before argv parsing.
-const FORBIDDEN_SHELL_CHARS = /[;&|`><$%\r\n\0]/;
+// Reject any shell metacharacter, tilde expansion, backslash escape, brace/glob
+// expansion, subshell, comment, or variable expansion at the raw command string
+// layer so the executing shell cannot rewrite literal argv.
+const FORBIDDEN_SHELL_CHARS = /[;&|`><$%~\\{}*?[\]()#!]/;
+
+function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
 
 const MAIL_SUBCOMMAND_FLAGS: Record<string, { valueFlags: Set<string>; boolFlags: Set<string> }> = {
   accounts: {
@@ -116,11 +127,14 @@ export function evaluateMailTaskGuardActivation(
   }
   if (hasPrimary) {
     const primary = tryReadJsonObject(configPath);
-    if (primary.ok) {
-      return isMailAuthorizedTask(id, primary.value as { mailAccessPolicy?: MailAccessPolicyLike })
-        ? { active: true, reason: 'authorized' }
-        : { active: false, reason: 'not_authorized' };
+    if (!primary.ok) {
+      // P1-1R: if the primary config exists but is corrupt/unreadable, never
+      // fall back to a potentially stale `.bak` that might return not_authorized.
+      return { active: true, reason: 'config_unreadable_fail_closed' };
     }
+    return isMailAuthorizedTask(id, primary.value as { mailAccessPolicy?: MailAccessPolicyLike })
+      ? { active: true, reason: 'authorized' }
+      : { active: false, reason: 'not_authorized' };
   }
   if (hasBak) {
     const backup = tryReadJsonObject(bakPath);
@@ -225,11 +239,40 @@ export function isCanonicalPathInsideWorkspace(
 }
 
 /**
+ * Stricter variant for `--file` inputs: the target file MUST already exist on
+ * disk, MUST NOT be a symlink, and MUST canonicalize inside the workspace root.
+ */
+export function isExistingCanonicalFileInsideWorkspace(
+  workspacePath: string,
+  candidatePath: string,
+): boolean {
+  if (!isCanonicalPathInsideWorkspace(workspacePath, candidatePath)) {
+    return false;
+  }
+  const lexicalWorkspace = resolve(workspacePath);
+  const resolvedTarget = isAbsolute(candidatePath)
+    ? resolve(candidatePath)
+    : resolve(lexicalWorkspace, candidatePath);
+  try {
+    const stat = lstatSync(resolvedTarget);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return false;
+    }
+    const realWorkspace = realpathSync(workspacePath);
+    const realTarget = realpathSync(resolvedTarget);
+    return isPrefixInside(realWorkspace, realTarget);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Strict, shell-free argv tokenizer. Supports single/double quotes for paths
- * with spaces, rejects any shell metacharacter, control char, or unclosed quote.
+ * with spaces, rejects any shell metacharacter, expansion/glob/escape char,
+ * control char, or unclosed quote at the raw command string layer.
  */
 export function tokenizeSafeCommand(command: string): string[] | null {
-  if (!command.trim() || FORBIDDEN_SHELL_CHARS.test(command)) {
+  if (!command.trim() || hasAsciiControlChar(command) || FORBIDDEN_SHELL_CHARS.test(command)) {
     return null;
   }
   const tokens: string[] = [];
@@ -252,7 +295,7 @@ export function tokenizeSafeCommand(command: string): string[] | null {
       tokenStarted = true;
       continue;
     }
-    if (ch === ' ' || ch === '\t') {
+    if (ch === ' ') {
       if (tokenStarted) {
         tokens.push(current);
         current = '';
@@ -370,8 +413,8 @@ function validateAnydocCliArgs(args: string[], workspacePath: string): string | 
     if (!fileArg || /^[a-z][a-z0-9+.-]*:\/\//i.test(fileArg)) {
       return '`agenteam anydoc convert` requires a local `--file` path inside the Task workspace.';
     }
-    if (!isCanonicalPathInsideWorkspace(workspacePath, fileArg)) {
-      return '`agenteam anydoc convert --file` must resolve canonically inside the Task workspace.';
+    if (!isExistingCanonicalFileInsideWorkspace(workspacePath, fileArg)) {
+      return '`agenteam anydoc convert --file` must be an existing non-symlink file canonically inside the Task workspace.';
     }
     if (outputArg !== null && !isCanonicalPathInsideWorkspace(workspacePath, outputArg)) {
       return '`agenteam anydoc convert --output` must resolve canonically inside the Task workspace.';
@@ -517,11 +560,23 @@ export function mailAuthorizedTaskToolDenied(params: {
         return `Workspace search outside the Task workspace (${targetPath}) is blocked during mail-authorized unattended Task turns.`;
       }
     }
-    // Reject absolute or traversal glob patterns that could reach outside the workspace.
+    // Reject absolute, traversal, or symlink-prefixed glob patterns that could reach outside the workspace.
     if (input && typeof input === 'object' && typeof (input as Record<string, unknown>).pattern === 'string') {
       const pattern = ((input as Record<string, unknown>).pattern as string).trim();
-      if (isAbsolute(pattern) || pattern.split(/[\\/]/).includes('..')) {
+      const segments = pattern.split(/[\\/]/);
+      if (isAbsolute(pattern) || segments.includes('..') || pattern.startsWith('~')) {
         return `Search pattern escaping the Task workspace (${pattern}) is blocked during mail-authorized unattended Task turns.`;
+      }
+      const staticPrefix: string[] = [];
+      for (const seg of segments) {
+        if (!seg || /[*?[\]{}]/.test(seg)) break;
+        staticPrefix.push(seg);
+      }
+      if (staticPrefix.length > 0) {
+        const prefixPath = resolve(workspacePath, ...staticPrefix);
+        if (!isCanonicalPathInsideWorkspace(workspacePath, prefixPath)) {
+          return `Search pattern traversing a symlink outside the Task workspace (${pattern}) is blocked during mail-authorized unattended Task turns.`;
+        }
       }
     }
     return null;

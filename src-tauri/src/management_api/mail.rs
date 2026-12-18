@@ -437,27 +437,53 @@ fn safe_attachment_turn_counts() -> &'static Mutex<HashMap<String, usize>> {
     COUNTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn check_turn_attachment_capacity(turn_key: &str) -> MailResult<()> {
-    let guard = safe_attachment_turn_counts()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if guard.get(turn_key).copied().unwrap_or(0) >= MAX_SAFE_ATTACHMENTS_PER_TURN {
-        return Err(MailError::new(
-            MailErrorCode::InvalidRequest,
-            "per-turn safe attachment limit reached",
-        ));
-    }
-    Ok(())
+struct TurnAttachmentReservation {
+    turn_key: String,
+    committed: bool,
 }
 
-fn record_turn_attachment_written(turn_key: &str) {
+impl TurnAttachmentReservation {
+    fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for TurnAttachmentReservation {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let mut guard = safe_attachment_turn_counts()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = guard.get_mut(&self.turn_key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                guard.remove(&self.turn_key);
+            }
+        }
+    }
+}
+
+fn reserve_turn_attachment_slot(turn_key: &str) -> MailResult<TurnAttachmentReservation> {
     let mut guard = safe_attachment_turn_counts()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if guard.len() > 256 && !guard.contains_key(turn_key) {
         guard.clear();
     }
-    *guard.entry(turn_key.to_string()).or_insert(0) += 1;
+    let count = guard.entry(turn_key.to_string()).or_insert(0);
+    if *count >= MAX_SAFE_ATTACHMENTS_PER_TURN {
+        return Err(MailError::new(
+            MailErrorCode::InvalidRequest,
+            "per-turn safe attachment limit reached",
+        ));
+    }
+    *count += 1;
+    Ok(TurnAttachmentReservation {
+        turn_key: turn_key.to_string(),
+        committed: false,
+    })
 }
 
 // ------------------------------------------------------------------ handling
@@ -604,10 +630,12 @@ pub(crate) struct WorkspaceAttachmentSink {
 
 impl AttachmentSink for WorkspaceAttachmentSink {
     fn create_new(&self, relative: &Path, contents: &[u8]) -> MailResult<Option<PathBuf>> {
-        if let Some(turn_key) = self.safe_only_turn_key.as_deref() {
+        let reservation = if let Some(turn_key) = self.safe_only_turn_key.as_deref() {
             validate_safe_attachment(relative, contents)?;
-            check_turn_attachment_capacity(turn_key)?;
-        }
+            Some(reserve_turn_attachment_slot(turn_key)?)
+        } else {
+            None
+        };
         let relative = Path::new(ATTACHMENT_ROOT).join(relative);
         let relative = relative.to_str().ok_or(MailError::new(
             MailErrorCode::InvalidRequest,
@@ -615,8 +643,8 @@ impl AttachmentSink for WorkspaceAttachmentSink {
         ))?;
         match create_workspace_file_no_follow(&self.workspace, relative, contents) {
             Ok(path) => {
-                if let Some(turn_key) = self.safe_only_turn_key.as_deref() {
-                    record_turn_attachment_written(turn_key);
+                if let Some(reservation) = reservation {
+                    reservation.commit();
                 }
                 Ok(Some(path))
             }
