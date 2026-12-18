@@ -147,7 +147,7 @@ function makeBaseSeed() {
           modelId: 'claude-sonnet-4-6',
         },
         activeSessionId: 'sess-beta',
-        archivedSessionIds: [],
+        archivedSessionIds: [] as string[],
         createdAt: '2026-12-10T00:00:00.000Z',
         updatedAt: '2026-12-10T01:00:00.000Z',
       },
@@ -1111,7 +1111,10 @@ describe('ISS-027-05 handleEmployeeUpdate (slice 1 static behavioral tests)', ()
     };
 
     // Missing caller session id
-    expect(await handleEmployeeUpdate({ employeeId: 'emp-001', reasoningEffort: 'high' }, baseDeps)).toMatchObject({
+    expect(await handleEmployeeUpdate(
+      { employeeId: 'emp-001', reasoningEffort: 'high' },
+      { ...baseDeps, callerSessionId: '' },
+    )).toMatchObject({
       success: false,
       code: 'cross_team_forbidden',
     });

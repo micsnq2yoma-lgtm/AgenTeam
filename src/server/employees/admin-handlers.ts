@@ -72,7 +72,7 @@ import {
   isSafeEmployeeIdentifier,
   isSessionDeleted,
   listEmployees,
-  readEmployeesStoreStrict,
+  readEmployeesStoreStrictWithSnapshot,
   removeAutoPromotedPlaceholderForSession,
   removeEmployee,
   removeEmployeeById,
@@ -1411,9 +1411,12 @@ export async function handleEmployeeUpdate(
     };
   }
 
-  let storeState: ReturnType<typeof readEmployeesStoreStrict>;
+  let storeState: ReturnType<typeof readEmployeesStoreStrictWithSnapshot>['state'];
+  let initialStoreRaw: string | null;
   try {
-    storeState = readEmployeesStoreStrict({ homeDir: deps.homeDir });
+    const snapshot = readEmployeesStoreStrictWithSnapshot({ homeDir: deps.homeDir });
+    storeState = snapshot.state;
+    initialStoreRaw = snapshot.initialRaw;
   } catch (error) {
     return {
       success: false,
@@ -1753,6 +1756,7 @@ export async function handleEmployeeUpdate(
         expectedUpdatedAt: employee.updatedAt,
         expectedDefaultTargetJson: JSON.stringify(employee.defaultTarget ?? null),
         expectedPermissionMode: employee.permissionMode ?? null,
+        expectedStoreRaw: initialStoreRaw,
       },
       { homeDir: deps.homeDir },
     );

@@ -308,6 +308,17 @@ function readEmployeesStoreStrictWithSnapshotUnlocked(
 }
 
 /**
+ * Strict reader for `employees.json` that also returns the raw UTF-8 snapshot
+ * (without leading BOM) read from disk, enabling read-modify-write callers to
+ * pass a cross-window snapshot CAS guard (`expectedStoreRaw`) into the store lock.
+ */
+export function readEmployeesStoreStrictWithSnapshot(
+  options?: EmployeeStoreOptions,
+): { state: EmployeesStoreState; initialRaw: string | null } {
+  return readEmployeesStoreStrictWithSnapshotUnlocked(options);
+}
+
+/**
  * Strict reader for `employees.json`: retries transient read/parse failures with
  * short backoff and throws `EmployeesStoreReadError` if an existing store file
  * still cannot be read or parsed, preventing read-modify-write callers from
@@ -1451,6 +1462,8 @@ export interface UpdateEmployeeDefaultsPatch {
   expectedUpdatedAt?: string;
   expectedDefaultTargetJson?: string;
   expectedPermissionMode?: string | null;
+  /** Raw store snapshot from the handler's first read to detect any concurrent write (including sibling records). */
+  expectedStoreRaw?: string | null;
 }
 
 export type UpdateEmployeeDefaultsResult =
@@ -1664,6 +1677,16 @@ export async function updateEmployeeDefaultsInStore(
       ok: false,
       code: 'employee_conflict',
       error: `Employee '${id}' permissionMode was modified concurrently.`,
+    };
+  }
+  if (
+    patch.expectedStoreRaw !== undefined
+    && initialRaw !== patch.expectedStoreRaw
+  ) {
+    return {
+      ok: false,
+      code: 'employee_conflict',
+      error: `Employee '${id}' store changed concurrently since first read; retry.`,
     };
   }
 
