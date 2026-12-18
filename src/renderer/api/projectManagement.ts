@@ -4,6 +4,12 @@
  */
 
 import { apiPostJson } from '@/api/apiFetch';
+import {
+  ensureSessionSidecar,
+  releaseSessionSidecar,
+  sessionSidecarFetch,
+} from '@/api/tauriClient';
+import { listenWithCleanup } from '@/utils/tauriListen';
 import type {
   CreateProjectItemInput,
   ProjectAutoOverride,
@@ -145,4 +151,98 @@ export async function hideAutoProjectManagementItem(
   }>('/api/admin/project-management/hide-auto', { autoKey, hidden });
   emitProjectManagementChanged();
   return result;
+}
+
+export interface DeliverProjectDecisionReplyInput {
+  sessionId: string;
+  workspacePath: string;
+  text: string;
+}
+
+export interface DeliverProjectDecisionReplyResult {
+  success: boolean;
+  queued?: boolean;
+}
+
+function scheduleReleaseAfterTurnEnds(
+  sessionId: string,
+  owner: { type: 'companion'; id: string },
+): void {
+  const controller = new AbortController();
+  let released = false;
+  const releaseOnce = () => {
+    if (released) return;
+    released = true;
+    controller.abort();
+    void releaseSessionSidecar(sessionId, owner.type, owner.id).catch(() => false);
+  };
+
+  void listenWithCleanup<{ sessionId: string; activity: string | null }>(
+    'session:activity-changed',
+    (event) => {
+      if (event.payload?.sessionId !== sessionId) return;
+      const activity = event.payload.activity;
+      if (activity === null || activity === 'completed' || activity === 'error') {
+        releaseOnce();
+      }
+    },
+    controller.signal,
+  ).catch(() => {
+    // Keep sidecar alive if listener cannot be attached; app shutdown reclaims owners.
+  });
+}
+
+/**
+ * Deliver a user's inline decision reply directly to the target session's sidecar
+ * (`/chat/send`), waking the session sidecar if needed. Releases the transient
+ * companion owner immediately on send failure, or after the session turn reaches a
+ * terminal activity state (`completed` / `error` / `null`) on success so long turns
+ * are never evicted by the idle linger pool.
+ */
+export async function deliverProjectDecisionReply(
+  input: DeliverProjectDecisionReplyInput,
+): Promise<DeliverProjectDecisionReplyResult> {
+  const sessionId = input.sessionId.trim();
+  const workspacePath = input.workspacePath.trim();
+  const text = input.text.trim();
+  if (!sessionId || !workspacePath || !text) {
+    throw new Error('Missing sessionId, workspacePath, or reply text.');
+  }
+
+  const randomId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const owner = {
+    type: 'companion' as const,
+    id: `pm-decision-${randomId}`,
+  };
+
+  await ensureSessionSidecar(sessionId, workspacePath, owner.type, owner.id);
+  try {
+    const clientRequestId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : undefined;
+    const response = await sessionSidecarFetch(sessionId, owner, '/chat/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        sessionId,
+        ...(clientRequestId ? { clientRequestId } : {}),
+      }),
+    });
+    const body = (await response.json().catch(() => null)) as
+      | { success?: boolean; queued?: boolean; error?: string }
+      | null;
+    if (!response.ok || body?.success === false) {
+      throw new Error(body?.error || `HTTP ${response.status}`);
+    }
+    scheduleReleaseAfterTurnEnds(sessionId, owner);
+    return { success: true, queued: body?.queued };
+  } catch (err) {
+    await releaseSessionSidecar(sessionId, owner.type, owner.id).catch(() => false);
+    throw err;
+  }
 }

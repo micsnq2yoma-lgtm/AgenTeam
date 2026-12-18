@@ -542,7 +542,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
         <button
           type="button"
           onClick={() => onSelectItem(item)}
-          className={`sticky left-0 z-10 flex w-[280px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] px-4 py-2.5 text-left transition-colors ${leftButtonClass}`}
+          className={`sticky left-0 z-10 flex w-[368px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] px-4 py-2.5 text-left transition-colors ${leftButtonClass}`}
         >
           {indicatorClass && (
             <span
@@ -641,9 +641,13 @@ export const ProjectGanttView = memo(function ProjectGanttView({
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 overflow-auto"
-      data-project-gantt-view
+      data-project-gantt-card
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--line-subtle)] bg-[var(--paper-elevated)]"
     >
+      <div
+        className="relative flex min-h-0 flex-1 overflow-auto"
+        data-project-gantt-view
+      >
       <span
         ref={probeRef}
         aria-hidden="true"
@@ -657,7 +661,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
       <div className="flex min-w-full flex-col">
         {/* Sticky header row */}
         <div className="sticky top-0 z-10 flex border-b border-[var(--line)] bg-[var(--paper-elevated)]">
-          <div className="sticky left-0 z-20 flex w-[280px] shrink-0 items-center justify-between border-r border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2 text-xs font-medium text-[var(--ink-secondary)]">
+          <div className="sticky left-0 z-20 flex w-[368px] shrink-0 items-center justify-between border-r border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2 text-xs font-medium text-[var(--ink-secondary)]">
             <span>{t('projectManagement.groups')}</span>
             <span className="text-xs font-normal text-[var(--ink-muted)]">
               {t('projectManagement.total', { total: items.length })}
@@ -696,7 +700,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                 <button
                   type="button"
                   onClick={() => toggleTeam(FOCUS_GROUP_KEY)}
-                  className="sticky left-0 z-10 flex w-[280px] shrink-0 items-center gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-medium text-[var(--ink-secondary)]"
+                  className="sticky left-0 z-10 flex w-[368px] shrink-0 items-center gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-medium text-[var(--ink-secondary)]"
                   aria-expanded={!focusCollapsed}
                 >
                   <span className="text-xs opacity-80">
@@ -729,7 +733,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                   <button
                     type="button"
                     onClick={() => toggleTeam(teamKey)}
-                    className="sticky left-0 z-10 flex w-[280px] shrink-0 items-center gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-inset)]/80"
+                    className="sticky left-0 z-10 flex w-[368px] shrink-0 items-center gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-inset)]/80"
                     aria-expanded={!isCollapsed}
                   >
                     <span className="text-xs text-[var(--ink-muted)]">
@@ -762,7 +766,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                   data-project-gantt-done-toggle
                   aria-expanded={showDone}
                   onClick={onToggleShowDone}
-                  className="sticky left-0 z-10 flex w-[280px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)]/80"
+                  className="sticky left-0 z-10 flex w-[368px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)]/80"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="text-[var(--ink-muted)]">
@@ -780,6 +784,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

@@ -45,6 +45,8 @@ export interface ProjectItem {
   source?: ProjectItemSource;
   /** Stable deterministic key for auto-synced items (e.g. `session:<id>`, `task:<id>`, `cron:<id>`). */
   autoKey?: string;
+  /** True when derived from background scheduled/recurring/loop automation or completed auto history noise. */
+  isBackgroundAutomation?: boolean;
   /** Stable project ID. Older snapshots may only have teamAgentId or workspacePath. */
   teamId?: string;
   teamAgentId?: string;
