@@ -211,7 +211,7 @@ describe('WorkspaceConfigPanel i18n', () => {
     expect(document.querySelector('.app-icon-shield-check')).toBeInTheDocument();
     expect(document.querySelector('.app-icon-zap')).toBeInTheDocument();
     expect(screen.queryByText(/⚡|📋|🚀/u)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /PlanAgent only researches information/ })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('button', { name: /Plan.*Plan first, then execute/ })).toHaveAttribute('aria-current', 'true');
   });
 
   it('routes the close layer through the unsaved-edit guard', async () => {

@@ -186,79 +186,79 @@
     "antigravityPermissionModes": {
       "accept-edits": {
         "label": "Ask",
-        "description": "Automatically approve workspace file edits. Terminal commands follow your permission rules."
+        "description": "Edit files; confirm commands"
       },
       "auto": {
         "label": "Auto",
-        "description": "Automatically approve file edits and safe commands. Ask only before irreversible actions."
+        "description": "Routine pass; ask on high risk"
       },
       "dangerously-skip-permissions": {
         "label": "Full Auto",
-        "description": "Access files and the network without approval."
+        "description": "No prompts; read, write, run"
       },
       "default": {
         "label": "Ask",
-        "description": "Follow Antigravity’s approval settings."
+        "description": "Confirm every tool call"
       },
       "plan": {
         "label": "Plan",
-        "description": "Plan before executing a task."
+        "description": "Plan first, then execute"
       }
     },
     "claudeCodePermissionModes": {
       "plan": {
         "label": "Plan",
-        "description": "Read-only planning mode"
+        "description": "Plan first, then execute"
       },
       "acceptEdits": {
         "label": "Ask",
-        "description": "Automatically accept file edits; ask for other actions"
+        "description": "Edit files; confirm commands"
       },
       "auto": {
         "label": "Auto",
-        "description": "Claude Code automatically decides tool permissions"
+        "description": "Routine pass; ask on high risk"
       },
       "bypassPermissions": {
         "label": "Full Auto",
-        "description": "Skip all permission prompts"
+        "description": "No prompts; read, write, run"
       },
       "manual": {
         "label": "Ask",
-        "description": "Ask before each tool call"
+        "description": "Confirm every tool call"
       },
       "dontAsk": {
         "label": "Don't Ask",
-        "description": "Never prompt for permission; deny unapproved actions"
+        "description": "Deny unapproved actions"
       }
     },
     "permissionModes": {
       "approval-required": {
         "label": "Ask",
-        "description": "Work in the project; ask before using tools"
+        "description": "Edit files; confirm commands"
       },
       "workspace-autonomous": {
         "label": "Auto",
-        "description": "Unrestricted within the project; no approval needed"
+        "description": "Routine pass; ask on high risk"
       },
       "full-autonomous": {
         "label": "Full Auto",
-        "description": "Unrestricted computer and internet access; no approval needed"
+        "description": "No prompts; read, write, run"
       },
       "auto": {
         "label": "Ask",
-        "description": "Work in the project; ask before using tools"
+        "description": "Edit files; confirm commands"
       },
       "smartAuto": {
         "label": "Auto",
-        "description": "Auto-approve workspace edits and safe read-only commands; ask before destructive or out-of-workspace actions"
+        "description": "Routine pass; ask on high risk"
       },
       "plan": {
         "label": "Plan",
-        "description": "Read-only planning mode"
+        "description": "Plan first, then execute"
       },
       "fullAgency": {
         "label": "Full Auto",
-        "description": "Unrestricted computer and internet access; no approval needed"
+        "description": "No prompts; read, write, run"
       },
       "custom": {
         "label": "Custom",
@@ -266,39 +266,39 @@
       },
       "manual": {
         "label": "Ask",
-        "description": "Ask before each tool call"
+        "description": "Confirm every tool call"
       },
       "default": {
         "label": "Ask",
-        "description": "Ask before each tool call"
+        "description": "Confirm every tool call"
       },
       "acceptEdits": {
         "label": "Ask",
-        "description": "Automatically accept file edits; ask for other actions"
+        "description": "Edit files; confirm commands"
       },
       "bypassPermissions": {
         "label": "Full Auto",
-        "description": "Skip all permission prompts"
+        "description": "No prompts; read, write, run"
       },
       "dontAsk": {
         "label": "Don't Ask",
-        "description": "Never prompt for permission; deny unapproved actions"
+        "description": "Deny unapproved actions"
       },
       "suggest": {
         "label": "Plan",
-        "description": "Read-only; auto-run trusted commands and ask for other operations"
+        "description": "Plan first, then execute"
       },
       "auto-edit": {
         "label": "Ask",
-        "description": "Run in the project; ask before internet access or editing other files"
+        "description": "Edit files; confirm commands"
       },
       "full-auto": {
         "label": "Auto",
-        "description": "Codex reviews approval requests; only potentially unsafe actions need confirmation"
+        "description": "Routine pass; ask on high risk"
       },
       "no-restrictions": {
         "label": "Full Auto",
-        "description": "Access files and the internet without approval"
+        "description": "No prompts; read, write, run"
       }
     },
     "slashCommands": {

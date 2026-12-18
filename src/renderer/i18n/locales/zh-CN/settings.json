@@ -1059,10 +1059,10 @@
       "smartAuto": "智能批准",
       "plan": "规划模式",
       "fullAgency": "完全自主",
-      "autoDescription": "项目内行动，使用工具需审批",
-      "smartAutoDescription": "自动批准工作区编辑与安全只读命令，破坏性或越界操作需确认",
-      "planDescription": "Agent 仅研究信息并与你讨论规划",
-      "fullAgencyDescription": "无限制使用电脑与互联网，无需审批"
+      "autoDescription": "文件直改，终端命令需确认",
+      "smartAutoDescription": "常规放行，高危操作前询问",
+      "planDescription": "先出方案，确认后再执行",
+      "fullAgencyDescription": "全程免审，自主读写与执行"
     },
     "reasoning": {
       "descriptions": {

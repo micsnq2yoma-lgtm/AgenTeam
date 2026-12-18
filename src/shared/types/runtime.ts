@@ -519,25 +519,25 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
     value: 'plan',
     label: 'Plan',
     icon: '\u{1F4CB}',  // 📋
-    description: '规划模式，只读不执行',
+    description: '先出方案，确认后再执行',
   },
   {
     value: 'acceptEdits',
     label: 'Ask',
     icon: '\u{1F4DD}',  // 📝
-    description: '自动接受文件编辑，其他需确认',
+    description: '文件直改，终端命令需确认',
   },
   {
     value: 'auto',
     label: 'Auto',
     icon: '\u2728',      // ✨
-    description: '由 Claude Code 自动判断工具权限',
+    description: '常规放行，高危操作前询问',
   },
   {
     value: 'bypassPermissions',
     label: 'Full Auto',
     icon: '\u26A1',      // ⚡
-    description: '跳过所有权限确认',
+    description: '全程免审，自主读写与执行',
   },
   // Legacy modes kept hidden so existing sessions remain valid without cluttering the 4-tier picker.
   {
@@ -545,14 +545,14 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
     hidden: true,
     label: 'Ask',
     icon: '\u{1F6E1}',  // 🛡
-    description: '每次工具调用都需要确认',
+    description: '每次工具调用均需确认',
   },
   {
     value: 'dontAsk',
     hidden: true,
     label: "Don't Ask",
     icon: '\u{1F6AB}',  // 🚫
-    description: '不弹出权限确认，未授权操作直接拒绝',
+    description: '未授权操作直接拒绝',
   },
 ];
 
@@ -569,25 +569,25 @@ export const BUILTIN_PERMISSION_MODES: RuntimePermissionMode[] = [
     value: 'plan',
     label: 'Plan',
     icon: '\u{1F4CB}',  // 📋
-    description: '规划模式，只读不执行',
+    description: '先出方案，确认后再执行',
   },
   {
     value: 'auto',
     label: 'Ask',
     icon: '\u{1F916}',  // 🤖
-    description: '默认模式，工具按需申请权限',
+    description: '文件直改，终端命令需确认',
   },
   {
     value: 'smartAuto',
     label: 'Auto',
     icon: '\u2728',      // ✨
-    description: '自动批准工作区编辑与安全只读命令，破坏性或越界操作需确认',
+    description: '常规放行，高危操作前询问',
   },
   {
     value: 'fullAgency',
     label: 'Full Auto',
     icon: '\u26A1',      // ⚡
-    description: '跳过所有权限确认（Cron 任务默认）',
+    description: '全程免审，自主读写与执行',
   },
   {
     value: 'custom',
@@ -600,12 +600,12 @@ export const BUILTIN_PERMISSION_MODES: RuntimePermissionMode[] = [
 
 export const ANTIGRAVITY_FULL_ACCESS = 'dangerously-skip-permissions';
 export const ANTIGRAVITY_PERMISSION_MODES: RuntimePermissionMode[] = [
-  { value: 'plan', label: '规划模式', icon: '📋', description: '先规划再执行' },
-  { value: 'accept-edits', label: '请求批准', icon: '🛡', description: '自动批准工作区内的文件编辑，终端命令仍按权限规则处理' },
-  { value: 'auto', label: '智能批准', icon: '⚡', description: '自动批准文件编辑和安全命令，仅遇到不可逆操作时询问' },
-  { value: ANTIGRAVITY_FULL_ACCESS, label: '完全自主', icon: '🔓', description: '无需审批即可访问文件和网络' },
+  { value: 'plan', label: '规划模式', icon: '📋', description: '先出方案，确认后再执行' },
+  { value: 'accept-edits', label: '请求批准', icon: '🛡', description: '文件直改，终端命令需确认' },
+  { value: 'auto', label: '智能批准', icon: '⚡', description: '常规放行，高危操作前询问' },
+  { value: ANTIGRAVITY_FULL_ACCESS, label: '完全自主', icon: '🔓', description: '全程免审，自主读写与执行' },
   // Existing sessions retain their original native policy until the user changes it.
-  { value: 'default', label: '请求批准', icon: '🛡', description: '按 Antigravity 的权限设置审批', hidden: true },
+  { value: 'default', label: '请求批准', icon: '🛡', description: '每次工具调用均需确认', hidden: true },
 ];
 
 // ─── Codex permission modes (pre-defined for v2) ───
@@ -615,25 +615,25 @@ export const CODEX_PERMISSION_MODES: RuntimePermissionMode[] = [
     value: 'suggest',
     label: 'Plan',
     icon: '\u{1F4CB}',  // 📋
-    description: '只读规划模式，仅研究信息不执行修改',
+    description: '先出方案，确认后再执行',
   },
   {
     value: 'auto-edit',
     label: 'Ask',
     icon: '\u{1F4DD}',  // 📝
-    description: '项目内自动执行；联网或修改外部文件时请求批准',
+    description: '文件直改，终端命令需确认',
   },
   {
     value: 'full-auto',
     label: 'Auto',
     icon: '\u26A1',      // ⚡
-    description: '由 Codex 自动审查审批请求，仅潜在不安全操作需确认',
+    description: '常规放行，高危操作前询问',
   },
   {
     value: 'no-restrictions',
     label: 'Full Auto',
     icon: '\u{1F513}',  // 🔓
-    description: '跳过所有审批和沙箱限制',
+    description: '全程免审，自主读写与执行',
   },
 ];
 
