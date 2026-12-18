@@ -1252,6 +1252,129 @@ describe('GlobalSidebar rail flyout', () => {
     expect(ordered.map((session) => session.id)).toEqual(['pin-new', 'pin-old', 'recent', 'older']);
   });
 
+  it('places running sessions ahead of idle sessions while preserving pin priority and recency order within each group', () => {
+    const activity = new Map<string, SessionActivity>([
+      ['run-older', 'running'],
+      ['run-newer', 'running'],
+      ['idle-waiting', 'waiting_for_user'],
+    ]);
+    const ordered = sortWorkspaceSessions([
+      { id: 'idle-newest', agentDir: '/work', title: 'Idle newest', createdAt: '', lastActiveAt: '2026-09-02T15:00:00.000Z' },
+      { id: 'idle-waiting', agentDir: '/work', title: 'Idle waiting', createdAt: '', lastActiveAt: '2026-09-02T14:00:00.000Z' },
+      { id: 'run-older', agentDir: '/work', title: 'Run older', createdAt: '', lastActiveAt: '2026-09-02T10:00:00.000Z' },
+      { id: 'pin-idle', agentDir: '/work', title: 'Pin idle', createdAt: '', lastActiveAt: '2026-01-01T00:00:00.000Z', pinnedAt: '2026-09-02T08:00:00.000Z' },
+      { id: 'run-newer', agentDir: '/work', title: 'Run newer', createdAt: '', lastActiveAt: '2026-09-02T12:00:00.000Z' },
+    ], activity);
+
+    expect(ordered.map((session) => session.id)).toEqual([
+      'pin-idle',
+      'run-newer',
+      'run-older',
+      'idle-newest',
+      'idle-waiting',
+    ]);
+  });
+
+  it('orders running agents ahead of idle agents under lead and pinned rows and re-sorts live on status change', async () => {
+    const baseMs = Date.now();
+    const minutesAgo = (mins: number) => new Date(baseMs - mins * 60_000).toISOString();
+    const nowIso = minutesAgo(0);
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    mocks.projects.push({ id: 'project-team', agentId: 'agent-team', name: 'Alpha Team', path: '/work/alpha' });
+    mocks.taskData.sessions.push(
+      { id: 'sess-lead', agentDir: '/work/alpha', title: '项目负责人', createdAt: nowIso, lastActiveAt: minutesAgo(60) },
+      { id: 'sess-pinned', agentDir: '/work/alpha', title: '星标置顶', createdAt: nowIso, lastActiveAt: minutesAgo(50), favorite: true, pinnedAt: minutesAgo(50) },
+      { id: 'sess-idle-latest', agentDir: '/work/alpha', title: '空闲最新', createdAt: nowIso, lastActiveAt: minutesAgo(1) },
+      { id: 'sess-run-early', agentDir: '/work/alpha', title: '运行较早', createdAt: nowIso, lastActiveAt: minutesAgo(30) },
+      { id: 'sess-run-late', agentDir: '/work/alpha', title: '运行较新', createdAt: nowIso, lastActiveAt: minutesAgo(15) },
+    );
+    mocks.invoke.mockImplementation((async (cmd: string) => {
+      if (cmd === 'cmd_list_employees') {
+        return [
+          {
+            id: 'emp-lead',
+            teamAgentId: 'agent-team',
+            name: '项目负责人',
+            roleTitle: '负责人',
+            activeSessionId: 'sess-lead',
+            archivedSessionIds: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          {
+            id: 'emp-pinned',
+            teamAgentId: 'agent-team',
+            name: '星标置顶',
+            roleTitle: '执行智能体',
+            activeSessionId: 'sess-pinned',
+            archivedSessionIds: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          {
+            id: 'emp-idle-latest',
+            teamAgentId: 'agent-team',
+            name: '空闲最新',
+            roleTitle: '执行智能体',
+            activeSessionId: 'sess-idle-latest',
+            archivedSessionIds: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          {
+            id: 'emp-run-early',
+            teamAgentId: 'agent-team',
+            name: '运行较早',
+            roleTitle: '执行智能体',
+            activeSessionId: 'sess-run-early',
+            archivedSessionIds: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          {
+            id: 'emp-run-late',
+            teamAgentId: 'agent-team',
+            name: '运行较新',
+            roleTitle: '执行智能体',
+            activeSessionId: 'sess-run-late',
+            archivedSessionIds: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+        ];
+      }
+      return undefined;
+    }) as never);
+    mocks.activity = new Map([
+      ['sess-run-early', 'running'],
+      ['sess-run-late', 'running'],
+    ]);
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+
+    const view = renderSidebar();
+    expandAllTeamCards();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const readOrder = () => Array.from(document.querySelectorAll('[data-global-sidebar-session-title]'))
+      .map((element) => element.textContent);
+
+    expect(readOrder()).toEqual(['项目负责人', '星标置顶', '运行较新', '运行较早', '空闲最新']);
+
+    // When '运行较新' finishes running and becomes idle, it automatically drops behind '运行较早' and '空闲最新'.
+    mocks.activity = new Map([['sess-run-early', 'running']]);
+    view.rerender(sidebar());
+
+    expect(readOrder()).toEqual(['项目负责人', '星标置顶', '运行较早', '空闲最新', '运行较新']);
+  });
+
   it('keeps pinned favorites first without leaking non-favorites into the favorites view', () => {
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     mocks.taskData.sessions.push(
@@ -2380,6 +2503,7 @@ describe('GlobalSidebar rail flyout', () => {
       mocks.taskData.sessions.push({
         id: `session-${index}`, title: `Session ${index}`, agentDir: '/work/a',
         createdAt: '2026-10-29T00:00:00.000Z', lastActiveAt: `2026-10-${20 - index}T00:00:00.000Z`,
+        ...(index < 5 ? { pinnedAt: `2026-10-${20 - index}T00:00:00.000Z` } : {}),
         origin: { kind: 'automation', surface: 'task_run' },
       });
     }
