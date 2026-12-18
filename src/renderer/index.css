@@ -252,7 +252,7 @@ html[data-font-size='xl'] {
   --global-sidebar-rail-width: 64px;
   --global-sidebar-toggle-left: 84px;
   --global-sidebar-tabbar-toggle-inset: 60px;
-  --global-sidebar-brand-icon-size: 40px;
+  --global-sidebar-brand-icon-size: 34px;
   --global-sidebar-brand-icon-left: 22px;
   --global-sidebar-rail-button-left: 12px;
   --global-sidebar-action-inset: 16px;
@@ -502,8 +502,8 @@ html[data-color-scheme='dark'] {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 48px;
-  height: 48px;
+  width: 41px;
+  height: 41px;
   transform: translate(-50%, -50%);
 }
 
@@ -513,7 +513,7 @@ html[data-color-scheme='dark'] {
   min-width: 0;
   align-items: center;
   justify-content: flex-start;
-  font-size: clamp(24px, calc(31.18px - (256px - var(--global-sidebar-expanded-width)) * 0.175), 31.18px);
+  font-size: clamp(20.4px, calc(26.5px - (256px - var(--global-sidebar-expanded-width)) * 0.15), 26.5px);
   line-height: 1;
 }
 

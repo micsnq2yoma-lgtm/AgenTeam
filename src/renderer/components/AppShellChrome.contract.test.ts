@@ -312,7 +312,7 @@ describe('App Shell chrome contract', () => {
     expect(styles).toContain('--global-sidebar-tab-content-shift: calc(var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-width) - var(--global-sidebar-tabbar-toggle-inset) + 8px);');
     expect(styles).toContain('--global-sidebar-content-center-shift: calc((var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-width)) / 2);');
     expect(app).toContain('data-app-shell');
-    expect(styles).toContain('--global-sidebar-brand-icon-size: 40px;');
+    expect(styles).toContain('--global-sidebar-brand-icon-size: 34px;');
     expect(styles).toContain('--global-sidebar-brand-icon-left: 22px;');
     expect(styles).toContain('.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark-tail {');
     expect(styles).not.toContain('.global-sidebar-copy .agenteam-wordmark');
