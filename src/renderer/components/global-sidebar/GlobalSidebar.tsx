@@ -227,12 +227,20 @@ function sessionTime(value: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** Sidebar-only order: pins first, then each partition's own canonical time. */
-export function sortWorkspaceSessions(sessions: readonly SessionMetadata[]): SessionMetadata[] {
+/** Sidebar-only order: pins first, then running sessions, then each partition's own canonical time. */
+export function sortWorkspaceSessions(
+  sessions: readonly SessionMetadata[],
+  activity?: ReadonlyMap<string, SessionActivity>,
+): SessionMetadata[] {
   return [...sessions].sort((a, b) => {
     const aPinned = Boolean(a.pinnedAt);
     const bPinned = Boolean(b.pinnedAt);
     if (aPinned !== bPinned) return bPinned ? 1 : -1;
+    if (!aPinned && activity) {
+      const aRunning = activity.get(a.id) === 'running';
+      const bRunning = activity.get(b.id) === 'running';
+      if (aRunning !== bRunning) return bRunning ? 1 : -1;
+    }
     const primary = aPinned
       ? sessionTime(b.pinnedAt) - sessionTime(a.pinnedAt)
       : sessionTime(b.lastActiveAt) - sessionTime(a.lastActiveAt);
@@ -2720,10 +2728,10 @@ function WorkspaceTree({
       map.set(key, list);
     }
     for (const [key, list] of map) {
-      map.set(key, sortWorkspaceSessions(list));
+      map.set(key, sortWorkspaceSessions(list, activity));
     }
     return map;
-  }, [employeesByActiveSessionId, archivedEmployeeSessionIds, ownedSessions, sessionView, showAutomationSessions]);
+  }, [activity, employeesByActiveSessionId, archivedEmployeeSessionIds, ownedSessions, sessionView, showAutomationSessions]);
 
   const activityByWorkspace = useMemo(() => {
     const workspaceBySession = new Map<string, string>();
