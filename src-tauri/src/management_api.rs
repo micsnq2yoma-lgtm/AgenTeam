@@ -288,10 +288,11 @@ async fn session_activity_handler(
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
     };
     let resolved = manager.lock().ok().and_then(|mut manager| {
-        if !manager.report_session_activity_with_origin(
+        if !manager.report_session_activity_with_context(
             &token,
             request.activity,
             request.turn_origin,
+            request.turn_id.as_deref(),
         ) {
             return None;
         }

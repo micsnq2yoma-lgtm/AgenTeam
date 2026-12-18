@@ -686,17 +686,54 @@ impl SidecarManager {
                 }),
                 attended_desktop: owners_are_attended_desktop(&sidecar.owners),
                 active_turn_origin: sidecar.activity_binding.active_turn_origin,
-                active_delegation: sidecar.activity_binding.active_delegation.clone(),
+                active_delegation: if sidecar.activity_binding.active_turn_origin
+                    == Some(crate::session_activity::TurnOriginKind::SessionInbox)
+                {
+                    sidecar
+                        .activity_binding
+                        .active_turn_id
+                        .as_deref()
+                        .and_then(|turn_id| {
+                            sidecar.activity_binding.pending_delegations.get(turn_id)
+                        })
+                        .cloned()
+                } else {
+                    None
+                },
             })
     }
 
-    /// Attach or clear Rust-authoritative delegation provenance for one exact
-    /// live Session Sidecar generation.
-    pub(crate) fn set_session_delegation(
+    /// Bind Rust-authoritative delegation provenance to one exact inbox
+    /// message / turn ID on a live Session Sidecar generation. Never activates
+    /// on any other currently-running turn.
+    pub(crate) fn register_session_delegation(
         &mut self,
         session_id: &str,
         generation: u64,
-        delegation: Option<crate::session_activity::DelegationProvenance>,
+        turn_id: String,
+        delegation: crate::session_activity::DelegationProvenance,
+    ) -> bool {
+        const MAX_PENDING_DELEGATIONS: usize = 64;
+        if turn_id.trim().is_empty() || !self.is_live(session_id, generation) {
+            return false;
+        }
+        let Some(sidecar) = self.sidecars.get_mut(session_id) else {
+            return false;
+        };
+        let map = &mut sidecar.activity_binding.pending_delegations;
+        if !map.contains_key(&turn_id) && map.len() >= MAX_PENDING_DELEGATIONS {
+            return false;
+        }
+        map.insert(turn_id, delegation);
+        true
+    }
+
+    /// Remove delegation provenance bound to one exact inbox message / turn ID.
+    pub(crate) fn remove_session_delegation(
+        &mut self,
+        session_id: &str,
+        generation: u64,
+        turn_id: &str,
     ) -> bool {
         if !self.is_live(session_id, generation) {
             return false;
@@ -704,8 +741,11 @@ impl SidecarManager {
         let Some(sidecar) = self.sidecars.get_mut(session_id) else {
             return false;
         };
-        sidecar.activity_binding.active_delegation = delegation;
-        true
+        sidecar
+            .activity_binding
+            .pending_delegations
+            .remove(turn_id)
+            .is_some()
     }
 
     /// The token is minted at spawn for this process only. Resolve both the
@@ -721,14 +761,29 @@ impl SidecarManager {
 
     /// Record a host-reported Session activity transition along with the
     /// authoritative origin of the currently executing turn.
+    #[cfg(test)]
     pub(crate) fn report_session_activity_with_origin(
         &mut self,
         token: &uuid::Uuid,
         report: crate::session_activity::ActivityReport,
         turn_origin: Option<crate::session_activity::TurnOriginKind>,
     ) -> bool {
+        self.report_session_activity_with_context(token, report, turn_origin, None)
+    }
+
+    /// Record a host-reported Session activity transition along with the
+    /// authoritative origin and execution turn ID of the currently executing turn.
+    pub(crate) fn report_session_activity_with_context(
+        &mut self,
+        token: &uuid::Uuid,
+        report: crate::session_activity::ActivityReport,
+        turn_origin: Option<crate::session_activity::TurnOriginKind>,
+        turn_id: Option<&str>,
+    ) -> bool {
         use crate::session_activity::ActivityReport;
-        let is_active_turn = matches!(report, ActivityReport::Running | ActivityReport::WaitingForUser);
+        let is_active_turn =
+            matches!(report, ActivityReport::Running | ActivityReport::WaitingForUser);
+        let normalized_turn_id = turn_id.map(str::trim).filter(|id| !id.is_empty());
         let matches = |other: &uuid::Uuid| {
             crate::external_cli::constant_time_eq(other.as_bytes(), token.as_bytes())
         };
@@ -740,15 +795,32 @@ impl SidecarManager {
             if matches(&binding.token) {
                 if let Some(&generation) = self.sidecar_generations.get(id) {
                     if is_active_turn {
+                        if let Some(new_id) = normalized_turn_id {
+                            if let Some(old_id) = binding.active_turn_id.as_deref() {
+                                if old_id != new_id {
+                                    let old_owned = old_id.to_owned();
+                                    binding.pending_delegations.remove(&old_owned);
+                                }
+                            }
+                            binding.active_turn_id = Some(new_id.to_owned());
+                        }
                         if let Some(origin) = turn_origin {
                             binding.active_turn_origin = Some(origin);
                             if origin != crate::session_activity::TurnOriginKind::SessionInbox {
-                                binding.active_delegation = None;
+                                if let Some(active_id) = binding.active_turn_id.as_deref() {
+                                    let active_owned = active_id.to_owned();
+                                    binding.pending_delegations.remove(&active_owned);
+                                }
                             }
                         }
                     } else {
+                        if let Some(ended_id) = normalized_turn_id {
+                            binding.pending_delegations.remove(ended_id);
+                        }
+                        if let Some(active_id) = binding.active_turn_id.take() {
+                            binding.pending_delegations.remove(&active_id);
+                        }
                         binding.active_turn_origin = None;
-                        binding.active_delegation = None;
                     }
                     self.session_activity.record(id, generation, report);
                     return true;
@@ -759,15 +831,32 @@ impl SidecarManager {
                 // Node can observe target activity after its mutation succeeds
                 // while Rust is still committing the product/channel binding.
                 if is_active_turn {
+                    if let Some(new_id) = normalized_turn_id {
+                        if let Some(old_id) = next.active_turn_id.as_deref() {
+                            if old_id != new_id {
+                                let old_owned = old_id.to_owned();
+                                next.pending_delegations.remove(&old_owned);
+                            }
+                        }
+                        next.active_turn_id = Some(new_id.to_owned());
+                    }
                     if let Some(origin) = turn_origin {
                         next.active_turn_origin = Some(origin);
                         if origin != crate::session_activity::TurnOriginKind::SessionInbox {
-                            next.active_delegation = None;
+                            if let Some(active_id) = next.active_turn_id.as_deref() {
+                                let active_owned = active_id.to_owned();
+                                next.pending_delegations.remove(&active_owned);
+                            }
                         }
                     }
                 } else {
+                    if let Some(ended_id) = normalized_turn_id {
+                        next.pending_delegations.remove(ended_id);
+                    }
+                    if let Some(active_id) = next.active_turn_id.take() {
+                        next.pending_delegations.remove(&active_id);
+                    }
                     next.active_turn_origin = None;
-                    next.active_delegation = None;
                 }
                 if !matches!(
                     next.report,
@@ -827,7 +916,8 @@ impl SidecarManager {
             token,
             report: None,
             active_turn_origin: None,
-            active_delegation: None,
+            active_turn_id: None,
+            pending_delegations: HashMap::new(),
         });
         Some((binding.token, token))
     }
@@ -2784,7 +2874,8 @@ impl SidecarManager {
             if let Some(ref binding) = replacement {
                 sidecar.activity_binding.token = binding.token;
                 sidecar.activity_binding.active_turn_origin = binding.active_turn_origin;
-                sidecar.activity_binding.active_delegation = binding.active_delegation.clone();
+                sidecar.activity_binding.active_turn_id = binding.active_turn_id.clone();
+                sidecar.activity_binding.pending_delegations = binding.pending_delegations.clone();
             }
             self.sidecars.insert(new_session_id.to_string(), sidecar);
             ulog_info!(
@@ -3542,7 +3633,7 @@ mod completion_claim_tests {
     }
 
     #[test]
-    fn active_delegation_clears_on_turn_end_error_and_non_inbox_turn_start() {
+    fn active_delegation_binds_to_turn_id_without_cross_turn_bleed_or_premature_clear() {
         use crate::session_activity::{
             ActivityReport, DelegationProvenance, DelegationRootOrigin, TurnOriginKind,
         };
@@ -3562,11 +3653,50 @@ mod completion_claim_tests {
             hop: 1,
         };
 
-        assert!(manager.set_session_delegation("mail-helper", generation, Some(delegation.clone())));
-        assert!(manager.report_session_activity_with_origin(
+        // 1. Target is already executing an UNTRUSTED SessionInbox turn (`msg-untrusted`).
+        assert!(manager.report_session_activity_with_context(
             &token,
             ActivityReport::Running,
             Some(TurnOriginKind::SessionInbox),
+            Some("msg-untrusted"),
+        ));
+        // A legitimate same-team delegation (`msg-delegated`) arrives and queues while busy.
+        assert!(manager.register_session_delegation(
+            "mail-helper",
+            generation,
+            "msg-delegated".into(),
+            delegation.clone(),
+        ));
+        // The currently running untrusted turn MUST NOT inherit `msg-delegated`'s grant.
+        assert_eq!(
+            manager
+                .resolve_session_process_source(&management_id, generation)
+                .unwrap()
+                .active_delegation,
+            None,
+            "untrusted in-flight SessionInbox turn must not borrow a queued delegation"
+        );
+
+        // Old untrusted turn finishes and goes idle -> queued `msg-delegated` grant survives!
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Complete,
+            None,
+            Some("msg-untrusted"),
+        ));
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Idle,
+            None,
+            None,
+        ));
+
+        // 2. Now `msg-delegated` actually starts -> grant activates ONLY for `msg-delegated`.
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Running,
+            Some(TurnOriginKind::SessionInbox),
+            Some("msg-delegated"),
         ));
         assert_eq!(
             manager
@@ -3576,26 +3706,40 @@ mod completion_claim_tests {
             Some(delegation.clone())
         );
 
-        // Turn completes -> delegation cleared so it never leaks to the next turn.
-        assert!(manager.report_session_activity_with_origin(
+        // `msg-delegated` completes -> grant is consumed and cleared, never leaks to next turn.
+        assert!(manager.report_session_activity_with_context(
             &token,
             ActivityReport::Complete,
             None,
+            Some("msg-delegated"),
         ));
-        assert_eq!(
-            manager
-                .resolve_session_process_source(&management_id, generation)
-                .unwrap()
-                .active_delegation,
-            None
-        );
-
-        // Re-attach delegation, then a non-inbox turn (e.g. ImGroup) starts -> cleared immediately.
-        assert!(manager.set_session_delegation("mail-helper", generation, Some(delegation.clone())));
-        assert!(manager.report_session_activity_with_origin(
+        assert!(manager.report_session_activity_with_context(
             &token,
             ActivityReport::Running,
-            Some(TurnOriginKind::ImGroup),
+            Some(TurnOriginKind::SessionInbox),
+            Some("msg-delegated"),
+        ));
+        assert_eq!(
+            manager
+                .resolve_session_process_source(&management_id, generation)
+                .unwrap()
+                .active_delegation,
+            None,
+            "completed delegation must be consumed and not reusable"
+        );
+
+        // 3. Target busy with a non-inbox turn (Desktop) when `msg-queued-2` arrives and queues.
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Running,
+            Some(TurnOriginKind::Desktop),
+            Some("turn-desktop"),
+        ));
+        assert!(manager.register_session_delegation(
+            "mail-helper",
+            generation,
+            "msg-queued-2".into(),
+            delegation.clone(),
         ));
         assert_eq!(
             manager
@@ -3604,20 +3748,26 @@ mod completion_claim_tests {
                 .active_delegation,
             None
         );
-
-        // Re-attach delegation, then turn errors -> cleared immediately.
-        assert!(manager.set_session_delegation("mail-helper", generation, Some(delegation)));
-        assert!(manager.report_session_activity_with_origin(
+        // Desktop turn ends with Error -> does NOT clear queued `msg-queued-2`.
+        assert!(manager.report_session_activity_with_context(
             &token,
             ActivityReport::Error,
             None,
+            Some("turn-desktop"),
+        ));
+        // Queued `msg-queued-2` starts -> receives its delegation grant.
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Running,
+            Some(TurnOriginKind::SessionInbox),
+            Some("msg-queued-2"),
         ));
         assert_eq!(
             manager
                 .resolve_session_process_source(&management_id, generation)
                 .unwrap()
                 .active_delegation,
-            None
+            Some(delegation)
         );
     }
 

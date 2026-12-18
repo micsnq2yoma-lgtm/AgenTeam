@@ -782,6 +782,7 @@ impl PreparedDelivery {
         // BackgroundCompletion transfer even if its network caller disappears.
         tauri::async_runtime::spawn(async move {
             let is_request = self.message.kind == InboxMessageKind::Request;
+            let message_id = self.message.message_id.clone();
             let attached_delegation = if is_request && !network_handoff {
                 let verified = self.delegation.as_ref().and_then(|delegation| {
                     let target_ws = self
@@ -796,22 +797,25 @@ impl PreparedDelivery {
                             .flatten()?;
                     (target_team == delegation.origin_team_agent_id).then(|| delegation.clone())
                 });
-                if let Ok(mut state) = self.manager.lock() {
-                    state.set_session_delegation(&to_sid, self.process_generation, verified.clone());
+                if let Some(delegation) = verified {
+                    self.manager.lock().ok().is_some_and(|mut state| {
+                        state.register_session_delegation(
+                            &to_sid,
+                            self.process_generation,
+                            message_id.clone(),
+                            delegation,
+                        )
+                    })
+                } else {
+                    false
                 }
-                verified.is_some()
-            } else if is_request {
-                if let Ok(mut state) = self.manager.lock() {
-                    state.set_session_delegation(&to_sid, self.process_generation, None);
-                }
-                false
             } else {
                 false
             };
             let outcome=http_post_drain(self.port,&self.message,network_handoff).await;
             if attached_delegation && !should_start_headless_completion(&outcome) {
                 if let Ok(mut state) = self.manager.lock() {
-                    state.set_session_delegation(&to_sid, self.process_generation, None);
+                    state.remove_session_delegation(&to_sid, self.process_generation, &message_id);
                 }
             }
             start_headless_completion_if_admitted(&app,&self.manager,&to_sid,&outcome);
