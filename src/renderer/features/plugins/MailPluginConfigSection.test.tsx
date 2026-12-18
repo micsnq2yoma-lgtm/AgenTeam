@@ -259,4 +259,27 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
     expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
     expect(privateImSwitch).toHaveAttribute('aria-checked', 'true');
   });
+
+  it('renders safe attachment toggle defaulting to off and authorized scheduled tasks section', async () => {
+    render(
+      <PluginDetailDrawer
+        plugin={MAIL_PLUGIN}
+        workspaces={[]}
+        mcpServers={[]}
+        onClose={vi.fn()}
+        onToggleGlobal={vi.fn()}
+        onToggleFeature={vi.fn()}
+        onConfigureFeature={vi.fn()}
+        onSetWorkspaceOverride={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('work')).toBeInTheDocument();
+    const safeAttachmentSwitch = screen.getByRole('switch', {
+      name: '允许在已授权私聊/受托会话落盘安全附件（PDF/OFD/图片）',
+    });
+    expect(safeAttachmentSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText('已授权定时任务')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '添加授权任务' })).toBeInTheDocument();
+  });
 });
