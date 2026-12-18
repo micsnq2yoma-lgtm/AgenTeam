@@ -1839,15 +1839,6 @@ pre code {
   .settings-nav > :not([hidden]) ~ :not([hidden]) {
     margin-top: 0;
   }
-
-  .settings-nav-active::before {
-    left: 8px;
-    right: 8px;
-    top: auto;
-    bottom: 0;
-    width: auto;
-    height: 2px;
-  }
 }
 
 /* ============================================

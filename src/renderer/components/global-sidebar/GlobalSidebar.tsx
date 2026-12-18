@@ -1293,7 +1293,7 @@ export default memo(function GlobalSidebar({
   }, [activeProjects, activeWorkspacePath, config?.defaultWorkspacePath]);
 
   const defaultCreateTeamName = defaultCreateTeam
-    ? resolveTeamDisplayName(defaultCreateTeam)
+    ? resolveTeamDisplayName({ project: defaultCreateTeam })
     : t('globalSidebar.defaultTeamFallback');
 
   const runningTaskCount = useMemo(() => {
@@ -1389,6 +1389,7 @@ export default memo(function GlobalSidebar({
       handleSelectWorkspaceMode('chat');
     }
     await handleNewTaskInWorkspace(project);
+    window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.FOCUS_LAUNCHER_INPUT));
   }, [handleNewTaskInWorkspace, handleSelectWorkspaceMode]);
 
   const handleCreateDefaultTeamAndSession = useCallback(async () => {
@@ -1987,7 +1988,7 @@ export default memo(function GlobalSidebar({
                           className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
                           <WorkspaceIcon icon={project.icon} size={14} className="shrink-0" />
-                          <span className="min-w-0 flex-1 truncate">{resolveTeamDisplayName(project)}</span>
+                          <span className="min-w-0 flex-1 truncate">{resolveTeamDisplayName({ project })}</span>
                         </button>
                       ))}
                     </div>

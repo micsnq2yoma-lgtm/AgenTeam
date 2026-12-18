@@ -932,23 +932,24 @@ describe('GlobalSidebar rail flyout', () => {
     expect(within(primaryNav).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) }))
       .toHaveAttribute('aria-current', 'page');
 
-    // Collapsed rail mode cancels the tray and renders 4 compact icon buttons.
+    // Collapsed rail mode cancels the tray and renders 5 compact icon buttons in A3 order.
     fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     expect(primaryNav.querySelector('[data-global-sidebar-nav-tray]')).toBeNull();
     expect(primaryNav).toHaveClass('global-sidebar-rail-stack');
     const railButtons = within(primaryNav).getAllByRole('button');
     expect(railButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
       String(i18n.t('app:globalSidebar.meeting')),
+      String(i18n.t('app:globalSidebar.createSession')),
       String(i18n.t('app:globalSidebar.projectManagement')),
-      String(i18n.t('app:globalSidebar.knowledge')),
       String(i18n.t('app:globalSidebar.tasks')),
+      String(i18n.t('app:globalSidebar.knowledge')),
     ]);
-    fireEvent.click(railButtons[1]);
-    expect(onOpenProjectManagement).toHaveBeenCalledTimes(2);
     fireEvent.click(railButtons[2]);
-    expect(onOpenKnowledge).toHaveBeenCalledTimes(2);
+    expect(onOpenProjectManagement).toHaveBeenCalledTimes(2);
     fireEvent.click(railButtons[3]);
     expect(onOpenTaskCenter).toHaveBeenCalledTimes(2);
+    fireEvent.click(railButtons[4]);
+    expect(onOpenKnowledge).toHaveBeenCalledTimes(2);
   });
 
   it('uses instant portaled tooltips for workspace header and row actions', () => {
@@ -1674,10 +1675,10 @@ describe('GlobalSidebar rail flyout', () => {
     expect(search).toHaveAttribute('inert');
     expect(screen.getByRole('button', { name: '设置' })).toBe(settings);
     expect(navigation.querySelector('[data-global-sidebar-brand-row]')).toBe(brandRow);
-    expect(brandRow).toHaveClass('h-14');
+    expect(brandRow).toHaveClass('h-12');
     expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).not.toHaveClass('global-sidebar-rail-stack');
     expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).toHaveClass('px-3', 'pb-0', 'pt-0');
-    expect(navigation.querySelector('[data-global-sidebar-nav-tray]')).toHaveClass('gap-2');
+    expect(navigation.querySelector('[data-global-sidebar-nav-tray]')).toHaveClass('flex-col');
     expect(navigation.querySelector('[data-global-sidebar-divider]')).toHaveClass('mt-2');
     expect(navigation.querySelector('[data-global-sidebar-workspace-rail]')).not.toBeInTheDocument();
     expect(navigation.querySelector('[data-global-sidebar-workspace-region]')).not.toHaveClass('border-t', 'border-[var(--line-subtle)]');
@@ -3720,11 +3721,18 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const createBtn = document.querySelector<HTMLButtonElement>('[data-global-sidebar-nav-card="create-session"]')!;
     expect(createBtn.querySelector('[data-global-sidebar-create-target]')?.textContent).toBe('青禾设计组');
 
-    // Plain click creates a session in the currently selected team
-    fireEvent.click(createBtn);
-    await waitFor(() => {
-      expect(onNewTaskInWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: 'team-b', path: '/work/qinghe' }));
-    });
+    // Plain click creates a session in the currently selected team and dispatches launcher input focus event
+    const focusHandler = vi.fn();
+    window.addEventListener(CUSTOM_EVENTS.FOCUS_LAUNCHER_INPUT, focusHandler);
+    try {
+      fireEvent.click(createBtn);
+      await waitFor(() => {
+        expect(onNewTaskInWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: 'team-b', path: '/work/qinghe' }));
+        expect(focusHandler).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      window.removeEventListener(CUSTOM_EVENTS.FOCUS_LAUNCHER_INPUT, focusHandler);
+    }
 
     // Shift+click opens the target team picker popover and lets the user pick another team
     onNewTaskInWorkspace.mockClear();
