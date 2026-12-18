@@ -2407,6 +2407,10 @@ async function ensureExternalSessionMetadataForRealUserTurn(params: {
     title,
     origin: params.birthOrigin,
   });
+  if (params.birthOrigin?.kind === 'agent-channel' && params.birthOrigin.imGroup !== undefined
+    && (scenario.type === 'im' || scenario.type === 'agent-channel')) {
+    meta.source = `${scenario.platform}_${scenario.sourceType}`;
+  }
   if (pendingBirth?.runtimeSessionId) {
     meta.runtimeSessionId = pendingBirth.runtimeSessionId;
   }

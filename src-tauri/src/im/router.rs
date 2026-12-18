@@ -2391,6 +2391,76 @@ mod tests {
         assert!(!peer_binding_source_requires_freeze(None));
     }
 
+    fn synthetic_group(account: Option<&str>) -> crate::im::types::ImMessage {
+        use crate::im::types::{ImMessage, ImPlatform, ImSourceType};
+        ImMessage {
+            access_admission: None,
+            source_metadata: Default::default(),
+            chat_id: "g".into(),
+            message_id: "m".into(),
+            text: "hello".into(),
+            sender_id: "u".into(),
+            sender_name: None,
+            account_id: account.map(str::to_owned),
+            source_type: ImSourceType::Group,
+            platform: ImPlatform::OpenClaw("wecom".into()),
+            timestamp: chrono::Utc::now(),
+            attachments: vec![],
+            media_group_id: None,
+            is_mention: true,
+            reply_to_bot: false,
+            hint_group_name: None,
+            reply_to_body: None,
+            group_system_prompt: None,
+            request_id: String::new(),
+            delivery_protocol: None,
+        }
+    }
+
+    // Characterize the current collision before choosing a compatible account boundary.
+    #[test]
+    fn same_channel_replacement_can_resolve_previous_accounts_group_after_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let new_router = || {
+            SessionRouter::new_for_agent(dir.path().into(), "agent-a".into())
+                .with_channel_id("channel-a".into())
+        };
+        let mut first = new_router();
+        let key = first.session_key(&synthetic_group(Some("account-a")));
+        first.upsert_peer_session(peer(&key, "session-a"));
+        let saved = serde_json::to_vec(&first.active_sessions()).unwrap();
+        let active: Vec<ImActiveSession> = serde_json::from_slice(&saved).unwrap();
+        let mut restored = new_router();
+        restored.restore_sessions_with_metadata_lookup(&active, |id| id == "session-a");
+        for account in [Some("account-a"), Some("account-b"), None] {
+            let candidate = restored.session_key(&synthetic_group(account));
+            assert_eq!(restored.peer_session_snapshot(&candidate).unwrap().session_id, "session-a");
+        }
+    }
+
+    #[test]
+    fn agent_buffer_misses_own_group_and_legacy_lookup_would_mix_unknown_accounts() {
+        use crate::im::buffer::MessageBuffer;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic-buffer.json");
+        let router = SessionRouter::new_for_agent(dir.path().into(), "agent-a".into())
+            .with_channel_id("channel-a".into());
+        let mut buffer = MessageBuffer::new(Some(path.clone()));
+        let first = synthetic_group(Some("account-a"));
+        buffer.push(&first);
+        let mut unknown = synthetic_group(None);
+        unknown.message_id = "unknown".into();
+        buffer.push(&unknown);
+        buffer.save_to_disk().unwrap();
+
+        let mut cold = MessageBuffer::load_from_disk(&path);
+        assert_eq!(cold.len_for_session(&router.session_key(&first)), 0);
+        let legacy = synthetic_group(Some("account-b")).session_key();
+        assert_eq!(cold.len_for_session(&legacy), 2);
+        assert_eq!(cold.pop_for_session(&legacy).unwrap().account_id, first.account_id);
+        assert_eq!(cold.pop_for_session(&legacy).unwrap().account_id, None);
+    }
+
     #[test]
     fn restore_sessions_promotes_legacy_indexed_peer_sessions() {
         let session_key = "agent:a:feishu:private:user";

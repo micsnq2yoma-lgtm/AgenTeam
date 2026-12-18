@@ -165,8 +165,12 @@ fn read_session_metadata(agent_dir: Option<String>) -> Result<Vec<Value>, String
         .map(crate::cron_task::normalize_path)
         .filter(|value| !value.is_empty());
 
+    let group_ids = crate::employee_store::group_peer_ids(path.parent().unwrap_or(Path::new(".")), &sessions);
     let mut out = Vec::with_capacity(sessions.len());
-    for session in sessions {
+    for mut session in sessions {
+        if session["origin"]["kind"] == "agent-channel" && session["origin"]["surface"] == "channel_message" {
+            session["origin"]["imGroup"] = Value::Bool(session["id"].as_str().is_some_and(|id| group_ids.contains(id)));
+        }
         if let Some(expected) = agent_dir_identity.as_deref() {
             let current = session
                 .get("agentDir")

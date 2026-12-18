@@ -73,11 +73,12 @@ pub(super) async fn birth_im_session(
     client: &Client,
     manager: &ManagedSidecarManager,
     workspace: &str,
+    session_key: &str,
 ) -> Result<String, String> {
     let birth = json!({
         "agentDir": workspace,
         "seedMaxPermission": true,
-        "origin": { "kind": "agent-channel", "surface": "channel_message" }
+        "origin": { "kind": "agent-channel", "surface": "channel_message", "imGroup": router::parse_session_key(session_key).0 == ImSourceType::Group }
     });
     create_birth(client, manager, &birth).await
 }
@@ -302,7 +303,11 @@ pub(super) async fn select_model<R: Runtime>(
             &client,
             global_port(context.manager)?,
             "/api/im/model-options",
-            Some(&json!({ "agentId": context.agent_id, "selection": option["selection"] })),
+            Some(&json!({
+                "agentId": context.agent_id,
+                "selection": option["selection"],
+                "imGroup": router::parse_session_key(context.session_key).0 == ImSourceType::Group,
+            })),
         )
         .await?;
         json!({ "requiresNewSession": true, "birth": plan["birth"] })
@@ -879,7 +884,7 @@ pub(super) async fn ensure_peer_snapshot(
     let mut target = if let Some(default_id) = target_from_default.clone() {
         default_id
     } else {
-        birth_im_session(&client, manager, &workspace.to_string_lossy()).await?
+        birth_im_session(&client, manager, &workspace.to_string_lossy(), session_key).await?
     };
 
     // Guard against two concurrent private peers claiming the same defaultSessionId.
@@ -898,7 +903,7 @@ pub(super) async fn ensure_peer_snapshot(
                 target,
                 session_key
             );
-            target = birth_im_session(&client, manager, &workspace.to_string_lossy()).await?;
+            target = birth_im_session(&client, manager, &workspace.to_string_lossy(), session_key).await?;
             target_from_default = None;
         }
     }

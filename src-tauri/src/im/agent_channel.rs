@@ -6,6 +6,30 @@ static CHANNEL_LIFECYCLE_LOCKS: std::sync::LazyLock<
     std::sync::Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
+// Resolve the identity afresh on both live and replayed turns. Only the public
+// role travels to the channel. Never send the employee's session or grants.
+async fn group_employee_label(link: &SharedAgentLink) -> Option<String> {
+    let owner = link.read().await.clone()?;
+    let root = crate::app_dirs::agenteam_data_dir()?;
+    tokio::task::spawn_blocking(move || {
+        group_employee_label_in_dir(&root, &owner.agent_id, &owner.channel_id)
+    }).await.ok().flatten()
+}
+
+pub(crate) fn group_employee_label_in_dir(
+    root: &std::path::Path,
+    team: &str,
+    channel_id: &str,
+) -> Option<String> {
+    let channels = config_store::read_channel_discovery_configs(&root.join("config.json")).ok()?;
+    let channel = channels.into_iter().find(|c|
+        c.agent_id.as_deref() == Some(team) && c.id == channel_id)?;
+    let bound = channel.bound_employee_id.as_deref()?.trim();
+    let employees = crate::employee_store::read_employees_snapshot_in_dir(root);
+    let employee = employees.iter().find(|e| e.team_agent_id == team && e.id == bound)?;
+    Some(serde_json::json!({"name":employee.name,"role":employee.role_title}).to_string())
+}
+
 fn short_session_id(value: &str) -> String {
     value.chars().take(8).collect()
 }
@@ -2557,7 +2581,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         let _peer_guard = peer_lock.lock().await;
                         let runtime = runtime_for_loop.read().await.clone();
                         let (client, workspace) = { let router = router_clone.lock().await; (router.http_client().clone(), router.peer_session_workspace(&session_key).unwrap_or_else(|| router.default_workspace_path())) };
-                        let result = match model_commands::birth_im_session(&client, &manager_clone, &workspace.to_string_lossy()).await {
+                        let result = match model_commands::birth_im_session(&client, &manager_clone, &workspace.to_string_lossy(), &session_key).await {
                             Ok(target_id) => rotate_peer_binding_for_new_command(&session_key, &runtime, &router_clone, &health_clone, &manager_clone, &target_id, &im_consumers_for_loop).await,
                             Err(error) => Err(error),
                         };
@@ -3832,6 +3856,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 // the current group deny list, just like live delivery.
                                 let replay_group = if buf_msg.source_type == ImSourceType::Group {
                                     Some(GroupStreamContext {
+                                        employee_label: group_employee_label(&task_agent_link).await,
                                         group_name: buf_msg.hint_group_name.clone().unwrap_or_else(|| buf_msg.chat_id.clone()),
                                         platform: buf_msg.platform.clone(),
                                         activation: task_group_activation.read().await.clone(),
@@ -3934,6 +3959,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     .unwrap_or_else(|| msg.chat_id.clone())
                             };
                             Some(GroupStreamContext {
+                                employee_label: group_employee_label(&task_agent_link).await,
                                 group_name,
                                 platform: msg.platform.clone(),
                                 activation,

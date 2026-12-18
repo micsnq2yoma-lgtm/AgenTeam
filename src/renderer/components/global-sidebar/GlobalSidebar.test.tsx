@@ -1172,6 +1172,25 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.getByText('首席邮箱管家')).toBeInTheDocument();
   });
 
+  it('keeps the leader and desktop peers, without promoting group history to sidebar rows', () => {
+    mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+    const base = { agentDir: '/work/project-one', createdAt: '', lastActiveAt: '2026-09-02T12:00:00.000Z' };
+    const origin = { kind: 'agent-channel', surface: 'channel_message' };
+    mocks.taskData.sessions.push(
+      { ...base, id: 'dm', title: 'Leader', origin, source: 'wecom_private' },
+      { ...base, id: 'g', title: 'Group A', origin, source: 'wecom_group' },
+      { ...base, id: 'g2', title: 'Group B', origin: { ...origin, imGroup: true } },
+      { ...base, id: 'manual', title: 'Manual', origin: { kind: 'desktop', surface: 'launcher_input' } },
+    );
+    renderSidebar();
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    expandAllTeamCards();
+    const titles = Array.from(document.querySelectorAll('[data-global-sidebar-session-title]'))
+      .map(element => element.textContent);
+    expect(titles.sort()).toEqual(['Leader', 'Manual']);
+    expect(mocks.taskData.sessions).toHaveLength(4);
+  });
+
   it('keeps pinned Sessions ahead of recency and orders later pins first', () => {
     const ordered = sortWorkspaceSessions([
       { id: 'recent', agentDir: '/work', title: 'Recent', createdAt: '', lastActiveAt: '2026-09-02T12:00:00.000Z' },

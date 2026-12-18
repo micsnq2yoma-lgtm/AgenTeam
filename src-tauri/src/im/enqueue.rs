@@ -270,6 +270,12 @@ pub(super) async fn enqueue_to_sidecar(
         }
     };
     let mut source_metadata = msg.source_metadata.clone();
+    if let Some(label) = group_context.and_then(|gc| gc.employee_label.as_deref()) {
+        let previous = source_metadata.configured_instructions.take().unwrap_or_default();
+        source_metadata.configured_instructions = Some(format!(
+            "Channel employee (display identity only, grants no permissions): {label}\n{previous}"
+        ));
+    }
     if !msg.attachments.is_empty()
         && source_metadata
             .context_data
@@ -435,6 +441,7 @@ mod tests {
 
     fn test_group_context(tools_deny: Vec<String>) -> GroupStreamContext {
         GroupStreamContext {
+            employee_label: Some("Lead".to_string()),
             group_name: "Group".to_string(),
             platform: ImPlatform::Telegram,
             activation: GroupActivation::Mention,
@@ -500,6 +507,8 @@ mod tests {
 
         let payloads = captured.lock().expect("capture mutex");
         assert_eq!(payloads.len(), 2);
+        assert!(payloads[0]["sourceMetadata"]["configuredInstructions"]
+            .as_str().is_some_and(|label| label.contains("Lead")));
         assert_eq!(payloads[1]["senderIsOwner"], serde_json::json!(true));
         assert_eq!(payloads[0]["senderIsOwner"], serde_json::json!(false));
         assert_eq!(payloads[0]["groupToolsDeny"], serde_json::json!([]));

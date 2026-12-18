@@ -912,6 +912,60 @@ pub(crate) fn tombstone_sessions_in_dir(
     Ok(added)
 }
 
+/// Channel peers own transcripts, never the employee's private session.
+/// Older births only have channel_message, so consult durable peer membership.
+/// Do not classify a manual desktop session just because it was later rebound.
+pub(crate) fn group_peer_ids(data_dir: &Path, sessions: &[Value]) -> HashSet<String> {
+    let mut groups = HashSet::new();
+    let mut unknown = HashSet::new();
+    for row in sessions {
+        let Some(id) = row["id"].as_str() else { continue };
+        let origin = &row["origin"];
+        if origin["kind"] != "agent-channel" || origin["surface"] != "channel_message"
+            || row["employeeId"].as_str().is_some_and(|s| !s.trim().is_empty())
+        {
+            continue;
+        }
+        let source = row["source"].as_str().unwrap_or_default();
+        if origin["imGroup"] == false { continue; }
+        if origin["imGroup"] == true || source.ends_with("_group") {
+            groups.insert(id.to_owned());
+        } else if !source.ends_with("_private") {
+            unknown.insert(id);
+        }
+    }
+    if groups.is_empty() && unknown.is_empty() {
+        return groups;
+    }
+    let mut protected = HashSet::new();
+    let channels = crate::im::config_store::read_channel_discovery_configs(&data_dir.join("config.json"))
+        .unwrap_or_default();
+    for channel in channels {
+        protected.extend(channel.bound_employee_id);
+        protected.extend(channel.default_session_id);
+        if unknown.is_empty() { continue; }
+        let Some(team) = channel.agent_id else { continue };
+        if [&team, &channel.id].iter().any(|s| s.is_empty() || s.contains("..") || s.contains(['/', '\\', ':']) || *s == ".") {
+            continue;
+        }
+        let path = data_dir.join("agents").join(team).join("channels").join(channel.id).join("state.json");
+        let Some(state) = fs::read_to_string(path).ok()
+            .and_then(|raw| serde_json::from_str::<Value>(strip_bom(&raw)).ok()) else { continue };
+        for key in ["activeSessions", "peerSessionHistory"] {
+            for peer in state[key].as_array().into_iter().flatten() {
+                if peer["sourceType"] != "group" { continue; }
+                for id in peer["sessionId"].as_str().into_iter().chain(
+                    peer["sessionIds"].as_array().into_iter().flatten().filter_map(Value::as_str)
+                ) {
+                    if unknown.contains(id) { groups.insert(id.to_owned()); }
+                }
+            }
+        }
+    }
+    groups.retain(|id| !protected.contains(id));
+    groups
+}
+
 fn is_hidden_or_unmigratable_session(session: &Value) -> bool {
     if session
         .get("materializationState")
@@ -990,9 +1044,9 @@ fn collect_continuation_predecessors(
 /// the chain tail inherits the original employee (same id, name, persona, IM
 /// bindings) instead of being promoted into a duplicate `Name (2)` employee.
 /// Also self-heals legacy data where a continuation tail was previously promoted.
-fn rebind_continuation_employees(
+fn rebind_continuation_employees<'a>(
     store: &mut EmployeeStoreFile,
-    sessions: &[Value],
+    sessions: impl Iterator<Item = &'a Value>,
     sessions_by_id: &HashMap<&str, &Value>,
     continued_ids: &HashSet<&str>,
     deleted_emp_set: &HashSet<String>,
@@ -1203,6 +1257,7 @@ fn ensure_migrated_in_dir_excluding(
 
     let sessions = read_sessions_array(data_dir);
 
+    let group_ids = group_peer_ids(data_dir, &sessions);
     let mut healed = 0usize;
     let mut repaired = 0usize;
     let mut promoted = 0usize;
@@ -1302,7 +1357,7 @@ fn ensure_migrated_in_dir_excluding(
 
         repaired = rebind_continuation_employees(
             &mut store,
-            &sessions,
+            sessions.iter().filter(|s| !s["id"].as_str().is_some_and(|id| group_ids.contains(id))),
             &sessions_by_id,
             &continued_ids,
             &deleted_emp_set,
@@ -1344,7 +1399,7 @@ fn ensure_migrated_in_dir_excluding(
                 continue;
             }
 
-            if is_hidden_or_unmigratable_session(session) {
+            if group_ids.contains(session_id) || is_hidden_or_unmigratable_session(session) {
                 continue;
             }
 
@@ -1590,6 +1645,7 @@ pub fn list_employees_in_dir(
         .map(String::as_str)
         .collect();
     let protected = reassigned_desks(data_dir, &store);
+    let groups = group_peer_ids(data_dir, &read_sessions_array(data_dir));
     let filter = team_agent_id.map(str::trim).filter(|s| !s.is_empty());
     Ok(store
         .employees
@@ -1602,6 +1658,11 @@ pub fn list_employees_in_dir(
             Some(target_team) => emp.team_agent_id == target_team,
             None => true,
         })
+        // Read projection only. Preserve the raw store and any intentional employee.
+        .filter(|emp| !(groups.contains(&emp.id) && emp.id == emp.active_session_id
+            && emp.archived_session_ids.is_empty() && emp.role_title.is_none()
+            && emp.default_target.is_none() && emp.permission_mode.is_none()
+            && emp.coordinator_guardrails.is_none() && emp.workdir_id.is_none()))
         .collect())
 }
 
@@ -2171,6 +2232,62 @@ mod tests {
 
         delete_employee_in_dir(dir.path(), "emp-1").unwrap();
         assert!(list_employees_in_dir(dir.path(), None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn restored_group_does_not_follow_private_employee_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let channel = root.join("agents/t/channels/ch1");
+        fs::create_dir_all(&channel).unwrap();
+        fs::write(root.join("config.json"), json!({"agents":[{"id":"t","channels":[{
+            "id":"ch1","platform":"openclaw:wecom-openclaw-plugin","enabled":true,
+            "boundEmployeeId":"leader","defaultSessionId":"old"
+        }]}]}).to_string()).unwrap();
+        fs::write(channel.join("state.json"), json!({"activeSessions":[
+            {"sourceType":"private","sessionId":"current","sessionKey":"agent:t:openclaw:wecom:private:p"},
+            {"sourceType":"group","sessionId":"g","sessionKey":"agent:t:openclaw:wecom:group:a"}
+        ]}).to_string()).unwrap();
+        let origin = json!({"kind":"agent-channel","surface":"channel_message"});
+        fs::write(root.join("sessions.json"), json!([
+            {"id":"current","agentId":"t","origin":origin},
+            {"id":"g","agentId":"t","origin":origin}
+        ]).to_string()).unwrap();
+        let raw = json!({"version":1,"employees":[
+            {"id":"leader","teamAgentId":"t","name":"Lead","activeSessionId":"current",
+             "archivedSessionIds":["old"],"createdAt":"a","updatedAt":"b"},
+            {"id":"g","teamAgentId":"t","name":"Chat","activeSessionId":"g",
+             "archivedSessionIds":[],"createdAt":"a","updatedAt":"b"}
+        ]}).to_string();
+        fs::write(root.join("employees.json"), &raw).unwrap();
+        for _ in 0..2 {
+            let roster = list_employees_in_dir(root, None).unwrap();
+            assert_eq!(roster.len(), 1);
+            assert_eq!(roster[0].id, "leader");
+            let label = crate::im::agent_channel::group_employee_label_in_dir(root, "t", "ch1").unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&label).unwrap(), json!({"name":"Lead","role":null}));
+            assert!(crate::im::agent_channel::group_employee_label_in_dir(root, "other", "ch1").is_none());
+            assert_eq!(crate::im::config_store::resolve_channel_target_session_id_with_store(
+                root, Some("leader"), Some("old")).as_deref(), Some("current"));
+            assert_eq!(fs::read_to_string(root.join("employees.json")).unwrap(), raw);
+        }
+    }
+
+    #[test]
+    fn im_group_history_is_not_an_employee() {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = json!({"kind":"agent-channel","surface":"channel_message"});
+        let sessions = json!([
+            {"id":"dm","agentId":"t","source":"wecom_private","origin":origin},
+            {"id":"g","agentId":"t","source":"wecom_group","origin":origin},
+            {"id":"g2","agentId":"t","origin":{"kind":"agent-channel","surface":"channel_message","imGroup":true}}
+        ]);
+        fs::write(dir.path().join("sessions.json"), sessions.to_string()).unwrap();
+        assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 1);
+        let employees = list_employees_in_dir(dir.path(), None).unwrap();
+        assert_eq!(employees.len(), 1);
+        assert_eq!(employees[0].id, "dm");
+        assert_eq!(read_sessions_array(dir.path()), sessions.as_array().unwrap().clone());
     }
 
     #[test]

@@ -16,7 +16,7 @@ import type { InteractionScenario } from './system-prompt';
 
 describe('host interaction policy', () => {
   it('enforces the request policy even with an empty deny overlay', () => {
-    for (const source of ['telegram_group', 'feishu_group', 'dingtalk_group', 'custom_plugin_group']) {
+    for (const source of ['wecom_group', 'telegram_group', 'feishu_group', 'dingtalk_group', 'custom_plugin_group']) {
       const guest = imGroupPolicy({ source, senderIsOwner: false, groupToolsDeny: [] });
       expect(requiresBuiltinGate(guest)).toBe(true);
       for (const tool of ['Bash', 'Write', 'Edit', 'NotebookEdit', 'Agent', 'mcp__bridge__ownerOnly', 'Unknown']) {

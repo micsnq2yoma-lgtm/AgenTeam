@@ -135,6 +135,8 @@ export type BuiltinRestartReason =
 export type { TurnProviderAnalytics } from '../session-core/turn-analytics';
 
 export type MessageQueueItem = {
+  /** Requestless group continuation. Never borrow a later IM sender's grants. */
+  groupGoal?: boolean;
   channelSnapshot?: import('../session-core/channel-context').ChannelTurnSnapshot | null;
   channelPrimaryReminder?: boolean;
   surfacedUserMessageId?: string;
@@ -163,6 +165,7 @@ export type MessageQueueItem = {
   deferredSessionMetadata?: {
     scenario: SessionMaterializationScenario;
     origin?: SessionOrigin;
+    source?: SessionSource;
     allowLazyMaterialization: boolean;
   };
   /** Frozen at the runtime admission seam for terminal activity policy. */

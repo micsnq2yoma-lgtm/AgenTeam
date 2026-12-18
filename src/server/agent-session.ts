@@ -4099,9 +4099,11 @@ function currentGroupToolDenied(tool: string, server?: unknown): boolean {
   const request = owner?.requestId ? imRequestRegistry.get(owner.requestId) : undefined;
   if (request?.groupPolicy) return denyGroupTool(request.groupPolicy, tool, server);
   // Missing request facts must not silently authorize a group tool call.
-  return !!owner?.sourceItem?.metadata?.source?.endsWith('_group')
+  return owner?.sourceItem?.groupGoal === true
+    || !!owner?.sourceItem?.metadata?.source?.endsWith('_group')
     || !!request?.source?.endsWith('_group')
-    || (!owner && currentScenario.type === 'im' && currentScenario.sourceType === 'group');
+    || (!owner && (currentScenario.type === 'im' || currentScenario.type === 'agent-channel')
+      && currentScenario.sourceType === 'group');
 }
 
 /** Resolve Bridge caller identity from the request currently owning SDK output. */
@@ -5802,6 +5804,7 @@ async function persistSessionMetadataForAdmittedMessage(
   params: {
     scenario: SessionMaterializationScenario;
     origin?: SessionOrigin;
+    source?: SessionSource;
     allowLazyMaterialization: boolean;
   },
 ): Promise<void> {
@@ -5837,6 +5840,7 @@ async function persistSessionMetadataForAdmittedMessage(
       params.scenario,
       params.origin,
     );
+    if (params.source) sessionMeta.source = params.source;
     Object.assign(sessionMeta, buildOwnedFreezeSnapshotPatch());
     try {
       await saveSessionMetadata(sessionMeta);
@@ -9468,6 +9472,7 @@ export async function enqueueUserMessage(
     onTerminal?: TurnTerminalObserver;
     allowLazySessionMaterialization?: boolean;
     sessionBirthOrigin?: SessionOrigin;
+    groupGoal?: boolean;
     queueResponseModeOverride?: 'realtime' | 'turn';
     inputSource?: 'inbox';
     /** Infrastructure-only gate after Query-changing config, before user/session persistence. */
@@ -9909,19 +9914,17 @@ export async function enqueueUserMessage(
     }
   }
 
-  const deferredSessionMetadata = options?.beforeDispatch
-    ? {
-        scenario: currentScenario.type,
-        origin: options.sessionBirthOrigin,
-        allowLazyMaterialization: canLazyMaterializeForThisMessage(),
-      }
-    : undefined;
+  // Capture peer facts before a Goal guard defers the first metadata write.
+  const birth = {
+    scenario: currentScenario.type,
+    origin: options?.sessionBirthOrigin,
+    source: options?.sessionBirthOrigin?.kind === 'agent-channel'
+      && options.sessionBirthOrigin.imGroup !== undefined ? metadata?.source : undefined,
+    allowLazyMaterialization: canLazyMaterializeForThisMessage(),
+  };
+  const deferredSessionMetadata = options?.beforeDispatch ? birth : undefined;
   if (!deferredSessionMetadata) {
-    await persistSessionMetadataForAdmittedMessage(trimmed, {
-      scenario: currentScenario.type,
-      origin: options?.sessionBirthOrigin,
-      allowLazyMaterialization: canLazyMaterializeForThisMessage(),
-    });
+    await persistSessionMetadataForAdmittedMessage(trimmed, birth);
   }
 
   if (admissionTicket?.canceled) {
@@ -10223,6 +10226,7 @@ export async function enqueueUserMessage(
       providerAnalytics: turnProviderAnalytics,
       inboxMeta,
       inputSource: options?.inputSource,
+      groupGoal: options?.groupGoal,
       turnOwner: options?.turnOwner,
       onTerminal: admissionCallbacks.onTerminal,
       beforeDispatch: options?.beforeDispatch,
@@ -10427,6 +10431,7 @@ export async function enqueueUserMessage(
     providerAnalytics: turnProviderAnalytics,
     inboxMeta,
     inputSource: options?.inputSource,
+    groupGoal: options?.groupGoal,
     turnOwner: options?.turnOwner,
     onTerminal: admissionCallbacks.onTerminal,
     beforeDispatch: options?.beforeDispatch,

@@ -252,11 +252,15 @@ describe('Goal orchestrator', () => {
     expect(client.mock.calls.some(([path]) => path === '/api/goal/turn/claim')).toBe(false);
   });
 
-  it('uses the Rust-provided queue id for an automatic continuation', async () => {
+  it.each([
+    { source: 'telegram_group', imGroup: undefined, sourceType: 'group' },
+    { source: undefined, imGroup: true, sourceType: 'group' },
+    { source: undefined, imGroup: false, sourceType: 'private' },
+  ])('uses the Rust-provided queue id and peer kind for an automatic continuation ($source, $imGroup)', async ({ source, imGroup, sourceType }) => {
     const client = clientWithGoal();
     scheduledMocks.metadata = {
-      origin: { kind: 'agent-channel', surface: 'channel_message' },
-      source: 'telegram_group',
+      origin: { kind: 'agent-channel', surface: 'channel_message', imGroup },
+      source,
     };
     const prepareScheduledTurn = vi.fn(async () => ({
       success: true,
@@ -280,7 +284,7 @@ describe('Goal orchestrator', () => {
     });
 
     const result = await createGoalOrchestrator(client).runScheduledTurn(
-      { prepareScheduledTurn, runInjectedTurn, getLiveSessionState: () => ({ sessionState: 'idle', isBusy: false }) },
+      { kind: 'builtin', prepareScheduledTurn, runInjectedTurn, getLiveSessionState: () => ({ sessionState: 'idle', isBusy: false }) },
       {
         goal: goal(),
         queueId: 'goal-queue-3',
@@ -291,6 +295,9 @@ describe('Goal orchestrator', () => {
     );
 
     expect(result.success).toBe(true);
+    expect(prepareScheduledTurn).toHaveBeenCalledWith(expect.objectContaining({
+      scenario: expect.objectContaining({ type: 'agent-channel', sourceType }),
+    }));
     expect(runInjectedTurn.mock.calls[0][0]).toMatchObject({
       queueId: 'goal-queue-3',
       turnOwner: { kind: 'goal', id: 'goal-1' },
@@ -312,7 +319,7 @@ describe('Goal orchestrator', () => {
     }));
     const orchestrator = createGoalOrchestrator(client);
     for (let i = 0; i < 470; i++) {
-      expect(await orchestrator.runScheduledTurn({ prepareScheduledTurn, runInjectedTurn, getLiveSessionState }, {
+      expect(await orchestrator.runScheduledTurn({ kind: 'builtin', prepareScheduledTurn, runInjectedTurn, getLiveSessionState }, {
         goal: goal(), queueId: `wait-${i}`, expectedControlRevision: 3, turnNumber: 3,
       })).toMatchObject({ success: false, code: 'goal_work_pending' });
     }
@@ -320,7 +327,7 @@ describe('Goal orchestrator', () => {
     expect(runInjectedTurn).not.toHaveBeenCalled();
     expect(client).not.toHaveBeenCalled();
     getLiveSessionState.mockReturnValue({ sessionState: 'idle', isBusy: false, hasBackgroundWork: false });
-    expect(await orchestrator.runScheduledTurn({ prepareScheduledTurn, runInjectedTurn, getLiveSessionState }, {
+    expect(await orchestrator.runScheduledTurn({ kind: 'builtin', prepareScheduledTurn, runInjectedTurn, getLiveSessionState }, {
       goal: goal(), queueId: 'resumed', expectedControlRevision: 3, turnNumber: 3,
     })).toMatchObject({ success: true });
     expect(runInjectedTurn).toHaveBeenCalledOnce();
@@ -354,7 +361,7 @@ describe('Goal orchestrator', () => {
       return { success: false, enqueued: false };
     });
     const result = await createGoalOrchestrator(client).runScheduledTurn({
-      prepareScheduledTurn, runInjectedTurn,
+      kind: 'builtin', prepareScheduledTurn, runInjectedTurn,
       getLiveSessionState: () => ({ sessionState: 'idle', isBusy: false, hasBackgroundWork }),
     }, { goal: goal(), queueId: 'deferred', expectedControlRevision: 3, turnNumber: 3 });
     expect(result).toMatchObject({ success: false, code: 'goal_work_pending' });
@@ -386,7 +393,7 @@ describe('Goal orchestrator', () => {
     });
 
     const result = await createGoalOrchestrator(client).runScheduledTurn(
-      { prepareScheduledTurn, runInjectedTurn, getLiveSessionState: () => ({ sessionState: 'idle', isBusy: false }) },
+      { kind: 'builtin', prepareScheduledTurn, runInjectedTurn, getLiveSessionState: () => ({ sessionState: 'idle', isBusy: false }) },
       {
         goal: goal(),
         queueId: 'goal-orphan-turn',
