@@ -51,7 +51,9 @@ describe('PermissionModeIcon', () => {
     const { container } = render(
       <PermissionModeIcon value={value} runtime={runtime} className="h-4 w-4" />,
     );
-    expect(container.querySelector(`svg.app-icon-${expectedGlyph}`)).not.toBeNull();
+    const svg = container.querySelector(`svg.app-icon-${expectedGlyph}`);
+    expect(svg).not.toBeNull();
+    expect(Number(svg?.getAttribute('stroke-width'))).toBeCloseTo(1.35);
   });
 });
 

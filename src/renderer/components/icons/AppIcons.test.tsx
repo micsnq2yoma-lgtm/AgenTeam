@@ -3,7 +3,22 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import * as Icons from './AppIcons';
-import { CheckIcon, ListFilterIcon, PinIcon, QuoteIcon, SettingsIcon, StarIcon, TasksIcon } from './AppIcons';
+import {
+  CheckIcon,
+  ChevronUpIcon,
+  ClipboardListIcon,
+  HandIcon,
+  ListFilterIcon,
+  PinIcon,
+  PluginIcon,
+  PlusIcon,
+  QuoteIcon,
+  SettingsIcon,
+  ShieldCheckIcon,
+  StarIcon,
+  TasksIcon,
+  ZapIcon,
+} from './AppIcons';
 
 const iconEntries = Object.entries(Icons).filter(([name]) => name.endsWith('Icon'));
 
@@ -87,5 +102,45 @@ describe('AppIcons', () => {
       'M8.75 10.25H4.85a1.6 1.6 0 0 1-1.6-1.6V5.85a1.6 1.6 0 0 1 1.6-1.6h2.3a1.6 1.6 0 0 1 1.6 1.6v4.4c0 2.75-1.35 4.5-4.35 5.35',
       'M16.75 10.25h-3.9a1.6 1.6 0 0 1-1.6-1.6V5.85a1.6 1.6 0 0 1 1.6-1.6h2.3a1.6 1.6 0 0 1 1.6 1.6v4.4c0 2.75-1.35 4.5-4.35 5.35',
     ]);
+  });
+
+  it('draws composer toolbar icons in unified rounded-full geometry on default 1.35 stroke', () => {
+    const tintedIcons = [
+      ['zap', ZapIcon, 'c.45-.58 1.38-.18 1.24.54'],
+      ['plugin', PluginIcon, 'A2.4 2.4 0 0 1 6.25 5.5'],
+      ['shield-check', ShieldCheckIcon, 'A1.75 1.75 0 0 1 15.85 6.26'],
+    ] as const;
+
+    for (const [name, Icon, expectedArc] of tintedIcons) {
+      const { container, unmount } = render(<Icon />);
+      const svg = container.querySelector('svg')!;
+      const tint = svg.querySelector('.app-icon-tint') as SVGPathElement;
+      const outline = svg.querySelector('path:not(.app-icon-tint)') as SVGPathElement;
+
+      expect(svg, name).toHaveClass('app-icon', `app-icon-${name}`);
+      expect(Number(svg.getAttribute('stroke-width')), name).toBeCloseTo(1.35);
+      expect(tint, name).not.toBeNull();
+      expect(outline, name).not.toBeNull();
+      expect(outline.getAttribute('d'), name).toBe(tint.getAttribute('d'));
+      expect(outline.getAttribute('d'), name).toContain(expectedArc);
+      unmount();
+    }
+
+    const { container: clipboardContainer } = render(<ClipboardListIcon />);
+    const clipRect = clipboardContainer.querySelector('rect')!;
+    expect(clipRect).toHaveAttribute('rx', '1.55');
+    expect(clipboardContainer.querySelector('path')?.getAttribute('d')).toContain('a2.45 2.45 0 0 1 2.45 2.45');
+
+    const { container: handContainer } = render(<HandIcon />);
+    const handPaths = [...handContainer.querySelectorAll('path')].map((path) => path.getAttribute('d'));
+    expect(handPaths[3]).toContain('a5.8 5.8 0 0 1-5.8 5.8');
+
+    const { container: plusContainer } = render(<PlusIcon />);
+    expect(plusContainer.querySelector('path')?.getAttribute('d')).toBe('M10 5.4v9.2M5.4 10h9.2');
+
+    const { container: chevronContainer } = render(<ChevronUpIcon />);
+    expect(chevronContainer.querySelector('path')?.getAttribute('d')).toBe(
+      'M5.75 11.75l3.72-3.65a.75.75 0 0 1 1.06 0l3.72 3.65',
+    );
   });
 });

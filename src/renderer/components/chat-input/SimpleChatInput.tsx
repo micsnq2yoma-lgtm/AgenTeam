@@ -2272,7 +2272,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   value={currentModeDisplay?.value}
                   runtime={runtime}
                   fallback={currentModeDisplay?.icon}
-                  className="h-3.5 w-3.5 shrink-0"
+                  className="h-4 w-4 shrink-0"
                 />
                 <span className="toolbar-label truncate" title={currentModeDisplay?.label}>{currentModeDisplay?.label}</span>
                 {permissionChangePending && <span className="text-xs">{t('input.permissionModePending')}</span>}
@@ -2327,7 +2327,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 }`}
                 title={configControlLockTitle ?? t('input.toolsTitle')}
               >
-                <PluginIcon className="h-3.5 w-3.5 shrink-0" />
+                <PluginIcon className="h-4 w-4 shrink-0" />
                 <span className="toolbar-label whitespace-nowrap">{t('input.toolsLabel')}</span>
                 {pluginBadgeCount > 0 && (
                   <sup
