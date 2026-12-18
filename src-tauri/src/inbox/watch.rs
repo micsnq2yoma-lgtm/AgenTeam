@@ -488,7 +488,7 @@ mod tests {
             "/api/session-watch/register",
             axum::routing::post(|| async { "bad" }),
         );
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let server = tauri::async_runtime::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let error = register_on_target_sidecar(port, &request(), "healthy")
             .await
             .unwrap_err();
@@ -513,7 +513,7 @@ mod tests {
                 },
             ),
         );
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let server = tauri::async_runtime::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let outcome = rollback_target_watch(port, &request()).await;
         server.abort();
         assert_eq!(outcome.as_deref(), Some("cancelled"));
@@ -532,7 +532,7 @@ mod tests {
                 )
             }),
         );
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let server = tauri::async_runtime::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let outcome = rollback_target_watch(port, &request()).await;
         server.abort();
         assert!(outcome.is_none());
@@ -548,7 +548,7 @@ mod tests {
                 axum::Json(serde_json::json!({"accepted": false, "outcome": "cancelled"}))
             }),
         );
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let server = tauri::async_runtime::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let outcome = rollback_target_watch(port, &request()).await;
         server.abort();
         assert!(outcome.is_none());
@@ -565,7 +565,7 @@ mod tests {
                 axum::Json(serde_json::json!({"accepted": true, "outcome": "cancelled"}))
             }),
         );
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let server = tauri::async_runtime::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let outcome =
             rollback_target_watch_with_timeout(port, &request(), Duration::from_millis(100))
                 .await;
