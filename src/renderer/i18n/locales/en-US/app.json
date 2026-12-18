@@ -55,7 +55,7 @@
     "createDefaultTeamFailed": "Failed to create default team. Please try again.",
     "search": "Search",
     "searchBarPlaceholder": "Search agents or chats",
-    "tasks": "Tasks",
+    "tasks": "Automations",
     "tasksShort": "Tasks",
     "knowledge": "Knowledge",
     "knowledgeShort": "KB",

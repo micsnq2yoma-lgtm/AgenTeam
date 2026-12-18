@@ -322,7 +322,7 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
   it('syncs the top mode switch and sidebar list across tab switches in both expanded and rail modes', () => {
     const chatTab = { id: 'tab-chat', view: 'chat', title: 'Chat', agentDir: '/work/alpha', sessionId: 'sess-alpha-1' } as never;
     const meetingTab = { id: 'tab-meet', view: 'meeting', title: '智能体会议', agentDir: null, sessionId: null } as never;
-    const taskCenterTab = { id: 'tab-tc', view: 'taskcenter', title: '定时任务', agentDir: null, sessionId: null } as never;
+    const taskCenterTab = { id: 'tab-tc', view: 'taskcenter', title: '自动化任务', agentDir: null, sessionId: null } as never;
     const pmTab = { id: 'tab-pm', view: 'projectmanagement', title: '项目管理', agentDir: null, sessionId: null } as never;
     const allTabs = [chatTab, meetingTab, taskCenterTab, pmTab];
 

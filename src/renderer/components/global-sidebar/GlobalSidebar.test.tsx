@@ -1401,9 +1401,9 @@ describe('GlobalSidebar rail flyout', () => {
     renderSidebar();
 
     expect(screen.queryByRole('tooltip', { name: '团队管理' })).not.toBeInTheDocument();
-    const taskButton = screen.getByRole('button', { name: '定时任务' });
+    const taskButton = screen.getByRole('button', { name: '自动化任务' });
     fireEvent.mouseEnter(taskButton.parentElement!);
-    const taskTip = screen.getByRole('tooltip', { name: '定时任务' });
+    const taskTip = screen.getByRole('tooltip', { name: '自动化任务' });
     expect(taskTip).toHaveClass('bg-[var(--button-dark-bg)]/90');
     expect(taskTip).not.toHaveClass('delay-500', 'transition-opacity');
 
@@ -1425,7 +1425,7 @@ describe('GlobalSidebar rail flyout', () => {
     renderSidebar();
 
     expect(screen.queryByRole('button', { name: '创建任务' })).toBeNull();
-    expect(screen.getByRole('button', { name: '定时任务' })).toHaveClass('global-sidebar-nav-row');
+    expect(screen.getByRole('button', { name: '自动化任务' })).toHaveClass('global-sidebar-nav-row');
   });
 
   it('keeps the workspace surface open when Session navigation is rejected', async () => {
@@ -1675,7 +1675,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(search).toHaveAttribute('inert');
     expect(screen.getByRole('button', { name: '设置' })).toBe(settings);
     expect(navigation.querySelector('[data-global-sidebar-brand-row]')).toBe(brandRow);
-    expect(brandRow).toHaveClass('h-12');
+    expect(brandRow).toHaveClass('h-14');
     expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).not.toHaveClass('global-sidebar-rail-stack');
     expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).toHaveClass('px-3', 'pb-0', 'pt-0');
     expect(navigation.querySelector('[data-global-sidebar-nav-tray]')).toHaveClass('flex-col');
@@ -3754,6 +3754,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
 
     const createBtnEmpty = document.querySelector<HTMLButtonElement>('[data-global-sidebar-nav-card="create-session"]')!;
     expect(createBtnEmpty.querySelector('[data-global-sidebar-create-target]')?.textContent).toBe('默认团队');
+    // Original empty-team CTA button under 团队管理 stays preserved alongside top Create New Chat auto-fallback
+    expect(document.querySelector('[data-global-sidebar-empty-team-cta]')).toBeInTheDocument();
     fireEvent.click(createBtnEmpty);
     await waitFor(() => {
       expect(mocks.addProject).toHaveBeenCalledTimes(1);

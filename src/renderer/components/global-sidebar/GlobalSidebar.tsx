@@ -1826,7 +1826,7 @@ export default memo(function GlobalSidebar({
           />
 
           <div
-            className="custom-titlebar global-sidebar-brand-row relative flex h-12 shrink-0 items-center"
+            className="custom-titlebar global-sidebar-brand-row relative flex h-14 shrink-0 items-center"
             data-global-sidebar-brand-row
             data-tauri-drag-region
           >

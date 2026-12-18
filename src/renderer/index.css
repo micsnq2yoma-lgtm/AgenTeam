@@ -252,7 +252,7 @@ html[data-font-size='xl'] {
   --global-sidebar-rail-width: 64px;
   --global-sidebar-toggle-left: 84px;
   --global-sidebar-tabbar-toggle-inset: 60px;
-  --global-sidebar-brand-icon-size: 34px;
+  --global-sidebar-brand-icon-size: 38px;
   --global-sidebar-brand-icon-left: 22px;
   --global-sidebar-rail-button-left: 12px;
   --global-sidebar-action-inset: 16px;
@@ -502,8 +502,8 @@ html[data-color-scheme='dark'] {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 41px;
-  height: 41px;
+  width: 46px;
+  height: 46px;
   transform: translate(-50%, -50%);
 }
 
@@ -513,7 +513,7 @@ html[data-color-scheme='dark'] {
   min-width: 0;
   align-items: center;
   justify-content: flex-start;
-  font-size: clamp(20.4px, calc(26.5px - (256px - var(--global-sidebar-expanded-width)) * 0.15), 26.5px);
+  font-size: clamp(22.8px, calc(29.6px - (256px - var(--global-sidebar-expanded-width)) * 0.166), 29.6px);
   line-height: 1;
 }
 
@@ -3512,7 +3512,7 @@ button.meeting-avatar:focus-visible {
   box-shadow: var(--theme-shadow-xs), 0 0 0 1px var(--line);
 }
 
-/* A3 Core 4-row Compact Directory Stream (30px row height, 2px gap, 8px 1B selection) */
+/* A3 Core 4-row Compact Directory Stream (32px row height, 2px gap, 8px 1B selection) */
 .global-sidebar-nav-stream {
   display: flex;
   flex-direction: column;
@@ -3522,7 +3522,7 @@ button.meeting-avatar:focus-visible {
 
 .global-sidebar-nav-row {
   width: 100%;
-  height: 30px;
+  height: 32px;
   padding: 0 8px;
   border: none;
   border-radius: 8px;
