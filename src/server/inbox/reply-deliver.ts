@@ -25,9 +25,34 @@ import { deliverNetworkReturn } from '../agent-network/return';
 import { listPendingSessionWatches } from './watch-registry';
 import { buildReplyBody, materializeReplyBody, type MaterializedReply, type ReplyPayload } from './reply-body';
 import { settlePersistedInboxTurnMetas } from './turn-meta-store';
+import {
+  checkReplyDelivery,
+  markInboxRequestSettled,
+  readInboxRequestRecord,
+  type InboxRequestState,
+} from './delivery-guard';
 
 export { buildReplyBody };
 export type { ReplyPayload };
+
+const TERMINAL_REPLY_STATES: ReadonlySet<InboxRequestState> = new Set([
+  'replied',
+  'accepted_no_reply',
+  'late_dropped',
+  'session_gone',
+  'failed',
+  'rejected',
+  'expired',
+]);
+
+const TERMINAL_REPLY_REJECT_REASONS: ReadonlySet<string> = new Set([
+  'SESSION_DELETED',
+  'SESSION_ARCHIVED',
+  'SOURCE_SESSION_ARCHIVED',
+  'SOURCE_SESSION_DELETED',
+  'SESSION_OWNERSHIP_CHANGED',
+  'SESSION_OWNERSHIP_AMBIGUOUS',
+]);
 
 async function getFirstUserMessageText(sessionId: string): Promise<string> {
   try {
@@ -58,6 +83,39 @@ export async function deliverInboxReply(
   inboxMeta: InboxTurnMeta,
   payload: ReplyPayload,
 ): Promise<boolean> {
+  // ISS-027-03: late receipts must never cross into a rotated round or a new
+  // owner. Drop before materializing refs or calling /api/inbox/deliver.
+  const replyGuard = checkReplyDelivery({
+    requestMessageId: inboxMeta.originalMessageId,
+    fromSessionId: currentSessionId,
+    toSessionId: inboxMeta.fromSessionId,
+  });
+  if (!replyGuard.ok) {
+    console.warn(
+      `[inbox/reply] dropped late reply for request ${inboxMeta.originalMessageId}: ${replyGuard.code} (${replyGuard.error ?? ''})`,
+    );
+    markInboxRequestSettled(inboxMeta.originalMessageId, 'late_dropped', {
+      reason: replyGuard.code,
+    });
+    settlePersistedInboxTurnMetas([inboxMeta], currentSessionId);
+    return false;
+  }
+  // A crash between HTTP delivery and turn-meta settlement can replay the same
+  // reply after restart. Terminal registry state suppresses duplicate delivery
+  // while recording the durable duplicate-settlement trace.
+  const existingRecord = readInboxRequestRecord(inboxMeta.originalMessageId);
+  if (existingRecord && TERMINAL_REPLY_STATES.has(existingRecord.state)) {
+    markInboxRequestSettled(
+      inboxMeta.originalMessageId,
+      existingRecord.state as Parameters<typeof markInboxRequestSettled>[1],
+      { reason: 'duplicate_terminal_replay' },
+    );
+    settlePersistedInboxTurnMetas([inboxMeta], currentSessionId);
+    console.warn(
+      `[inbox/reply] suppressed duplicate reply for terminal request ${inboxMeta.originalMessageId} (${existingRecord.state})`,
+    );
+    return false;
+  }
   const watchIds = payload.turnId ? listPendingSessionWatches().filter(watch =>
     watch.turnId === payload.turnId && watch.targetSessionId === currentSessionId &&
     watch.watcherSessionId === inboxMeta.fromSessionId && !watch.networkReturn && !inboxMeta.networkReturn &&
@@ -133,6 +191,7 @@ export async function deliverInboxReply(
         (await deliverNetworkReturn(inboxMeta.networkReturn, message.sessionEvent!)) === 'delivered';
       if (delivered) {
         shouldSettle = true;
+        markInboxRequestSettled(inboxMeta.originalMessageId, 'replied', { reason: 'network_return' });
       }
       return delivered;
     }
@@ -169,6 +228,9 @@ export async function deliverInboxReply(
         );
         if (resp.status === 404 || resp.status === 410) {
           shouldSettle = true;
+          markInboxRequestSettled(inboxMeta.originalMessageId, 'session_gone', {
+            reason: `http_${resp.status}`,
+          });
         }
         return false;
       }
@@ -183,6 +245,7 @@ export async function deliverInboxReply(
       const outcome = json.outcome;
       if (outcome?.status === 'delivered') {
         shouldSettle = true;
+        markInboxRequestSettled(inboxMeta.originalMessageId, 'replied', { reason: 'delivered' });
         console.log(
           `[inbox/reply] reply delivered to ${inboxMeta.fromSessionId} msg_id=${message.messageId} (in_reply_to msg ${inboxMeta.originalMessageId})`,
         );
@@ -190,6 +253,21 @@ export async function deliverInboxReply(
       }
       if (outcome?.status === 'session_not_found') {
         shouldSettle = true;
+        markInboxRequestSettled(inboxMeta.originalMessageId, 'session_gone', {
+          reason: 'session_not_found',
+        });
+      }
+      if (outcome?.status === 'rejected') {
+        // Only archive/ownership guard rejections are terminal. Transient
+        // runtime/queue rejections must keep both registry and turn meta so a
+        // retry or restart can still deliver the reply.
+        const reason = (outcome.reason ?? '').trim();
+        if (TERMINAL_REPLY_REJECT_REASONS.has(reason)) {
+          shouldSettle = true;
+          markInboxRequestSettled(inboxMeta.originalMessageId, 'late_dropped', {
+            reason,
+          });
+        }
       }
       console.warn(
         `[inbox/reply] reply to ${inboxMeta.fromSessionId} not delivered: ${JSON.stringify(outcome)}`,

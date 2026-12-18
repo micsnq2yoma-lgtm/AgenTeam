@@ -15,6 +15,12 @@ import { managementRequestHeaders } from '../utils/management-api-client';
 import { sanitizeInboxLabel } from './sanitize-label';
 import { deriveSessionLabel } from './derive-label';
 import { isSessionDeleted } from '../employees/employee-store';
+import {
+  markInboxRequestDispatched,
+  markInboxRequestSettled,
+  registerInboxRequest,
+} from './delivery-guard';
+import type { InboxRequestRecord } from './delivery-guard';
 import { getSessionMetadata, getSessionData } from '../SessionStore';
 import type {
   PendingInboxMessage,
@@ -34,6 +40,8 @@ export interface AdminInboxRequest {
   replyBack: boolean;
   /** Optional caller-allocated message/event ID for correlation (e.g. Agent Meeting). */
   messageId?: string;
+  /** Explicit target employee for `employee send`; verified against the active owner. */
+  expectedOwnerEmployeeId?: string;
 }
 
 /// Response shape — used by CLI for success/error display + exit code
@@ -50,6 +58,12 @@ export interface AdminInboxResponse {
    *  'session_not_found' | 'delivery_failed' | 'admission_unconfirmed' |
    *  'invalid_args' | 'rejected' */
   error?: { code: string; message: string };
+  /** Archive/ownership routing hint when target session is archived. */
+  suggestedCommand?: string;
+  employeeId?: string;
+  employeeName?: string;
+  teamAgentId?: string;
+  activeSessionId?: string;
 }
 
 /// First user message extractor for unnamed desktop sessions in derive-label.
@@ -133,6 +147,82 @@ async function buildRequestMessage(
   };
 }
 
+// Identical request replay must not build an envelope, wake the target, write
+// the registry or record a duplicate settlement. Report the durable outcome of
+// the original admission; an in-flight duplicate stays explicitly unconfirmed.
+function replayInboxResponse(
+  record: InboxRequestRecord,
+  sourceKind: InboxSourceKind,
+): { status: number; response: AdminInboxResponse } {
+  const base = {
+    messageId: record.messageId,
+    ...(sourceKind === 'external-cli' ? { fromLabel: 'External CLI' } : {}),
+  };
+  switch (record.state) {
+    case 'awaiting_reply':
+    case 'replied':
+    case 'accepted_no_reply':
+    case 'late_dropped':
+      return {
+        status: 200,
+        response: { delivered: true, ...base, replyBack: record.replyBack },
+      };
+    case 'rejected':
+      return {
+        status: 409,
+        response: {
+          delivered: false,
+          ...base,
+          error: { code: 'rejected', message: record.reason ?? 'rejected' },
+        },
+      };
+    case 'session_gone':
+      return {
+        status: 404,
+        response: {
+          delivered: false,
+          ...base,
+          error: {
+            code: 'session_not_found',
+            message: `target session ${record.toSessionId} not found or not deliverable`,
+          },
+        },
+      };
+    case 'failed':
+      return {
+        status: 502,
+        response: {
+          delivered: false,
+          ...base,
+          error: { code: 'delivery_failed', message: record.reason ?? 'delivery_failed' },
+        },
+      };
+    case 'expired':
+      return {
+        status: 409,
+        response: {
+          delivered: false,
+          ...base,
+          error: { code: 'REQUEST_EXPIRED', message: record.reason ?? 'request expired' },
+        },
+      };
+    case 'pending_dispatch':
+    default:
+      return {
+        status: 502,
+        response: {
+          delivered: false,
+          unconfirmed: true,
+          ...base,
+          error: {
+            code: 'admission_unconfirmed',
+            message: 'identical request is already in flight; delivery remains unconfirmed',
+          },
+        },
+      };
+  }
+}
+
 /// Resolve target session workspace path for dead-session resume.
 /// Returns undefined if target session metadata not accessible (e.g. cross-agent),
 /// in which case the Rust deliver path returns SessionNotFound for dead targets.
@@ -211,6 +301,77 @@ export async function handleAdminInbox(
     sourceKind === 'internal-session'
       ? (getSessionMetadata(callerSessionId) ?? null)
       : null;
+  const effectiveReplyBack =
+    sourceKind === 'external-cli' ? false : body.replyBack !== false;
+  const requestMessageId = body.messageId?.trim() || randomUUID();
+  const callerIdentity = sourceKind === 'external-cli'
+    ? {
+        kind: 'external-cli' as const,
+        ...(body.expectedOwnerEmployeeId
+          ? { expectedOwnerEmployeeId: body.expectedOwnerEmployeeId }
+          : {}),
+      }
+    : {
+        kind: 'internal-session' as const,
+        sessionId: callerSessionId,
+        ...(body.expectedOwnerEmployeeId
+          ? { expectedOwnerEmployeeId: body.expectedOwnerEmployeeId }
+          : {}),
+      };
+
+  // Archive/deleted/ownership guard + durable request registration happens
+  // before envelope construction, wake-up or any success write.
+  let registered: ReturnType<typeof registerInboxRequest>;
+  try {
+    registered = registerInboxRequest({
+      messageId: requestMessageId,
+      fromSessionId: sourceKind === 'internal-session' ? callerSessionId : null,
+      toSessionId: body.toSessionId,
+      sourceKind,
+      replyBack: effectiveReplyBack,
+      caller: callerIdentity,
+    });
+  } catch {
+    return {
+      status: 500,
+      response: {
+        delivered: false,
+        fromLabel: sourceKind === 'external-cli' ? 'External CLI' : undefined,
+        messageId: requestMessageId,
+        error: {
+          code: 'delivery_failed',
+          message: 'Failed to persist inbox request registration.',
+        },
+      },
+    };
+  }
+  if (!registered.ok) {
+    const status = registered.code === 'SESSION_DELETED' || registered.code === 'SOURCE_SESSION_DELETED'
+      ? 410
+      : registered.code === 'RESET_LOCK_TIMEOUT' ? 503 : 409;
+    const archiveOwner = registered.ownership?.archivedOwners[0];
+    return {
+      status,
+      response: {
+        delivered: false,
+        fromLabel: sourceKind === 'external-cli' ? 'External CLI' : undefined,
+        messageId: requestMessageId,
+        error: { code: registered.code, message: registered.error },
+        ...(registered.suggestedCommand
+          ? {
+              suggestedCommand: registered.suggestedCommand,
+              employeeId: archiveOwner?.employeeId,
+              employeeName: archiveOwner?.employeeName,
+              teamAgentId: archiveOwner?.teamAgentId,
+              activeSessionId: archiveOwner?.activeSessionId,
+            }
+          : {}),
+      },
+    };
+  }
+  if (registered.duplicate) {
+    return replayInboxResponse(registered.record, sourceKind);
+  }
 
   // Build envelope
   const message = await buildRequestMessage(
@@ -218,9 +379,9 @@ export async function handleAdminInbox(
     callerMeta,
     body.toSessionId,
     body.prompt,
-    sourceKind === 'external-cli' ? false : body.replyBack !== false,
+    effectiveReplyBack,
     sourceKind,
-    body.messageId,
+    requestMessageId,
     body.resultMode,
   );
 
@@ -230,6 +391,7 @@ export async function handleAdminInbox(
   // POST to Rust management API
   const managementPort = process.env.AGENTEAM_MANAGEMENT_PORT;
   if (!managementPort) {
+    markInboxRequestSettled(requestMessageId, 'failed', { reason: 'management_port_missing' });
     return {
       status: 500,
       response: {
@@ -256,6 +418,9 @@ export async function handleAdminInbox(
     );
   } catch (err) {
     console.error('[inbox/admin] HTTP to management API failed:', err);
+    markInboxRequestDispatched(requestMessageId, 'unconfirmed', {
+      reason: err instanceof Error ? err.message : String(err),
+    });
     return {
       status: 502,
       response: {
@@ -273,6 +438,9 @@ export async function handleAdminInbox(
 
   if (!resp.ok) {
     const text = await resp.text().catch(() => '');
+    markInboxRequestDispatched(requestMessageId, 'unconfirmed', {
+      reason: `management_api_${resp.status}`,
+    });
     return {
       status: 502,
       response: {
@@ -292,6 +460,9 @@ export async function handleAdminInbox(
     | { ok: boolean; outcome?: DeliverOutcome; error?: string }
     | null;
   if (!json || !json.ok) {
+    markInboxRequestDispatched(requestMessageId, 'unconfirmed', {
+      reason: json?.error ?? 'invalid_acknowledgement',
+    });
     return {
       status: 502,
       response: {
@@ -309,6 +480,7 @@ export async function handleAdminInbox(
 
   const outcome = json.outcome;
   if (!outcome) {
+    markInboxRequestDispatched(requestMessageId, 'unconfirmed', { reason: 'missing_outcome' });
     return {
       status: 502,
       response: {
@@ -324,6 +496,9 @@ export async function handleAdminInbox(
   switch (outcome.status) {
     case 'delivered':
       if (typeof outcome.message_id !== 'string' || !outcome.message_id) {
+        markInboxRequestDispatched(requestMessageId, 'unconfirmed', {
+          reason: 'missing_admitted_message_id',
+        });
         return {
           status: 502,
           response: {
@@ -338,6 +513,7 @@ export async function handleAdminInbox(
           },
         };
       }
+      markInboxRequestDispatched(requestMessageId, 'accepted', { reason: 'delivered' });
       return {
         status: 200,
         response: {
@@ -348,6 +524,9 @@ export async function handleAdminInbox(
         },
       };
     case 'session_not_found':
+      markInboxRequestDispatched(requestMessageId, 'session_not_found', {
+        reason: 'session_not_found',
+      });
       return {
         status: 404,
         response: {
@@ -361,6 +540,7 @@ export async function handleAdminInbox(
         },
       };
     case 'rejected':
+      markInboxRequestDispatched(requestMessageId, 'rejected', { reason: outcome.reason });
       return {
         status: 409,
         response: {
@@ -371,6 +551,7 @@ export async function handleAdminInbox(
         },
       };
     case 'unconfirmed':
+      markInboxRequestDispatched(requestMessageId, 'unconfirmed', { reason: outcome.reason });
       return {
         status: 502,
         response: {
@@ -382,6 +563,7 @@ export async function handleAdminInbox(
         },
       };
     case 'delivery_failed':
+      markInboxRequestDispatched(requestMessageId, 'failed', { reason: outcome.reason });
       return {
         status: 502,
         response: {
@@ -395,6 +577,9 @@ export async function handleAdminInbox(
         },
       };
     default:
+      markInboxRequestDispatched(requestMessageId, 'unconfirmed', {
+        reason: 'unknown_delivery_outcome',
+      });
       return {
         status: 502,
         response: {
