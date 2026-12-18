@@ -585,7 +585,7 @@ describe('IM multi-attachment compatibility patches', () => {
       const runProcess = loadRunProcess();
       const downloadedItems: string[] = [];
       const state = {
-        download: async (item: { type: number; file_item?: { file_name?: string }; image_item?: { media?: unknown } }, opts: { label: string; mediaSubdir: string }) => {
+        download: async (item: { type: number; file_item?: { file_name?: string }; image_item?: { media?: unknown } }, _opts: { label: string; mediaSubdir: string }) => {
           if (item.type === 4) {
             downloadedItems.push(item.file_item?.file_name ?? '');
             return {

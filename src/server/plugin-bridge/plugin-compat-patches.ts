@@ -402,7 +402,7 @@ const LARK_POST_DEFAULT_CASE = `        default:
 const LARK_POST_DEFAULT_CASE_PATCH = `        default: {
             const fallbackTag = typeof el?.tag === 'string' && el.tag ? el.tag : 'unknown';
             const fallbackText = typeof el?.text === 'string' && el.text ? ' ' + el.text : '';
-            return '[不支持的富文本元素: ' + fallbackTag + fallbackText + ']';
+            return '[不支持的富文本元素: ' + fallbackTag + ']' + fallbackText;
         }`;
 
 export function patchLarkPostSource(source: string): string | null {
