@@ -444,10 +444,10 @@ export function aggregateProjectManagementItems({
     }
 
     const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
-    if (liveSessionAct === 'waiting_for_user' && status !== 'done' && status !== 'paused') {
+    if (liveSessionAct === 'waiting_for_user' && status !== 'done') {
       status = 'waiting_user';
       blockerNote = blockerNote ?? t('projectManagement.cronWait');
-    } else if (liveSessionAct === 'error' && status !== 'done' && status !== 'paused') {
+    } else if (liveSessionAct === 'error' && status !== 'done') {
       // Legacy cron tasks are background periodic automations: surface error context
       // without falsely elevating them into waiting_user.
       blockerNote = cron.lastError?.trim() || t('projectManagement.cronError');

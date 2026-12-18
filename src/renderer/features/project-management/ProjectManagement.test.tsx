@@ -964,12 +964,18 @@ describe('ProjectManagementPage', () => {
       {
         id: 'task-dead-link',
         name: '原对话已删除的任务',
+        description: '',
         status: 'running',
         workspaceId: 'proj-atm',
         workspacePath: '/work/atm',
         sessionIds: ['sess-deleted-gone'],
         createdAt: now - 60 * 60_000,
         updatedAt: now - 5 * 60_000,
+        executor: 'agent',
+        executionMode: 'once',
+        tags: [],
+        statusHistory: [],
+        dispatchOrigin: 'direct',
       },
     ];
 
