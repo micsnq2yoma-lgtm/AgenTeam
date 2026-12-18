@@ -59,7 +59,7 @@ export const ProjectKanbanView = memo(function ProjectKanbanView({
   ];
   return (
     <div
-      className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-auto p-5 md:grid-cols-2 xl:grid-cols-4"
+      className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-auto md:grid-cols-2 xl:grid-cols-4"
       data-project-kanban-view
     >
       {KANBAN_COLUMNS.map((column) => {
