@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __resetEmployeeStoreForTest } from '@/config/services/employeeService';
+import { __resetEmployeeStoreForTest, deleteEmployee, refreshEmployees } from '@/config/services/employeeService';
 import {
   __resetShowAutomationSessionsForTest,
 } from '@/utils/globalSidebarPreference';
@@ -311,6 +311,111 @@ describe('GlobalSidebar rail flyout', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it.each([{}, { agentId: 'agent' }])('opens the reassigned desk with persisted fields %j', async (fields) => {
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    const agentDir = '/work/design';
+    const now = new Date().toISOString();
+    mocks.projects.push({ id: 'team', name: 'Design', displayName: 'Design', path: agentDir, agentId: 'agent' });
+    const onOpenSession = vi.fn();
+    for (const id of ['deleted', 'archive', 'shared', 'unbound']) {
+      mocks.taskData.sessions.push({
+        id, agentDir, title: id === 'unbound' ? 'Free' : 'Claude', createdAt: now,
+        lastActiveAt: now, pinnedAt: now,
+        ...(id === 'unbound' ? {} : { employeeId: 'old', ...fields }),
+      });
+    }
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_list_employees') return [{
+        id: 'b', name: 'Claude', teamAgentId: 'team', activeSessionId: 'shared',
+        archivedSessionIds: ['archive'], createdAt: now, updatedAt: now,
+      }];
+      if (cmd === 'cmd_list_deleted_employee_sessions') return ['deleted', 'shared', 'archive'];
+    });
+    const view = renderSidebar({ onOpenSession });
+    expandAllTeamCards();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText('Free')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Claude'));
+    expect(onOpenSession.mock.calls[0][0].id).toBe('shared');
+    view.unmount();
+    mocks.projects = [...mocks.projects, {
+      id: 'other', name: 'Other', displayName: 'Other', path: agentDir + '/', agentId: 'another',
+    }];
+    renderSidebar();
+    expandAllTeamCards();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByText('Claude')).toBeNull();
+  });
+
+  it('removes deleted desks from eight retained desks across refresh and restart', async () => {
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    const agentDir = '/Users/me/.agenteam/projects/default';
+    const now = new Date().toISOString();
+    mocks.projects.push({ id: 'proj-plain', name: '研发团队', displayName: '研发团队', path: agentDir, agentId: 'agent-plain' });
+    const names = ['Claude 一号', 'Claude 二号', 'Claude 一号', 'Claude 二号', '开发', '设计', '测试', '文档'];
+    const records = names.map((name, i) => ({
+      id: 'emp-' + i, name, teamAgentId: i % 2 ? 'agent-plain' : 'proj-plain',
+      activeSessionId: 'desk-' + i, createdAt: now, updatedAt: now,
+      archivedSessionIds: i === 0 ? ['past-a', 'past-b'] : i === 1 ? ['past-c'] : [],
+    }));
+    for (const record of records) {
+      for (const id of record.archivedSessionIds) {
+        mocks.taskData.sessions.push({ id, agentDir, title: '历史', createdAt: now, lastActiveAt: now, pinnedAt: now });
+      }
+      mocks.taskData.sessions.push({
+        id: record.activeSessionId, agentDir, title: record.name,
+        createdAt: now, lastActiveAt: now, pinnedAt: now,
+      });
+    }
+    const deleted: string[] = [];
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_list_employees') return [...records];
+      if (cmd === 'cmd_list_deleted_employee_sessions') return [...deleted];
+      if (cmd === 'cmd_delete_employee') return null;
+    });
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1, preferredMode: 'expanded', collapsedWorkspaceKeys: [],
+      showAutomationSessions: false, sessionView: 'all',
+    }));
+    const rows = () => document.querySelectorAll('[data-global-sidebar-session-row]');
+    const view = renderSidebar();
+    expandAllTeamCards();
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(document.querySelector('[data-global-sidebar-load-more]')!);
+    expect(rows()).toHaveLength(8);
+    mocks.invoke.mockRejectedValueOnce(new Error('write failed'));
+    await expect(deleteEmployee(records[0].id)).rejects.toThrow('write failed');
+    expect(rows()).toHaveLength(8);
+    let resolveStale!: (value: typeof records) => void;
+    const staleList = [...records];
+    mocks.invoke.mockImplementationOnce(() => new Promise<typeof records>((resolve) => { resolveStale = resolve; }));
+    const stale = refreshEmployees({ force: true });
+    const first = records.shift()!;
+    deleted.push(first.activeSessionId, ...first.archivedSessionIds);
+    await act(async () => { await deleteEmployee(first.id); });
+    expect(rows()).toHaveLength(7);
+    await act(async () => { resolveStale(staleList); await stale; });
+    expect(rows()).toHaveLength(7);
+    expect(screen.getAllByText('Claude 一号')).toHaveLength(1);
+    // Another process deletes a desk without rewriting sessions.json.
+    const second = records.shift()!;
+    deleted.push(second.activeSessionId, ...second.archivedSessionIds);
+    await act(async () => { await refreshEmployees({ force: true }); });
+    expect(rows()).toHaveLength(6);
+    expect(mocks.taskData.sessions).toHaveLength(11);
+    view.unmount();
+    __resetEmployeeStoreForTest();
+    renderSidebar();
+    expandAllTeamCards();
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(document.querySelector('[data-global-sidebar-load-more]')!);
+    expect(rows()).toHaveLength(6);
+    expect(screen.getAllByText('Claude 一号')).toHaveLength(1);
+    expect(screen.getAllByText('Claude 二号')).toHaveLength(1);
   });
 
   it('persists keyboard width across remounts, preserves mode and resets on double click', () => {
@@ -3634,7 +3739,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       title: '智能体二号',
       lastMessagePreview: '正在开发中',
       createdAt: '2026-12-14T08:10:00.000Z',
-      lastActiveAt: '2026-12-14T09:10:00.000Z',
+      lastActiveAt: new Date().toISOString(),
     };
     mocks.taskData.sessions.push(leaderSession, workerSession);
 

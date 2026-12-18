@@ -269,3 +269,40 @@ describe('teamOwnership dual identity and legacy null guards (P1-1)', () => {
     ).map((s) => s.id)).toEqual(['sess-missing-team']);
   });
 });
+
+it('rescues stale employee metadata only for a verified active desk in its own team', () => {
+  const other = { id: 'other', agentId: 'other-agent', path: '/other' };
+  const context = createTeamOwnershipContext([newTeam, other], [
+    { id: 'b', teamAgentId: 'team-new', activeSessionId: 'shared', archivedSessionIds: ['archive'] },
+    { id: 'c', teamAgentId: 'other-agent', activeSessionId: 'foreign' },
+  ]);
+  const session = { id: 'shared', employeeId: 'deleted-a', agentId: 'agent-new', agentDir: WIN_TARGET };
+  expect(isOrphanedTeamSession(session, context)).toBe(false);
+  expect(isSessionOwnedByTeam(session, newTeam, context)).toBe(true);
+  const deleted = new Set(['shared']);
+  const persisted = { id: 'shared', employeeId: 'deleted-a', agentDir: WIN_TARGET };
+  expect(isSessionOwnedByTeam(persisted, newTeam, context, deleted)).toBe(true);
+  for (const agentId of [null, '', 'other']) {
+    expect(isSessionOwnedByTeam({ ...persisted, agentId }, newTeam, context, deleted)).toBe(false);
+  }
+  const ambiguous = createTeamOwnershipContext([newTeam, { ...other, path: WIN_TARGET }], [
+    { id: 'b', teamAgentId: 'team-new', activeSessionId: 'shared' },
+  ]);
+  expect(isSessionOwnedByTeam(persisted, newTeam, ambiguous, deleted)).toBe(false);
+  expect(isSessionOwnedByTeam(session, newTeam, ambiguous, deleted)).toBe(false);
+  expect(isSessionOwnedByTeam(session, newTeam, context, deleted)).toBe(true);
+  for (const employeeId of ['b', undefined]) {
+    expect(isSessionOwnedByTeam({ ...session, employeeId }, newTeam, context, deleted)).toBe(false);
+  }
+  for (const invalid of [
+    { ...session, id: 'archive' },
+    { ...session, id: 'foreign' },
+    { ...session, agentId: 'other-agent' },
+    { ...session, agentId: 'agent-old-AAA' },
+    { ...session, agentDir: '/other' },
+    { ...session, employeeId: 'c' },
+  ]) {
+    expect(isOrphanedTeamSession(invalid, context)).toBe(true);
+    expect(isSessionOwnedByTeam(invalid, newTeam, context)).toBe(false);
+  }
+});

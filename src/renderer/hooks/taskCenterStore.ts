@@ -947,6 +947,7 @@ export function registerPassiveWorkspaceSessionDemand(agentDir: string): () => v
 }
 
 interface SessionMetadataChangedPayload {
+    employeesChanged?: boolean;
     agentDirs?: string[];
     /** Present on explicit Admin/CLI writes; lets every surface update the name immediately. */
     sessionId?: string;
@@ -963,7 +964,7 @@ function handleSessionMetadataChanged(payload: SessionMetadataChangedPayload): v
     // headers, and the task center converge without a remount.
     const changedSessionId = payload.sessionId?.trim();
     const changedTitle = payload.title?.trim();
-    if (changedSessionId && typeof window !== 'undefined') {
+    if ((changedSessionId || payload.employeesChanged) && typeof window !== 'undefined') {
         window.dispatchEvent(
             new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
                 detail: {
@@ -1031,7 +1032,7 @@ function ensureSessionMetadataListener(): void {
         // Tauri events are edge-triggered and are not replayed. Re-read the
         // persisted authority after registration to close both the async
         // install window and any zero-subscriber interval before this mount.
-        handleSessionMetadataChanged({});
+        handleSessionMetadataChanged({ employeesChanged: true });
     });
 }
 

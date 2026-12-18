@@ -202,6 +202,7 @@ type SessionProjectionSnapshot = HashMap<String, Value>;
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionMetadataChangedPayload {
+    employees_changed: bool,
     agent_dirs: Vec<String>,
 }
 
@@ -335,6 +336,7 @@ fn run_session_metadata_watcher(app_handle: AppHandle) -> Result<(), String> {
     if let Err(error) = app_handle.emit(
         SESSION_METADATA_CHANGED_EVENT,
         SessionMetadataChangedPayload {
+            employees_changed: true,
             agent_dirs: Vec::new(),
         },
     ) {
@@ -354,6 +356,20 @@ fn run_session_metadata_watcher(app_handle: AppHandle) -> Result<(), String> {
                 continue;
             }
         };
+        // CLI and other windows can retire a desk without changing sessions.json.
+        if events.iter().flat_map(|event| event.event.paths.iter()).any(|path| {
+            path.file_name().and_then(|name| name.to_str()) == Some("employees.json")
+        }) {
+            if let Err(error) = app_handle.emit(
+                SESSION_METADATA_CHANGED_EVENT,
+                SessionMetadataChangedPayload {
+                    employees_changed: true,
+                    agent_dirs: Vec::new(),
+                },
+            ) {
+                ulog_warn!("[session-metadata] roster event emit failed: {}", error);
+            }
+        }
         if !events
             .iter()
             .flat_map(|event| event.event.paths.iter())
@@ -380,7 +396,7 @@ fn run_session_metadata_watcher(app_handle: AppHandle) -> Result<(), String> {
 
         if let Err(error) = app_handle.emit(
             SESSION_METADATA_CHANGED_EVENT,
-            SessionMetadataChangedPayload { agent_dirs },
+            SessionMetadataChangedPayload { agent_dirs, employees_changed: false },
         ) {
             ulog_warn!("[session-metadata] projection event emit failed: {}", error);
         }

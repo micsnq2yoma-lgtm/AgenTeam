@@ -405,7 +405,9 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     [teamIdentityIds],
   );
 
+  const rosterGeneration = useRef(0);
   const refresh = useCallback(async () => {
+    const generation = ++rosterGeneration.current;
     if (!teamAgentId) {
       setEmployees([]);
       setSessionsById(new Map());
@@ -421,7 +423,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         getSessions(agentDir, { includeContinued: true }).catch(() => [] as SessionMetadata[]),
       ]);
       const scoped = scopeTeamData(list, sessions);
-      if (isMountedRef.current) {
+      if (isMountedRef.current && generation === rosterGeneration.current) {
         setEmployees(scoped.employees);
         setSessionsById(new Map(scoped.sessions.map((item) => [item.id, item])));
       }
@@ -443,12 +445,13 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     const handleExternalRename = (event: Event) => {
       const detail = (event as CustomEvent<{ source?: string } | undefined>).detail;
       if (detail?.source === 'team-employees-tab') return;
+      const generation = ++rosterGeneration.current;
       void Promise.all([
         listEmployees(),
         getSessions(agentDir, { includeContinued: true }).catch(() => [] as SessionMetadata[]),
       ])
         .then(([list, sessions]) => {
-          if (isMountedRef.current) {
+          if (isMountedRef.current && generation === rosterGeneration.current) {
             const scoped = scopeTeamData(list, sessions);
             setEmployees(scoped.employees);
             setSessionsById(new Map(scoped.sessions.map((item) => [item.id, item])));
@@ -731,7 +734,10 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     const target = deleteTarget;
     setDeleteTarget(null);
     try {
-      await deleteEmployee(target.id);
+      if (await deleteEmployee(target.id) === false) {
+        throw new Error(tRef.current('agentSettings.common.deleteFailed'));
+      }
+      rosterGeneration.current++;
       if (!isMountedRef.current) return;
       setEmployees((prev) => prev.filter((item) => item.id !== target.id));
       window.dispatchEvent(

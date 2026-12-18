@@ -769,6 +769,7 @@ pub fn run() {
             hub_account::cmd_hub_send_delete_code,
             hub_account::cmd_hub_delete_account,
             employee_store::cmd_list_employees,
+            employee_store::cmd_list_deleted_employee_sessions,
             employee_store::cmd_create_employee,
             employee_store::cmd_update_employee,
             employee_store::cmd_delete_employee,

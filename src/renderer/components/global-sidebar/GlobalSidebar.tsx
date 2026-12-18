@@ -129,6 +129,7 @@ import { useConfig } from '@/hooks/useConfig';
 import {
   applyOptimisticEmployeeNameForSession,
   refreshEmployees,
+  useDeletedEmployeeSessions,
   useEmployees,
 } from '@/hooks/useEmployees';
 import { toggleShowAutomationSessions, useShowAutomationSessions } from '@/hooks/useShowAutomationSessions';
@@ -2430,6 +2431,7 @@ function WorkspaceTree({
     [employees, projects],
   );
 
+  const deletedSessions = useDeletedEmployeeSessions();
   const ownedSessions = useMemo(() => {
     const projectByPath = new Map<string, typeof projects[number]>();
     for (const project of projects) {
@@ -2439,9 +2441,9 @@ function WorkspaceTree({
     return taskCenterData.sessions.filter((session) => {
       const project = projectByPath.get(normalizeWorkspacePathIdentity(session.agentDir));
       if (!project) return false;
-      return isSessionOwnedByTeam(session, project, ownershipContext);
+      return isSessionOwnedByTeam(session, project, ownershipContext, deletedSessions);
     });
-  }, [ownershipContext, projects, taskCenterData.sessions]);
+  }, [deletedSessions, ownershipContext, projects, taskCenterData.sessions]);
 
   const { employeesByActiveSessionId, archivedEmployeeSessionIds } = useMemo(() => {
     const byActive = new Map<string, EmployeeRecord>();

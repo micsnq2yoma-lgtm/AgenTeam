@@ -1182,13 +1182,24 @@ fn ensure_migrated_in_dir_excluding(
     let mut store = read_store_file_unlocked(data_dir);
     let deleted_emp_set: HashSet<String> = store.deleted_employee_ids.iter().cloned().collect();
     let deleted_sess_set: HashSet<String> = store.deleted_session_ids.iter().cloned().collect();
+    // A missing/ambiguous session or project snapshot is not evidence that
+    // the desk itself was deleted. Exclude it from migration, not from disk.
+    let mut unresolved = Vec::new();
     let before_prune = store.employees.len();
     if !deleted_emp_set.is_empty() || !deleted_sess_set.is_empty() {
+        let protected = reassigned_desks(data_dir, &store);
         store.employees.retain(|emp| {
-            !deleted_emp_set.contains(&emp.id) && !deleted_sess_set.contains(&emp.active_session_id)
+            if deleted_emp_set.contains(&emp.id) {
+                return false;
+            }
+            if deleted_sess_set.contains(&emp.active_session_id) && !protected.contains(&emp.id) {
+                unresolved.push(emp.clone());
+                return false;
+            }
+            true
         });
     }
-    let pruned = before_prune.saturating_sub(store.employees.len());
+    let pruned = before_prune.saturating_sub(store.employees.len() + unresolved.len());
 
     let sessions = read_sessions_array(data_dir);
 
@@ -1300,7 +1311,9 @@ fn ensure_migrated_in_dir_excluding(
         );
 
         let mut known_employee_ids: HashSet<String> = deleted_emp_set;
+        known_employee_ids.extend(unresolved.iter().map(|emp| emp.id.clone()));
         let mut known_session_ids: HashSet<String> = deleted_sess_set;
+        known_session_ids.extend(unresolved.iter().flat_map(|emp| emp.archived_session_ids.iter().cloned()));
         let mut team_used_names: HashMap<String, HashSet<String>> = HashMap::new();
         for emp in &store.employees {
             known_employee_ids.insert(emp.id.clone());
@@ -1456,6 +1469,7 @@ fn ensure_migrated_in_dir_excluding(
     session_title_renames.extend(dedup_renames);
 
     if promoted > 0 || healed > 0 || repaired > 0 || deduplicated > 0 || pruned > 0 {
+        store.employees.extend(unresolved);
         write_store_file_unlocked(data_dir, &store)?;
         sync_renamed_session_titles_unlocked(data_dir, &session_title_renames);
         if promoted > 0 {
@@ -1498,6 +1512,64 @@ pub fn ensure_migrated() -> Result<usize, String> {
     ensure_migrated_in_dir(&dir)
 }
 
+// Older releases tombstoned A's entire archive, including sessions reassigned
+// to B. Keep the marker intact. Only a unique, independently corroborated
+// active assignment can override it for the roster, never a stale copy of A.
+fn reassigned_desks(data_dir: &Path, store: &EmployeeStoreFile) -> HashSet<String> {
+    let mut result = HashSet::new();
+    if store.deleted_employee_ids.is_empty() || store.deleted_session_ids.is_empty() {
+        return result;
+    }
+    let candidates: Vec<_> = store.employees.iter().filter(|emp| {
+        !store.deleted_employee_ids.contains(&emp.id)
+            && store.deleted_session_ids.contains(&emp.active_session_id)
+    }).collect();
+    if candidates.is_empty() {
+        return result;
+    }
+    let Ok(raw) = fs::read_to_string(data_dir.join("projects.json")) else {
+        return result;
+    };
+    let Ok(projects) = serde_json::from_str::<Vec<Value>>(strip_bom(&raw)) else {
+        return result;
+    };
+    let sessions = read_sessions_array(data_dir);
+    for emp in &candidates {
+        let sid = &emp.active_session_id;
+        if sid.is_empty() || candidates.iter().filter(|other| other.active_session_id == *sid).count() != 1 {
+            continue;
+        }
+        let mut matches = sessions.iter().filter(|s| s["id"].as_str() == Some(sid.as_str()));
+        let Some(session) = matches.next() else { continue };
+        let (Some(old), Some(path)) = (
+            session["employeeId"].as_str(), session["agentDir"].as_str(),
+        ) else { continue };
+        if matches.next().is_some() || old.trim().is_empty() || old == emp.id
+            || !store.deleted_employee_ids.iter().any(|id| id == old)
+            || path.trim().is_empty() || emp.team_agent_id.trim().is_empty()
+        {
+            continue;
+        }
+        let key = crate::cron_task::normalize_path(path);
+        let mut roots = projects.iter().filter(|p| {
+            p["path"].as_str().is_some_and(|root| crate::cron_task::normalize_path(root) == key)
+        });
+        let Some(project) = roots.next() else { continue };
+        let ids = [project["id"].as_str(), project["agentId"].as_str()];
+        if roots.next().is_some() || !ids.contains(&Some(emp.team_agent_id.as_str())) {
+            continue;
+        }
+        // Legacy sessions normally carry only agentDir. An explicit team is
+        // additional evidence and must agree, even when the path matches.
+        if session.get("agentId").is_none_or(|value| {
+            value.as_str().is_some_and(|team| !team.trim().is_empty() && ids.contains(&Some(team)))
+        }) {
+            result.insert(emp.id.clone());
+        }
+    }
+    result
+}
+
 pub fn list_employees_in_dir(
     data_dir: &Path,
     team_agent_id: Option<&str>,
@@ -1517,13 +1589,14 @@ pub fn list_employees_in_dir(
         .iter()
         .map(String::as_str)
         .collect();
+    let protected = reassigned_desks(data_dir, &store);
     let filter = team_agent_id.map(str::trim).filter(|s| !s.is_empty());
     Ok(store
         .employees
         .into_iter()
         .filter(|emp| {
             !deleted_emp_set.contains(emp.id.as_str())
-                && !deleted_sess_set.contains(emp.active_session_id.as_str())
+                && (!deleted_sess_set.contains(emp.active_session_id.as_str()) || protected.contains(&emp.id))
         })
         .filter(|emp| match filter {
             Some(target_team) => emp.team_agent_id == target_team,
@@ -1721,6 +1794,12 @@ pub fn update_employee_in_dir(
     Ok(updated)
 }
 
+fn is_active_on_another_desk(remaining: &[EmployeeRecord], session_id: &str) -> bool {
+    remaining
+        .iter()
+        .any(|employee| employee.active_session_id.trim() == session_id.trim())
+}
+
 pub fn delete_employee_with_sessions_in_dir(
     data_dir: &Path,
     employee_id: &str,
@@ -1745,6 +1824,7 @@ pub fn delete_employee_with_sessions_in_dir(
         push_unique_id(&mut removed_sessions, sid);
     }
 
+    removed_sessions.retain(|sid| !is_active_on_another_desk(&store.employees, sid));
     push_unique_id(&mut store.deleted_employee_ids, &removed.id);
     for sid in &removed_sessions {
         push_unique_id(&mut store.deleted_session_ids, sid);
@@ -1918,6 +1998,26 @@ pub fn resolve_employee_active_session_in_dir(data_dir: &Path, employee_id: &str
 pub fn resolve_employee_active_session_id(employee_id: &str) -> Option<String> {
     let dir = default_data_dir().ok()?;
     resolve_employee_active_session_in_dir(&dir, employee_id)
+}
+
+// Unlike the migration reader, a projection must never repair or back up files.
+fn deleted_employee_sessions_in_dir(data_dir: &Path) -> Result<Vec<String>, String> {
+    let _guard = store_lock()
+        .read()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let content = match read_file_with_retry(&data_dir.join(EMPLOYEES_FILENAME)) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err.to_string()),
+    };
+    parse_store_file_lenient(strip_bom(&content).trim())
+        .map(|store| store.deleted_session_ids)
+        .ok_or_else(|| "[employee-store] Invalid roster".to_string())
+}
+
+#[tauri::command]
+pub fn cmd_list_deleted_employee_sessions() -> Result<Vec<String>, String> {
+    deleted_employee_sessions_in_dir(&default_data_dir()?)
 }
 
 #[tauri::command]
@@ -2763,6 +2863,102 @@ mod tests {
         let after = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].id, "sess-keep");
+    }
+
+    #[test]
+    fn reassigned_without_agent_id_survives_two_migrations() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let project = json!({"id":"project","agentId":"team","path":"/work"});
+        let other = json!({"id":"other","agentId":"different","path":"/work/"});
+        let session = json!({"id":"shared","employeeId":"a","agentDir":"/work/","title":"B"});
+        let raw = json!({"employees":[{"id":"b","teamAgentId":"team","name":"B",
+            "activeSessionId":"shared","createdAt":"t","updatedAt":"t"}],
+            "deletedSessionIds":["shared"],"deletedEmployeeIds":["a"]});
+        std::fs::write(root.join(EMPLOYEES_FILENAME), raw.to_string()).unwrap();
+        let read = |projects: Value, sessions: Value| {
+            std::fs::write(root.join("projects.json"), projects.to_string()).unwrap();
+            std::fs::write(root.join("sessions.json"), sessions.to_string()).unwrap();
+            list_employees_in_dir(root, None).unwrap()
+        };
+        for _ in 0..2 {
+            assert_eq!(read(json!([project]), json!([session]))[0].id, "b");
+            assert_eq!(read_store_file_unlocked(root).employees[0].id, "b");
+        }
+        let mut explicit = session.clone();
+        explicit["agentId"] = json!("project");
+        assert_eq!(read(json!([project]), json!([explicit]))[0].id, "b");
+        assert!(read(json!([project, other]), json!([explicit])).is_empty());
+        assert!(read(json!([project, other]), json!([session])).is_empty());
+        assert!(read(json!([other]), json!([session])).is_empty());
+        assert!(read(json!([project]), json!([session, session])).is_empty());
+        for value in [json!(null), json!(""), json!(1), json!("different")] {
+            let mut invalid = session.clone();
+            invalid["agentId"] = value;
+            assert!(read(json!([project]), json!([invalid])).is_empty());
+        }
+        let disk = read_store_file_unlocked(root);
+        assert_eq!(disk.employees[0].id, "b");
+        assert_eq!(disk.deleted_session_ids, vec!["shared"]);
+    }
+
+    #[test]
+    fn existing_marker_requires_proof_of_another_deleted_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = ["shared", "direct", "foreign", "unknown", "retired"];
+        let employees: Vec<_> = cases.iter().map(|id| json!({
+            "id":format!("desk-{id}"),"teamAgentId":"project","name":id,
+            "activeSessionId":id,"createdAt":"t","updatedAt":"t"
+        })).collect();
+        let sessions: Vec<_> = cases.iter().map(|id| json!({
+            "id":id,"agentDir":"/work","agentId":if *id=="foreign" {"other"} else {"team"},
+            "employeeId":match *id {"direct"=>"desk-direct","unknown"=>"",_=>"old"}
+        })).collect();
+        for (file, value) in [
+            ("projects.json", json!([{"id":"project","agentId":"team","path":"/work"}])),
+            ("sessions.json", json!(sessions)),
+            (EMPLOYEES_FILENAME, json!({"employees":employees, "deletedSessionIds":cases,
+                "deletedEmployeeIds":["old","desk-retired"]})),
+        ] {
+            std::fs::write(dir.path().join(file), value.to_string()).unwrap();
+        }
+        for _ in 0..2 {
+            let visible = list_employees_in_dir(dir.path(), None).unwrap();
+            assert_eq!(visible.len(), 1);
+            assert_eq!(visible[0].id, "desk-shared");
+        }
+        assert_eq!(deleted_employee_sessions_in_dir(dir.path()).unwrap().len(), 5);
+    }
+
+    #[test]
+    fn deleted_sessions_projection_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(EMPLOYEES_FILENAME);
+        assert!(deleted_employee_sessions_in_dir(dir.path()).unwrap().is_empty());
+        assert!(!file.exists());
+        let raw = r#"{"employees":[],"deletedSessionIds":["old"],"deletedEmployeeIds":["desk"]}"#;
+        std::fs::write(&file, raw).unwrap();
+        assert_eq!(deleted_employee_sessions_in_dir(dir.path()).unwrap(), vec!["old"]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), raw);
+        std::fs::write(&file, "{").unwrap();
+        assert!(deleted_employee_sessions_in_dir(dir.path()).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn deleting_desk_preserves_another_active_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = read_store_file_unlocked(dir.path());
+        store.employees = serde_json::from_value(json!([
+            {"id":"a","teamAgentId":"team","name":"A","activeSessionId":"old",
+             "archivedSessionIds":["shared","past"],"createdAt":"t","updatedAt":"t"},
+            {"id":"b","teamAgentId":"team","name":"B","activeSessionId":"shared",
+             "archivedSessionIds":[],"createdAt":"t","updatedAt":"t"}
+        ])).unwrap();
+        write_store_file_unlocked(dir.path(), &store).unwrap();
+        let removed = delete_employee_with_sessions_in_dir(dir.path(), "a").unwrap();
+        assert_eq!(removed, vec!["old", "past"]);
+        assert_eq!(read_store_file_unlocked(dir.path()).deleted_session_ids, removed);
     }
 
     #[test]
