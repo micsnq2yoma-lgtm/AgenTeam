@@ -3,7 +3,7 @@
 // mock the Tauri-heavy deps (effects bail when isTauri() is false) and assert
 // the pill's visibility gate + click wiring.
 import { render, screen, fireEvent } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     isTauri: vi.fn(() => false),
@@ -40,9 +40,24 @@ function renderBar(over: Partial<React.ComponentProps<typeof CustomTitleBar>> = 
 }
 
 describe('CustomTitleBar — 恢复标签页 pill (Issue #309)', () => {
+    const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(navigator, 'platform');
+
+    const setNavigatorPlatform = (platform: string) => {
+        Object.defineProperty(navigator, 'platform', {
+            configurable: true,
+            value: platform,
+        });
+    };
+
     beforeEach(async () => {
         mocks.isTauri.mockReturnValue(false);
         await i18n.changeLanguage('zh-CN');
+    });
+
+    afterEach(() => {
+        if (originalPlatformDescriptor) {
+            Object.defineProperty(navigator, 'platform', originalPlatformDescriptor);
+        }
     });
 
     it('is hidden when restoreCount is 0 (clean quit → no nag)', () => {
@@ -50,13 +65,45 @@ describe('CustomTitleBar — 恢复标签页 pill (Issue #309)', () => {
         expect(screen.queryByText('恢复上次标签页')).toBeNull();
     });
 
-    it('shares the global sidebar surface without a bottom divider', () => {
+    it('uses seamless paper-elevated surface without a bottom divider or gray bar', () => {
         const { container } = renderBar();
         const titlebar = container.querySelector('.custom-titlebar');
 
-        expect(titlebar).toHaveClass('bg-[var(--global-sidebar-bg)]', 'pl-2');
-        expect(titlebar).not.toHaveClass('bg-[var(--paper)]', 'border-b', 'border-[var(--line)]');
+        expect(titlebar).toHaveClass('bg-[var(--paper-elevated)]', 'pl-2');
+        expect(titlebar).toHaveAttribute('data-titlebar-variant', 'seamless-24');
+        expect(titlebar).toHaveAttribute('data-tauri-drag-region');
+        expect(titlebar).not.toHaveClass('bg-[var(--global-sidebar-bg)]', 'bg-[var(--paper)]', 'border-b', 'border-[var(--line)]');
         expect(titlebar).not.toHaveClass('bg-gradient-to-b', 'from-[var(--paper)]', 'to-[var(--paper-inset)]/30');
+    });
+
+    it('renders 24px breathing drag band and low-contrast 34x24 window controls on Windows', () => {
+        setNavigatorPlatform('Win32');
+        const { container } = renderBar({ restoreCount: 1 });
+        const titlebar = container.querySelector('.custom-titlebar')!;
+        const controls = container.querySelector('[data-window-controls="windows"]')!;
+        const minBtn = controls.querySelector('[data-window-control="minimize"]')!;
+        const maxBtn = controls.querySelector('[data-window-control="maximize"]')!;
+        const closeBtn = controls.querySelector('[data-window-control="close"]')!;
+
+        expect(titlebar).toHaveClass('h-6', 'bg-[var(--paper-elevated)]');
+        expect(titlebar).not.toHaveClass('h-11');
+        expect(controls).toBeInTheDocument();
+        expect(minBtn).toHaveClass('global-titlebar-win-btn', 'w-[34px]', 'h-full');
+        expect(maxBtn).toHaveClass('global-titlebar-win-btn', 'w-[34px]', 'h-full');
+        expect(closeBtn).toHaveClass('global-titlebar-win-btn', 'global-titlebar-win-btn-close', 'w-[34px]', 'h-full');
+        // Restore pill shrinks to h-5 inside the 24px bar so it never clips
+        const restorePill = screen.getByText('恢复上次标签页').closest('div')!;
+        expect(restorePill).toHaveClass('h-5');
+    });
+
+    it('preserves 44px macOS traffic-light reservation without Windows window controls', () => {
+        setNavigatorPlatform('MacIntel');
+        const { container } = renderBar();
+        const titlebar = container.querySelector('.custom-titlebar')!;
+
+        expect(titlebar).toHaveClass('h-11', 'bg-[var(--paper-elevated)]');
+        expect(titlebar).not.toHaveClass('h-6');
+        expect(container.querySelector('[data-window-controls="windows"]')).toBeNull();
     });
 
     it('shows the pill and the count badge when there are restorable tabs', () => {

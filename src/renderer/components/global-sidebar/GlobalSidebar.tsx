@@ -1820,7 +1820,7 @@ export default memo(function GlobalSidebar({
         />
         <div className="relative shrink-0" data-global-sidebar-header>
           <div
-            className="custom-titlebar h-11 shrink-0"
+            className={`custom-titlebar ${isWindows && expanded ? 'h-6' : 'h-11'} shrink-0`}
             data-global-sidebar-titlebar-spacer
             data-tauri-drag-region
           />

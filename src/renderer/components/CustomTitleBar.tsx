@@ -70,8 +70,9 @@ interface CustomTitleBarProps {
 
 const EDGE_DRAG_REGION_WIDTH = 30;
 
-// Detect platform
-const isWindows = typeof navigator !== 'undefined' && navigator.platform?.includes('Win');
+function detectIsWindows(): boolean {
+    return typeof navigator !== 'undefined' && Boolean(navigator.platform?.includes('Win'));
+}
 
 function TitlebarDragSpacer({ className = '', style }: { className?: string; style?: CSSProperties }) {
     return (
@@ -105,6 +106,7 @@ export default function CustomTitleBar({
     onDismissRestore,
 }: CustomTitleBarProps) {
     const { t } = useTranslation('app');
+    const isWindows = detectIsWindows();
     const [isMaximized, setIsMaximized] = useState(false);
     const [updatePopoverOpen, setUpdatePopoverOpen] = useState(false);
     const updatePillRef = useRef<HTMLButtonElement | null>(null);
@@ -214,9 +216,13 @@ export default function CustomTitleBar({
         }
     };
 
+    const pillHeightClass = isWindows ? 'h-5' : 'h-7';
+
     return (
         <div
-            className="custom-titlebar global-titlebar flex h-11 flex-shrink-0 items-center bg-[var(--global-sidebar-bg)] pl-2"
+            className={`custom-titlebar global-titlebar flex ${isWindows ? 'h-6' : 'h-11'} flex-shrink-0 items-center bg-[var(--paper-elevated)] pl-2`}
+            data-titlebar-variant="seamless-24"
+            data-tauri-drag-region
         >
             {/* Windows: keep a reliable left-edge drag target even when tabs fill the bar. */}
             {isWindows && (
@@ -250,7 +256,7 @@ export default function CustomTitleBar({
                 {restoreCount > 0 && (
                     <>
                         <div
-                            className="flex h-7 items-center rounded-full border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] shadow-sm"
+                            className={`flex ${pillHeightClass} items-center rounded-full border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] shadow-sm`}
                             data-no-drag
                         >
                             <button
@@ -297,7 +303,7 @@ export default function CustomTitleBar({
                                 disabled={effectivePhase === 'installing'}
                                 aria-expanded={updatePopoverOpen}
                                 aria-haspopup="dialog"
-                                className="flex h-7 items-center gap-1.5 rounded-full bg-[var(--success)] px-3 text-xs font-medium text-[var(--on-success)] shadow-sm transition-all hover:bg-[var(--success)] active:scale-95 disabled:cursor-wait disabled:opacity-80"
+                                className={`flex ${pillHeightClass} items-center gap-1.5 rounded-full bg-[var(--success)] px-3 text-xs font-medium text-[var(--on-success)] shadow-sm transition-all hover:bg-[var(--success)] active:scale-95 disabled:cursor-wait disabled:opacity-80`}
                                 title={
                                     effectivePhase === 'installing'
                                         ? t('titlebar.installingUpdate')
@@ -354,36 +360,42 @@ export default function CustomTitleBar({
                 )}
             </div>
 
-            {/* Windows window controls */}
+            {/* Windows window controls (Plan 2: ultra-refined low-contrast 24px glyphs) */}
             {isWindows && (
-                <div className="flex h-full items-stretch" data-no-drag>
+                <div className="flex h-full items-stretch" data-window-controls="windows" data-no-drag>
                     <button
+                        type="button"
                         onClick={handleMinimize}
-                        className="flex w-11 items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] transition-colors"
+                        className="global-titlebar-win-btn flex h-full w-[34px] items-center justify-center"
                         title={t('titlebar.minimize')}
+                        data-window-control="minimize"
                         data-no-drag
                     >
-                        <MinusIcon className="h-4 w-4" />
+                        <MinusIcon className="h-3 w-3" strokeWidth={1.85} />
                     </button>
                     <button
+                        type="button"
                         onClick={handleMaximize}
-                        className="flex w-11 items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] transition-colors"
+                        className="global-titlebar-win-btn flex h-full w-[34px] items-center justify-center"
                         title={isMaximized ? t('titlebar.restoreWindow') : t('titlebar.maximize')}
+                        data-window-control="maximize"
                         data-no-drag
                     >
                         {isMaximized ? (
-                            <CopyIcon className="h-3.5 w-3.5" />
+                            <CopyIcon className="h-2.5 w-2.5" strokeWidth={1.85} />
                         ) : (
-                            <StopIcon className="h-3.5 w-3.5" />
+                            <StopIcon className="h-2.5 w-2.5" strokeWidth={1.85} />
                         )}
                     </button>
                     <button
+                        type="button"
                         onClick={handleClose}
-                        className="flex w-11 items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--error)] hover:text-[var(--on-error)] transition-colors"
+                        className="global-titlebar-win-btn global-titlebar-win-btn-close flex h-full w-[34px] items-center justify-center"
                         title={t('titlebar.close')}
+                        data-window-control="close"
                         data-no-drag
                     >
-                        <CloseIcon className="h-4 w-4" />
+                        <CloseIcon className="h-3 w-3" strokeWidth={1.85} />
                     </button>
                 </div>
             )}

@@ -3090,7 +3090,11 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const workspaceHeader = document.querySelector('[data-global-sidebar-workspace-header]') as HTMLElement;
 
     expect(header).toContainElement(titlebarSpacer);
-    expect(titlebarSpacer).toHaveClass('custom-titlebar', 'h-11', 'shrink-0');
+    expect(titlebarSpacer).toHaveClass(
+      'custom-titlebar',
+      navigator.platform?.includes('Win') ? 'h-6' : 'h-11',
+      'shrink-0',
+    );
     expect(titlebarSpacer).not.toHaveClass('h-2');
     expect(titlebarSpacer).toHaveAttribute('data-tauri-drag-region');
     expect(header).toContainElement(brandRow);
