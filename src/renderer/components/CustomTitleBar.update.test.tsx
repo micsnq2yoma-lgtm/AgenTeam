@@ -14,7 +14,29 @@ describe('CustomTitleBar update pill and popover', () => {
     await i18n.changeLanguage('zh-CN');
   });
 
-  it('shows beta pill and opens popover instead of restarting directly on click', () => {
+  it('never offers a stale beta package for restart', () => {
+    render(<CustomTitleBar updateReady updatePhase="ready" updateVersion="0.8.22"
+      updateChannel="beta" onRestartAndUpdate={vi.fn()} />);
+    expect(screen.queryByText(/0[.]8[.]22/)).toBeNull();
+  });
+
+  it.each(['0.8.21', null])('detaches an open popover on obsolete channel (%s)', version => {
+    const onDownloadAvailable = vi.fn();
+    const onRestartAndUpdate = vi.fn();
+    const actions = { onDownloadAvailable, onRestartAndUpdate };
+    const { rerender } = render(<CustomTitleBar {...actions} updatePhase="available"
+      updateVersion="0.8.20" updateChannel="stable" />);
+    fireEvent.click(screen.getByRole('button', { name: '新版本 v0.8.20' }));
+    const oldButton = screen.getByRole('button', { name: '下载并更新' });
+    rerender(<CustomTitleBar {...actions} updateReady updateVersion={version} updateChannel="beta" />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: /重启|下载|新版本|内测/ })).toBeNull();
+    fireEvent.click(oldButton);
+    expect(onDownloadAvailable).not.toHaveBeenCalled();
+    expect(onRestartAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('shows stable pill and opens popover instead of restarting directly on click', () => {
     const onRestartAndUpdate = vi.fn();
     render(
       <CustomTitleBar
@@ -22,12 +44,12 @@ describe('CustomTitleBar update pill and popover', () => {
         updatePhase="ready"
         updateVersion="0.8.20"
         runningVersion="0.8.19"
-        updateChannel="beta"
-        updateNotes="- 内测改进"
+        updateChannel="stable"
+        updateNotes="- 正式改进"
         onRestartAndUpdate={onRestartAndUpdate}
       />,
     );
-    const pill = screen.getByRole('button', { name: /内测版 v0\.8\.20/ });
+    const pill = screen.getByRole('button', { name: /新版本 v0\.8\.20/ });
     expect(pill).toBeInTheDocument();
     fireEvent.click(pill);
     // Clicking the titlebar pill opens UpdatePopover, never directly calls restartAndUpdate

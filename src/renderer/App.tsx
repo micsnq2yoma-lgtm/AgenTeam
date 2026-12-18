@@ -421,8 +421,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     dismissPendingUpdate,
   } = updater;
   const updateChannel = updater.updateChannel ?? 'stable';
-  const updateSelectedChannel = updater.updateSelectedChannel ?? updateChannel;
-  const updateBetaAllowed = updater.updateBetaAllowed ?? false;
   const updateErrorCode = updater.updateErrorCode ?? null;
   const updateProgress = updater.updateProgress ?? null;
   const updaterSurface = updater.surface;
@@ -5264,19 +5262,12 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       updateNotes,
       skippedVersion,
       autoCheckEnabled,
-      updateChannel,
-      updateSelectedChannel,
-      updateBetaAllowed,
       updateErrorCode,
       updateProgress,
       updateChecking,
       updateDownloading,
       updateInstalling,
       updatePreparing,
-      onUpdateChannelChange:
-        updater.setUpdateChannel ?? (async () => undefined),
-      onCheckUpdaterEligibility:
-        updater.checkEligibility ?? (async () => null),
       onCheckForUpdate: checkForUpdate,
       onDownloadAvailable: () => downloadAvailableUpdate?.(),
       onSkipVersion: (version: string) => skipUpdateVersion?.(version),
@@ -5294,8 +5285,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       skipUpdateVersion,
       skippedVersion,
       updateAvailable,
-      updateBetaAllowed,
-      updateChannel,
       updateChecking,
       updateDownloading,
       updateErrorCode,
@@ -5305,10 +5294,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       updatePreparing,
       updateProgress,
       updateReady,
-      updateSelectedChannel,
       updateVersion,
-      updater.checkEligibility,
-      updater.setUpdateChannel,
     ],
   );
   const settingsBinding = useMemo<BuiltinTabBindings['settings']>(

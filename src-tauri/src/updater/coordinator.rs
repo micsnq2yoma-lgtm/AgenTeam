@@ -1,7 +1,8 @@
 //! ISS-023 Rust updater coordinator: state machine, channel gate, Hub PoP
 //! protocol, cache ownership and command/event integration.
 //!
-//! Contract: specs/tech_docs/iss023-desktop-beta-channel.md.
+//! Desktop admission is stable-only. Retained ISS-023 wire formats allow
+//! old preferences to be rejected and compatibility IPC to fail closed.
 //!
 //! Security invariants enforced here:
 //! - Every outbound Hub/feed/download request passes the egress restriction
@@ -56,6 +57,7 @@ const ELIGIBILITY_PATH: &str = "/v1/desktop-updates/eligibility";
 const AUTHORIZE_INSTALL_PATH: &str = "/v1/desktop-updates/beta/authorize-install";
 const HUB_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const MANIFEST_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const STABLE_INSTALL_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_METADATA_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -938,22 +940,6 @@ fn account_key_matches_preference(key: &AccountKey, preference: &ChannelPreferen
         && key.device_id.as_deref() == Some(preference.device_id.as_str())
 }
 
-fn preference_to_binding(
-    preference: &ChannelPreference,
-    target: &str,
-) -> Option<BetaBinding> {
-    preference.validate().ok()?;
-    let binding = BetaBinding {
-        base_url: preference.official_origin.clone(),
-        user_id: preference.user_id.clone(),
-        device_id: preference.device_id.clone(),
-        org_slug: preference.org_slug.clone(),
-        scope: preference.scope.clone(),
-        target: target.to_string(),
-    };
-    binding_is_valid_for_target(&binding, target).then_some(binding)
-}
-
 fn channel_preference_from_binding(
     binding: &BetaBinding,
     selected_channel: CacheChannel,
@@ -969,28 +955,45 @@ fn channel_preference_from_binding(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum StartupChannelPlan {
-    Stable {
-        preference: Option<ChannelPreference>,
-        clear_preference: bool,
-    },
-    Beta {
-        preference: ChannelPreference,
-        binding: BetaBinding,
-    },
+struct StartupChannelPlan {
+    preference: Option<ChannelPreference>,
+    clear_preference: bool,
 }
 
-/// Pure startup channel decision: a persisted beta preference survives only
-/// when it is valid and bound to the currently signed-in official Hub account.
-/// Logged-out, stable or mismatched preferences force stable and zero beta
-/// requests; mismatched beta scopes are cleaned from disk.
+// The wire and cache formats still recognize legacy channels. Only the
+// public stable feed is admitted by the desktop, including old IPC callers.
+fn desktop_channel_supported(channel: UpdaterChannel) -> bool {
+    channel == UpdaterChannel::Stable
+}
+
+fn stable_runtime(state: &RuntimeState) -> bool {
+    desktop_channel_supported(state.core.effective_channel())
+        && desktop_channel_supported(state.core.selected_channel())
+}
+
+fn stable_ready(state: &RuntimeState) -> bool {
+    stable_ready_for_target(state, super::get_update_target())
+}
+
+fn stable_ready_for_target(state: &RuntimeState, target: &str) -> bool {
+    stable_runtime(state)
+        && state.core.is_renderable_ready()
+        && matches!(
+            state.core.snapshot().error_code,
+            None | Some(UpdaterErrorCode::Offline | UpdaterErrorCode::ServerError | UpdaterErrorCode::EgressBlocked)
+        )
+        && state.core.ready_meta().is_some_and(|meta| {
+            meta.channel == CacheChannel::Stable && meta.target == target && meta.validate().is_ok()
+        })
+}
+
 fn resolve_startup_channel(
     preference: Option<ChannelPreference>,
     identity: Option<&AccountKey>,
     target: &str,
 ) -> StartupChannelPlan {
     let Some(preference) = preference else {
-        return StartupChannelPlan::Stable {
+        return StartupChannelPlan {
             preference: None,
             clear_preference: false,
         };
@@ -999,28 +1002,17 @@ fn resolve_startup_channel(
         .is_some_and(|key| account_key_matches_preference(key, &preference));
     if preference.validate().is_err()
         || !version::is_valid_target(target)
+        || preference.selected_channel != CacheChannel::Stable
         || !identity_matches
     {
-        return StartupChannelPlan::Stable {
+        return StartupChannelPlan {
             preference: None,
             clear_preference: true,
         };
     }
-    match preference.selected_channel {
-        CacheChannel::Stable => StartupChannelPlan::Stable {
-            preference: Some(preference),
-            clear_preference: false,
-        },
-        CacheChannel::Beta => match preference_to_binding(&preference, target) {
-            Some(binding) => StartupChannelPlan::Beta {
-                preference,
-                binding,
-            },
-            None => StartupChannelPlan::Stable {
-                preference: None,
-                clear_preference: true,
-            },
-        },
+    StartupChannelPlan {
+        preference: Some(preference),
+        clear_preference: false,
     }
 }
 
@@ -1142,11 +1134,8 @@ fn load_and_prune_update_preferences_locked(state: &mut RuntimeState, running: &
             dirty = true;
         }
     }
-    if let Some(skipped) = prefs.skipped_beta_version.as_deref() {
-        if version::compare_semver(running, skipped) != Some(std::cmp::Ordering::Less) {
-            prefs.skipped_beta_version = None;
-            dirty = true;
-        }
+    if prefs.skipped_beta_version.take().is_some() {
+        dirty = true;
     }
     state.update_preferences = prefs.clone();
     state.core.load_preferences(
@@ -1219,52 +1208,6 @@ fn restore_stable_startup_cache(
     }
 }
 
-fn restore_beta_startup_cache(
-    state: &mut RuntimeState,
-    root: &Path,
-    target: &str,
-    binding: &BetaBinding,
-    pubkey: Option<&str>,
-) {
-    if !version::is_valid_target(target) {
-        return;
-    }
-    let running = state.running_version.clone();
-    let Some(pubkey_value) = pubkey else {
-        let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
-        return;
-    };
-    let verified = {
-        let verifier = |bytes: &[u8], signature: &str| {
-            super::verify::verify_with_key(bytes, signature, pubkey_value, "Desktop update")
-        };
-        cache::load_verified_active(root, &binding.scope, target, &verifier)
-    };
-    match verified {
-        Ok(Some((meta, _bytes))) => {
-            let valid_beta = meta.channel == CacheChannel::Beta
-                && meta.scope == binding.scope
-                && meta.target == target
-                && meta.generation >= 1
-                && version::is_valid_release_id(&meta.release_id)
-                && meta.validate().is_ok()
-                && version::is_strict_newer(&meta.version, &running);
-            if valid_beta && !is_version_suppressed_by_skip(state, UpdaterChannel::Beta, &meta.version) {
-                let notes = cache::read_release_notes(root, &binding.scope, target, &meta.release_id);
-                if !state.core.restore_ready_from_cache_with_notes(meta, notes) {
-                    let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
-                }
-            } else {
-                let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
-            }
-        }
-        Ok(None) => {}
-        Err(_) => {
-            let _ = cache::clear_scope_artifacts(root, &binding.scope, target);
-        }
-    }
-}
-
 pub(crate) fn initialize_runtime(app: &AppHandle) {
     let running = app.package_info().version.to_string();
     let target = super::get_update_target().to_string();
@@ -1322,47 +1265,13 @@ pub(crate) fn initialize_runtime(app: &AppHandle) {
         None
     };
     let plan = resolve_startup_channel(loaded_preference, identity.as_ref(), &target);
-    match plan {
-        StartupChannelPlan::Stable {
-            preference,
-            clear_preference,
-        } => {
-            if clear_preference {
-                if let Some(root) = updates_root.as_ref() {
-                    if cache::clear_channel_preference(root).is_err() {
-                        ulog_warn!("[updater] channel preference remove failed");
-                    }
-                }
-            }
-            state.channel_preference = preference;
-            if let Some(root) = updates_root.as_ref() {
-                cleanup_beta_scopes(root, &target);
-                restore_stable_startup_cache(&mut state, root, &target, pubkey.as_deref());
-            }
+    state.channel_preference = plan.preference;
+    if let Some(root) = updates_root.as_ref() {
+        if plan.clear_preference && cache::clear_channel_preference(root).is_err() {
+            ulog_warn!("[updater] channel preference remove failed");
         }
-        StartupChannelPlan::Beta {
-            preference,
-            binding,
-        } => {
-            state.channel_preference = Some(preference);
-            state.beta_binding = Some(binding.clone());
-            state.core.restore_beta_preference(binding.org_slug.clone());
-            if let Some(root) = updates_root.as_ref() {
-                cleanup_beta_scopes_except(root, &target, Some(&binding.scope));
-                if version::is_valid_target(&target) {
-                    // Effective channel is beta; a leftover stable active.json
-                    // no longer matches the channel and must not be restorable.
-                    let _ = cache::clear_scope_artifacts(root, "stable", &target);
-                }
-                restore_beta_startup_cache(
-                    &mut state,
-                    root,
-                    &target,
-                    &binding,
-                    pubkey.as_deref(),
-                );
-            }
-        }
+        cleanup_beta_scopes(root, &target);
+        restore_stable_startup_cache(&mut state, root, &target, pubkey.as_deref());
     }
     state.initialized = true;
     let snapshot = state.core.snapshot();
@@ -1388,6 +1297,10 @@ pub(crate) fn on_hub_account_changed(status: &HubAccountStatus) {
         return;
     }
     state.account_key = Some(key.clone());
+    // A Hub login or logout does not invalidate a public stable transfer.
+    if stable_runtime(&state) {
+        return;
+    }
     let app = state.app.clone();
     cancel_active_locked(&mut state);
     state.pending_available = None;
@@ -1412,7 +1325,7 @@ pub(crate) fn snapshot_now(app: &AppHandle) -> UpdaterSnapshot {
 pub(crate) fn pending_ready_version(app: &AppHandle) -> Option<String> {
     ensure_initialized(app);
     let state = lock_runtime();
-    if state.core.is_renderable_ready() {
+    if stable_ready(&state) {
         state.core.snapshot().version
     } else {
         None
@@ -1522,6 +1435,7 @@ fn build_external_client(running: &str, timeout: Duration) -> Result<reqwest::Cl
         .user_agent(format!("AgenTeam-Updater/{running}"))
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
+        .read_timeout(DOWNLOAD_IDLE_TIMEOUT)
         .timeout(timeout);
     proxy_config::build_client_with_proxy(builder).map_err(|_| ())
 }
@@ -2482,6 +2396,57 @@ struct DownloadSpec<'a> {
     legacy_stable: bool,
 }
 
+// Neither a policy notification nor a zero-length frame extends the deadline.
+async fn next_download_chunk<F: Future>(
+    next: F,
+    cancel: &Arc<AtomicBool>,
+    rx: &mut watch::Receiver<EgressRestrictionStatus>,
+    deadline: tokio::time::Instant,
+) -> Result<F::Output, StreamOutcome> {
+    tokio::pin!(next);
+    loop {
+        tokio::select! {
+            biased;
+            _ = wait_for_cancel(cancel) => return Err(StreamOutcome::Cancelled),
+            _ = tokio::time::sleep_until(deadline) => {
+                return Err(StreamOutcome::Network(UpdaterErrorCode::Offline));
+            }
+            changed = rx.changed() => {
+                if changed.is_err() || !rx.borrow().is_allowed() {
+                    return Err(StreamOutcome::Gate(GateError::Blocked));
+                }
+            }
+            chunk = &mut next => return Ok(chunk),
+        }
+    }
+}
+
+fn check_download_length(expected: Option<u64>, actual: Option<u64>) -> Result<(), StreamOutcome> {
+    if matches!((expected, actual), (Some(a), Some(b)) if a != b) {
+        return Err(StreamOutcome::Integrity);
+    }
+    Ok(())
+}
+
+fn check_download_eof(expected: Option<u64>, written: u64) -> Result<(), StreamOutcome> {
+    if written == 0 {
+        return Err(StreamOutcome::Integrity);
+    }
+    check_download_length(expected, Some(written))
+}
+
+fn stage_download_chunk(
+    stage: &mut StagedDownload,
+    chunk: &[u8],
+    deadline: &mut tokio::time::Instant,
+) -> Result<Option<u64>, StreamOutcome> {
+    if chunk.is_empty() {
+        return Ok(None);
+    }
+    *deadline = tokio::time::Instant::now() + DOWNLOAD_IDLE_TIMEOUT;
+    stage.write_chunk(chunk).map(Some).map_err(|_| StreamOutcome::Integrity)
+}
+
 async fn stream_download(
     app: &AppHandle,
     stage: &mut StagedDownload,
@@ -2551,10 +2516,8 @@ async fn stream_download(
             .get(CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<u64>().ok());
-        if let (Some(expected), Some(header_length)) = (spec.expected_size, content_length) {
-            if expected != header_length {
-                return StreamOutcome::Integrity;
-            }
+        if let Err(outcome) = check_download_length(spec.expected_size, content_length) {
+            return outcome;
         }
         let total = spec
             .expected_size
@@ -2563,21 +2526,11 @@ async fn stream_download(
         let mut stream = Box::pin(response.bytes_stream());
         let mut last_emit_bytes = 0u64;
         let mut last_emit_at = Instant::now();
-        let mut last_percent: Option<u32> = None;
+        let mut deadline = tokio::time::Instant::now() + DOWNLOAD_IDLE_TIMEOUT;
         loop {
-            let next = tokio::select! {
-                biased;
-                _ = wait_for_cancel(spec.cancel) => return StreamOutcome::Cancelled,
-                changed = rx.changed() => {
-                    if changed.is_err() {
-                        return StreamOutcome::Gate(GateError::Blocked);
-                    }
-                    if !rx.borrow().is_allowed() {
-                        return StreamOutcome::Gate(GateError::Blocked);
-                    }
-                    continue;
-                }
-                next = stream.next() => next,
+            let next = match next_download_chunk(stream.next(), spec.cancel, &mut rx, deadline).await {
+                Ok(next) => next,
+                Err(outcome) => return outcome,
             };
             match next {
                 Some(Ok(chunk)) => {
@@ -2587,9 +2540,10 @@ async fn stream_download(
                     if !egress_restriction::is_allowed() {
                         return StreamOutcome::Gate(GateError::Blocked);
                     }
-                    let written = match stage.write_chunk(&chunk) {
-                        Ok(written) => written,
-                        Err(_) => return StreamOutcome::Integrity,
+                    let written = match stage_download_chunk(stage, &chunk, &mut deadline) {
+                        Ok(Some(written)) => written,
+                        Ok(None) => continue,
+                        Err(outcome) => return outcome,
                     };
                     let now = Instant::now();
                     let at_end = total.is_some_and(|total| written >= total);
@@ -2610,17 +2564,8 @@ async fn stream_download(
                             emit_snapshot(app, &snapshot);
                         }
                         if spec.legacy_stable {
-                            let percent = total.and_then(|total| {
-                                if total == 0 {
-                                    None
-                                } else {
-                                    Some((written.min(total).saturating_mul(100) / total) as u32)
-                                }
-                            });
-                            if percent != last_percent || at_end {
-                                last_percent = percent;
-                                emit_legacy_progress(app, written, total);
-                            }
+                            // Byte progress remains meaningful without a known total.
+                            emit_legacy_progress(app, written, total);
                         }
                     }
                 }
@@ -2636,12 +2581,10 @@ async fn stream_download(
         if !egress_restriction::is_allowed() {
             return StreamOutcome::Gate(GateError::Blocked);
         }
-        if let Some(expected) = spec.expected_size {
-            if stage.bytes_written() != expected {
-                return StreamOutcome::Integrity;
-            }
-        }
         let written = stage.bytes_written();
+        if let Err(outcome) = check_download_eof(spec.expected_size, written) {
+            return outcome;
+        }
         {
             let mut state = lock_runtime();
             if !state.core.is_current(spec.ticket) {
@@ -2951,7 +2894,9 @@ fn eligibility_response_from_state() -> EligibilityResponse {
 
 pub(crate) async fn check_eligibility(app: &AppHandle) -> EligibilityResponse {
     ensure_initialized(app);
-    if super::current_update_disabled_reason().is_some() {
+    if !desktop_channel_supported(UpdaterChannel::Beta)
+        || super::current_update_disabled_reason().is_some()
+    {
         return EligibilityResponse::denied_default();
     }
     let cancel = Arc::new(AtomicBool::new(false));
@@ -3208,6 +3153,32 @@ fn resolve_stable_endpoint(app: &AppHandle, target: &str, running_version: &str)
     Ok(url.to_string())
 }
 
+// Called with the runtime locked, after verifying the active package and its manifest binding.
+fn restore_verified_stable(
+    state: &mut RuntimeState,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+    root: &Path,
+    meta: CacheMeta,
+    notes: Option<String>,
+) -> Option<UpdaterSnapshot> {
+    if !state.core.is_current(ticket) {
+        return None;
+    }
+    let resolved_notes = if let Some(fresh) = notes {
+        let _ = cache::write_release_notes_atomic(
+            root, "stable", &meta.target, &meta.release_id, Some(&fresh),
+        );
+        Some(fresh)
+    } else {
+        cache::read_release_notes(root, "stable", &meta.target, &meta.release_id)
+    };
+    state.pending_available = None;
+    let _ = state.core.apply_ready_with_notes(ticket, meta, resolved_notes);
+    clear_active_cancel_if_same(state, cancel);
+    Some(state.core.snapshot())
+}
+
 async fn run_stable_check(
     app: &AppHandle,
     ticket: &OperationTicket,
@@ -3312,28 +3283,12 @@ async fn run_stable_check(
                 && disk_meta.signature == manifest.signature
                 && version::is_strict_newer(&disk_meta.version, &running_version)
             {
-                let resolved_notes = if let Some(fresh_notes) = manifest.notes.clone() {
-                    let _ = cache::write_release_notes_atomic(
-                        &root_dir,
-                        "stable",
-                        &target,
-                        &disk_meta.release_id,
-                        Some(&fresh_notes),
-                    );
-                    Some(fresh_notes)
-                } else {
-                    cache::read_release_notes(&root_dir, "stable", &target, &disk_meta.release_id)
-                };
                 let mut state = lock_runtime();
-                if !state.core.is_current(ticket) {
+                let Some(snapshot) = restore_verified_stable(
+                    &mut state, ticket, cancel, &root_dir, disk_meta, manifest.notes.clone(),
+                ) else {
                     return state.core.snapshot();
-                }
-                state.pending_available = None;
-                let _ = state
-                    .core
-                    .apply_ready_with_notes(ticket, disk_meta, resolved_notes);
-                clear_active_cancel_if_same(&mut state, cancel);
-                let snapshot = state.core.snapshot();
+                };
                 drop(state);
                 emit_snapshot(app, &snapshot);
                 emit_legacy_ready(app, &manifest.version);
@@ -4073,6 +4028,42 @@ fn should_skip_auto_check_locked(state: &RuntimeState, mode: CheckMode) -> bool 
     mode == CheckMode::Auto && !state.core.auto_check_enabled()
 }
 
+// Covers dropped futures and early exits. Completed and superseded tickets
+// are never current, even if the caller receives their reply out of order.
+struct TransferGuard<'a, F: Fn(&UpdaterSnapshot)> {
+    runtime: &'a Mutex<RuntimeState>,
+    emit: F,
+    ticket: &'a OperationTicket,
+    cancel: &'a Arc<AtomicBool>,
+}
+
+fn interrupt_transfer(
+    state: &mut RuntimeState,
+    ticket: &OperationTicket,
+    cancel: &Arc<AtomicBool>,
+) -> Option<UpdaterSnapshot> {
+    if !state.core.is_current(ticket) {
+        return None;
+    }
+    cancel.store(true, Ordering::SeqCst);
+    clear_active_cancel_if_same(state, cancel);
+    state.pending_available = None;
+    state.core.apply_network_error(ticket, UpdaterErrorCode::Offline);
+    Some(state.core.snapshot())
+}
+
+impl<F: Fn(&UpdaterSnapshot)> Drop for TransferGuard<'_, F> {
+    fn drop(&mut self) {
+        let snapshot = {
+            let mut state = self.runtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            interrupt_transfer(&mut state, self.ticket, self.cancel)
+        };
+        if let Some(snapshot) = snapshot {
+            (self.emit)(&snapshot);
+        }
+    }
+}
+
 async fn check_for_update_inner(app: AppHandle, mode: CheckMode) -> UpdaterSnapshot {
     ensure_initialized(&app);
     if super::current_update_disabled_reason().is_some() {
@@ -4083,7 +4074,7 @@ async fn check_for_update_inner(app: AppHandle, mode: CheckMode) -> UpdaterSnaps
         if should_skip_auto_check_locked(&state, mode) {
             return state.core.snapshot();
         }
-        if state.core.is_busy() {
+        if !stable_runtime(&state) || state.core.is_busy() || stable_ready(&state) {
             return state.core.snapshot();
         }
         let mut cleanup_scheduled = false;
@@ -4117,6 +4108,12 @@ async fn check_for_update_inner(app: AppHandle, mode: CheckMode) -> UpdaterSnaps
         (snapshot, ticket, cancel, beta_flow, cleanup_scheduled)
     };
     let (snapshot, ticket, cancel, beta_flow, cleanup_scheduled) = setup;
+    let guard = TransferGuard {
+        runtime: runtime(),
+        emit: |snapshot| emit_snapshot(&app, snapshot),
+        ticket: &ticket,
+        cancel: &cancel,
+    };
     emit_snapshot(&app, &snapshot);
     if cleanup_scheduled {
         spawn_cleanup_flush();
@@ -4126,6 +4123,7 @@ async fn check_for_update_inner(app: AppHandle, mode: CheckMode) -> UpdaterSnaps
     } else {
         run_stable_check(&app, &ticket, &cancel, mode).await;
     }
+    drop(guard);
     let mut state = lock_runtime();
     clear_active_cancel_if_same(&mut state, &cancel);
     state.core.snapshot()
@@ -4172,7 +4170,7 @@ pub(crate) async fn download_available(app: AppHandle) -> UpdaterSnapshot {
     }
     let setup = {
         let mut state = lock_runtime();
-        if state.core.is_busy() || state.core.phase() != UpdaterPhase::Available {
+        if !stable_runtime(&state) || state.core.is_busy() || state.core.phase() != UpdaterPhase::Available {
             return state.core.snapshot();
         }
         match (state.core.effective_channel(), state.pending_available.clone()) {
@@ -4224,6 +4222,12 @@ pub(crate) async fn download_available(app: AppHandle) -> UpdaterSnapshot {
         }
     };
     let (snapshot, ticket, cancel, candidate) = setup;
+    let guard = TransferGuard {
+        runtime: runtime(),
+        emit: |snapshot| emit_snapshot(&app, snapshot),
+        ticket: &ticket,
+        cancel: &cancel,
+    };
     emit_snapshot(&app, &snapshot);
     match candidate {
         PendingAvailableCandidate::Stable { manifest, target } => {
@@ -4237,6 +4241,7 @@ pub(crate) async fn download_available(app: AppHandle) -> UpdaterSnapshot {
             download_beta_candidate(&app, &ticket, &cancel, manifest, binding, target).await;
         }
     }
+    drop(guard);
     let mut state = lock_runtime();
     clear_active_cancel_if_same(&mut state, &cancel);
     state.core.snapshot()
@@ -4379,7 +4384,7 @@ pub(crate) async fn set_channel(app: &AppHandle, channel: &str) -> Result<Update
     ensure_initialized(app);
     match channel {
         "stable" => switch_to_stable(app),
-        "beta" => switch_to_beta(app).await,
+        "beta" if desktop_channel_supported(UpdaterChannel::Beta) => switch_to_beta(app).await,
         _ => Err("INVALID_CHANNEL".to_string()),
     }
 }
@@ -4868,7 +4873,7 @@ pub(super) async fn prepare_install(app: &AppHandle) -> InstallPrepOutcome {
                 message: "UPDATE_IN_PROGRESS".to_string(),
             };
         }
-        if !state.core.is_renderable_ready() {
+        if !stable_ready(&state) {
             return InstallPrepOutcome::Failed {
                 snapshot: state.core.snapshot(),
                 message: "NO_READY_UPDATE".to_string(),
@@ -5730,6 +5735,9 @@ pub(crate) async fn diagnose_connectivity(app: &AppHandle) -> Result<String, Str
             state.beta_binding.clone().filter(binding_valid),
         )
     };
+    if !desktop_channel_supported(channel) {
+        return Err("INVALID_CHANNEL".to_string());
+    }
     if !version::is_valid_target(&target) {
         return Err("UNSUPPORTED_TARGET".to_string());
     }
@@ -6771,23 +6779,42 @@ mod tests {
     }
 
     #[test]
+    fn stable_desktop_ignores_matching_beta_preference_on_both_targets() {
+        let identity = signed_in_identity();
+        for target in ["windows-x86_64", "darwin-aarch64"] {
+            let preference = beta_preference(CacheChannel::Beta);
+            assert!(matches!(
+                resolve_startup_channel(Some(preference), Some(&identity), target),
+                StartupChannelPlan { preference: None, clear_preference: true }
+            ));
+        }
+    }
+
+    #[test]
+    fn cold_desktop_discards_beta_skip_without_resetting_stable_preferences() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = RuntimeState::new();
+        state.updates_root = Some(root.path().into());
+        state.update_preferences.auto_check_enabled = false;
+        state.update_preferences.skipped_stable_version = Some("0.8.20".into());
+        state.update_preferences.skipped_beta_version = Some("0.8.99-beta.1".into());
+        persist_update_preferences_locked(&mut state);
+        load_and_prune_update_preferences_locked(&mut state, "0.8.19");
+        let prefs = cache::read_update_preferences(root.path()).unwrap().unwrap();
+        assert!(!prefs.auto_check_enabled);
+        assert_eq!(prefs.skipped_stable_version.as_deref(), Some("0.8.20"));
+        assert!(prefs.skipped_beta_version.is_none());
+    }
+
+    #[test]
     fn startup_preference_requires_matching_signed_in_official_identity() {
         let target = "windows-x86_64";
         let identity = signed_in_identity();
         let beta = beta_preference(CacheChannel::Beta);
-        match resolve_startup_channel(Some(beta.clone()), Some(&identity), target) {
-            StartupChannelPlan::Beta {
-                preference,
-                binding,
-            } => {
-                assert_eq!(preference, beta);
-                assert_eq!(binding.scope, beta.scope);
-                assert_eq!(binding.target, target);
-                assert_eq!(binding.user_id, "user_123");
-                assert_eq!(binding.org_slug, "agenteam-dev");
-            }
-            other => panic!("expected beta plan, got {other:?}"),
-        }
+        assert!(matches!(
+            resolve_startup_channel(Some(beta.clone()), Some(&identity), target),
+            StartupChannelPlan { preference: None, clear_preference: true }
+        ));
         let mismatches = [
             None,
             Some(AccountKey {
@@ -6808,27 +6835,20 @@ mod tests {
             }),
         ];
         for case in mismatches {
-            match resolve_startup_channel(Some(beta.clone()), case.as_ref(), target) {
-                StartupChannelPlan::Stable {
-                    preference,
-                    clear_preference,
-                } => {
-                    assert!(preference.is_none());
-                    assert!(clear_preference);
-                }
-                other => panic!("expected forced stable plan, got {other:?}"),
-            }
+            let plan = resolve_startup_channel(Some(beta.clone()), case.as_ref(), target);
+            assert!(plan.preference.is_none());
+            assert!(plan.clear_preference);
         }
         let stable = beta_preference(CacheChannel::Stable);
         match resolve_startup_channel(Some(stable.clone()), Some(&identity), target) {
-            StartupChannelPlan::Stable {
+            StartupChannelPlan {
                 preference: Some(kept),
                 clear_preference: false,
             } => assert_eq!(kept, stable),
             other => panic!("expected stable preference to remain, got {other:?}"),
         }
         match resolve_startup_channel(Some(beta.clone()), Some(&identity), "linux-x86_64") {
-            StartupChannelPlan::Stable {
+            StartupChannelPlan {
                 preference,
                 clear_preference: true,
             } => assert!(preference.is_none()),
@@ -6836,7 +6856,7 @@ mod tests {
         }
         assert_eq!(
             resolve_startup_channel(None, Some(&identity), target),
-            StartupChannelPlan::Stable {
+            StartupChannelPlan {
                 preference: None,
                 clear_preference: false,
             }
@@ -6868,30 +6888,174 @@ mod tests {
     }
 
     #[test]
-    fn startup_matching_beta_preference_restores_subscription_and_ready_metadata() {
-        let target = "windows-x86_64";
-        let preference = beta_preference(CacheChannel::Beta);
-        let identity = signed_in_identity();
-        let StartupChannelPlan::Beta {
-            preference: planned_preference,
-            binding,
-        } = resolve_startup_channel(Some(preference.clone()), Some(&identity), target)
-        else {
-            panic!("expected beta startup plan");
+    fn legacy_beta_ready_is_never_installable_or_a_stable_check_result() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, ..) = runtime_with_beta_ready(root.path());
+        assert!(!stable_ready(&state));
+        assert!(!stable_runtime(&state));
+        assert!(!desktop_channel_supported(UpdaterChannel::Beta));
+    }
+
+    fn synthetic_stable_meta() -> CacheMeta {
+        let manifest = StableManifest {
+            version: "0.8.20".into(),
+            notes: None,
+            url: "https://example.invalid/fixture".into(),
+            signature: "synthetic".into(),
         };
-        let mut core = CoordinatorCore::new("0.8.14");
-        core.restore_beta_preference(binding.org_slug.clone());
-        assert_eq!(core.default_channel(), "stable");
-        let meta = beta_cache_meta(&binding);
-        assert!(core.restore_ready_from_cache(meta.clone()));
-        let snapshot = core.snapshot();
-        assert_eq!(snapshot.selected_channel, UpdaterChannel::Beta);
-        assert_eq!(snapshot.channel, UpdaterChannel::Beta);
-        assert_eq!(snapshot.eligible, Some(true));
-        assert_eq!(snapshot.phase, UpdaterPhase::Ready);
-        assert_eq!(snapshot.version.as_deref(), Some("0.8.16"));
-        assert_eq!(snapshot.generation, Some(meta.generation));
-        assert_eq!(planned_preference, preference);
+        stable_template_meta(&manifest, "windows-x86_64", "2026-12-14T12:00:00Z".into())
+    }
+
+    #[test]
+    fn empty_frames_do_not_renew_the_deadline_or_turn_zero_byte_eof_into_success() {
+        let root = tempfile::tempdir().unwrap();
+        let meta = synthetic_stable_meta();
+        let mut stage = StagedDownload::begin_dynamic(
+            root.path(), "stable", &meta.target, meta.clone(),
+        ).unwrap();
+        let initial = tokio::time::Instant::now();
+        let mut deadline = initial;
+        for _ in 0..2 {
+            assert_eq!(stage_download_chunk(&mut stage, &[], &mut deadline), Ok(None));
+            assert_eq!(deadline, initial);
+            assert_eq!(stage.bytes_written(), 0);
+        }
+        assert_eq!(check_download_eof(None, stage.bytes_written()), Err(StreamOutcome::Integrity));
+        assert_eq!(check_download_eof(Some(0), 0), Err(StreamOutcome::Integrity));
+        assert_eq!(stage_download_chunk(&mut stage, b"abc", &mut deadline), Ok(Some(3)));
+        assert!(deadline > initial);
+        let renewed = deadline;
+        assert_eq!(stage_download_chunk(&mut stage, &[], &mut deadline), Ok(None));
+        assert_eq!(deadline, renewed);
+        assert_eq!(check_download_eof(None, stage.bytes_written()), Ok(()));
+    }
+
+    #[test]
+    fn declared_length_rejects_short_and_long_headers_and_eof() {
+        for actual in [2, 4] {
+            assert_eq!(check_download_length(Some(3), Some(actual)), Err(StreamOutcome::Integrity));
+            assert_eq!(check_download_eof(Some(3), actual), Err(StreamOutcome::Integrity));
+        }
+        assert_eq!(check_download_length(Some(3), None), Ok(()));
+        assert_eq!(check_download_length(None, Some(3)), Ok(()));
+        assert_eq!(check_download_length(Some(3), Some(3)), Ok(()));
+        assert_eq!(check_download_eof(Some(3), 3), Ok(()));
+    }
+
+    #[test]
+    fn dropping_transfer_guard_releases_current_download_but_not_its_retry() {
+        let mut state = RuntimeState::new();
+        state.core = CoordinatorCore::new("0.8.19");
+        let check = state.core.begin_check();
+        assert!(state.core.apply_available(&check, "0.8.20", None, None, None));
+        let download = state.core.begin_download_from_available(Some(100)).unwrap();
+        assert!(state.core.apply_progress(&download, 23, Some(100)));
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.active_cancel = Some(cancel.clone());
+        let local = Mutex::new(state);
+        let emitted = Mutex::new(Vec::new());
+        let guard = || TransferGuard {
+            runtime: &local,
+            emit: |snapshot: &UpdaterSnapshot| {
+                assert_eq!(local.try_lock().unwrap().core.snapshot(), *snapshot);
+                emitted.lock().unwrap().push(snapshot.clone());
+            },
+            ticket: &download,
+            cancel: &cancel,
+        };
+        drop(guard());
+        let failed = local.lock().unwrap().core.snapshot();
+        assert_eq!(failed.phase, UpdaterPhase::Error);
+        assert!(failed.progress.is_none());
+        assert!(cancel.load(Ordering::SeqCst));
+        let next_cancel = Arc::new(AtomicBool::new(false));
+        let retry = {
+            let mut state = local.lock().unwrap();
+            assert!(!state.core.is_busy());
+            assert!(state.active_cancel.is_none());
+            state.active_cancel = Some(next_cancel.clone());
+            state.core.begin_check()
+        };
+        drop(guard());
+        let state = local.lock().unwrap();
+        assert!(state.core.is_current(&retry));
+        assert!(Arc::ptr_eq(state.active_cancel.as_ref().unwrap(), &next_cancel));
+        assert!(!next_cancel.load(Ordering::SeqCst));
+        assert_eq!(*emitted.lock().unwrap(), vec![failed]);
+    }
+
+    #[test]
+    fn obsolete_verified_ticket_cannot_overwrite_newer_stable_notes_on_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let meta = synthetic_stable_meta();
+        let mut state = RuntimeState::new();
+        state.core = CoordinatorCore::new("0.8.19");
+        let old = state.core.begin_check();
+        let old_cancel = Arc::new(AtomicBool::new(false));
+        let current = state.core.begin_check();
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.active_cancel = Some(cancel.clone());
+        let ready = restore_verified_stable(
+            &mut state, &current, &cancel, root.path(), meta.clone(), Some("winner".into()),
+        ).unwrap();
+        assert_eq!(ready.phase, UpdaterPhase::Ready);
+        assert_eq!(ready.notes.as_deref(), Some("winner"));
+        assert!(state.active_cancel.is_none());
+        assert!(restore_verified_stable(
+            &mut state, &old, &old_cancel, root.path(), meta.clone(), Some("late".into()),
+        ).is_none());
+        assert_eq!(state.core.snapshot(), ready);
+        assert_eq!(
+            cache::read_release_notes(root.path(), "stable", &meta.target, &meta.release_id).as_deref(),
+            Some("winner"),
+        );
+        let recheck = state.core.begin_check();
+        let restored = restore_verified_stable(
+            &mut state, &recheck, &cancel, root.path(), meta, None,
+        ).unwrap();
+        assert_eq!(restored.notes, ready.notes);
+    }
+
+    #[tokio::test]
+    async fn interruption_at_zero_or_partial_progress_releases_only_its_own_ticket() {
+        for bytes in [0, 23] {
+            let mut state = RuntimeState::new();
+            state.core = CoordinatorCore::new("0.8.19");
+            let check = state.core.begin_check();
+            assert!(state.core.apply_available(&check, "0.8.20", None, None, None));
+            let download = state.core.begin_download_from_available(Some(100)).unwrap();
+            let cancel = Arc::new(AtomicBool::new(false));
+            state.active_cancel = Some(cancel.clone());
+            assert!(state.core.apply_progress(&download, bytes, Some(100)));
+            let (_tx, mut rx) = watch::channel(EgressRestrictionStatus {
+                enabled: false,
+                expected_ip: String::new(),
+                observed_ip: None,
+                state: egress_restriction::CheckState::Disabled,
+                admission_epoch: 0,
+                lock_epoch: 0,
+                policy_epoch: 0,
+            });
+            let deadline = tokio::time::Instant::now();
+            assert_eq!(
+                next_download_chunk(std::future::pending::<()>(), &cancel, &mut rx, deadline).await,
+                Err(StreamOutcome::Network(UpdaterErrorCode::Offline))
+            );
+            let failed = interrupt_transfer(&mut state, &download, &cancel).unwrap();
+            assert_eq!(failed.phase, UpdaterPhase::Error);
+            assert!(failed.progress.is_none());
+            assert!(!state.core.is_busy());
+            assert!(cancel.load(Ordering::SeqCst));
+            assert!(state.active_cancel.is_none());
+            assert_eq!(
+                next_download_chunk(std::future::ready(()), &cancel, &mut rx, deadline).await,
+                Err(StreamOutcome::Cancelled)
+            );
+            let retry = state.core.begin_check();
+            assert!(interrupt_transfer(&mut state, &download, &cancel).is_none());
+            assert!(state.core.is_current(&retry));
+            assert!(state.core.apply_available(&retry, "0.8.20", None, None, None));
+        }
     }
 
     #[test]
@@ -7014,6 +7178,11 @@ mod tests {
             downloaded_at: "2026-12-15T05:00:00Z".to_string(),
         };
         assert!(stable_ready.core.restore_ready_from_cache(stable_meta));
+        assert!(stable_ready_for_target(&stable_ready, "windows-x86_64"));
+        assert!(!stable_ready_for_target(&stable_ready, "darwin-aarch64"));
+        let recheck = stable_ready.core.begin_check();
+        assert!(stable_ready.core.apply_network_error(&recheck, UpdaterErrorCode::Offline));
+        assert!(stable_ready_for_target(&stable_ready, "windows-x86_64"));
         let before_ready = stable_ready.core.snapshot();
         let (after_ready, cleanup) = switch_to_stable_locked(&mut stable_ready);
         assert!(!cleanup);

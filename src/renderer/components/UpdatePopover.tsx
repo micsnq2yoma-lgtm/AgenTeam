@@ -64,7 +64,7 @@ export default function UpdatePopover({
     };
   }, [anchorRef, onClose, open]);
 
-  if (!open) return null;
+  if (!open || channel !== 'stable') return null;
 
   const trimmedNotes = notes?.trim() ?? '';
   const hasNotes = trimmedNotes.length > 0;
@@ -103,11 +103,6 @@ export default function UpdatePopover({
           <span className="truncate text-sm font-semibold text-[var(--ink)]">
             {`v${version}`}
           </span>
-          {channel === 'beta' && (
-            <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
-              Beta
-            </span>
-          )}
           {runningVersion && runningVersion !== version && (
             <span className="shrink-0 rounded-md bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
               {`v${runningVersion} → v${version}`}

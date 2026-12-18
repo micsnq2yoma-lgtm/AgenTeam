@@ -87,7 +87,6 @@
     "dismiss": "忽略",
     "installingUpdate": "正在安装更新…",
     "updateToVersion": "更新到 v{{version}}",
-    "updateToBetaVersion": "内测版 v{{version}}",
     "newVersionPill": "新版本 v{{version}}",
     "downloading": "下载中…",
     "downloadingPercent": "下载中 {{percent}}%",

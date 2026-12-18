@@ -88,7 +88,6 @@
     "dismiss": "Dismiss",
     "installingUpdate": "Installing update...",
     "updateToVersion": "Update to v{{version}}",
-    "updateToBetaVersion": "Beta v{{version}}",
     "newVersionPill": "New v{{version}}",
     "downloading": "Downloading...",
     "downloadingPercent": "Downloading {{percent}}%",

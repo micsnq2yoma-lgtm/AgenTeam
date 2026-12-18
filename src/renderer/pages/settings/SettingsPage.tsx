@@ -33,7 +33,6 @@ import React, {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { brandSlogans } from '@/assets/brand/brand';
@@ -48,14 +47,7 @@ import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useEscapeCloseLayer } from '@/hooks/useEscapeCloseLayer';
 import {
   updaterErrorCopyKey,
-  type UpdaterChannel,
-  type UpdaterEligibilityResult,
-  type UpdaterErrorCode,
 } from '@/hooks/useUpdater';
-import {
-  getAccountSnapshot,
-  subscribeAccount,
-} from '@/features/account/accountStore';
 import { Z_CLASS, Z_LAYER } from '@/utils/zLayers';
 import { useTtsPreview, type TtsPreviewSettings } from './hooks/useTtsPreview';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
@@ -372,94 +364,6 @@ function isSubscriptionLoginActiveStatus(
   return status === 'starting' || status === 'waiting';
 }
 
-export interface SettingsBetaChannelProps {
-  updateChannel?: UpdaterChannel;
-  updateSelectedChannel?: UpdaterChannel;
-  updateBetaAllowed?: boolean;
-  updateErrorCode?: UpdaterErrorCode | null;
-  updateProgress?: number | null;
-  onUpdateChannelChange?: (channel: UpdaterChannel) => void | Promise<void>;
-  onCheckUpdaterEligibility?: () => Promise<UpdaterEligibilityResult | null>;
-}
-
-export function UpdateChannelSegmentedControl({
-  value,
-  onChange,
-  disabled = false,
-}: {
-  value: UpdaterChannel;
-  onChange: (channel: UpdaterChannel) => void;
-  disabled?: boolean;
-}) {
-  const { t: tSettings } = useTranslation('settings');
-  const options: ReadonlyArray<{ value: UpdaterChannel; label: string }> = [
-    { value: 'stable', label: tSettings('about.channelStable') },
-    { value: 'beta', label: tSettings('about.channelBeta') },
-  ];
-
-  const handleKeyDown = (
-    event: React.KeyboardEvent<HTMLInputElement>,
-    current: UpdaterChannel,
-  ) => {
-    if (disabled) return;
-    const currentIndex = options.findIndex((option) => option.value === current);
-    let nextIndex: number | null = null;
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-      nextIndex = (currentIndex + 1) % options.length;
-    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-      nextIndex = (currentIndex - 1 + options.length) % options.length;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = options.length - 1;
-    }
-    if (nextIndex === null) return;
-    event.preventDefault();
-    const next = options[nextIndex].value;
-    if (next !== value) onChange(next);
-  };
-
-  return (
-    <div
-      role="radiogroup"
-      aria-label={tSettings('about.channelLabel')}
-      data-update-channel-control="true"
-      className="inline-flex items-center gap-0.5 rounded-lg bg-[var(--paper-inset)] p-0.5"
-    >
-      {options.map((option) => {
-        const checked = option.value === value;
-        return (
-          <label
-            key={option.value}
-            className={`cursor-pointer select-none rounded-md ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
-          >
-            <input
-              type="radio"
-              name="settings-update-channel"
-              value={option.value}
-              checked={checked}
-              disabled={disabled}
-              onChange={() => {
-                if (!checked) onChange(option.value);
-              }}
-              onKeyDown={(event) => handleKeyDown(event, option.value)}
-              className="peer sr-only"
-            />
-            <span
-              className={`block rounded-md px-2 py-0.5 text-sm transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)] ${
-                checked
-                  ? 'bg-[var(--paper-elevated)] font-medium text-[var(--ink)] shadow-sm'
-                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              {option.label}
-            </span>
-          </label>
-        );
-      })}
-    </div>
-  );
-}
 
 export default function Settings({
   mode = 'settings',
@@ -476,13 +380,8 @@ export default function Settings({
   updateNotes = null,
   skippedVersion = null,
   autoCheckEnabled = true,
-  updateChannel = 'stable',
-  updateSelectedChannel,
-  updateBetaAllowed = false,
   updateErrorCode = null,
   updateProgress = null,
-  onUpdateChannelChange,
-  onCheckUpdaterEligibility,
   updateChecking,
   updateDownloading,
   updateInstalling,
@@ -493,21 +392,9 @@ export default function Settings({
   onClearSkippedVersion,
   onSetAutoCheck,
   onRestartAndUpdate,
-}: SettingsProps & SettingsBetaChannelProps) {
+}: SettingsProps) {
   const linuxDesktop = isLinuxDesktop();
   const settingsUpdateIssueKey = updaterErrorCopyKey(updateErrorCode);
-  const selectedUpdateChannel = updateSelectedChannel ?? updateChannel;
-  const accountSnapshot = useSyncExternalStore(
-    subscribeAccount,
-    getAccountSnapshot,
-    getAccountSnapshot,
-  );
-  const accountStatus = accountSnapshot.status;
-  const accountSignedIn = accountStatus?.state === 'signedIn';
-  const accountGeneration = accountSignedIn ? accountStatus.generation : null;
-  const eligibilityQueryKeyRef = useRef<string | null>(null);
-  const onCheckUpdaterEligibilityRef = useRef(onCheckUpdaterEligibility);
-  onCheckUpdaterEligibilityRef.current = onCheckUpdaterEligibility;
   const restrictEgress = useEgressRestrictionEnabled();
   const cliProxy = useCliProxyStatus();
   const {
@@ -611,23 +498,6 @@ export default function Settings({
     navigationNonce,
     onSectionChange,
   });
-  // §5.1: eligibility is queried on demand only when a signed-in user opens
-  // About (or manually checks). Normal/signed-out views stay zero-DOM and make
-  // zero beta requests.
-  useEffect(() => {
-    const aboutActive =
-      mode === 'settings' && activeSection === 'about' && isActive !== false;
-    if (!aboutActive || !accountSignedIn || accountGeneration === null) {
-      eligibilityQueryKeyRef.current = null;
-      return;
-    }
-    const key = String(accountGeneration);
-    if (eligibilityQueryKeyRef.current === key) return;
-    const check = onCheckUpdaterEligibilityRef.current;
-    if (!check) return;
-    eligibilityQueryKeyRef.current = key;
-    void Promise.resolve(check()).catch(() => null);
-  }, [mode, activeSection, isActive, accountSignedIn, accountGeneration]);
   useEffect(() => {
     if (mode !== 'capabilities') return;
     if (
@@ -5770,17 +5640,6 @@ export default function Settings({
                       Version {appVersion || '...'}
                     </p>
                     {!linuxDesktop &&
-                      updateBetaAllowed &&
-                      updateErrorCode !== 'BETA_NOT_ELIGIBLE' &&
-                      updateErrorCode !== 'UNAUTHORIZED' && (
-                        <UpdateChannelSegmentedControl
-                          value={selectedUpdateChannel}
-                          onChange={(next) => {
-                            void onUpdateChannelChange?.(next);
-                          }}
-                        />
-                      )}
-                    {!linuxDesktop &&
                       !propUpdateReady &&
                       !updateDownloading &&
                       !updateAvailable && (
@@ -5790,9 +5649,6 @@ export default function Settings({
                           if (!onCheckForUpdate) {
                             toast.error(tSettings('about.desktopOnly'));
                             return;
-                          }
-                          if (accountSignedIn && onCheckUpdaterEligibility) {
-                            await onCheckUpdaterEligibility().catch(() => null);
                           }
                           const result = await onCheckForUpdate();
                           if (result === 'up-to-date') {
@@ -5842,15 +5698,7 @@ export default function Settings({
                             <div className="flex items-center gap-2 text-sm text-[var(--ink-secondary)]">
                               <LoaderIcon className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
                               <span>
-                                {updateChannel === 'beta'
-                                  ? tSettings('about.downloadingVersionBeta', {
-                                      version: propUpdateVersion,
-                                      progress:
-                                        downloadProgress != null
-                                          ? `... ${downloadProgress}%`
-                                          : '...',
-                                    })
-                                  : tSettings('about.downloadingVersion', {
+                                {tSettings('about.downloadingVersion', {
                                       version: propUpdateVersion,
                                       progress:
                                         downloadProgress != null
@@ -5867,11 +5715,7 @@ export default function Settings({
                                   : 'text-[var(--ink)]'
                               }`}
                             >
-                              {updateChannel === 'beta'
-                                ? tSettings('about.updateReadyBeta', {
-                                    version: propUpdateVersion,
-                                  })
-                                : tSettings('about.updateReady', {
+                              {tSettings('about.updateReady', {
                                     version: propUpdateVersion,
                                   })}
                             </span>

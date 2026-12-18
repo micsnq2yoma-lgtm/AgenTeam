@@ -1,17 +1,9 @@
 //! AgenTeam desktop auto-updater.
 //!
-//! ISS-023 coordinator owns all update state, channel selection, egress-gated
-//! Hub/feed requests, cache validation and snapshots. Contract:
-//! specs/tech_docs/iss023-desktop-beta-channel.md.
-//!
-//! Flow:
-//! 1. App starts → coordinator restores verified cache → wait 60s → check via
-//!    the effective channel (public stable feed or Hub-gated beta).
-//! 2. Candidate downloads and verifies in the background; state is broadcast
-//!    on `updater:state-changed` (and legacy events only for stable).
-//! 3. User explicitly restarts/installs → stable re-checks public latest.json;
-//!    beta performs fresh online authorize-install before platform install.
-//! 4. Windows/macOS deferred install stays behind explicit user action.
+//! Only the public stable feed is enabled. The coordinator restores verified
+//! cache entries and checks for releases without downloading on discovery.
+//! Download and restart require separate user actions. Native install checks
+//! the release against the public feed and verifies the cached package again.
 
 mod cache;
 mod coordinator;
@@ -23,7 +15,7 @@ mod verify;
 mod version;
 
 pub use coordinator::{EligibilityResponse, InstallReadyResponse};
-pub use state::{UpdaterErrorCode, UpdaterPhase, UpdaterSnapshot};
+pub use state::{UpdaterErrorCode, UpdaterSnapshot};
 
 use crate::logger;
 use crate::sidecar::ManagedSidecar;
@@ -329,13 +321,13 @@ pub fn updater_get_state(app: AppHandle) -> UpdaterSnapshot {
     coordinator::snapshot_now(&app)
 }
 
-/// Query Hub beta eligibility; never throws UI errors for offline/signed-out.
+/// Compatibility command. Desktop updates do not query Hub eligibility.
 #[tauri::command]
 pub async fn updater_check_eligibility(app: AppHandle) -> EligibilityResponse {
     coordinator::check_eligibility(&app).await
 }
 
-/// Select stable/beta. Beta requires verified login + eligibility.
+/// Compatibility command. Only stable is accepted.
 #[tauri::command]
 pub async fn updater_set_channel(
     app: AppHandle,
@@ -391,25 +383,19 @@ pub async fn check_available_update_version(app: AppHandle) -> Result<Option<Str
     if let Some(reason) = current_update_disabled_reason() {
         return Err(reason.to_string());
     }
-    let snapshot = coordinator::check_for_update(app).await;
-    Ok(
-        if matches!(snapshot.phase, UpdaterPhase::Ready) && snapshot.error_code.is_none() {
-            snapshot.version
-        } else {
-            None
-        },
-    )
+    coordinator::check_for_update(app.clone()).await;
+    Ok(coordinator::pending_ready_version(&app))
 }
 
-/// Manual check and silent download; returns true when a package is Ready.
+/// Compatibility check. True only when a verified package is ready.
 #[tauri::command]
 pub async fn check_and_download_update(app: AppHandle) -> Result<bool, String> {
     logger::info(&app, "[Updater] Manual update check requested");
     if let Some(reason) = current_update_disabled_reason() {
         return Err(reason.to_string());
     }
-    let snapshot = coordinator::check_for_update(app).await;
-    Ok(matches!(snapshot.phase, UpdaterPhase::Ready) && snapshot.error_code.is_none())
+    coordinator::check_for_update(app.clone()).await;
+    Ok(coordinator::pending_ready_version(&app).is_some())
 }
 
 /// Command: Restart the application to apply the update.
@@ -491,7 +477,7 @@ pub async fn test_update_connectivity(app: AppHandle) -> Result<String, String> 
 // Startup background check
 // ---------------------------------------------------------------------------
 
-/// Check for updates on startup and download silently when available.
+/// Check on startup without automatically downloading the candidate.
 pub async fn check_update_on_startup(app: AppHandle) {
     if let Some(reason) = current_update_disabled_reason() {
         logger::info(
