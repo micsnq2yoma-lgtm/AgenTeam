@@ -201,14 +201,16 @@ export const ProjectDetailDrawer = memo(function ProjectDetailDrawer({
 
       {/* Action Footer */}
       <div className="flex flex-col gap-2 border-t border-[var(--line-subtle)] bg-[var(--paper)] px-5 py-3.5">
-        <button
-          type="button"
-          disabled={busy || !canJumpToLeader}
-          onClick={() => onJumpToLeader(item)}
-          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ink)] px-3 text-xs font-medium text-[var(--paper)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
-        >
-          <span>{isAutoSynced ? t('projectManagement.chat') : t('projectManagement.ownerChat')}</span>
-        </button>
+        {canJumpToLeader && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onJumpToLeader(item)}
+            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--ink)] px-3 text-xs font-medium text-[var(--paper)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <span>{isAutoSynced ? t('projectManagement.chat') : t('projectManagement.ownerChat')}</span>
+          </button>
+        )}
 
         <div className="grid grid-cols-2 gap-2">
           {needsAck && (

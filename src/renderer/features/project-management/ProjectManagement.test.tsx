@@ -946,6 +946,55 @@ describe('ProjectManagementPage', () => {
       style.remove();
     }
   });
+
+  it('hides dead session jump button when an auto-synced task points to a deleted session', async () => {
+    const now = Date.now();
+    const recentIso = new Date(now - 10 * 60_000).toISOString();
+    mocks.items = [];
+    mocks.sessions = [
+      {
+        id: 'sess-other-live',
+        agentDir: '/work/atm',
+        title: '其他存活会话',
+        createdAt: recentIso,
+        lastActiveAt: recentIso,
+      },
+    ];
+    mocks.liveTasks = [
+      {
+        id: 'task-dead-link',
+        name: '原对话已删除的任务',
+        description: '',
+        status: 'running',
+        workspaceId: 'proj-atm',
+        workspacePath: '/work/atm',
+        sessionIds: ['sess-deleted-gone'],
+        createdAt: now - 60 * 60_000,
+        updatedAt: now - 5 * 60_000,
+        executor: 'agent',
+        executionMode: 'once',
+        tags: [],
+        statusHistory: [],
+        dispatchOrigin: 'direct',
+      },
+    ];
+
+    const onOpenSession = vi.fn();
+    const onOpenWorkspace = vi.fn();
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={onOpenSession} onOpenWorkspace={onOpenWorkspace} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-bar="task:task-dead-link"]')).not.toBeNull();
+    });
+
+    fireEvent.click(container.querySelector('[data-project-gantt-bar="task:task-dead-link"]')!);
+    const drawer = container.querySelector('[data-project-detail-drawer="task:task-dead-link"]') as HTMLElement;
+    expect(drawer).not.toBeNull();
+    expect(within(drawer).queryByRole('button', { name: /跳去对应对话|跳去负责人对话/ })).toBeNull();
+    expect(onOpenSession).not.toHaveBeenCalled();
+  });
 });
 
 describe('dispatchProjectManagementReminders', () => {
