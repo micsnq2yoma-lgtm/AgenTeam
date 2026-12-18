@@ -437,22 +437,27 @@ fn safe_attachment_turn_counts() -> &'static Mutex<HashMap<String, usize>> {
     COUNTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn check_and_increment_turn_attachment_count(turn_key: &str) -> MailResult<()> {
+fn check_turn_attachment_capacity(turn_key: &str) -> MailResult<()> {
+    let guard = safe_attachment_turn_counts()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.get(turn_key).copied().unwrap_or(0) >= MAX_SAFE_ATTACHMENTS_PER_TURN {
+        return Err(MailError::new(
+            MailErrorCode::InvalidRequest,
+            "per-turn safe attachment limit reached",
+        ));
+    }
+    Ok(())
+}
+
+fn record_turn_attachment_written(turn_key: &str) {
     let mut guard = safe_attachment_turn_counts()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if guard.len() > 256 && !guard.contains_key(turn_key) {
         guard.clear();
     }
-    let count = guard.entry(turn_key.to_string()).or_insert(0);
-    if *count >= MAX_SAFE_ATTACHMENTS_PER_TURN {
-        return Err(MailError::new(
-            MailErrorCode::InvalidRequest,
-            "per-turn safe attachment limit reached",
-        ));
-    }
-    *count += 1;
-    Ok(())
+    *guard.entry(turn_key.to_string()).or_insert(0) += 1;
 }
 
 // ------------------------------------------------------------------ handling
@@ -601,7 +606,7 @@ impl AttachmentSink for WorkspaceAttachmentSink {
     fn create_new(&self, relative: &Path, contents: &[u8]) -> MailResult<Option<PathBuf>> {
         if let Some(turn_key) = self.safe_only_turn_key.as_deref() {
             validate_safe_attachment(relative, contents)?;
-            check_and_increment_turn_attachment_count(turn_key)?;
+            check_turn_attachment_capacity(turn_key)?;
         }
         let relative = Path::new(ATTACHMENT_ROOT).join(relative);
         let relative = relative.to_str().ok_or(MailError::new(
@@ -609,7 +614,12 @@ impl AttachmentSink for WorkspaceAttachmentSink {
             "the attachment name cannot be stored",
         ))?;
         match create_workspace_file_no_follow(&self.workspace, relative, contents) {
-            Ok(path) => Ok(Some(path)),
+            Ok(path) => {
+                if let Some(turn_key) = self.safe_only_turn_key.as_deref() {
+                    record_turn_attachment_written(turn_key);
+                }
+                Ok(Some(path))
+            }
             Err(error) if error == WORKSPACE_FILE_EXISTS => Ok(None),
             Err(_) => Err(MailError::new(
                 MailErrorCode::Internal,

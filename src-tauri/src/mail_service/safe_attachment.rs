@@ -8,7 +8,7 @@
 //! trusts email `Content-Type`. Validation runs BEFORE any file is created so a
 //! rejected attachment writes zero bytes to disk.
 
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::Path;
 
 use zip::ZipArchive;
@@ -103,15 +103,17 @@ fn validate_ofd_zip(contents: &[u8]) -> MailResult<()> {
         return Err(rejected(".ofd container entry count is out of safe bounds"));
     }
 
-    let mut has_ofd_xml = false;
+    let mut has_valid_ofd_xml = false;
     let mut total_uncompressed: u64 = 0;
     let compressed_len = contents.len() as u64;
+    let max_ratio_bytes = compressed_len.saturating_mul(OFD_MAX_EXPANSION_RATIO);
+    let effective_limit = OFD_MAX_UNCOMPRESSED_BYTES.min(max_ratio_bytes);
 
     for idx in 0..entry_count {
         let entry = archive
-            .by_index_raw(idx)
+            .by_index(idx)
             .map_err(|_| rejected("unreadable entry in .ofd container"))?;
-        let raw_name = entry.name();
+        let raw_name = entry.name().to_string();
         if raw_name.is_empty()
             || raw_name.starts_with('/')
             || raw_name.starts_with('\\')
@@ -135,10 +137,7 @@ fn validate_ofd_zip(contents: &[u8]) -> MailResult<()> {
 
         let is_dir = raw_name.ends_with('/');
         if !is_dir {
-            if raw_name.eq_ignore_ascii_case("OFD.xml") {
-                has_ofd_xml = true;
-            }
-            if let Some(ext) = Path::new(raw_name)
+            if let Some(ext) = Path::new(&raw_name)
                 .extension()
                 .and_then(|e| e.to_str())
                 .map(str::to_ascii_lowercase)
@@ -151,19 +150,54 @@ fn validate_ofd_zip(contents: &[u8]) -> MailResult<()> {
             }
         }
 
-        total_uncompressed = total_uncompressed.saturating_add(entry.size());
-        if total_uncompressed > OFD_MAX_UNCOMPRESSED_BYTES {
+        // Pre-check declared header size before streaming.
+        let declared_total = total_uncompressed.saturating_add(entry.size());
+        if declared_total > OFD_MAX_UNCOMPRESSED_BYTES {
             return Err(rejected(".ofd container uncompressed size exceeds safe limit"));
         }
-        if compressed_len == 0
-            || total_uncompressed > compressed_len.saturating_mul(OFD_MAX_EXPANSION_RATIO)
-        {
+        if compressed_len == 0 || declared_total > max_ratio_bytes {
             return Err(rejected(".ofd container expansion ratio exceeds safe limit"));
+        }
+
+        // Stream actual decompressed bytes with a strict ceiling so forged
+        // central-directory sizes cannot bypass the zip-bomb guard.
+        let remaining = effective_limit.saturating_sub(total_uncompressed);
+        let mut bounded = entry.take(remaining.saturating_add(1));
+        let mut actual_bytes: u64 = 0;
+        let is_root_ofd_xml = !is_dir && raw_name.eq_ignore_ascii_case("OFD.xml");
+        let mut ofd_xml_sample = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            let n = bounded
+                .read(&mut buf)
+                .map_err(|_| rejected("corrupt compressed stream in .ofd container"))?;
+            if n == 0 {
+                break;
+            }
+            actual_bytes = actual_bytes.saturating_add(n as u64);
+            if actual_bytes > remaining {
+                return Err(rejected(
+                    ".ofd container decompressed bytes exceed safe limit",
+                ));
+            }
+            if is_root_ofd_xml && ofd_xml_sample.len() < 4096 {
+                let take = (4096 - ofd_xml_sample.len()).min(n);
+                ofd_xml_sample.extend_from_slice(&buf[..take]);
+            }
+        }
+        total_uncompressed = total_uncompressed.saturating_add(actual_bytes);
+
+        if is_root_ofd_xml {
+            let xml_head = std::str::from_utf8(&ofd_xml_sample)
+                .map_err(|_| rejected(".ofd container OFD.xml is not valid UTF-8"))?;
+            if xml_head.contains("<ofd:OFD") || xml_head.contains("<OFD") {
+                has_valid_ofd_xml = true;
+            }
         }
     }
 
-    if !has_ofd_xml {
-        return Err(rejected(".ofd container is missing required OFD.xml"));
+    if !has_valid_ofd_xml {
+        return Err(rejected(".ofd container is missing a valid root OFD.xml"));
     }
 
     Ok(())
@@ -310,5 +344,44 @@ mod tests {
             ("Doc_0/big.xml", &zeros, zip::CompressionMethod::Deflated),
         ]);
         assert!(validate_safe_attachment(Path::new("a/bomb.ofd"), &bomb_ofd).is_err());
+
+        // Non-XML spoofed OFD.xml -> rejected
+        let fake_xml_ofd = build_zip(&[(
+            "OFD.xml",
+            b"not actually an ofd xml document",
+            zip::CompressionMethod::Stored,
+        )]);
+        assert!(validate_safe_attachment(Path::new("a/fake.ofd"), &fake_xml_ofd).is_err());
+
+        // Absolute path entry -> rejected
+        let abs_ofd = build_zip(&[
+            ("OFD.xml", b"<OFD/>", zip::CompressionMethod::Stored),
+            ("/etc/passwd", b"root", zip::CompressionMethod::Stored),
+        ]);
+        assert!(validate_safe_attachment(Path::new("a/abs.ofd"), &abs_ofd).is_err());
+
+        // Backslash path entry -> rejected
+        let backslash_ofd = build_zip(&[
+            ("OFD.xml", b"<OFD/>", zip::CompressionMethod::Stored),
+            ("Doc_0\\evil.txt", b"x", zip::CompressionMethod::Stored),
+        ]);
+        assert!(validate_safe_attachment(Path::new("a/bs.ofd"), &backslash_ofd).is_err());
+
+        // POSIX symlink entry inside OFD -> rejected
+        let mut sym_buf = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut sym_buf);
+            let opts = SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            writer.start_file("OFD.xml", opts).unwrap();
+            writer.write_all(b"<OFD/>").unwrap();
+            let sym_opts = SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored)
+                .unix_permissions(0o120777);
+            writer.start_file("Doc_0/link", sym_opts).unwrap();
+            writer.write_all(b"/etc/passwd").unwrap();
+            writer.finish().unwrap();
+        }
+        assert!(validate_safe_attachment(Path::new("a/sym.ofd"), &sym_buf.into_inner()).is_err());
     }
 }

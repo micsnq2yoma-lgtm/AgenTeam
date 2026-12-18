@@ -125,7 +125,7 @@ function getConfigDir(): string {
   return resolveAgenteamDataDir();
 }
 
-function getConfigPath(): string {
+export function getConfigPath(): string {
   return resolve(getConfigDir(), 'config.json');
 }
 
