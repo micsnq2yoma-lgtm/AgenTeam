@@ -14,6 +14,7 @@ import {
   CONFIG_CHANGED_EVENT,
   ensureManagedCodexProviderDevGateDefault,
   loadAppConfig,
+  purgeRetiredProviderConfig,
   saveAppConfig,
 } from './appConfigService';
 
@@ -230,5 +231,54 @@ describe('App configuration fanout', () => {
     vi.mocked(browserMock.isTauriEnvironment).mockReturnValue(false);
     notifyConfigChanged('browser-workspace-commit');
     expect(emit).not.toHaveBeenCalled();
+  });
+});
+
+describe('purgeRetiredProviderConfig', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('scrubs legacy ZenMux credentials and cache from disk config while keeping other providers', async () => {
+    vi.spyOn(configStore, 'isBrowserDevMode').mockReturnValue(false);
+    vi.spyOn(configStore, 'withConfigLock').mockImplementation(fn => fn());
+    vi.spyOn(configStore, 'ensureConfigDir').mockResolvedValue();
+    vi.spyOn(configStore, 'getConfigDir').mockResolvedValue('/test');
+    vi.spyOn(configStore, 'safeLoadJson').mockResolvedValue({
+      providerApiKeys: { zenmux: 'sk-zen-secret', deepseek: 'sk-deepseek' },
+      providerOrder: ['zenmux', 'deepseek'],
+      customProviders: [{ id: 'zenmux', name: 'ZenMux' }, { id: 'relay', name: 'Relay' }],
+      availableProvidersJson: JSON.stringify([{ id: 'zenmux', apiKey: 'sk-zen-secret' }]),
+      defaultModelSelection: { providerId: 'zenmux', model: 'anthropic/claude-sonnet-4.6' },
+    });
+    const write = vi.spyOn(configStore, 'safeWriteJson').mockResolvedValue();
+
+    await purgeRetiredProviderConfig();
+
+    expect(write).toHaveBeenCalledTimes(1);
+    const [path, written] = write.mock.calls[0];
+    expect(path).toBe('/test/config.json');
+    expect(JSON.stringify(written)).not.toMatch(/zenmux|ZenMux|sk-zen-secret/i);
+    expect(written).toMatchObject({
+      providerApiKeys: { deepseek: 'sk-deepseek' },
+      providerOrder: ['deepseek'],
+      customProviders: [{ id: 'relay', name: 'Relay' }],
+    });
+    expect(written).not.toHaveProperty('availableProvidersJson');
+    expect(written).not.toHaveProperty('defaultModelSelection');
+  });
+
+  it('does not rewrite a config with no retired provider', async () => {
+    vi.spyOn(configStore, 'isBrowserDevMode').mockReturnValue(false);
+    vi.spyOn(configStore, 'withConfigLock').mockImplementation(fn => fn());
+    vi.spyOn(configStore, 'ensureConfigDir').mockResolvedValue();
+    vi.spyOn(configStore, 'getConfigDir').mockResolvedValue('/test');
+    vi.spyOn(configStore, 'safeLoadJson').mockResolvedValue({
+      providerApiKeys: { deepseek: 'sk-deepseek' },
+      providerOrder: ['deepseek'],
+    });
+    const write = vi.spyOn(configStore, 'safeWriteJson').mockResolvedValue();
+
+    await purgeRetiredProviderConfig();
+
+    expect(write).not.toHaveBeenCalled();
   });
 });

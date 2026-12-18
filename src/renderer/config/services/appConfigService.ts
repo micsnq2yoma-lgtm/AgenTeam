@@ -184,9 +184,10 @@ function normalizeLoadedConfig(config: AppConfig): AppConfig {
 }
 
 /**
- * Remove config left behind by retired providers (TokenDance), including the
- * stored API key. Writes under the config lock and only when something is
- * actually removed, so a clean config is never rewritten.
+ * Remove config left behind by retired providers (TokenDance, OpenCode Go,
+ * ZenMux), including the stored API key. Writes under the config lock and
+ * only when something is actually removed, so a clean config is never
+ * rewritten.
  */
 export async function purgeRetiredProviderConfig(): Promise<void> {
     if (isBrowserDevMode()) return;

@@ -78,6 +78,8 @@ describe('resolveModelVendor', () => {
     // Unknown custom fallback (must NOT false-match o-series / k-series / step-)
     ['mimo-v2.5-pro', 'MiMo V2.5 Pro', 'generic'],
     ['custom-local-llm', 'Custom Model', 'generic'],
+    // Retired aggregator left in old configs falls back to the generic icon
+    ['zenmux', 'ZenMux', 'generic'],
   ])('maps (%s, %s) -> %s', (modelId, modelName, expected) => {
     expect(resolveModelVendor(modelId, modelName)).toBe(expected);
   });
@@ -105,6 +107,7 @@ describe('ModelVendorIcon', () => {
     ['baichuan4-air', 'Baichuan 4', 'baichuan'],
     ['cohere/command-r-plus', 'Command R+', 'cohere'],
     ['custom-model', 'Custom Model', 'generic'],
+    ['zenmux', 'ZenMux', 'generic'],
   ];
 
   it.each(cases)('renders an aria-hidden icon with data-vendor=%s for %s', (modelId, modelName, expected) => {
