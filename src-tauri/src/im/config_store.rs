@@ -2404,12 +2404,12 @@ mod agent_monitor_tests {
     fn agent_provider_env_value_migration_is_idempotent() {
         let keys = std::collections::HashMap::from([
             ("siliconflow".to_string(), "sk-sf-test".to_string()),
-            ("zenmux".to_string(), "sk-zen-test".to_string()),
+            ("openrouter".to_string(), "sk-or-test".to_string()),
         ]);
         let mut value = serde_json::json!({
             "providerApiKeys": {
                 "siliconflow": "sk-sf-test",
-                "zenmux": "sk-zen-test"
+                "openrouter": "sk-or-test"
             },
             "agents": [{
                 "id": "agent-1",
@@ -2423,7 +2423,7 @@ mod agent_monitor_tests {
                     "enabled": true,
                     "botToken": "bot-token",
                     "overrides": {
-                        "providerId": "zenmux"
+                        "providerId": "openrouter"
                     }
                 }]
             }]
@@ -2442,6 +2442,56 @@ mod agent_monitor_tests {
             .is_some());
 
         assert!(!migrate_agent_provider_env_value(&mut value, &keys, false));
+    }
+
+    #[test]
+    fn retired_zenmux_provider_does_not_rebuild_env_or_drop_persisted_env() {
+        let keys = std::collections::HashMap::from([
+            ("zenmux".to_string(), "sk-zen-legacy".to_string()),
+        ]);
+        let persisted_env = r#"{"baseUrl":"https://zenmux.ai/api/anthropic","apiKey":"sk-zen-legacy","authType":"auth_token"}"#;
+        let mut value = serde_json::json!({
+            "providerApiKeys": { "zenmux": "sk-zen-legacy" },
+            "agents": [
+                {
+                    "id": "agent-missing-env",
+                    "name": "Missing Env",
+                    "enabled": true,
+                    "workspacePath": "/tmp/project",
+                    "providerId": "zenmux",
+                    "channels": []
+                },
+                {
+                    "id": "agent-persisted-env",
+                    "name": "Persisted Env",
+                    "enabled": true,
+                    "workspacePath": "/tmp/project",
+                    "providerId": "zenmux",
+                    "providerEnvJson": persisted_env,
+                    "channels": [{
+                        "id": "ch-1",
+                        "type": "telegram",
+                        "enabled": true,
+                        "botToken": "bot-token",
+                        "overrides": {
+                            "providerId": "zenmux"
+                        }
+                    }]
+                }
+            ]
+        });
+
+        assert!(!migrate_agent_provider_env_value(&mut value, &keys, false));
+        assert!(value["agents"][0].get("providerEnvJson").is_none());
+        assert_eq!(value["agents"][1]["providerEnvJson"], persisted_env);
+        assert!(value["agents"][1]["channels"][0]["overrides"]
+            .get("providerEnvJson")
+            .is_none());
+
+        let agents = salvage_agents_from_value(&value, &keys).expect("legacy agents should parse");
+        assert_eq!(agents.len(), 2);
+        assert!(agents[0].provider_env_json.is_none());
+        assert_eq!(agents[1].provider_env_json.as_deref(), Some(persisted_env));
     }
 
     fn temp_config_path(name: &str) -> PathBuf {
@@ -3689,11 +3739,6 @@ fn preset_provider_meta(provider_id: &str) -> Option<PresetProviderMeta> {
         "siliconflow" => Some(PresetProviderMeta {
             base_url: "https://api.siliconflow.cn/",
             auth_type: "api_key",
-            api_protocol: None,
-        }),
-        "zenmux" => Some(PresetProviderMeta {
-            base_url: "https://zenmux.ai/api/anthropic",
-            auth_type: "auth_token",
             api_protocol: None,
         }),
         "aliyun-bailian-coding" => Some(PresetProviderMeta {
