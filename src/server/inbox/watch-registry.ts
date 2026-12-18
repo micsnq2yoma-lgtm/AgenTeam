@@ -16,8 +16,21 @@ export interface PendingSessionWatch {
 }
 
 const pendingWatches = new Map<string, PendingSessionWatch>();
+const inFlightWatchIds = new Set<string>();
+const settledWatchIds = new Set<string>();
+const SETTLED_WATCH_HISTORY_LIMIT = 4096;
+
+function rememberSettledWatch(watchId: string): void {
+  settledWatchIds.delete(watchId);
+  settledWatchIds.add(watchId);
+  if (settledWatchIds.size > SETTLED_WATCH_HISTORY_LIMIT) {
+    const oldest = settledWatchIds.values().next().value;
+    if (oldest !== undefined) settledWatchIds.delete(oldest);
+  }
+}
 
 export function registerPendingSessionWatch(watch: PendingSessionWatch): PendingSessionWatch {
+  if (settledWatchIds.has(watch.watchId) || inFlightWatchIds.has(watch.watchId)) return watch;
   if (watch.turnId) {
     const existing = [...pendingWatches.values()].find(item =>
       item.turnId === watch.turnId && item.targetSessionId === watch.targetSessionId &&
@@ -33,8 +46,35 @@ export function listPendingSessionWatches(): PendingSessionWatch[] {
   return [...pendingWatches.values()];
 }
 
-export function ackPendingSessionWatch(watchId: string): void {
+/** Atomically take ownership of a pending watch before delivering its single
+ * terminal event. A settled or in-flight watch cannot be claimed twice. */
+export function claimPendingSessionWatch(watchId: string): PendingSessionWatch | undefined {
+  if (settledWatchIds.has(watchId) || inFlightWatchIds.has(watchId)) return undefined;
+  const watch = pendingWatches.get(watchId);
+  if (!watch) return undefined;
   pendingWatches.delete(watchId);
+  inFlightWatchIds.add(watchId);
+  return watch;
+}
+
+/** Permanently close a watch after its terminal event was delivered or may
+ * already have reached the watcher; late cleanup cannot emit a second event. */
+export function settlePendingSessionWatch(watchId: string): void {
+  pendingWatches.delete(watchId);
+  inFlightWatchIds.delete(watchId);
+  rememberSettledWatch(watchId);
+}
+
+/** Put a claimed watch back in the pending queue after a definite delivery
+ * failure so a later attempt can still notify the watcher. */
+export function restorePendingSessionWatch(watch: PendingSessionWatch): void {
+  inFlightWatchIds.delete(watch.watchId);
+  if (settledWatchIds.has(watch.watchId)) return;
+  if (!pendingWatches.has(watch.watchId)) pendingWatches.set(watch.watchId, watch);
+}
+
+export function ackPendingSessionWatch(watchId: string): void {
+  settlePendingSessionWatch(watchId);
 }
 
 /** Network cleanup cannot delete a local or replacement watch with the same
@@ -49,6 +89,8 @@ export function removeNetworkSessionWatch(watchId: string, reference: NetworkRet
 
 export function clearPendingSessionWatchesForTest(): void {
   pendingWatches.clear();
+  inFlightWatchIds.clear();
+  settledWatchIds.clear();
 }
 
 export function pendingSessionWatchCount(): number {

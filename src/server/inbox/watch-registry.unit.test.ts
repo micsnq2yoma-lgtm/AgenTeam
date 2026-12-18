@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ackPendingSessionWatch,
+  claimPendingSessionWatch,
   clearPendingSessionWatchesForTest,
   listPendingSessionWatches,
   pendingSessionWatchCount,
   registerPendingSessionWatch,
   removeNetworkSessionWatch,
   manageLocalSessionWatches,
+  restorePendingSessionWatch,
+  settlePendingSessionWatch,
 } from './watch-registry';
 
 describe('session watch registry', () => {
@@ -78,4 +81,24 @@ it('exact cancellation cleans only its network, then allows rewatch of the same 
  expect(removeNetworkSessionWatch('one',a)).toBe(true);expect(listPendingSessionWatches().map(w=>w.watchId)).toEqual(['other']);
  expect(registerPendingSessionWatch({...base,watchId:'rewatch',observerScope:'service-a:network-a:device:1',networkReturn:{...a,returnRouteId:'new-route'}}).watchId).toBe('rewatch');
  clearPendingSessionWatchesForTest();
+});
+
+it('makes claimed watches exclusive and permanently closes settled watch IDs', () => {
+  clearPendingSessionWatchesForTest();
+  const watch = { watchId: 'once', watcherSessionId: 'caller', targetSessionId: 'target',
+    targetLabel: 'Target', targetStateAtRegistration: 'running', registeredAt: 'now', turnId: 'turn' };
+  registerPendingSessionWatch(watch);
+  const claimed = claimPendingSessionWatch('once');
+  expect(claimed?.watchId).toBe('once');
+  expect(claimPendingSessionWatch('once')).toBeUndefined();
+  expect(pendingSessionWatchCount()).toBe(0);
+  restorePendingSessionWatch(claimed!);
+  expect(claimPendingSessionWatch('once')?.watchId).toBe('once');
+  settlePendingSessionWatch('once');
+  restorePendingSessionWatch(watch);
+  expect(pendingSessionWatchCount()).toBe(0);
+  expect(registerPendingSessionWatch({ ...watch, turnId: 'later' }).watchId).toBe('once');
+  expect(pendingSessionWatchCount()).toBe(0);
+  expect(claimPendingSessionWatch('once')).toBeUndefined();
+  clearPendingSessionWatchesForTest();
 });
