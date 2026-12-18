@@ -77,17 +77,17 @@ export function PermissionModeIcon({
 }) {
   switch (resolvePermissionModeIconKind(value, runtime)) {
     case 'plan':
-      return <ClipboardListIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <ClipboardListIcon aria-hidden="true" className={className} />;
     case 'ask':
-      return <HandIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <HandIcon aria-hidden="true" className={className} />;
     case 'auto':
-      return <ShieldCheckIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <ShieldCheckIcon aria-hidden="true" className={className} />;
     case 'full_access':
-      return <ZapIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <ZapIcon aria-hidden="true" className={className} />;
     case 'dontAsk':
-      return <BanIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <BanIcon aria-hidden="true" className={className} />;
     case 'custom':
-      return <WrenchIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <WrenchIcon aria-hidden="true" className={className} />;
     default:
       return fallback ? <span>{fallback}</span> : null;
   }
