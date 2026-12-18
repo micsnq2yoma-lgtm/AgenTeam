@@ -29,8 +29,8 @@ function rememberSettledWatch(watchId: string): void {
   }
 }
 
-export function registerPendingSessionWatch(watch: PendingSessionWatch): PendingSessionWatch {
-  if (settledWatchIds.has(watch.watchId) || inFlightWatchIds.has(watch.watchId)) return watch;
+export function registerPendingSessionWatch(watch: PendingSessionWatch): PendingSessionWatch | undefined {
+  if (settledWatchIds.has(watch.watchId) || inFlightWatchIds.has(watch.watchId)) return undefined;
   if (watch.turnId) {
     const existing = [...pendingWatches.values()].find(item =>
       item.turnId === watch.turnId && item.targetSessionId === watch.targetSessionId &&
@@ -75,6 +75,24 @@ export function restorePendingSessionWatch(watch: PendingSessionWatch): void {
 
 export function ackPendingSessionWatch(watchId: string): void {
   settlePendingSessionWatch(watchId);
+}
+
+export type WatchRollbackOutcome = 'cancelled' | 'owned' | 'absent';
+
+/** Roll back an uncertain registration by ID. Cancelling a still-pending watch
+ * permanently closes the ID so a late register attempt cannot resurrect it;
+ * an in-flight or already-settled watch belongs to the target's once-only
+ * terminal state machine and must not be cancelled or duplicated. */
+export function rollbackPendingSessionWatch(watchId: string): WatchRollbackOutcome {
+  if (inFlightWatchIds.has(watchId) || settledWatchIds.has(watchId)) return 'owned';
+  if (pendingWatches.delete(watchId)) {
+    rememberSettledWatch(watchId);
+    return 'cancelled';
+  }
+  // Even an absent registration closes the ID: the original request may still
+  // be in flight and arrive after the rollback response.
+  rememberSettledWatch(watchId);
+  return 'absent';
 }
 
 /** Network cleanup cannot delete a local or replacement watch with the same

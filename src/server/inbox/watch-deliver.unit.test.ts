@@ -293,4 +293,107 @@ describe('deliverSessionWatchEvents', () => {
     expect(fetchMock.cancellableFetch).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps a watch pending on a structured definite connection-refused failure and delivers on retry', async () => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '8123';
+    registerPendingSessionWatch({ watchId: 'refused-watch', watcherSessionId: 'watcher-session',
+      targetSessionId: 'target-session', targetLabel: 'Target', targetStateAtRegistration: 'running',
+      registeredAt: 'now', turnId: 'turn' });
+    fetchMock.cancellableFetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ ok: true, outcome: {
+        status: 'delivery_failed',
+        reason: 'network error: error sending request for url (http://127.0.0.1:8123/api/inbox/drain): Connection refused (os error 111)',
+        ambiguous: false,
+      } }),
+      { status: 200 },
+    ));
+    await deliverSessionWatchEvents('target-session', { text: 'done', turnId: 'turn', terminalStatus: 'complete' });
+    expect(pendingSessionWatchCount()).toBe(1);
+
+    fetchMock.cancellableFetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ ok: true, outcome: { status: 'delivered', message_id: 'msg-retry' } }),
+      { status: 200 },
+    ));
+    await deliverSessionWatchEvents('target-session', { text: 'done', turnId: 'turn', terminalStatus: 'complete' });
+    expect(pendingSessionWatchCount()).toBe(0);
+    expect(fetchMock.cancellableFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('settles a structured ambiguous post-send timeout failure so abort cleanup emits no second event', async () => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '8123';
+    registerPendingSessionWatch({ watchId: 'ambiguous-watch', watcherSessionId: 'watcher-session',
+      targetSessionId: 'target-session', targetLabel: 'Target', targetStateAtRegistration: 'running',
+      registeredAt: 'now', turnId: 'turn' });
+    fetchMock.cancellableFetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ ok: true, outcome: {
+        status: 'delivery_failed',
+        reason: 'network error: operation timed out',
+        ambiguous: true,
+      } }),
+      { status: 200 },
+    ));
+    await deliverSessionWatchEvents('target-session', { text: 'done', turnId: 'turn', terminalStatus: 'complete' });
+    expect(pendingSessionWatchCount()).toBe(0);
+
+    fetchMock.cancellableFetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ ok: true, outcome: { status: 'delivered' } }),
+      { status: 200 },
+    ));
+    await deliverSessionWatchEvents('target-session', {
+      text: '', turnId: 'turn', terminalStatus: 'stopped',
+      error: { code: 'session_aborted', message: 'target session was aborted before the turn completed' },
+    });
+    expect(fetchMock.cancellableFetch).toHaveBeenCalledTimes(1);
+    const events = fetchMock.cancellableFetch.mock.calls.map(call => JSON.parse(call[1].body).message.sessionEvent);
+    expect(events.map(event => event.type)).toEqual(['watch.completed']);
+  });
+
+  it('keeps a legacy delivery_failed receipt without ambiguity field pending for retry', async () => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '8123';
+    registerPendingSessionWatch({ watchId: 'legacy-watch', watcherSessionId: 'watcher-session',
+      targetSessionId: 'target-session', targetLabel: 'Target', targetStateAtRegistration: 'running',
+      registeredAt: 'now', turnId: 'turn' });
+    fetchMock.cancellableFetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ ok: true, outcome: {
+        status: 'delivery_failed',
+        reason: 'network error: connection reset by peer',
+      } }),
+      { status: 200 },
+    ));
+    await deliverSessionWatchEvents('target-session', { text: 'done', turnId: 'turn', terminalStatus: 'complete' });
+    expect(pendingSessionWatchCount()).toBe(1);
+
+    fetchMock.cancellableFetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ ok: true, outcome: { status: 'delivered', message_id: 'msg-retry' } }),
+      { status: 200 },
+    ));
+    await deliverSessionWatchEvents('target-session', { text: 'done', turnId: 'turn', terminalStatus: 'complete' });
+    expect(pendingSessionWatchCount()).toBe(0);
+    expect(fetchMock.cancellableFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['ok false', { ok: false, outcome: { status: 'delivery_failed', reason: 'starting' } }, 200],
+    ['non-2xx', null, 500],
+    ['rejected', { ok: true, outcome: { status: 'rejected', reason: 'busy' } }, 200],
+    ['session_not_found', { ok: true, outcome: { status: 'session_not_found' } }, 200],
+  ] as const)('retries a %s watch receipt without settling the terminal event', async (_name, payload, status) => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '8123';
+    registerPendingSessionWatch({ watchId: 'retry-receipt-watch', watcherSessionId: 'watcher-session',
+      targetSessionId: 'target-session', targetLabel: 'Target', targetStateAtRegistration: 'running',
+      registeredAt: 'now', turnId: 'turn' });
+    fetchMock.cancellableFetch.mockResolvedValueOnce(payload === null
+      ? new Response('server failure', { status })
+      : new Response(JSON.stringify(payload), { status }));
+    await deliverSessionWatchEvents('target-session', { text: 'done', turnId: 'turn', terminalStatus: 'complete' });
+    expect(pendingSessionWatchCount()).toBe(1);
+
+    fetchMock.cancellableFetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ ok: true, outcome: { status: 'delivered', message_id: 'msg-retry' } }),
+      { status: 200 },
+    ));
+    await deliverSessionWatchEvents('target-session', { text: 'done', turnId: 'turn', terminalStatus: 'complete' });
+    expect(pendingSessionWatchCount()).toBe(0);
+    expect(fetchMock.cancellableFetch).toHaveBeenCalledTimes(2);
+  });
+
 });

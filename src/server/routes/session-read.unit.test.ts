@@ -33,6 +33,9 @@ vi.mock('../SessionStore', () => ({
 vi.mock('../inbox/watch-registry', () => ({
   pendingSessionWatchCount: mocks.pendingSessionWatchCount,
   registerPendingSessionWatch: mocks.registerPendingSessionWatch,
+  removeNetworkSessionWatch: vi.fn(() => false),
+  rollbackPendingSessionWatch: vi.fn(() => 'absent'),
+  manageLocalSessionWatches: vi.fn(() => []),
 }));
 
 vi.mock('../utils/session-message-preview', () => ({
@@ -129,6 +132,35 @@ describe('handleSessionReadRoute', () => {
         targetStateAtRegistration: 'running',
       }),
     );
+  });
+
+  it('explicitly rejects a closed watch ID without reporting the caller as registered', async () => {
+    mocks.engine.getLiveSessionState.mockReturnValue({ sessionState: 'running', isBusy: true });
+    mocks.registerPendingSessionWatch.mockReturnValueOnce(undefined);
+
+    const response = await handleSessionReadRoute(
+      '/api/session-watch/register',
+      new Request('http://local/api/session-watch/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          watchId: 'closed-watch',
+          watcherSessionId: 'watcher',
+          targetSessionId: 'sid',
+        }),
+      }),
+      new URL('http://local/api/session-watch/register'),
+    );
+
+    expect(response?.status).toBe(200);
+    expect(await readJson(response as Response)).toEqual({
+      accepted: false,
+      delivery: 'error',
+      reason: 'WATCH_ID_CLOSED',
+      targetStateAtRegistration: 'running',
+    });
+    expect(mocks.registerPendingSessionWatch).toHaveBeenCalledWith(expect.objectContaining({
+      watchId: 'closed-watch',
+    }));
   });
 
   it('rejects watch registration when target does not match the active engine session', async () => {

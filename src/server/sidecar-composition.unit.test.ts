@@ -83,6 +83,7 @@ describe('Sidecar production composition', () => {
     ['POST', '/api/session/birth', 'session'],
     ['POST', '/api/internal/session/text-page', 'session'],
     ['POST', '/api/session-watch/register', 'session'],
+    ['POST', '/api/session-watch/rollback', 'session'],
     ['POST', '/api/session-watch/manage', 'session'],
     ['POST', '/api/session-watch/network-remove', 'session'],
     ['POST', '/api/subscription-quota/refresh', 'session'],

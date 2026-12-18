@@ -1519,6 +1519,7 @@ mod tests {
                 assert_eq!(msg.in_reply_to.as_deref(), Some("req-1"));
                 crate::inbox::deliver::DeliverOutcome::DeliveryFailed {
                     reason: "sidecar temporarily busy".to_string(),
+                    ambiguous: false,
                 }
             },
         )

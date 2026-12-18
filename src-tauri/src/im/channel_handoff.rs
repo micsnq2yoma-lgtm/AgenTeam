@@ -637,7 +637,7 @@ async fn finish_delivery(
     let result = match outcome {
         DeliverOutcome::Delivered { .. } => ("accepted", None),
         DeliverOutcome::Unconfirmed { reason } => ("unknown", Some(reason)),
-        DeliverOutcome::DeliveryFailed { reason } | DeliverOutcome::Rejected { reason } => {
+        DeliverOutcome::DeliveryFailed { reason, .. } | DeliverOutcome::Rejected { reason } => {
             ("failed", Some(reason))
         }
         DeliverOutcome::SessionNotFound => {

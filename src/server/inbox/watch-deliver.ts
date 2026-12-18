@@ -23,13 +23,6 @@ function readOutcomeStatus(outcome: DeliverOutcome | undefined): string | undefi
   return typeof status === 'string' ? status : undefined;
 }
 
-function isAmbiguousDeliveryFailure(reason: string): boolean {
-  return reason.startsWith('network error:')
-    || reason.startsWith('delivery acknowledgement was not confirmed')
-    || reason === 'ADMISSION_UNCONFIRMED'
-    || reason.startsWith('inbox delivery task failed:');
-}
-
 function classifyLocalWatchReceipt(json: { ok: boolean; outcome?: DeliverOutcome } | null): WatchReceiptDecision {
   // A 2xx without a parseable receipt is ambiguous: Rust may already have
   // admitted the event. Settle instead of replaying a second terminal event.
@@ -39,8 +32,10 @@ function classifyLocalWatchReceipt(json: { ok: boolean; outcome?: DeliverOutcome
   if (status && ACCEPTED_WATCH_OUTCOMES.has(status)) return 'settle';
   if (status === 'unconfirmed') return 'settle';
   if (status === 'delivery_failed') {
-    const reason = (json.outcome as { reason?: unknown }).reason;
-    return typeof reason === 'string' && isAmbiguousDeliveryFailure(reason) ? 'settle' : 'retry';
+    // Only Rust's structured ambiguity flag can settle a delivery failure.
+    // Legacy or missing flags stay on the safe retry side so definite
+    // failures (connect refused, builder errors, 4xx) are never swallowed.
+    return (json.outcome as { ambiguous?: unknown }).ambiguous === true ? 'settle' : 'retry';
   }
   return 'retry';
 }

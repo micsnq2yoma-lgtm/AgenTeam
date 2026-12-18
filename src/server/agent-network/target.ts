@@ -207,7 +207,7 @@ const watchProjectionSchema = z.strictObject({
     watchId: z.string().regex(CANONICAL_UUID),
     targetSessionId: z.string(),
     targetStateAtRegistration: z.string(),
-    delivery: z.enum(["registered", "already_idle", "error", "not_found"]),
+    delivery: z.enum(["registered", "already_idle", "error", "not_found", "unconfirmed"]),
     finalState: z.string().optional(),
     terminalReason: z.string().optional(),
     latestResult: z.string().optional(),
@@ -274,7 +274,20 @@ export async function handleNetworkWatchProjection(
               message: "Target session is unavailable",
             },
           }
-        : { delivery: observed.delivery }),
+        : observed.delivery === "unconfirmed"
+          ? {
+              // The protocol watch receipt only accepts registered/already_idle/error;
+              // omit delivery so this stays a failed receipt without an inline event.
+              error: {
+                code: observed.terminalReason === "WATCH_ID_CLOSED"
+                  ? "WATCH_ID_CLOSED"
+                  : "WATCH_REGISTRATION_UNCONFIRMED",
+                message: observed.terminalReason === "WATCH_ID_CLOSED"
+                  ? "Watch ID is already closed"
+                  : "Watch registration could not be confirmed",
+              },
+            }
+          : { delivery: observed.delivery }),
       ...(event ? { eventPrompt: renderSessionEventPrompt(event) } : {}),
     };
     return {
