@@ -945,7 +945,14 @@ export function resolveEmployeeActiveTarget(
 }
 
 export async function handleEmployeeSend(
-  payload: { employeeId?: string; id?: string; prompt?: string; replyBack?: boolean; resultMode?: import('../../shared/inboxResultMode').InboxResultMode },
+  payload: {
+    employeeId?: string;
+    id?: string;
+    prompt?: string;
+    replyBack?: boolean;
+    resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
+    messageId?: string;
+  },
   deps: EmployeeAdminDeps,
 ): Promise<EmployeeAdminResult> {
   const rawEmployeeId = (payload.employeeId ?? payload.id ?? '').trim();
@@ -973,12 +980,18 @@ export async function handleEmployeeSend(
     };
   }
   const { employee, activeSessionId } = resolved;
+  const messageId =
+    typeof payload.messageId === 'string' && payload.messageId.trim()
+      ? payload.messageId.trim()
+      : undefined;
   const sendFn = deps.sendInbox ?? handleAdminInbox;
   const delivered = await sendFn(
     deps.callerSessionId,
     {
       toSessionId: activeSessionId,
       prompt,
+      expectedOwnerEmployeeId: employee.id,
+      ...(messageId ? { messageId } : {}),
       ...(payload.resultMode ? { resultMode: payload.resultMode } : {}),
       replyBack: deps.sourceKind === 'external-cli' ? false : payload.replyBack !== false,
     },
