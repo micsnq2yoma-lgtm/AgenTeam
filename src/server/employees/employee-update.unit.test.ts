@@ -1271,7 +1271,7 @@ describe('ISS-027-05 handleEmployeeUpdate (slice 1 static behavioral tests)', ()
     const wsBeta = await mkdtemp(join(tmpdir(), 'emp-upd-beta-'));
     tempDirs.push(homeDir, wsAlpha, wsBeta);
 
-    const filePath = seedEmployeesJson(homeDir, makeBaseSeed());
+    seedEmployeesJson(homeDir, makeBaseSeed());
     const deps = {
       homeDir,
       callerSessionId: 'sess-peer',

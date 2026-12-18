@@ -509,15 +509,6 @@ export function writeEmployeesStore(
   });
 }
 
-export function writeEmployeesStore(
-  store: EmployeesStoreState,
-  options?: EmployeeStoreOptions,
-): void {
-  withEmployeesStoreLockSync(options, () => {
-    writeEmployeesStoreUnlocked(store, options);
-  });
-}
-
 // Mirror Rust reassigned_desks. This exception only affects roster visibility.
 function reassignedDesks(store: EmployeesStoreState, options?: EmployeeStoreOptions): Set<string> {
   const protectedIds = new Set<string>();
