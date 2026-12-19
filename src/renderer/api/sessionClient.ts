@@ -257,6 +257,8 @@ export async function createSession(
         materializationSourceSessionId?: string;
         /** Births a cross-Runtime continuation of this Session (title inherited server-side). */
         continuationOfSessionId?: string;
+        /** Bound Employee desk owning this birth. */
+        employeeId?: string;
     },
     owner?: { type: 'tab' | 'companion'; id: string; pendingSessionId?: string },
 ): Promise<SessionMetadata> {
@@ -276,6 +278,7 @@ export async function createSession(
             ...(opts?.prepareForFirstUserMessage ? { prepareForFirstUserMessage: true } : {}),
             ...(opts?.materializationSourceSessionId !== undefined ? { materializationSourceSessionId: opts.materializationSourceSessionId } : {}),
             ...(opts?.continuationOfSessionId ? { continuationOfSessionId: opts.continuationOfSessionId } : {}),
+            ...(opts?.employeeId ? { employeeId: opts.employeeId } : {}),
             // PRD 0.2.34 §14 D14：桌面渠道创建时由服务端原子地种「最宽松权限 per
             // runtime」（getMaxPermissionForRuntime），避免创建后再 PATCH 的吞错窗口。
             ...(opts?.seedMaxPermission ? { seedMaxPermission: true } : {}),

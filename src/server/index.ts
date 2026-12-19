@@ -4077,6 +4077,8 @@ async function main() {
           materializationSourceSessionId?: string;
           /** Cross-Runtime continuation: the Session this birth continues. */
           continuationOfSessionId?: unknown;
+          /** Bound Employee desk owning this birth (continuation or in-place rebind). */
+          employeeId?: unknown;
           /** Team AI peer birth template, stored opaquely by Rust. */
           peerProfile?: unknown;
         };
@@ -4343,6 +4345,15 @@ async function main() {
               ? payload.materializationSourceSessionId.trim()
               : undefined;
         }
+        if (payload.employeeId !== undefined) {
+          const employeeId = typeof payload.employeeId === 'string' ? payload.employeeId.trim() : '';
+          const { getEmployeeById } = await import('./employees/employee-store');
+          const employee = employeeId ? getEmployeeById(employeeId) : undefined;
+          if (!employee) {
+            return jsonResponse({ success: false, error: 'employeeId must name an existing Employee.' }, 400);
+          }
+          baseSnapshot.employeeId = employee.id;
+        }
         if (payload.continuationOfSessionId !== undefined) {
           const predecessorId =
             typeof payload.continuationOfSessionId === 'string'
@@ -4356,6 +4367,12 @@ async function main() {
             );
           }
           Object.assign(baseSnapshot, continuationBirthFields(predecessor, new Date().toISOString()));
+          if (!baseSnapshot.employeeId) {
+            const { findEmployeeByActiveSessionId } = await import('./employees/employee-store');
+            const ownerId = predecessor.employeeId
+              ?? findEmployeeByActiveSessionId(predecessor.id, { readOnly: true })?.id;
+            if (ownerId) baseSnapshot.employeeId = ownerId;
+          }
         }
         if (pathname === '/api/session/birth') {
           const engine = getSessionEngine();

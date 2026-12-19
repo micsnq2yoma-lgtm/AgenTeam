@@ -69,6 +69,7 @@ import {
   EmployeesStoreReadError,
   EmployeeStoreWriteError,
   getEmployeeById,
+  healShadowEmployeeConflictsForEmployee,
   isEmployeeDeleted,
   isSafeEmployeeIdentifier,
   isSessionDeleted,
@@ -1068,6 +1069,7 @@ export async function handleEmployeeReset(
   }
   const options = { homeDir: deps.homeDir };
   try {
+    healShadowEmployeeConflictsForEmployee(employeeId, options);
     const initial = readResetRoster(options);
     if (initial.deletedEmployeeIds.includes(employeeId)) {
       return { success: false, code: 'EMPLOYEE_DELETED', error: 'Employee has been deleted.' };

@@ -5732,10 +5732,18 @@ export default function Chat({
       fallbackTitle: string,
     ): Promise<string> => {
       const { createSession } = await import('@/api/sessionClient');
+      const boundEmployeeId = continuationSourceId || rebindSessionId
+        ? resolveOriginEmployeeIdForSession({
+            sessionId,
+            sessionMeta: sessionMetaRef.current,
+            activeEmployeeId: activeEmployeeIdRef.current,
+          })
+        : undefined;
       const session = await createSession(agentDir, runtime, {
         ...opts,
         origin: DESKTOP_SESSION_FORK_ORIGIN,
         ...(continuationSourceId ? { continuationOfSessionId: continuationSourceId } : {}),
+        ...(boundEmployeeId ? { employeeId: boundEmployeeId } : {}),
       });
       if (continuationSourceId) {
         const title = session.title && session.title !== 'New Chat' ? session.title : fallbackTitle;
