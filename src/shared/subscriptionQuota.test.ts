@@ -242,6 +242,7 @@ describe('readingsFromAntigravityUsage (Phase 0 PoC-5 schema)', () => {
         name: 'usage',
         data: {
           groups: [{
+            name: 'Gemini Models',
             buckets: [
               { id: 'over', window: '5h', remaining_fraction: 1.25, reset_time: '1970-01-02T00:00:00Z' },
               { id: 'under', window: 'weekly', remaining_fraction: -0.2, reset_time: '2026-12-09T00:00:00Z' },
@@ -258,6 +259,35 @@ describe('readingsFromAntigravityUsage (Phase 0 PoC-5 schema)', () => {
     expect(readingsFromAntigravityUsage({ status: 'ERROR', command: { data: { groups: [] } } }, NOW)).toEqual([]);
     expect(readingsFromAntigravityUsage(null, NOW)).toEqual([]);
     expect(readingsFromAntigravityUsage({}, NOW)).toEqual([]);
+  });
+
+  it('skips disabled buckets because unmetered pools have no remaining quota', () => {
+    const readings = readingsFromAntigravityUsage({
+      status: 'SUCCESS',
+      command: {
+        name: 'usage',
+        data: {
+          groups: [
+            {
+              name: 'Gemini Models',
+              buckets: [
+                { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.8, reset_time: '2026-12-25T03:21:51Z' },
+                { id: 'gemini-5h', window: '5h', remaining_fraction: 0.98, reset_time: '2026-12-19T19:44:18Z' },
+              ],
+            },
+            {
+              name: 'Claude and GPT models',
+              buckets: [
+                { id: '3p-weekly', window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-23T02:32:27Z' },
+                { id: '3p-5h', window: '5h', remaining_fraction: 1, disabled: true },
+              ],
+            },
+          ],
+        },
+      },
+    }, NOW);
+    expect(readings.map(r => r.windowKey)).toEqual(['gemini-weekly', 'gemini-5h', '3p-weekly']);
+    expect(readings.find(r => r.windowKey === '3p-5h')).toBeUndefined();
   });
 });
 

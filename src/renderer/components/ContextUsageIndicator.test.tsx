@@ -216,6 +216,75 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       await screen.findByRole('region', { name: '上下文' });
       expect(mocks.apiPost).not.toHaveBeenCalled();
     });
+
+    it('reads Antigravity quota through the Rust agy CLI command and renders the existing card', async () => {
+      const antigravityReadings = () => ({
+        readings: [
+          quotaReading({
+            provider: 'antigravity',
+            source: 'antigravity-cli',
+            windowKey: 'gemini-weekly',
+            windowMinutes: 10_080,
+            utilization: 20,
+            status: 'allowed',
+            resetsAt: NOW + 3 * 24 * 60 * 60_000,
+          }),
+        ],
+      });
+      let refreshCalls = 0;
+      mocks.invoke.mockImplementation(async (cmd: string) => {
+        if (cmd === 'cmd_refresh_antigravity_quota') {
+          refreshCalls += 1;
+          return { status: 'refreshed', refreshedAt: NOW };
+        }
+        if (cmd === 'cmd_subscription_quota_state') return antigravityReadings();
+        return undefined;
+      });
+
+      render(<ContextUsageIndicator quotaProvider="antigravity" />);
+      const trigger = await screen.findByRole('button', { name: /Antigravity Gemini · 每周额度：20%/ });
+      expect(refreshCalls).toBe(1);
+      expect(mocks.invoke).toHaveBeenCalledWith('cmd_refresh_antigravity_quota');
+      expect(mocks.apiPost).not.toHaveBeenCalled();
+
+      fireEvent.mouseEnter(trigger);
+      const section = await screen.findByRole('region', { name: 'Antigravity' });
+      expect(refreshCalls).toBe(2);
+      expect(within(section).getByText('Antigravity 额度')).toBeInTheDocument();
+      expect(within(section).getByText('20% · 3 天后重置')).toBeInTheDocument();
+
+      await act(async () => { vi.advanceTimersByTime(60_000); });
+      expect(refreshCalls).toBe(3);
+    });
+
+    it('keeps Antigravity readings and shows the live failure status when the CLI refresh fails', async () => {
+      mocks.invoke.mockImplementation(async (cmd: string) => {
+        if (cmd === 'cmd_refresh_antigravity_quota') return { status: 'failed', refreshedAt: null };
+        if (cmd === 'cmd_subscription_quota_state') {
+          return {
+            readings: [
+              quotaReading({
+                provider: 'antigravity',
+                source: 'antigravity-cli',
+                windowKey: 'gemini-5h',
+                windowMinutes: 300,
+                utilization: 35,
+                status: 'allowed',
+                observedAt: NOW - 4 * 60_000,
+              }),
+            ],
+          };
+        }
+        return undefined;
+      });
+
+      render(<ContextUsageIndicator quotaProvider="antigravity" />);
+      fireEvent.mouseEnter(await screen.findByRole('button', { name: /Antigravity Gemini · 5 小时额度：35%/ }));
+      await screen.findByRole('region', { name: 'Antigravity' });
+      expect(await screen.findByRole('status')).toHaveTextContent(/实时读取失败 · \d+ 分钟前读取/);
+      expect(screen.getByText(/35%/)).toBeInTheDocument();
+      expect(screen.queryByText(/已用完/)).toBeNull();
+    });
   });
 
   describe('speedometer gauge geometry and states', () => {

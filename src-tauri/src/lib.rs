@@ -797,6 +797,7 @@ pub fn run() {
             hub_account::cmd_hub_skill_install,
             hub_account::cmd_hub_llm_catalog_sync,
             subscription_quota::cmd_subscription_quota_state,
+            subscription_quota::cmd_refresh_antigravity_quota,
             cliproxy::cmd_cliproxy_status,
             cliproxy::cmd_cliproxy_connect,
             cliproxy::cmd_cliproxy_cancel,
