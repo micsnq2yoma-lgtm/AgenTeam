@@ -281,6 +281,10 @@ pub(crate) struct SessionProcessSource {
     pub(crate) interactive: bool,
     /// Only desktop surfaces hold the Sidecar: see [`owners_are_attended_desktop`].
     pub(crate) attended_desktop: bool,
+    /// Only a transient `BackgroundCompletion` (with optional desktop surfaces)
+    /// and ZERO unattended (`Task`/`Goal`/`Agent`) owners hold the Sidecar:
+    /// see [`owners_are_background_desktop_completion`].
+    pub(crate) background_desktop_completion: bool,
     /// Authoritative origin of the currently executing turn, reported by the
     /// host Sidecar over the activity-token channel (`None` when idle or unreported).
     pub(crate) active_turn_origin: Option<crate::session_activity::TurnOriginKind>,
@@ -296,6 +300,36 @@ pub(crate) struct SessionProcessSource {
     pub(crate) active_task_id: Option<String>,
     /// Execution turn ID reported over the activity-token channel (`None` when idle).
     pub(crate) active_turn_id: Option<String>,
+}
+
+impl SessionProcessSource {
+    /// True when an authoritative `TurnOriginKind::Desktop` turn is attended by
+    /// a live desktop surface (`interactive`) OR is finishing as a headless
+    /// desktop `BackgroundCompletion` with zero unattended (`Task`/`Goal`/`Agent`)
+    /// owners sharing the process.
+    pub(crate) fn is_desktop_turn_attended(&self) -> bool {
+        self.interactive || self.background_desktop_completion
+    }
+}
+
+/// True when a Sidecar is held by a transient `BackgroundCompletion` owner
+/// (optionally alongside desktop surfaces) and zero unattended (`Task`, `Goal`,
+/// or `Agent`) owners. Used alongside authoritative `TurnOriginKind::Desktop`
+/// so an in-flight desktop turn that detached its Tab to finish headlessly can
+/// still complete mail reads and 1-hop same-team delegations without weakening
+/// isolation against shared Task/Goal/Agent processes.
+pub(crate) fn owners_are_background_desktop_completion<'a>(
+    owners: impl IntoIterator<Item = &'a SidecarOwner>,
+) -> bool {
+    let mut has_bg = false;
+    for owner in owners {
+        match owner {
+            SidecarOwner::BackgroundCompletion(_) => has_bg = true,
+            SidecarOwner::Tab(_) | SidecarOwner::Companion(_) => {}
+            SidecarOwner::Task(_) | SidecarOwner::Goal(_) | SidecarOwner::Agent(_) => return false,
+        }
+    }
+    has_bg
 }
 
 /// True when every owner of a Sidecar is a desktop surface the user is looking
@@ -694,6 +728,9 @@ impl SidecarManager {
                     matches!(owner, SidecarOwner::Tab(_) | SidecarOwner::Companion(_))
                 }),
                 attended_desktop: owners_are_attended_desktop(&sidecar.owners),
+                background_desktop_completion: owners_are_background_desktop_completion(
+                    &sidecar.owners,
+                ),
                 active_turn_origin: sidecar.activity_binding.active_turn_origin,
                 active_delegation: if sidecar.activity_binding.active_turn_origin
                     == Some(crate::session_activity::TurnOriginKind::SessionInbox)
@@ -4065,6 +4102,77 @@ mod completion_claim_tests {
         }
         assert!(!owners_are_attended_desktop(&set(&[done])));
         assert!(!owners_are_attended_desktop(&set(&[])));
+    }
+
+    #[test]
+    fn background_desktop_completion_allows_headless_desktop_finish_and_rejects_unattended_owners() {
+        use std::collections::HashSet;
+        let set = |owners: &[SidecarOwner]| owners.iter().cloned().collect::<HashSet<_>>();
+        let tab = SidecarOwner::Tab("t".into());
+        let companion = SidecarOwner::Companion("c".into());
+        let done = SidecarOwner::BackgroundCompletion("s-desktop".into());
+
+        assert!(owners_are_background_desktop_completion(&set(
+            std::slice::from_ref(&done)
+        )));
+        assert!(owners_are_background_desktop_completion(&set(&[
+            tab.clone(),
+            done.clone()
+        ])));
+        assert!(owners_are_background_desktop_completion(&set(&[
+            companion,
+            done.clone()
+        ])));
+        assert!(!owners_are_background_desktop_completion(&set(&[tab])));
+        assert!(!owners_are_background_desktop_completion(&set(&[])));
+
+        for unattended in [
+            SidecarOwner::Task("task-1".into()),
+            SidecarOwner::Goal("goal-1".into()),
+            SidecarOwner::Agent("agent:a:feishu:dm:1".into()),
+        ] {
+            assert!(
+                !owners_are_background_desktop_completion(&set(&[
+                    done.clone(),
+                    unattended.clone()
+                ])),
+                "shared process with {unattended:?} must not qualify as background desktop completion"
+            );
+            assert!(!owners_are_background_desktop_completion(&set(&[
+                unattended
+            ])));
+        }
+
+        // End-to-end via SidecarManager::resolve_session_process_source
+        let mut manager = SidecarManager::new();
+        manager.insert_test_ready_frontend_sidecar("s-bg", 32109, done.clone());
+        let sidecar = manager.sidecars.get("s-bg").unwrap();
+        let mgmt_id = sidecar.management_id.clone();
+        let generation = *manager.sidecar_generations.get("s-bg").unwrap();
+
+        let source = manager
+            .resolve_session_process_source(&mgmt_id, generation)
+            .expect("background completion sidecar must resolve");
+        assert!(!source.interactive);
+        assert!(!source.attended_desktop);
+        assert!(source.background_desktop_completion);
+        assert!(source.is_desktop_turn_attended());
+
+        // Adding any unattended owner immediately revokes background_desktop_completion.
+        manager
+            .sidecars
+            .get_mut("s-bg")
+            .unwrap()
+            .owners
+            .insert(SidecarOwner::Task("task-1".into()));
+        let shared_source = manager
+            .resolve_session_process_source(&mgmt_id, generation)
+            .expect("shared sidecar must resolve");
+        assert!(!shared_source.interactive);
+        assert!(!shared_source.background_desktop_completion);
+        assert!(!shared_source.is_desktop_turn_attended());
+
+        drop(manager.remove_sidecar("s-bg"));
     }
 
     #[test]
