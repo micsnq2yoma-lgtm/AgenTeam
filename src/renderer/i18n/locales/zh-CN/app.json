@@ -857,7 +857,7 @@
     "staleShort": "已重置",
     "usedUp": "已用完",
     "unknownUse": "用量未知",
-    "passiveNote": "读数来自对话时厂商返回的信息，AgenTeam 不会主动查询。",
+    "passiveNote": "Claude / Codex 来自对话事件；Antigravity 通过 agy 按需读取。",
     "chipAria": "{{provider}} {{window}}：{{value}}，查看全部订阅额度",
     "noticePercent": "{{provider}} {{window}}已用 {{percent}}，{{reset}}。",
     "noticePercentNoReset": "{{provider}} {{window}}已用 {{percent}}。",

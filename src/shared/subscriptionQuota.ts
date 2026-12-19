@@ -202,13 +202,14 @@ export function readingsFromAntigravityUsage(
 ): SubscriptionQuotaReading[] {
   if (!payload || typeof payload !== 'object') return [];
   const root = payload as Record<string, unknown>;
-  if (typeof root.status === 'string' && root.status.toUpperCase() !== 'SUCCESS') {
+  if (typeof root.status !== 'string' || root.status.toUpperCase() !== 'SUCCESS') {
     return [];
   }
   const command = root.command;
-  const data = command && typeof command === 'object'
-    ? (command as Record<string, unknown>).data
-    : undefined;
+  if (!command || typeof command !== 'object') return [];
+  // /quota aliases /usage and both answer as usage; anything else is not a quota reply.
+  if ((command as Record<string, unknown>).name !== 'usage') return [];
+  const data = (command as Record<string, unknown>).data;
   const groups = data && typeof data === 'object'
     ? (data as Record<string, unknown>).groups
     : undefined;
@@ -219,25 +220,27 @@ export function readingsFromAntigravityUsage(
 
   for (const group of groups) {
     if (!group || typeof group !== 'object') continue;
-    const buckets = (group as Record<string, unknown>).buckets;
+    const g = group as Record<string, unknown>;
+    if (typeof g.name !== 'string' || !g.name.trim()) continue;
+    const buckets = g.buckets;
     if (!Array.isArray(buckets)) continue;
 
     for (const bucket of buckets) {
       if (!bucket || typeof bucket !== 'object') continue;
       const b = bucket as Record<string, unknown>;
+      // Disabled means unmetered; drawing it as unused would invent headroom.
+      if (b.disabled === true) continue;
       const windowKey = typeof b.id === 'string' ? b.id.trim() : '';
       if (!windowKey || seenKeys.has(windowKey)) continue;
 
       const remaining = finite(b.remaining_fraction);
+      if (remaining === null) continue;
       const rawResetMs = isoMillis(b.reset_time);
       const resetsAt = rawResetMs !== null && rawResetMs > ANTIGRAVITY_SENTINEL_RESET_MAX_MS
         ? rawResetMs
         : null;
-      if (remaining === null && resetsAt === null) continue;
 
-      const utilization = remaining === null
-        ? null
-        : Math.round(Math.max(0, Math.min(100, (1 - remaining) * 100)) * 100) / 100;
+      const utilization = Math.round(Math.max(0, Math.min(100, (1 - remaining) * 100)) * 100) / 100;
 
       seenKeys.add(windowKey);
       readings.push({

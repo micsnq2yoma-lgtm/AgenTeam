@@ -860,7 +860,7 @@
     "staleShort": "reset",
     "usedUp": "used up",
     "unknownUse": "usage unknown",
-    "passiveNote": "Readings come from what the provider returns during conversations; AgenTeam never queries for them.",
+    "passiveNote": "Claude / Codex come from conversation events; Antigravity is read on demand via agy.",
     "chipAria": "{{provider}} {{window}}: {{value}}. Show all subscription limits",
     "noticePercent": "{{provider}} {{window}} is {{percent}} used; {{reset}}.",
     "noticePercentNoReset": "{{provider}} {{window}} is {{percent}} used.",
