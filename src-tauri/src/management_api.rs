@@ -6808,7 +6808,9 @@ pub(crate) fn mint_delegation_provenance_for_caller(
         return None;
     }
     let root_origin = match caller.active_turn_origin {
-        Some(TurnOriginKind::Desktop) if caller.interactive => DelegationRootOrigin::Desktop,
+        Some(TurnOriginKind::Desktop) if caller.is_desktop_turn_attended() => {
+            DelegationRootOrigin::Desktop
+        }
         Some(TurnOriginKind::ImPrivate) => DelegationRootOrigin::ImPrivate,
         None if caller.attended_desktop && born_on_desktop(&caller.product_session_id) => {
             DelegationRootOrigin::Desktop

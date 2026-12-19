@@ -188,7 +188,7 @@ pub(super) fn admit_caller(
     if let Some(turn_origin) = source.active_turn_origin {
         match turn_origin {
             TurnOriginKind::Desktop => {
-                if !source.interactive {
+                if !source.is_desktop_turn_attended() {
                     return Err(CallerRefusal::NotAttendedDesktop);
                 }
                 return Ok(AdmittedCaller {
@@ -713,6 +713,7 @@ mod tests {
             workspace_path: PathBuf::from("/ws"),
             interactive: true,
             attended_desktop: attended,
+            background_desktop_completion: false,
             active_turn_origin: None,
             active_delegation: None,
             is_builtin_runtime: true,
@@ -786,6 +787,7 @@ mod tests {
             workspace_path: PathBuf::from("/ws"),
             interactive: true,
             attended_desktop: false,
+            background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::Desktop),
             active_delegation: None,
             is_builtin_runtime: true,
@@ -829,6 +831,7 @@ mod tests {
                 workspace_path: PathBuf::from("/ws"),
                 interactive: true,
                 attended_desktop: true,
+            background_desktop_completion: false,
                 active_turn_origin: Some(blocked_origin),
                 active_delegation: None,
                 is_builtin_runtime: true,
@@ -853,6 +856,7 @@ mod tests {
             workspace_path: PathBuf::from("/ws"),
             interactive: false,
             attended_desktop: false,
+            background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::ImPrivate),
             active_delegation: None,
             is_builtin_runtime: true,
@@ -904,6 +908,7 @@ mod tests {
             workspace_path: PathBuf::from("/ws-butler"),
             interactive: false,
             attended_desktop: false,
+            background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::SessionInbox),
             active_delegation: Some(DelegationProvenance {
                 root_origin: DelegationRootOrigin::Desktop,
@@ -1015,6 +1020,7 @@ mod tests {
             workspace_path: ws.clone(),
             interactive: false,
             attended_desktop: false,
+            background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::Automation),
             active_delegation: None,
             is_builtin_runtime: true,
@@ -1104,6 +1110,7 @@ mod tests {
             workspace_path: PathBuf::from("/ws-butler"),
             interactive: true,
             attended_desktop: false,
+            background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::Desktop),
             active_delegation: None,
             is_builtin_runtime: true,
@@ -1176,6 +1183,288 @@ mod tests {
             mint_delegation_provenance_for_caller(&forged, Some(&desktop_caller), |_| true, same_team),
             None
         );
+    }
+
+    #[test]
+    fn background_completion_desktop_turn_mints_same_team_delegation_and_admits_target_and_direct_mail()
+    {
+        use crate::inbox::{InboxSourceKind, PendingInboxMessage};
+        use crate::management_api::mint_delegation_provenance_for_caller;
+        use crate::session_activity::DelegationProvenance;
+
+        let req = PendingInboxMessage::new_request(
+            "s-coordinator".into(),
+            "Coordinator".into(),
+            "s-mail-helper".into(),
+            "check inbox".into(),
+            true,
+        );
+
+        // Upstream desktop turn detached from Tab and finishing headlessly via
+        // BackgroundCompletion (zero Task/Goal/Agent owners):
+        let bg_desktop_caller = SessionProcessSource {
+            product_session_id: "s-coordinator".into(),
+            workspace_path: PathBuf::from("/ws-butler"),
+            interactive: false,
+            attended_desktop: false,
+            background_desktop_completion: true,
+            active_turn_origin: Some(TurnOriginKind::Desktop),
+            active_delegation: None,
+            is_builtin_runtime: false, // e.g. Antigravity / Codex / Claude Code external runtime
+            active_task_id: None,
+            active_turn_id: Some("turn-bg-1".into()),
+        };
+
+        // 1. Mints Desktop hop-1 delegation even when session was NOT born on desktop
+        //    (e.g. IM-bound coordinator answering a desktop message).
+        let minted = mint_delegation_provenance_for_caller(
+            &req,
+            Some(&bg_desktop_caller),
+            |_| false,
+            same_team,
+        )
+        .expect("background desktop completion turn must mint Desktop hop-1 delegation");
+        assert_eq!(
+            minted,
+            DelegationProvenance {
+                root_origin: DelegationRootOrigin::Desktop,
+                origin_team_agent_id: "team-butler".into(),
+                hop: 1,
+            }
+        );
+
+        // 2. Target SessionInbox turn registered with this delegation is admitted for
+        //    ReadOnly when allow_same_team_delegation=true (regardless of allow_private_im),
+        //    refused when allow_same_team_delegation=false, and never allowed DraftReply.
+        let target_inbox_turn = SessionProcessSource {
+            product_session_id: "s-mail-helper".into(),
+            workspace_path: PathBuf::from("/ws-butler"),
+            interactive: false,
+            attended_desktop: false,
+            background_desktop_completion: false,
+            active_turn_origin: Some(TurnOriginKind::SessionInbox),
+            active_delegation: Some(minted.clone()),
+            is_builtin_runtime: true,
+            active_task_id: None,
+            active_turn_id: Some(req.message_id.clone()),
+        };
+        for allow_private_im in [false, true] {
+            let pol = policy(allow_private_im, true, false);
+            assert!(
+                admit_caller(
+                    Some(&target_inbox_turn),
+                    MailOperation::ReadOnly,
+                    &pol,
+                    |_| false,
+                    same_team,
+                    no_task,
+                )
+                .is_ok(),
+                "Desktop-rooted 1-hop delegation must not depend on allow_private_im={allow_private_im}"
+            );
+            assert_eq!(
+                admit_caller(
+                    Some(&target_inbox_turn),
+                    MailOperation::DraftReply,
+                    &pol,
+                    |_| false,
+                    same_team,
+                    no_task,
+                ),
+                Err(CallerRefusal::DesktopOnlyAction)
+            );
+        }
+        assert_eq!(
+            admit_caller(
+                Some(&target_inbox_turn),
+                MailOperation::ReadOnly,
+                &policy(true, false, false),
+                |_| false,
+                same_team,
+                no_task,
+            ),
+            Err(CallerRefusal::NonDesktopTurn)
+        );
+
+        // 3. Direct mail access on the BackgroundCompletion desktop turn itself is also
+        //    admitted (same unified predicate, no P0 blind spot).
+        let off = MailAccessPolicy::default();
+        for op in [
+            MailOperation::ReadOnly,
+            MailOperation::Attachment,
+            MailOperation::DraftReply,
+        ] {
+            assert!(admit_caller(
+                Some(&bg_desktop_caller),
+                op,
+                &off,
+                |_| false,
+                same_team,
+                no_task,
+            )
+            .is_ok());
+        }
+
+        // 4. Negative: 2-hop, external CLI, forged sender still refused.
+        let hop2_caller = SessionProcessSource {
+            active_delegation: Some(minted),
+            ..bg_desktop_caller.clone()
+        };
+        assert_eq!(
+            mint_delegation_provenance_for_caller(&req, Some(&hop2_caller), |_| true, same_team),
+            None
+        );
+        let mut ext_req = req.clone();
+        ext_req.source_kind = InboxSourceKind::ExternalCli;
+        assert_eq!(
+            mint_delegation_provenance_for_caller(
+                &ext_req,
+                Some(&bg_desktop_caller),
+                |_| true,
+                same_team
+            ),
+            None
+        );
+        let mut forged = req.clone();
+        forged.from_session_id = Some("s-impostor".into());
+        assert_eq!(
+            mint_delegation_provenance_for_caller(
+                &forged,
+                Some(&bg_desktop_caller),
+                |_| true,
+                same_team
+            ),
+            None
+        );
+
+        // 5. Negative: non-Desktop origins (ImGroup, Automation, Unknown, None) are never
+        //    treated as Desktop even when background_desktop_completion=true.
+        for blocked in [
+            Some(TurnOriginKind::ImGroup),
+            Some(TurnOriginKind::Automation),
+            Some(TurnOriginKind::Unknown),
+            None,
+        ] {
+            let non_desktop = SessionProcessSource {
+                active_turn_origin: blocked,
+                ..bg_desktop_caller.clone()
+            };
+            assert_eq!(
+                mint_delegation_provenance_for_caller(
+                    &req,
+                    Some(&non_desktop),
+                    |_| true,
+                    same_team
+                ),
+                None,
+                "origin {blocked:?} must never mint Desktop delegation via background completion"
+            );
+        }
+
+        // 6. Negative: ImPrivate retains ImPrivate root (never promoted to Desktop).
+        let im_private_bg = SessionProcessSource {
+            active_turn_origin: Some(TurnOriginKind::ImPrivate),
+            ..bg_desktop_caller.clone()
+        };
+        assert_eq!(
+            mint_delegation_provenance_for_caller(&req, Some(&im_private_bg), |_| true, same_team),
+            Some(DelegationProvenance {
+                root_origin: DelegationRootOrigin::ImPrivate,
+                origin_team_agent_id: "team-butler".into(),
+                hop: 1,
+            })
+        );
+
+        // 7. Negative: shared unattended process (Task/Goal/Agent -> background_desktop_completion=false,
+        //    interactive=false) is refused for both mint and direct mail access.
+        let shared_unattended = SessionProcessSource {
+            background_desktop_completion: false,
+            ..bg_desktop_caller
+        };
+        assert_eq!(
+            mint_delegation_provenance_for_caller(
+                &req,
+                Some(&shared_unattended),
+                |_| true,
+                same_team
+            ),
+            None
+        );
+        assert_eq!(
+            admit_caller(
+                Some(&shared_unattended),
+                MailOperation::ReadOnly,
+                &off,
+                |_| true,
+                same_team,
+                no_task,
+            ),
+            Err(CallerRefusal::NotAttendedDesktop)
+        );
+    }
+
+    #[test]
+    fn access_policy_hot_reloads_from_disk_without_process_restart() {
+        use std::sync::Arc;
+        use crate::mail_service::account::MailAccountStore;
+        use crate::mail_service::vault::MemoryVault;
+        use crate::session_activity::DelegationProvenance;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.json");
+        std::fs::write(
+            &config_path,
+            r#"{"mailAccessPolicy":{"allowPrivateIm":false,"allowSameTeamDelegation":false}}"#,
+        )
+        .unwrap();
+
+        let store = MailAccountStore::new(config_path.clone(), Arc::new(MemoryVault::default()));
+        let delegated_turn = SessionProcessSource {
+            product_session_id: "s-helper".into(),
+            workspace_path: PathBuf::from("/ws-butler"),
+            interactive: false,
+            attended_desktop: false,
+            background_desktop_completion: false,
+            active_turn_origin: Some(TurnOriginKind::SessionInbox),
+            active_delegation: Some(DelegationProvenance {
+                root_origin: DelegationRootOrigin::Desktop,
+                origin_team_agent_id: "team-butler".into(),
+                hop: 1,
+            }),
+            is_builtin_runtime: true,
+            active_task_id: None,
+            active_turn_id: Some("msg-hot-1".into()),
+        };
+
+        let policy_before = store.access_policy().unwrap();
+        assert_eq!(
+            admit_caller(
+                Some(&delegated_turn),
+                MailOperation::ReadOnly,
+                &policy_before,
+                |_| false,
+                same_team,
+                no_task,
+            ),
+            Err(CallerRefusal::NonDesktopTurn)
+        );
+
+        // Mutate config.json on disk in-place without recreating store or restarting process.
+        std::fs::write(
+            &config_path,
+            r#"{"mailAccessPolicy":{"allowPrivateIm":false,"allowSameTeamDelegation":true}}"#,
+        )
+        .unwrap();
+        let policy_after = store.access_policy().unwrap();
+        assert!(admit_caller(
+            Some(&delegated_turn),
+            MailOperation::ReadOnly,
+            &policy_after,
+            |_| false,
+            same_team,
+            no_task,
+        )
+        .is_ok());
     }
 
     #[test]
