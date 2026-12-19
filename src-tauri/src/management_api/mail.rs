@@ -1246,7 +1246,7 @@ mod tests {
             active_delegation: Some(minted.clone()),
             is_builtin_runtime: true,
             active_task_id: None,
-            active_turn_id: Some(req.id.clone()),
+            active_turn_id: Some(req.message_id.clone()),
         };
         for allow_private_im in [false, true] {
             let pol = policy(allow_private_im, true, false);
@@ -1418,7 +1418,7 @@ mod tests {
         )
         .unwrap();
 
-        let store = MailAccountStore::new(config_path.clone(), Arc::new(MemoryVault::new()));
+        let store = MailAccountStore::new(config_path.clone(), Arc::new(MemoryVault::default()));
         let delegated_turn = SessionProcessSource {
             product_session_id: "s-helper".into(),
             workspace_path: PathBuf::from("/ws-butler"),
