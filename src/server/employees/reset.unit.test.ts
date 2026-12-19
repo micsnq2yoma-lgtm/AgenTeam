@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -356,18 +356,93 @@ describe('employee reset self-heals shadow session ownership conflicts', () => {
   });
 
   it.each([
-    ['two named formal employees', [formal, { ...shadow, id: 'emp-other', name: '另一个正式员工', roleTitle: '审校' }]],
-    ['a shadow with roleTitle', [formal, { ...shadow, roleTitle: '审校' }]],
-    ['a renamed shadow', [formal, { ...shadow, name: '发票管家 (2)' }]],
-    ['a shadow in another team', [formal, { ...shadow, teamAgentId: 'team-other' }]],
-    ['a shadow with archived sessions', [formal, { ...shadow, archivedSessionIds: ['prev'] }]],
-    ['two shadow shells', [{ ...shadow }, { ...shadow, id: 'target-shadow', name: 'New Chat' }]],
-  ])('leaves %s untouched and keeps reset failing as ambiguous', async (_label, employees) => {
+    ['two named formal employees', [formal, { ...shadow, id: 'emp-other', name: '另一个正式员工', roleTitle: '审校' }], formal.id],
+    ['a shadow with roleTitle', [formal, { ...shadow, roleTitle: '审校' }], formal.id],
+    ['a renamed shadow', [formal, { ...shadow, name: '发票管家 (2)' }], formal.id],
+    ['a shadow in another team', [formal, { ...shadow, teamAgentId: 'team-other' }], formal.id],
+    ['a shadow with archived sessions', [formal, { ...shadow, archivedSessionIds: ['prev'] }], formal.id],
+    ['two shadow shells', [{ ...shadow }, { ...shadow, id: 'target-shadow', name: 'New Chat' }], shadow.id],
+  ])('leaves %s untouched and keeps reset failing as ambiguous', async (_label, employees, employeeId) => {
     const test = incidentFixture(employees);
+    const before = readFileSync(join(test.homeDir, 'employees.json'), 'utf8');
+    const result = await handleEmployeeReset({ employeeId }, test.deps);
+    expect(result.success).toBe(false);
+    expect(result.error).toBeTruthy();
+    expect(result.code).not.toBe('employee_not_found');
+    expect(readFileSync(join(test.homeDir, 'employees.json'), 'utf8')).toBe(before);
+  });
+
+  it.each([
+    ['channel binding', (test: ReturnType<typeof incidentFixture>) => {
+      writeFileSync(
+        join(test.homeDir, 'config.json'),
+        JSON.stringify({ agents: [{ id: 'team', channels: [{ id: 'channel', boundEmployeeId: target }] }] }),
+      );
+    }],
+    ['a mismatched explicit session owner', (test: ReturnType<typeof incidentFixture>) => {
+      const rows = JSON.parse(readFileSync(test.sessionsPath, 'utf8')) as Array<Record<string, unknown>>;
+      rows[1]!.employeeId = 'someone-else';
+      writeFileSync(test.sessionsPath, JSON.stringify(rows));
+    }],
+    ['a third-party archive of the target', (test: ReturnType<typeof incidentFixture>) => {
+      const store = readEmployeesStoreStrict({ homeDir: test.homeDir });
+      store.employees.push({
+        ...formal, id: 'emp-third', name: '第三方员工', activeSessionId: 'third-session',
+        archivedSessionIds: [target],
+      });
+      writeEmployeesStore(store, { homeDir: test.homeDir });
+    }],
+    ['a workspace persona directory', (test: ReturnType<typeof incidentFixture>) => {
+      mkdirSync(join(test.homeDir, 'workspace', 'employees', target), { recursive: true });
+    }],
+    ['a session persona file', (test: ReturnType<typeof incidentFixture>) => {
+      mkdirSync(join(test.homeDir, 'sessions-v2'), { recursive: true });
+      writeFileSync(join(test.homeDir, 'sessions-v2', `${target}.persona.md`), 'persona');
+    }],
+  ])('refuses to heal a formal/shadow conflict protected by %s', async (_label, mutate) => {
+    const test = incidentFixture();
+    mutate(test);
     const before = readFileSync(join(test.homeDir, 'employees.json'), 'utf8');
     const result = await handleEmployeeReset({ employeeId: formal.id }, test.deps);
     expect(result.success).toBe(false);
     expect(result.error).toBeTruthy();
     expect(readFileSync(join(test.homeDir, 'employees.json'), 'utf8')).toBe(before);
+  });
+
+  it('heals when the target session explicitly belongs to the formal employee', async () => {
+    const test = incidentFixture();
+    const rows = JSON.parse(readFileSync(test.sessionsPath, 'utf8')) as Array<Record<string, unknown>>;
+    rows[1]!.employeeId = formal.id;
+    writeFileSync(test.sessionsPath, JSON.stringify(rows));
+    const result = await handleEmployeeReset({ employeeId: formal.id }, test.deps);
+    expect(result.success).toBe(true);
+    const store = readEmployeesStoreStrict({ homeDir: test.homeDir });
+    expect(store.employees).toHaveLength(1);
+    expect(store.employees[0]?.id).toBe(formal.id);
+    expect(store.deletedEmployeeIds).toContain(target);
+  });
+
+  it('resetting an unrelated employee does not repair a formal/shadow conflict pair', async () => {
+    const independent = {
+      id: 'emp-independent', teamAgentId: 'team', name: '独立员工', activeSessionId: 'ind-old',
+      archivedSessionIds: [], createdAt: '2026-01-01', updatedAt: '2026-01-01',
+    };
+    const test = incidentFixture([shadow, formal, independent]);
+    const rows = JSON.parse(readFileSync(test.sessionsPath, 'utf8')) as Array<Record<string, unknown>>;
+    rows.push({ id: 'ind-old', agentDir: test.homeDir, employeeId: independent.id, ...legacy });
+    writeFileSync(test.sessionsPath, JSON.stringify(rows));
+    const storeBefore = readEmployeesStoreStrict({ homeDir: test.homeDir });
+    const pairBefore = storeBefore.employees.filter(row => row.id !== independent.id);
+    test.deps.acquireResetLease = async () => ({
+      ok: true as const, previousSessionId: 'ind-old', activeSessionId: 'ind-old',
+      lease: { employeeId: independent.id, previousSessionId: 'ind-old', release: async () => {} },
+    });
+    const result = await handleEmployeeReset({ employeeId: independent.id }, test.deps);
+    expect(result.success).toBe(true);
+    const storeAfter = readEmployeesStoreStrict({ homeDir: test.homeDir });
+    expect(storeAfter.employees.filter(row => row.id !== independent.id)).toEqual(pairBefore);
+    expect(storeAfter.employees.find(row => row.id === independent.id)?.activeSessionId)
+      .toBe(result.activeSessionId);
+    expect(storeAfter.deletedEmployeeIds).not.toContain(target);
   });
 });

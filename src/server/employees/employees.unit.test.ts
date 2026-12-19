@@ -2495,4 +2495,59 @@ describe('legacy employee records without teamAgentId', () => {
     expect(receipt.error).toBeTruthy();
     expect(readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8')).toBe(before);
   });
+
+  it.each([
+    ['channel binding', async (homeDir: string, target: string) => {
+      writeFileSync(
+        join(homeDir, 'config.json'),
+        JSON.stringify({ agents: [{ id: 'team-invoice', channels: [{ id: 'channel', boundEmployeeId: target }] }] }),
+      );
+    }],
+    ['explicit session owner', async (homeDir: string, target: string) => {
+      writeFileSync(
+        join(homeDir, 'sessions.json'),
+        JSON.stringify([{ id: target, agentDir: homeDir, title: 'New Chat', employeeId: 'emp-f9fdf4cf' }]),
+      );
+    }],
+    ['workspace persona directory', async (homeDir: string, target: string) => {
+      await mkdir(join(homeDir, 'workspace', 'employees', target), { recursive: true });
+    }],
+  ])('rebindEmployeeForContinuationSession refuses to evict a shadow protected by %s', async (_label, mutate) => {
+    const homeDir = await makeTempDir();
+    const target = 'bc0226b8-7cda-4d7e-90c7-c0242a717799';
+    const formal = {
+      id: 'emp-f9fdf4cf',
+      teamAgentId: 'team-invoice',
+      name: '发票管家',
+      activeSessionId: 'sess-old',
+      archivedSessionIds: [],
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    const shadow = {
+      id: target,
+      teamAgentId: 'team-invoice',
+      name: 'New Chat',
+      activeSessionId: target,
+      archivedSessionIds: [],
+      createdAt: '2026-12-01T00:00:01.000Z',
+      updatedAt: '2026-12-01T00:00:01.000Z',
+    };
+    writeEmployeesStore(
+      { version: 1, employees: [shadow, formal], deletedEmployeeIds: [], deletedSessionIds: [] },
+      { homeDir },
+    );
+    await mutate(homeDir, target);
+    const before = readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8');
+    const receipt = await rebindEmployeeForContinuationSession(
+      'sess-old',
+      target,
+      { runtime: 'builtin', providerId: 'deepseek', model: 'deepseek-chat' },
+      { homeDir },
+    );
+    expect(receipt.ok).toBe(false);
+    expect(receipt.matched).toBe(0);
+    expect(receipt.error).toBe('target_session_conflict');
+    expect(readFileSync(resolveEmployeesFilePath({ homeDir }), 'utf8')).toBe(before);
+  });
 });
