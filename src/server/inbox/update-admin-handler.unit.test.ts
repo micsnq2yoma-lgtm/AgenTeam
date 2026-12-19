@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   syncEmployeeNameForSession: vi.fn(),
   syncEmployeeConfigForSession: vi.fn(),
   rebindEmployeeForContinuationSession: vi.fn(),
+  findEmployeeByActiveSessionId: vi.fn(),
   assertUniqueEmployeeNameForSessionRename: vi.fn(),
 }));
 
@@ -34,6 +35,7 @@ vi.mock('../employees/employee-store', async (importOriginal) => {
     syncEmployeeNameForSession: mocks.syncEmployeeNameForSession,
     syncEmployeeConfigForSession: mocks.syncEmployeeConfigForSession,
     rebindEmployeeForContinuationSession: mocks.rebindEmployeeForContinuationSession,
+    findEmployeeByActiveSessionId: mocks.findEmployeeByActiveSessionId,
     assertUniqueEmployeeNameForSessionRename: mocks.assertUniqueEmployeeNameForSessionRename,
   };
 });
@@ -88,6 +90,7 @@ describe('handleAdminSessionUpdate', () => {
     mocks.deleteSession.mockResolvedValue({ deleted: true });
     mocks.syncEmployeeConfigForSession.mockResolvedValue(employeeReceipt);
     mocks.rebindEmployeeForContinuationSession.mockResolvedValue(employeeReceipt);
+    mocks.findEmployeeByActiveSessionId.mockReturnValue(undefined);
     mocks.syncEmployeeNameForSession.mockReturnValue(undefined);
     mocks.assertUniqueEmployeeNameForSessionRename.mockReturnValue(undefined);
     mocks.cancellableFetch.mockResolvedValue(
@@ -403,6 +406,29 @@ describe('handleAdminSessionUpdate', () => {
       agentDir: '/workspace/app',
       title: 'Initial Title',
     });
+  });
+
+  it('stamps the bound employee id on a continuation born from an unlabelled predecessor session', async () => {
+    const existing = makeSession({
+      id: 'emp-session-unlabelled',
+      runtime: 'antigravity',
+      runtimeSource: 'system-cli',
+      model: 'gemini-4-neon-max',
+      origin: { kind: 'desktop', surface: 'session_fork' },
+    });
+    mocks.getSessionMetadata.mockReturnValue(existing);
+    mockContinuation(existing);
+    mocks.findEmployeeByActiveSessionId.mockReturnValue({ id: 'emp-9', activeSessionId: existing.id });
+
+    const result = await handleAdminSessionUpdate(
+      { sessionId: existing.id, runtime: 'codex', providerId: 'codex-sub', model: 'gpt-6.3-astra' },
+      makeDeps({ currentSessionId: existing.id }),
+    );
+
+    expect(result.status).toBe(200);
+    expect(mocks.findEmployeeByActiveSessionId).toHaveBeenCalledWith(existing.id, { readOnly: true });
+    const snapshot = mocks.createSession.mock.calls[0]?.[1] as Partial<SessionMetadata>;
+    expect(snapshot.employeeId).toBe('emp-9');
   });
 
   it('cleans stale codex-sub identity and invalid minimal effort when switching from codex to antigravity', async () => {

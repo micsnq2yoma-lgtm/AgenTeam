@@ -14,6 +14,7 @@ import {
 import {
   assertUniqueEmployeeNameForSessionRename,
   DuplicateEmployeeNameError,
+  findEmployeeByActiveSessionId,
   rebindEmployeeForContinuationSession,
   syncEmployeeConfigForSession,
   syncEmployeeNameForSession,
@@ -484,6 +485,8 @@ export async function handleAdminSessionUpdate(
                 : undefined))
           : undefined;
 
+      const continuationEmployeeId = existingMeta.employeeId
+        ?? findEmployeeByActiveSessionId(existingMeta.id, { readOnly: true })?.id;
       const continuationSnapshot: Partial<SessionMetadata> = {
         ...forkBase,
         runtime: resolved.runtime,
@@ -497,7 +500,7 @@ export async function handleAdminSessionUpdate(
         // Preserve product ownership facts so the continuation keeps its
         // Employee persona/guardrails and product origin projection.
         origin: existingMeta.origin,
-        employeeId: existingMeta.employeeId,
+        employeeId: continuationEmployeeId,
         // Cross-runtime continuation never projects predecessor env/secrets.
         providerEnvJson: undefined,
         configSnapshotAt: nowIso,

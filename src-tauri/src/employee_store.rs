@@ -1390,7 +1390,7 @@ fn ensure_migrated_in_dir_excluding_locked(
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let snapshot_before = read_store_snapshot(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
-    let deleted_emp_set: HashSet<String> = store.deleted_employee_ids.iter().cloned().collect();
+    let mut deleted_emp_set: HashSet<String> = store.deleted_employee_ids.iter().cloned().collect();
     let deleted_sess_set: HashSet<String> = store.deleted_session_ids.iter().cloned().collect();
     // A missing/ambiguous session or project snapshot is not evidence that
     // the desk itself was deleted. Exclude it from migration, not from disk.
@@ -1410,6 +1410,9 @@ fn ensure_migrated_in_dir_excluding_locked(
         });
     }
     let pruned = before_prune.saturating_sub(store.employees.len() + unresolved.len());
+    let shadow_healed = heal_shadow_employee_conflicts(&mut store);
+    let shadow_healed_count = shadow_healed.len();
+    deleted_emp_set.extend(shadow_healed);
 
     let sessions = read_sessions_array(data_dir);
 
@@ -1691,11 +1694,23 @@ fn ensure_migrated_in_dir_excluding_locked(
     let deduplicated = dedup_renames.len();
     session_title_renames.extend(dedup_renames);
 
-    if promoted > 0 || healed > 0 || repaired > 0 || deduplicated > 0 || pruned > 0 {
+    if promoted > 0
+        || healed > 0
+        || repaired > 0
+        || deduplicated > 0
+        || pruned > 0
+        || shadow_healed_count > 0
+    {
         store.employees.extend(unresolved);
         ensure_store_snapshot_unchanged(data_dir, &snapshot_before)?;
         write_store_file_unlocked(data_dir, &store)?;
         sync_renamed_session_titles_unlocked(data_dir, &session_title_renames);
+        if shadow_healed_count > 0 {
+            ulog_info!(
+                "[employee-store] Removed {} auto-promoted shadow EmployeeRecord(s)",
+                shadow_healed_count
+            );
+        }
         if promoted > 0 {
             ulog_info!(
                 "[employee-store] Promoted {} existing session(s) into EmployeeRecord(s)",
@@ -2003,6 +2018,44 @@ pub fn update_employee_in_dir(
                 }
             }
 
+            let active_patch = if let Some(active_session_id) = patch.active_session_id.as_deref() {
+                let trimmed = active_session_id.trim();
+                if trimmed.is_empty() {
+                    return Err("activeSessionId 不能为空".to_string());
+                }
+                if store.deleted_session_ids.iter().any(|id| id == trimmed)
+                    || store.deleted_employee_ids.iter().any(|id| id == trimmed)
+                {
+                    return Err("Session is deleted".into());
+                }
+                if store
+                    .employees
+                    .iter()
+                    .find(|item| item.id == employee_id)
+                    .is_some_and(|current| {
+                        current
+                            .archived_session_ids
+                            .iter()
+                            .any(|id| id == trimmed)
+                    })
+                {
+                    return Err("Session already archived".into());
+                }
+                if store.employees.iter().any(|item| {
+                    item.id != employee_id
+                        && !store.deleted_employee_ids.contains(&item.id)
+                        && !store.deleted_session_ids.contains(&item.active_session_id)
+                        && (item.active_session_id.trim() == trimmed
+                            || item.id.trim() == trimmed
+                            || item.archived_session_ids.iter().any(|id| id == trimmed))
+                }) {
+                    return Err("Conflicting active session owners".into());
+                }
+                Some(trimmed.to_string())
+            } else {
+                None
+            };
+
             let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
                 return Err(format!("未找到智能体 '{employee_id}'"));
             };
@@ -2026,12 +2079,8 @@ pub fn update_employee_in_dir(
             if let Some(workdir_id) = patch.workdir_id {
                 emp.workdir_id = normalize_opt_string(workdir_id);
             }
-            if let Some(active_session_id) = patch.active_session_id {
-                let trimmed = active_session_id.trim();
-                if trimmed.is_empty() {
-                    return Err("activeSessionId 不能为空".to_string());
-                }
-                emp.active_session_id = trimmed.to_string();
+            if let Some(trimmed) = active_patch {
+                emp.active_session_id = trimmed;
             }
             emp.updated_at = now_rfc3339();
             let updated = emp.clone();
@@ -2273,6 +2322,114 @@ fn has_desk_data(emp: &EmployeeRecord) -> bool {
         || !emp.archived_session_ids.is_empty()
 }
 
+fn is_placeholder_employee_name(name: &str) -> bool {
+    matches!(
+        name.trim(),
+        "New Chat" | "New Tab" | "新对话" | "未命名智能体"
+    )
+}
+
+fn is_shadow_shell_employee(emp: &EmployeeRecord) -> bool {
+    let id = emp.id.trim();
+    let active = emp.active_session_id.trim();
+    !id.is_empty()
+        && id == active
+        && is_placeholder_employee_name(&emp.name)
+        && !has_desk_data(emp)
+        && emp.extra.is_empty()
+}
+
+fn is_formal_employee_record(emp: &EmployeeRecord) -> bool {
+    !is_shadow_shell_employee(emp)
+        && (emp.id.trim().starts_with("emp-")
+            || !is_placeholder_employee_name(&emp.name)
+            || has_desk_data(emp)
+            || !emp.extra.is_empty())
+}
+
+/// Pure, idempotent roster repair. Only a conflict group with exactly one
+/// formal employee and one or more same-team placeholder shadow shells sharing
+/// the active session is healed. The shadow employee id is tombstoned in
+/// `deleted_employee_ids`; sessions and `deleted_session_ids` stay untouched.
+fn heal_shadow_employee_conflicts(store: &mut EmployeeStoreFile) -> Vec<String> {
+    let deleted_emp: HashSet<String> = store.deleted_employee_ids.iter().cloned().collect();
+    let deleted_sess: HashSet<String> = store.deleted_session_ids.iter().cloned().collect();
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (idx, emp) in store.employees.iter().enumerate() {
+        if deleted_emp.contains(&emp.id) || deleted_sess.contains(&emp.active_session_id) {
+            continue;
+        }
+        let active = emp.active_session_id.trim();
+        if active.is_empty() {
+            continue;
+        }
+        groups.entry(active.to_string()).or_default().push(idx);
+    }
+    let mut removed: HashSet<String> = HashSet::new();
+    for (active, indices) in &groups {
+        if indices.len() < 2 || deleted_sess.contains(active) {
+            continue;
+        }
+        let team = store.employees[indices[0]].team_agent_id.trim();
+        if team.is_empty()
+            || indices
+                .iter()
+                .any(|&i| store.employees[i].team_agent_id.trim() != team)
+        {
+            continue;
+        }
+        let formal = indices
+            .iter()
+            .filter(|&&i| is_formal_employee_record(&store.employees[i]))
+            .count();
+        let shadows: Vec<&EmployeeRecord> = indices
+            .iter()
+            .map(|&i| &store.employees[i])
+            .filter(|emp| is_shadow_shell_employee(emp))
+            .collect();
+        if formal != 1 || shadows.len() != indices.len() - 1 {
+            continue;
+        }
+        if shadows.iter().any(|emp| deleted_sess.contains(&emp.id)) {
+            continue;
+        }
+        for emp in shadows {
+            removed.insert(emp.id.clone());
+        }
+    }
+    if removed.is_empty() {
+        return Vec::new();
+    }
+    store.employees.retain(|emp| !removed.contains(&emp.id));
+    let mut removed_ids: Vec<String> = removed.into_iter().collect();
+    removed_ids.sort();
+    for id in &removed_ids {
+        if !store.deleted_employee_ids.contains(id) {
+            store.deleted_employee_ids.push(id.clone());
+        }
+    }
+    removed_ids
+}
+
+fn heal_shadow_employee_conflicts_in_dir(data_dir: &Path) -> Result<usize, String> {
+    if !data_dir.exists() {
+        return Ok(0);
+    }
+    with_employees_file_lock(data_dir, || {
+        modify_employees_store_locked(data_dir, |store| {
+            let removed = heal_shadow_employee_conflicts(store);
+            let count = removed.len();
+            if count > 0 {
+                ulog_info!(
+                    "[employee-store] Removed {} auto-promoted shadow EmployeeRecord(s)",
+                    count
+                );
+            }
+            Ok((count, count > 0))
+        })
+    })
+}
+
 // An employeeId on the session cannot prove that another desk is disposable.
 pub fn reset_employee_turn_in_dir(
     data_dir: &Path,
@@ -2300,6 +2457,7 @@ fn commit_turn(
 ) -> Result<EmployeeRecord, String> {
     let attempt: Result<Result<EmployeeRecord, String>, String> =
         modify_employees_store(data_dir, |store| {
+            let mut dirty = !heal_shadow_employee_conflicts(store).is_empty();
             let sessions = read_sessions_array(data_dir);
             if store
                 .deleted_session_ids
@@ -2322,7 +2480,49 @@ fn commit_turn(
                             root == data_dir && (id == employee_id || sid == new_session_id)
                         }))
             {
-                return Ok((Err("Employee turn ownership changed".into()), false));
+                return Ok((Err("Employee turn ownership changed".into()), dirty));
+            }
+            let source_team = store
+                .employees
+                .iter()
+                .find(|item| item.id == employee_id && !store.deleted_employee_ids.contains(&item.id))
+                .map(|item| item.team_agent_id.trim().to_string())
+                .unwrap_or_default();
+            if !source_team.is_empty()
+                && !store.deleted_employee_ids.iter().any(|id| id == new_session_id)
+                && !store.deleted_session_ids.iter().any(|id| id == new_session_id)
+            {
+                let blockers: Vec<&EmployeeRecord> = store
+                    .employees
+                    .iter()
+                    .filter(|item| {
+                        item.id != employee_id
+                            && !store.deleted_employee_ids.contains(&item.id)
+                            && (item.active_session_id.trim() == new_session_id
+                                || item.id.trim() == new_session_id
+                                || item.archived_session_ids.iter().any(|id| id == new_session_id))
+                    })
+                    .collect();
+                if !blockers.is_empty() {
+                    let safe = blockers.len() == 1
+                        && blockers.iter().all(|item| {
+                            is_shadow_shell_employee(item)
+                                && item.active_session_id.trim() == new_session_id
+                                && item.team_agent_id.trim() == source_team
+                        });
+                    if !safe {
+                        return Ok((Err("Employee session already bound".into()), dirty));
+                    }
+                    let evicted: HashSet<String> =
+                        blockers.iter().map(|item| item.id.clone()).collect();
+                    store.employees.retain(|item| !evicted.contains(&item.id));
+                    for id in evicted {
+                        if !store.deleted_employee_ids.contains(&id) {
+                            store.deleted_employee_ids.push(id);
+                        }
+                    }
+                    dirty = true;
+                }
             }
             let source = store
                 .employees
@@ -2338,14 +2538,14 @@ fn commit_turn(
                         .iter()
                         .any(|id| id == new_session_id)
             }) {
-                return Ok((Err("Employee session already bound".into()), false));
+                return Ok((Err("Employee session already bound".into()), dirty));
             }
             let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
-                return Ok((Err(format!("未找到智能体 '{employee_id}'")), false));
+                return Ok((Err(format!("未找到智能体 '{employee_id}'")), dirty));
             };
 
             if expected.is_some_and(|source| source != emp.active_session_id) {
-                return Ok((Err("Employee turn superseded".into()), false));
+                return Ok((Err("Employee turn superseded".into()), dirty));
             }
             if emp.active_session_id != new_session_id {
                 let old_session_id = emp.active_session_id.clone();
@@ -2412,6 +2612,9 @@ pub(crate) fn checked_employee_session(
     if employee_id.is_empty() {
         return Ok(None);
     }
+    // Heal only the strict formal-plus-shadow-shell conflict before the raw
+    // ambiguity guard; every other conflict must stay visible and untouched.
+    heal_shadow_employee_conflicts_in_dir(data_dir)?;
     // Reject a pre-existing conflict before migration can perform incidental repairs.
     {
         let _guard = store_lock().read().map_err(|e| e.to_string())?;
@@ -4931,5 +5134,471 @@ mod tests {
         assert_eq!(reset.active_session_id, "sess-turn-2");
         assert_eq!(reset.archived_session_ids, vec!["sess-turn-1".to_string()]);
         assert!(!lock_path.exists(), "lock dir must be released after reset");
+    }
+
+    fn write_ownership_store_fixture(
+        dir: &Path,
+        employees: Value,
+        deleted_employee_ids: Value,
+        deleted_session_ids: Value,
+    ) -> String {
+        let raw = serde_json::to_string_pretty(&json!({
+            "version": 1,
+            "employees": employees,
+            "deletedEmployeeIds": deleted_employee_ids,
+            "deletedSessionIds": deleted_session_ids,
+        }))
+        .unwrap();
+        fs::write(dir.join(EMPLOYEES_FILENAME), &raw).unwrap();
+        raw
+    }
+
+    #[test]
+    fn ownership_migration_heals_formal_and_placeholder_shadow_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = "bc0226b8-7cda-4d7e-90c7-c0242a717799";
+        let old = "b3078acd-old";
+        let formal_id = "emp-f9fdf4cf";
+        write_ownership_store_fixture(
+            dir.path(),
+            json!([
+                {
+                    "id": formal_id,
+                    "teamAgentId": "team-invoice",
+                    "name": "发票管家",
+                    "roleTitle": "财务助理",
+                    "activeSessionId": target,
+                    "archivedSessionIds": [old],
+                    "createdAt": "2026-12-17T10:00:00.000Z",
+                    "updatedAt": "2026-12-17T11:00:00.000Z"
+                },
+                {
+                    "id": target,
+                    "teamAgentId": "team-invoice",
+                    "name": "New Chat",
+                    "activeSessionId": target,
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-17T10:30:00.000Z",
+                    "updatedAt": "2026-12-17T10:30:00.000Z"
+                }
+            ]),
+            json!(["past"]),
+            json!(["retired"]),
+        );
+        let sessions_raw = serde_json::to_string_pretty(&json!([
+            {
+                "id": target,
+                "agentId": "team-invoice",
+                "agentDir": "/work/invoice",
+                "title": "New Chat",
+                "titleSource": "auto",
+                "createdAt": "2026-12-17T10:30:00.000Z",
+                "lastActiveAt": "2026-12-17T10:30:00.000Z"
+            }
+        ]))
+        .unwrap();
+        fs::write(dir.path().join("sessions.json"), &sessions_raw).unwrap();
+
+        assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
+
+        let employees = list_employees_in_dir(dir.path(), None).unwrap();
+        assert_eq!(employees.len(), 1);
+        assert_eq!(employees[0].id, formal_id);
+        assert_eq!(employees[0].name, "发票管家");
+        assert_eq!(employees[0].active_session_id, target);
+        assert!(is_employee_deleted_in_dir(dir.path(), target));
+        assert!(is_employee_deleted_in_dir(dir.path(), "past"));
+        assert!(!is_session_deleted_in_dir(dir.path(), target));
+        assert!(is_session_deleted_in_dir(dir.path(), "retired"));
+        assert_eq!(fs::read_to_string(dir.path().join("sessions.json")).unwrap(), sessions_raw);
+        assert_eq!(
+            checked_employee_session(dir.path(), formal_id)
+                .unwrap()
+                .as_deref(),
+            Some(target)
+        );
+
+        let healed_raw = fs::read_to_string(dir.path().join(EMPLOYEES_FILENAME)).unwrap();
+        assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
+        assert_eq!(
+            fs::read_to_string(dir.path().join(EMPLOYEES_FILENAME)).unwrap(),
+            healed_raw,
+            "second migration pass must be a no-op"
+        );
+
+        let reset = reset_employee_turn_in_dir(dir.path(), formal_id, "new-chat-1").unwrap();
+        assert_eq!(reset.id, formal_id);
+        assert_eq!(reset.active_session_id, "new-chat-1");
+        assert_eq!(
+            reset.archived_session_ids,
+            vec![old.to_string(), target.to_string()]
+        );
+        assert_eq!(fs::read_to_string(dir.path().join("sessions.json")).unwrap(), sessions_raw);
+        assert!(!is_session_deleted_in_dir(dir.path(), target));
+    }
+
+    #[test]
+    fn ownership_shadow_heal_never_touches_ambiguous_or_customized_records() {
+        let target = "shared-session-id";
+        let diy_shadow = |name: &str, extra: Value, team: &str| {
+            let mut row = json!({
+                "id": target,
+                "teamAgentId": team,
+                "name": name,
+                "activeSessionId": target,
+                "archivedSessionIds": [],
+                "createdAt": "2026-12-17T10:30:00.000Z",
+                "updatedAt": "2026-12-17T10:30:00.000Z"
+            });
+            if let (Some(dst), Some(src)) = (row.as_object_mut(), extra.as_object()) {
+                for (key, value) in src {
+                    dst.insert(key.clone(), value.clone());
+                }
+            }
+            row
+        };
+        let formal = |id: &str, name: &str, team: &str| {
+            json!({
+                "id": id,
+                "teamAgentId": team,
+                "name": name,
+                "activeSessionId": target,
+                "archivedSessionIds": [],
+                "createdAt": "2026-12-17T10:00:00.000Z",
+                "updatedAt": "2026-12-17T11:00:00.000Z"
+            })
+        };
+        let cases: Vec<(&str, Value, &str)> = vec![
+            (
+                "two formal employees",
+                json!([
+                    formal("emp-formal", "发票管家", "team-a"),
+                    formal("emp-other", "报销专员", "team-a")
+                ]),
+                "emp-formal",
+            ),
+            (
+                "shadow carries roleTitle",
+                json!([
+                    formal("emp-formal", "发票管家", "team-a"),
+                    diy_shadow("New Chat", json!({"roleTitle": "财务助理"}), "team-a")
+                ]),
+                "emp-formal",
+            ),
+            (
+                "shadow renamed by user",
+                json!([
+                    formal("emp-formal", "发票管家", "team-a"),
+                    diy_shadow("我的常用会话", json!({}), "team-a")
+                ]),
+                "emp-formal",
+            ),
+            (
+                "shadow belongs to another team",
+                json!([
+                    formal("emp-formal", "发票管家", "team-a"),
+                    diy_shadow("New Chat", json!({}), "team-b")
+                ]),
+                "emp-formal",
+            ),
+            (
+                "shadow archived a turn",
+                json!([
+                    formal("emp-formal", "发票管家", "team-a"),
+                    diy_shadow("New Chat", json!({"archivedSessionIds": ["older"]}), "team-a")
+                ]),
+                "emp-formal",
+            ),
+            (
+                "two placeholder shadows",
+                json!([
+                    diy_shadow("New Chat", json!({}), "team-a"),
+                    {
+                        "id": "target-shadow",
+                        "teamAgentId": "team-a",
+                        "name": "新对话",
+                        "activeSessionId": target,
+                        "archivedSessionIds": [],
+                        "createdAt": "2026-12-17T10:30:00.000Z",
+                        "updatedAt": "2026-12-17T10:30:00.000Z"
+                    }
+                ]),
+                target,
+            ),
+        ];
+        for (label, employees, query_id) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let raw = write_ownership_store_fixture(
+                dir.path(),
+                employees,
+                json!([]),
+                json!([]),
+            );
+            fs::write(
+                dir.path().join("sessions.json"),
+                serde_json::to_string_pretty(&json!([
+                    {
+                        "id": target,
+                        "agentId": "team-a",
+                        "agentDir": "/work/team-a",
+                        "title": "New Chat",
+                        "titleSource": "auto",
+                        "createdAt": "2026-12-17T10:30:00.000Z",
+                        "lastActiveAt": "2026-12-17T10:30:00.000Z"
+                    }
+                ]))
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                ensure_migrated_in_dir(dir.path()).unwrap(),
+                0,
+                "{label}: migration must not promote or heal"
+            );
+            assert_eq!(
+                fs::read_to_string(dir.path().join(EMPLOYEES_FILENAME)).unwrap(),
+                raw,
+                "{label}: roster must stay untouched"
+            );
+            let err = checked_employee_session(dir.path(), query_id)
+                .expect_err("ambiguous ownership must stay visible");
+            assert_eq!(err.as_str(), AMBIGUOUS_SESSION, "{label}");
+            assert_eq!(
+                fs::read_to_string(dir.path().join(EMPLOYEES_FILENAME)).unwrap(),
+                raw,
+                "{label}: checked routing must stay read-only on unfixable conflicts"
+            );
+        }
+    }
+
+    #[test]
+    fn ownership_migration_skips_fresh_session_in_employee_commit_window() {
+        for explicit_binding in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let old = "old-session";
+            let fresh = "fresh-session";
+            let raw = write_ownership_store_fixture(
+                dir.path(),
+                json!([{
+                    "id": "emp-1",
+                    "teamAgentId": "team-a",
+                    "name": "发票管家",
+                    "roleTitle": "财务助理",
+                    "activeSessionId": old,
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-10T10:00:00.000Z",
+                    "updatedAt": "2026-12-10T11:00:00.000Z"
+                }]),
+                json!([]),
+                json!([]),
+            );
+            let sessions = {
+                let mut target_row = json!({
+                    "id": fresh,
+                    "agentId": "team-a",
+                    "agentDir": "/work/team-a",
+                    "title": "发票管家",
+                    "titleSource": "user",
+                    "createdAt": "2026-12-10T12:00:00.000Z",
+                    "lastActiveAt": "2026-12-10T12:00:00.000Z"
+                });
+                if explicit_binding {
+                    target_row["employeeId"] = json!("emp-1");
+                }
+                json!([
+                    {
+                        "id": old,
+                        "agentId": "team-a",
+                        "agentDir": "/work/team-a",
+                        "title": "发票管家",
+                        "titleSource": "user",
+                        "employeeId": "emp-1",
+                        "createdAt": "2026-12-10T10:00:00.000Z",
+                        "lastActiveAt": "2026-12-10T11:00:00.000Z"
+                    },
+                    target_row
+                ])
+            };
+            fs::write(
+                dir.path().join("sessions.json"),
+                serde_json::to_string_pretty(&sessions).unwrap(),
+            )
+            .unwrap();
+
+            if explicit_binding {
+                assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
+                assert_eq!(
+                    fs::read_to_string(dir.path().join(EMPLOYEES_FILENAME)).unwrap(),
+                    raw,
+                    "explicit employeeId must block shadow promotion"
+                );
+                assert_eq!(list_employees_in_dir(dir.path(), None).unwrap().len(), 1);
+                let committed = reset_employee_turn_in_dir(dir.path(), "emp-1", fresh).unwrap();
+                assert_eq!(committed.active_session_id, fresh);
+                assert_eq!(committed.archived_session_ids, vec![old.to_string()]);
+            } else {
+                let turn = PublishedTurn::reserve_in(
+                    dir.path().to_path_buf(),
+                    "emp-1".into(),
+                    old,
+                    fresh,
+                )
+                .unwrap();
+                assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
+                assert_eq!(
+                    fs::read_to_string(dir.path().join(EMPLOYEES_FILENAME)).unwrap(),
+                    raw,
+                    "in-flight turn target must block shadow promotion"
+                );
+                let rows = list_employees_in_dir(dir.path(), None).unwrap();
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].id, "emp-1");
+                assert_eq!(rows[0].active_session_id, old);
+                turn.commit(fresh).unwrap();
+                drop(turn);
+                let rows = list_employees_in_dir(dir.path(), None).unwrap();
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].id, "emp-1");
+                assert_eq!(rows[0].active_session_id, fresh);
+                assert_eq!(rows[0].archived_session_ids, vec![old.to_string()]);
+                assert!(!is_employee_deleted_in_dir(dir.path(), fresh));
+            }
+        }
+    }
+
+    #[test]
+    fn ownership_reset_evicts_safe_target_shadow_but_rejects_formal_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = "old-session";
+        let target = "shadow-target-session";
+        write_ownership_store_fixture(
+            dir.path(),
+            json!([
+                {
+                    "id": "emp-9",
+                    "teamAgentId": "team-a",
+                    "name": "发票管家",
+                    "activeSessionId": old,
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-17T10:00:00.000Z",
+                    "updatedAt": "2026-12-17T11:00:00.000Z"
+                },
+                {
+                    "id": target,
+                    "teamAgentId": "team-a",
+                    "name": "New Chat",
+                    "activeSessionId": target,
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-17T10:30:00.000Z",
+                    "updatedAt": "2026-12-17T10:30:00.000Z"
+                }
+            ]),
+            json!([]),
+            json!([]),
+        );
+        let sessions_raw = serde_json::to_string_pretty(&json!([
+            {
+                "id": target,
+                "agentId": "team-a",
+                "agentDir": "/work/team-a",
+                "title": "New Chat",
+                "titleSource": "auto",
+                "createdAt": "2026-12-17T10:30:00.000Z",
+                "lastActiveAt": "2026-12-17T10:30:00.000Z"
+            }
+        ]))
+        .unwrap();
+        fs::write(dir.path().join("sessions.json"), &sessions_raw).unwrap();
+
+        let reset = reset_employee_turn_in_dir(dir.path(), "emp-9", target).unwrap();
+        assert_eq!(reset.id, "emp-9");
+        assert_eq!(reset.active_session_id, target);
+        assert_eq!(reset.archived_session_ids, vec![old.to_string()]);
+        let rows = list_employees_in_dir(dir.path(), None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "emp-9");
+        assert!(is_employee_deleted_in_dir(dir.path(), target));
+        assert!(!is_session_deleted_in_dir(dir.path(), target));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("sessions.json")).unwrap(),
+            sessions_raw
+        );
+
+        let conflict_dir = tempfile::tempdir().unwrap();
+        let raw = write_ownership_store_fixture(
+            conflict_dir.path(),
+            json!([
+                {
+                    "id": "emp-9",
+                    "teamAgentId": "team-a",
+                    "name": "发票管家",
+                    "activeSessionId": old,
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-17T10:00:00.000Z",
+                    "updatedAt": "2026-12-17T11:00:00.000Z"
+                },
+                {
+                    "id": "emp-other",
+                    "teamAgentId": "team-a",
+                    "name": "报销专员",
+                    "activeSessionId": target,
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-17T10:30:00.000Z",
+                    "updatedAt": "2026-12-17T10:30:00.000Z"
+                }
+            ]),
+            json!([]),
+            json!([]),
+        );
+        let err = reset_employee_turn_in_dir(conflict_dir.path(), "emp-9", target)
+            .expect_err("formal occupant must keep the ambiguity guard");
+        assert_eq!(err, "Employee session already bound");
+        assert_eq!(
+            fs::read_to_string(conflict_dir.path().join(EMPLOYEES_FILENAME)).unwrap(),
+            raw
+        );
+
+        let double_shadow_dir = tempfile::tempdir().unwrap();
+        let raw = write_ownership_store_fixture(
+            double_shadow_dir.path(),
+            json!([
+                {
+                    "id": "emp-9",
+                    "teamAgentId": "team-a",
+                    "name": "发票管家",
+                    "activeSessionId": old,
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-17T10:00:00.000Z",
+                    "updatedAt": "2026-12-17T11:00:00.000Z"
+                },
+                {
+                    "id": target,
+                    "teamAgentId": "team-a",
+                    "name": "New Chat",
+                    "activeSessionId": target,
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-17T10:30:00.000Z",
+                    "updatedAt": "2026-12-17T10:30:00.000Z"
+                },
+                {
+                    "id": "target-shadow",
+                    "teamAgentId": "team-a",
+                    "name": "新对话",
+                    "activeSessionId": target,
+                    "archivedSessionIds": [],
+                    "createdAt": "2026-12-17T10:31:00.000Z",
+                    "updatedAt": "2026-12-17T10:31:00.000Z"
+                }
+            ]),
+            json!([]),
+            json!([]),
+        );
+        let err = reset_employee_turn_in_dir(double_shadow_dir.path(), "emp-9", target)
+            .expect_err("multiple shadow shells must stay ambiguous");
+        assert_eq!(err, "Employee session already bound");
+        assert_eq!(
+            fs::read_to_string(double_shadow_dir.path().join(EMPLOYEES_FILENAME)).unwrap(),
+            raw
+        );
     }
 }
