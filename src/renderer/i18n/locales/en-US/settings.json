@@ -1167,7 +1167,7 @@
     "knowledge": {
       "title": "Knowledge Bases",
       "subtitle": "Choose default knowledge bases bound to new sessions for this Agent. Existing sessions keep their own snapshot.",
-      "empty": "No knowledge bases yet. Switch to Knowledge on the Launcher to create one and import files.",
+      "empty": "No knowledge bases yet. Switch to Knowledge Management on the Launcher to create one and import files.",
       "saveFailed": "Could not save knowledge base bindings; please try again"
     },
     "agentList": {
