@@ -284,3 +284,90 @@ describe('employee reset preserves the active execution contract', () => {
     expect(test.release).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('employee reset self-heals shadow session ownership conflicts', () => {
+  const target = 'bc0226b8-7cda-4d7e-90c7-c0242a717799';
+  const formal = {
+    id: 'emp-f9fdf4cf', teamAgentId: 'team', name: '发票管家', activeSessionId: target,
+    archivedSessionIds: ['b3078acd-old'], createdAt: '2026-01-01', updatedAt: '2026-01-01',
+  };
+  const shadow = {
+    id: target, teamAgentId: 'team', name: 'New Chat', activeSessionId: target,
+    archivedSessionIds: [], createdAt: '2026-01-02', updatedAt: '2026-01-02',
+  };
+
+  function incidentFixture(employees: Record<string, unknown>[] = [shadow, formal]) {
+    const homeDir = mkdtempSync(join(tmpdir(), 'reset-shadow-'));
+    writeEmployeesStore(
+      { version: 1, employees: employees as never, deletedEmployeeIds: ['past'], deletedSessionIds: ['retired'] },
+      { homeDir },
+    );
+    const sessionsPath = join(homeDir, 'sessions.json');
+    const emptyTarget = { id: target, agentDir: homeDir, title: 'New Chat', ...legacy };
+    const archivedOld = { id: 'b3078acd-old', agentDir: homeDir, employeeId: formal.id, title: '历史' };
+    writeFileSync(sessionsPath, JSON.stringify([archivedOld, emptyTarget]));
+    const project = { id: 'project', agentId: 'team', name: 'Example', path: homeDir };
+    const identity = {
+      agentId: 'team', workspacePath: homeDir, project, projectId: project.id,
+      agent: { id: 'team', runtime: 'builtin', providerId: 'other', model: 'old-model' },
+    };
+    const registry = {
+      agentProjections: [identity], identities: [identity], projects: [project],
+      diagnostics: [], config: { providers: [{ id: 'old-provider', models: ['old-model'] }] },
+    } as unknown as Awaited<ReturnType<NonNullable<EmployeeAdminDeps['resolveRegistry']>>>;
+    const deps: EmployeeAdminDeps = {
+      homeDir, callerSessionId: 'caller', sourceKind: 'external-cli',
+      resolveRegistry: async () => registry,
+      saveMetadata: async meta => {
+        const rows = JSON.parse(readFileSync(sessionsPath, 'utf8')) as unknown[];
+        writeFileSync(sessionsPath, JSON.stringify([...rows, meta]));
+      },
+      emitReset: vi.fn(),
+      acquireResetLease: async () => ({
+        ok: true as const, previousSessionId: target, activeSessionId: target,
+        lease: { employeeId: formal.id, previousSessionId: target, release: async () => {} },
+      }),
+    };
+    return { homeDir, deps, sessionsPath };
+  }
+
+  it('keeps the formal employee, tombstones only the shadow id, preserves session files, and rotates to a new session', async () => {
+    const test = incidentFixture();
+    const result = await handleEmployeeReset({ employeeId: formal.id }, test.deps);
+    expect(result.success).toBe(true);
+    expect(result.previousSessionId).toBe(target);
+    expect(result.activeSessionId).not.toBe(target);
+    const store = readEmployeesStoreStrict({ homeDir: test.homeDir });
+    expect(store.employees).toEqual([
+      expect.objectContaining({
+        id: formal.id, name: '发票管家', activeSessionId: result.activeSessionId,
+        archivedSessionIds: ['b3078acd-old', target],
+      }),
+    ]);
+    expect(store.deletedEmployeeIds).toContain(target);
+    expect(store.deletedEmployeeIds).toContain('past');
+    expect(store.deletedSessionIds).not.toContain(target);
+    expect(store.deletedSessionIds).not.toContain('b3078acd-old');
+    const sessions = JSON.parse(readFileSync(test.sessionsPath, 'utf8')) as Array<{ id: string }>;
+    expect(sessions.filter(row => row.id !== result.activeSessionId)).toEqual([
+      expect.objectContaining({ id: 'b3078acd-old', employeeId: formal.id }),
+      expect.objectContaining({ id: target, title: 'New Chat' }),
+    ]);
+  });
+
+  it.each([
+    ['two named formal employees', [formal, { ...shadow, id: 'emp-other', name: '另一个正式员工', roleTitle: '审校' }]],
+    ['a shadow with roleTitle', [formal, { ...shadow, roleTitle: '审校' }]],
+    ['a renamed shadow', [formal, { ...shadow, name: '发票管家 (2)' }]],
+    ['a shadow in another team', [formal, { ...shadow, teamAgentId: 'team-other' }]],
+    ['a shadow with archived sessions', [formal, { ...shadow, archivedSessionIds: ['prev'] }]],
+    ['two shadow shells', [{ ...shadow }, { ...shadow, id: 'target-shadow', name: 'New Chat' }]],
+  ])('leaves %s untouched and keeps reset failing as ambiguous', async (_label, employees) => {
+    const test = incidentFixture(employees);
+    const before = readFileSync(join(test.homeDir, 'employees.json'), 'utf8');
+    const result = await handleEmployeeReset({ employeeId: formal.id }, test.deps);
+    expect(result.success).toBe(false);
+    expect(result.error).toBeTruthy();
+    expect(readFileSync(join(test.homeDir, 'employees.json'), 'utf8')).toBe(before);
+  });
+});

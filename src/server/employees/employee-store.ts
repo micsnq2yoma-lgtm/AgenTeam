@@ -1066,6 +1066,87 @@ const DEFAULT_EMPLOYEE_PLACEHOLDER_NAMES = new Set([
   '未命名智能体',
 ]);
 
+export function isPlaceholderEmployeeName(name: string): boolean {
+  return DEFAULT_EMPLOYEE_PLACEHOLDER_NAMES.has(name.trim());
+}
+
+function hasEmployeeDeskData(employee: EmployeeRecord): boolean {
+  return Boolean(
+    employee.roleTitle?.trim()
+    || employee.defaultTarget
+    || employee.permissionMode?.trim()
+    || employee.coordinatorGuardrails
+    || employee.workdirId?.trim()
+    || employee.archivedSessionIds.length > 0,
+  );
+}
+
+// An auto-promoted shell mirrors its session id as its own employee id and
+// carries no desk customization. Anything else is a user/formal record.
+export function isShadowShellEmployee(employee: EmployeeRecord): boolean {
+  const id = employee.id.trim();
+  const active = employee.activeSessionId.trim();
+  return Boolean(id) && id === active
+    && isPlaceholderEmployeeName(employee.name)
+    && !hasEmployeeDeskData(employee);
+}
+
+function isFormalEmployeeRecord(employee: EmployeeRecord): boolean {
+  return !isShadowShellEmployee(employee)
+    && (employee.id.trim().startsWith('emp-')
+      || !isPlaceholderEmployeeName(employee.name)
+      || hasEmployeeDeskData(employee));
+}
+
+function sameNonEmptyTeam(a: EmployeeRecord, b: EmployeeRecord): boolean {
+  const team = a.teamAgentId.trim();
+  return team.length > 0 && team === b.teamAgentId.trim();
+}
+
+// Pure, idempotent roster repair. Only conflicts where one formal employee and
+// at least one bare shadow shell share an active session are healed. The
+// shadow id is tombstoned as an employee only; sessions remain untouched.
+export function healShadowEmployeeConflictsUnlocked(store: EmployeesStoreState): string[] {
+  const deletedEmployees = new Set(store.deletedEmployeeIds);
+  const deletedSessions = new Set(store.deletedSessionIds);
+  const groups = new Map<string, EmployeeRecord[]>();
+  for (const employee of store.employees) {
+    if (deletedEmployees.has(employee.id) || deletedSessions.has(employee.activeSessionId)) continue;
+    const active = employee.activeSessionId.trim();
+    if (!active) continue;
+    const group = groups.get(active);
+    if (group) group.push(employee);
+    else groups.set(active, [employee]);
+  }
+  const removedIds = new Set<string>();
+  for (const [active, group] of groups) {
+    if (group.length < 2) continue;
+    if (deletedSessions.has(active) || !group.every(row => row.teamAgentId.trim().length > 0)) continue;
+    if (!group.every(row => sameNonEmptyTeam(group[0]!, row))) continue;
+    const formal = group.filter(isFormalEmployeeRecord);
+    const shadows = group.filter(isShadowShellEmployee);
+    if (formal.length !== 1 || shadows.length !== group.length - 1) continue;
+    if (shadows.some(shadow => deletedSessions.has(shadow.id))) continue;
+    for (const shadow of shadows) removedIds.add(shadow.id);
+  }
+  if (removedIds.size === 0) return [];
+  store.employees = store.employees.filter(employee => !removedIds.has(employee.id));
+  for (const id of removedIds) {
+    if (!store.deletedEmployeeIds.includes(id)) store.deletedEmployeeIds.push(id);
+  }
+  return [...removedIds];
+}
+
+export function healShadowEmployeeConflicts(options?: EmployeeStoreOptions): string[] {
+  return withEmployeesStoreLockSync(options, () => {
+    const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
+    const removed = healShadowEmployeeConflictsUnlocked(store);
+    if (removed.length === 0) return [];
+    writeEmployeesStoreUnlocked(store, options, initialRaw);
+    return removed;
+  });
+}
+
 /**
  * Keep a bound EmployeeRecord's `name` in sync when its active session is
  * renamed (explicitly by the user or via first-turn auto-title).
@@ -1377,6 +1458,7 @@ export async function rebindEmployeeForContinuationSession(
       },
       async () => {
         const { state: store, initialRaw } = readEmployeesStoreStrictWithSnapshotUnlocked(options);
+        healShadowEmployeeConflictsUnlocked(store);
         const protectedIds = reassignedDesks(store, options);
         const matched = store.employees.filter(
           (employee) => employee.activeSessionId === source && isVisibleEmployeeInStore(store, employee, protectedIds),
@@ -1384,8 +1466,34 @@ export async function rebindEmployeeForContinuationSession(
         if (matched.length === 0) {
           return { ok: true, matched: 0, updatedIds: [] };
         }
-        const updatedAt = new Date().toISOString();
         const matchedIds = new Set(matched.map((employee) => employee.id));
+        if (store.deletedSessionIds.includes(target)
+          || matched.some(employee => employee.archivedSessionIds.includes(target))) {
+          throw new Error('target_session_conflict');
+        }
+        const blockers = store.employees.filter(employee =>
+          !matchedIds.has(employee.id) && !store.deletedEmployeeIds.includes(employee.id)
+          && (employee.activeSessionId.trim() === target || employee.id.trim() === target
+            || employee.archivedSessionIds.includes(target)));
+        const targetTeam = matched[0]!.teamAgentId.trim();
+        const safeShadows = blockers.length === 1
+          && matched.every(employee => employee.teamAgentId.trim() === targetTeam)
+          && blockers.every(blocker =>
+            isShadowShellEmployee(blocker)
+            && blocker.activeSessionId.trim() === target
+            && blocker.teamAgentId.trim() === targetTeam
+            && !store.deletedSessionIds.includes(blocker.id));
+        if (blockers.length > 0 && !safeShadows) {
+          throw new Error('target_session_conflict');
+        }
+        if (safeShadows) {
+          const evictedIds = new Set(blockers.map(blocker => blocker.id));
+          store.employees = store.employees.filter(employee => !evictedIds.has(employee.id));
+          for (const id of evictedIds) {
+            if (!store.deletedEmployeeIds.includes(id)) store.deletedEmployeeIds.push(id);
+          }
+        }
+        const updatedAt = new Date().toISOString();
         const next = store.employees.map((employee) => {
           if (!matchedIds.has(employee.id)) return employee;
           const archived = employee.archivedSessionIds.includes(source)
@@ -1412,8 +1520,8 @@ export async function rebindEmployeeForContinuationSession(
           {
             version: store.version,
             employees: next,
-            deletedEmployeeIds: store.deletedEmployeeIds,
-            deletedSessionIds: store.deletedSessionIds,
+            deletedEmployeeIds: [...store.deletedEmployeeIds],
+            deletedSessionIds: [...store.deletedSessionIds],
           },
           options,
           initialRaw,
