@@ -102,6 +102,13 @@ export function useAntigravityCatalog({
 
   useEffect(() => {
     if (!shouldFetch) return;
+    const onFocus = () => setLocalRequest(value => value + 1);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [shouldFetch]);
+
+  useEffect(() => {
+    if (!shouldFetch) return;
     const controller = new AbortController();
     const path = runtimeModelCatalogPath('antigravity', 'system-cli');
     const load = fetcher
@@ -121,12 +128,12 @@ export function useAntigravityCatalog({
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         const message = err instanceof Error ? err.message : String(err ?? '');
-        setFetchState((prev) => ({
+        setFetchState({
           request,
-          models: prev?.models ?? EMPTY_MODELS,
+          models: EMPTY_MODELS,
           status: 'error',
           errorText: message,
-        }));
+        });
       });
 
     return () => controller.abort();
@@ -168,7 +175,7 @@ export function useAntigravityCatalog({
 
   return {
     readiness,
-    models,
+    models: readiness === 'ready' ? models : EMPTY_MODELS,
     version: detection?.version,
     loading,
     error,

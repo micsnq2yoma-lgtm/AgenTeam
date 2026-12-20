@@ -1,3 +1,5 @@
+import { SubscriptionReportContext } from '@/config/useLiveSubscriptionStatus';
+import { XAI_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
 import {
   AlertIcon,
   CheckIcon,
@@ -9,7 +11,7 @@ import {
   UnlinkIcon,
   CloseIcon,
 } from '@/components/icons';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -52,6 +54,7 @@ function accountLabel(status: GrokAuthStatus | null, fallback: string): string {
 
 export default function GrokSubscriptionProvider({ onAuthChanged }: GrokSubscriptionProviderProps) {
   const { t } = useTranslation('settings');
+  const reportSubscription = useContext(SubscriptionReportContext);
   const [status, setStatus] = useState<GrokAuthStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -81,6 +84,7 @@ export default function GrokSubscriptionProvider({ onAuthChanged }: GrokSubscrip
     try {
       const next = await getGrokAuthStatus();
       if (mountedRef.current) {
+        reportSubscription(XAI_SUBSCRIPTION_PROVIDER_ID, next.hasGrant && next.verified);
         setStatus(next);
         setOperationError(null);
       }
@@ -89,7 +93,7 @@ export default function GrokSubscriptionProvider({ onAuthChanged }: GrokSubscrip
     } finally {
       if (mountedRef.current) setLoadingStatus(false);
     }
-  }, []);
+  }, [reportSubscription]);
 
   const syncProviderState = useCallback(async () => {
     await Promise.all([refreshStatus(), onAuthChanged()]);

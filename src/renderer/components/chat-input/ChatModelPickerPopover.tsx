@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../../shared/executionTarget';
 import {
   useCallback,
   useEffect,
@@ -55,6 +56,7 @@ export interface ModelPickerItem {
 }
 
 export interface ModelPickerGroup {
+  runtimeOnly?: boolean;
   id: string;
   name: string;
   /** Vendor/runtime hint resolved through ModelVendorIcon (official icons only). */
@@ -169,7 +171,7 @@ function escapeAttrValue(value: string): string {
 function ChatModelPickerContent({
   onClose,
   anchorRef,
-  groups,
+  groups: candidates,
   selectedGroupId,
   selectedModelId,
   reasoningEffort,
@@ -192,6 +194,10 @@ function ChatModelPickerContent({
 }) {
   const { t } = useTranslation('chat');
   const isMac = useMemo(() => detectIsMac(), []);
+
+  // Keep setup notices in Settings. An existing CLI-only session can still retry discovery.
+  const groups = useMemo(() => candidates.filter(group => group.models.length > 0 ||
+    group.id !== ANTIGRAVITY_CLI_PROVIDER_ID || group.runtimeOnly), [candidates]);
 
   const [activeTabId, setActiveTabId] = useState<string>(() => {
     if (selectedGroupId && groups.some(g => g.id === selectedGroupId)) return selectedGroupId;

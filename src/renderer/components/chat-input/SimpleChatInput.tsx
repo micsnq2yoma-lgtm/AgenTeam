@@ -2399,9 +2399,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               {(() => {
                 if (!modelMenuOpen) return null;
 
-                const rawAvailableProviders = availableProviderIdSet
-                  ? (providers ?? []).filter(p => availableProviderIdSet.has(p.id))
-                  : (providers ?? []).filter(p => isProviderAvailable(p, apiKeys, providerVerifyStatus));
+                const rawAvailableProviders = (providers ?? []).filter(p => {
+                  if (availableProviderIdSet && !availableProviderIdSet.has(p.id)) return false;
+                  // A session may still have route evidence after its login expires.
+                  if (availableProviderIdSet && p.type !== 'subscription' && !isRuntimeBackedProvider(p)) return true;
+                  return isProviderAvailable(p, apiKeys, providerVerifyStatus);
+                });
                 const availableProviders = filterVisibleProvidersForModelMenu(rawAvailableProviders);
 
                 const selectUnifiedModel = (providerId: string, model: string) => {
@@ -2473,6 +2476,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     <div className="px-2 py-2 text-xs text-[var(--ink-muted)]">{t('input.modelCatalogEmpty')}</div>
                   ));
                   groups = [{
+                    runtimeOnly: true,
                     id: cliGroupId,
                     name: t('input.runtimeModelHeader', {
                       runtime: runtime === 'claude-code' ? 'CLAUDE CODE' : runtime?.toUpperCase(),
@@ -2609,119 +2613,24 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     }
                   }
 
-                  // Official local Antigravity CLI group (minimal readiness states).
-                  const effectiveAgyCatalog = antigravityCatalog;
-                  if (effectiveAgyCatalog && effectiveAgyCatalog.readiness !== 'not_installed') {
-                    if (effectiveAgyCatalog.readiness === 'protocol_outdated') {
-                      const outdatedRow = (
-                        <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
-                          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink)]">
-                            <span>Antigravity</span>
-                            <span className="inline-flex items-center gap-1 text-[var(--warning)]">
-                              <span className="h-1.5 w-1.5 rounded-full bg-[var(--warning)]" aria-hidden="true" />
-                              {t('input.antigravityStatus.needsUpdate')}
-                            </span>
-                          </span>
-                          {effectiveAgyCatalog.onUpdate && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setShowModelMenu(false);
-                                effectiveAgyCatalog.onUpdate?.();
-                              }}
-                              className="shrink-0 rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2 py-0.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
-                            >
-                              {t('input.antigravityStatus.updateAction')}
-                            </button>
-                          )}
-                        </div>
-                      );
-                      groups.push({
-                        id: ANTIGRAVITY_CLI_PROVIDER_ID,
-                        name: 'Antigravity',
-                        iconVendorHint: 'antigravity',
-                        hasWarning: true,
-                        urgentBanner: outdatedRow,
-                        notice: outdatedRow,
-                        models: [],
-                      });
-                    } else if (effectiveAgyCatalog.readiness === 'auth_required') {
-                      groups.push({
-                        id: ANTIGRAVITY_CLI_PROVIDER_ID,
-                        name: 'Antigravity',
-                        iconVendorHint: 'antigravity',
-                        hasWarning: true,
-                        notice: (
-                          <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
-                            <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
-                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" aria-hidden="true" />
-                              {t('input.antigravityStatus.notLoggedIn')}
-                            </span>
-                            {effectiveAgyCatalog.onLogin && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setShowModelMenu(false);
-                                  effectiveAgyCatalog.onLogin?.();
-                                }}
-                                className="shrink-0 rounded-md bg-[var(--button-primary-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
-                              >
-                                {t('input.antigravityStatus.loginAction')}
-                              </button>
-                            )}
-                          </div>
-                        ),
-                        models: [],
-                      });
-                    } else {
-                      const agyLoading = effectiveAgyCatalog.loading && antigravityModelsNormalized.length === 0;
-                      // `unavailable` means the catalogue could not be read
-                      // (eligibility/proxy/timeout) — retry, never Login.
-                      const agyError = (effectiveAgyCatalog.error || effectiveAgyCatalog.readiness === 'unavailable')
-                        && antigravityModelsNormalized.length === 0;
-                      groups.push({
-                        id: ANTIGRAVITY_CLI_PROVIDER_ID,
-                        name: 'Antigravity',
-                        iconVendorHint: 'antigravity',
-                        hasWarning: Boolean(agyError),
-                        notice: agyError ? (
-                          <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
-                            <span>{t('input.runtimeModelCatalogFailed')}</span>
-                            {effectiveAgyCatalog.onRetry && (
-                              <button
-                                type="button"
-                                className="shrink-0 text-[var(--accent)] hover:underline"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  effectiveAgyCatalog.onRetry?.();
-                                }}
-                              >
-                                {t('input.refreshModelCatalog')}
-                              </button>
-                            )}
-                          </div>
-                        ) : agyLoading ? (
-                          <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]">
-                            <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                            {t('input.modelCatalogLoading')}
-                          </div>
-                        ) : undefined,
-                        models: antigravityModelsNormalized.map(model => ({
-                          id: model.value,
-                          name: model.displayName,
-                          groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
-                          groupName: 'Antigravity',
-                          effortChoices: onReasoningEffortChange
-                            ? antigravityEffortChoicesForModel(antigravityModelsNormalized, model.value)
-                            : null,
-                          defaultReasoningEffort: model.currentReasoningEffort ?? model.defaultReasoningEffort,
-                          effortDescriptions: toEffortDescMap(model.supportedReasoningEfforts),
-                          select: () => selectUnifiedModel(ANTIGRAVITY_CLI_PROVIDER_ID, model.value),
-                        })),
-                      });
-                    }
+                  if (antigravityCatalog?.readiness === 'ready' && antigravityCatalog.models.length > 0) {
+                    groups.push({
+                      id: ANTIGRAVITY_CLI_PROVIDER_ID,
+                      name: 'Antigravity',
+                      iconVendorHint: 'antigravity',
+                      models: antigravityModelsNormalized.map(model => ({
+                        id: model.value,
+                        name: model.displayName,
+                        groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+                        groupName: 'Antigravity',
+                        effortChoices: onReasoningEffortChange
+                          ? antigravityEffortChoicesForModel(antigravityModelsNormalized, model.value)
+                          : null,
+                        defaultReasoningEffort: model.currentReasoningEffort ?? model.defaultReasoningEffort,
+                        effortDescriptions: toEffortDescMap(model.supportedReasoningEfforts),
+                        select: () => selectUnifiedModel(ANTIGRAVITY_CLI_PROVIDER_ID, model.value),
+                      })),
+                    });
                   }
 
                   resolvedSelectedGroupId =

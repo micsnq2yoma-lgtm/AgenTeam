@@ -1335,6 +1335,7 @@ describe('SimpleChatInput send paths', () => {
       provider: subscriptionProvider,
       providers: [subscriptionProvider],
       providerAvailable: true,
+      providerVerifyStatus: { 'anthropic-sub': { status: 'valid', verifiedAt: new Date().toISOString() } },
       availableProviderIds: ['anthropic-sub'],
       selectedModel: 'claude-sonnet-4-6',
     });
@@ -1450,7 +1451,7 @@ describe('SimpleChatInput send paths', () => {
   it('opens Model Providers from the builtin AgentSDK model menu', async () => {
     const user = userEvent.setup();
     const provider = {
-      id: 'codex-sub',
+      id: 'codex-sub', runtimeReady: true,
       name: 'Codex (订阅)',
       vendor: 'OpenAI',
       cloudProvider: '模型官方',
@@ -2092,6 +2093,7 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
       runtime: 'builtin',
       provider: sampleApiProvider,
       providers: [sampleApiProvider, forbiddenLegacyProvider],
+      providerVerifyStatus: { 'anthropic-sub': { status: 'valid', verifiedAt: new Date().toISOString() } },
       availableProviderIds: ['anthropic-sub', 'antigravity-sub'],
       selectedModel: 'claude-sonnet-4-6',
       antigravityCatalog: { readiness: 'not_installed', models: [] },
@@ -2102,62 +2104,38 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
     expect(screen.queryByText('Legacy Antigravity Proxy')).not.toBeInTheDocument();
   });
 
-  it('renders minimal inline update CTA for protocol_outdated and triggers onUpdate', async () => {
-    await i18n.changeLanguage('zh-CN');
-    const onUpdate = vi.fn();
-    renderInput({
-      runtime: 'builtin',
-      provider: sampleApiProvider,
-      providers: [sampleApiProvider],
-      availableProviderIds: ['anthropic-sub'],
-      selectedModel: 'claude-sonnet-4-6',
-      antigravityCatalog: { readiness: 'protocol_outdated', models: [], onUpdate },
-    });
-    fireEvent.click(screen.getByTitle('切换模型'));
-    await waitFor(() => expect(screen.getByText('需更新')).toBeVisible());
-    expect(screen.getByText('Antigravity')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: '更新' }));
-    expect(onUpdate).toHaveBeenCalledOnce();
-  });
-
-  it('renders retry row (never Login) when the Antigravity catalogue is unavailable', async () => {
-    await i18n.changeLanguage('zh-CN');
-    const onRetry = vi.fn();
-    const onLogin = vi.fn();
-    renderInput({
-      runtime: 'builtin',
-      provider: sampleApiProvider,
-      providers: [sampleApiProvider],
-      availableProviderIds: ['anthropic-sub'],
-      selectedModel: 'claude-sonnet-4-6',
-      antigravityCatalog: { readiness: 'unavailable', models: [], error: true, onRetry, onLogin },
-    });
-    fireEvent.click(screen.getByTitle('切换模型'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
-    await waitFor(() => expect(screen.getByText('暂时无法加载模型列表。')).toBeVisible());
-    expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '重新加载' }));
-    expect(onRetry).toHaveBeenCalledOnce();
-    expect(onLogin).not.toHaveBeenCalled();
-  });
-
-  it('renders single-line not-signed-in row with primary Login button for auth_required', async () => {
-    await i18n.changeLanguage('zh-CN');
-    const onLogin = vi.fn();
-    renderInput({
-      runtime: 'builtin',
-      provider: sampleApiProvider,
-      providers: [sampleApiProvider],
-      availableProviderIds: ['anthropic-sub'],
-      selectedModel: 'claude-sonnet-4-6',
-      antigravityCatalog: { readiness: 'auth_required', models: [], onLogin },
-    });
-    fireEvent.click(screen.getByTitle('切换模型'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
-    await waitFor(() => expect(screen.getByText('未登录')).toBeVisible());
-    fireEvent.click(screen.getByRole('button', { name: '登录' }));
-    expect(onLogin).toHaveBeenCalledOnce();
-  });
+  it.each(['anthropic-sub', 'xai-sub', 'codex-sub', 'antigravity-cli'])(
+    'hides unavailable %s despite saved session evidence and restores it when ready', async id => {
+      await i18n.changeLanguage('zh-CN');
+      const api = { ...sampleApiProvider, id: 'key', type: 'api' as const, name: 'Key provider' };
+      const input = (ready: boolean) => (
+        <ToastProvider><ImagePreviewProvider>
+          <SimpleChatInput runtime="builtin" isLoading={false} onSend={vi.fn()}
+            provider={api} selectedModel={api.primaryModel}
+            providers={id === 'antigravity-cli' ? [api] : [api, {
+              ...(id === 'codex-sub' ? MANAGED_CODEX_PROVIDER : sampleApiProvider),
+              id, name: 'Subscription', runtimeReady: ready, models: sampleApiProvider.models,
+            }]}
+            apiKeys={{ key: 'valid' }} availableProviderIds={['key', id]}
+            providerVerifyStatus={{ [id]: { status: ready ? 'valid' : 'invalid',
+              accountEmail: 'old@example.org', verifiedAt: '2026-01-01T00:00:00Z' } }}
+            antigravityCatalog={id === 'antigravity-cli' ? {
+              readiness: ready ? 'ready' : 'auth_required', models: poc4RawModels,
+            } : null}
+          />
+        </ImagePreviewProvider></ToastProvider>
+      );
+      const view = render(input(false));
+      fireEvent.click(screen.getByTitle('切换模型'));
+      await screen.findByRole('button', { name: 'Key provider' });
+      const name = id === 'antigravity-cli' ? 'Antigravity' : 'Subscription';
+      expect(screen.queryByRole('button', { name })).toBeNull();
+      view.rerender(input(true));
+      expect(await screen.findByRole('button', { name })).toBeVisible();
+      view.rerender(input(false));
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    },
+  );
 
   it('folds Antigravity models into families and hides reasoning effort for 0-tier Orchestrator while keeping 4-tier/3-tier', async () => {
     await i18n.changeLanguage('zh-CN');
@@ -2371,6 +2349,7 @@ describe('Quota card switch-model integration', () => {
       runtime: 'builtin',
       provider: claudeSubProvider,
       providers: [claudeSubProvider],
+      providerVerifyStatus: { 'anthropic-sub': { status: 'valid', verifiedAt: new Date().toISOString() } },
       availableProviderIds: ['anthropic-sub'],
       selectedModel: 'claude-opus-4-6',
       onModelChange,
