@@ -5890,42 +5890,6 @@ export default function Settings({
                   </button>
                 </div>
               </div>
-
-              {/* 实验室 */}
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-                <h3 className="text-base font-medium text-[var(--ink)]">
-                  {tSettings('about.labTitle')}
-                </h3>
-
-                <div className="mt-4 flex items-center justify-between">
-                  <div className="flex-1 pr-4">
-                    <p className="text-sm font-medium text-[var(--ink)]">
-                      {tSettings('about.cliRegistryTitle')}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() =>
-                      updateConfig({
-                        cliToolRegistryEnabled:
-                          config.cliToolRegistryEnabled !== true,
-                      })
-                    }
-                    className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                      config.cliToolRegistryEnabled === true
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--line-strong)]'
-                    }`}
-                  >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                        config.cliToolRegistryEnabled === true
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
             </div>
           )}
 

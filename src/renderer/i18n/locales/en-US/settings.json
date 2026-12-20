@@ -2489,8 +2489,6 @@
     "autoCheckTitle": "Check for updates automatically",
     "skippedVersionLabel": "Skipped v{{version}}",
     "updateAnyway": "Update anyway",
-    "labTitle": "Lab",
-    "cliRegistryTitle": "CLI Tool Registry",
     "enableAction": "enable",
     "disableAction": "disable",
     "helperTitle": "ATM Assistant",
