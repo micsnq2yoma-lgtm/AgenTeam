@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   overrideAutoProjectManagementItem: vi.fn(),
   hideAutoProjectManagementItem: vi.fn(),
   deliverProjectDecisionReply: vi.fn(),
+  markProjectManagementItemNotified: vi.fn(async () => undefined),
   subscribeProjectManagementChanged: vi.fn(() => () => {}),
   taskCenterAvailable: vi.fn(() => true),
   taskList: vi.fn(),
@@ -58,6 +59,7 @@ vi.mock('@/api/projectManagement', () => ({
   overrideAutoProjectManagementItem: mocks.overrideAutoProjectManagementItem,
   hideAutoProjectManagementItem: mocks.hideAutoProjectManagementItem,
   deliverProjectDecisionReply: mocks.deliverProjectDecisionReply,
+  markProjectManagementItemNotified: mocks.markProjectManagementItemNotified,
   subscribeProjectManagementChanged: mocks.subscribeProjectManagementChanged,
 }));
 
