@@ -1114,6 +1114,7 @@ impl HubAccountManager {
         {
             return Err(HubAccountError::new("invalid_request", "无效的组织标识"));
         }
+        let generation = self.current_generation().await;
         let _: Value = self
             .authorized(
                 reqwest::Method::DELETE,
@@ -1121,6 +1122,14 @@ impl HubAccountManager {
                 None,
             )
             .await?;
+        // DELETE is authoritative even if the follow-up profile request fails.
+        {
+            let mut inner = self.inner.lock().await;
+            if inner.generation == generation && inner.file.state == AccountState::SignedIn {
+                inner.file.teams.retain(|team| team.id != team_id);
+                self.persist(&inner)?;
+            }
+        }
         self.refresh_profile().await
     }
 

@@ -182,6 +182,12 @@ describe('filterOrgExclusiveSkills', () => {
     expect(filtered.find((item) => item.skill.name === 'public-free-skill')).toBeUndefined();
   });
 
+  it('never counts orphans or departed owners under the remaining team', () => {
+    const team = SIGNED_IN_MULTI_TEAMS.teams![0];
+    const base = { name: 'orphan', policy: 'required', status: 'notInCatalog', description: '' } as OrgHubSkill;
+    expect(filterOrgExclusiveSkills([base, { ...base, name: 'a', team: { id: 'left', slug: 'left', name: team.name } }], [team])).toEqual([]);
+  });
+
   it('uses Hub visibility to keep public plugins out and organization plugins in', () => {
     const catalog: OrgHubSkill[] = [
       {
@@ -202,7 +208,7 @@ describe('filterOrgExclusiveSkills', () => {
         description: '组织专属',
         policy: 'required',
         visibility: 'team',
-        team: { id: 'team-eent', slug: 'eentmzk', name: 'EENT 麻醉科' },
+        team: { id: 'team-eent', slug: 'eent-anesthesia', name: 'EENT 麻醉科' },
         currentVersion: '1.2.0',
         installedVersion: null,
         status: 'notInstalled',
@@ -223,10 +229,9 @@ describe('filterOrgExclusiveSkills', () => {
     const filtered = filterOrgExclusiveSkills(catalog, SIGNED_IN_MULTI_TEAMS.teams ?? []);
     expect(filtered.map((item) => item.skill.name)).toEqual([
       'eentmzk-pbs',
-      'legacy-team-skill',
     ]);
     expect(filtered[0].teamId).toBe('team-eent');
-    expect(filtered[1].teamId).toBeNull();
+    expect(filtered.some(item => item.skill.name === 'legacy-team-skill')).toBe(false);
   });
 });
 

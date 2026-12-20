@@ -25,7 +25,9 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
 use super::manager::HubAccountManager;
-use super::types::HubAccountError;
+use super::types::{AccountState, HubAccountError, HubAccountStatus, HubTeamView};
+
+mod reconcile;
 
 /// Matches Hub's compressed bundle cap.
 const MAX_BUNDLE_BYTES: usize = 10 * 1024 * 1024;
@@ -357,6 +359,12 @@ async fn sidecar_install_zip(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct InstalledRecord {
+    #[serde(default)]
+    visibility: Option<String>,
+    #[serde(default)]
+    team_id: Option<String>,
+    #[serde(default)]
+    team_slug: Option<String>,
     version: String,
     sha256: String,
 }
@@ -491,25 +499,6 @@ impl HubSkills {
                 error: s.errors.get(&entry.name).cloned(),
             });
         }
-        if s.catalog.is_some() {
-            for (name, r) in &s.record.installed {
-                if !catalog.iter().any(|e| &e.name == name) {
-                    skills.push(HubSkillView {
-                        name: name.clone(),
-                        display_name: None,
-                        description: String::new(),
-                        icon_url: None,
-                        policy: String::new(),
-                        visibility: None,
-                        team: None,
-                        current_version: None,
-                        installed_version: Some(r.version.clone()),
-                        status: HubSkillStatus::NotInCatalog,
-                        error: None,
-                    });
-                }
-            }
-        }
         HubSkillsState {
             trusted_keys: !self.keys.is_empty(),
             checked_at: s.checked_at,
@@ -536,12 +525,40 @@ impl HubSkills {
         }
     }
 
+    fn reconcile_locked(&self, s: &mut State, status: &HubAccountStatus, fresh: bool) {
+        let signed_in = status.state == AccountState::SignedIn;
+        let teams: &[HubTeamView] = if signed_in { &status.teams } else { &[] };
+        if let Some(entries) = &mut s.catalog {
+            entries.retain(|e| signed_in && reconcile::allowed(e, teams));
+        }
+        let before = s.record.clone();
+        if let Some(root) = self.record_path.parent()
+            .filter(|dir| dir.ends_with("hub"))
+            .and_then(Path::parent)
+        {
+            reconcile::prune(root, &mut s.record, teams,
+                if fresh { s.catalog.as_deref() } else { None }, signed_in);
+        }
+        if s.record != before {
+            self.persist(s);
+        }
+    }
+
+    pub(super) async fn reconcile_membership(&self) {
+        let mut s = self.state.lock().await;
+        self.reconcile_locked(&mut s, &self.account.status().await, false);
+        self.publish(&s);
+    }
+
     async fn fetch_catalog(&self) -> Result<Vec<WireCatalogEntry>, HubAccountError> {
         let catalog: WireCatalog = self
             .account
             .authorized(reqwest::Method::GET, "/v1/skills", None)
             .await?;
-        Ok(catalog.skills)
+        let status = self.account.status().await;
+        Ok(catalog.skills.into_iter().filter(|entry| {
+            status.state == AccountState::SignedIn && reconcile::allowed(entry, &status.teams)
+        }).collect())
     }
 
     /// Refresh the catalog and, when `auto_required`, install / update / roll back
@@ -559,6 +576,7 @@ impl HubSkills {
         s.last_error = None;
         s.checked_at = Some((self.clock)());
         s.catalog = Some(catalog.clone());
+        self.reconcile_locked(&mut s, &self.account.status().await, true);
         let mut changed = false;
         if auto_required {
             for entry in catalog.iter().filter(|e| e.policy == "required") {
@@ -575,6 +593,7 @@ impl HubSkills {
         if changed {
             self.report(&s).await;
         }
+        self.reconcile_locked(&mut s, &self.account.status().await, false);
         Ok(self.publish(&s))
     }
 
@@ -584,6 +603,7 @@ impl HubSkills {
         let catalog = self.fetch_catalog().await?;
         s.checked_at = Some((self.clock)());
         s.catalog = Some(catalog.clone());
+        self.reconcile_locked(&mut s, &self.account.status().await, true);
         let Some(entry) = catalog.iter().find(|e| e.name == name) else {
             return Err(HubAccountError::new(
                 skill_codes::NOT_IN_CATALOG,
@@ -595,6 +615,7 @@ impl HubSkills {
         if self.install_locked(&mut s, entry).await {
             self.report(&s).await;
         }
+        self.reconcile_locked(&mut s, &self.account.status().await, false);
         let view = self.publish(&s);
         match s.errors.get(name) {
             Some(code) => Err(HubAccountError::new(code, "技能安装失败")),
@@ -626,6 +647,10 @@ impl HubSkills {
         if let Err(code) = verify_bundle(&self.keys, &entry.name, v, &bytes) {
             return fail(s, code);
         }
+        let status = self.account.status().await;
+        if status.state != AccountState::SignedIn || !reconcile::allowed(entry, &status.teams) {
+            return fail(s, skill_codes::NOT_IN_CATALOG);
+        }
         let zip_path = self
             .staging_dir
             .join(format!("{}-{}.zip", entry.name, &v.sha256[..12]));
@@ -648,6 +673,9 @@ impl HubSkills {
                 s.record.installed.insert(
                     entry.name.clone(),
                     InstalledRecord {
+                        visibility: entry.visibility.clone(),
+                        team_id: entry.team.as_ref().and_then(|t| t.id.clone()),
+                        team_slug: entry.team.as_ref().and_then(|t| t.slug.clone()),
                         version: v.version.clone(),
                         sha256: v.sha256.clone(),
                     },

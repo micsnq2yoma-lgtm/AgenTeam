@@ -85,11 +85,9 @@ export function filterOrgExclusiveSkills(
 
   const byId = new Map<string, HubTeamView>();
   const bySlug = new Map<string, HubTeamView>();
-  const byName = new Map<string, HubTeamView>();
   for (const team of teams) {
     byId.set(team.id, team);
     bySlug.set(team.slug, team);
-    byName.set(team.name, team);
   }
 
   const results: OrgExclusivePluginItem[] = [];
@@ -97,9 +95,6 @@ export function filterOrgExclusiveSkills(
   for (const skill of skills) {
     const hasTeamField = Object.prototype.hasOwnProperty.call(skill, 'team');
     const hasTeamIdField = Object.prototype.hasOwnProperty.call(skill, 'teamId');
-    const hasTeamSlugField = Object.prototype.hasOwnProperty.call(skill, 'teamSlug');
-    const hasTeamNameField = Object.prototype.hasOwnProperty.call(skill, 'teamName');
-
     // Public Hub plugins are shown in the Team tab, never here.
     if (skill.visibility === 'public') continue;
     // Strictly exclude explicitly public skills (team: null / teamId: null).
@@ -109,41 +104,10 @@ export function filterOrgExclusiveSkills(
 
     const rawId = skill.team?.id ?? skill.teamId ?? undefined;
     const rawSlug = skill.team?.slug ?? skill.teamSlug ?? undefined;
-    const rawName = skill.team?.name ?? skill.teamName ?? undefined;
-    const hasAnyTeamMeta = Boolean(rawId || rawSlug || rawName) || hasTeamField || hasTeamIdField || hasTeamSlugField || hasTeamNameField;
-
-    if (hasAnyTeamMeta) {
-      const matched =
-        (rawId ? byId.get(rawId) : undefined) ??
-        (rawSlug ? bySlug.get(rawSlug) : undefined) ??
-        (rawName ? byName.get(rawName) : undefined);
-
-      // If metadata names a specific team the user is not a member of, exclude it.
-      if (!matched) continue;
-
-      results.push({
-        skill,
-        teamId: matched.id,
-        teamName: matched.name,
-      });
-      continue;
-    }
-
-    // Legacy backend payloads without per-skill team metadata: only shown after
-    // verifying the user has joined at least one organization.
-    if (teams.length === 1) {
-      results.push({
-        skill,
-        teamId: teams[0].id,
-        teamName: teams[0].name,
-      });
-    } else {
-      results.push({
-        skill,
-        teamId: null,
-        teamName: null,
-      });
-    }
+    if (skill.status === 'notInCatalog') continue;
+    const matched = rawId ? byId.get(rawId) : rawSlug ? bySlug.get(rawSlug) : undefined;
+    if (!matched || (rawSlug && matched.slug !== rawSlug)) continue;
+    results.push({ skill, teamId: matched.id, teamName: matched.name });
   }
 
   return results;

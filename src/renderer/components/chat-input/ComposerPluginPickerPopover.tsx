@@ -1,3 +1,4 @@
+import { useAccount } from '@/features/account/useAccount';
 import {
   useEffect,
   useMemo,
@@ -254,9 +255,15 @@ export function ComposerPluginPickerPopover({
     return () => cancelAnimationFrame(frame);
   }, [open]);
 
+  const { status: account } = useAccount();
   const visiblePlugins = useMemo(
-    () => plugins.filter((plugin) => categoryOf(plugin) !== null),
-    [plugins],
+    () => plugins.filter(plugin => {
+      const category = categoryOf(plugin);
+      if (category !== 'organization') return category !== null;
+      const slug = plugin.developerMeta?.teamSlug;
+      return Boolean(slug && account?.state === 'signedIn' && account.teams?.some(team => team.slug === slug));
+    }),
+    [plugins, account],
   );
 
   const grouped = useMemo(() => {

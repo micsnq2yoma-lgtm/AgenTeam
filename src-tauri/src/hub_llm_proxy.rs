@@ -472,6 +472,16 @@ async fn proxy_inner(
             )
         }
     };
+    let status = manager.status().await;
+    if status.state != crate::hub_account::types::AccountState::SignedIn
+        || !status.teams.iter().any(|team| team.slug == slug)
+    {
+        return anthropic_error(
+            StatusCode::FORBIDDEN,
+            "permission_error",
+            "Organization membership required",
+        );
+    }
     let (base, token) = match manager.access_token().await {
         Ok(pair) => pair,
         Err(error) => return hub_error_response(&error),

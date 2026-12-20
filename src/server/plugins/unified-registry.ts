@@ -1,3 +1,4 @@
+import { hubMembership, skillOwner } from './hub-membership';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -80,7 +81,6 @@ export interface UnifiedPluginRegistryInput {
   workspacePath?: string;
   agentOverrides?: AgentPluginOverrides | null;
   disabledGlobalSkills?: readonly string[];
-  hubInstalledSkillNames?: readonly string[];
   enabledMcpServerIds?: readonly string[];
   enabledOfficialToolIds?: readonly string[];
   configuredOfficialFeatures?: Partial<Record<'vision' | 'speech' | 'knowledge' | 'mail' | 'plaud', boolean>>;
@@ -115,7 +115,6 @@ function parseFrontmatterMetadata(skillMdPath: string): {
   version?: string;
   description?: string;
   platforms?: PluginPlatform[];
-  isOrgPlugin?: boolean;
   teamSlug?: string;
   visibility?: 'public' | 'team';
   disableModelInvocation?: boolean;
@@ -135,22 +134,15 @@ function parseFrontmatterMetadata(skillMdPath: string): {
     const versionMatch = body.match(/^version:\s*(.+)$/m);
     const descMatch = body.match(/^description:\s*(.+)$/m);
     const platforms = parseSkillPlatformsFromContent(raw);
-    const visibilityMatch = body.match(/^visibility:\s*(.+)$/m);
-    const teamSlugMatch = body.match(/^(?:team_slug|teamSlug):\s*(.+)$/m);
-    const visibility = visibilityMatch?.[1]?.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
-    const hubVisibility =
-      visibility === 'public' || visibility === 'team' ? visibility : undefined;
-    const teamSlug = teamSlugMatch?.[1]?.trim().replace(/^['"]|['"]$/g, '') || undefined;
-    const isOrgPlugin = visibility === 'team' || Boolean(teamSlug);
+    const { visibility, teamSlug } = skillOwner(raw);
     return {
       name: nameMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
       displayName: displayNameMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
       version: versionMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
       description: descMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
       ...(platforms ? { platforms } : {}),
-      ...(isOrgPlugin ? { isOrgPlugin: true } : {}),
       ...(teamSlug ? { teamSlug } : {}),
-      ...(hubVisibility ? { visibility: hubVisibility } : {}),
+      ...(visibility === 'public' || visibility === 'team' ? { visibility } : {}),
       ...(parsedHead.disableModelInvocation !== undefined
         ? { disableModelInvocation: parsedHead.disableModelInvocation }
         : {}),
@@ -160,29 +152,11 @@ function parseFrontmatterMetadata(skillMdPath: string): {
   }
 }
 
-function readHubInstalledSkillNames(agenteamDir: string): string[] {
-  try {
-    const recordPath = join(agenteamDir, 'hub', 'skills.json');
-    if (!existsSync(recordPath)) return [];
-    const parsed = JSON.parse(readFileSync(recordPath, 'utf8')) as {
-      installed?: Record<string, unknown>;
-    };
-    if (!parsed.installed || typeof parsed.installed !== 'object' || Array.isArray(parsed.installed)) {
-      return [];
-    }
-    return Object.keys(parsed.installed)
-      .map((name) => name.trim())
-      .filter((name) => name.length > 0);
-  } catch {
-    return [];
-  }
-}
-
 function scanSkillDirectory(
   rootDir: string,
   scope: 'global' | 'project',
   disabledSet: ReadonlySet<string>,
-  hubInstalledSet?: ReadonlySet<string>,
+  membership?: ReturnType<typeof hubMembership>,
   disableModelInvocationOverrides?: ReadonlyMap<string, boolean>,
 ): RegistrySkillRecord[] {
   if (!existsSync(rootDir)) return [];
@@ -192,6 +166,8 @@ function scanSkillDirectory(
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       if (entry.name.startsWith('.')) continue;
       const folderPath = join(rootDir, entry.name);
+      if (scope === 'project' && entry.isSymbolicLink()
+        && isManagedSymlink(folderPath, join(getAgenTeamUserDir(), 'skills'))) continue;
       const skillMd = join(folderPath, 'SKILL.md');
       if (!existsSync(skillMd)) continue;
       const meta = parseFrontmatterMetadata(skillMd);
@@ -200,11 +176,9 @@ function scanSkillDirectory(
       if (isRetiredSystemSkill(canonical)) {
         continue;
       }
-      const isOrgPlugin =
-        scope === 'global' &&
-        (Boolean(meta.isOrgPlugin) ||
-          Boolean(hubInstalledSet?.has(canonical)) ||
-          Boolean(hubInstalledSet?.has(entry.name)));
+      const owner = membership?.resolve(entry.name, meta);
+      if (owner && !owner.allowed) continue;
+      const isOrgPlugin = owner?.visibility === 'team';
       const overrideVal =
         disableModelInvocationOverrides?.get(entry.name)
         ?? disableModelInvocationOverrides?.get(canonical);
@@ -220,8 +194,8 @@ function scanSkillDirectory(
         enabled: scope === 'project' ? true : !disabledSet.has(canonical) && !disabledSet.has(entry.name),
         platforms: meta.platforms,
         ...(isOrgPlugin ? { isOrgPlugin: true } : {}),
-        ...(meta.teamSlug ? { teamSlug: meta.teamSlug } : {}),
-        ...(meta.visibility ? { visibility: meta.visibility } : {}),
+        ...(owner?.teamSlug ? { teamSlug: owner.teamSlug } : {}),
+        ...(owner?.visibility ? { visibility: owner.visibility } : {}),
         disableModelInvocation: effectiveDisableModelInvocation,
       });
     }
@@ -277,7 +251,6 @@ export class UnifiedPluginRegistry {
     const includeUnsupported = Boolean(input.includeUnsupportedPlatforms);
     const overrides = normalizeAgentPluginOverrides(input.agentOverrides);
     const disabledSkillSet = new Set(input.disabledGlobalSkills ?? []);
-    const hubInstalledSkillSet = new Set(input.hubInstalledSkillNames ?? []);
     const enabledMcpSet = new Set(input.enabledMcpServerIds ?? []);
     const enabledOfficialToolSet = new Set(input.enabledOfficialToolIds ?? []);
     const configuredFeatures = input.configuredOfficialFeatures ?? {};
@@ -489,7 +462,7 @@ export class UnifiedPluginRegistry {
 
       const isOrgSkill =
         skill.scope === 'global' &&
-        (Boolean(skill.isOrgPlugin) || hubInstalledSkillSet.has(skill.name));
+        Boolean(skill.isOrgPlugin);
 
       views.push({
         id: unifiedId,
@@ -522,7 +495,7 @@ export class UnifiedPluginRegistry {
           installPath: skill.installPath,
           ...(isOrgSkill ? { source: 'hub-org' } : {}),
           ...(skill.teamSlug ? { teamSlug: skill.teamSlug } : {}),
-          ...(isOrgSkill && skill.visibility ? { hubVisibility: skill.visibility } : {}),
+          ...(skill.visibility ? { hubVisibility: skill.visibility } : {}),
         },
       });
     }
@@ -662,14 +635,13 @@ export function listLiveUnifiedPlugins(options?: {
   const disableModelInvocationOverrides = readSkillDisableModelInvocationOverrides(
     join(agenteamDir, 'skills'),
   );
-  const hubInstalledSkillNames = readHubInstalledSkillNames(agenteamDir);
-  const hubInstalledSet = new Set(hubInstalledSkillNames);
+
 
   const globalSkills = scanSkillDirectory(
     join(agenteamDir, 'skills'),
     'global',
     disabledSet,
-    hubInstalledSet,
+    hubMembership(agenteamDir),
     disableModelInvocationOverrides,
   );
   const projectSkills: RegistrySkillRecord[] = [];
@@ -742,7 +714,6 @@ export function listLiveUnifiedPlugins(options?: {
     workspacePath: resolvedWorkspacePath,
     agentOverrides: targetAgent?.pluginOverrides,
     disabledGlobalSkills,
-    hubInstalledSkillNames,
     enabledMcpServerIds,
     enabledOfficialToolIds: adminConfig.enabledOfficialToolIds,
     configuredOfficialFeatures: {

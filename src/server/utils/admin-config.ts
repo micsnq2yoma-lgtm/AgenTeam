@@ -1,3 +1,4 @@
+import { activeHubTeams } from '../plugins/hub-membership';
 /**
  * Sidecar-side config read/write for Admin API
  *
@@ -1410,6 +1411,7 @@ export function resolveProviderEnv(
   if (isOrgLlmProviderId(providerId)) {
     const slug = orgLlmSlugFromProviderId(providerId);
     if (!slug || !/^[a-z0-9_-]{1,64}$/.test(slug)) return undefined;
+    if (!activeHubTeams(getConfigDir()).some(team => team.slug === slug)) return undefined;
     const rawConfig = (provider as { config?: unknown }).config;
     const configuredBaseUrl =
       rawConfig && typeof rawConfig === 'object'

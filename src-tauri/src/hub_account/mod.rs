@@ -96,13 +96,18 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
         crate::updater::on_hub_account_changed(&status);
         if let Some(app) = crate::logger::get_app_handle() {
             use tauri::Emitter;
-            let _ = app.emit(CHANGED_EVENT, status);
+            let _ = app.emit(CHANGED_EVENT, status.clone());
         }
         // A fresh login installs required team Skills right away and pulls the
         // organization model catalogue (throttled: profile refreshes reuse it).
+        if !crate::qa_sandbox::is_qa_sandbox() {
+            llm::retain_memberships(&status);
+        }
         if signed_in && !crate::qa_sandbox::is_qa_sandbox() {
             tauri::async_runtime::spawn(sync_required_skills());
             llm::spawn_sync();
+        } else if !signed_in {
+            tauri::async_runtime::spawn(reconcile_skills());
         }
     });
     Ok(HubAccountManager::new(
@@ -202,13 +207,16 @@ pub async fn cmd_hub_logout() -> Result<HubAccountStatus, HubAccountError> {
     let status = ready().await?.logout().await?;
     // Organization model providers are grants from the signed-in account.
     llm::clear_projections();
+    reconcile_skills().await;
     Ok(status)
 }
 
 /// Re-read identities and profile (e.g. when the account menu opens).
 #[tauri::command]
 pub async fn cmd_hub_refresh_profile() -> Result<HubAccountStatus, HubAccountError> {
-    ready().await?.refresh_profile().await
+    let status = ready().await?.refresh_profile().await?;
+    reconcile_skills().await;
+    Ok(status)
 }
 
 #[tauri::command]
@@ -316,7 +324,7 @@ pub async fn cmd_hub_join_team(code: String) -> Result<HubAccountStatus, HubAcco
 pub async fn cmd_hub_leave_team(team_id: String) -> Result<HubAccountStatus, HubAccountError> {
     let status = ready().await?.leave_team(&team_id).await?;
     if !crate::qa_sandbox::is_qa_sandbox() {
-        tauri::async_runtime::spawn(sync_required_skills());
+        reconcile_skills().await;
         // Leaving revokes the organization's models; drop the projection now.
         if let Err(error) = llm::sync(true).await {
             crate::ulog_info!("[hub-llm] leave sync failed code={}", error.code);
@@ -342,7 +350,9 @@ pub async fn cmd_hub_send_delete_code(kind: String) -> Result<SendCodeResponse, 
 #[tauri::command]
 pub async fn cmd_hub_delete_account(kind: String, code: String) -> Result<(), HubAccountError> {
     let kind = LoginKind::parse_str(&kind)?;
-    ready().await?.delete_account(kind, &code).await
+    ready().await?.delete_account(kind, &code).await?;
+    reconcile_skills().await;
+    Ok(())
 }
 
 fn build_skills() -> Result<HubSkills, HubAccountError> {
@@ -379,11 +389,20 @@ async fn skills_ready() -> Result<Arc<HubSkills>, HubAccountError> {
         .map_err(|_| HubAccountError::new(codes::INTERNAL, "Hub 账号服务内部错误"))?
 }
 
+async fn reconcile_skills() {
+    if !crate::qa_sandbox::is_qa_sandbox() {
+        if let Ok(skills) = skills_ready().await {
+            skills.reconcile_membership().await;
+        }
+    }
+}
+
 /// Install / update required team Skills if signed in; silent otherwise.
 async fn sync_required_skills() {
     if crate::qa_sandbox::is_qa_sandbox() {
         return;
     }
+    reconcile_skills().await;
     let Ok(account) = ready().await else { return };
     if account.status().await.state != AccountState::SignedIn {
         return;
@@ -414,9 +433,16 @@ pub fn start_background_skill_sync() {
         return;
     }
     tauri::async_runtime::spawn(async {
-        tokio::time::sleep(Duration::from_secs(30)).await;
         loop {
-            sync_required_skills().await;
+            reconcile_skills().await;
+            if let Ok(account) = ready().await {
+                let status = account.status().await;
+                llm::retain_memberships(&status);
+                // A successful refresh publishes membership and starts skill sync.
+                if status.state == AccountState::SignedIn && account.refresh_profile().await.is_err() {
+                    sync_required_skills().await;
+                }
+            }
             tokio::time::sleep(SKILLS_SYNC_INTERVAL).await;
         }
     });
