@@ -109,7 +109,56 @@ describe('delivery guard authorization and ownership', () => {
     }
   });
 
-  it('requires explicit target permission for dual ownership and never uses visibility as authority', () => {
+  it.each([
+    ['Worker', 'Engineer'],
+    ['Project Lead', 'Engineer'],
+    ['Worker', 'Team Lead'],
+  ])('allows cross-team delivery from %s to %s', (source, target) => {
+    const dir = makeDir();
+    seedEmployees(dir, [
+      { id: 'a', name: source, teamAgentId: 'one', activeSessionId: 'sA' },
+      { id: 'b', name: target, teamAgentId: 'two', activeSessionId: 'sB' },
+    ]);
+    expect(registerInboxRequest({
+      messageId: 'send', fromSessionId: 'sA', toSessionId: 'sB', sourceKind: 'internal-session', replyBack: true,
+    }, { homeDir: dir })).toMatchObject({ ok: true, record: {
+      callerOwner: { employeeId: 'a' }, targetOwner: { employeeId: 'b' },
+    } });
+  });
+
+  it.each([
+    ['a', 'sB', 'b'],
+    ['b', 'sB', 'b'],
+    ['b', 'sB', undefined],
+    ['a', 'standalone', undefined],
+  ])('rejects deleted employee %s for target %s with binding %s', (deleted, toSessionId, expectedOwnerEmployeeId) => {
+    const dir = makeDir();
+    writeFileSync(join(dir, 'employees.json'), JSON.stringify({
+      employees: [
+        { id: 'a', teamAgentId: 'one', activeSessionId: 'sA' },
+        { id: 'b', teamAgentId: 'two', activeSessionId: 'sB' },
+      ],
+      deletedEmployeeIds: [deleted],
+    }));
+    expect(registerInboxRequest({
+      messageId: 'blocked', fromSessionId: 'sA', toSessionId, sourceKind: 'internal-session', replyBack: true,
+      caller: { kind: 'internal-session', sessionId: 'sA', expectedOwnerEmployeeId },
+    }, { homeDir: dir })).toMatchObject({ ok: false });
+    expect(readInboxRequestRecord('blocked', { homeDir: dir })).toBeNull();
+  });
+
+  it('rejects a deleted source session before cross-team dispatch', () => {
+    const dir = makeDir();
+    seedEmployees(dir, [
+      { id: 'a', teamAgentId: 'one', activeSessionId: 'sA' },
+      { id: 'b', teamAgentId: 'two', activeSessionId: 'sB' },
+    ], ['sA']);
+    expect(registerInboxRequest({
+      messageId: 'blocked', fromSessionId: 'sA', toSessionId: 'sB', sourceKind: 'internal-session', replyBack: true,
+    }, { homeDir: dir })).toMatchObject({ ok: false, code: 'SOURCE_SESSION_DELETED' });
+  });
+
+  it('routes cross-team sends to the active owner, never the archived owner', () => {
     const dir = makeDir();
     seedEmployees(dir, [
       { id: 'emp-a', teamAgentId: 'team-a', activeSessionId: 'sA', archivedSessionIds: ['s-shared'] },
@@ -117,14 +166,14 @@ describe('delivery guard authorization and ownership', () => {
       { id: 'emp-c', teamAgentId: 'team-a', activeSessionId: 'sC' },
       { id: 'emp-d', teamAgentId: 'team-b', activeSessionId: 'sD' },
     ]);
-    // Caller from old owner's team (team-a) has no target permission for team-b desk.
+    // Binding to the archived owner must still fail.
     const denied = registerInboxRequest({
       messageId: 'm-dual-denied',
       fromSessionId: 'sC',
       toSessionId: 's-shared',
       sourceKind: 'internal-session',
       replyBack: true,
-      caller: { kind: 'internal-session', sessionId: 'sC' },
+      caller: { kind: 'internal-session', sessionId: 'sC', expectedOwnerEmployeeId: 'emp-a' },
     }, { homeDir: dir });
     expect(denied).toMatchObject({ ok: false, code: 'TARGET_PERMISSION_DENIED' });
     expect(readInboxRequestRecord('m-dual-denied', { homeDir: dir })).toBeNull();
@@ -143,8 +192,7 @@ describe('delivery guard authorization and ownership', () => {
       expect(sameTeam.record.targetOwner).toMatchObject({ employeeId: 'emp-b', teamAgentId: 'team-b' });
     }
 
-    // Explicit employee send target binding is validation only: an internal
-    // cross-team caller cannot self-report it to expand authority.
+    // Employee send validates the active owner across teams.
     const explicit = registerInboxRequest({
       messageId: 'm-dual-explicit',
       fromSessionId: 'sC',
@@ -153,8 +201,8 @@ describe('delivery guard authorization and ownership', () => {
       replyBack: true,
       caller: { kind: 'internal-session', sessionId: 'sC', expectedOwnerEmployeeId: 'emp-b' },
     }, { homeDir: dir });
-    expect(explicit).toMatchObject({ ok: false, code: 'TARGET_PERMISSION_DENIED' });
-    expect(readInboxRequestRecord('m-dual-explicit', { homeDir: dir })).toBeNull();
+    expect(explicit).toMatchObject({ ok: true });
+    expect(readInboxRequestRecord('m-dual-explicit', { homeDir: dir })?.targetOwner?.employeeId).toBe('emp-b');
 
     // External CLI is user-level authority; a matching expected target owner
     // still validates and legitimate cross-team delivery stays allowed.
@@ -168,7 +216,7 @@ describe('delivery guard authorization and ownership', () => {
     }, { homeDir: dir });
     expect(external).toMatchObject({ ok: true });
 
-    // Cross-team direct session send stays denied.
+    // Direct session send resolves the same active owner.
     const crossTeam = registerInboxRequest({
       messageId: 'm-cross-team',
       fromSessionId: 'sC',
@@ -177,8 +225,8 @@ describe('delivery guard authorization and ownership', () => {
       replyBack: true,
       caller: { kind: 'internal-session', sessionId: 'sC' },
     }, { homeDir: dir });
-    expect(crossTeam).toMatchObject({ ok: false, code: 'TARGET_PERMISSION_DENIED' });
-    expect(readInboxRequestRecord('m-cross-team', { homeDir: dir })).toBeNull();
+    expect(crossTeam).toMatchObject({ ok: true });
+    expect(readInboxRequestRecord('m-cross-team', { homeDir: dir })?.targetOwner?.employeeId).toBe('emp-b');
   });
 
   it('rejects ambiguous duplicate active owners instead of picking one', () => {

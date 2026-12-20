@@ -6,11 +6,8 @@
 // Safety rules:
 // - Never read the real ~/.agenteam directory from unit tests unless an
 //   explicit data-root env var or options.homeDir is provided.
-// - Visibility in the roster/sidebar is never authorization. Authorization is
-//   derived from the caller's own authority (external user-level, same
-//   employee/team internal session, or non-employee desktop session).
-//   expectedOwnerEmployeeId is a validation-only constraint and can never
-//   authorize an internal cross-team caller by self-report.
+// - Local internal sessions may collaborate across teams. An explicit
+//   expectedOwnerEmployeeId only validates the active target binding.
 // - A tombstoned session stays rejected (SESSION_DELETED) even when a roster
 //   rescue keeps it visible; this module never clears tombstones or history.
 
@@ -497,12 +494,21 @@ function hasSessionMetadataConflict(
   }
 }
 
+// Filtering out deleted employees must not promote their sessions to
+// standalone desktop sessions. A live active owner takes precedence.
+function hasOnlyDeletedOwners(store: RawStore, sid: string): boolean {
+  return store.deletedEmployeeIds.length > 0
+    && store.employees.some(emp => store.deletedEmployeeIds.includes(emp.id)
+      && (emp.activeSessionId === sid || emp.archivedSessionIds.includes(sid)))
+    && !store.employees.some(emp => emp.activeSessionId === sid && !store.deletedEmployeeIds.includes(emp.id));
+}
+
 function checkSourceSessionForRequest(
   root: string,
   fromSessionId: string,
 ): { code: 'SOURCE_SESSION_DELETED' | 'SOURCE_SESSION_ARCHIVED' | 'SESSION_OWNERSHIP_AMBIGUOUS'; error: string } | null {
   const store = readRawStore(root);
-  if (store.deletedSessionIds.includes(fromSessionId)) {
+  if (store.deletedSessionIds.includes(fromSessionId) || hasOnlyDeletedOwners(store, fromSessionId)) {
     return {
       code: 'SOURCE_SESSION_DELETED',
       error: `Source session '${fromSessionId}' has been deleted.`,
@@ -556,9 +562,7 @@ function hasTargetPermission(
   const callerEmp = findEmployeeForSession(store, callerSid);
   // Non-employee (desktop/user or standalone) sessions carry user authority.
   if (!callerEmp) return true;
-  if (store.deletedEmployeeIds.includes(callerEmp.id)) return false;
-  return callerEmp.id === activeOwner.employeeId
-    || (Boolean(callerEmp.teamAgentId) && callerEmp.teamAgentId === activeOwner.teamAgentId);
+  return !store.deletedEmployeeIds.includes(callerEmp.id);
 }
 
 export function resolveSessionOwnership(
@@ -578,7 +582,8 @@ export function resolveSessionOwnership(
     };
   }
   const store = readRawStore(root);
-  const deleted = store.deletedSessionIds.includes(sid);
+  const deleted = store.deletedSessionIds.includes(sid)
+    || (options?.caller?.kind === 'internal-session' && hasOnlyDeletedOwners(store, sid));
   const live = store.employees.filter((emp) => !store.deletedEmployeeIds.includes(emp.id));
   const activeOwners = live
     .filter((emp) => emp.activeSessionId === sid)

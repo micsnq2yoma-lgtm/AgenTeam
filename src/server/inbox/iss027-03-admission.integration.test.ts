@@ -321,7 +321,7 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(server.requests).toHaveLength(0);
   });
 
-  it('enforces cross-team internal target permission and explicit expectedOwnerEmployeeId', async () => {
+  it('allows cross-team sends while enforcing expectedOwnerEmployeeId', async () => {
     const dir = useIsolatedDataDir();
     const server = await startLoopback((body, res) => {
       const message = body.message as { messageId?: string } | undefined;
@@ -339,20 +339,8 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
       sessionRow('sC', '/workspace/c', { employeeId: 'emp-c' }),
     ]);
 
-    // send -> B from A's team: denied by target permission.
-    let result = await handleAdminInbox('sA', {
-      toSessionId: 'sB',
-      prompt: 'work',
-      replyBack: true,
-      messageId: 'cross-team-denied',
-    }, 'internal-session');
-    expect(result.status).toBe(409);
-    expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
-    expect(server.requests).toHaveLength(0);
-    expect(readInboxRequestRecord('cross-team-denied', { homeDir: dir })).toBeNull();
-
-    // External/cli explicit expectedOwnerEmployeeId mismatch is also denied.
-    result = await handleAdminInbox('', {
+    // External/cli explicit expectedOwnerEmployeeId mismatch is denied.
+    let result = await handleAdminInbox('', {
       toSessionId: 'sB',
       prompt: 'work',
       replyBack: false,
@@ -391,19 +379,18 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(readFileSync(join(dir, 'employees.json'), 'utf8')).toBe(employeesBefore);
     expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe(sessionsBefore);
 
-    // Internal cross-team caller cannot self-report expectedOwnerEmployeeId to
-    // expand authority; the expected owner field is validation only.
+    // A stale employee binding still blocks an internal cross-team request.
     result = await handleAdminInbox('sA', {
       toSessionId: 'sB',
       prompt: 'work',
       replyBack: true,
-      messageId: 'cross-team-explicit',
-      expectedOwnerEmployeeId: 'emp-b',
+      messageId: 'cross-team-mismatch',
+      expectedOwnerEmployeeId: 'emp-c',
     }, 'internal-session');
     expect(result.status).toBe(409);
     expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
     expect(server.requests).toHaveLength(1);
-    expect(readInboxRequestRecord('cross-team-explicit', { homeDir: dir })).toBeNull();
+    expect(readInboxRequestRecord('cross-team-mismatch', { homeDir: dir })).toBeNull();
 
     // Legitimate cross-team user-level delivery from a standalone desktop
     // session (no employee ownership) remains authorized.
@@ -471,6 +458,22 @@ describe('ISS-027-03 real handleAdminInbox admission with real stores', () => {
     expect(result.response.error?.code).toBe('TARGET_PERMISSION_DENIED');
     expect(server.requests).toHaveLength(3);
     expect(readInboxRequestRecord('same-team-wrong-target', { homeDir: dir })).toBeNull();
+
+    for (const expectedOwnerEmployeeId of [undefined, 'emp-b']) {
+      const messageId = expectedOwnerEmployeeId ? 'cross-team-explicit' : 'cross-team-direct';
+      const count = server.requests.length;
+      result = await handleAdminInbox('sA', {
+        toSessionId: 'sB', prompt: 'work', replyBack: true, messageId, expectedOwnerEmployeeId,
+      }, 'internal-session');
+      expect(result.status).toBe(200);
+      expect(server.requests).toHaveLength(count + 1);
+      expectRequestEnvelope(server.requests[count], {
+        messageId, toSessionId: 'sB', sourceKind: 'internal-session', fromSessionId: 'sA', text: 'work', replyBack: true,
+      });
+      expect(readInboxRequestRecord(messageId, { homeDir: dir })).toMatchObject({
+        state: 'awaiting_reply', callerOwner: { employeeId: 'emp-a' }, targetOwner: { employeeId: 'emp-b' },
+      });
+    }
   });
 
   it('rejects same messageId source, target, reply option and seat changes with 409 before dispatch', async () => {
@@ -877,6 +880,7 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
   async function setupRegisteredReply(
     dir: string,
     replyBehavior: (res: ServerResponse, message: Record<string, unknown>) => void,
+    targetTeam = 'team-1',
   ): Promise<{
     server: TestServer;
     replyCalls: () => number;
@@ -898,7 +902,7 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
     process.env.AGENTEAM_MANAGEMENT_PORT = String(server.port);
     seedEmployees(dir, [
       { id: 'emp-a', teamAgentId: 'team-1', activeSessionId: 'sA' },
-      { id: 'emp-b', teamAgentId: 'team-1', activeSessionId: 'sB' },
+      { id: 'emp-b', teamAgentId: targetTeam, activeSessionId: 'sB' },
     ]);
     seedSessions(dir, [
       sessionRow('sA', '/workspace/a', { employeeId: 'emp-a' }),
@@ -1039,12 +1043,12 @@ describe('ISS-027-03 real deliverInboxReply late/live/transient paths', () => {
     expect(replyCalls()).toBe(0);
   });
 
-  it('delivers a live reply with snippet inReplyTo and request id in requestEventId', async () => {
+  it.each(['team-1', 'team-2'])('delivers a live reply from %s with snippet and request id', async (team) => {
     const dir = useIsolatedDataDir();
     const { replyCalls, replyBodies } = await setupRegisteredReply(dir, (res, body) => {
       const message = body.message as { messageId?: string };
       replyAck(res, message.messageId ?? 'reply');
-    });
+    }, team);
     const delivered = await deliverInboxReply('sB', internalMeta('req-1', 'snippet-not-id'), {
       text: 'real result',
     });
