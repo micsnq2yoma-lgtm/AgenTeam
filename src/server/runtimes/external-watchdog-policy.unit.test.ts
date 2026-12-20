@@ -90,17 +90,18 @@ describe('resolveExternalWatchdogBudget', () => {
     });
   });
 
-  it('extends timeout for active standard tools like Bash without changing the LLM baseline', () => {
+  it('disables inactivity timeout for active standard tools like Bash without changing the LLM baseline', () => {
     expect(resolveExternalWatchdogBudget('antigravity', null, [
       { toolUseId: 'bash-1', toolName: 'Bash', startedAt: 1000 },
     ])).toEqual({
-      timeoutMs: EXTERNAL_WATCHDOG_ACTIVE_TOOL_TIMEOUT_MS,
+      timeoutMs: Number.POSITIVE_INFINITY,
       reason: 'active_tool',
       activeToolName: 'Bash',
     });
+    expect(EXTERNAL_WATCHDOG_ACTIVE_TOOL_TIMEOUT_MS).toBe(Number.POSITIVE_INFINITY);
   });
 
-  it('extends timeout to duration + grace for a declared one-shot timer (e.g. 20m schedule)', () => {
+  it('disables inactivity timeout for declared one-shot and recurring timers without a ceiling', () => {
     const twentyMinutesMs = 20 * 60 * 1000;
     expect(resolveExternalWatchdogBudget('antigravity', null, [
       {
@@ -110,13 +111,11 @@ describe('resolveExternalWatchdogBudget', () => {
         hint: { kind: 'timer', durationMs: twentyMinutesMs },
       },
     ])).toEqual({
-      timeoutMs: twentyMinutesMs + EXTERNAL_WATCHDOG_TIMER_GRACE_MS,
+      timeoutMs: Number.POSITIVE_INFINITY,
       reason: 'declared_timer',
       activeToolName: 'Tool',
     });
-  });
 
-  it('caps declared timers at the hard ceiling and falls back for recurring timers without duration', () => {
     expect(resolveExternalWatchdogBudget('antigravity', null, [
       {
         toolUseId: 'sched-long',
@@ -125,7 +124,7 @@ describe('resolveExternalWatchdogBudget', () => {
         hint: { kind: 'timer', durationMs: 6 * 60 * 60 * 1000 },
       },
     ])).toEqual({
-      timeoutMs: EXTERNAL_WATCHDOG_TIMER_MAX_TIMEOUT_MS,
+      timeoutMs: Number.POSITIVE_INFINITY,
       reason: 'declared_timer',
       activeToolName: 'Tool',
     });
@@ -138,13 +137,16 @@ describe('resolveExternalWatchdogBudget', () => {
         hint: { kind: 'timer', recurring: true },
       },
     ])).toEqual({
-      timeoutMs: EXTERNAL_WATCHDOG_TIMER_DEFAULT_TIMEOUT_MS,
+      timeoutMs: Number.POSITIVE_INFINITY,
       reason: 'declared_timer',
       activeToolName: 'Tool',
     });
+    expect(EXTERNAL_WATCHDOG_TIMER_DEFAULT_TIMEOUT_MS).toBe(Number.POSITIVE_INFINITY);
+    expect(EXTERNAL_WATCHDOG_TIMER_MAX_TIMEOUT_MS).toBe(Number.POSITIVE_INFINITY);
+    expect(EXTERNAL_WATCHDOG_TIMER_GRACE_MS).toBeGreaterThan(0);
   });
 
-  it('supports explicit long_running tool hints with a hard cap', () => {
+  it('disables inactivity timeout for explicit long_running tool hints without a 2-hour cap', () => {
     expect(resolveExternalWatchdogBudget('claude-code', null, [
       {
         toolUseId: 'build-1',
@@ -153,7 +155,7 @@ describe('resolveExternalWatchdogBudget', () => {
         hint: { kind: 'long_running', maxTimeoutMs: 45 * 60 * 1000 },
       },
     ])).toEqual({
-      timeoutMs: 45 * 60 * 1000,
+      timeoutMs: Number.POSITIVE_INFINITY,
       reason: 'long_running_tool',
       activeToolName: 'Bash',
     });
@@ -165,24 +167,24 @@ describe('resolveExternalWatchdogBudget', () => {
         startedAt: 1000,
         hint: { kind: 'long_running', maxTimeoutMs: 10 * 60 * 60 * 1000 },
       },
-    ]).timeoutMs).toBe(EXTERNAL_WATCHDOG_LONG_RUNNING_MAX_TIMEOUT_MS);
+    ]).timeoutMs).toBe(Number.POSITIVE_INFINITY);
+    expect(EXTERNAL_WATCHDOG_LONG_RUNNING_MAX_TIMEOUT_MS).toBe(Number.POSITIVE_INFINITY);
   });
 
-  it('picks the largest budget across concurrent tools and Codex long-context scaling', () => {
-    // 45m Codex context beats a 30m standard Bash tool
+  it('keeps unlimited budget when tools run under Codex long-context and prioritizes declared_timer metadata', () => {
     expect(resolveExternalWatchdogBudget('codex', { inputTokens: 6_514_414, outputTokens: 0 }, [
       { toolUseId: 'bash-1', toolName: 'Bash', startedAt: 1000 },
     ])).toEqual({
-      timeoutMs: 45 * 60 * 1000,
-      reason: 'codex_long_context',
+      timeoutMs: Number.POSITIVE_INFINITY,
+      reason: 'active_tool',
+      activeToolName: 'Bash',
     });
 
-    // 50m declared timer beats both a 30m Bash tool and a 45m Codex context
     expect(resolveExternalWatchdogBudget('codex', { inputTokens: 6_514_414, outputTokens: 0 }, [
       { toolUseId: 'bash-1', toolName: 'Bash', startedAt: 1000 },
       { toolUseId: 'sched-1', toolName: 'Tool', startedAt: 2000, hint: { kind: 'timer', durationMs: 50 * 60 * 1000 } },
     ])).toEqual({
-      timeoutMs: 55 * 60 * 1000,
+      timeoutMs: Number.POSITIVE_INFINITY,
       reason: 'declared_timer',
       activeToolName: 'Tool',
     });
