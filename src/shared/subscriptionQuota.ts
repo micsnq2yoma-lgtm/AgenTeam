@@ -8,6 +8,7 @@
  * reads through the live runtime (Claude `get_usage`, Codex
  * `account/rateLimits/read`). See specs/tech_docs/subscription_quota.md.
  */
+import { modelLooksLikeRuntime } from './types/runtime';
 
 export type SubscriptionQuotaProvider = 'claude' | 'codex' | 'antigravity';
 
@@ -321,6 +322,32 @@ export function quotaProvidersByPressure(
     .sort((a, b) => compareQuotaReadings(a.windows[0], b.windows[0], now));
 }
 
+export function quotaProviderForProviderId(
+  providerId?: string | null,
+): SubscriptionQuotaProvider | null {
+  if (providerId === 'codex-sub' || providerId === 'codex-cli') return 'codex';
+  if (providerId === 'antigravity-cli') return 'antigravity';
+  if (providerId === 'anthropic-sub' || providerId === 'claude-code-cli') return 'claude';
+  return null;
+}
+
+/**
+ * A subscription quota panel is only truthful for models that belong to that
+ * runtime family. An empty/unknown model is allowed through; an obvious model
+ * from another family (for example `deepseek-*` under `claude-code`) is not.
+ */
+export function quotaProviderMatchesModel(
+  provider: SubscriptionQuotaProvider,
+  selectedModel?: string | null,
+): boolean {
+  const model = typeof selectedModel === 'string' ? selectedModel.trim() : '';
+  if (!model) return true;
+  if (provider === 'claude') return modelLooksLikeRuntime(model, 'claude-code');
+  if (provider === 'codex') return modelLooksLikeRuntime(model, 'codex');
+  if (provider === 'antigravity') return modelLooksLikeRuntime(model, 'antigravity');
+  return true;
+}
+
 /**
  * Which subscription quota a session draws on.
  *
@@ -329,20 +356,44 @@ export function quotaProvidersByPressure(
  * user switches Launcher or Chat to Antigravity CLI while their previous
  * builtin default provider was `codex-sub`). Only when `runtime` is omitted or
  * `'builtin'` does `providerId` resolve the quota source.
+ *
+ * A stale `activeProviderGroupId` from an in-place external-runtime switch can
+ * never override the actual builtin `providerId` (DeepSeek, org, and custom
+ * API providers always resolve to null there). When `selectedModel` is known it
+ * must also belong to the resolved provider's family, so a residual DeepSeek
+ * model can never keep showing Claude/Codex/Antigravity quota.
  */
 export function subscriptionQuotaProviderFor(input: {
   runtime?: string | null;
   providerId?: string | null;
+  activeProviderGroupId?: string | null;
+  selectedModel?: string | null;
 }): SubscriptionQuotaProvider | null {
-  if (input.runtime === 'claude-code') return 'claude';
-  if (input.runtime === 'codex') return 'codex';
-  if (input.runtime === 'antigravity') return 'antigravity';
-  if (!input.runtime || input.runtime === 'builtin') {
-    if (input.providerId === 'codex-sub' || input.providerId === 'codex-cli') return 'codex';
-    if (input.providerId === 'antigravity-cli') return 'antigravity';
-    if (input.providerId === 'anthropic-sub' || input.providerId === 'claude-code-cli') return 'claude';
+  const isBuiltinRuntime = !input.runtime || input.runtime === 'builtin';
+  const runtimeQuota: SubscriptionQuotaProvider | null =
+    input.runtime === 'claude-code' ? 'claude'
+      : input.runtime === 'codex' ? 'codex'
+        : input.runtime === 'antigravity' ? 'antigravity'
+          : null;
+  let quota: SubscriptionQuotaProvider | null = runtimeQuota
+    ?? (isBuiltinRuntime ? quotaProviderForProviderId(input.providerId) : null);
+
+  const activeGroupId = input.activeProviderGroupId?.trim();
+  if (activeGroupId) {
+    const groupQuota = quotaProviderForProviderId(activeGroupId);
+    if (!groupQuota) {
+      quota = null;
+    } else if (isBuiltinRuntime && input.providerId) {
+      // Builtin runtime: the actual provider being displayed/used owns the
+      // quota, not a stale in-place target group from another session.
+      quota = quotaProviderForProviderId(input.providerId);
+    } else {
+      quota = groupQuota;
+    }
   }
-  return null;
+
+  if (!quota) return null;
+  return quotaProviderMatchesModel(quota, input.selectedModel) ? quota : null;
 }
 
 /**

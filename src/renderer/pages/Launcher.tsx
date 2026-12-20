@@ -489,6 +489,15 @@ export default function Launcher({
     ?? (launcherAntigravityPicked
       ? inheritedAntigravityModel
       : (launcherProvider?.id === defaultModelProviderId ? builtinDefaultModel : undefined));
+  // When an unavailable saved provider falls back to another builtin provider,
+  // the stale saved model must not be displayed next to the fallback provider
+  // (nor paired with its subscription quota). Show the same paired model that
+  // handleBrandSend actually sends.
+  const pairedBuiltinModel =
+    !effectiveLauncherIsExternal && launcherProvider && !isRuntimeBackedProvider(launcherProvider)
+      ? pairBuiltinSelection(launcherProvider, effectiveLauncherModel).model
+      : undefined;
+  const displayedLauncherModel = pairedBuiltinModel ?? effectiveLauncherModel;
   const launcherProviderModelIncomplete =
     !effectiveLauncherIsExternal && isRuntimeBackedProvider(launcherProvider) &&
       !(effectiveLauncherModel ?? launcherProvider?.primaryModel)?.trim();
@@ -1308,7 +1317,7 @@ export default function Launcher({
       updateConfig({
         launcherLastUsed: {
           providerId: launcherAntigravityPicked ? ANTIGRAVITY_CLI_PROVIDER_ID : launcherProvider?.id,
-          model: launcherSelectedModel,
+          model: builtinSelection?.model ?? displayedLauncherModel,
           permissionMode: effectiveLauncherPermissionMode,
           mcpEnabledServers: launcherWorkspaceMcpEnabled,
           enabledPluginIds: launcherEnabledPlugins,
@@ -1430,8 +1439,8 @@ export default function Launcher({
       selectedWorkspace,
       launcherProvider,
       effectiveLauncherPermissionMode,
-      launcherSelectedModel,
       effectiveLauncherModel,
+      displayedLauncherModel,
       launcherReasoningEffort,
       launcherWorkspaceMcpEnabled,
       launcherGlobalMcpEnabled,
@@ -1479,7 +1488,7 @@ export default function Launcher({
           }
           provider={launcherProvider}
           providers={launcherProviders}
-          selectedModel={effectiveLauncherModel}
+          selectedModel={displayedLauncherModel}
           onProviderChange={handleLauncherProviderChange}
           onModelChange={handleLauncherModelChange}
           reasoningEffort={launcherReasoningEffort}

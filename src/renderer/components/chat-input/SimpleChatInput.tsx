@@ -272,22 +272,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const { t } = useTranslation('chat');
   const isLauncherMode = mode === 'launcher';
   // The subscription plan this session draws on (null for API-key and other providers).
-  // When an explicit in-place target group is active (`activeProviderGroupId`),
-  // resolve strictly from that target so switching an external-runtime session
-  // in-place to an API-key provider or another subscription does not keep
-  // showing the old runtime's quota. Otherwise pass `runtime` + fallback
-  // `provider?.id` so explicit external runtimes always win over a stale
-  // builtin default provider.
-  const explicitActiveGroupId = activeProviderGroupId?.trim() || undefined;
-  const resolvedProviderQuota = subscriptionQuotaProviderFor({ runtime, providerId: provider?.id });
-  const quotaProvider = explicitActiveGroupId
-    ? ((!runtime || runtime === 'builtin')
-        && provider?.id
-        && resolvedProviderQuota === null
-        && explicitActiveGroupId === 'anthropic-sub'
-        ? null
-        : subscriptionQuotaProviderFor({ providerId: explicitActiveGroupId }))
-    : resolvedProviderQuota;
+  // The actual provider + model shown in the composer own the panel: a stale
+  // in-place target group or a residual model from another family must never
+  // show Claude/Codex/Antigravity quota for DeepSeek, org, or custom providers.
+  const quotaProvider = subscriptionQuotaProviderFor({
+    runtime,
+    providerId: provider?.id,
+    activeProviderGroupId,
+    selectedModel: selectedModel ?? (usesExternalRuntimeControls ? undefined : provider?.primaryModel),
+  });
   const isAntigravityActive =
     runtime === 'antigravity' || activeProviderGroupId === ANTIGRAVITY_CLI_PROVIDER_ID;
   // Launcher-vs-Chat minimum row count, referenced by both the auto-resize
