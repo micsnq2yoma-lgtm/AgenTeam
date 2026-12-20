@@ -5659,9 +5659,15 @@ export default function Settings({
                             toast.error(tSettings('about.errorRevoked'));
                           } else if (result === 'integrity') {
                             toast.error(tSettings('about.errorIntegrity'));
-                          } else if (result === 'transient') {
-                            toast.error(tSettings('about.errorRetry'));
-                          } else if (result === 'error') {
+                          } else if (result === 'offline') {
+                            toast.error(tSettings('about.errorOffline'));
+                          } else if (result === 'server-error') {
+                            toast.error(tSettings('about.errorServer'));
+                          } else if (result === 'egress-blocked') {
+                            toast.error(tSettings('about.errorEgressBlocked'));
+                          } else if (result === 'version-mismatch') {
+                            toast.error(tSettings('about.errorVersionMismatch'));
+                          } else if (result === 'transient' || result === 'error') {
                             toast.error(tSettings('about.checkFailed'));
                           }
                         }}

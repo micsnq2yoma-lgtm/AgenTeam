@@ -190,13 +190,76 @@ it('accepts only complete snapshots and only strictly newer sequences', () => {
 it('maps every updater error code to the exact short copy key', () => {
   expect(updaterErrorCopyKey('REVOKED')).toBe('about.errorRevoked');
   expect(updaterErrorCopyKey('INTEGRITY_ERROR')).toBe('about.errorIntegrity');
-  expect(updaterErrorCopyKey('OFFLINE')).toBe('about.errorRetry');
-  expect(updaterErrorCopyKey('SERVER_ERROR')).toBe('about.errorRetry');
-  expect(updaterErrorCopyKey('EGRESS_BLOCKED')).toBe('about.errorRetry');
-  expect(updaterErrorCopyKey('VERSION_MISMATCH')).toBe('about.errorRetry');
+  expect(updaterErrorCopyKey('OFFLINE')).toBe('about.errorOffline');
+  expect(updaterErrorCopyKey('SERVER_ERROR')).toBe('about.errorServer');
+  expect(updaterErrorCopyKey('EGRESS_BLOCKED')).toBe('about.errorEgressBlocked');
+  expect(updaterErrorCopyKey('VERSION_MISMATCH')).toBe('about.errorVersionMismatch');
   expect(updaterErrorCopyKey('BETA_NOT_ELIGIBLE')).toBeNull();
   expect(updaterErrorCopyKey('UNAUTHORIZED')).toBeNull();
   expect(updaterErrorCopyKey(null)).toBeNull();
+});
+
+it.each(['OFFLINE', 'SERVER_ERROR', 'EGRESS_BLOCKED', 'VERSION_MISMATCH'] as const)(
+  'keeps a background check %s failure silent while retaining the raw code',
+  async errorCode => {
+    const failed = makeSnapshot({ sequence: 2, phase: 'error', errorCode });
+    const checkNow = vi.fn(async () => failed);
+    const coordinator = new UpdaterCoordinator(makePort(makeSnapshot({ sequence: 1 }), { checkNow }));
+    await coordinator.start();
+    try {
+      await coordinator.checkNow();
+      const surface = selectUpdaterSurface(coordinator.getState());
+      expect(surface.errorCode).toBe(errorCode);
+      expect(surface.errorCopyKey).toBeNull();
+    } finally {
+      coordinator.dispose();
+    }
+  },
+);
+
+it.each([
+  ['REVOKED', 'about.errorRevoked'],
+  ['INTEGRITY_ERROR', 'about.errorIntegrity'],
+] as const)('keeps a background check %s failure visible as high-priority copy', async (errorCode, copyKey) => {
+  const failed = makeSnapshot({ sequence: 2, phase: 'error', errorCode });
+  const checkNow = vi.fn(async () => failed);
+  const coordinator = new UpdaterCoordinator(makePort(makeSnapshot({ sequence: 1 }), { checkNow }));
+  await coordinator.start();
+  try {
+    await coordinator.checkNow();
+    const surface = selectUpdaterSurface(coordinator.getState());
+    expect(surface.errorCode).toBe(errorCode);
+    expect(surface.errorCopyKey).toBe(copyKey);
+  } finally {
+    coordinator.dispose();
+  }
+});
+
+it('exposes manual check failures with their exact code and clears stale errors immediately on retry', async () => {
+  const failed = makeSnapshot({ sequence: 2, phase: 'error', errorCode: 'OFFLINE' });
+  let resolveRetry!: (snapshot: UpdaterSnapshot) => void;
+  const checkNow = vi.fn()
+    .mockResolvedValueOnce(failed)
+    .mockImplementationOnce(() => new Promise<UpdaterSnapshot>(resolve => { resolveRetry = resolve; }));
+  const coordinator = new UpdaterCoordinator(makePort(makeSnapshot({ sequence: 1 }), { checkNow }));
+  await coordinator.start();
+  try {
+    await coordinator.checkNow({ manual: true });
+    const shown = selectUpdaterSurface(coordinator.getState());
+    expect(shown.errorCode).toBe('OFFLINE');
+    expect(shown.errorCopyKey).toBe('about.errorOffline');
+
+    const retry = coordinator.checkNow({ manual: true });
+    const during = selectUpdaterSurface(coordinator.getState());
+    expect(during.errorCode).toBeNull();
+    expect(during.errorCopyKey).toBeNull();
+
+    resolveRetry(makeSnapshot({ sequence: 3, phase: 'idle' }));
+    await retry;
+    expect(selectUpdaterSurface(coordinator.getState()).errorCopyKey).toBeNull();
+  } finally {
+    coordinator.dispose();
+  }
 });
 
 it('never exposes a channel selector even with stale eligibility', () => {
@@ -677,7 +740,7 @@ it('maps version mismatch and integrity failures to short retry copy with no aut
     await act(async () => { outcome = await result.current.restartAndUpdate(); });
     expect(outcome).toBe('transient');
     expect(result.current.updateErrorCode).toBe('VERSION_MISMATCH');
-    expect(result.current.surface.errorCopyKey).toBe('about.errorRetry');
+    expect(result.current.surface.errorCopyKey).toBe('about.errorVersionMismatch');
     const afterInstall = mocks.invoke.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000); });
     expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
@@ -1189,6 +1252,95 @@ it.each(['windows-x86_64', 'darwin-aarch64'])('restores only newer legacy packag
     });
     expect(mocks.invoke.mock.calls.filter(([name]) => name === 'install_pending_update')).toHaveLength(1);
     expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it.each([
+  ['OFFLINE', 'offline', 'about.errorOffline'],
+  ['SERVER_ERROR', 'server-error', 'about.errorServer'],
+  ['EGRESS_BLOCKED', 'egress-blocked', 'about.errorEgressBlocked'],
+  ['VERSION_MISMATCH', 'version-mismatch', 'about.errorVersionMismatch'],
+] as const)('maps a manual check %s failure to its precise result, copy, and visible error code', async (errorCode, expectedResult, copyKey) => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const idle = makeSnapshot({ sequence: 1, phase: 'idle' });
+  const failed = makeSnapshot({ sequence: 2, phase: 'error', errorCode });
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') return idle;
+    if (command === 'updater_check_for_update') return failed;
+    return null;
+  });
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    let checkResult: string | undefined;
+    await act(async () => { checkResult = await result.current.checkForUpdate(); });
+    expect(checkResult).toBe(expectedResult);
+    expect(result.current.updateErrorCode).toBe(errorCode);
+    expect(result.current.surface.errorCopyKey).toBe(copyKey);
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('keeps background periodic check failures silent and retries on the next interval', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const idle = makeSnapshot({ sequence: 1, phase: 'idle' });
+  const offline = makeSnapshot({ sequence: 2, phase: 'error', errorCode: 'OFFLINE' });
+  const recovered = makeSnapshot({ sequence: 3, phase: 'idle' });
+  let checkCalls = 0;
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') return idle;
+    if (command === 'updater_check_for_update') {
+      checkCalls += 1;
+      return checkCalls === 1 ? offline : recovered;
+    }
+    return null;
+  });
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60 * 1000); });
+    expect(result.current.surface.errorCode).toBe('OFFLINE');
+    expect(result.current.surface.errorCopyKey).toBeNull();
+    expect(result.current.updateErrorCode).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60 * 1000); });
+    expect(checkCalls).toBe(2);
+    expect(result.current.updateErrorCode).toBeNull();
+  } finally { unmount(); vi.useRealTimers(); mocks.invoke.mockReset(); }
+});
+
+it('clears the previous manual error immediately when a new manual check starts', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const idle = makeSnapshot({ sequence: 1, phase: 'idle' });
+  const failed = makeSnapshot({ sequence: 2, phase: 'error', errorCode: 'SERVER_ERROR' });
+  let resolveRetry!: (snapshot: UpdaterSnapshot) => void;
+  let checkCalls = 0;
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') return idle;
+    if (command === 'updater_check_for_update') {
+      checkCalls += 1;
+      if (checkCalls === 1) return failed;
+      return new Promise<UpdaterSnapshot>(resolve => { resolveRetry = resolve; });
+    }
+    return null;
+  });
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    await act(async () => { await result.current.checkForUpdate(); });
+    expect(result.current.updateErrorCode).toBe('SERVER_ERROR');
+    let pending!: Promise<unknown>;
+    act(() => { pending = result.current.checkForUpdate(); });
+    expect(result.current.updateErrorCode).toBeNull();
+    expect(result.current.surface.errorCopyKey).toBeNull();
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      expect(resolveRetry).toBeTypeOf('function');
+      resolveRetry(makeSnapshot({ sequence: 3, phase: 'idle' }));
+      await pending;
+    });
+    expect(result.current.updateErrorCode).toBeNull();
   } finally { unmount(); mocks.invoke.mockReset(); }
 });
 

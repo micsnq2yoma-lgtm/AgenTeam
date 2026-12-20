@@ -262,13 +262,71 @@ describe('SettingsPage About beta channel controls', () => {
     expect(screen.queryByRole('button', { name: '检查更新' })).not.toBeInTheDocument();
   });
 
+  it('keeps background failures silent in About and surfaces precise copy only after a manual check', async () => {
+    const idle = createInitialUpdaterSnapshot({ sequence: 1, runningVersion: '0.8.23' });
+    const backgroundFailure: UpdaterSnapshot = {
+      ...idle,
+      sequence: 2,
+      phase: 'error',
+      errorCode: 'OFFLINE',
+    };
+    const manualFailure: UpdaterSnapshot = {
+      ...idle,
+      sequence: 3,
+      phase: 'error',
+      errorCode: 'SERVER_ERROR',
+    };
+    const listener = vi.spyOn(events, 'listenWithCleanup').mockImplementation(async () => ({
+      unlisten: vi.fn(),
+      isRegistered: () => true,
+    }));
+    const linux = vi.spyOn(platform, 'isLinuxDesktop').mockReturnValue(false);
+    const desktop = vi.spyOn(browser, 'isTauriEnvironment').mockReturnValue(true);
+    settingsMocks.invoke.mockImplementation(async (name: string) => {
+      if (name === 'updater_get_state') return backgroundFailure;
+      if (name === 'updater_check_for_update') return manualFailure;
+      return null;
+    });
+    function About() {
+      const updater = useUpdater();
+      return <Settings initialSection="about" updateVersion={updater.updateVersion}
+        updateReady={updater.updateReady} updateNotes={updater.updateNotes}
+        updatePhase={updater.updatePhase} updateAvailable={updater.updateAvailable}
+        updateProgress={updater.updateProgress} onDownloadAvailable={updater.downloadAvailableUpdate}
+        updateDownloading={updater.updateDownloading} updateChecking={updater.updateChecking}
+        onCheckForUpdate={updater.checkForUpdate} onRestartAndUpdate={updater.restartAndUpdate}
+        updateErrorCode={updater.updateErrorCode} />;
+    }
+    try {
+      render(<ThemeRuntimeProvider selection={null}><ToastProvider><About /></ToastProvider></ThemeRuntimeProvider>);
+      const button = await screen.findByRole('button', { name: '检查更新' });
+      await waitFor(() => expect(settingsMocks.invoke).toHaveBeenCalledWith('updater_get_state'));
+      expect(screen.queryByText('网络连接异常，请稍后重试')).toBeNull();
+      expect(screen.queryByRole('status')).toBeNull();
+
+      fireEvent.click(button);
+      await waitFor(() => {
+        expect(settingsMocks.invoke).toHaveBeenCalledWith('updater_check_for_update', { auto: false });
+      });
+      await waitFor(() => {
+        const statuses = screen.getAllByRole('status').map(el => el.textContent);
+        expect(statuses.filter(text => text === '更新服务暂时不可用，请稍后重试').length).toBeGreaterThanOrEqual(1);
+      });
+      expect(screen.getAllByText('更新服务暂时不可用，请稍后重试').length).toBeGreaterThanOrEqual(1);
+    } finally {
+      linux.mockRestore();
+      desktop.mockRestore();
+      listener.mockRestore();
+    }
+  });
+
   it.each([
     ['REVOKED', '此版本已撤回'],
     ['INTEGRITY_ERROR', '更新文件无效'],
-    ['OFFLINE', '稍后重试'],
-    ['SERVER_ERROR', '稍后重试'],
-    ['EGRESS_BLOCKED', '稍后重试'],
-    ['VERSION_MISMATCH', '稍后重试'],
+    ['OFFLINE', '网络连接异常，请稍后重试'],
+    ['SERVER_ERROR', '更新服务暂时不可用，请稍后重试'],
+    ['EGRESS_BLOCKED', '网络出站限制已拦截检查更新'],
+    ['VERSION_MISMATCH', '更新信息异常，请稍后重试'],
   ] as const)('renders single-line short copy for %s', async (updateErrorCode, copy) => {
     renderSettings({
       updateErrorCode,
