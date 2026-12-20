@@ -26,6 +26,7 @@ import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import type { CronTask } from '@/types/cronTask';
 import { isTauriEnvironment } from '@/utils/browserMock';
+import { listenWithCleanup } from '@/utils/tauriListen';
 import {
   countProjectManagementActiveCoreItems,
   isProjectItemOverdue,
@@ -229,8 +230,18 @@ export function useProjectManagementReminders({
     const timer = window.setInterval(() => {
       void refresh();
     }, REMINDER_POLL_INTERVAL_MS);
+    // Mirror ProjectManagementPage's real-time Task Center refresh so the sidebar badge
+    // updates immediately when a core task completes or background automation flips to waiting_user,
+    // instead of lagging up to one 60s poll interval.
+    const taskListenerController = new AbortController();
+    if (taskCenterAvailable()) {
+      void listenWithCleanup('task:status-changed', () => {
+        void refresh();
+      }, taskListenerController.signal);
+    }
 
     return () => {
+      taskListenerController.abort();
       unsubscribe();
       window.removeEventListener('focus', handleFocus);
       window.clearInterval(timer);

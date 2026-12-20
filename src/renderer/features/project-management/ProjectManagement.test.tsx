@@ -1500,6 +1500,77 @@ describe('Project Management sidebar badge', () => {
     expect(rightInProgress).toBe(1);
     expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe(String(rightAttention + rightInProgress));
   });
+
+  it('refreshes the sidebar badge in real time on task:status-changed and cleans up the listener on unmount', async () => {
+    const onceTask: Task = {
+      id: 'task-live-once',
+      name: '核心交付任务',
+      description: '',
+      status: 'running',
+      workspaceId: 'proj-atm',
+      workspacePath: '/work/atm',
+      sessionIds: [],
+      createdAt: now - 3600_000,
+      updatedAt: now - 60_000,
+      executor: 'agent',
+      executionMode: 'once',
+      tags: [],
+      statusHistory: [],
+      dispatchOrigin: 'direct',
+    };
+    mocks.items = [
+      makeItem({
+        id: 'pm-core-progress',
+        title: '核心进行中事项',
+        status: 'in_progress',
+        dueDate: futureDue,
+      }),
+    ];
+    mocks.liveTasks = [onceTask];
+
+    const { container, unmount } = render(
+      <>
+        <ProjectManagementBadgeProbe />
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-list-row="task:task-live-once"]')).not.toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+    });
+    expect(readCapsuleCount(container, 'in_progress')).toBe(2);
+
+    const taskStatusHandlers = () =>
+      mocks.listen.mock.calls.filter(([name]) => name === 'task:status-changed');
+    await waitFor(() => {
+      expect(taskStatusHandlers().length).toBeGreaterThan(0);
+    });
+
+    // Task completes: right panel updates from the task:status-changed event;
+    // the sidebar badge must follow immediately (no 60s poll lag).
+    mocks.liveTasks = [{ ...onceTask, status: 'done', updatedAt: Date.now(), lastExecutedAt: Date.now() }];
+    await act(async () => {
+      for (const [, handler] of taskStatusHandlers()) {
+        handler();
+      }
+    });
+
+    await waitFor(() => {
+      expect(readCapsuleCount(container, 'done')).toBe(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('1');
+    });
+    expect(readCapsuleCount(container, 'in_progress')).toBe(1);
+
+    const signals = taskStatusHandlers().map(([, , signal]) => signal as AbortSignal);
+    expect(signals.every((signal) => !signal.aborted)).toBe(true);
+    unmount();
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+  });
 });
 });
 
