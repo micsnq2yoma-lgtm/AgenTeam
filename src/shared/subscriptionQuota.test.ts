@@ -135,6 +135,73 @@ describe('quota presentation policy', () => {
     expect(subscriptionQuotaProviderFor({ runtime: 'claude-code', providerId: 'antigravity-cli' })).toBe('claude');
     expect(subscriptionQuotaProviderFor({ runtime: 'claude-code', providerId: 'deepseek' })).toBe('claude');
   });
+
+  it('never leaks a subscription quota through a stale active group or an incompatible model', () => {
+    // Builtin non-subscription providers never inherit a subscription quota,
+    // even when an in-place target group from an external session is stale.
+    for (const group of ['anthropic-sub', 'claude-code-cli', 'codex-sub', 'codex-cli', 'antigravity-cli']) {
+      expect(subscriptionQuotaProviderFor({
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        activeProviderGroupId: group,
+        selectedModel: 'deepseek-flash',
+      })).toBeNull();
+      expect(subscriptionQuotaProviderFor({
+        runtime: 'builtin',
+        providerId: 'org:eentmzk',
+        activeProviderGroupId: group,
+        selectedModel: 'deepseek-flash',
+      })).toBeNull();
+    }
+    expect(subscriptionQuotaProviderFor({
+      runtime: 'builtin',
+      providerId: 'custom-anthropic-proxy',
+      activeProviderGroupId: 'claude-code-cli',
+      selectedModel: 'claude-compat',
+    })).toBeNull();
+
+    // External runtimes only show quota for models that belong to that runtime.
+    expect(subscriptionQuotaProviderFor({ runtime: 'claude-code', selectedModel: 'deepseek-flash' })).toBeNull();
+    expect(subscriptionQuotaProviderFor({ runtime: 'codex', selectedModel: 'deepseek-chat' })).toBeNull();
+    expect(subscriptionQuotaProviderFor({ runtime: 'antigravity', selectedModel: 'deepseek-flash' })).toBeNull();
+    expect(subscriptionQuotaProviderFor({ runtime: 'claude-code', selectedModel: 'claude-opus-4-6' })).toBe('claude');
+    expect(subscriptionQuotaProviderFor({ runtime: 'codex', selectedModel: 'gpt-5.4-codex' })).toBe('codex');
+    expect(subscriptionQuotaProviderFor({ runtime: 'antigravity', selectedModel: 'gemini-4-neon' })).toBe('antigravity');
+
+    // Subscription providers also reject stale models from another family.
+    expect(subscriptionQuotaProviderFor({
+      runtime: 'builtin',
+      providerId: 'anthropic-sub',
+      selectedModel: 'deepseek-flash',
+    })).toBeNull();
+    expect(subscriptionQuotaProviderFor({
+      runtime: 'builtin',
+      providerId: 'anthropic-sub',
+      selectedModel: 'claude-sonnet-4-6',
+    })).toBe('claude');
+    expect(subscriptionQuotaProviderFor({
+      runtime: 'builtin',
+      providerId: 'codex-sub',
+      selectedModel: 'gpt-5.4-codex',
+    })).toBe('codex');
+    expect(subscriptionQuotaProviderFor({
+      runtime: 'builtin',
+      providerId: 'antigravity-cli',
+      selectedModel: 'gemini-4-neon',
+    })).toBe('antigravity');
+
+    // An explicit in-place target on an external runtime still selects its quota.
+    expect(subscriptionQuotaProviderFor({
+      runtime: 'antigravity',
+      activeProviderGroupId: 'claude-code-cli',
+      selectedModel: 'claude-sonnet-4-6',
+    })).toBe('claude');
+    expect(subscriptionQuotaProviderFor({
+      runtime: 'antigravity',
+      activeProviderGroupId: 'deepseek',
+      selectedModel: 'deepseek-chat',
+    })).toBeNull();
+  });
 });
 
 describe('readingsFromAntigravityUsage (Phase 0 PoC-5 schema)', () => {
