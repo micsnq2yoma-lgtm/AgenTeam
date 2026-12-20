@@ -2489,8 +2489,6 @@
     "autoCheckTitle": "自动检查更新",
     "skippedVersionLabel": "已跳过 v{{version}}",
     "updateAnyway": "仍要更新",
-    "labTitle": "实验室",
-    "cliRegistryTitle": "CLI 工具注册表",
     "enableAction": "启用",
     "disableAction": "关闭",
     "helperTitle": "ATM 助理",

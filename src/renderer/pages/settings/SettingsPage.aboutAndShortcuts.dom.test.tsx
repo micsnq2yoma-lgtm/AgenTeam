@@ -104,7 +104,7 @@ describe('SettingsPage About ATM Assistant removal & compact General shortcuts',
     settingsMocks.invoke.mockResolvedValue(undefined);
   });
 
-  it('removes the ATM Assistant card from About while keeping version and labs sections', async () => {
+  it('removes the ATM Assistant and Lab cards from About while keeping the version section', async () => {
     renderSettings('about');
 
     await waitFor(() => {
@@ -112,6 +112,8 @@ describe('SettingsPage About ATM Assistant removal & compact General shortcuts',
     });
     expect(screen.queryByText('ATM 助理')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '问题反馈' })).not.toBeInTheDocument();
+    expect(screen.queryByText('实验室')).not.toBeInTheDocument();
+    expect(screen.queryByText('CLI 工具注册表')).not.toBeInTheDocument();
   });
 
   it('places compact shortcuts at the bottom of General, keeps showFloatingAssistant toggle, and hides standalone shortcuts nav', async () => {
