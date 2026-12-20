@@ -1,3 +1,5 @@
+import { isMalformedMediaError, MALFORMED_MEDIA_MESSAGE } from './malformed-media';
+
 export type BuiltinInjectedTurnTerminal =
   | {
       status: 'complete';
@@ -94,6 +96,7 @@ export function classifyTransientProviderTextError(text: string): TransientProvi
     return null;
   }
 
+  if (isMalformedMediaError(rawText)) return null;
   const normalized = normalizeProviderErrorText(rawText);
   const hasErrorPrefix = /^(?:\[?error\]?|api error|provider error|upstream error)\s*[:：-]/i.test(rawText);
   const mentionsRetryLater = hasAny(normalized, [
@@ -230,6 +233,9 @@ export function decideExternalInjectedTurnResult(params: {
 }): InjectedTurnDecision {
   if (!params.idleCompleted) {
     return { success: false, error: 'Execution timed out', status: 408 };
+  }
+  if (!params.turnSucceeded && isMalformedMediaError(params.error ?? '')) {
+    return { success: false, error: MALFORMED_MEDIA_MESSAGE, status: 400 };
   }
   if (!params.turnSucceeded) {
     return {

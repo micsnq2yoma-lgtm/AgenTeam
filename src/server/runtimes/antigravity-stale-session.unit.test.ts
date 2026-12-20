@@ -1,3 +1,6 @@
+import { isMalformedMediaDiagnostic, isMalformedMediaError } from '../session-core/malformed-media';
+import { decideExternalInjectedTurnResult, decideTransientProviderTextRetry } from '../session-core/turn-result-policy';
+import { classifyRuntimeMediaOrPayloadTooLargeError } from './media-budget-guard';
 import { RequestError } from '@agentclientprotocol/sdk/unstable';
 import { describe, expect, it } from 'vitest';
 import {
@@ -89,5 +92,113 @@ describe('antigravity ACP -32002 / Session not found classification', () => {
     expect(fromData).toBeInstanceOf(InlineMediaBudgetExceededError);
     expect((fromData as InlineMediaBudgetExceededError).source).toBe('runtime');
     expect(fromData.message).toBe(ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE);
+  });
+});
+
+describe('malformed media', () => {
+  it.each([
+    '400 INVALID_ARGUMENT: malformed inline_data at message[413] media',
+    '400 INVALID_ARGUMENT: malformed inline_data at message[429] media',
+    'HTTP 400 INVALID_ARGUMENT: malformed file /tmp/quota/report.xlsx',
+    '400 INVALID_ARGUMENT: malformed file /tmp/quota.xlsx',
+    '400 INVALID_ARGUMENT: malformed file /tmp/413.xlsx',
+    '400 INVALID_ARGUMENT: malformed file /tmp/req-413.xlsx',
+    '400 INVALID_ARGUMENT: malformed file (line 413)',
+    '400 INVALID_ARGUMENT: malformed file /tmp/a-429.xlsx',
+    '400 INVALID_ARGUMENT: image generation failed: image is malformed',
+    '400 INVALID_ARGUMENT: failed to generate image: malformed input image',
+    '400 INVALID_ARGUMENT: corrupted image',
+  ])('keeps explicit media damage distinct from incidental status tokens: %s', text => {
+    expect(isMalformedMediaError(text)).toBe(true);
+    expect(isMalformedMediaDiagnostic('agent executor error: ' + text)).toBe(true);
+    expect(classifyAntigravityRpcError(new RequestError(-32603, text), 'session/prompt')).toMatchObject({
+      code: 'MALFORMED_MEDIA', message: expect.stringContaining('开启新轮次'),
+    });
+    expect(classifyRuntimeMediaOrPayloadTooLargeError(text, 'antigravity')).toMatchObject({
+      kind: 'malformed_media', recoverableWithFreshSession: false,
+    });
+  });
+
+  it.each([
+    '400 INVALID_ARGUMENT unsupported image model gemini-foo',
+    '400 INVALID_ARGUMENT malformed image generation request',
+    '400 INVALID_ARGUMENT unsupported model for image input',
+    '400 INVALID_ARGUMENT failed to generate image: unsupported request',
+    'INVALID_ARGUMENT malformed model ID with inline_data',
+    'INVALID_ARGUMENT malformed tool schema: file_data',
+    '413 payload too large: malformed inline_data',
+    '429 rate limit exceeded: malformed file_data',
+    '413: malformed inline_data',
+    '429: malformed file_data',
+    'HTTP 413: malformed inline_data',
+    '400 INVALID_ARGUMENT: quota exhausted: malformed inline_data',
+    'status_code=429 malformed file_data',
+    '{"code":413,"message":"malformed inline_data"}',
+    'quota exceeded: malformed inline_data',
+    'resource_exhausted: malformed file_data',
+    'rate_limit_exceeded: malformed file_data',
+    'request entity too large: malformed inline_data',
+    'INVALID_ARGUMENT: tools[0].input_schema contains inline_data',
+    'INVALID_ARGUMENT: unsupported mime_type application/pdf',
+    'INVALID_ARGUMENT: media_resolve failed: file not found',
+  ])('does not blame file history for %s', text => {
+    expect(isMalformedMediaError(text)).toBe(false);
+    expect(isMalformedMediaDiagnostic('agent executor error: ' + text)).toBe(false);
+    expect(classifyAntigravityRpcError(new RequestError(-32603, text), 'session/prompt').message)
+      .not.toContain('开启新轮次');
+    expect(classifyRuntimeMediaOrPayloadTooLargeError(text, 'antigravity')?.kind).not.toBe('malformed_media');
+    expect(decideExternalInjectedTurnResult({ idleCompleted: true, turnSucceeded: false, error: text }))
+      .toMatchObject({ status: 503, error: text });
+  });
+
+  it.each([
+    'agent executor error: INVALID_ARGUMENT: malformed inline_data (application/vnd.ms-excel)',
+    '[error] INVALID_ARGUMENT: malformed file export.xlsx',
+    'agent executor error: 400 INVALID_ARGUMENT: cannot decode image',
+    'agent executor error: 400 INVALID_ARGUMENT: malformed file',
+  ])('identifies standalone malformed media diagnostics: %s', text => {
+    expect(isMalformedMediaDiagnostic(text)).toBe(true);
+    expect(classifyRuntimeMediaOrPayloadTooLargeError(text, 'antigravity')).toMatchObject({
+      kind: 'malformed_media', recoverableWithFreshSession: false,
+    });
+  });
+
+
+  it('handles an HTTP status on the error object and a malformed file diagnostic', () => {
+    const error = Object.assign(new Error('INVALID_ARGUMENT: malformed file'), { status: 400 });
+    expect(classifyAntigravityRpcError(error, 'session/prompt')).toMatchObject({ code: 'MALFORMED_MEDIA' });
+  });
+
+  it('recognizes malformed media from a provider error with a file extension', () => {
+    const result = classifyAntigravityRpcError(new Error('HTTP 400 INVALID_ARGUMENT malformed export.xlsx'), 'session/prompt');
+    expect(result).toMatchObject({ code: 'MALFORMED_MEDIA' });
+  });
+
+  it('maps nested ACP data before budget recovery and transient backoff', () => {
+    const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const rpc = new RequestError(-32603, 'Internal error', {
+      error: { code: 400, status: 'INVALID_ARGUMENT', message: 'malformed ' + mime },
+    });
+    const error = classifyAntigravityRpcError(rpc, 'session/prompt');
+    expect(error).toMatchObject({ code: 'MALFORMED_MEDIA', message: expect.stringContaining('开启新轮次') });
+    const text = 'API error: 400 INVALID_ARGUMENT: cannot parse file; temporarily unavailable; payload too large';
+    expect(classifyRuntimeMediaOrPayloadTooLargeError(text, 'antigravity')).toMatchObject({
+      kind: 'malformed_media', recoverableWithFreshSession: false,
+    });
+    expect(decideTransientProviderTextRetry({ resultText: text, currentAttempt: 0, isError: false }))
+      .toMatchObject({ retry: false, error: null });
+    expect(decideExternalInjectedTurnResult({ idleCompleted: true, turnSucceeded: false, error: error.message }))
+      .toMatchObject({ success: false, status: 400 });
+  });
+
+  it.each([
+    ['429 rate limit exceeded', '频繁'], ['quota exhausted', '额度'], ['connection timeout', '连接'],
+    ['400 INVALID_ARGUMENT malformed tool arguments', 'ACP'],
+    ['400 INVALID_ARGUMENT malformed request', 'ACP'],
+    ['400 INVALID_ARGUMENT unknown image generation model', 'ACP'],
+    ['400 INVALID_ARGUMENT malformed tool schema for image generation', 'ACP'],
+    ['HTTP 429 rate limit exceeded: 400 requests for image, malformed', '频繁'],
+  ])('keeps %s separate', (detail, expected) => {
+    expect(classifyAntigravityRpcError(new RequestError(-32603, detail), 'session/prompt').message).toContain(expected);
   });
 });

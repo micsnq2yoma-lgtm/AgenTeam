@@ -71,6 +71,11 @@ lines.on('line', line => {
     turn = f.id;
     approvals.clear();
     const blocks = f.params.prompt;
+    if (blocks[0].text === 'bad workbook') return send({
+      id: f.id, error: { code: -32603, message: 'Internal error', data: {
+        code: 400, status: 'INVALID_ARGUMENT', message: 'malformed application/vnd.ms-excel'
+      } }
+    });
     const hasImages = blocks.some(b => b.type === 'image');
     if (hasImages) {
       if (blocks.some(b => b.type === 'text' && b.text === '')) {
@@ -954,4 +959,13 @@ lines.on('line', line => {
     sessionId: "fresh-rebound-session",
     model: "gemini-4-neon-medium",
   });
+});
+
+it("reports a malformed media ACP rejection as a failed turn with recovery guidance", async () => {
+  const { options, receive, events } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "bad workbook");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete")).toEqual([
+    expect.objectContaining({ status: "failed", error: expect.stringContaining("开启新轮次") }),
+  ]);
 });

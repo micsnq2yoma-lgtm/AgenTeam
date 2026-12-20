@@ -80,6 +80,7 @@ import {
 import { getDefaultRuntimeModelCatalogCachePath } from "./runtime-model-catalog-cache";
 import type { AskUserQuestionAnswers } from "../../shared/types/askUserQuestion";
 import { ensureShellPath } from "../utils/shell";
+import { isMalformedMediaError, MALFORMED_MEDIA_MESSAGE } from "../session-core/malformed-media";
 import { normalizeImageMimeType } from "../utils/image-mime";
 import { maybeSpill, releaseLargeValueRef } from "../utils/large-value-store";
 import { spawn, type SubprocessHandle } from "../utils/subprocess";
@@ -1487,8 +1488,11 @@ function nativeError(error: unknown, method: string, runtimeSessionId = "") {
   if (error instanceof InlineMediaBudgetExceededError) {
     return error;
   }
+  const detail = extractRequestErrorDetail(error);
+  if (isMalformedMediaError(detail)) {
+    return Object.assign(new Error(MALFORMED_MEDIA_MESSAGE), { code: "MALFORMED_MEDIA" });
+  }
   if (error instanceof RequestError) {
-    const detail = extractRequestErrorDetail(error);
     console.warn(
       `[antigravity] ${method} RPC failed: code=${error.code} message=${error.message}`,
     );
@@ -1527,7 +1531,7 @@ function nativeError(error: unknown, method: string, runtimeSessionId = "") {
   if (isInlineMediaBudgetExceededError(error)) {
     return new InlineMediaBudgetExceededError(
       "antigravity",
-      extractRequestErrorDetail(error),
+      detail,
       "runtime",
     );
   }

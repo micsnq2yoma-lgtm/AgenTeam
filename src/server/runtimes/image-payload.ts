@@ -18,6 +18,15 @@ export interface UserImageMessageAttachment {
   isImage: true;
 }
 
+// Reject misrouted documents before reading a ref or normalizing unknown bytes as an image.
+function assertNotOfficeDocument(img: ImagePayload): void {
+  const office = /\.(?:xlsx?|ods|docx?|pptx?)$/i;
+  if (office.test(img.name) || (isAttachmentRefImagePayload(img) && office.test(img.relativePath))
+    || /^application\/(?:msword|vnd\.(?:ms-excel|ms-powerpoint|openxmlformats-officedocument\.|oasis\.opendocument\.))/i.test(img.mimeType)) {
+    throw new Error('Office 文档请通过文件路径发送，不要作为图片上传。');
+  }
+}
+
 export function messageAttachmentsFromImagePayloads(
   sessionId: string,
   images: ImagePayload[] | undefined,
@@ -25,6 +34,7 @@ export function messageAttachmentsFromImagePayloads(
   if (!images || images.length === 0) return [];
   const attachments: UserImageMessageAttachment[] = [];
   for (const img of images) {
+    assertNotOfficeDocument(img);
     if (isAttachmentRefImagePayload(img)) {
       validateAttachmentRelativePath(img.relativePath, sessionId);
       attachments.push({
@@ -66,6 +76,7 @@ export function resolveImagePayloads(
 }
 
 export function resolveImagePayload(sessionId: string, img: ImagePayload): ResolvedImagePayload {
+  assertNotOfficeDocument(img);
   if (isInlineImagePayload(img)) {
     const sizeBytes = assertInlineImageSize(img.name, img.data);
     return {
